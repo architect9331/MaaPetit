@@ -470,9 +470,12 @@ class FlowerVision:
 
     def stacks(self, frame) -> list[Stack]:
         result = []
+        self.unidentified_cards = 0
         for box in self.card_boxes(frame):
             tile = self._card_tile(frame, box)
             match = self._identify(tile)
+            if match is None:
+                self.unidentified_cards += 1
             if match is not None:
                 x, y, w, h = box
                 result.append(Stack(self.names[match//2], match % 2 == 0,

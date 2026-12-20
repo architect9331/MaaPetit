@@ -1,6 +1,6 @@
 //! Exclusive admission, one-shot preparation and native result collection.
 use super::maa_agent::Jobs;
-use super::types::{InstanceRuntime, MaaState, Prepared, TaskStatus};
+use super::types::{InstanceRuntime, MaaState, Prepared, TaskRunState, TaskStatus};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -338,16 +338,34 @@ impl Reservation {
     }
 
     fn owns_task(&self, id: i64) -> impl Fn() -> bool + Send + 'static {
+        self.owns_run(move |tasks| tasks.pending_task_ids.contains(&id))
+    }
+
+    fn owns_progress(&self, selected: &str, id: Option<i64>) -> impl Fn() -> bool + use<> {
+        let selected = selected.to_owned();
+        self.owns_run(move |tasks| tasks.progress_task() == Some((selected.as_str(), id)))
+    }
+
+    fn owns_run(
+        &self,
+        check: impl Fn(&TaskRunState) -> bool + Send + Sync + 'static,
+    ) -> impl Fn() -> bool + Send + Sync + 'static {
         let state = Arc::downgrade(&self.state);
         let instance = self.instance.clone();
         let run = self.id.clone();
         let stop = self.stop.clone();
         move || {
-            let Some(state) = state.upgrade() else { return false };
-            !stop.requested() && state.instances.lock().is_ok_and(|instances| {
+            let Some(state) = state.upgrade() else {
+                return false;
+            };
+            state.instances.lock().is_ok_and(|instances| {
                 instances.get(&instance).is_some_and(|runtime| {
-                    runtime.active_run.as_ref().is_some_and(|active| active.id == run)
-                        && runtime.task_run_state.pending_task_ids.contains(&id)
+                    runtime
+                        .active_run
+                        .as_ref()
+                        .is_some_and(|active| active.id == run)
+                        && check(&runtime.task_run_state)
+                        && !stop.requested()
                 })
             })
         }
@@ -373,6 +391,23 @@ impl Reservation {
                 .clone()
                 .into_boxed_slice(),
         )
+    }
+}
+
+impl TaskRunState {
+    /// A progress tick must belong to the only running selection and the active
+    /// queue slot. Never treat a stale or conflicting mapping as an unmapped run.
+    pub fn progress_task(&self) -> Option<(&str, Option<i64>)> {
+        let mut running = self.statuses.iter().filter(|(_, s)| *s == "running");
+        let (selected, _) = running.next()?;
+        if selected.is_empty() || running.next().is_some() {
+            return None;
+        }
+        if self.pending_task_ids.is_empty() && self.mappings.is_empty() {
+            return Some((selected, None));
+        }
+        let id = self.pending_task_ids.get(self.current_task_index)?;
+        (self.mappings.get(id)? == selected).then_some((selected, Some(*id)))
     }
 }
 
@@ -811,63 +846,33 @@ impl TaskGroup {
 
     /// Bind a tree progress tick to this reservation, selection and native submission.
     pub fn tree_progress_guard(&self, selected: &str, id: i64) -> impl Fn() -> bool + use<> {
-        let state = Arc::clone(&self.reservation.state);
-        let instance = self.reservation.instance.clone();
-        let run = self.reservation.id.clone();
-        let selected = selected.to_owned();
-        let stop = self.reservation.stop.clone();
-        let tasker = self.jobs.tasker.clone();
         let submitted = self.ids().contains(&id);
-        move || {
-            if !submitted || stop.requested() || !tasker.running() {
-                return false;
-            }
-            let owned = state.instances.lock().is_ok_and(|instances| {
-                instances.get(&instance).is_some_and(|runtime| {
-                    let tasks = &runtime.task_run_state;
-                    runtime
-                        .active_run
-                        .as_ref()
-                        .is_some_and(|active| active.id == run)
-                        && tasks
-                            .statuses
-                            .get(&selected)
-                            .is_some_and(|status| status == "running")
-                        && tasks.statuses.values().filter(|s| *s == "running").count() == 1
-                        && tasks.mappings.get(&id) == Some(&selected)
-                })
-            });
-            owned
-                && matches!(TaskStatus::query(&tasker, id), Ok(TaskStatus::Running))
-                && tasker
-                    .get_task_detail(id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|detail| detail.entry == "MaaPetit_TreeChopping")
-                && !stop.requested()
-        }
+        let current = self.progress_guard(selected, Some(id), "MaaPetit_TreeChopping");
+        move || submitted && current()
     }
 
-    /// Recheck progress eligibility after the asynchronous journal read.
+    /// Check ownership on both sides of native calls without holding the instance lock.
     pub fn progress_guard(
         &self,
+        selected: &str,
         task: Option<i64>,
         entry: &'static str,
-    ) -> impl FnOnce() -> bool + use<> {
-        let stop = self.reservation.stop.clone();
+    ) -> impl Fn() -> bool + use<> {
+        let owned = self.reservation.owns_progress(selected, task);
         let tasker = self.jobs.tasker.clone();
         move || {
-            if stop.requested() || !tasker.running() {
+            if !owned() || !tasker.running() {
                 return false;
             }
             task.is_none_or(|id| {
-                matches!(TaskStatus::query(&tasker, id), Ok(TaskStatus::Running))
-                    && tasker
-                        .get_task_detail(id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|detail| detail.entry == entry)
-            })
+                tasker
+                    .get_task_detail(id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|detail| {
+                        detail.status == maa_framework::MaaStatus::RUNNING && detail.entry == entry
+                    })
+            }) && owned()
         }
     }
 
@@ -934,6 +939,76 @@ impl TaskGroup {
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn progress_follows_only_the_current_selection_and_native_slot() {
+        let mut tasks = TaskRunState::default();
+        tasks.statuses.insert("a".into(), "running".into());
+        assert_eq!(tasks.progress_task(), Some(("a", None)));
+        tasks.register(7, Some("a"));
+        tasks.register(8, Some("a"));
+        assert_eq!(tasks.progress_task(), None);
+        tasks.statuses.insert("a".into(), "running".into());
+        assert_eq!(tasks.progress_task(), Some(("a", Some(7))));
+        tasks.current_task_index = 1;
+        assert_eq!(tasks.progress_task(), Some(("a", Some(8))));
+        tasks.statuses.insert("b".into(), "running".into());
+        assert_eq!(tasks.progress_task(), None);
+        tasks.statuses.remove("b");
+        tasks.mappings.insert(8, "b".into());
+        assert_eq!(tasks.progress_task(), None);
+        tasks.mappings.clear();
+        assert_eq!(tasks.progress_task(), None);
+    }
+
+    #[test]
+    fn progress_guard_rechecks_run_mapping_and_stop_on_every_call() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let current = permit.owns_progress("a", Some(7));
+        let edit = |update: fn(&mut InstanceRuntime)| {
+            let mut instances = state.instances.lock().unwrap();
+            update(instances.get_mut("i").unwrap());
+        };
+        edit(|runtime| {
+            let tasks = &mut runtime.task_run_state;
+            tasks.register(7, Some("a"));
+            tasks.register(8, Some("a"));
+        });
+        let start = |id: i64| {
+            crate::commands::utils::handle_task_callback(
+                &state,
+                &events,
+                "i",
+                "Tasker.Task.Starting",
+                &serde_json::json!({"task_id": id}).to_string(),
+            );
+        };
+        assert!(!current());
+        start(7);
+        assert!(current());
+        assert!(!permit.owns_progress("b", Some(7))());
+        assert!(!permit.owns_progress("a", None)());
+        start(8);
+        assert!(!current());
+        let appended = permit.owns_progress("a", Some(8));
+        assert!(appended());
+        edit(|runtime| runtime.active_run.as_mut().unwrap().id = "new".into());
+        assert!(!appended());
+        edit(|runtime| runtime.active_run.as_mut().unwrap().id = "run".into());
+        assert!(appended());
+        crate::stop_task(&state, "i", "run").unwrap();
+        assert!(!appended());
+        drop(permit);
+        assert!(!appended());
+    }
 
     #[test]
     fn appended_task_belongs_only_to_its_live_reservation() {

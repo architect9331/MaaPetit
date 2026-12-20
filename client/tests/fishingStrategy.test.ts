@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareStrategies, strategyScopes } from '@/utils/fishingStrategy';
+import { compareStrategies, sessionStrategies, strategyScopes } from '@/utils/fishingStrategy';
 import type { FishingStatsResponse } from '@/utils/fishingStats';
 
 function sample(route = 'white_line', cast = 'flick_cast', catches = 8, casts = 10, duration = 300) {
@@ -68,4 +68,20 @@ describe('island strategy comparisons', () => {
     expect(result.winner?.name).toBe('白线寻路 × 预判快瞄');
     expect(result.cast.map((row) => row.name)).toEqual(['预判快瞄', '直推快瞄']);
   });
+});
+
+it('keeps effective route, cast, target and model fallback for the recorded pond run', () => {
+  const fields = sessionStrategies('inland_lake', {
+    target_quality: 'gold_only', patrol_strategy: 'inner_bank',
+    cast_strategy: 'predictive_flick', line_model: 'v4_fallback_v7',
+  });
+  expect(fields.map(x => x.key)).toEqual(['gold_only', 'inner_bank', 'predictive_flick', 'v4_fallback_v7']);
+  expect(fields[3].model).toBe('v4 → v7');
+});
+
+it('never infers historical settings or exposes pond options at sea', () => {
+  expect(sessionStrategies('coastal', { target_quality: 'constructor' }).map(x => x.key))
+    .toEqual(['missing', 'missing']);
+  expect(sessionStrategies('assist')).toEqual([]);
+  expect(sessionStrategies('inland_lake').every(x => x.key === 'missing')).toBe(true);
 });

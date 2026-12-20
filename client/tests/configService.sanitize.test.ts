@@ -74,6 +74,28 @@ describe('configService.sanitizeCredentialBackup', () => {
     }
   });
 
+  it('strips ServerChan Max SendKey from backups while keeping v2 ciphertext and metadata', () => {
+    const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
+    const input = JSON.stringify({
+      settings: {
+        externalNotification: {
+          configs: [
+            { id: 'scm', type: 'serverChanMax', enabled: true, sendKey: key },
+            { id: 'sealed', type: 'serverChanMax', sendKey: 'enc:v2:kept' },
+            { id: 'empty', type: 'serverChanMax', sendKey: '' },
+          ],
+        },
+      },
+    });
+    const output = sanitizeCredentialBackup(input);
+    expect(output).not.toBeNull();
+    expect(output as string).not.toContain(key);
+    const configs = JSON.parse(output as string).settings.externalNotification.configs;
+    expect(configs[0]).toEqual({ id: 'scm', type: 'serverChanMax', enabled: true });
+    expect(configs[1].sendKey).toBe('enc:v2:kept');
+    expect(configs[2].sendKey).toBe('');
+  });
+
   it('strips credential fields nested inside arrays', () => {
     const input = JSON.stringify({
       groups: [

@@ -6,6 +6,8 @@
  * 都只能得到可读文本，绝不向业务主流程抛出异常。
  */
 
+import { SERVER_CHAN_MAX_PRIVATE } from './credentialPatterns';
+
 export interface FormatLogArgOptions {
   /** 最大展开深度，超出输出 `[MaxDepth]` */
   maxDepth?: number;
@@ -53,6 +55,7 @@ const SENSITIVE_KEY_NAMES: Record<string, true> = {
   githubpatencrypted: true,
   privatekey: true,
   appsecret: true,
+  sendkey: true,
   useropenid: true,
   webhookurl: true,
   runresultwebhook: true,
@@ -90,9 +93,9 @@ const AUTHORIZATION_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const DIGEST_AUTH_PATTERN = /\b(Digest)\s+(?=[A-Za-z_-]+\s*=)[^\r\n]+/gi;
 const URL_CREDENTIALS_PATTERN = /((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]*@/gi;
 const KNOWN_TOKEN_PATTERN =
-  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/g;
+  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/gi;
 const KEY_VALUE_SECRET_PATTERN =
-  /\b((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
+  /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
 
 /**
  * 对字符串做保守脱敏：只处理明确的凭据模式，不碰普通路径、UUID、哈希与任务名。
@@ -104,6 +107,7 @@ export function redactSensitiveText(text: string): string {
     .replace(DIGEST_AUTH_PATTERN, '$1 ***')
     .replace(URL_CREDENTIALS_PATTERN, '$1***@')
     .replace(KNOWN_TOKEN_PATTERN, '***')
+    .replace(SERVER_CHAN_MAX_PRIVATE, '***')
     .replace(KEY_VALUE_SECRET_PATTERN, '$1$2***');
 }
 

@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { query } from '@/services/hostClient';
 import { onConnectionStatus } from '@/services/wsService';
-import type { NotificationHistorySnapshot } from '@/types/notificationDelivery';
+import type { NotificationHistorySnapshot } from '@/notifications/delivery';
 
 type HistoryRead =
   | { status: 'loading' | 'legacy' | 'unavailable' }
   | { status: 'ready'; snapshot: NotificationHistorySnapshot };
 
-export function useNotificationHistory(lastTest?: object | null): HistoryRead {
+export function useNotificationHistory(lastTest?: object | null, desktopTestRevision = 0): HistoryRead {
   const [read, setRead] = useState<HistoryRead>({ status: 'loading' });
   useEffect(() => {
     let active = true;
@@ -45,6 +45,6 @@ export function useNotificationHistory(lastTest?: object | null): HistoryRead {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [lastTest]);
+  }, [lastTest, desktopTestRevision]);
   return read;
 }

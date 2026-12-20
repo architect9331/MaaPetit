@@ -1,5 +1,7 @@
 mod commands;
 mod debug_export;
+#[cfg(windows)]
+mod desktop_notification;
 mod debug_trace;
 mod debug_incidents;
 #[cfg(target_os = "linux")]
@@ -236,6 +238,8 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(windows)]
+            desktop_notification::install();
             if let Some(guard) = instance_guard {
                 guard.flush_startup_warnings();
                 app.manage(guard);

@@ -1,6 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadConfig } from '@/services/configService';
 import { commitConfig, importHostConfig, query } from '@/services/hostClient';
 import { getCredentialStatus, setCredential, deleteCredential } from '@/services/credentialService';
+
+import { classifyWebHeartbeat } from '@/utils/webHeartbeat';
+import enUS from '@/i18n/locales/en-US';
+import jaJP from '@/i18n/locales/ja-JP';
+import koKR from '@/i18n/locales/ko-KR';
+import viVN from '@/i18n/locales/vi-VN';
+import zhCN from '@/i18n/locales/zh-CN';
+import zhTW from '@/i18n/locales/zh-TW';
 
 const host = vi.hoisted(() => ({ desktop: false, invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke }));
@@ -67,5 +76,37 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     expect(calls.map(args => args[0])).toEqual(desktop
       ? ['credential_status', 'set_credential', 'delete_credential']
       : ['/api/credentials', '/api/credentials/set', '/api/credentials/remove']);
+  });
+});
+
+it('distinguishes forbidden heartbeat responses from connection failures', () => {
+  expect(classifyWebHeartbeat(403, false, 'text/plain')).toBe('forbidden');
+  expect(classifyWebHeartbeat(401, false, 'application/json')).toBe('login');
+  expect(classifyWebHeartbeat(200, true, 'application/json')).toBe('ready');
+  expect(classifyWebHeartbeat(200, true, 'text/html')).toBe('error');
+  expect(classifyWebHeartbeat(502, false, 'text/plain')).toBe('error');
+});
+
+it('provides a forbidden-origin message in every shipped locale', () => {
+  for (const locale of [zhCN, zhTW, enUS, jaJP, koKR, viVN]) {
+    expect(locale.webserver.originForbidden.trim()).not.toBe('');
+  }
+});
+
+describe('configService.loadConfig strict fallback guard', () => {
+  beforeEach(() => {
+    host.desktop = false;
+    vi.stubGlobal('window', { location: { host: 'localhost' } });
+    vi.stubGlobal('fetch', async () => { throw new Error('backend unavailable'); });
+  });
+
+  it('throws instead of returning the default config when allowFallback is false', async () => {
+    await expect(loadConfig('/app', 'MaaPetit', { allowFallback: false })).rejects.toThrow('backend unavailable');
+  });
+
+  it('keeps the legacy fallback for startup', async () => {
+    const loaded = await loadConfig('/app', 'MaaPetit');
+    expect(loaded.config.instances).toEqual([]);
+    expect(loaded.lockedSecrets).toEqual([]);
   });
 });

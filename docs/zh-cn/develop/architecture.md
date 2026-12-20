@@ -39,7 +39,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 +-------------------------------------------------------------------------+
 ```
 
-独立配置工具 `python -m maapetit.mcp`（`src/maapetit/mcp.py`）通过标准输入输出与 AI 客户端通信。默认只读；写入配置须传入 `--allow-write` 并关闭桌面客户端。
+独立配置工具 `python -m maapetit.mcp`（`src/maapetit/mcp/`）通过标准输入输出与 AI 客户端通信。默认只读；写入配置须传入 `--allow-write` 并关闭桌面客户端。
 
 ## 前端层（`client/src/`）
 

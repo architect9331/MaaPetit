@@ -93,7 +93,6 @@ vi.mock('@/services/maaService', () => ({
 
 import { useAppStore } from '../src/stores/appStore';
 import {
-  classifyStarVisitFocusLog,
   clearStarVisitError,
   getStarVisitAvailability,
   normalizeVisitStarCode,
@@ -246,6 +245,12 @@ describe('starVisitService helpers', () => {
     expect(normalizeVisitStarCode('AB12CD3')).toBe('');
     expect(normalizeVisitStarCode('AB12-D34')).toBe('');
     expect(normalizeVisitStarCode(null)).toBe('');
+    for (const region of ['ASIA', 'USA', 'EUR', 'THM']) {
+      expect(normalizeVisitStarCode(` ${region}-ab12CD34 `)).toBe(`${region}-AB12CD34`);
+    }
+    for (const bad of ['EU-AB12CD34', 'ASIA-12345678', 'USA-AB12CD345', 'ASIA--AB12CD34']) {
+      expect(normalizeVisitStarCode(bad)).toBe('');
+    }
   });
 
   it('reports exact availability reasons for runtime, platform, resources, and busy states', () => {
@@ -291,32 +296,22 @@ describe('starVisitService helpers', () => {
       reason: 'visit_in_progress',
     });
   });
-
-  it('classifies progress, success, and failure focus logs accurately', () => {
-    expect(classifyStarVisitFocusLog('星空码拜访：请求已发出，等待对方回应。')).toBe('waiting_response');
-    expect(classifyStarVisitFocusLog('星空码拜访：已识别到达动画并跳过。')).toBe('success');
-    expect(classifyStarVisitFocusLog('星空码拜访：已连续识别到回家入口。')).toBe('success');
-    expect(classifyStarVisitFocusLog('游戏已离开前台，任务暂停；切回星布谷地后自动继续。')).toBe('progress');
-    expect(classifyStarVisitFocusLog('游戏已回到前台，任务继续。')).toBe('progress');
-    expect(classifyStarVisitFocusLog('星空码拜访失败：目标星球人数已满，不重复请求。')).toBe('failure');
-    expect(classifyStarVisitFocusLog('星空码拜访：等待结果超时，未确认到达。请检查游戏提示，不重复请求。')).toBe('failure');
-  });
 });
 
 describe('startOneClickStarVisit orchestration', () => {
-  it('runs a one-shot MaaPetit_StarVisit task with redacted star code without modifying saved user tasks', async () => {
+  it.each(['AB12CD34', 'ASIA-AB12CD34'])('submits and redacts %s without modifying saved tasks', async (code) => {
     let observedWaitingPhase = '';
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': '星空码拜访：请求已发出，等待对方回应。' } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'waiting_response', content: '星空码拜访：请求已发出，等待对方回应。' } } },
         STAR_VISIT_INSTANCE_ID,
       );
       observedWaitingPhase = useStarVisitStore.getState().phase;
       return 'succeeded';
     };
 
-    const ok = await startOneClickStarVisit('ab12cd34', '星谷旅人');
+    const ok = await startOneClickStarVisit(code.toLowerCase(), '星谷旅人');
     expect(ok).toBe(true);
     expect(observedWaitingPhase).toBe('waiting_response');
     expect(starVisitBusy()).toBe(false);
@@ -328,11 +323,11 @@ describe('startOneClickStarVisit orchestration', () => {
     expect(instId).toBe(STAR_VISIT_INSTANCE_ID);
     expect(tasks[0].entry).toBe(STAR_VISIT_ENTRY);
     expect(tasks[0].task_name).toBe(STAR_VISIT_TASK_NAME);
-    expect(tasks[0].pipeline_override).toContain('"star_code":"AB12CD34"');
+    expect(tasks[0].pipeline_override).toContain(`"star_code":"${code}"`);
     expect(mocks.maa.connectController.mock.calls[0][2]).toBe('visit-run');
     expect(mocks.maa.loadResource.mock.calls[0][2]).toBe('visit-run');
     expect(mocks.maa.startTasks.mock.calls[0][8]).toBe('visit-run');
-    expect(redactSecrets).toEqual(['AB12CD34']);
+    expect(redactSecrets).toEqual([code]);
 
     // Cleanup ran in full
     expect(mocks.unlistenCallback).toHaveBeenCalledTimes(1);
@@ -375,7 +370,7 @@ describe('startOneClickStarVisit orchestration', () => {
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': rejection } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'failure', content: rejection } } },
         STAR_VISIT_INSTANCE_ID,
       );
       return 'failed';
@@ -406,6 +401,24 @@ describe('startOneClickStarVisit orchestration', () => {
     expect(mocks.releaseExploration).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    '星空码：逐位输入。',
+    { kind: 'progress', content: '星空码：键盘输入已核对，准备拜访。' },
+    { kind: 'progress', content: '星空码：尝试游戏内粘贴。' },
+    { kind: 'unknown', content: 'unrecognized future message' },
+    { kind: 'success', content: 'done' },
+  ])('never uses a non-failure event as the timeout reason: %j', async entry => {
+    const { TaskResultWaitTimeoutError } = await import('../src/components/connection/callbackCache');
+    mocks.waitTaskBehavior = async taskId => {
+      mocks.callbackListener?.('Node.Action.Starting', {
+        task_id: taskId, focus: { 'Node.Action.Starting': entry },
+      }, STAR_VISIT_INSTANCE_ID);
+      throw new TaskResultWaitTimeoutError(taskId, 135_000);
+    };
+    expect(await startOneClickStarVisit('AB12CD34')).toBe(false);
+    expect(mocks.toastError).toHaveBeenLastCalledWith((await import('@/i18n')).default.t('aggregator.starVisit.timeout'));
+  });
+
   it('does not treat waiting or foreground progress logs as error reasons on unexpected failure or outer timeout', async () => {
     const { TaskResultWaitTimeoutError } = await import('../src/components/connection/callbackCache');
     const i18n = (await import('@/i18n')).default;
@@ -414,7 +427,7 @@ describe('startOneClickStarVisit orchestration', () => {
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': '星空码拜访：请求已发出，等待对方回应。' } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'waiting_response', content: '星空码拜访：请求已发出，等待对方回应。' } } },
         STAR_VISIT_INSTANCE_ID,
       );
       mocks.callbackListener?.(
@@ -433,7 +446,7 @@ describe('startOneClickStarVisit orchestration', () => {
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': '星空码拜访：请求已发出，等待对方回应。' } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'waiting_response', content: '星空码拜访：请求已发出，等待对方回应。' } } },
         STAR_VISIT_INSTANCE_ID,
       );
       throw new TaskResultWaitTimeoutError(taskId, 135_000);
@@ -448,12 +461,12 @@ describe('startOneClickStarVisit orchestration', () => {
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': '星空码拜访：请求已发出，等待对方回应。' } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'waiting_response', content: '星空码拜访：请求已发出，等待对方回应。' } } },
         STAR_VISIT_INSTANCE_ID,
       );
       mocks.callbackListener?.(
         'Node.Action.Starting',
-        { task_id: taskId, focus: { 'Node.Action.Starting': pythonTimeout } },
+        { task_id: taskId, focus: { 'Node.Action.Starting': { kind: 'failure', content: pythonTimeout } } },
         STAR_VISIT_INSTANCE_ID,
       );
       throw new TaskResultWaitTimeoutError(taskId, 135_000);

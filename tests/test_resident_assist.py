@@ -1,6 +1,7 @@
 """Offline unit tests for resident assist performance optimizations & Footprints/Encyclopedia auto-claim."""
 from __future__ import annotations
 
+from functools import partial
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+import pytest
 
 from maapetit.agent.game_view import GameViewport, anchor_roi, hud_x, panel_x
 from maapetit.agent.claim_assist import (
@@ -903,14 +905,19 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertEqual(keys, [27, 27])
         self.assertEqual(clicks, [(625, 557), (640, 675)])
 
-    def test_collection_value_page_stops_without_clicking_badges_when_user_leaves_to_phone(self) -> None:
-        # Place a real orange gift badge on a non-encyclopedia screen (e.g. Phone menu) and verify
-        # leaving 万象收藏值 aborts cleanly without clicking the badge or sending Esc.
-        badge_tpl = cv2.imread(str(ROOT / "resource" / "image" / "ui" / "gift_badge.png"))
-        self.assertIsNotNone(badge_tpl)
+    def _phone_with_badge(self):
+        # Use the same template loader as the live detector, including non-ASCII paths.
+        badge_tpl = self.vision.badge_template
+        assert badge_tpl is not None
         phone_screen = np.full((720, 1280, 3), (235, 240, 245), dtype=np.uint8)
         bh, bw = badge_tpl.shape[:2]
         phone_screen[284 : 284 + bh, 177 : 177 + bw] = badge_tpl
+        return badge_tpl, phone_screen
+
+    def test_collection_value_page_stops_without_clicking_badges_when_user_leaves_to_phone(self) -> None:
+        # Place a real orange gift badge on a non-encyclopedia screen (e.g. Phone menu) and verify
+        # leaving 万象收藏值 aborts cleanly without clicking the badge or sending Esc.
+        badge_tpl, phone_screen = self._phone_with_badge()
 
         clock = [0.0]
         clicks: list[tuple[int, int]] = []
@@ -941,12 +948,8 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         # Reproduce real log (19:32:55-19:32:58): after claiming one milestone on 万象收藏值,
         # user exits to the Phone menu while post_claim_settle_left > 0. Must not click the
         # Phone's orange gift badge or double-count claimed.
-        badge_tpl = cv2.imread(str(ROOT / "resource" / "image" / "ui" / "gift_badge.png"))
-        self.assertIsNotNone(badge_tpl)
         value_screen = np.full((720, 1280, 3), (120, 195, 235), dtype=np.uint8)
-        phone_screen = np.full((720, 1280, 3), (235, 240, 245), dtype=np.uint8)
-        bh, bw = badge_tpl.shape[:2]
-        phone_screen[284 : 284 + bh, 177 : 177 + bw] = badge_tpl
+        badge_tpl, phone_screen = self._phone_with_badge()
 
         stage = ["value_claimable"]
         clock = [0.0]
@@ -1000,6 +1003,21 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             self.assertEqual(exp_opts["option"][opt_key]["default_case"], "No")
             self.assertIn(node_key, exp_pipe)
             self.assertEqual(exp_pipe[node_key]["custom_action_param"], {"value": False})
+
+    def test_rhythm_audio_option_wired(self) -> None:
+        exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
+        exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))
+        self.assertIn("AssistRhythmAudio", exp_opts["global_option"])
+        rhythm_setting = next(s for s in exp_opts["setting"] if s["name"] == "rhythm_assist")
+        self.assertEqual(rhythm_setting["option"], ["AssistRhythmAudio"])
+        option = exp_opts["option"]["AssistRhythmAudio"]
+        self.assertEqual(option["default_case"], "Yes")
+        values = {
+            case["name"]: case["pipeline_override"]["MaaPetit_Assist_Rhythm_Audio"]["custom_action_param"]["value"]
+            for case in option["cases"]
+        }
+        self.assertEqual(values, {"Yes": True, "No": False})
+        self.assertEqual(exp_pipe["MaaPetit_Assist_Rhythm_Audio"]["custom_action_param"], {"value": True})
 
     def test_swipe_controller_fast_ease_out_and_end_hold_suppresses_scrollrect_inertia(self) -> None:
         import math
@@ -1893,6 +1911,19 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             )
 
 
+def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
+    # Simulate Unity closing bubble spring-bounce around bottom-center pivot (640, 685).
+    cx, cy = 640.0, 685.0
+    mat = np.array(
+        [
+            [scale, 0.0, cx * (1.0 - scale)],
+            [0.0, scale, cy * (1.0 - scale)],
+        ],
+        dtype=np.float32,
+    )
+    return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
 def _make_dialogue_text_frame(seed: int) -> np.ndarray:
     """Create a 1280x720 frame with a distinct dark-ink bar inside the dialogue bubble interior."""
     frame = np.full((720, 1280, 3), (212, 234, 236), dtype=np.uint8)
@@ -1978,6 +2009,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             @staticmethod
             def monotonic() -> float:
                 return clock[0]
+
+            # The rhythm session clock (frame times for the rhythm assist).
+            perf_counter = monotonic
 
             @staticmethod
             def sleep(sec: float) -> None:
@@ -2643,18 +2677,6 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                         frame[y + 15 : y + 18, x : x + 14] = (55, 65, 80)
             return frame
 
-        def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
-            # Simulate Unity closing bubble spring-bounce around bottom-center pivot (640, 685).
-            cx, cy = 640.0, 685.0
-            mat = np.array(
-                [
-                    [scale, 0.0, cx * (1.0 - scale)],
-                    [0.0, scale, cy * (1.0 - scale)],
-                ],
-                dtype=np.float32,
-            )
-            return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
         base_3line = _render_multiline((16, 16, 12))
         sig_base = Exploration._bubble_text_sig(base_3line)
         for bounce_scale in (1.012, 1.024, 1.032):
@@ -2697,14 +2719,6 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                         f[y : y + 18, x + 5 : x + 8] = (55, 65, 80)
                         f[y + 14 : y + 17, x : x + 14] = (55, 65, 80)
             return f
-
-        def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
-            cx, cy = 640.0, 685.0
-            mat = np.array(
-                [[scale, 0.0, cx * (1.0 - scale)], [0.0, scale, cy * (1.0 - scale)]],
-                dtype=np.float32,
-            )
-            return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
         d1_partial = _make_bubble((6,))
         d1_full = _make_bubble((16, 16, 12))
@@ -2749,6 +2763,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             @staticmethod
             def monotonic() -> float:
                 return clock[0]
+
+            # The rhythm session clock (frame times for the rhythm assist).
+            perf_counter = monotonic
 
             @staticmethod
             def sleep(sec: float) -> None:
@@ -2888,7 +2905,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertTrue(1.50 <= advances[3] < 1.65, f"expected D2 teardrop: {advances}")
 
 
-class TestHudFootprintsAutoClaim(unittest.TestCase):
+class _HudFootprintsCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision = CollectionAssistVision()
@@ -2903,6 +2920,8 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         frame[y0 : y0 + th, x0 : x0 + tw] = tpl
         return frame
 
+
+class TestHudFootprintsAutoClaim(_HudFootprintsCase):
     def test_hud_badge_zero_ocr_when_absent_and_rejects_non_footprints(self) -> None:
         from maapetit.agent.claim_assist import find_hud_footprints_badge
 
@@ -3118,21 +3137,30 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         self.assertIn("CoastalFishing_AutoClaimFootprints", tasks["fishing_coastal"]["option"])
 
 
-class TestHudFootprintsScheduledClaim(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.vision = CollectionAssistVision()
+@pytest.mark.parametrize("raw, expected", [
+    (None, (5, 50, True)),
+    ("", (5, 50, True)),
+    ("   ", (5, 50, True)),
+    ("05:50", (5, 50, True)),
+    ("5:50", (5, 50, True)),
+    (" 23:45 ", (23, 45, True)),
+    ("00:00", (0, 0, True)),
+    ("06:00", (6, 0, True)),
+    ("05：50", (5, 50, True)),
+    ("24:00", (5, 50, False)),
+    ("05:60", (5, 50, False)),
+    ("5:5", (5, 50, False)),
+    ("abc", (5, 50, False)),
+    (123, (5, 50, False)),
+    (True, (5, 50, False)),
+])
+def test_parse_footprints_claim_time(raw, expected):
+    from maapetit.agent.claim_assist import parse_footprints_claim_time
 
-    def _frame_with_hud_badge(self, bx: int, by: int, *, width: int = 1280) -> np.ndarray:
-        frame = np.full((720, width, 3), (95, 75, 45), dtype=np.uint8)
-        tpl = self.vision.badge_template
-        assert tpl is not None
-        th, tw = tpl.shape[:2]
-        x0 = bx - tw // 2
-        y0 = by - th // 2
-        frame[y0 : y0 + th, x0 : x0 + tw] = tpl
-        return frame
+    assert parse_footprints_claim_time(raw) == expected
 
+
+class TestHudFootprintsScheduledClaim(_HudFootprintsCase):
     def _make_stub_runtime(
         self,
         *,
@@ -3200,7 +3228,6 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
             FOOTPRINTS_CLAIM_MODE_SCHEDULED,
             HudFootprintsClaimState,
             normalize_footprints_claim_mode,
-            parse_footprints_claim_time,
             warn_if_invalid_scheduled_footprints_time,
         )
 
@@ -3209,26 +3236,6 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
         self.assertEqual(normalize_footprints_claim_mode("unknown"), FOOTPRINTS_CLAIM_MODE_REALTIME)
         self.assertEqual(normalize_footprints_claim_mode("scheduled"), FOOTPRINTS_CLAIM_MODE_SCHEDULED)
         self.assertEqual(normalize_footprints_claim_mode(" SCHEDULED "), FOOTPRINTS_CLAIM_MODE_SCHEDULED)
-
-        for raw, expected in (
-            (None, (5, 50, True)),
-            ("", (5, 50, True)),
-            ("   ", (5, 50, True)),
-            ("05:50", (5, 50, True)),
-            ("5:50", (5, 50, True)),
-            (" 23:45 ", (23, 45, True)),
-            ("00:00", (0, 0, True)),
-            ("06:00", (6, 0, True)),
-            ("05：50", (5, 50, True)),
-            ("24:00", (5, 50, False)),
-            ("05:60", (5, 50, False)),
-            ("5:5", (5, 50, False)),
-            ("abc", (5, 50, False)),
-            (123, (5, 50, False)),
-            (True, (5, 50, False)),
-        ):
-            with self.subTest(raw=raw):
-                self.assertEqual(parse_footprints_claim_time(raw), expected)
 
         legacy_state = HudFootprintsClaimState.from_params({"auto_claim_footprints": True})
         self.assertEqual(legacy_state.mode, FOOTPRINTS_CLAIM_MODE_REALTIME)
@@ -3308,59 +3315,33 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
         hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
         fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
         rt = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
-        cur_dt = [datetime(2026, 4, 10, 22, 0, 0, tzinfo=SERVER_TIMEZONE)]
-        mono = [100.0]
+        cur_dt = datetime(2026, 4, 10, 22, 0, 0, tzinfo=SERVER_TIMEZONE)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_SCHEDULED, scheduled_time="05:50")
 
-            # 1. Before 05:50 (even with bright badge): skipped without opening UI.
-            self.assertFalse(
-                is_scheduled_footprints_claim_due(
-                    state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
-            )
-            res_early = maybe_claim_hud_footprints(
-                rt,
-                hud_badged,
-                self.vision,
-                state,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
+            timing = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_dt,
                 account_key="CN:1001",
                 state_root=root,
             )
+            is_due = partial(is_scheduled_footprints_claim_due, **timing)
+            claim = partial(maybe_claim_hud_footprints, rt, **timing)
+
+            # 1. Before 05:50 (even with bright badge): skipped without opening UI.
+            self.assertFalse(is_due(state))
+            res_early = claim(hud_badged, self.vision, state)
             self.assertFalse(res_early.triggered)
             self.assertEqual(res_early.reason, "not_due")
             self.assertEqual(rt.keys, [])
 
             # 2. At 05:50 (even without badge): opens Footprints, claims, closes, persists for CN:1001.
-            cur_dt[0] = datetime(2026, 4, 11, 5, 50, 0, tzinfo=SERVER_TIMEZONE)
-            self.assertTrue(
-                is_scheduled_footprints_claim_due(
-                    state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
-            )
+            cur_dt = datetime(2026, 4, 11, 5, 50, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_due(state))
             with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(2, 1)):
-                res_due = maybe_claim_hud_footprints(
-                    rt,
-                    hud_clean,
-                    self.vision,
-                    state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
+                res_due = claim(hud_clean, self.vision, state)
             self.assertTrue(res_due.triggered)
             self.assertEqual(res_due.reason, "claimed")
             self.assertEqual(res_due.total_claimed, 3)
@@ -3372,27 +3353,10 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
             self.assertIn("2026-04-10", persisted["accounts"]["CN:1001"][FOOTPRINTS_SCHEDULED_STATE_KEY])
 
             # 3. Task restart / mode switch on same game day & same account -> skipped via persisted state.
-            cur_dt[0] = datetime(2026, 4, 11, 5, 55, 0, tzinfo=SERVER_TIMEZONE)
+            cur_dt = datetime(2026, 4, 11, 5, 55, 0, tzinfo=SERVER_TIMEZONE)
             restarted_state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_SCHEDULED, scheduled_time="05:50")
-            self.assertFalse(
-                is_scheduled_footprints_claim_due(
-                    restarted_state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
-            )
-            res_dup = maybe_claim_hud_footprints(
-                rt,
-                hud_badged,
-                self.vision,
-                restarted_state,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
-                account_key="CN:1001",
-                state_root=root,
-            )
+            self.assertFalse(is_due(restarted_state))
+            res_dup = claim(hud_badged, self.vision, restarted_state)
             self.assertFalse(res_dup.triggered)
             self.assertEqual(res_dup.reason, "already_claimed_today")
             self.assertEqual(len(rt.keys), 2)
@@ -3400,42 +3364,16 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
             # 4. Different account (CN:2002) on same game day -> isolated and still claims once.
             acct_b_state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_SCHEDULED, scheduled_time="05:50")
             with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 0)):
-                res_b = maybe_claim_hud_footprints(
-                    rt,
-                    hud_clean,
-                    self.vision,
-                    acct_b_state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:2002",
-                    state_root=root,
-                )
+                res_b = claim(hud_clean, self.vision, acct_b_state, account_key="CN:2002")
             self.assertTrue(res_b.triggered)
             self.assertEqual(res_b.reason, "claimed")
 
             # 5. Daily reset at 06:00 -> not due yet; next day late start 05:52 catch-up claims cleanly.
-            cur_dt[0] = datetime(2026, 4, 11, 6, 0, 0, tzinfo=SERVER_TIMEZONE)
-            self.assertFalse(
-                is_scheduled_footprints_claim_due(
-                    state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
-            )
-            cur_dt[0] = datetime(2026, 4, 12, 5, 52, 0, tzinfo=SERVER_TIMEZONE)
+            cur_dt = datetime(2026, 4, 11, 6, 0, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_due(state))
+            cur_dt = datetime(2026, 4, 12, 5, 52, 0, tzinfo=SERVER_TIMEZONE)
             with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 2)):
-                res_next = maybe_claim_hud_footprints(
-                    rt,
-                    hud_clean,
-                    self.vision,
-                    state,
-                    now_fn=lambda: mono[0],
-                    server_now_fn=lambda: cur_dt[0],
-                    account_key="CN:1001",
-                    state_root=root,
-                )
+                res_next = claim(hud_clean, self.vision, state)
             self.assertTrue(res_next.triggered)
             self.assertEqual(res_next.reason, "claimed")
             self.assertEqual(res_next.claimed_daily, 2)
@@ -3542,65 +3480,28 @@ class TestHudFootprintsScheduledClaim(unittest.TestCase):
                 scheduled_max_retries=2,
                 scheduled_retry_cooldown_s=60.0,
             )
-            r1 = maybe_claim_hud_footprints(
-                rt_fail_open,
-                hud_clean,
-                self.vision,
-                state_open,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
-                account_key="CN:1001",
-                state_root=root,
-            )
-            self.assertTrue(r1.triggered)
-            self.assertEqual(r1.reason, "open_failed")
-            self.assertFalse(
-                is_scheduled_footprints_claimed_today(
-                    day_key="2026-04-10", account_key="CN:1001", root=root
-                )
-            )
-
-            mono[0] = 120.0
-            r_cd = maybe_claim_hud_footprints(
-                rt_fail_open,
-                hud_clean,
-                self.vision,
-                state_open,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
-                account_key="CN:1001",
-                state_root=root,
-            )
-            self.assertFalse(r_cd.triggered)
-            self.assertEqual(r_cd.reason, "retry_cooldown")
-
-            mono[0] = 170.0
-            r2 = maybe_claim_hud_footprints(
-                rt_fail_open,
-                hud_clean,
-                self.vision,
-                state_open,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
-                account_key="CN:1001",
-                state_root=root,
-            )
-            self.assertTrue(r2.triggered)
-            self.assertEqual(r2.reason, "open_failed")
-
-            mono[0] = 300.0
-            r3 = maybe_claim_hud_footprints(
-                rt_fail_open,
-                hud_clean,
-                self.vision,
-                state_open,
-                now_fn=lambda: mono[0],
-                server_now_fn=lambda: cur_dt[0],
-                account_key="CN:1001",
-                state_root=root,
-            )
-            self.assertFalse(r3.triggered)
-            self.assertEqual(r3.reason, "retry_exhausted")
+            for now, triggered, reason in (
+                (100.0, True, "open_failed"),
+                (120.0, False, "retry_cooldown"),
+                (170.0, True, "open_failed"),
+                (300.0, False, "retry_exhausted"),
+            ):
+                with self.subTest(now=now, reason=reason):
+                    mono[0] = now
+                    result = maybe_claim_hud_footprints(
+                        rt_fail_open, hud_clean, self.vision, state_open,
+                        now_fn=lambda: mono[0],
+                        server_now_fn=lambda: cur_dt[0],
+                        account_key="CN:1001",
+                        state_root=root,
+                    )
+                    self.assertEqual(result.triggered, triggered)
+                    self.assertEqual(result.reason, reason)
+                    self.assertFalse(
+                        is_scheduled_footprints_claimed_today(
+                            day_key="2026-04-10", account_key="CN:1001", root=root
+                        )
+                    )
 
             # 2. Close failure: does not mark done, retries after cooldown and completes once close succeeds.
             rt_fail_close = self._make_stub_runtime(

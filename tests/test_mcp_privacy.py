@@ -224,6 +224,28 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
                 },
             })
 
+    def test_save_config_only_backs_up_sealed_serverchan_send_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "mxu-MaaPetit.json"
+            backups = root / "ai-backups"
+            channel = {"type": "serverChanMax", "id": "max"}
+            previous = {"settings": {"externalNotification": {"configs": [channel]}}}
+            with mock.patch.multiple(mcp_server, DATA_DIR=root, CONFIG=cfg, BACKUPS=backups):
+                for key in ("scx-475415-AbCdEfGhIjKlMnOpQrStUvWx", "enc:v1:legacy"):
+                    channel["sendKey"] = key
+                    cfg.write_text(json.dumps(previous), encoding="utf-8")
+                    with self.assertRaises(mcp_server.ToolError):
+                        mcp_server.save_config({})
+                    self.assertEqual(json.loads(cfg.read_text(encoding="utf-8")), previous)
+                    self.assertEqual(list(backups.iterdir()), [])
+
+                channel["sendKey"] = "enc:v2:sealed"
+                cfg.write_text(json.dumps(previous), encoding="utf-8")
+                mcp_server.save_config({})
+                backup, = backups.glob("*.json")
+                self.assertEqual(json.loads(backup.read_text(encoding="utf-8")), previous)
+
     def test_save_config_succeeds_when_data_dir_is_outside_root(self):
         with tempfile.TemporaryDirectory() as root_tmp, tempfile.TemporaryDirectory() as data_tmp:
             fake_root = Path(root_tmp)

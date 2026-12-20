@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { afterEach, expect, it, vi } from 'vitest';
-import { beginSubscriptionNotification } from '@/components/app/subscriptionNotifications/subscriptionNotification';
+import { beginSubscriptionNotification, createSubscriptionService } from '@/services/subscriptionNotification';
 import { automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
 const { begin, finish } = vi.hoisted(() => ({ begin: vi.fn(() => 1), finish: vi.fn() }));
@@ -57,4 +57,39 @@ it('keeps recorded outcomes in host history when the plan has a request ID', asy
   });
   expect(begin).not.toHaveBeenCalled();
   expect(finish).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('settles mixed receipts independently of reply order (reverse %s)', async reverse => {
+  const recipients = ['__legacy_channel_idx_0__', '__explicit__:__legacy_channel_idx_0__']
+    .map(id => ({ id, type: 'customWebhook' }));
+  const replies = recipients.map((r, i) => ({ ...r, success: i === 1, status: i ? 'accepted' : 'failed' }));
+  vi.mocked(invoke).mockResolvedValueOnce({ token: 'p', recipients })
+    .mockResolvedValueOnce(reverse ? [...replies].reverse() : replies);
+  const plan = await beginSubscriptionNotification('shopping');
+  expect(await plan?.submit('title', 'body')).toMatchObject({ outcome: 'accepted', receipts: replies });
+  expect(finish).toHaveBeenCalledTimes(1);
+});
+
+it('leaves ambiguous old-host receipts unconfirmed', async () => {
+  const r = { id: '__legacy_channel_idx_0__', type: 'customWebhook' };
+  vi.mocked(invoke).mockResolvedValueOnce({ token: 'p', recipients: [r, r] })
+    .mockResolvedValueOnce([{ ...r, success: false, status: 'failed' }, { ...r, success: true }]);
+  const plan = await beginSubscriptionNotification('shopping');
+  expect(await plan?.submit('title', 'body')).toMatchObject({
+    outcome: 'unconfirmed', receipts: [{ status: 'unknown' }, { status: 'unknown' }],
+  });
+});
+
+it('keeps a new host recipient independent of the subscription producer', async () => {
+  const recipient = { type: 'fixture', id: 'isolated' };
+  const ipc = vi.fn()
+    .mockResolvedValueOnce({ token: 'plan', requestId: 'request', recipients: [recipient] })
+    .mockResolvedValueOnce([{ ...recipient, success: true }]);
+  const plan = await createSubscriptionService(ipc)('shopping');
+  expect(await plan?.submit('title', 'message')).toMatchObject({
+    requestId: 'request', outcome: 'accepted', receipts: [{ ...recipient, status: 'accepted' }],
+  });
+  expect(ipc).toHaveBeenLastCalledWith('submit_subscription_notification', {
+    token: 'plan', title: 'title', body: 'message',
+  });
 });

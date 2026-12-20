@@ -50,15 +50,23 @@ export function buildFishingStatsApiPath(
   return `${basePath}?accountKey=${encodeURIComponent(key)}`;
 }
 
-/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号显示脱敏后的标识。 */
-export function localizeFishingAccountLabel(key: string, label: string | null | undefined): string {
+/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号默认沿用全站中间位脱敏（`100***001`），显式揭示时显示原样。 */
+export function localizeFishingAccountLabel(
+  key: string,
+  label: string | null | undefined,
+  revealUid = false,
+): string {
   if (key === 'default') return i18n.t('stats.page.account.default');
-  return maskUidInText(label ?? key);
+  const raw = label ?? key;
+  return revealUid ? raw : maskUidInText(raw);
 }
 
-/** 格式化账号下拉选项文案。 */
-export function formatFishingAccountOption(account: FishingStatsAccount): string {
-  const label = localizeFishingAccountLabel(account.key, account.label);
+/** 格式化账号下拉选项文案；`revealUid` 为真时暂时显示完整 UID。 */
+export function formatFishingAccountOption(
+  account: FishingStatsAccount,
+  revealUid = false,
+): string {
+  const label = localizeFishingAccountLabel(account.key, account.label, revealUid);
   if (account.days_count > 0) {
     return i18n.t('stats.page.account.option', { label, days: account.days_count });
   }
@@ -92,6 +100,7 @@ export interface FishingClearTarget {
 export function resolveClearAccountTarget(
   data: { selected_key?: string | null; accounts?: readonly FishingStatsAccount[] } | null | undefined,
   selectedAccountKey: string | null | undefined,
+  revealUid = false,
 ): FishingClearTarget | null {
   const loadedKey = data?.selected_key?.trim();
   if (!loadedKey) return null;
@@ -100,7 +109,7 @@ export function resolveClearAccountTarget(
   }
   const accounts = data?.accounts ?? [];
   const rawLabel = accounts.find((acc) => acc.key === loadedKey)?.label ?? null;
-  const label = rawLabel === null ? null : localizeFishingAccountLabel(loadedKey, rawLabel);
+  const label = rawLabel === null ? null : localizeFishingAccountLabel(loadedKey, rawLabel, revealUid);
   const isScoped = accounts.length > 1 || loadedKey !== 'default';
   return { key: loadedKey, label, isScoped };
 }
@@ -166,6 +175,7 @@ export function resolveRemovableUidTarget(
   fishingData: { selected_key?: string | null; accounts?: readonly FishingStatsAccount[] } | null | undefined,
   harvestData: { selected_key?: string | null; accounts?: readonly FishingStatsAccount[] } | null | undefined,
   selectedAccountKey: string | null | undefined,
+  revealUid = false,
 ): RemovableUidTarget | null {
   const candidate =
     selectedAccountKey?.trim() ||
@@ -180,6 +190,6 @@ export function resolveRemovableUidTarget(
   const matchedAcc =
     fishingData?.accounts?.find((acc) => acc.key === candidate) ??
     harvestData?.accounts?.find((acc) => acc.key === candidate);
-  const label = localizeFishingAccountLabel(candidate, matchedAcc?.label ?? `UID ${uid}`);
+  const label = localizeFishingAccountLabel(candidate, matchedAcc?.label ?? `UID ${uid}`, revealUid);
   return { key: candidate, uid, label };
 }

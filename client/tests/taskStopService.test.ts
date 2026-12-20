@@ -1,74 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  updateInstance: vi.fn(),
-  setInstanceTaskStatus: vi.fn(),
-  setInstanceCurrentTaskId: vi.fn(),
-  clearScheduleExecution: vi.fn(),
-  apiGet: vi.fn(),
-  isTauri: vi.fn(() => false),
-  projectInterface: { agent: { child_exec: 'python', child_args: [] } } as Record<string, unknown> | null,
-}));
-
-vi.mock('@/stores/appStore', () => ({
-  useAppStore: {
-    getState: () => ({
-      projectInterface: mocks.projectInterface,
-      instances: [{ id: "inst-1", activeRunId: "A" }],
-      updateInstance: mocks.updateInstance,
-      setInstanceTaskStatus: mocks.setInstanceTaskStatus,
-      setInstanceCurrentTaskId: mocks.setInstanceCurrentTaskId,
-      clearScheduleExecution: mocks.clearScheduleExecution,
-    }),
-  },
-}));
-
-vi.mock('@/utils/paths', () => ({
-  isTauri: mocks.isTauri,
-}));
-
-vi.mock('@/utils/backendApi', () => ({
-  apiGet: mocks.apiGet,
-  apiPost: vi.fn(),
-  apiPut: vi.fn(),
-  apiDelete: vi.fn(),
-  getApiBase: vi.fn(() => 'http://127.0.0.1:12701/api'),
-}));
-
-vi.mock('@/utils/logger', () => {
-  const noop = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
-  return {
-    createLogger: () => noop,
-    loggers: { task: noop, maa: noop, app: noop, config: noop },
-  };
-});
-
+import { useAppStore } from '@/stores/appStore';
+// The @ alias resolves to a Vitest stub. Exercise the actual WebUI transport here.
 import { maaService } from '../src/services/maaService';
-import {
-  stopInstanceTasks,
-} from '@/services/taskStopService';
+import { stopInstanceTasks } from '@/services/taskStopService';
 
 describe('taskStopService & maaService.isRunning (Issue #207)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.clearAllMocks();
-    mocks.projectInterface = { agent: { child_exec: 'python', child_args: [] } };
-    mocks.isTauri.mockReturnValue(false);
+    useAppStore.setState({
+      instances: [{ id: 'inst-1', name: 'Flow', selectedTasks: [], isRunning: true, activeRunId: 'A' }],
+    });
   });
 
   afterEach(() => {
+    useAppStore.setState(useAppStore.getInitialState(), true);
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
   it('propagates network/HTTP errors in WebUI maaService.isRunning instead of returning false', async () => {
-    mocks.apiGet.mockRejectedValueOnce(new Error('HTTP 500'));
-    await expect(maaService.isRunning('inst-1')).rejects.toThrow('HTTP 500');
-
-    mocks.apiGet.mockResolvedValueOnce({ instances: { 'inst-1': { is_running: true } } });
+    vi.stubGlobal('window', { location: { host: 'localhost' } });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response('unavailable', { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ instances: { 'inst-1': { is_running: true } } }))
+      .mockResolvedValueOnce(Response.json({ instances: { 'inst-1': { is_running: false } } })));
+    await expect(maaService.isRunning('inst-1')).rejects.toThrow('500');
     await expect(maaService.isRunning('inst-1')).resolves.toBe(true);
-
-    mocks.apiGet.mockResolvedValueOnce({ instances: { 'inst-1': { is_running: false } } });
     await expect(maaService.isRunning('inst-1')).resolves.toBe(false);
   });
 
@@ -100,9 +59,12 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
     vi.spyOn(maaService, 'getAllStates').mockResolvedValue({
       instances: { 'inst-1': { isRunning: true, activeRun: { id: 'B' } } },
     } as Awaited<ReturnType<typeof maaService.getAllStates>>);
-    expect(await stopInstanceTasks('inst-1')).toBe(false);
+    useAppStore.setState({
+      instances: [{ ...useAppStore.getState().instances[0], activeRunId: 'B' }],
+    });
+    expect(await stopInstanceTasks('inst-1', 'A')).toBe(false);
     expect(stop).toHaveBeenCalledExactlyOnceWith('inst-1', 'A');
-    expect(mocks.updateInstance).not.toHaveBeenCalled();
+    expect(useAppStore.getState().instances[0]).toMatchObject({ isRunning: true, activeRunId: 'B' });
   });
 
   it('fails closed when the host cannot confirm release', async () => {

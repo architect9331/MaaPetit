@@ -221,6 +221,11 @@ impl Filter {
     // MaaFramework embeds JSON after log prefixes such as [req=...].
     // Consume complete values, never splice placeholders into JSON syntax.
     pub(super) fn line(&self, line: &str) -> String {
+        // Old clients logged an unrestricted channel ID and channel type.
+        // Neither field can safely be reconstructed from free-form text.
+        if line.contains("notification_blocked_sealed_secret channel_id=") {
+            return "notification_blocked_sealed_secret [REDACTED]".into();
+        }
         // Remove quoted window attributes before interpreting JSON in titles.
         let line = self.window.replace_all(line, r#"$1"[WINDOW]""#);
         let mut rest: &str = line.as_ref();

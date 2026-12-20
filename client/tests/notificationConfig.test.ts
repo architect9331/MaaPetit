@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
-import {
-  loadExternalNotificationSettings,
-  serializeExternalNotificationSettings,
-} from '@/utils/notificationConfig';
+import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
+import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 
 describe('external notification config migration and normalization', () => {
   it('drops the old GET setting even when the channel list is malformed', () => {
@@ -249,6 +247,28 @@ describe('external notification config migration and normalization', () => {
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
+  it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
+    const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
+    const project = 'project';
+    const encoded = 'enc:v1:' + encryptSecret(key, `MXU-NOTIFICATION-${project}`);
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+        configs: [
+          { id: 'scm', type: 'serverChanMax', sendKey: encoded },
+          { id: 'bad', type: 'serverChanMax', sendKey: 123 },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    }, project);
+    expect(runtime.configs).toHaveLength(2);
+    expect(runtime.configs[0]).toMatchObject({ type: 'serverChanMax', sendKey: key });
+    expect(runtime.configs[1]).toMatchObject({ type: 'serverChanMax', sendKey: '' });
+
+    const saved = serializeExternalNotificationSettings(runtime);
+    expect(saved.configs[0]).toMatchObject({ type: 'serverChanMax', sendKey: key });
+    expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(runtime);
+  });
+
   it('fills missing defaults and isolates fields with invalid runtime types', () => {
     const missing = loadExternalNotificationSettings({
       externalNotification: {
@@ -309,4 +329,20 @@ it('round-trips an explicit channel opt-out while leaving absent and malformed f
   const saved = serializeExternalNotificationSettings(runtime);
   expect(saved.configs.map((config) => config.enabled)).toEqual([undefined, false, undefined]);
   expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(runtime);
+});
+
+it('preserves the original IDs and excludes explicit duplicates across types', () => {
+  const hook = { type: 'customWebhook', url: 'https://example.org', body: '{}', headers: '' };
+  const reserved = '__legacy_channel_idx_0__';
+  const configs = [hook, { ...hook, id: reserved }, { ...hook, id: '__explicit__:' + reserved },
+    { ...hook, id: 'dup' }, { type: 'qqBot', id: 'dup', appId: '1', appSecret: '2', userOpenid: '3' }];
+  const loaded = loadExternalNotificationSettings({
+    externalNotification: { configs, delivery: { enable: true } },
+  } as AppSettings);
+  const targets = getConfiguredExternalNotificationConfigs(loaded);
+  expect(targets).toHaveLength(3);
+  expect(new Set(targets.map(c => c.id)).size).toBe(3);
+  const saved = serializeExternalNotificationSettings(loaded);
+  expect(saved.configs.map(c => c.id)).toEqual(['', reserved, '__explicit__:' + reserved, 'dup', 'dup']);
+  expect(saved.configs[0]).toMatchObject({ legacyChannelIndex: 0 });
 });

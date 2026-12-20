@@ -664,7 +664,7 @@ def parse_recovery_star_code(params: dict[str, object]) -> str | None:
         raise ValueError("使用指定星空码复位仅支持 Windows 和 macOS。")
     code = normalize_code(params.get("star_code"))
     if not code:
-        raise ValueError("请填写 8 位星空码（仅字母和数字，至少一个字母）。")
+        raise ValueError("请填写有效的星空码，国际服请保留区服前缀。")
     return code
 
 

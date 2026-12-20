@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { isWeixinLab, useWeixinSession } from '@/utils/weixinSession';
-import { Plus } from 'lucide-react';
 import { ClawbotLab } from './ClawbotLab';
 import { WeixinLive } from './WeixinLive';
 
@@ -17,13 +16,11 @@ export function useWeixinPanel(preview: { title: string; content: string }) {
     bound: live && bound,
     automatic: canReceiveAutomatically,
     problem: live ? problem : null,
-    trigger: !existing && (
-      <button type="button" className="mp-btn mp-btn-sm" aria-expanded={open}
-        onClick={() => setOpen(value => !value)}>
-        <Plus className="w-3.5 h-3.5" />
-        <span>{live ? t('notification.addChannel', { name: t('notification.wxName') }) : t('chrome.clawbot.offlineTrigger')}</span>
-      </button>
-    ),
+    add: existing || open ? undefined : {
+      id: 'weixin',
+      label: live ? t('notification.wxName') : t('chrome.clawbot.offlineTrigger'),
+      onSelect: () => setOpen(true),
+    },
     panel: (existing || open) && (live
       ? <WeixinLive key={id} onClose={() => setOpen(false)} />
       : <ClawbotLab preview={preview} onClose={() => setOpen(false)} />),

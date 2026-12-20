@@ -101,7 +101,7 @@ describe('in-app docs center entry points wiring', () => {
   });
 
   it('wires contextual tutorial links in task detail, resident assist, AI assistant, and feedback', () => {
-    const taskItem = read('../src/components/TaskItem.tsx');
+    const taskItem = read('../src/components/task-item/TaskDetailPanel.tsx');
     expect(taskItem).toContain('data-testid="task-detail-docs-link"');
     expect(taskItem).toContain('getTaskDocsPath(task.taskName)');
 

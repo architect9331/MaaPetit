@@ -41,6 +41,8 @@ pub(super) enum Source {
 enum ChannelKind {
     CustomWebhook,
     QqBot,
+    SystemNotification,
+    ServerChanMax,
     ClawbotLive,
     Other,
 }
@@ -50,6 +52,8 @@ impl From<&str> for ChannelKind {
         match kind {
             "customWebhook" => Self::CustomWebhook,
             "qqBot" => Self::QqBot,
+            "systemNotification" => Self::SystemNotification,
+            "serverChanMax" => Self::ServerChanMax,
             "clawbotLive" => Self::ClawbotLive,
             _ => Self::Other,
         }
@@ -147,14 +151,18 @@ impl History {
                 channel.evidence = Some(evidence);
             }
         }
-        for channel in &mut entry.channels {
-            channel.evidence.get_or_insert_with(|| {
+        for (index, channel) in entry.channels.iter_mut().enumerate() {
+            let evidence = channel.evidence.get_or_insert_with(|| {
                 if results.is_some() {
                     DeliveryEvidence::not_attempted()
                 } else {
                     DeliveryEvidence::interrupted()
                 }
             });
+            log::info!(
+                "notification_delivery request_id={} channel_index={} kind={:?} evidence={}",
+                entry.request_id, index, channel.kind, evidence.diagnostic()
+            );
         }
         entry.finished_at = Some(now);
     }
@@ -375,5 +383,43 @@ mod tests {
             .automatic
             .iter()
             .any(|entry| entry.request_id == id));
+    }
+
+    #[tokio::test]
+    async fn server_chan_max_history_keeps_typed_kind_and_hides_key() {
+        let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&path, &path);
+        let key = "scx-123456-not-valid";
+        let target: NotificationConfig = serde_json::from_value(serde_json::json!({
+            "id":"scm-target","type":"serverChanMax","sendKey": key
+        }))
+        .unwrap();
+        let results = track(
+            &config,
+            Uuid::new_v4(),
+            Source::Shopping,
+            None,
+            std::iter::once(("scm-target", "serverChanMax")),
+            async move {
+                maapetit_notification::send_external_notifications_v2(
+                    vec![target],
+                    "购物提醒".into(),
+                    "正文".into(),
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(results.len(), 1);
+        assert!(!results[0].accepted());
+        let history = serde_json::to_value(notification_delivery_history(&config)).unwrap();
+        let channel = &history["automatic"][0]["channels"][0];
+        assert_eq!(channel["type"], "serverChanMax");
+        assert_eq!(channel["status"], "failed");
+        assert_eq!(channel["safeErrorCode"], "invalid_config");
+        let text = history.to_string();
+        assert!(!text.contains(key));
+        assert!(!text.contains("scm-target"));
+        drop(config);
     }
 }

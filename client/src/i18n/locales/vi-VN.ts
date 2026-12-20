@@ -499,7 +499,7 @@ export default {
         "notificationNoListings": "Hiện chưa có tin đăng nào.",
         "notificationNoStarCodes": "Đã tìm thấy tin đăng nhưng không có mã sao nào.",
         "notificationStarCodes": "Mã sao",
-        "notificationSetupNotice": "Bật thông báo bên ngoài và cấu hình WeChat, QQ Bot hoặc Webhook trong Cài đặt thông báo để nhận lời nhắc.",
+        "notificationSetupNotice": "Bật thông báo bên ngoài và cấu hình WeChat, QQ Bot, ServerChan Max hoặc Webhook trong Cài đặt thông báo để nhận lời nhắc.",
         "openNotificationSettings": "Mở Cài đặt thông báo"
     },
     "priceSubscriptions": {
@@ -655,7 +655,7 @@ export default {
       "statusConnecting": "Đang kết nối cửa sổ game…",
       "statusSubmitting": "Đang mở bảng mã sao và gửi yêu cầu ghé thăm…",
       "statusStopping": "Đang hủy ghé thăm bằng mã sao…",
-      "invalidCode": "Mục này không có mã sao 8 ký tự hợp lệ.",
+      "invalidCode": "Mục này không có mã sao hợp lệ.",
       "unavailableDesktopOnly": "Tự động ghé thăm chỉ hỗ trợ trên ứng dụng máy tính.",
       "unavailablePlatform": "Môi trường hiện tại không hỗ trợ tự động ghé thăm (chỉ hỗ trợ Windows desktop).",
       "unavailableResources": "Vui lòng chờ tài nguyên dự án tải xong.",
@@ -669,11 +669,7 @@ export default {
       "succeeded": "Đã đến hành tinh của {{target}}. Bạn có thể thao tác trực tiếp trong game.",
       "cancelled": "Đã hủy ghé thăm bằng mã sao.",
       "timeout": "Hết thời gian chờ xác nhận ghé thăm. Hãy kiểm tra thông báo trong game; không gửi lại yêu cầu.",
-      "failedFallback": "Ghé thăm bằng mã sao chưa hoàn tất. Hãy kiểm tra thông báo trong game rồi thử lại.",
-      "copyConfirmTitle": "Ghi đè bộ nhớ tạm?",
-      "copyConfirmMessage": "Tính năng «Đến ngay» sẽ sao chép mã sao {{code}} vào bộ nhớ tạm và thay thế toàn bộ nội dung hiện có (bao gồm hình ảnh và tệp).",
-      "copyConfirmSkipToday": "Không hỏi lại trong hôm nay",
-      "copyFailed": "Không thể sao chép mã sao vào bộ nhớ tạm, nhưng vẫn sẽ thử ghé thăm."
+      "failedFallback": "Ghé thăm bằng mã sao chưa hoàn tất. Hãy kiểm tra thông báo trong game rồi thử lại."
     },
     "mine": "Bài đăng của bạn",
     "search": "Tìm trong kênh",
@@ -1353,6 +1349,15 @@ export default {
     direction: 'Hướng',
     empty: 'Không có bước nào. Nhấn Thêm bước để thêm một bước.',
     clear: 'Xóa tuyến đường không hợp lệ',
+  },
+  cookingPlanOption: {
+    summaryDishes: '{{count}} món',
+    summaryEmpty: 'Danh sách trống',
+    summaryReserve: 'Giữ lại {{count}} loại',
+    planEmpty: 'Chưa có món nào. Mở danh sách ở trên để thêm món, rồi đặt số phần cần nấu. Khi danh sách trống, nhiệm vụ nấu món đang được chọn trên màn hình nấu ăn.',
+    planHint: 'Đặt số phần là 0 để nấu đến khi hết nguyên liệu. Ô không chọn nguyên liệu sẽ do trò chơi tự đặt. Nếu có bản ghi kho của tài khoản hiện tại, số phần được ước tính theo bản ghi.',
+    reserveEmpty: 'Hãy thêm món vào danh sách công thức trước, rồi chọn nguyên liệu cần giữ lại trong số nguyên liệu các món đó dùng.',
+    clear: 'Xóa và thêm lại',
   },
   optionEditor: {
     flickResetShort: 'Đặt lại',
@@ -2550,7 +2555,11 @@ export default {
       AssistRhythm: {
         label: 'Tự động thử thách nhịp điệu',
         shortLabel: 'Nhịp điệu',
-        hint: 'Đọc bằng hình ảnh các động tác Thử thách nhịp điệu ở Sân khấu Alai và phát lại A/W/D theo nhịp',
+        hint: 'Nhận diện các động tác Thử thách nhịp điệu ở Sân khấu Alai và phát lại A/W/D theo nhịp; mặc định nhận diện âm thanh, tắt công tắc bên dưới để dùng hình ảnh',
+      },
+      AssistRhythmAudio: {
+        label: 'Nhận diện âm thanh',
+        hint: 'Nghe âm thanh trò chơi, đừng tắt tiếng; tắt mục này để dùng nhận diện hình ảnh, độ chính xác có thể thấp hơn.',
       },
       AssistCooking: {
         label: 'Hỗ trợ nấu ăn',
@@ -2757,7 +2766,7 @@ export default {
     proxyAndMirrorsDesc: 'Từ Cài đặt > Cập nhật & Giới thiệu (định dạng URL được kiểm tra khi lưu)',
     customMirrorsHint:
       'Mặc định, bản cập nhật miễn phí cho các mirror chạy đua với GitHub trực tiếp để chọn tuyến nhanh nhất. Cài đặt được lưu trong thư mục người dùng và giữ nguyên qua các lần cập nhật.',
-    customMirrorsInvalid: 'URL không hợp lệ: {{url}} (phải bắt đầu bằng https:// hoặc http://)',
+    customMirrorsInvalid: 'URL không hợp lệ: {{url}} (chỉ hỗ trợ địa chỉ bắt đầu bằng https://)',
   },
 
   // Runtime Task Messages & Hints
@@ -2835,6 +2844,12 @@ export default {
 
   // Flower Hybridization Workbench
   flowerWorkbench: {
+    scanSummary: '{{count}} màu · {{unknown}} thẻ chưa đọc (quét lại)',
+    resumeLayout: 'Tiếp tục',
+    restartLayout: 'Làm lại',
+    resumeWarning: 'Đã kiểm tra tài khoản, vị trí, góc nhìn và hoa đã đặt?',
+    restartWarning: 'Đã dọn sạch khu vực để bắt đầu lại?',
+    trialOnly: 'Đề xuất · chỉ ước tính',
     placement: {
       title: 'Tự động xếp hoa',
       help: 'Hướng dẫn xếp hoa tự động',
@@ -3198,6 +3213,20 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
+    autoCookReserveStars: "Phạm vi sao của {{name}}",
+    autoCookReserveStarsHint: "Ô chọn nguyên liệu này chỉ dùng các mức sao đã chọn; không chọn mức nào thì theo cài đặt sao chung",
+    autoCookReserveStarsGlobal: "Theo cài đặt chung",
+    autoCookReserveLevel: "{{level}} giữ",
+    autoCookReserveLevelNone: "Giữ",
+    autoCookReserveLevelCount: "Số {{name}} {{level}} cần giữ",
+    autoCookReserveNoStars: "Không sao",
+    autoCookReserveHave: "Kho {{count}}",
+    autoCookReserveUsable: "Còn dùng được {{count}}",
+    autoCookReserveOver: "{{level}}: giữ {{keep}} nhưng kho chỉ có {{have}}.",
+    autoCookReserveZero: "{{name}} còn dùng được 0: món chọn nguyên liệu này sẽ dừng ở đây, phần giữ lại không bị dùng.",
+    autoCookReserveQualityOut: "Phẩm chất vượt phạm vi phẩm chất nguyên liệu: ô chọn nó không dùng được.",
+    autoCookReserveLegacy: "Định dạng cũ: giữ tổng {{count}}",
+    autoCookReserveLegacyHint: "Dòng này dùng định dạng cũ (giữ tổng {{count}} cho mọi mức sao), trợ lý vẫn tuân theo tổng này. Sửa bất kỳ mục nào trong dòng sẽ chuyển sang nhập theo từng mức sao; tổng không được tự chia.",
     customSlotTitle: "Chọn nguyên liệu từng ô (tính chi phí & hiệu quả trực tiếp)",
     resetDishCustom: "Khôi phục mặc định",
     customOnlyFilter: "Chỉ xem đã tùy chỉnh ({{count}})",
@@ -3585,6 +3614,8 @@ export default {
         removeUid: 'Xóa UID',
         removeUidHint: 'Xóa tệp thống kê cục bộ của UID này và đặt lại lịch sử nhận dạng để lần chạy sau tự nhận lại UID đúng',
         singleAccountMode: 'Một tài khoản',
+        showUid: 'Hiện đầy đủ UID',
+        hideUid: 'Che các chữ số giữa của UID',
       },
       export: {
         fish: 'Xuất thống kê câu cá cục bộ (JSON)',
