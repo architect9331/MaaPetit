@@ -1,6 +1,6 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, receipt_weixin_id, Plan},
+    automatic_targets::{notification, receipt_weixin_id, Plan, Target},
     delivery_history::{self, Source},
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
@@ -18,29 +18,17 @@ pub(super) enum FishingMode {
 
 impl FishingMode {
     pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
-        let (mode, toggle, interval) = match task["taskName"].as_str()? {
-            "fishing_coastal" => (
-                Self::Coastal,
-                "CoastalFishing_IntervalNotify",
-                "CoastalFishing_IntervalMinutes",
-            ),
-            "fishing_inland_lake" => (
-                Self::InlandLake,
-                "InlandLakeFishing_IntervalNotify",
-                "InlandLakeFishing_IntervalMinutes",
-            ),
-            "fishing_bazaar_bridge" => (
-                Self::BazaarBridge,
-                "BazaarFishing_IntervalNotify",
-                "BazaarFishing_IntervalMinutes",
-            ),
+        let mode = match task["taskName"].as_str()? {
+            "fishing_coastal" => Self::Coastal,
+            "fishing_inland_lake" => Self::InlandLake,
+            "fishing_bazaar_bridge" => Self::BazaarBridge,
             _ => return None,
         };
-        let options = &task["optionValues"];
-        if options[toggle]["value"] != true {
+        let (toggle, input) = maapetit_config::progress_options(task)?;
+        if toggle["value"] != true {
             return None;
         }
-        let raw = options[interval]["values"].get("minutes");
+        let raw = input.and_then(|input| input["values"].get("minutes"));
         let minutes = match raw {
             Some(value) => value.as_str()?.parse::<u64>().ok()?,
             None => 30,
@@ -246,14 +234,14 @@ impl Summary {
     }
 
     pub(super) async fn send(self, config: &AppConfigState, plan: Plan) {
-        self.send_if_current(config, plan, || true).await;
+        self.send_if_current(config, plan, |_| true).await;
     }
 
     pub(super) async fn send_if_current(
         self,
         config: &AppConfigState,
         plan: Plan,
-        current: impl FnOnce() -> bool,
+        current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
     ) {
         self.send_using(config, plan, current, Self::fishing_stats)
             .await;
@@ -263,7 +251,7 @@ impl Summary {
         self,
         config: &AppConfigState,
         plan: Plan,
-        is_current: impl FnOnce() -> bool,
+        is_current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
         load: impl AsyncFnOnce(
             &Self,
             &std::path::Path,
@@ -289,8 +277,11 @@ impl Summary {
                 let current = config.snapshot();
                 let settings = &current.value["settings"];
                 let delivery = &notification(&current)["delivery"];
-                let targets = plan.resolve(config, &current);
-                if targets.is_empty() || !is_current() {
+                if !is_current(&current) {
+                    return Vec::new();
+                }
+                let targets = plan.resolve(config, &current, is_current);
+                if targets.is_empty() {
                     return Vec::new();
                 }
                 let (title, body, qq_markdown) = report.render_delivery(
@@ -299,7 +290,7 @@ impl Summary {
                     delivery["detailLevel"] != "compact",
                     delivery["includeFishingStats"] != false,
                     stats.as_ref(),
-                    targets.iter().any(uses_qq_markdown),
+                    targets.iter().any(|(target, _)| uses_qq_markdown(target)),
                 );
                 dispatch(targets, title, body, qq_markdown).await
             },
@@ -312,14 +303,14 @@ fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool 
     target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
 }
 
-fn prepare_qq_markdown(
-    channels: &mut [maapetit_notification::NotificationConfig],
+fn prepare_qq_markdown<'a>(
+    channels: impl IntoIterator<Item = &'a mut maapetit_notification::NotificationConfig>,
     title: &str,
     body: &str,
     mut markdown: Option<String>,
 ) {
     for target in channels
-        .iter_mut()
+        .into_iter()
         .filter(|target| uses_qq_markdown(target))
     {
         let rendered = markdown.get_or_insert_with(|| {
@@ -330,13 +321,18 @@ fn prepare_qq_markdown(
 }
 
 pub(super) async fn dispatch(
-    mut channels: Vec<maapetit_notification::NotificationConfig>,
+    mut channels: Vec<Target>,
     title: String,
     body: String,
     qq_markdown: Option<String>,
 ) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    prepare_qq_markdown(&mut channels, &title, &body, qq_markdown);
-    maapetit_notification::send_external_notifications_v2(channels, title, body)
+    prepare_qq_markdown(
+        channels.iter_mut().map(|(target, _)| target),
+        &title,
+        &body,
+        qq_markdown,
+    );
+    maapetit_notification::send_automatic_notifications(channels, title, body)
         .await
         .into_iter()
         .map(|receipt| {
@@ -442,7 +438,7 @@ pub(super) async fn radiant(
         };
         if let Some(plan) = Plan::capture(config, &snapshot, Some("sendOnRadiantCatch")) {
             let recipients = plan.recipients();
-            let targets = plan.resolve(config, &config.snapshot());
+            let targets = plan.resolve(config, &config.snapshot(), |_| true);
             delivery_history::track(
                 config,
                 uuid::Uuid::new_v4(),
@@ -453,7 +449,7 @@ pub(super) async fn radiant(
                     // The radiant catch title already includes its own decoration.
                     let markdown = targets
                         .iter()
-                        .any(uses_qq_markdown)
+                        .any(|(target, _)| uses_qq_markdown(target))
                         .then(|| maapetit_notification::report_markdown(&title, &body));
                     dispatch(targets, title, body, markdown).await
                 },
@@ -1179,7 +1175,7 @@ mod tests {
             tree.send_using(
                 &config,
                 plan,
-                || running,
+                move |_| running,
                 async |_, _, _| panic!("unexpected ledger read"),
             )
             .await;
@@ -1190,18 +1186,20 @@ mod tests {
         );
 
         config.commit(revision, settings(true)).unwrap();
-        let alive = std::cell::Cell::new(true);
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let alive = std::sync::Arc::new(AtomicBool::new(true));
+        let status = alive.clone();
         let summary = progress(Some(7));
         let plan = summary.plan(&config).unwrap();
         summary
             .send_using(
                 &config,
                 plan,
-                || alive.get(),
+                move |_| status.load(Ordering::SeqCst),
                 async |summary, root, delivery| {
                     let stats = summary.fishing_stats(root, delivery).await;
                     assert!(stats.is_some());
-                    alive.set(false);
+                    alive.store(false, Ordering::SeqCst);
                     stats
                 },
             )
@@ -1219,6 +1217,125 @@ mod tests {
         let plan = summary.plan(&config).unwrap();
         summary.send(&config, plan).await;
         expect_delivery("Completed", Some("Catches 5 / Casts 6"));
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fishing_interval_must_still_belong_to_the_run_after_stats_and_at_submission() {
+        use crate::runner::ProgressInterval;
+        use axum::{routing::post, Router};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let router = Router::new().route("/", post(move || async move { tx.send(()).unwrap() }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let save = |value| config.commit(config.snapshot().revision, value).unwrap();
+        for (name, prefix, mode) in [
+            ("fishing_coastal", "CoastalFishing", FishingMode::Coastal),
+            (
+                "fishing_inland_lake",
+                "InlandLakeFishing",
+                FishingMode::InlandLake,
+            ),
+            (
+                "fishing_bazaar_bridge",
+                "BazaarFishing",
+                FishingMode::BazaarBridge,
+            ),
+        ] {
+            let toggle = format!("{prefix}_IntervalNotify");
+            let input = format!("{prefix}_IntervalMinutes");
+            let mut task = json!({"id":"fish","taskName":name,"optionValues":{}});
+            task["optionValues"][&toggle] = json!({"value":true});
+            task["optionValues"][&input] = json!({"values":{"minutes":"10"}});
+            let settings = json!({
+                "version":"1.0","instances":[{"id":"test","tasks":[task]}],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[{"type":"customWebhook","id":"stable","url":url,"body":"{}"}]
+                }}
+            });
+            let run = Run::new("test", Trigger::Manual);
+            for change in [
+                "unchanged",
+                "off",
+                "period",
+                "off_on",
+                "period_restored",
+                "other_task",
+                "recreated",
+                "stopped",
+                "queue_only",
+            ] {
+                save(settings.clone());
+                let interval =
+                    ProgressInterval::capture(&config.snapshot(), "test", "fish").unwrap();
+                let running = Arc::new(AtomicBool::new(true));
+                let owner = running.clone();
+                let current = interval.guard("test", "fish", move || owner.load(Ordering::SeqCst));
+                let summary = Summary::progress(mode, run.started_at, &run, Some(7));
+                let plan = summary.plan(&config).unwrap();
+                summary
+                    .send_using(&config, plan, current, async |_, _, _| {
+                        // The report owns the old run while this statistics read is pending.
+                        let mut next = settings.clone();
+                        let tasks = &mut next["instances"][0]["tasks"];
+                        match change {
+                            "off" | "off_on" => {
+                                tasks[0]["optionValues"][&toggle]["value"] = json!(false)
+                            }
+                            "period" | "period_restored" => {
+                                tasks[0]["optionValues"][&input]["values"]["minutes"] = json!("20");
+                            }
+                            "other_task" => tasks[0]["id"] = json!("other"),
+                            "recreated" => *tasks = json!([]),
+                            "stopped" => running.store(false, Ordering::SeqCst),
+                            "queue_only" => tasks[0]["enabled"] = json!(false),
+                            _ => {}
+                        }
+                        save(next);
+                        if matches!(change, "off_on" | "period_restored" | "recreated") {
+                            save(settings.clone());
+                        }
+                        None
+                    })
+                    .await;
+                if matches!(change, "unchanged" | "queue_only") {
+                    assert_eq!(rx.try_recv(), Ok(()), "{name} {change}");
+                }
+                assert!(rx.try_recv().is_err(), "{name} {change}: unexpected POST");
+            }
+
+            // The stats and resolution checks passed. Revoke while the prepared
+            // target is queued. It must not submit even after an immediate undo.
+            let snapshot = config.snapshot();
+            let permit = ProgressInterval::capture(&snapshot, "test", "fish")
+                .unwrap()
+                .guard("test", "fish", || true);
+            let targets = Plan::capture(&config, &snapshot, None)
+                .unwrap()
+                .resolve(&config, &snapshot, permit);
+            assert_eq!(targets.len(), 1);
+            let mut off = settings.clone();
+            off["instances"][0]["tasks"][0]["optionValues"][&toggle]["value"] = json!(false);
+            save(off);
+            save(settings);
+            let result = dispatch(targets, "progress".into(), "old".into(), None).await;
+            assert_eq!(
+                serde_json::to_value(&result[0]).unwrap()["status"],
+                "not_attempted"
+            );
+            assert!(rx.try_recv().is_err(), "{name}: revoked after resolution");
+        }
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
@@ -1260,7 +1377,7 @@ mod tests {
             .send_using(
                 &config,
                 plan,
-                || true,
+                |_| true,
                 async |_, _, delivery| {
                     assert_eq!(delivery["includeFishingStats"], true);
                     let next = config.commit(revision, config_value(true)).unwrap();

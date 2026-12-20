@@ -38,7 +38,7 @@ import {
   type FlowerPlan,
 } from '@/utils/flowerPlan';
 import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
@@ -955,29 +955,38 @@ export function FlowerWorkbenchModal({
     [displayRows, displayCols, displayCells, displayObstacles, displayBoundary, activeRecipe, targetColors],
   );
 
+  const yieldInput = useMemo(() => ({
+    rows: displayRows,
+    cols: displayCols,
+    cells: displayCells,
+    obstacles: displayObstacles,
+    boundaryMode: displayBoundary,
+    targetFamily: activeRecipe?.family,
+    targetColors,
+    baseRate: baseRatePct / 100,
+    guestWaterCount,
+    npcWaterCount,
+  }), [displayRows, displayCols, displayCells, displayObstacles, displayBoundary,
+    activeRecipe?.family, targetColors, baseRatePct, guestWaterCount, npcWaterCount]);
+  const deferredYieldInput = useDeferredValue(yieldInput);
+
   const yieldEstimate = useMemo(
     () =>
-      estimateYieldDistribution(displayRows, displayCols, displayCells, {
-        obstacles: displayObstacles,
-        boundaryMode: displayBoundary,
-        targetFamily: activeRecipe?.family,
-        targetColors,
-        baseRate: baseRatePct / 100,
-        guestWaterCount,
-        npcWaterCount,
-      }),
-    [
-      displayRows,
-      displayCols,
-      displayCells,
-      displayObstacles,
-      displayBoundary,
-      activeRecipe,
-      targetColors,
-      baseRatePct,
-      guestWaterCount,
-      npcWaterCount,
-    ],
+      estimateYieldDistribution(
+        deferredYieldInput.rows,
+        deferredYieldInput.cols,
+        deferredYieldInput.cells,
+        {
+          obstacles: deferredYieldInput.obstacles,
+          boundaryMode: deferredYieldInput.boundaryMode,
+          targetFamily: deferredYieldInput.targetFamily,
+          targetColors: deferredYieldInput.targetColors,
+          baseRate: deferredYieldInput.baseRate,
+          guestWaterCount: deferredYieldInput.guestWaterCount,
+          npcWaterCount: deferredYieldInput.npcWaterCount,
+        },
+      ),
+    [deferredYieldInput],
   );
 
   const handleResizeCustomGarden = (nextRows: number, nextCols: number) => {
@@ -2003,11 +2012,14 @@ export function FlowerWorkbenchModal({
                                               name: getFlowerDisplayName(cell.family, cell.color),
                                               target: info?.targetJudgments ?? 0,
                                               byproduct:
-                                                (info?.byproductJudgments ?? 0) > 0
+                                                ((info?.byproductJudgments ?? 0) > 0
                                                   ? t('flowerWorkbench.cellByproductSuffix', {
                                                       count: info?.byproductJudgments ?? 0,
                                                     })
-                                                  : '',
+                                                  : '') +
+                                                (info?.diagonalFallback
+                                                  ? t('flowerWorkbench.cellDiagonalFallbackSuffix')
+                                                  : ''),
                                             })
                                         : t('flowerWorkbench.emptyCellTooltip')
                                   }
@@ -2344,9 +2356,27 @@ export function FlowerWorkbenchModal({
 
                   {/* 概率分布柱状图 */}
                   <div className="space-y-2 pt-1">
-                    <p className="text-xs font-semibold text-text-secondary">
-                      {t('flowerWorkbench.distributionChartTitle')}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-text-secondary">
+                        {t('flowerWorkbench.distributionChartTitle')}
+                      </p>
+                      <span
+                        className="rounded-md bg-bg-tertiary px-2 py-0.5 text-micro font-medium text-text-secondary tabular-nums"
+                        data-mp-tooltip={
+                          yieldEstimate.estimationMethod === 'exact'
+                            ? t('flowerWorkbench.estimationMethodExactHint')
+                            : t('flowerWorkbench.estimationMethodSampledHint', {
+                                count: yieldEstimate.sampleCount ?? 4096,
+                              })
+                        }
+                      >
+                        {yieldEstimate.estimationMethod === 'exact'
+                          ? t('flowerWorkbench.estimationMethodExact')
+                          : t('flowerWorkbench.estimationMethodSampled', {
+                              count: yieldEstimate.sampleCount ?? 4096,
+                            })}
+                      </span>
+                    </div>
                     <div className="space-y-1.5">
                       {yieldEstimate.distribution.map((bin) => {
                         const pct = Math.max(0, Math.min(100, bin.prob * 100));

@@ -1,11 +1,13 @@
 //! Opt-in, desktop-only iLink verification. Only confirmed sessions enter the system credential store.
+mod delivery;
 mod vault;
+pub(super) use delivery::deliver;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -14,6 +16,7 @@ use tokio::sync::oneshot;
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
 const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
 pub(super) const REVOKED: &str = "微信会话已失效，请解除本地绑定后重新扫码。";
+pub(super) const CONSENT_EXPIRED: &str = "微信自动接收授权已变化。";
 pub(super) const CHANGED: &str = "微信绑定已变更，请重新读取。";
 const INVALID: &str = "微信返回缺少必要字段，已停止。";
 const EXPIRED: &str = "会话已取消或超时，请重新绑定。";
@@ -139,6 +142,9 @@ impl Pending {
 struct ActiveBinding {
     automatic: bool,
     consent_revision: u64,
+    // Prepared requests only borrow the current grant. Revocation, replacement
+    // or unlink drops its sole owner without blocking on the credentials lock.
+    consent: Arc<()>,
     id: String,
     identity: [u8; 32],
 }
@@ -185,14 +191,14 @@ impl Sessions {
         Ok(())
     }
 
-    fn expire_pending(&mut self) {
-        if self.pending.as_ref().is_some_and(|p| p.session.expired()) {
+    fn expire_pending(&mut self, now: Instant) {
+        if self.pending.as_ref().is_some_and(|p| p.session.expired(now)) {
             self.pending = None;
         }
     }
 
     fn begin_poll(&mut self, id: &str) -> Result<(Session, oneshot::Receiver<()>)> {
-        self.expire_pending();
+        self.expire_pending(Instant::now());
         let pending = self
             .pending
             .as_mut()
@@ -207,7 +213,7 @@ impl Sessions {
     }
 
     fn commit_poll(&mut self, session: Session) -> Result<()> {
-        if session.expired()
+        if session.expired(Instant::now())
             || !self
                 .pending
                 .as_ref()
@@ -231,6 +237,7 @@ impl Sessions {
         self.active = Some(ActiveBinding {
             automatic: binding.automatic,
             consent_revision: 0,
+            consent: Arc::new(()),
             id: id.clone(),
             identity: binding.identity(),
         });
@@ -246,7 +253,7 @@ impl Sessions {
             .pending
             .as_ref()
             .map(|p| &p.session)
-            .filter(|s| s.id == id && !s.context.is_empty() && !s.expired())
+            .filter(|s| s.id == id && !s.context.is_empty() && !s.expired(Instant::now()))
             .ok_or(EXPIRED)?;
         let binding = vault::Binding::new(
             s.token.clone(),
@@ -278,8 +285,8 @@ fn masked_owner(owner: &str) -> String {
 static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Session {
-    fn expired(&self) -> bool {
-        self.until.is_some_and(|t| Instant::now() >= t)
+    fn expired(&self, now: Instant) -> bool {
+        self.until.is_some_and(|t| now >= t)
     }
 }
 
@@ -568,6 +575,7 @@ impl ActiveBinding {
     fn set_consent(&mut self, enabled: bool) {
         if self.automatic != enabled {
             self.consent_revision += 1;
+            self.consent = Arc::new(());
             self.automatic = enabled;
         }
     }
@@ -625,20 +633,20 @@ pub(super) async fn prepare(
     id: String,
     text: String,
     manual: bool,
-) -> Result<reqwest::RequestBuilder> {
+) -> Result<(reqwest::RequestBuilder, Option<Weak<()>>)> {
     transaction(move |state| {
-        let id = if !manual {
-            state
+        let (id, consent) = if manual {
+            (id, None)
+        } else {
+            let active = state
                 .active
                 .as_ref()
                 .filter(|active| active.permits_automatic(&id))
-                .ok_or(CHANGED)?
-                .id
-                .clone()
-        } else {
-            id
+                .ok_or(CONSENT_EXPIRED)?;
+            (active.id.clone(), Some(Arc::downgrade(&active.consent)))
         };
-        state.with_binding(&id, |_, binding| binding.text_request(&text, manual))
+        let request = state.with_binding(&id, |_, binding| binding.text_request(&text, manual))?;
+        Ok((request, consent))
     })
     .await
 }
@@ -745,7 +753,7 @@ async fn suspend_active(id: &str) {
 /// 微信 ClawBot 指令通道：当前绑定凭据（正在绑定/验证时暂不轮询）。
 async fn active_bot() -> std::result::Result<Option<(String, String, String, String)>, String> {
     transaction(|state| {
-        state.expire_pending();
+        state.expire_pending(Instant::now());
         if state.pending.is_some() {
             return Ok(None);
         }
@@ -912,7 +920,7 @@ pub fn active_binding_id() -> Option<String> {
 /// 当前活动绑定是否仍是这个 ID（异步指令/统计回复前用于拒绝换绑后的旧请求）。
 pub fn binding_valid(binding_id: &str) -> bool {
     STATE.lock().ok().is_some_and(|mut state| {
-        state.expire_pending();
+        state.expire_pending(Instant::now());
         state.pending.is_none()
             && state
                 .active
@@ -1272,12 +1280,15 @@ mod tests {
     fn automatic_delivery_requires_the_current_consent_even_for_the_same_binding() {
         let mut binding = ActiveBinding {
             consent_revision: 0,
+            consent: Arc::new(()),
             automatic: true,
             id: "bound".into(),
             identity: [0; 32],
         };
         let first = binding.automatic_handle();
+        let prepared = Arc::downgrade(&binding.consent);
         binding.set_consent(true);
+        assert_eq!(prepared.strong_count(), 1);
         assert!(binding.permits_automatic(&first));
         assert!(!binding.permits_automatic("bound"));
         binding.set_consent(false);
@@ -1285,6 +1296,10 @@ mod tests {
         binding.set_consent(true);
         assert!(!binding.permits_automatic(&first));
         assert!(binding.permits_automatic(&binding.automatic_handle()));
+        assert_eq!(prepared.strong_count(), 0);
+        let replacement = Arc::downgrade(&binding.consent);
+        drop(binding);
+        assert_eq!(replacement.strong_count(), 0);
     }
 
     #[test]
@@ -1292,6 +1307,7 @@ mod tests {
         let mut state = Sessions {
             active: Some(ActiveBinding {
                 consent_revision: 0,
+                consent: Arc::new(()),
                 automatic: false,
                 id: "old".into(),
                 identity: [0; 32],
@@ -1334,22 +1350,27 @@ mod tests {
         assert!(!expected_binding_matches(Some("a"), "b"));
     }
 
-    #[test]
-    fn expired_pending_does_not_block_command_polling() {
-    let mut state = Sessions {
-        pending: Some(Pending::new(Session {
-            id: "old".into(),
-            until: Some(Instant::now() - Duration::from_secs(1)),
-            ..Default::default()
-        })),
-        ..Default::default()
-    };
-    state.expire_pending();
-    assert!(state.pending.is_none());
-}
+    #[tokio::test(start_paused = true)]
+    async fn expired_pending_does_not_block_command_polling() {
+        let deadline = tokio::time::Instant::now().into_std() + Duration::from_secs(300);
+        for offset in [Duration::ZERO, Duration::from_nanos(1)] {
+            let mut state = Sessions {
+                pending: Some(Pending::new(Session {
+                    id: "old".into(),
+                    until: Some(deadline),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            state.expire_pending(deadline - Duration::from_nanos(1));
+            assert!(state.pending.is_some());
+            state.expire_pending(deadline + offset);
+            assert!(state.pending.is_none());
+        }
+    }
 
-#[test]
-fn cancelling_poll_releases_wait_and_rejects_late_results() {
+    #[test]
+    fn cancelling_poll_releases_wait_and_rejects_late_results() {
         let mut state = Sessions::default();
         let start = |id: &str| {
             Pending::new(Session {

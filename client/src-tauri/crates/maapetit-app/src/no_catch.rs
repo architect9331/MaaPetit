@@ -18,6 +18,9 @@ impl TaskPreference {
     fn enabled(&self, data: &serde_json::Value) -> bool {
         use serde_json::Value;
         fn unique<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
+            if id.is_empty() {
+                return None;
+            }
             let mut matches = super::options::items(list).iter().filter(|v| v["id"] == id);
             let first = matches.next()?;
             matches.next().is_none().then_some(first)
@@ -129,7 +132,7 @@ fn prepare(
     config: Arc<AppConfigState>,
     run: Uuid,
     task: TaskPreference,
-    current: impl FnOnce() -> bool,
+    current: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Option<impl std::future::Future<Output = ()>> {
     let snapshot = config.snapshot();
     if !task.enabled(&snapshot.value) {
@@ -137,12 +140,19 @@ fn prepare(
     }
     let plan = Plan::capture(&config, &snapshot, None)?;
     let (title, body) = message(task.scene, snapshot.value["settings"]["language"].as_str());
+    let revision = snapshot.no_catch_revision(&task.instance, &task.key);
+    let permitted = move |latest: &maapetit_config::Snapshot| {
+        latest.no_catch_revision(&task.instance, &task.key) == revision
+            && task.enabled(&latest.value)
+            && current()
+    };
     Some(async move {
         let recipients = plan.recipients();
-        let targets = plan.resolve(&config, &config.snapshot());
-        if !task.enabled(&config.snapshot().value) || !current() {
+        let latest = config.snapshot();
+        if !permitted(&latest) {
             return;
         }
+        let targets = plan.resolve(&config, &latest, permitted);
         delivery_history::track(
             &config,
             Uuid::new_v4(),
@@ -213,6 +223,17 @@ mod tests {
     #[tokio::test]
     async fn opted_in_channels_share_one_safe_message() {
         use axum::{routing::post, Json, Router};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        fn opt_out_and_back_in(config: &AppConfigState, index: usize) {
+            let on = config.snapshot();
+            let mut off = (*on.value).clone();
+            off["instances"][0]["tasks"][index]["optionValues"]["SharedFishing_NoCatchNotify"]
+                ["value"] = json!(false);
+            let revision = config.commit(on.revision, off).unwrap();
+            config.commit(revision, (*on.value).clone()).unwrap();
+        }
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -271,12 +292,16 @@ mod tests {
             if revision < 2 {
                 assert!(send.is_none());
             } else {
-                let live = std::cell::Cell::new(true);
-                let stale = prepare(config.clone(), run, preference(FishingScene::Coast), || {
-                    live.get()
-                })
+                let live = Arc::new(AtomicBool::new(true));
+                let status = live.clone();
+                let stale = prepare(
+                    config.clone(),
+                    run,
+                    preference(FishingScene::Coast),
+                    move || status.load(Ordering::SeqCst),
+                )
                 .unwrap();
-                live.set(false);
+                live.store(false, Ordering::SeqCst);
                 stale.await;
                 assert!(rx.try_recv().is_err());
                 send.unwrap().await;
@@ -300,6 +325,20 @@ mod tests {
             }
         }
         assert!(rx.try_recv().is_err());
+        // A rapid opt-out and opt-in must not resurrect an already queued dry spell.
+        for (index, scene) in [
+            FishingScene::Coast,
+            FishingScene::Pond,
+            FishingScene::Bazaar,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stale = prepare(config.clone(), run, preference(scene), || true).unwrap();
+            opt_out_and_back_in(&config, index);
+            stale.await;
+            assert!(rx.try_recv().is_err());
+        }
         let history =
             serde_json::to_value(delivery_history::notification_delivery_history(&config)).unwrap();
         let entries = history["automatic"].as_array().unwrap();
@@ -309,6 +348,24 @@ mod tests {
         assert_eq!(entries[0]["channels"].as_array().unwrap().len(), 2);
         assert!(!history.to_string().contains(&url));
         assert!(!history.to_string().contains("无渔获"));
+
+        // Also invalidate between the first successful check and recipient submission.
+        let first = AtomicBool::new(true);
+        let edit = config.clone();
+        prepare(
+            config.clone(),
+            run,
+            preference(FishingScene::Coast),
+            move || {
+                if first.swap(false, Ordering::SeqCst) {
+                    opt_out_and_back_in(&edit, 0);
+                }
+                true
+            },
+        )
+        .unwrap()
+        .await;
+        assert!(rx.try_recv().is_err());
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
