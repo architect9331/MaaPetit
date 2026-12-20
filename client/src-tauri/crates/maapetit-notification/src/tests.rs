@@ -26,13 +26,23 @@ fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
         for kind in ["customWebhook", "qqBot"] {
             let mut config = delivery_config(kind);
-            let before = chrono::Local::now().format("%m-%d").to_string();
-            let (title, body) = test_message(&mut config, Some(locale));
-            let after = chrono::Local::now().format("%m-%d").to_string();
-            assert!(title.starts_with(&before) || title.starts_with(&after));
+            let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+            let (title, body) = test_message(&mut config, Some(locale), date);
+            assert!(title.starts_with("02-29"));
             assert!(body.contains("MaaPetit"));
             assert!(config.qq_markdown.is_none());
         }
+    }
+}
+
+#[test]
+fn test_title_uses_the_local_calendar_day() {
+    let instant = chrono::DateTime::parse_from_rfc3339("2025-12-31T23:30:00Z").unwrap();
+    for (hours, expected) in [(-8, "12-31"), (8, "01-01")] {
+        let zone = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+        let date = instant.with_timezone(&zone).date_naive();
+        let (title, _) = test_message(&mut delivery_config("qqBot"), Some("en-US"), date);
+        assert!(title.starts_with(expected));
     }
 }
 

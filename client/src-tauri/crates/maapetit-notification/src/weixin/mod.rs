@@ -203,14 +203,14 @@ impl Sessions {
         Ok(())
     }
 
-    fn expire_pending(&mut self) {
-        if self.pending.as_ref().is_some_and(|p| p.session.expired()) {
+    fn expire_pending(&mut self, now: Instant) {
+        if self.pending.as_ref().is_some_and(|p| p.session.expired(now)) {
             self.pending = None;
         }
     }
 
     fn begin_poll(&mut self, id: &str) -> Result<(Session, oneshot::Receiver<()>)> {
-        self.expire_pending();
+        self.expire_pending(Instant::now());
         let pending = self
             .pending
             .as_mut()
@@ -225,7 +225,7 @@ impl Sessions {
     }
 
     fn commit_poll(&mut self, session: Session) -> Result<()> {
-        if session.expired()
+        if session.expired(Instant::now())
             || !self
                 .pending
                 .as_ref()
@@ -266,7 +266,7 @@ impl Sessions {
             .pending
             .as_ref()
             .map(|p| &p.session)
-            .filter(|s| s.id == id && !s.context.is_empty() && !s.expired())
+            .filter(|s| s.id == id && !s.context.is_empty() && !s.expired(Instant::now()))
             .ok_or(EXPIRED)?;
         let binding = vault::Binding::new(
             s.token.clone(),
@@ -298,8 +298,8 @@ fn masked_owner(owner: &str) -> String {
 static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Session {
-    fn expired(&self) -> bool {
-        self.until.is_some_and(|t| Instant::now() >= t)
+    fn expired(&self, now: Instant) -> bool {
+        self.until.is_some_and(|t| now >= t)
     }
 }
 
@@ -767,7 +767,7 @@ async fn suspend_active(id: &str) {
 /// 微信 ClawBot 指令通道：当前绑定凭据（正在绑定/验证时暂不轮询）。
 async fn active_bot() -> std::result::Result<Option<(String, String, String, String)>, String> {
     transaction(|state| {
-        state.expire_pending();
+        state.expire_pending(Instant::now());
         if state.pending.is_some() {
             return Ok(None);
         }
@@ -934,7 +934,7 @@ pub fn active_binding_id() -> Option<String> {
 /// 当前活动绑定是否仍是这个 ID（异步指令/统计回复前用于拒绝换绑后的旧请求）。
 pub fn binding_valid(binding_id: &str) -> bool {
     STATE.lock().ok().is_some_and(|mut state| {
-        state.expire_pending();
+        state.expire_pending(Instant::now());
         state.pending.is_none()
             && state
                 .active
@@ -1366,22 +1366,27 @@ mod tests {
         assert!(!expected_binding_matches(Some("a"), "b"));
     }
 
-    #[test]
-    fn expired_pending_does_not_block_command_polling() {
-    let mut state = Sessions {
-        pending: Some(Pending::new(Session {
-            id: "old".into(),
-            until: Some(Instant::now() - Duration::from_secs(1)),
-            ..Default::default()
-        })),
-        ..Default::default()
-    };
-    state.expire_pending();
-    assert!(state.pending.is_none());
-}
+    #[tokio::test(start_paused = true)]
+    async fn expired_pending_does_not_block_command_polling() {
+        let deadline = tokio::time::Instant::now().into_std() + Duration::from_secs(300);
+        for offset in [Duration::ZERO, Duration::from_nanos(1)] {
+            let mut state = Sessions {
+                pending: Some(Pending::new(Session {
+                    id: "old".into(),
+                    until: Some(deadline),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            state.expire_pending(deadline - Duration::from_nanos(1));
+            assert!(state.pending.is_some());
+            state.expire_pending(deadline + offset);
+            assert!(state.pending.is_none());
+        }
+    }
 
-#[test]
-fn cancelling_poll_releases_wait_and_rejects_late_results() {
+    #[test]
+    fn cancelling_poll_releases_wait_and_rejects_late_results() {
         let mut state = Sessions::default();
         let start = |id: &str| {
             Pending::new(Session {
