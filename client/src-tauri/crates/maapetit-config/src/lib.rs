@@ -6,9 +6,9 @@ mod redact;
 pub use error::CommitError;
 mod notification_revisions;
 pub use notification_revisions::{
-    bot_commands_enabled,
     channels as notification_channels, preference as notification_preference, progress_options,
 };
+pub use notification_revisions::bot_commands_enabled;
 mod config_secrets;
 mod credential;
 
