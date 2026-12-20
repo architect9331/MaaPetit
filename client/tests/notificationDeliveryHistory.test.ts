@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelDeliveryResult, DeliveryHistory } from '@/stores/types';
-import { beginDelivery, finishDelivery, normalizeDeliveryResult } from '@/utils/notificationDeliveryHistory';
+import { normalizeDeliveryResult } from '@/notifications/receipts';
+import { beginDelivery, finishDelivery, testKey } from '@/utils/notificationDeliveryHistory';
 
-const initial: DeliveryHistory = { generation: 0, pendingTests: new Map(), channels: {}, latest: null };
+const initial: DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
 
 function accepted(id: string): ChannelDeliveryResult {
   return {
@@ -13,34 +14,35 @@ function accepted(id: string): ChannelDeliveryResult {
 }
 
 describe('delivery history', () => {
-  it('keeps the latest attempt globally and per channel when run and test return out of order', () => {
-    let history = beginDelivery(initial, ['qq', 'webhook'], 'run');
-    history = beginDelivery(history, ['qq'], 'test');
-    const uncertain = { ...accepted('qq'), success: false, status: 'unknown' as const };
+  const qq = accepted('qq');
+  const key = testKey(qq);
+
+  it('keeps the latest global receipt separate from the manual result in both reply orders', () => {
+    const uncertain = { ...qq, success: false, status: 'unknown' as const };
+    let history = beginDelivery(initial, [qq], 'run');
+    history = beginDelivery(history, [qq], 'test');
     history = finishDelivery(history, 2, [uncertain], 'test', 2);
-    history = finishDelivery(history, 1, [accepted('qq'), accepted('webhook')], 'run', 3);
+    history = finishDelivery(history, 1, [qq], 'run', 3);
     expect(history.latest?.results).toEqual([uncertain]);
-    expect(history.channels.qq.result?.status).toBe('unknown');
-    expect(history.channels.webhook.result?.status).toBe('accepted');
+    expect(history.manual.get(key)?.result).toEqual(uncertain);
+    history = beginDelivery(history, [qq], 'test');
+    history = beginDelivery(history, [qq], 'run');
+    history = finishDelivery(history, 4, [qq], 'run', 4);
+    expect(history.manual.get(key)?.result).toBeNull();
+    history = finishDelivery(history, 3, [uncertain], 'test', 5);
+    expect(history.manual.get(key)?.result).toEqual(uncertain);
+    expect(history.latest?.results).toEqual([qq]);
   });
 
-  it('ignores old test results once a newer run starts', () => {
-    let history = beginDelivery(initial, ['qq'], 'test');
-    history = beginDelivery(history, ['qq'], 'run');
-    history = finishDelivery(history, 1, [accepted('qq')], 'test', 2);
-    expect(history.latest).toBeNull();
-    expect(history.channels.qq.result).toBeNull();
-  });
-
-  it('keeps a manual test pending even after a newer run finishes', () => {
-    let history = beginDelivery(initial, ['qq'], 'test');
-    history = beginDelivery(history, ['qq'], 'run');
-    const runResult = accepted('qq');
-    history = finishDelivery(history, 2, [runResult], 'run', 2);
-    expect(history.pendingTests.has('qq')).toBe(true);
-    history = finishDelivery(history, 1, [], 'test', 3);
-    expect(history.pendingTests.has('qq')).toBe(false);
-    expect(history.channels.qq.result).toBe(runResult);
+  it('requires matching type and generation and releases only the completed attempt', () => {
+    const hook = { ...qq, type: 'customWebhook' };
+    let history = beginDelivery(initial, [qq], 'test');
+    history = beginDelivery(history, [hook], 'test');
+    history = finishDelivery(history, 1, [hook], 'test', 1);
+    expect(history.manual.has(key)).toBe(false);
+    expect(history.manual.get(testKey(hook))?.result).toBeNull();
+    history = finishDelivery(history, 2, [], 'test', 2);
+    expect(history.manual.size).toBe(0);
   });
 
   it('supports legacy results without guessing segment totals or exposing arbitrary errors', () => {
@@ -53,4 +55,12 @@ describe('delivery history', () => {
     const partial = { ...accepted('qq'), success: false, status: 'partial' as const, totalSegments: 2 };
     expect(normalizeDeliveryResult(partial)).toEqual(partial);
   });
+});
+
+it('normalizes v2 flags from evidence and removes free-form text', () => {
+  for (const status of ['accepted', 'failed', 'unknown', 'partial', 'not_attempted'] as const) {
+    const result = normalizeDeliveryResult({ ...accepted('id'), status, success: status !== 'accepted', error: 'private' });
+    expect(result.success).toBe(status === 'accepted');
+    expect(result.error).toBeNull();
+  }
 });

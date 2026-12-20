@@ -6,12 +6,14 @@ mod redact;
 pub use error::CommitError;
 mod notification_revisions;
 pub use notification_revisions::{
-    channels as notification_channels, preference as notification_preference,
+    channels as notification_channels, preference as notification_preference, progress_options,
 };
 mod config_secrets;
 mod credential;
 
-pub use app_config::{AppConfigState, CommitReceipt, ConfigRecoveryNotice, Project, Snapshot};
+pub use app_config::{
+    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, Project, Snapshot,
+};
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
     set_credential, CredentialKind, CredentialReceipt, CredentialStatus, MigrationReport,
@@ -23,7 +25,7 @@ pub use config_secrets::{
 };
 pub use web::ConfigChange;
 
-pub use app_config::read_interface_project_name;
+pub use app_config::{parse_jsonc, read_interface_project_name};
 pub use credential::clear_os_credentials;
 
 impl AppConfigState {

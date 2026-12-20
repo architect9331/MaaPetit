@@ -2071,6 +2071,7 @@ class Exploration(Runtime):
                     _reset_jump_prompt_missing_streak()
                 can_bg_capture = not adapter.capture_requires_foreground
                 now = wall_time.monotonic()
+                harvest_coord.retry_activity(now)
                 if dialogue_on:
                     if dialogue_burst_active and not foreground and not can_bg_capture:
                         dialogue_burst_active = False
@@ -3066,7 +3067,9 @@ class Exploration(Runtime):
                                 )
                                 is not None
                                 and (
-                                    claim_helpers.is_encyclopedia_bar_expanded(frame)
+                                    claim_helpers.is_encyclopedia_bar_expanded(
+                                        frame, self.capture_horizontal_scale
+                                    )
                                     or self.find_text(
                                         "收集度",
                                         roi=claim_helpers.ENCYCLOPEDIA_CAPSULE_ROI,

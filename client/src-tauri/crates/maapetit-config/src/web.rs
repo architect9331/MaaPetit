@@ -177,15 +177,19 @@ const STATUS: &[&str] = &[
     "credentialVersion",
 ];
 
+fn stable_id(value: &Value) -> Result<&str, CommitError> {
+    value["id"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .ok_or(Invalid("无效 ID"))
+}
+
 /// Parse stable IDs before looking up host-only state. Never merge by list position.
 fn unique(items: &Value) -> Result<&[Value], CommitError> {
     let values = items.as_array().ok_or(Invalid("缺少列表"))?;
     let mut ids = HashSet::new();
     for value in values {
-        let id = value["id"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty() && s.len() <= 256)
-            .ok_or(Invalid("无效 ID"))?;
+        let id = stable_id(value)?;
         if !ids.insert(id) {
             return Err(Invalid("重复 ID"));
         }
@@ -282,11 +286,52 @@ fn delivery_view(delivery: &Value) -> Value {
     view
 }
 
+/// Resolve each submitted identity exactly once against the checked base
+/// revision. Legacy slots are explicit references, not incoming list positions.
+fn notification_inputs<'a>(
+    saved: &'a Value,
+    incoming: &'a Value,
+) -> Result<Vec<(&'a Value, &'a Value)>, CommitError> {
+    let mut ids = HashSet::new();
+    let mut slots = HashSet::new();
+    let mut inputs = Vec::new();
+    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+        let old = if let Some(slot) = item.get("legacyChannelIndex") {
+            let index = slot
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(Invalid("无效的旧渠道下标"))?;
+            let original = saved.get(index).ok_or(Invalid("无效的旧渠道下标"))?;
+            if item["id"] != ""
+                || !slots.insert(index)
+                || !(original.get("id").is_none() || original["id"] == "")
+                || original["type"] != item["type"]
+            {
+                return Err(Invalid("旧通知渠道与原配置不匹配"));
+            }
+            original
+        } else {
+            let id = stable_id(item)?;
+            let mut matches = saved
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["id"] == id);
+            let old = matches.next();
+            if !ids.insert(id) || matches.next().is_some() {
+                return Err(Invalid("重复 ID"));
+            }
+            old.unwrap_or(&Null)
+        };
+        inputs.push((item, old));
+    }
+    Ok(inputs)
+}
+
 /// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
-    for item in unique(&incoming["configs"])? {
-        let old = previous(&previous_settings["configs"], item);
+    for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
         let (fields, secret) = match item["type"].as_str() {
             Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
             Some("qqBot") => (
@@ -297,7 +342,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         };
         let mut channel = select(item, &["id", "type"]);
         if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
-            channel = old;
+            channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
                 if item[key].as_str().is_some_and(|s| !s.is_empty()) {
@@ -965,6 +1010,46 @@ mod tests {
             json!({"id":"a","type":"customWebhook","enabled":true,
             "url":"original","headers":"private","body":"new"})
         );
+    }
+
+    #[test]
+    fn legacy_channels_follow_the_original_slot_without_claiming_explicit_ids() {
+        let reserved = "__legacy_channel_idx_0__";
+        let saved = json!({"configs":[
+            {"type":"customWebhook","url":"first","headers":"private"},
+            {"type":"customWebhook","id":reserved,"url":"explicit"},
+            {"type":"customWebhook","id":"","url":"last"}
+        ]});
+        let mut edit = json!({"configs":[
+            {"type":"customWebhook","id":"","legacyChannelIndex":2,"url":""},
+            {"type":"customWebhook","id":reserved,"url":""},
+            {"type":"customWebhook","id":"","legacyChannelIndex":0,"url":""}
+        ]});
+        let merged = notifications(&saved, &edit).unwrap();
+        for (new, old) in [(0, 2), (1, 1), (2, 0)] {
+            assert_eq!(merged["configs"][new], saved["configs"][old]);
+        }
+        edit["configs"][2]["url"] = json!("replacement");
+        let updated = notifications(&saved, &edit).unwrap();
+        assert!(updated["configs"][2].get("headers").is_none());
+        assert!(updated["configs"][2].get("legacyChannelIndex").is_none());
+        for slot in [1, 2, 99] {
+            edit["configs"][2]["legacyChannelIndex"] = json!(slot);
+            assert!(notifications(&saved, &edit).is_err());
+        }
+        edit["configs"][2]["legacyChannelIndex"] = json!(0);
+        edit["configs"][2]["type"] = json!("qqBot");
+        assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
+    fn ambiguous_web_channel_cannot_inherit_the_first_matching_secret() {
+        let saved = json!({"configs":[
+            {"type":"customWebhook","id":"same","url":"first"},
+            {"type":"customWebhook","id":"same","url":"second"}
+        ]});
+        let edit = json!({"configs":[{"type":"customWebhook","id":"same","url":""}]});
+        assert!(notifications(&saved, &edit).is_err());
     }
 
     #[test]

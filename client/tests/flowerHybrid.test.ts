@@ -20,7 +20,7 @@ function plant(color: FlowerColorId, family: FlowerFamilyId = 'moon_rose'): Flow
   return { family, color };
 }
 
-describe('flowerHybrid eight-way pairing and orthogonal spawning', () => {
+describe('flowerHybrid eight-way pairing and orthogonal-first spawning with diagonal fallback', () => {
   const P = plant('mauve');
   const options = {
     boundaryMode: 'walled', targetFamily: 'moon_rose', targetColor: 'black_velvet',
@@ -28,16 +28,16 @@ describe('flowerHybrid eight-way pairing and orthogonal spawning', () => {
   } as const;
 
   it.each([
-    { layout: '.P./PPP/.P.', openings: 0, checks: 0, total: 12, slots: 4 },
-    { layout: 'P.P/.P./P.P', openings: 4, checks: 4, total: 8, slots: 4 },
-    { layout: 'PPP/PPP/PP.', openings: 0, checks: 0, total: 8, slots: 1 },
-  ])('counts only orthogonal openings for the center of $layout (#948)', ({
-    layout, openings, checks, total, slots,
+    { layout: '.P./PPP/.P.', openings: 4, fallback: true, checks: 4, total: 16, slots: 4 },
+    { layout: 'P.P/.P./P.P', openings: 4, fallback: false, checks: 4, total: 8, slots: 4 },
+    { layout: 'PPP/PPP/PP.', openings: 1, fallback: true, checks: 7, total: 15, slots: 1 },
+  ])('uses orthogonal openings first and falls back to diagonal for the center of $layout', ({
+    layout, openings, fallback, checks, total, slots,
   }) => {
     const cells = [...layout.replaceAll('/', '')].map(c => c === 'P' ? P : null);
     const garden = evaluateGarden(3, 3, cells, options);
     expect(garden.perCell[4]).toMatchObject({
-      openNeighborCount: openings, blocked: !openings, judgments: checks, targetJudgments: checks,
+      openNeighborCount: openings, diagonalFallback: fallback, blocked: !openings, judgments: checks, targetJudgments: checks,
     });
     expect(garden).toMatchObject({ targetJudgments: total, activeSpawnSlots: slots });
     const est = estimateYieldDistribution(3, 3, cells, options);
@@ -46,44 +46,49 @@ describe('flowerHybrid eight-way pairing and orthogonal spawning', () => {
     if (slots === 1) expect(est.expectedTargetYield).toBeCloseTo(1 - 0.92 ** total, 8);
   });
 
-  it('excludes a diagonal-only opening and counts only the right edge on open grass', () => {
-    // The top-left opening is diagonal to P at index 4 and out of reach of P at index 5.
+  it('uses diagonal fallback when all four edges are blocked and prefers orthogonal edge on open grass', () => {
+    // The top-left opening is diagonal to P at index 4 (all 4 edges blocked) and out of reach of P at index 5.
     const cells = [null, null, null, null, P, P, null, null, null];
     const obstacles = cells.map((cell, i) => !cell && i !== 0);
     const walled = { ...options, obstacles };
     expect(evaluateGarden(3, 3, cells, walled)).toMatchObject({
-      blockedCount: 2, targetJudgments: 0, activeSpawnSlots: 0,
+      blockedCount: 1, targetJudgments: 1, activeSpawnSlots: 1,
     });
-    expect(estimateYieldDistribution(3, 3, cells, walled)).toMatchObject({
-      activeSpawnSlots: 0, expectedTargetYield: 0, atLeastOneProb: 0,
-    });
+    const walledEst = estimateYieldDistribution(3, 3, cells, walled);
+    expect(walledEst.activeSpawnSlots).toBe(1);
+    expect(walledEst.expectedTargetYield).toBeCloseTo(0.08, 8);
+    expect(walledEst.atLeastOneProb).toBeCloseTo(0.08, 8);
 
     const open = { ...walled, boundaryMode: 'open_grass' } as const;
     const garden = evaluateGarden(3, 3, cells, open);
-    expect(garden.perCell[4]).toMatchObject({ blocked: true, judgments: 0 });
-    // The blocked center is still a valid mate for the plant at the right edge.
-    expect(garden.perCell[5]).toMatchObject({ openNeighborCount: 1, targetJudgments: 1 });
-    expect(garden.activeSpawnSlots).toBe(1);
-    expect(estimateYieldDistribution(3, 3, cells, open).expectedTargetYield).toBeCloseTo(0.08, 8);
+    expect(garden.perCell[4]).toMatchObject({
+      blocked: false, diagonalFallback: true, openNeighborCount: 1, judgments: 1,
+    });
+    // Index 5 has an orthogonal right edge on open grass, so it spawns orthogonally without diagonal fallback.
+    expect(garden.perCell[5]).toMatchObject({
+      blocked: false, diagonalFallback: false, openNeighborCount: 1, targetJudgments: 1,
+    });
+    expect(garden.activeSpawnSlots).toBe(2);
+    expect(estimateYieldDistribution(3, 3, cells, open).expectedTargetYield).toBeCloseTo(0.16, 8);
   });
 
-  it('limits collisions in a walled ring to the four plants sharing the center', () => {
+  it('counts diagonal fallback collisions in a walled ring sharing the center', () => {
     const ring = [P, P, P, P, null, P, P, P, P];
     const garden = evaluateGarden(3, 3, ring, options);
-    expect(garden).toMatchObject({ blockedCount: 4, targetJudgments: 16, activeSpawnSlots: 1 });
+    expect(garden).toMatchObject({ blockedCount: 0, targetJudgments: 24, activeSpawnSlots: 1 });
     const est = estimateYieldDistribution(3, 3, ring, {
       ...options, baseRate: 0.1, guestWaterCount: 4, npcWaterCount: 4,
     });
     expect(est.effectiveRate).toBeCloseTo(0.195, 6);
-    const expected = 1 - (1 - 0.195) ** 16;
+    const expected = 1 - (1 - 0.195) ** 24;
     expect(est.expectedTargetYield).toBeCloseTo(expected, 8);
     expect(est.atLeastOneProb).toBeCloseTo(expected, 8);
-    expect(est.collisionLoss).toBeCloseTo(16 * 0.195 - expected, 8);
+    expect(est.collisionLoss).toBeCloseTo(24 * 0.195 - expected, 8);
     expect(est.distribution.reduce((s, b) => s + b.prob, 0)).toBeCloseTo(1, 8);
   });
 
-  it('scores two recipes competing for a shared slot without counting their blocked hub', () => {
-    // White is blocked. Orange and red can each pair with white and reach the center.
+  it('scores two recipes competing for a shared slot including diagonal fallback from the hub', () => {
+    // White at (0,0) has all four edges blocked and falls back to the empty center (1,1).
     const grid = new Int8Array([1, 2, -1, 3, 0, -1, -1, -1, -1]);
     const colors: FlowerColorId[] = ['white', 'orange', 'red'];
     const targets: FlowerColorId[] = ['cream', 'blush'];
@@ -95,13 +100,13 @@ describe('flowerHybrid eight-way pairing and orthogonal spawning', () => {
       3, 3, false, 'winter_adonis', colors, new Set(targets), options.baseRate, { cream: 1, blush: 2 },
     );
     const score = fastEvaluateMultiGrid(grid, ctx);
-    expect(score).toMatchObject({ targetJudgments: 2, checksByRank: [1, 1], byproductJudgments: 0 });
+    expect(score).toMatchObject({ targetJudgments: 4, checksByRank: [2, 2], byproductJudgments: 0 });
     expect(est.activeSpawnSlots).toBe(1);
-    expect(est.expectedTargetYield).toBeCloseTo(1 - 0.92 ** 2, 8);
+    expect(est.expectedTargetYield).toBeCloseTo(1 - 0.92 ** 4, 8);
     expect(score.expectedYield).toBeCloseTo(est.expectedTargetYield, 8);
     expect(est.perTargetYields).toHaveLength(2);
     for (const target of est.perTargetYields) {
-      expect(target.judgments).toBe(1);
+      expect(target.judgments).toBe(2);
       expect(target.expectedYield).toBeCloseTo(est.expectedTargetYield / 2, 8);
     }
   });

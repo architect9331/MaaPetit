@@ -35,44 +35,105 @@ pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> 
 
 #[derive(Clone, Default)]
 pub(crate) struct NotificationRevisions {
-    tree_intervals: HashMap<(String, String), u64>,
+    tasks: HashMap<(String, String), TaskRevisions>,
     switches: [u64; SWITCHES.len()],
     channels: HashMap<String, u64>,
     bot_authorization: u64,
 }
 
-fn tree_intervals(data: &Value) -> HashMap<(String, String), (&Value, &Value)> {
+#[derive(Clone, Copy, Default)]
+struct TaskRevisions {
+    interval: u64,
+    no_catch: u64,
+}
+
+/// The timer and its revision must read the same options. Keep a missing input
+/// distinct from an explicit null so each task can preserve its legacy parsing.
+pub fn progress_options(task: &Value) -> Option<(&Value, Option<&Value>)> {
+    let (toggle, minutes) = match task["taskName"].as_str()? {
+        "tree_chopping" => (
+            "TreeChopping_IntervalNotify",
+            "TreeChopping_IntervalMinutes",
+        ),
+        "fishing_coastal" => (
+            "CoastalFishing_IntervalNotify",
+            "CoastalFishing_IntervalMinutes",
+        ),
+        "fishing_inland_lake" => (
+            "InlandLakeFishing_IntervalNotify",
+            "InlandLakeFishing_IntervalMinutes",
+        ),
+        "fishing_bazaar_bridge" => (
+            "BazaarFishing_IntervalNotify",
+            "BazaarFishing_IntervalMinutes",
+        ),
+        _ => return None,
+    };
+    let options = &task["optionValues"];
+    Some((&options[toggle], options.get(minutes)))
+}
+
+// Ambiguous keys have no owner. Restoring uniqueness starts a fresh revision
+// even if the runner never observed the duplicate between configuration writes.
+fn unique_items(list: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    let mut by_id = HashMap::new();
+    for item in list.as_array().into_iter().flatten() {
+        if let Some(id) = item["id"].as_str().filter(|id| !id.is_empty()) {
+            by_id
+                .entry(id)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(item));
+        }
+    }
+    by_id.into_iter().filter_map(|(id, item)| Some((id, item?)))
+}
+
+fn notification_tasks(data: &Value) -> HashMap<(String, String), &Value> {
     let mut result = HashMap::new();
-    for instance in data["instances"].as_array().into_iter().flatten() {
-        let Some(id) = instance["id"].as_str() else {
-            continue;
-        };
-        for task in instance["tasks"].as_array().into_iter().flatten() {
-            if task["taskName"] != "tree_chopping" {
-                continue;
+    for (id, instance) in unique_items(&data["instances"]) {
+        for (key, task) in unique_items(&instance["tasks"]) {
+            if progress_options(task).is_some()
+                || task["optionValues"]
+                    .get("SharedFishing_NoCatchNotify")
+                    .is_some()
+            {
+                result.insert((id.to_owned(), key.to_owned()), task);
             }
-            let Some(key) = task["id"].as_str() else {
-                continue;
-            };
-            let options = &task["optionValues"];
-            result.insert(
-                (id.to_owned(), key.to_owned()),
-                (
-                    &options["TreeChopping_IntervalNotify"],
-                    &options["TreeChopping_IntervalMinutes"],
-                ),
-            );
         }
     }
     result
 }
 
+impl TaskRevisions {
+    fn advance(mut self, previous: Option<&Value>, next: &Value, revision: u64) -> Self {
+        let previous = previous.filter(|old| old["taskName"] == next["taskName"]);
+        let no_catch =
+            |task: &Value| task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true;
+        if previous.is_none_or(|old| no_catch(old) != no_catch(next)) {
+            self.no_catch = revision;
+        }
+        if previous.is_none_or(|old| progress_options(old) != progress_options(next)) {
+            self.interval = revision;
+        }
+        self
+    }
+}
+
 impl NotificationRevisions {
-    pub(crate) fn tree_interval(&self, instance: &str, task: &str) -> u64 {
-        self.tree_intervals
+    fn task(&self, instance: &str, task: &str) -> TaskRevisions {
+        self.tasks
             .get(&(instance.to_owned(), task.to_owned()))
             .copied()
             .unwrap_or_default()
+    }
+
+    pub(crate) fn no_catch(&self, instance: &str, task: &str) -> u64 {
+        self.task(instance, task).no_catch
+    }
+
+    pub(crate) fn progress_interval(&self, instance: &str, task: &str) -> u64 {
+        self.task(instance, task)
+            .interval
             .max(self.switch("enable"))
     }
 
@@ -84,16 +145,13 @@ impl NotificationRevisions {
         revision: u64,
     ) -> Self {
         // Preserve off/on and period changes even between runner polls.
-        let old = tree_intervals(previous);
-        let tree_intervals = tree_intervals(next)
+        let old = notification_tasks(previous);
+        let tasks = notification_tasks(next)
             .into_iter()
-            .map(|(key, values)| {
-                let version = if old.get(&key) == Some(&values) {
-                    self.tree_intervals.get(&key).copied().unwrap_or_default()
-                } else {
-                    revision
-                };
-                (key, version)
+            .map(|(key, task)| {
+                let revisions = self.tasks.get(&key).copied().unwrap_or_default();
+                let updated = revisions.advance(old.get(&key).copied(), task, revision);
+                (key, updated)
             })
             .collect();
         // Compare the persisted configuration without keeping a second copy of credentials.
@@ -178,7 +236,7 @@ impl NotificationRevisions {
             self.bot_authorization
         };
         Self {
-            tree_intervals,
+            tasks,
             switches,
             channels,
             bot_authorization,
@@ -211,6 +269,28 @@ mod tests {
     }
 
     #[test]
+    fn channel_grant_survives_equivalent_secrets_but_not_key_rotation_and_undo() {
+        let target = |url: &str, secret: &str| {
+            config(
+                json!({"enable":true}),
+                vec![
+                    json!({"id":"hook","type":"customWebhook","url":url,"body":"{}"}),
+                    json!({"id":"qq","type":"qqBot","appId":"a","appSecret":secret,"userOpenid":"u"}),
+                ],
+            )
+        };
+        let original = target("https://example.invalid", "mock-original");
+        let sealed = target("enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA=", "mock-original");
+        let changed = target("https://example.invalid", "mock-replacement");
+        let state = NotificationRevisions::default()
+            .advance(&original, &sealed, "MaaPetit", 1)
+            .advance(&sealed, &changed, "MaaPetit", 2)
+            .advance(&changed, &original, "MaaPetit", 3);
+        assert_eq!(state.channel("id:hook"), 0);
+        assert_eq!(state.channel("id:qq"), 3);
+    }
+
+    #[test]
     fn queue_edits_do_not_restart_progress_for_a_running_task() {
         let mut data = json!({"instances":[{"id":"i","controllerName":"pc","tasks":[{
             "id":"a","taskName":"tree_chopping","enabled":true,
@@ -226,14 +306,134 @@ mod tests {
             let mut next = data.clone();
             next["instances"][0]["tasks"][0][field] = value;
             state = state.advance(&data, &next, "test", revision);
-            assert_eq!(state.tree_interval("i", "a"), 0);
+            assert_eq!(state.progress_interval("i", "a"), 0);
             data = next;
         }
         let mut changed = data.clone();
         changed["instances"][0]["tasks"][0]["optionValues"]["TreeChopping_IntervalMinutes"] =
             json!({"values":{"minutes":"1"}});
         let state = state.advance(&data, &changed, "test", 5);
-        assert_eq!(state.tree_interval("i", "a"), 5);
+        assert_eq!(state.progress_interval("i", "a"), 5);
+    }
+
+    #[test]
+    fn fishing_revisions_remember_transient_changes_and_ignore_queue_edits() {
+        for (task_name, prefix) in [
+            ("fishing_coastal", "CoastalFishing"),
+            ("fishing_inland_lake", "InlandLakeFishing"),
+            ("fishing_bazaar_bridge", "BazaarFishing"),
+        ] {
+            let toggle = format!("{prefix}_IntervalNotify");
+            let minutes = format!("{prefix}_IntervalMinutes");
+            let mut task = json!({"id":"a","taskName":task_name,"optionValues":{}});
+            task["optionValues"][&toggle] = json!({"value":true});
+            task["optionValues"][&minutes] = json!({"values":{"minutes":"30"}});
+            let on = json!({
+                "settings":{"externalNotification":{"delivery":{"enable":true}}},
+                "instances":[
+                    {"id":"i","tasks":[task]},
+                    {"id":"other","tasks":[task]}
+                ]
+            });
+            let restored = |changed: &Value| {
+                NotificationRevisions::default()
+                    .advance(&on, changed, "test", 1)
+                    .advance(changed, &on, "test", 2)
+            };
+            let mut queued = on.clone();
+            queued["instances"][0]["tasks"][0]["enabled"] = json!(false);
+            queued["instances"][0]["tasks"][0]["enabledByController"] = json!({"pc":false});
+            assert_eq!(restored(&queued).progress_interval("i", "a"), 0);
+
+            let mut disabled = on.clone();
+            disabled["instances"][0]["tasks"][0]["optionValues"][&toggle]["value"] = json!(false);
+            let mut edited = on.clone();
+            edited["instances"][0]["tasks"][0]["optionValues"][&minutes]["values"]["minutes"] =
+                json!("10");
+            let mut deleted = on.clone();
+            deleted["instances"][0]["tasks"] = json!([]);
+            let mut duplicate = on.clone();
+            duplicate["instances"][0]["tasks"] = json!([task, {"id":"a","taskName":"other"}]);
+            let mut ambiguous = on.clone();
+            ambiguous["instances"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"i"}));
+            let mut switched = on.clone();
+            switched["instances"][0]["tasks"][0]["taskName"] = json!("tree_chopping");
+            for changed in [disabled, edited, deleted, duplicate, ambiguous, switched] {
+                let state = restored(&changed);
+                assert_eq!(state.progress_interval("i", "a"), 2);
+                assert_eq!(state.progress_interval("other", "a"), 0);
+            }
+            let mut off = on.clone();
+            off["settings"]["externalNotification"]["delivery"]["enable"] = json!(false);
+            assert_eq!(restored(&off).progress_interval("i", "a"), 2);
+        }
+    }
+
+    #[test]
+    fn changing_modes_invalidates_identical_options() {
+        let coastal = json!({"instances":[{"id":"i","tasks":[
+            {"id":"a","taskName":"fishing_coastal","optionValues":{
+                "CoastalFishing_IntervalNotify":{"value":true},
+                "InlandLakeFishing_IntervalNotify":{"value":true}
+            }}
+        ]}]});
+        let mut inland = coastal.clone();
+        inland["instances"][0]["tasks"][0]["taskName"] = json!("fishing_inland_lake");
+        let changed = NotificationRevisions::default().advance(&coastal, &inland, "test", 1);
+        assert_eq!(changed.progress_interval("i", "a"), 1);
+        let back = changed.advance(&inland, &coastal, "test", 2);
+        assert_eq!(back.progress_interval("i", "a"), 2);
+    }
+
+    #[test]
+    fn no_catch_and_progress_have_independent_task_revisions() {
+        let task = json!({"id":"a","taskName":"fishing_coastal","optionValues":{
+            "SharedFishing_NoCatchNotify":{"value":true},
+            "CoastalFishing_IntervalNotify":{"value":true}
+        }});
+        let on = json!({"instances":[
+            {"id":"i","tasks":[task]},
+            {"id":"other","tasks":[task]}
+        ]});
+        let mut off = on.clone();
+        off["instances"][0]["tasks"][0]["optionValues"]["SharedFishing_NoCatchNotify"]["value"] =
+            json!(false);
+        let state = NotificationRevisions::default()
+            .advance(&on, &off, "test", 1)
+            .advance(&off, &on, "test", 2);
+        assert_eq!(state.no_catch("i", "a"), 2);
+        assert_eq!(state.no_catch("other", "a"), 0);
+        assert_eq!(state.task("i", "a").interval, 0);
+
+        let mut changed = on.clone();
+        changed["instances"][0]["tasks"][0]["optionValues"]["CoastalFishing_IntervalMinutes"] =
+            json!({"values":{"minutes":"5"}});
+        let state = state.advance(&on, &changed, "test", 3);
+        assert_eq!(state.no_catch("i", "a"), 2);
+        assert_eq!(state.progress_interval("i", "a"), 3);
+    }
+
+    #[test]
+    fn no_catch_never_reuses_a_removed_ambiguous_or_replaced_task() {
+        let task = json!({"id":"a","taskName":"fishing_coastal","optionValues":{
+            "SharedFishing_NoCatchNotify":{"value":true}
+        }});
+        let on = json!({"instances":[{"id":"i","tasks":[task]}]});
+        let mut removed = on.clone();
+        removed["instances"][0]["tasks"] = json!([]);
+        let mut duplicate = on.clone();
+        duplicate["instances"][0]["tasks"] = json!([task, {"id":"a","taskName":"other"}]);
+        let mut switched = on.clone();
+        switched["instances"][0]["tasks"][0]["taskName"] = json!("fishing_inland_lake");
+        for changed in [removed, duplicate, switched] {
+            let state = NotificationRevisions::default()
+                .advance(&on, &changed, "test", 1)
+                .advance(&changed, &on, "test", 2);
+            assert_eq!(state.no_catch("i", "a"), 2);
+        }
     }
 
     #[test]
@@ -250,11 +450,11 @@ mod tests {
         let state = NotificationRevisions::default()
             .advance(&on, &off, "test", 1)
             .advance(&off, &on, "test", 2);
-        assert_eq!(state.tree_interval("i", "a"), 2);
-        assert_eq!(state.tree_interval("i", "b"), 0);
+        assert_eq!(state.progress_interval("i", "a"), 2);
+        assert_eq!(state.progress_interval("i", "b"), 0);
         let disabled = config(false, true);
         let state = state.advance(&on, &disabled, "test", 3).advance(&disabled, &on, "test", 4);
-        assert_eq!(state.tree_interval("i", "b"), 4);
+        assert_eq!(state.progress_interval("i", "b"), 4);
     }
 
     #[test]

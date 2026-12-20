@@ -4,13 +4,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
 import type { ExternalNotificationConfig, ExternalNotificationDeliverySettings } from '@/types/config';
+import { duplicateChannelIds } from '@/notifications/channel';
 import { withFieldDefaults } from '@/utils/notificationConfig';
 import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
-import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
-import { normalizeDeliveryResult, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
+import { normalizeDeliveryResult, type LegacyChannelResult } from '@/notifications/receipts';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { isChannelLocked } from '@/utils/lockedSecrets';
 
 async function deliver(
@@ -19,7 +20,7 @@ async function deliver(
   send: () => Promise<(ChannelDeliveryResult | LegacyChannelResult)[]>,
 ): Promise<boolean> {
   if (!configs.length) return false;
-  const generation = useAppStore.getState().beginNotificationDispatch(configs.map(({ id }) => id), source);
+  const generation = useAppStore.getState().beginNotificationDispatch(configs.map(({ id, type }) => ({ id, type })), source);
   let results: ChannelDeliveryResult[];
   try {
     results = (await send()).map(normalizeDeliveryResult);
@@ -27,9 +28,19 @@ async function deliver(
     // The IPC response may have been lost after the backend started sending.
     results = configs.map(({ id, type }) => normalizeDeliveryResult({ id, type, success: false }));
   }
-  results.forEach(handleWeixinResult);
+  const history = useAppStore.getState().notificationDeliveryHistory;
+  for (const result of results) {
+    if (source !== 'test' || history.manual.get(testKey(result))?.generation === generation) {
+      handleWeixinResult(result);
+    }
+  }
   if (results.some(result => !result.success && !(result.type === 'clawbotLive' && result.safeErrorCode === 'weixin_candidate'))) {
-    loggers.app.warn(i18n.t('notificationReport.reportDispatchError'));
+    // Count only known statuses. Never log raw IPC values, target IDs or server text.
+    const count = (status: ChannelDeliveryResult['status']) => results.filter(r => r.status === status).length;
+    loggers.app.warn('notification_batch', {
+      accepted: count('accepted'), failed: count('failed'), partial: count('partial'),
+      unknown: count('unknown'), not_attempted: count('not_attempted'),
+    });
   }
   useAppStore.getState().finishNotificationDispatch(generation, results, source);
   return results.some(({ success }) => success);
@@ -64,10 +75,12 @@ export function dispatchExternalNotification(
 ): Promise<boolean> {
   const state = useAppStore.getState();
   const storeConfigs = state.externalNotification?.configs;
+  const duplicates = duplicateChannelIds(storeConfigs ?? []);
+  for (const id of duplicateChannelIds(configs)) duplicates.add(id);
   const enabledConfigs = configs.filter((config, index) => {
     const storeIdx = storeConfigs ? storeConfigs.indexOf(config) : index;
     return (
-      config.enabled !== false &&
+      !duplicates.has(config.id) && config.enabled !== false &&
       !isChannelLocked(state.lockedSecrets, config.id, storeIdx >= 0 ? storeIdx : index)
     );
   });
@@ -87,7 +100,10 @@ export function dispatchExternalNotification(
 export function testExternalNotification(config: ExternalNotificationConfig, locale?: string) {
   const state = useAppStore.getState();
   const idx = state.externalNotification?.configs?.indexOf(config) ?? -1;
-  if (isChannelLocked(state.lockedSecrets, config.id, idx >= 0 ? idx : undefined)) {
+  // A click queued before a draft replacement must not start a test of the old object.
+  if ((state.externalNotification && idx < 0) ||
+      duplicateChannelIds(state.externalNotification?.configs ?? []).has(config.id) ||
+      isChannelLocked(state.lockedSecrets, config.id, idx >= 0 ? idx : undefined)) {
     return Promise.resolve();
   }
   return testChannel(withFieldDefaults(config), locale);
@@ -99,18 +115,10 @@ export function testWeixinNotification(id: string, locale?: string) {
 }
 
 const TEST_CLICK_WINDOW_MS = 750;
-const recentTestClicks = new Map<string, number>();
 
 async function testChannel(config: { id: string; type: string }, locale?: string) {
-  const now = performance.now();
-  for (const [id, until] of recentTestClicks) {
-    if (until <= now) recentTestClicks.delete(id);
-  }
-  const id = JSON.stringify([config.type, config.id]);
-  if (recentTestClicks.has(id) || useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
-
-  // A fast receipt can clear the in-flight state before the second click arrives.
-  recentTestClicks.set(id, now + TEST_CLICK_WINDOW_MS);
+  const attempt = useAppStore.getState().notificationDeliveryHistory.manual.get(testKey(config));
+  if (attempt && (!attempt.result || performance.now() - attempt.started < TEST_CLICK_WINDOW_MS)) return;
   return deliver([config], 'test', async () => [
     await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config, locale }),
   ]);

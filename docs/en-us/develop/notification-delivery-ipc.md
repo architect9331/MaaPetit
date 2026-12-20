@@ -102,4 +102,10 @@ The main window calls `subscription_notification_available` to check for eligibl
 | Fewer results than expected | `useNotificationHistory.ts` refreshes every 15 seconds while the page is visible. Only a missing command or HTTP 404 falls back to `LatestDelivery`, which excludes host reports. Check authorization on HTTP 401 or 403 |
 | Accepted but not visible | Check the channel, segment counts and recipient. A WeChat candidate still needs confirmation |
 
-See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/types/notificationDelivery.ts` for client types.
+See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
+
+## Delivery evidence and diagnostics
+
+The host correlates notification_delivery records with history by requestId. The channel index is local to one request. Only the request UUID, index, channel enum and six evidence fields enter these records. Transport debug records also include timing. Legacy IPC retains success and error. New clients derive acceptance from status and omit free-form error text.
+
+Weixin counts Unicode scalar values in the title, newline and body. Over 1,800 returns failed during validation with weixin_too_long before submission. A weixin_candidate stays unknown until checked on the phone. After the first segment is accepted, rejection of the second gives partial and a lost response gives unknown. Both keep the accepted count. Avoid replaying the whole message.

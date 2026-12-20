@@ -102,4 +102,10 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 当前客户端显示的信息少于预期 | `useNotificationHistory.ts` 在页面可见时每 15 秒刷新。主机缺少命令或返回 404 时才回退到 `LatestDelivery`，旧视图不含宿主自动报告。401 或 403 时检查授权 |
 | 提示已受理，设备未显示 | 核对渠道、分段计数和接收端。微信若返回候选成功，仍按待确认处理 |
 
-实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/types/notificationDelivery.ts`。
+实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
+
+## 投递证据和诊断
+
+宿主按 requestId 关联历史与 notification_delivery 日志。渠道序号属于本次请求，不是跨请求标识。日志只使用请求 UUID、序号、渠道枚举及历史中的六个证据字段。传输层调试日志另记耗时。旧 IPC 保留 success 和 error，新客户端按 status 判定受理，不展示自由文本错误。
+
+微信标题、换行与正文合计超过 1,800 个 Unicode 标量时，在校验阶段返回 failed 和 weixin_too_long，不提交消息。weixin_candidate 仍为 unknown，请在手机确认。首段已受理后第二段明确拒收为 partial，响应丢失为 unknown。两者均保留首段计数，不应重发整条。

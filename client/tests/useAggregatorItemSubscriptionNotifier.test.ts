@@ -43,7 +43,7 @@ vi.mock('@/services/aggregatorService', async (importOriginal) => {
 });
 vi.mock('@/utils/logger', () => ({ loggers: { app: { warn: vi.fn() } } }));
 
-vi.mock('@/components/app/subscriptionNotifications/subscriptionNotification', () => ({
+vi.mock('@/services/subscriptionNotification', () => ({
   beginSubscriptionNotification: notifier.begin,
 }));
 
@@ -60,8 +60,8 @@ vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge } })
 describe('subscription receipts', () => {
   async function start() {
     const { beginSubscriptionNotification } = await vi.importActual<
-      typeof import('@/components/app/subscriptionNotifications/subscriptionNotification')
-    >('@/components/app/subscriptionNotifications/subscriptionNotification');
+      typeof import('@/services/subscriptionNotification')
+    >('@/services/subscriptionNotification');
     bridge.invoke.mockResolvedValueOnce({ token: 'once', recipients: [{ id: 'wx', type: 'clawbotLive' }] });
     return (await beginSubscriptionNotification('shopping'))!;
   }

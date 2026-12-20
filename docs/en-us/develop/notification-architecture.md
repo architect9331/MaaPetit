@@ -46,14 +46,16 @@ Rust crate paths below are relative to `client/src-tauri/crates/`. Frontend path
 1. **Identify the task.** In `maapetit-app/src/runner.rs`, `Runner::progress_due` reads the instance state and task options. `ProgressTimer` uses a monotonic clock. Changing the task key, native job ID, mode or period resets the timer. A check spanning multiple periods yields at most one update. If the previous update is still in flight, skip this one.
 2. **Capture recipients.** In `automatic_targets.rs`, `Plan::capture` records revisions of the master switch and any applicable event preference, plus each eligible target's identity and revision. No recipients means no plan. Progress uses the task's interval option independently of the completion preference.
 3. **Read session data.** In `delivery.rs`, `Summary::send_using` reads statistics asynchronously inside `delivery_history::track`. `maapetit_account::fishing_report_stats` checks the run ID, native jobs and mode. Bazaar bridge progress requires a native job ID. If `includeFishingStats` is off or the evidence is insufficient, keep the report and omit unverifiable counts.
-4. **Revalidate.** `Plan::resolve` rechecks consent. In `maapetit-maa/src/commands/run.rs`, `TaskGroup::progress_guard` checks the stop signal and running state. When a native ID is available it also checks the job status and entry. Suppress pending progress when the task ends or no recipients remain.
+4. **Revalidate.** After statistics return and before each submission, `ProgressInterval` checks the instance, selected task, mode, period and revision. In `maapetit-maa/src/commands/run.rs`, `TaskGroup::progress_guard` verifies the run, stop signal, single running selection and current queue mapping. It checks ownership on both sides of a single native query for status and entry. Skip conflicting or incomplete mappings. Only coastal and pond fishing may send a report without counts when both the native queue and mapping are empty and exactly one selection is running. Bazaar bridge fishing always requires a native job ID.
 5. **Render and deliver.** In `report.rs`, `RunReport::render_delivery` uses the current language, detail level and statistics preference to generate the title, body and optional QQ Markdown. `delivery::dispatch` sends through `maapetit-notification` concurrently. `track` associates results with the original request.
+
+Changing the fishing interval, toggling reminders off and on, or removing and restoring the task restarts the timer. The fishing ledger remains intact. Queue checkboxes and the no-catch preference do not reset the interval.
 
 ### How auto tree chopping uses the progress timer
 
 The task editor and notification settings use `notifications/taskInterval.ts` to read the same interval options. The host checks actual execution in `Runner::progress_due`. Clearing the queue checkbox during a run leaves the timer running. For `tree_chopping`, exactly one task must be running and the native ID must match a tree chopping job submitted in this run.
 
-- **Timing.** `ProgressKind::Tree` includes the interval revision. Changing the period or switching reminders off and on restarts the timer and preserves the cumulative count. Before delivery, recheck the revision, current interval and `TaskGroup::tree_progress_guard`. Discard pending progress if the run ended, the mapping changed or the task stopped.
+- **Timing.** `ProgressInterval` tracks each tree chopping and fishing task's interval revision. Changing the period or switching reminders off and on restarts the timer and preserves the cumulative count. Before delivery, recheck the revision, current interval and `TaskGroup::tree_progress_guard`. Discard pending progress if the run ended, the mapping changed or the task stopped.
 - **Counting.** The agent sends cumulative snapshots tagged with the native job ID through `report_tree_count`. In `maapetit-maa/src/tree_count.rs`, each launch retains only its latest snapshot and checks the ID on read. Never add repeated snapshots together.
 - **Display.** `Summary::tree_progress` reports elapsed time, including waits. White-line and low-angle reverse routes use `points` for completed locations. Blind chopping uses `actions` for locations attempted. Map selection uses `confirmed` for verified trees. Omit the count when no snapshot matches. These values do not measure timber yield.
 
@@ -72,6 +74,10 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 Suppose a progress event captures only QQ and WeChat. While the host reads statistics, the user switches QQ off and on, rebinds WeChat from A to B and adds a webhook. Both original authorizations changed and the webhook was absent at capture. None of these targets qualifies for the old event. The next event captures a fresh plan. Renaming a channel or re-encrypting unchanged values should preserve the revision.
 
+Each automatic target carries a read-only `NotificationGuard`. QQ checks before obtaining a token and again before submitting each segment. WeChat checks the original consent after preparing the request. Cancelling a subscription or toggling a no-catch alert off and on invalidates the corresponding pending messages. Manual tests retain their own eligibility rules.
+
+The host checks task state outside the configuration lock, then marks submission against that same revision. A concurrent save causes another check with a fresh snapshot within the deadline. No lock spans a network request. Configure automatic webhooks with the final URL. The executor disables redirects and implicit retries for those requests.
+
 > [!IMPORTANT]
 > Revalidation can stop a pending request only before it is sent. If a response is lost after dispatch, check the original request and the receiving device before retrying.
 
@@ -79,7 +85,7 @@ Suppose a progress event captures only QQ and WeChat. While the host reads stati
 
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
-- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. `subscriptionNotification.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
 - **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel
@@ -88,13 +94,13 @@ Suppose a progress event captures only QQ and WeChat. While the host reads stati
 
 1. Define where the event is confirmed, how to identify one execution and how to handle stops, restarts and late events. Use existing host state when it suffices. For Agent data, verify provenance and ownership. Avoid deriving counts from logs.
 2. Give each preference one editing location. Task intervals belong in task options. For global settings, check both `SWITCHES` and `preference` in `notification_revisions.rs`. The latter defaults to true for unrecognized keys. Handle new opt-in settings explicitly.
-3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `types/notificationDelivery.ts`, translations and sample reports.
+3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `notifications/delivery.ts`, translations and sample reports.
 
 ### Add a channel
 
 1. Identify the destination and what revokes access. For saved targets, check `notifications/channel.ts`, `NotificationConfig` and `valid_automatic_destination`. Live sessions also require consent checks during request preparation. Keep unknown types out of the webhook branch.
 2. Cover credentials in `maapetit-config/src/config_secrets.rs`, `redact.rs` and `web.rs`. Preserve locked ciphertext. Verify that sharing, backups, web reads, logs and history do not expose secrets. The interface displays configuration state independently of transport details.
-3. Implement formatting, deadlines, segmentation and acceptance checks in `maapetit-notification/src/lib.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
+3. Register the target in `maapetit-notification/src/executor.rs` and share the batch deadline. Use `submission.rs` for per-segment authorization. Keep encoding, segmentation and acceptance checks in the protocol adapter, as in `webhook.rs`, `qq.rs` and `weixin/delivery.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
 4. Check automatic recipients, tests and history in `components/settings/NotificationSection.tsx`. Previews use `notifications/reportExamples.json` and `reportPreview.ts`. Keep reusable formatting and configuration checks independent of views and global state to avoid circular imports between `notifications` and `utils`.
 
 ## Merge risks and regression checks
@@ -117,3 +123,11 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 ```
 
 For missing messages, first inspect [delivery history and receipts](notification-delivery-ipc.md), then check the trigger for the relevant source. See [Testing, CI & Release](testing-and-ci.md) for build and submission checks.
+
+### Recipient identity and legacy settings
+
+Channels without IDs use their original array slot as __legacy_channel_idx_N__. Explicit IDs starting with that namespace or __explicit__: gain one __explicit__: prefix at runtime. Credential access uses the original stored ID. Saves restore that ID and use the original slot only to recover locked fields. Explicit duplicates are excluded across types. Subscriptions match receipts by type and projected ID and leave ambiguous legacy replies unconfirmed.
+
+### Manual receipt ownership
+
+Cards look up the current test by channel type and destination ID. Changes to delivery fields, removal, or locking revoke the display slot. Reverting an edit cannot restore it. Only a new test generation can recreate it. Renaming or changing automatic delivery preserves it. The host retains history by original request, and automatic reports never fill a test slot. The index stores no credentials, fragments, or digests.

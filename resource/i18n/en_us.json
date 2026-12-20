@@ -333,6 +333,8 @@
   "option.InlandLakeFishing_RouteEndMode.description": "What to do when reaching the end of an open (non-loop) white line: defaults to turning 180 degrees to patrol back and forth continuously. Closed loops naturally keep turning corners forever.",
   "option.InlandLakeFishing_RouteEndMode.case.turnaround": "Turn 180° and patrol back and forth (Recommended)",
   "option.InlandLakeFishing_RouteEndMode.case.stop": "Stop cleanly at the end of the line",
+  "option.InlandLakeFishing_FastBite.label": "Fast bite detection (experimental)",
+  "option.InlandLakeFishing_FastBite.description": "Off by default. Prioritizes the area around the bobber or cast target and periodically checks the original search area. Turn it off to restore the original detection if you miss more bites. Both modes log timing per cast.",
   "option.InlandLakeFishing_EnableSprint.label": "Auto-Sprint on Patrol",
   "option.InlandLakeFishing_EnableSprint.description": "When enabled (default), automatically presses Shift to sprint along straight white-line stretches and slows down for corners, dead ends, or fish shadows; turn off to walk normally throughout the patrol.",
   "option.Inspect_Tag.label": "Capture Tag",

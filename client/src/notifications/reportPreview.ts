@@ -1,5 +1,3 @@
-import i18n, { uiLanguage } from '@/i18n';
-import { localizedItemName } from '@/utils/handbook';
 import examples from './reportExamples.json';
 
 export interface ReportPreviewExample {
@@ -8,24 +6,20 @@ export interface ReportPreviewExample {
   markdown?: string;
 }
 
-function sampleFish(language: string) {
-  const separator = i18n.getFixedT(language)('residentAssist.itemSeparator');
-  const named = (zhName: string, enName: string, count: number) =>
-    `${localizedItemName(zhName, enName, language)} ×${count}`;
-  return {
-    goldFish: `${named('金鳟', 'Golden Rainbow Trout', 2)}${separator}${named('红鲑', 'Sockeye Salmon', 1)}`,
-    purpleFish: named('虹鳟', 'Rainbow Trout', 7),
-  };
+export interface PreviewContext {
+  language: string;
+  date: string;
+  fish: { goldFish: string; purpleFish: string };
+  t: (key: string, values?: Record<string, string>) => string;
 }
 
 /** Static samples stay for zh-CN and en-US. Other UI languages compose the same shape from the dictionary. */
 function composedPreview(
-  language: string,
+  { t, fish }: PreviewContext,
   detailLevel: 'compact' | 'detailed',
   includeFishingStats: boolean,
   event: 'progress' | 'failure',
 ): ReportPreviewExample {
-  const t = i18n.getFixedT(language);
   const lines = [
     t(event === 'progress'
       ? 'notificationReport.previewSampleProgressTime'
@@ -48,7 +42,7 @@ function composedPreview(
   if (includeFishingStats) {
     lines.push(detailLevel === 'compact'
       ? t('notificationReport.previewSampleFishingCompact')
-      : t('notificationReport.previewSampleFishingDetailed', sampleFish(language)));
+      : t('notificationReport.previewSampleFishingDetailed', fish));
   }
   lines.push(t('notificationReport.reportSignOff'));
   return {
@@ -75,28 +69,38 @@ function localizeEnExample(sample: ReportPreviewExample): ReportPreviewExample {
   };
 }
 
-export function reportPreview(
-  language: string | undefined,
+function sample(
+  context: PreviewContext,
   detailLevel: 'compact' | 'detailed',
   includeFishingStats: boolean,
   event: 'tree' | 'progress' | 'failure' = 'failure',
 ): ReportPreviewExample {
-  const resolved = uiLanguage(language);
+  const { language: resolved, t } = context;
   if (event === 'tree') {
     if (resolved === 'zh-CN' || resolved === 'en-US') return examples[`tree/${resolved}`];
-    const t = i18n.getFixedT(resolved);
     return { title: t('notificationReport.treePreview'), content: t('notificationReport.treeSample') };
   }
   if (resolved === 'zh-CN' || resolved === 'en-US') {
     const key = `${event}/${resolved}/${detailLevel}/${includeFishingStats ? 'with' : 'without'}` as const;
     return resolved === 'en-US' ? localizeEnExample(examples[key]) : examples[key];
   }
-  return composedPreview(resolved, detailLevel, includeFishingStats, event);
+  return composedPreview(context, detailLevel, includeFishingStats, event);
 }
 
-/** Catch-notification sample language. Every supported UI language has its own copy. */
-export function catchPreviewLanguage(language: string) {
-  return uiLanguage(language);
+// The fixture and translated examples share the same reference calendar day.
+export function reportPreview(
+  context: PreviewContext,
+  detail: 'compact' | 'detailed',
+  includeStats: boolean,
+  event: 'tree' | 'progress' | 'failure' = 'failure',
+): ReportPreviewExample {
+  const example = sample(context, detail, includeStats, event);
+  const dated = (text: string) => text.replaceAll('12-16', context.date);
+  return {
+    title: dated(example.title),
+    content: dated(example.content),
+    ...(example.markdown !== undefined ? { markdown: dated(example.markdown) } : {}),
+  };
 }
 
 // Mirrors maapetit_notification::markdown_escape: inline markers are always escaped,

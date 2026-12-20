@@ -2749,7 +2749,7 @@ export default {
     proxyAndMirrorsDesc: 'From Settings > Updates & About (URL formats are validated on save)',
     customMirrorsHint:
       'By default, free updates race mirrors against direct GitHub for the fastest route. Settings are stored in your user folder and preserved across updates.',
-    customMirrorsInvalid: 'Invalid URL: {{url}} (must start with https:// or http://)',
+    customMirrorsInvalid: 'Invalid URL: {{url}} (must start with https://)',
   },
 
   // Runtime Task Messages & Hints
@@ -2934,10 +2934,11 @@ export default {
     rowsN: '{{n}} Rows',
     colsN: '{{n}} Cols',
     clearGarden: 'Clear Flowers',
-    cellBlockedTooltip: '{{name}} has no empty tile sharing an edge. Other plants can still pair with it.',
+    cellBlockedTooltip: '{{name}} has no empty tile in its 8 surrounding tiles. Other plants can still pair with it.',
     cellActiveTooltip: '{{name}}: {{target}} target checks{{byproduct}}',
     cellByproductSuffix: ' · {{count}} byproduct checks',
-    emptyCellTooltip: 'Plants sharing an edge with this tile can produce a bud here.',
+    cellDiagonalFallbackSuffix: ' · diagonal fallback (4 edges blocked)',
+    emptyCellTooltip: 'Empty tile for buds from edge-adjacent plants, or diagonal fallback when all 4 edges are blocked.',
     obstacleCellTooltip: 'Obstacle (river/cliff/building/path: cannot plant or spawn buds; right-click to clear)',
     blockedBadge: 'Blocked',
     emptyBadge: 'Empty',
@@ -3004,7 +3005,7 @@ export default {
       'Note: adjacent same-color parents can produce "{{colors}}". Avoided automatically on ties; check above to forbid strictly.',
     probPanelTitle: 'Next-Day Target Yield Estimate & Distribution (Reference)',
     probDisclaimer:
-      'The calculator pairs plants in all eight directions. Buds need an empty tile directly above, below, left or right. Yield estimates account for the reference success rate, watering bonuses and competition for space. Actual results may vary.',
+      'The calculator pairs plants in all eight directions. Buds prefer empty edge-adjacent tiles and fall back to empty diagonal tiles when all four edges are blocked. Each check spawns at most one bud; yield distributions account for reference rate, watering bonuses and space competition. Actual results may vary.',
     baseRateLabel: 'Base Check Rate (Ref)',
     effectiveRateLabel: 'Boosted Ref Rate',
     expectedDailyYield: 'Expected Daily Yield',
@@ -3014,6 +3015,10 @@ export default {
     collisionLossValue: '-{{value}}',
     distributionChartTitle: 'Next-Day Target Bud Count Distribution',
     distributionBinLabel: '{{label}}',
+    estimationMethodExact: 'Exact',
+    estimationMethodExactHint: 'Computed via exact dynamic programming preserving per-check mutual exclusion across spawn slots.',
+    estimationMethodSampled: 'Seeded MC · {{count}}',
+    estimationMethodSampledHint: 'Large layout estimated with {{count}} deterministic seeded samples aligned to the exact analytical mean.',
     brushSectionTitle: 'Manual Brush',
     eraser: 'Empty Eraser',
     optimalTitle: 'Generate Optimal {{rows}}×{{cols}} Layout',
@@ -3021,7 +3026,7 @@ export default {
       'Solves for open grass or custom irregular terrain with parent counts, byproduct avoidance, slot collisions, and compact footprint.',
     generate: 'Select',
     blockedWarning:
-      'Blocked plants ({{count}}) have no empty tile sharing an edge. They get zero checks of their own. Other plants can still pair with them.',
+      'Blocked plants ({{count}}) have no empty tile in their 8 surrounding tiles. They get zero checks of their own. Other plants can still pair with them.',
     collectionTitle: 'Flower Catalog Collection Progress',
     collectionDesc:
       'Check off colors you already own to automatically see which new hybrids you can breed next.',

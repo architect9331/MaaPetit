@@ -72,8 +72,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn tree_interval_revision(&self, instance: &str, task: &str) -> u64 {
-        self.notification.tree_interval(instance, task)
+    pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
+        self.notification.no_catch(instance, task)
+    }
+
+    pub fn progress_interval_revision(&self, instance: &str, task: &str) -> u64 {
+        self.notification.progress_interval(instance, task)
     }
 
     pub fn notification_channel_revision(&self, key: &str) -> u64 {
@@ -121,6 +125,38 @@ pub struct ConfigRecoveryNotice {
     pub backup_time: Option<String>,
 }
 
+/// Read-only permission for one prepared recipient. Holding a queued operation
+/// must not keep its host (or its configuration) alive.
+pub struct NotificationGuard {
+    state: std::sync::Weak<Mutex<Snapshot>>,
+    allowed: Box<dyn Fn(&Snapshot) -> bool + Send + Sync>,
+}
+
+impl NotificationGuard {
+    /// Check native task/session state without the config lock. Commit only
+    /// against that same generation. The callback must only mark local progress.
+    pub fn try_start<T>(
+        &self,
+        within_deadline: impl Fn() -> bool,
+        mark: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let state = self.state.upgrade()?;
+        // Retry a concurrent save against the latest snapshot. An unrelated
+        // edit (including a rename) must not invalidate the original recipient.
+        while within_deadline() {
+            let snapshot = state.lock().ok()?.clone();
+            if !(self.allowed)(&snapshot) {
+                return None;
+            }
+            let current = state.lock().ok()?;
+            if current.revision == snapshot.revision {
+                return within_deadline().then(mark);
+            }
+        }
+        None
+    }
+}
+
 /// 应用配置状态（供 HTTP server 使用）
 pub struct AppConfigState {
     /// Kept open across recovery, migration and all writes. OS releases it on exit.
@@ -136,7 +172,7 @@ pub struct AppConfigState {
     /// Original project name before imports.
     pub(crate) project_name: Option<String>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
-    config: Mutex<Snapshot>,
+    config: Arc<Mutex<Snapshot>>,
     /// Preserve unreadable credentials until the key is restored and the host reopened.
     blocked: bool,
     key: ProjectKey,
@@ -261,7 +297,7 @@ impl AppConfigState {
             interface: None,
             translations: HashMap::new(),
             project_name: None,
-            config: Mutex::default(),
+            config: Arc::default(),
             blocked: false,
             key: Default::default(),
             recovery_notice: Mutex::default(),
@@ -380,7 +416,7 @@ impl AppConfigState {
                                 }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
                                 self.config
-                                    .get_mut()
+                                    .lock()
                                     .unwrap_or_else(PoisonError::into_inner)
                                     .value = Arc::new(config);
                                 return;
@@ -405,7 +441,7 @@ impl AppConfigState {
                 self.try_recover_config(data_dir, &config_filename, &config_path)
             {
                 self.config
-                    .get_mut()
+                    .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .value = Arc::new(recovered);
                 return;
@@ -419,7 +455,7 @@ impl AppConfigState {
 
         // 默认配置（第一次使用时）
         self.config
-            .get_mut()
+            .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .value = Arc::new(default_config());
     }
@@ -713,6 +749,16 @@ impl AppConfigState {
             return Err(InvalidData.into());
         }
         Ok(config)
+    }
+
+    pub fn notification_guard(
+        &self,
+        allowed: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+    ) -> NotificationGuard {
+        NotificationGuard {
+            state: Arc::downgrade(&self.config),
+            allowed: Box::new(allowed),
+        }
     }
 
     /// Take a snapshot without holding the lock during serialization or callbacks.

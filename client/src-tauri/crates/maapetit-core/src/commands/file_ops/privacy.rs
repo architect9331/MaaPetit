@@ -368,6 +368,23 @@ mod tests {
     }
 
     #[test]
+    fn notification_export_retains_evidence_and_drops_legacy_handles() {
+        let export = PublicExport::new(Path::new("missing-data")).unwrap();
+        let input = concat!(
+            "notification_blocked_sealed_secret channel_id=private-binding kind=private.example\n",
+            "notification_delivery channel_index=0 evidence=",
+            r#"{"status":"partial","acceptedSegments":1,"safeErrorCode":"qq_rejected"}"#,
+        );
+        let mut output = Vec::new();
+        export.filter.log(Cursor::new(input), &mut output).unwrap();
+        let line = String::from_utf8(output).unwrap();
+        assert!(!line.contains("private"));
+        for field in ["partial", "acceptedSegments", "qq_rejected"] {
+            assert!(line.contains(field));
+        }
+    }
+
+    #[test]
     fn structured_and_embedded_json_preserve_framework_ids() {
         let export = PublicExport::new(Path::new("missing-data")).unwrap();
         let filter = &export.filter;

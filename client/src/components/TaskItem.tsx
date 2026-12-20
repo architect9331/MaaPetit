@@ -19,7 +19,6 @@ import {
   Play,
   ChevronsDown,
   CircleDot,
-  Check,
   Gift,
   CalendarCheck,
   Compass,
@@ -1411,10 +1410,6 @@ export function TaskItem({
           {taskRunStatus === 'running' ? (
             <span className="w-4 h-4 inline-flex items-center justify-center">
               <span className="w-2.5 h-2.5 rounded-full bg-accent task-running-indicator" />
-            </span>
-          ) : taskRunStatus === 'succeeded' ? (
-            <span className="w-4 h-4 rounded-full bg-success/15 text-success inline-flex items-center justify-center">
-              <Check className="w-3 h-3 stroke-[2.5]" />
             </span>
           ) : (
             <TriStateCheckbox

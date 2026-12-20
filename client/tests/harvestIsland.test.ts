@@ -27,6 +27,17 @@ describe('harvest island', () => {
     expect(nextActivity(caught, fish)?.scene).toBe('fish');
     expect(nextActivity(fish, attempt)).toEqual(attempt);
   });
+  it.each(['insect', 'shore'])('clears a stale %s ledger only for explicit empty snapshots', (scene) => {
+    const previous = readActivity({ ...event, scene }, 0, now)!.activity;
+    const attempt = { scene, caught: false, at: at + 1 };
+    const legacy = readActivity({ ...attempt, emptySession: true }, at, now)!;
+    expect(nextActivity(previous, legacy.activity)).toMatchObject({ caught: true, catches: 3 });
+    const empty = readActivity({ ...attempt, sessionId: 'empty' }, at, now)!;
+    expect(nextActivity(previous, empty.activity)).toEqual({ ...attempt, emptySession: true });
+    expect(readActivity({ ...event, scene }, empty.at, now)).toBeUndefined();
+    const fresh = readActivity({ ...event, scene, at: at + 2, catches: 1 }, empty.at, now)!;
+    expect(nextActivity(empty.activity, fresh.activity)).toMatchObject({ caught: true, catches: 1 });
+  });
   it('switches scenes without carrying over another ledger or replaying earlier packets', () => {
     const insect = readActivity(event, 0, now)!.activity;
     const action = { scene: 'shore', at: at + 1, caught: false };
