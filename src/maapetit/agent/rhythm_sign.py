@@ -53,6 +53,7 @@ class SignSearch:
             ("signup_sign_plaza.png", widths + (40,)),
             ("signup_sign_stage_face.png", widths),
             ("signup_sign_stage_board.png", widths),
+            ("signup_sign_side.png", (23, 24, 30, 31, 33)),
         ):
             path = RESOURCE / "image" / "rhythm" / filename
             source = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -99,13 +100,20 @@ class SignSearch:
             center = hit.center
             source = f"识别展牌 匹配度={hit.score:.3f}"
 
-        self.recovery.clear()
         offset = center / 640 - 0.5
+        # A small correction can hide the sign behind the avatar. If backing
+        # out reveals it at the same bearing, avoid repeating that turn.
+        recovered = bool(self.recovery) and abs(offset * 1200 - self.last_turn) <= 20
+        self.recovery.clear()
         reason = f"{source} 偏移={offset:.3f}"
-        if abs(offset) <= 0.05:
+        centered = abs(offset) <= 0.05
+        if centered or (recovered and abs(offset) <= 0.10):
             self.expected_x = center
             self.before_turn = None
-            return SignMove(reason, forward=1.0)
+            self.last_turn = 0
+            if centered:
+                return SignMove(reason, forward=1.0)
+            return SignMove(f"{reason} 回扫后短步靠近", forward=0.25)
 
         self.last_turn = round(max(-300, min(300, offset * 1200)))
         self.expected_x = center - self.last_turn * 640 / 1200

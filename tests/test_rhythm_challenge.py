@@ -119,6 +119,18 @@ def test_lost_sign_recovery_is_bounded(center, shift, probe):
     assert search.next_move(blank).dx == 360
 
 
+@pytest.mark.parametrize("center", [267, 373])
+def test_reacquiring_slightly_off_center_sign_breaks_turn_loop(center):
+    search = rhythm.SignSearch()
+    frame = sign_scene(search, center)
+    turn = search.next_move(frame)
+    search.templates.clear()
+    back = search.next_move(np.zeros_like(frame))
+    assert turn.dx * back.dx < 0
+    assert search.next_move(frame).forward == 0.25
+    assert search.next_move(frame).dx == turn.dx
+
+
 def test_stale_frame_cannot_trigger_predicted_step(monkeypatch):
     runner = runtime()
     runner._viewport_generation = 1
