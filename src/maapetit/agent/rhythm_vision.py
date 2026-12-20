@@ -1345,7 +1345,7 @@ def run_rhythm_session(
                 round_plan = fresh
                 pending_notes = _chart_notes(audio, fresh)
                 return
-            audio.chart_keys(plan)
+            plan = round_plan = audio.chart_keys(plan)
         except Exception:
             return
         for i in range(next_note_idx, min(len(pending_notes), len(plan.notes))):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import copy
 import re
 import unittest
 from collections import deque
@@ -1495,6 +1496,24 @@ class TestRhythmSessionChart(unittest.TestCase):
 
         clock = [100.0]
         audio = KeyAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+        _, controller = _run_audio_session(clock, audio)
+
+        self.assertEqual([vk for vk, _ in controller.downs()], [ord("A"), ord("D")])
+        self.assertEqual(audio.key_calls, 2)
+
+    def test_each_press_takes_the_keys_of_the_plan_chart_keys_gives(self) -> None:
+        # The source may give a new plan rather than change the one it was asked about.
+        class CopyAudio(_ChartAudio):
+            def chart_keys(self, plan):
+                self.key_calls += 1
+                fresh = copy.deepcopy(plan)
+                if self.key_calls == 2:   # just before the second press
+                    for note in fresh.notes:
+                        note.key = "D"
+                return fresh
+
+        clock = [100.0]
+        audio = CopyAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
         _, controller = _run_audio_session(clock, audio)
 
         self.assertEqual([vk for vk, _ in controller.downs()], [ord("A"), ord("D")])
