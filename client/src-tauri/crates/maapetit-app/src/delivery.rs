@@ -836,7 +836,9 @@ mod tests {
         assert_eq!(collect_catches(&config, &mut events, queue).await, 1);
         let snapshot = config.snapshot();
         let mut next = snapshot.value.as_ref().clone();
-        next["settings"]["externalNotification"]["configs"][0]["id"] = json!("replacement");
+        next["settings"]["externalNotification"]["configs"][0] = json!({
+            "type":"customWebhook", "id":"replacement", "url":url, "body":"{}"
+        });
         config.commit(snapshot.revision, next).unwrap();
         deliver_catches(&config, pending).await;
         assert!(rx.try_recv().is_err());
