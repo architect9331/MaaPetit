@@ -1308,6 +1308,14 @@ class Win32ForegroundInput(ForegroundInput):
                     wall_time.sleep(0.03)
         return succeeded
 
+    def input_character(self, char: str) -> bool:
+        # WM_CHAR delivers the literal character even with a Chinese IME active.
+        if len(char) != 1 or not char.isascii() or not char.isalnum():
+            return False
+        if self.stopped() or not self.foreground():
+            return False
+        return bool(self.user32.PostMessageW(self.hwnd, 0x0102, ord(char), 1))
+
     def click_window_key(self, key, pause=None, seconds=.05) -> bool:
         """Post an atomic window-scoped key pulse (back-to-back PostMessageW, zero gap)."""
         if type(key) is not int or not 0 < key < 256 or not .01 <= seconds <= 1:

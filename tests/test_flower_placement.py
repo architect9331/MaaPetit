@@ -1,4 +1,5 @@
 from collections import Counter
+import json
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -44,13 +45,17 @@ def test_inventory_assets_and_card_recognition():
 
 def test_inventory_matches_every_bud_and_bloom_in_the_atlas():
     vision = FlowerVision()
-    with np.load(DATA / "flower_inventory.npz") as atlas:
-        icons = atlas["icons"]
-    tile = np.full((80, 80, 3), (75, 83, 90), np.uint8)
-    assert vision._identify(tile) is None
-    for index, icon in enumerate(icons):
-        tile[6:75, 5:74] = cv2.resize(icon, (69, 69))
-        assert vision._identify(tile) == index
+    frame = inventory_page(35, icons=[0])
+    frame[610:690, 29:109] = (75, 83, 90)
+    assert vision.stacks(frame) == []
+    assert vision.unidentified_cards == 1
+
+    for start in range(0, 2 * len(vision.names), 12):
+        icons = range(start, min(start + 12, 2 * len(vision.names)))
+        cards = vision.stacks(inventory_page(35, icons=icons))
+        assert [(card.name, card.bud) for card in cards] == [
+            (vision.names[i // 2], i % 2 == 0) for i in icons
+        ]
 
 
 @pytest.mark.parametrize("sy", [1., .9])
@@ -108,12 +113,15 @@ def test_inventory_cards_stay_separate_over_sand_and_matching_ground(sy, sx):
 
 def test_stock_ending_in_narrow_one_on_wide_card():
     vision = FlowerVision()
-    tile = np.full((80, 80, 3), (75, 83, 90), np.uint8)
+    frame = inventory_page(35, icons=[0])
+    tile = frame[610:690, 29:109]
+    tile[56:75, 34:73] = tile[0, 0]
     for label, x, w in [(3, 47, 7), (1, 58, 5)]:
         digit = vision.ui["digits"][vision.ui["labels"] == label][0]
         resized = cv2.resize(digit, (w, 12), interpolation=cv2.INTER_AREA)
         tile[58:70, x:x+w] = resized[:, :, None]
-    assert vision._count(tile) == 31
+    card, = vision.stacks(frame)
+    assert card.count == 31
 
 
 def inventory_page(left, *, sy=1., cards=True, offset=0, icons=range(28), width=734, hover=None):
@@ -661,6 +669,21 @@ def layout_with_inventory(monkeypatch, pages):
     return run
 
 
+@pytest.mark.parametrize("reserve", [[], {"白百合": True}, {"白百合": -1}, {"白百合": 100}])
+def test_invalid_reserve_blocks_placement(monkeypatch, reserve):
+    run = layout_with_inventory(monkeypatch, [[stack(8)]])
+    with pytest.raises(PlacementError, match="预留母株数量无效"):
+        run.run(dict(mode="place", rows=1, cols=1, cells=["白百合"], reserve=reserve))
+    run.place.assert_not_called()
+
+
+def test_reserve_is_added_once_per_required_color(monkeypatch):
+    run = layout_with_inventory(monkeypatch, [[stack(4)]])
+    with pytest.raises(PlacementError, match="白百合需 5 株，识别到 4 株，缺 1 株"):
+        run.run(dict(mode="place", rows=1, cols=2, cells=["白百合"] * 2, reserve={"白百合": 3}))
+    run.place.assert_not_called()
+
+
 def test_shortage_in_later_cells_blocks_whole_layout_and_reports_each_color(monkeypatch):
     run = layout_with_inventory(monkeypatch, [
         [stack(8), stack(1, name="黄百合")], [stack(1, name="黄百合")],
@@ -904,13 +927,18 @@ def test_camera_tilts_twice_after_zoom_before_any_grid_measurement(at_ten, rows)
         assert x1 == x2 and y2 > y1
 
 
-def test_wheel_keeps_pointer_over_map_without_controller_scroll(monkeypatch):
+def wheel_runtime():
     rt = Mock(stopped=False)
     rt.cursor_position.return_value = SCREEN_CENTER
     adapter = Mock(spec=Win32ForegroundInput)
     adapter.user32 = object()
     adapter.wheel_tick.side_effect = Win32ForegroundInput.wheel_tick.__get__(adapter)
     rt._foreground_input.return_value = adapter
+    return rt, adapter
+
+
+def test_wheel_keeps_pointer_over_map_without_controller_scroll(monkeypatch):
+    rt, adapter = wheel_runtime()
     send = Mock(return_value=True)
     monkeypatch.setattr("maapetit.agent.navigation.controller.send_mouse", send)
     assert Runtime.scroll_in_place(rt, *SCREEN_CENTER, dy=-120, steps=12)
@@ -924,12 +952,7 @@ def test_wheel_keeps_pointer_over_map_without_controller_scroll(monkeypatch):
 
 @pytest.mark.parametrize("interruption", ["focus", "pointer", "stop", "input"])
 def test_wheel_interrupts_before_further_ticks(monkeypatch, interruption):
-    rt = Mock(stopped=False)
-    rt.cursor_position.return_value = SCREEN_CENTER
-    adapter = Mock(spec=Win32ForegroundInput)
-    adapter.user32 = object()
-    adapter.wheel_tick.side_effect = Win32ForegroundInput.wheel_tick.__get__(adapter)
-    rt._foreground_input.return_value = adapter
+    rt, adapter = wheel_runtime()
 
     def first_tick(*args, **kwargs):
         if interruption == "focus":
@@ -1103,35 +1126,44 @@ def test_consecutive_map_checks_skip_only_the_redundant_move_and_wait():
     assert rt.move.call_count == rt.sleep.call_count == 2
 
 
-def drop_fixture():
+def drop_fixture(source=None):
     run = FlowerPlacement(Mock(stopped=False))
     run.preview_grid = Grid((500, 140), (52., 0.), (0., 52.))
     run.preview_tile = Mock(side_effect=lambda point, **kwargs: TilePreview(point))
     run.rt.drag_with_preview.side_effect = lambda start, check, **kwargs: check()
+    run.check_bar = Mock()
+    run.vision = Mock()
+    if source is not None:
+        run.find_stack = lambda pending, frame: source
     return run
 
 
-def test_successful_drop_checks_correct_stack_without_hovering_back_on_flower():
-    run = drop_fixture()
+def test_successful_drop_checks_correct_stack_without_hovering_back_on_flower(tmp_path):
+    run = drop_fixture(stack(32, name="黄百合"))
     run.park = Mock(side_effect=drop_frames())
-    run.check_bar = Mock()
-    run.find_stack = Mock(return_value=stack(32, name="黄百合"))
-    run.vision = Mock()
     run.vision.stacks.return_value = [stack(6, False, "黄百合"), stack(31, name="黄百合")]
+    path = tmp_path / "flower_progress.json"
+    run.checkpoint = path, {"cols": 2}
+
+    def drag(start, check, **kwargs):
+        before = json.loads(path.read_text(encoding="utf-8"))
+        assert before["pending"] == 1 and before["confirmed"] == []
+        return check()
+
+    run.rt.drag_with_preview.side_effect = drag
     run.place_next({Target("黄百合", 1, 0): (500, 140)})
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert after["pending"] is None and after["confirmed"] == [1]
     run.preview_tile.assert_called_once_with((500, 140), extra_frames=0)
     run.rt.drag_with_preview.assert_called_once()
     assert run.placed == 1
 
 
 def test_temporary_unreadable_count_only_rechecks_screenshot():
-    run = drop_fixture()
+    run = drop_fixture(stack(32))
     before, after = drop_frames()
     run.park = Mock(side_effect=[before, after])
     run.rt.capture.return_value = after
-    run.check_bar = Mock()
-    run.find_stack = Mock(return_value=stack(32))
-    run.vision = Mock()
     run.vision.stacks.side_effect = [[stack(None)], [stack(31)]]
     run.place_next({Target("白百合", 1, 0): (500, 140)})
     assert run.placed == 1
@@ -1143,10 +1175,9 @@ def test_stop_if_stock_changes_after_the_initial_check():
     run = drop_fixture()
     before, after = drop_frames()
     run.park = Mock(side_effect=[before, after, after])
-    run.check_bar = Mock()
     run.pages = Mock(return_value=["page"])
-    run.vision = Mock()
     run.vision.page_progress.return_value = None
+    run.vision.card_boxes.return_value = []
     run.vision.stacks.side_effect = [[stack(1)], [], []]
     run.stack_positions = {("白百合", True): 200., ("白百合", False): 950.}
     run.place_next({Target("白百合", 0, 0): (500, 140)})
@@ -1164,13 +1195,10 @@ def test_stop_if_stock_changes_after_the_initial_check():
     (False, 1, "未见目标格变化，花苞库存 2 → 1"),
 ])
 def test_conflict_or_unverified_drop_does_not_retry(visible, count, details):
-    run = drop_fixture()
+    run = drop_fixture(stack(2))
     before, after = drop_frames()
     run.park = Mock(side_effect=[before, after if visible else before])
     run.rt.capture.return_value = after if visible else before
-    run.check_bar = Mock()
-    run.find_stack = Mock(return_value=stack(2))
-    run.vision = Mock()
     run.vision.stacks.return_value = [stack(count)]
     with pytest.raises(PlacementError, match=details + "。未重试"):
         run.place_next({Target("白百合", 2, 1): (500, 140)})
@@ -2122,12 +2150,17 @@ def test_red_on_retry_recalls_and_skips_without_another_drag():
     assert run.placed == 0
 
 
-@pytest.mark.parametrize("recalled", [stack(6), stack(None), stack(7, False), stack(7, name="黄百合")])
-def test_unreadable_preview_needs_the_same_stack_back_before_retry(recalled):
+def unreadable_preview():
     run = preview_fixture()
     run.preview_grid = CENTER_GRID
-    run.find_stack = Mock(return_value=stack(7))
-    run.preview_tile = Mock(return_value=None)
+    run.find_stack = lambda pending, frame: stack(7)
+    run.preview_tile = lambda point, **kwargs: None
+    return run
+
+
+@pytest.mark.parametrize("recalled", [stack(6), stack(None), stack(7, False), stack(7, name="黄百合")])
+def test_unreadable_preview_needs_the_same_stack_back_before_retry(recalled):
+    run = unreadable_preview()
     run.vision.stacks.return_value = [recalled]
     with pytest.raises(PlacementError, match="未确认预览花卉已收回"):
         run.place_next({Target("白百合", 0, 0): CENTER_GRID.center})
@@ -2135,10 +2168,7 @@ def test_unreadable_preview_needs_the_same_stack_back_before_retry(recalled):
 
 
 def test_camera_change_during_recall_stops_before_retry():
-    run = preview_fixture()
-    run.preview_grid = CENTER_GRID
-    run.find_stack = Mock(return_value=stack(7))
-    run.preview_tile = Mock(return_value=None)
+    run = unreadable_preview()
     run.check_camera = Mock(side_effect=[None, PlacementError("镜头移动")])
     with pytest.raises(PlacementError, match="镜头移动"):
         run.place_next({Target("白百合", 0, 0): CENTER_GRID.center})
@@ -2146,10 +2176,7 @@ def test_camera_change_during_recall_stops_before_retry():
 
 
 def test_stop_between_recall_and_retry_is_respected():
-    run = preview_fixture()
-    run.preview_grid = CENTER_GRID
-    run.find_stack = Mock(return_value=stack(7))
-    run.preview_tile = Mock(return_value=None)
+    run = unreadable_preview()
 
     def recall(frame):
         run.rt.stopped = True
@@ -2564,3 +2591,140 @@ def test_full_cell_pan_cancels_despite_matching_green_box():
     stationary[270:400, 500:630] = shifted[270:400, 500:630]
     stationary[500:] = 0
     assert not camera_moved(ground, stationary)
+
+
+def test_resume_skips_confirmed_only_after_explicit_request(tmp_path, monkeypatch):
+    monkeypatch.setattr("maapetit.agent.runtime_paths.data_directory", lambda _: tmp_path)
+    params = dict(rows=1, cols=2, cells=["白百合", "白百合"], obstacles=[False, False])
+    targets = parse_targets(params, ["白百合"])
+    run = FlowerPlacement(Mock())
+    with pytest.raises(PlacementError, match="未找到"):
+        run.prepare_resume(dict(params, resume=True, track=True), targets)
+    assert run.prepare_resume(params, targets) == targets
+    run.confirmed.append(1)
+    run.save_progress()
+    with pytest.raises(PlacementError, match="已确认 1 株"):
+        FlowerPlacement(Mock()).prepare_resume(params, targets)
+    with pytest.raises(PlacementError, match="不符"):
+        FlowerPlacement(Mock()).prepare_resume(dict(params, resume=True, track=True, cols=3), targets)
+    resumed = FlowerPlacement(Mock())
+    assert resumed.prepare_resume(dict(params, resume=True, track=True), targets) == targets[:1]
+    resumed.save_progress(targets[0])
+    with pytest.raises(PlacementError, match="第 1 行第 1 列白百合落位结果未知"):
+        FlowerPlacement(Mock()).prepare_resume(dict(params, resume=True, track=True), targets)
+    assert FlowerPlacement(Mock()).prepare_resume(dict(params, restart=True, track=True), targets) == targets
+    saved = json.loads((tmp_path / "config" / "flower_progress.json").read_text(encoding="utf-8"))
+    assert saved["confirmed"] == [] and saved["pending"] is None
+
+
+def test_unknown_pending_cell_is_reported_before_resume_prompt(tmp_path, monkeypatch):
+    monkeypatch.setattr("maapetit.agent.runtime_paths.data_directory", lambda _: tmp_path)
+    params = dict(rows=1, cols=2, cells=["白百合", "白百合"], obstacles=[False, False])
+    targets = parse_targets(params, ["白百合"])
+    run = FlowerPlacement(Mock())
+    run.checkpoint = tmp_path / "config" / "flower_progress.json", {
+        key: params.get(key) for key in ("rows", "cols", "cells", "obstacles")}
+    run.save_progress(targets[0])
+    with pytest.raises(PlacementError, match="第 1 行第 1 列白百合落位结果未知"):
+        FlowerPlacement(Mock()).prepare_resume(dict(params, track=True), targets)
+
+
+@pytest.mark.parametrize("highlighted", [False, True], ids=["visible", "fading"])
+def test_multi_stack_drop_rechecks_only_highlighted_cards(highlighted):
+    run = drop_fixture(stack(5))
+    before, after = drop_frames()
+    fading = after.copy()
+    run.park = Mock(side_effect=[before, fading if highlighted else after])
+    if highlighted:
+        run.rt.capture.side_effect = [after, fading, after]
+        run.vision.card_boxes.side_effect = [[(29, 610, 80, 80)], [(29, 610, 80, 80)], []]
+        run.vision.stacks.side_effect = [[], [stack(4)]]
+    else:
+        run.vision.stacks.return_value = [stack(4)]
+    assert run.place_next({Target("白百合", 1, 0): (500, 140)})
+    assert run.placed == 1
+    run.rt.drag_with_preview.assert_called_once()
+    if highlighted:
+        assert run.vision.stacks.call_count == 2
+        assert run.vision.card_boxes.called
+        assert all(call.kwargs == {"highlighted": True} for call in run.vision.card_boxes.call_args_list)
+    else:
+        run.vision.card_boxes.assert_not_called()
+
+
+@pytest.mark.parametrize(("outcome", "error"), [
+    ("unchanged", "已确认绿色可放框，花苞库存 1 → 1。未重试"),
+    ("highlighted", "花卡仍在高亮"),
+    ("consumed", None),
+])
+def test_covered_last_flower_requires_confirmed_consumption(outcome, error):
+    run = preview_fixture()
+    run.preview_grid = CENTER_GRID
+    pos = layout_points(CENTER_GRID, 13, 13)[-1]
+    assert not action.clear_of_controls(pos, CENTER_GRID.pitch)
+    base, after = drop_frames()
+    highlighted = after.copy()
+    run.park.side_effect = [base, highlighted]
+    run.find_stack = Mock(return_value=stack(1))
+    run.stack_positions = {("白百合", True): 200.0}
+    run.rt.capture.side_effect = [preview_frame(pos), highlighted] + [after] * (1 if not error else 4)
+    if outcome == "highlighted":
+        run.vision.stacks.return_value = []
+        run.vision.card_boxes.return_value = [(29, 610, 80, 80)]
+    elif outcome == "unchanged":
+        run.vision.stacks.side_effect = [[], [stack(1)], [stack(1)]]
+        run.vision.card_boxes.side_effect = [[(29, 610, 80, 80)], []]
+    else:
+        run.vision.stacks.side_effect = [[], []]
+        run.vision.card_boxes.side_effect = [[(116, 610, 80, 80)], []]
+
+    targets = {Target("白百合", 12, 12): pos}
+    if error:
+        with pytest.raises(PlacementError, match=error):
+            run.place_next(targets)
+        assert run.placed == 0
+        assert ("白百合", True) in run.stack_positions
+    else:
+        assert run.place_next(targets)
+        assert run.placed == 1
+        assert ("白百合", True) not in run.stack_positions
+    run.rt.drag_with_preview.assert_called_once()
+
+
+def test_check_recall_waits_for_highlighted_card_to_fade():
+    run = preview_fixture()
+    base, clean = drop_frames()
+    highlighted = base.copy()
+    run.park = Mock(return_value=highlighted)
+    run.rt.capture.side_effect = [clean]
+    run.vision.stacks.side_effect = [[], [stack(7)]]
+    run.vision.card_boxes.side_effect = [[(29, 610, 80, 80)], []]
+    assert run.check_recall(stack(7)) == stack(7)
+    assert run.vision.stacks.call_count == 2
+
+
+def test_real_flower_vision_waits_for_highlighted_card_instead_of_faking_zero():
+    run = drop_fixture()
+    run.vision = FlowerVision()
+    run.check_camera = Mock()
+    before = inventory_page(35, icons=[0])
+    hover_after = inventory_page(35, icons=[0], hover=0)
+    clean_after = inventory_page(35, icons=[0])
+    # Draw count=1 on card 0 in both after frames so the drop actually failed (stock still 1).
+    digit_one = run.vision.ui["digits"][np.where(run.vision.ui["labels"] == 1)[0][0]]
+    for page in (hover_after, clean_after):
+        tile = page[610:690, 29:109]
+        tile[56:75, 49:73] = tile[0, 0]
+        tile[58:70, 59:67] = np.stack([digit_one-8, digit_one, digit_one+7], axis=2)
+    name = run.vision.names[0]
+    assert run.vision.stacks(hover_after) == []
+    assert run.vision.card_boxes(hover_after, highlighted=True) == [(29, 610, 80, 80)]
+    assert [(s.name, s.bud, s.count) for s in run.vision.stacks(clean_after)] == [(name, True, 1)]
+    pos = layout_points(CENTER_GRID, 13, 13)[-1]  # HUD-covered cell.
+    run.preview_grid = CENTER_GRID
+    run.park = Mock(side_effect=[before, hover_after])
+    run.find_stack = Mock(return_value=Stack(name, True, 1, (69, 650)))
+    run.rt.capture.side_effect = [hover_after, clean_after, clean_after]
+    with pytest.raises(PlacementError, match="已确认绿色可放框，花苞库存 1 → 1。未重试"):
+        run.place_next({Target(name, 12, 12): pos})
+    assert run.placed == 0

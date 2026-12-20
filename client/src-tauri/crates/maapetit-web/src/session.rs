@@ -256,8 +256,20 @@ impl Sessions {
         self.redeemed.notify_one();
         Ok(session)
     }
+    fn logout_key(&self, key: &str) -> io::Result<()> {
+        let mut registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.update(&mut registry, |active| {
+            active.remove(&verifier(key));
+        })
+    }
     fn lease(&self, key: &str) -> Option<Lease> {
-        let state = self.registry.lock().ok()?;
+        let state = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let active = state.active.get(&verifier(key))?;
         Some(Lease {
             revoked: active.tx.subscribe(),
@@ -307,14 +319,14 @@ pub(super) async fn login(
     headers: HeaderMap,
     Json(code): Json<String>,
 ) -> axum::response::Response {
-    match state.sessions.redeem(
-        &code,
-        headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("API"),
-    ) {
-        Ok(key) => (
+    let device = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("API")
+        .to_owned();
+    let sessions = state.sessions.clone();
+    match tokio::task::spawn_blocking(move || sessions.redeem(&code, &device)).await {
+        Ok(Ok(key)) => (
             StatusCode::NO_CONTENT,
             [
                 (header::SET_COOKIE, cookie(&key)),
@@ -322,7 +334,11 @@ pub(super) async fn login(
             ],
         )
             .into_response(),
-        Err(status) => status.into_response(),
+        Ok(Err(status)) => status.into_response(),
+        Err(err) => {
+            log::error!("Web session pairing task failed: {err}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 
@@ -364,9 +380,14 @@ pub(super) async fn revoke(
     State(state): State<WebState>,
     Json(target): Json<Revocation>,
 ) -> StatusCode {
-    match state.sessions.revoke(&target.id) {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(err) => storage_error(err),
+    let sessions = state.sessions.clone();
+    match tokio::task::spawn_blocking(move || sessions.revoke(&target.id)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT,
+        Ok(Err(err)) => storage_error(err),
+        Err(err) => {
+            log::error!("Web session revocation task failed: {err}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 
@@ -375,27 +396,25 @@ pub(super) async fn logout(
     State(state): State<WebState>,
     headers: HeaderMap,
 ) -> axum::response::Response {
-    let Some(key) = credential(&headers) else {
+    let Some(key) = credential(&headers).map(str::to_owned) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let mut registry = state
-        .sessions
-        .registry
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err(err) = state.sessions.update(&mut registry, |active| {
-        active.remove(&verifier(key));
-    }) {
-        return storage_error(err).into_response();
+    let sessions = state.sessions.clone();
+    match tokio::task::spawn_blocking(move || sessions.logout_key(&key)).await {
+        Ok(Ok(())) => (
+            StatusCode::NO_CONTENT,
+            [(
+                header::SET_COOKIE,
+                "maapetit_session=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
+            )],
+        )
+            .into_response(),
+        Ok(Err(err)) => storage_error(err).into_response(),
+        Err(err) => {
+            log::error!("Web session logout task failed: {err}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
-    (
-        StatusCode::NO_CONTENT,
-        [(
-            header::SET_COOKIE,
-            "maapetit_session=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
-        )],
-    )
-        .into_response()
 }
 
 #[cfg(test)]
@@ -503,6 +522,50 @@ mod tests {
         let cookie = response.headers()["set-cookie"].to_str().unwrap();
         assert!(cookie.contains("HttpOnly; SameSite=Strict; Path=/api"));
         assert!(!cookie.contains("Secure"));
+    }
+
+    #[tokio::test]
+    async fn paired_browser_cannot_test_or_grant_desktop_delivery() {
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let mut host = state(sessions);
+        let dir = tempfile::tempdir().unwrap();
+        host.app_config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        let config = host.app_config.clone();
+        let api = router(host);
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/notifications/test")
+            .header("host", "127.0.0.1:12701")
+            .header("origin", "http://127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"config":{"type":"systemNotification","id":"desktop","desktop":"Test"}}"#))
+            .unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let history = maapetit_app::notification_delivery_history(&config);
+        assert_eq!(serde_json::to_value(history).unwrap(), serde_json::json!({"automatic":[],"tests":[]}));
+
+        // A headless failure is still a valid receipt. The browser gets only evidence.
+        maapetit_app::test_notification(&config, maapetit_notification::desktop::sample(), None).await;
+        let read = axum::http::Request::builder()
+            .uri("/api/notifications/history")
+            .header("host", "127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = api.oneshot(read).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let channel = &value["tests"][0]["channels"][0];
+        assert_eq!(channel["type"], "systemNotification");
+        assert_eq!(channel["status"], "failed");
+        assert_ne!(channel["id"], "desktop");
+        for field in ["title", "body", "content", "error"] {
+            assert!(channel.get(field).is_none());
+        }
     }
 
     #[tokio::test]

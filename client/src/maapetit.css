@@ -488,6 +488,42 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
   padding: 10px var(--mp-page-gutter, 24px);
 }
+/* 统计页宽屏限宽：统计内容列按 1280px 居中后，这里让页头（日报/总览页签）与
+   报告类型工具条（渔获/赶海/捕虫标签栏及右侧操作）对齐同一内容列。
+   页头与工具条仍保持整行，页头毛玻璃背景不受影响。内缩与统计内容区一致：
+   手机（<768px）12px，md 起 24px（因此 768–1179px 比原页头 gutter 的
+   16/20px 各多 4–8px，是对齐内容列带来的有意变化）；手机布局不变。
+   页头规则必须留在 @layer components 内：平台规则（窗口按钮避让 caption）与
+   顶部横幅规则都是同层 !important，未分层的 !important 反而会被它们盖掉。
+   Windows/Linux 的 caption 留白大于内容列对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容列对齐。 */
+.mp-stats-layout {
+  --mp-stats-inset: 12px;
+}
+@media (min-width: 768px) {
+  .mp-stats-layout {
+    --mp-stats-inset: 24px;
+  }
+}
+.mp-stats-layout > .mp-page-toolbar {
+  padding-inline: max(var(--mp-stats-inset), calc((100% - 1280px) / 2));
+}
+@media (min-width: 768px) {
+  .mp-stats-layout > .mp-page-header {
+    padding-left: max(var(--mp-stats-inset), calc((100% - 1280px) / 2)) !important;
+    padding-right: max(
+      var(--mp-stats-inset),
+      var(--mp-caption-space, 0px),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-stats-layout > .mp-page-header {
+    padding-right: max(
+      var(--mp-stats-inset),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+}
 
 /* Shared action primitive: one quiet base, one accent focus, one compact label rule. */
 .mp-action {
@@ -496,7 +532,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  --mp-action-size: var(--mp-control-height);
+  height: var(--mp-action-size);
   min-width: 0;
   padding-inline: 9px;
   border: 1px solid transparent;
@@ -522,18 +559,14 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
 }
 .mp-action-sm {
-  height: 28px;
+  --mp-action-size: var(--mp-control-sm);
   padding-inline: 8px;
   font-size: 12px;
 }
 .mp-action-icon {
-  width: 32px;
-  min-width: 32px;
+  width: var(--mp-action-size);
+  min-width: var(--mp-action-size);
   padding-inline: 0;
-}
-.mp-action-sm.mp-action-icon {
-  width: 28px;
-  min-width: 28px;
 }
 .mp-action-secondary {
   border-color: var(--color-border);
@@ -580,15 +613,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
-  }
-}
-@media (max-width: 767px) {
-  .mp-action:not(.mp-action-sm) {
-    height: 36px;
-  }
-  .mp-action-icon:not(.mp-action-sm) {
-    width: 36px;
-    min-width: 36px;
   }
 }
 
@@ -776,18 +800,24 @@ html.dark .mp-tab.active .mp-tab-count {
 
 /* Artideck flat segmented control */
 .mp-segmented {
+  --mp-segment-height: var(--mp-control-sm);
+  /* Include the border and padding in each row, without fixing the height of wrapping groups. */
+  --mp-segment-inset: 3px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  padding: calc(var(--mp-segment-inset) - 1px);
   border-radius: var(--radius-md);
   background: var(--color-bg-panel, var(--color-bg-tertiary));
   border: 1px solid var(--color-border);
   gap: 2px;
 }
+.mp-segmented-md {
+  --mp-segment-height: var(--mp-control-height);
+}
 .mp-seg-item,
 .mp-segmented-item {
-  height: 26px;
+  height: calc(var(--mp-segment-height) - 2 * var(--mp-segment-inset));
   padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: var(--text-body);
@@ -991,7 +1021,6 @@ table.mp-table.mp-table-compact td {
   gap: 4px;
 }
 .mp-weekdays .mp-segmented-item {
-  height: 28px;
   padding-inline: 4px;
 }
 @container (width < 320px) {
@@ -1094,7 +1123,7 @@ table.mp-table.mp-table-compact td {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: var(--mp-control-height);
   max-width: 100%;
   padding: 4px;
   border-radius: var(--radius-md);
@@ -1102,6 +1131,10 @@ table.mp-table.mp-table-compact td {
   border: 1px solid var(--color-border);
   overflow: hidden;
   position: relative;
+}
+.mp-rail-sm {
+  height: var(--mp-control-sm);
+  padding-block: 1px;
 }
 .mp-ghost-icon {
   display: inline-flex;
@@ -1953,8 +1986,9 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   justify-content: flex-end;
 }
 
-/* 统计页宽屏限宽：只约束统计滚动区内的内容（顶栏与报告类型切换条不在范围内），
-   沿用原版分组与排布，把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+/* 统计页宽屏限宽：只约束统计滚动区内的内容，沿用原版分组与排布，
+   把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+   页头与报告类型标签栏通过 `.mp-stats-layout` 对齐到同一内容列（见页头/工具条规则）。
    窄屏/手机内容不足 1280px 时仍占满整行，手机布局不变。
    这里用直接子项选择器而不是新增包装层，省掉整棵 JSX 的重排；也就是说统计滚动区
    的每个直接子项都会受限宽约束，以后若在滚动区里加新的直接子项需要留意这一点。 */
@@ -1962,6 +1996,77 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   width: 100%;
   max-width: 1280px;
   margin-inline: auto;
+}
+
+/* 自动流页宽屏限宽：任务详情与添加任务的内容列最多 1280px，窄屏/手机不足 1280px 时仍占满整行。 */
+.mp-flow-content {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+}
+
+/* 宽屏下队列栏与内容列作为一个整体居中：内容组上限固定为 1280px 内容列 +
+   320px 默认队列宽度 + 详情两侧内边距（md 20px / lg 32px），不随队列拖拽变化，
+   避免页头标签栏随拖拽或空实例（hasQueue=false）横跳。
+   桌面分栏（md 起）下详情内边距为 20px，lg 起为 32px，与详情滚动区 md:px-5 / lg:px-8 一致。 */
+.mp-flow-layout {
+  --mp-flow-pane-pad: 20px;
+  --mp-flow-group-width: calc(1280px + 320px + 2 * var(--mp-flow-pane-pad));
+}
+@media (min-width: 1024px) {
+  .mp-flow-layout {
+    --mp-flow-pane-pad: 32px;
+  }
+}
+.mp-flow-layout > .mp-page-panes {
+  width: 100%;
+  max-width: var(--mp-flow-group-width);
+  margin-inline: auto;
+}
+/* 页头本身保持整行、毛玻璃背景仍是全宽；桌面端用左右内边距把标签栏与操作区
+   推到内容组两侧，沿用页头原来的左右内缩（左 gutter、右 16px）。右侧再与
+   窗口按钮避让留白取较大值，窄窗口下按钮不会盖住页头操作。
+   这条必须写在 @layer components 里：平台规则与横幅规则是同层的 !important，
+   而未分层的 !important 优先级低于任何分层的 !important（CSS 级联层反向排序），
+   放在层外会被它们盖掉，Tauri 下页头右侧就会掉回屏幕边缘。
+   Windows/Linux 的 caption 留白大于内容组对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容组对齐。 */
+@layer components {
+  @media (min-width: 768px) {
+    .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
+      padding-left: max(
+        var(--mp-page-gutter),
+        calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-page-gutter))
+      ) !important;
+      padding-right: max(
+        16px,
+        var(--mp-caption-space, 0px),
+        calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
+      ) !important;
+    }
+  }
+  /* 顶部有横幅时页头已经下移到窗口按钮下方，不再需要为窗口按钮留出 caption 空间，
+     只做内容组对齐（沿用平台横幅规则的 16px 右内缩），否则右侧操作区会白缩进 176px。 */
+  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
+    padding-right: max(
+      16px,
+      calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
+    ) !important;
+  }
+}
+/* 日志抽屉对齐整个内容组：外层背景与滚动条保持全宽，只把头部与正文的内容区
+   用内边距收进内容组——左边缘对齐页头页签（组左 + gutter），右边缘对齐详情
+   内容列（组右 - 详情内边距）；页面不足内容组宽度时回到整行，1280/1600 不退化。
+   不缩放 .mp-flow-logs-body 本身，避免底部色块割裂与滚动条内缩。 */
+.mp-flow-split-group #logs-panel > :is(.mp-flow-logs-head, .mp-flow-logs-body) {
+  padding-left: max(
+    var(--mp-page-gutter),
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-page-gutter))
+  );
+  padding-right: max(
+    16px,
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-flow-pane-pad))
+  );
 }
 
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：

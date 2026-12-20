@@ -49,6 +49,7 @@ class TimeBudget:
         self._buckets: dict[str, float] = {}
         self._counts: dict[str, int] = {}
         self._samples: dict[str, list[float]] = {}
+        self._rng: random.Random | None = None
         self._depth: dict[str, int] = {}
         self._entered_at: dict[str, float] = {}
 
@@ -65,7 +66,9 @@ class TimeBudget:
         else:
             # Reservoir sampling keeps O(1) memory while representing the whole run,
             # not just the cold-start first 256 calls.
-            j = random.randrange(self._counts[name])
+            if self._rng is None:
+                self._rng = random.Random()
+            j = self._rng.randrange(self._counts[name])
             if j < 256:
                 samples[j] = float(seconds)
 

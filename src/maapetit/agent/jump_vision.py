@@ -30,6 +30,9 @@ _COMPACT_FILL_RANGE = (0.62, 0.86)
 _COMPACT_MIN_ENCLOSING_RATIO = 0.85
 _LARGE_MAX_SPAN = 104
 _LARGE_MAX_AREA = 7800
+_YELLOW_LOW = np.array([18, 130, 170], dtype=np.uint8)
+_YELLOW_HIGH = np.array([32, 255, 255], dtype=np.uint8)
+_WARM_YELLOW_HIGH = np.array([29, 255, 255], dtype=np.uint8)
 
 
 def _has_glyph_cue(hsv: Frame, contour: Frame) -> bool:
@@ -76,21 +79,37 @@ def has_jump_prompt(
     if frame.ndim != 3 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
         return False
     hsv = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2HSV)
-    yellow = ((hsv[:, :, 0] >= 18) & (hsv[:, :, 0] <= 32)
-              & (hsv[:, :, 1] >= 130) & (hsv[:, :, 2] >= 170)).astype(np.uint8)
-    # Fill small holes from the keycap glyph and antialiasing, then look for the
-    # compact yellow disk itself instead of treating any yellow-rich ROI as a prompt.
-    kernel_w = max(3, round(5 * max(0.1, horizontal_scale)))
-    kernel_h = max(3, round(5 * max(0.1, vertical_scale)))
-    yellow = cv2.morphologyEx(
-        yellow, cv2.MORPH_CLOSE, np.ones((kernel_h, kernel_w), dtype=np.uint8), iterations=1,
-    )
-    contours, _ = cv2.findContours(yellow, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    yellow = cv2.inRange(hsv, _YELLOW_LOW, _YELLOW_HIGH)
+    yellow_count = cv2.countNonZero(yellow)
+    if not yellow_count:
+        return False
     scale_x = max(0.1, horizontal_scale)
     scale_y = max(0.1, vertical_scale)
+    box = _prompt_box(hsv, yellow, scale_x, scale_y, allow_compact=True)
+    if box is None:
+        # Sunlit grass (H=30..32) can join the rim and spoil its circularity.
+        # Only recover large buttons with a central glyph, never plain scenery.
+        warm = cv2.inRange(hsv, _YELLOW_LOW, _WARM_YELLOW_HIGH)
+        if 0 < cv2.countNonZero(warm) < yellow_count:
+            box = _prompt_box(hsv, warm, scale_x, scale_y, allow_compact=False)
+    if box is None:
+        return False
+    x, y, width, height = box
+    video_annotations.publish_frame_boxes(
+        frame, ((rx + x, ry + y, width, height),), label=video_annotations.Label.JUMP,
+    )
+    return True
+
+
+def _prompt_box(
+    hsv: Frame, yellow: Frame, scale_x: float, scale_y: float, *, allow_compact: bool,
+) -> tuple[int, int, int, int] | None:
+    kernel = np.ones((max(3, round(5 * scale_y)), max(3, round(5 * scale_x))), dtype=np.uint8)
+    yellow = cv2.morphologyEx(yellow, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(yellow, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     inverse_scale = np.array([[[1.0 / scale_x, 1.0 / scale_y]]], dtype=np.float32)
-    canonical_rw = rw / scale_x
-    canonical_rh = rh / scale_y
+    canonical_rw = yellow.shape[1] / scale_x
+    canonical_rh = yellow.shape[0] / scale_y
     for contour in contours:
         # Measure area, perimeter, bounds and hull in the same reference-sized
         # coordinates so the physical prompt keeps its size and circularity under
@@ -137,14 +156,12 @@ def has_jump_prompt(
                 area / (np.pi * enclosing_radius * enclosing_radius) if enclosing_radius else 0.0
             )
             if (
-                circularity >= _COMPACT_MIN_CIRCULARITY
+                allow_compact
+                and circularity >= _COMPACT_MIN_CIRCULARITY
                 and _COMPACT_FILL_RANGE[0] <= fill <= _COMPACT_FILL_RANGE[1]
                 and enclosing_ratio >= _COMPACT_MIN_ENCLOSING_RATIO
             ):
-                video_annotations.publish_frame_boxes(
-                    frame, ((rx + raw_x, ry + raw_y, raw_width, raw_height),), label=video_annotations.Label.JUMP,
-                )
-                return True
+                return raw_x, raw_y, raw_width, raw_height
             continue
         # Larger disc (the current button): require a clean, round, solid body and the
         # glyph inside it, so big yellow scenery, rectangles and plain balls stay out.
@@ -157,8 +174,5 @@ def has_jump_prompt(
             and solidity >= 0.85
             and _has_glyph_cue(hsv, contour)
         ):
-            video_annotations.publish_frame_boxes(
-                frame, ((rx + raw_x, ry + raw_y, raw_width, raw_height),), label=video_annotations.Label.JUMP,
-            )
-            return True
-    return False
+            return raw_x, raw_y, raw_width, raw_height
+    return None

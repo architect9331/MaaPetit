@@ -18,7 +18,6 @@ import { loadWebUIAppearance } from './services/appearanceStorage';
 import ReactDOM from 'react-dom/client';
 import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';
-import App from './App';
 import { FishingOverlayApp } from './components/FishingOverlayApp';
 import MinimapOverlay from './windows/MinimapOverlay';
 import { DebugOverlayApp } from './components/DebugOverlayApp';
@@ -29,6 +28,10 @@ import i18n from './i18n';
 import { useTranslation } from 'react-i18next';
 import './index.css';
 import './maapetit.css';
+
+// The overlay WebViews share this entry but never mount the desktop workspace.
+// Keep its page modules and their data out of the overlay startup graph.
+const App = React.lazy(() => import('./App'));
 
 const windowParam = new URLSearchParams(window.location.search).get('window');
 const isFishingOverlay = windowParam === 'fishing-overlay';
@@ -356,7 +359,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     ) : (
       <AppTooltipProvider delayDuration={300}>
         <AppErrorBoundary>
-          {isTauri() ? <App /> : <BrowserSession />}
+          <React.Suspense fallback={null}>
+            {isTauri() ? <App /> : <BrowserSession />}
+          </React.Suspense>
         </AppErrorBoundary>
       </AppTooltipProvider>
     )}

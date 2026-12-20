@@ -972,106 +972,108 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     return (
       <div
         id="add-task-panel"
-        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 gap-4 rounded-panel bg-bg-canvas overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 rounded-panel bg-bg-canvas overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-3 shrink-0">
-          <h2 className="text-title font-semibold text-text-primary shrink-0">
-            {t('taskList.addTask')}
-          </h2>
-          <SearchInput
-            className="flex-1 max-w-[420px]"
-            compact={false}
-            type="text"
-            value={searchQuery}
-            onChange={setSearchQuery}
-            placeholder={t('addTaskPanel.searchPlaceholder')}
-          />
-          <button
-            type="button"
-            onClick={() => (onDone ? onDone() : setShowAddTaskPanel(false))}
-            className="mp-btn mp-btn-sm mp-btn-ghost shrink-0"
-          >
-            {t('common.done', '完成')}
-          </button>
-        </div>
+        <div className="mp-flow-content w-full flex-1 min-h-0 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3 shrink-0">
+            <h2 className="text-title font-semibold text-text-primary shrink-0">
+              {t('taskList.addTask')}
+            </h2>
+            <SearchInput
+              className="flex-1 max-w-[420px]"
+              compact={false}
+              type="text"
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder={t('addTaskPanel.searchPlaceholder')}
+            />
+            <button
+              type="button"
+              onClick={() => (onDone ? onDone() : setShowAddTaskPanel(false))}
+              className="mp-btn mp-btn-sm mp-btn-ghost shrink-0"
+            >
+              {t('common.done', '完成')}
+            </button>
+          </div>
 
-        <FloatingScroll className="pr-1 space-y-3">
-          {hasGroups ? (
-            <>
-              {sortedGroups.map((group) => {
-                const tasks = groupedTasks.get(group.name) || [];
-                const groupPre = groupedPretasks.get(group.name) || [];
-                if (tasks.length === 0 && groupPre.length === 0) return null;
-                const groupLabel = resolveI18nText(group.label, langKey) || group.name;
-                return (
-                  <div key={group.name}>
-                    <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
-                      {groupLabel}
+          <FloatingScroll className="pr-1 space-y-3">
+            {hasGroups ? (
+              <>
+                {sortedGroups.map((group) => {
+                  const tasks = groupedTasks.get(group.name) || [];
+                  const groupPre = groupedPretasks.get(group.name) || [];
+                  if (tasks.length === 0 && groupPre.length === 0) return null;
+                  const groupLabel = resolveI18nText(group.label, langKey) || group.name;
+                  return (
+                    <div key={group.name}>
+                      <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
+                        {groupLabel}
+                      </div>
+                      {renderDesktopTaskItems(tasks, groupPre)}
                     </div>
-                    {renderDesktopTaskItems(tasks, groupPre)}
-                  </div>
-                );
-              })}
-              {ungroupedTasks.length > 0 && (
-                <div>
-                  <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
-                    {t('addTaskPanel.ungroupedTasks')}
-                  </div>
-                  {renderDesktopTaskItems(ungroupedTasks)}
-                </div>
-              )}
-            </>
-          ) : (
-            regularTasks.length > 0 && renderDesktopTaskItems(regularTasks)
-          )}
-
-          {instance && ungroupedPretasks.length > 0 && (
-            <div>
-              <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
-                {t('addTaskPanel.pretasks')}
-              </div>
-              {renderDesktopTaskItems([], ungroupedPretasks)}
-            </div>
-          )}
-
-          {instance && (
-            <div>
-              <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
-                {t('addTaskPanel.specialTasks')}
-              </div>
-              {projectSpecialTasks.length > 0 && renderDesktopTaskItems(projectSpecialTasks)}
-              <div className="flex flex-col gap-0.5">
-                {!isTauri() ? hostActions : renderDesktopRow({
-                  key: '__pre_action__',
-                  taskName: '__pre_action__',
-                  label: t('action.preAction'),
-                  count: instance.preActions?.length || 0,
-                  disabled: instance.isRunning,
-                  onAdd: () =>
-                    addPreAction(
-                      instance.id,
-                      createDefaultAction(instance.savedDevice?.connectedProgramPath),
-                    ),
+                  );
                 })}
-                {specialTasks.map((specialTask) =>
-                  renderDesktopRow({
-                    key: specialTask.taskName,
-                    taskName: specialTask.taskName,
-                    label: t(specialTask.taskDef.label || specialTask.taskName),
-                    count: taskCounts[specialTask.taskName] || 0,
-                    onAdd: () => void handleAddSpecialTask(specialTask),
-                  }),
+                {ungroupedTasks.length > 0 && (
+                  <div>
+                    <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
+                      {t('addTaskPanel.ungroupedTasks')}
+                    </div>
+                    {renderDesktopTaskItems(ungroupedTasks)}
+                  </div>
                 )}
-              </div>
-            </div>
-          )}
+              </>
+            ) : (
+              regularTasks.length > 0 && renderDesktopTaskItems(regularTasks)
+            )}
 
-          {filteredTasks.length === 0 && filteredPretasks.length === 0 && (
-            <div className="py-10 text-center text-sm text-text-muted">
-              {t('addTaskPanel.noResults')}
-            </div>
-          )}
-        </FloatingScroll>
+            {instance && ungroupedPretasks.length > 0 && (
+              <div>
+                <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
+                  {t('addTaskPanel.pretasks')}
+                </div>
+                {renderDesktopTaskItems([], ungroupedPretasks)}
+              </div>
+            )}
+
+            {instance && (
+              <div>
+                <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
+                  {t('addTaskPanel.specialTasks')}
+                </div>
+                {projectSpecialTasks.length > 0 && renderDesktopTaskItems(projectSpecialTasks)}
+                <div className="flex flex-col gap-0.5">
+                  {!isTauri() ? hostActions : renderDesktopRow({
+                    key: '__pre_action__',
+                    taskName: '__pre_action__',
+                    label: t('action.preAction'),
+                    count: instance.preActions?.length || 0,
+                    disabled: instance.isRunning,
+                    onAdd: () =>
+                      addPreAction(
+                        instance.id,
+                        createDefaultAction(instance.savedDevice?.connectedProgramPath),
+                      ),
+                  })}
+                  {specialTasks.map((specialTask) =>
+                    renderDesktopRow({
+                      key: specialTask.taskName,
+                      taskName: specialTask.taskName,
+                      label: t(specialTask.taskDef.label || specialTask.taskName),
+                      count: taskCounts[specialTask.taskName] || 0,
+                      onAdd: () => void handleAddSpecialTask(specialTask),
+                    }),
+                  )}
+                </div>
+              </div>
+            )}
+
+            {filteredTasks.length === 0 && filteredPretasks.length === 0 && (
+              <div className="py-10 text-center text-sm text-text-muted">
+                {t('addTaskPanel.noResults')}
+              </div>
+            )}
+          </FloatingScroll>
+        </div>
       </div>
     );
   }

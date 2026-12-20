@@ -6,7 +6,6 @@ import { isControllerAllowed } from '@/stores/helpers';
 import {
   normalizeAgentConfigs,
   type ControllerItem,
-  type FocusTemplate,
   type ProjectInterface,
   type SelectedTask,
 } from '@/types/interface';
@@ -39,7 +38,7 @@ export const STAR_VISIT_ENTRY = 'MaaPetit_StarVisit';
 
 /**
  * Python `visit_by_star_code` waits up to 90s for arrival after opening the panel
- * and pasting. Keep the outer wait slightly higher so Python's own timeout message
+ * and entering the code. Keep the outer wait slightly higher so Python's own timeout message
  * surfaces first while still bounding hung runs.
  */
 const STAR_VISIT_TASK_TIMEOUT_MS = 135_000;
@@ -85,13 +84,14 @@ let cancellation: AbortController | null = null;
 
 /**
  * Match `src/maapetit/agent/star_visit.py::normalize_code` strictly:
- * NFKC-normalize, trim, require exact 8 ASCII alphanumeric chars with at least one letter.
+ * Keep the server prefix for verification against the game panel before typing.
  * Never silently truncate longer strings or accept all-digit UIDs.
  */
 export function normalizeVisitStarCode(value: unknown): string {
   if (typeof value !== 'string') return '';
   const trimmed = value.normalize('NFKC').trim();
-  if (!/^[A-Za-z0-9]{8}$/.test(trimmed) || /^\d+$/.test(trimmed)) return '';
+  const match = /^(?:(?:ASIA|USA|EUR|THM)-)?([A-Z0-9]{8})$/i.exec(trimmed);
+  if (!match || !/[a-z]/i.test(match[1])) return '';
   return trimmed.toUpperCase();
 }
 
@@ -181,44 +181,22 @@ export function stopStarVisit(): void {
   cancellation?.abort();
 }
 
-export function extractStarVisitFocusText(
-  message: string,
-  details: MaaCallbackDetails & Record<string, unknown>,
-): string {
-  const focus = details.focus as Record<string, FocusTemplate> | undefined;
-  const entry = focus?.[message];
-  if (!entry) return '';
-  if (typeof entry === 'string') return entry.trim();
-  return typeof entry.content === 'string' ? entry.content.trim() : '';
-}
+type VisitEvent = {
+  kind: 'progress' | 'waiting_response' | 'success' | 'failure';
+  content: string;
+};
 
-export type StarVisitLogKind = 'waiting_response' | 'success' | 'progress' | 'failure';
-
-function isWaitingResponseLog(text: string): boolean {
-  return text.includes('请求已发出') || text.includes('等待对方回应');
-}
-
-function isSuccessLog(text: string): boolean {
-  return text.includes('已识别到达动画') || text.includes('已连续识别到回家入口');
-}
-
-function isTransientProgressLog(text: string): boolean {
-  return (
-    text.includes('任务暂停')
-    || text.includes('任务继续')
-    || text.includes('正在切回游戏继续运行')
-  );
-}
-
-/**
- * Distinguish non-error progress/success focus logs from actual failure/timeout
- * messages so progress notices are never surfaced as error alerts.
- */
-export function classifyStarVisitFocusLog(text: string): StarVisitLogKind {
-  if (isWaitingResponseLog(text)) return 'waiting_response';
-  if (isSuccessLog(text)) return 'success';
-  if (isTransientProgressLog(text)) return 'progress';
-  return 'failure';
+// Plain framework messages and future event kinds may update status, never the failure reason.
+function visitEvent(message: string, details: MaaCallbackDetails): VisitEvent | undefined {
+  if (!('focus' in details) || !details.focus || typeof details.focus !== 'object') return;
+  const entry: unknown = Reflect.get(details.focus, message);
+  if (typeof entry === 'string') return { kind: 'progress', content: entry.trim() };
+  if (!entry || typeof entry !== 'object' || !('content' in entry) || typeof entry.content !== 'string') return;
+  const kind = 'kind' in entry ? entry.kind : undefined;
+  return {
+    kind: kind === 'waiting_response' || kind === 'success' || kind === 'failure' ? kind : 'progress',
+    content: entry.content.trim(),
+  };
 }
 
 export function startOneClickStarVisit(
@@ -387,23 +365,17 @@ async function runOneClickStarVisit(
         sourceInstanceId === STAR_VISIT_INSTANCE_ID
         || (submittedTaskId !== null && details.task_id === submittedTaskId);
       if (!matchesInstance) return;
-      const focusText = extractStarVisitFocusText(
-        message,
-        details as MaaCallbackDetails & Record<string, unknown>,
-      );
-      if (!focusText) return;
-      const logKind = classifyStarVisitFocusLog(focusText);
-      if (logKind === 'failure') {
-        lastFailureMessage = focusText;
-      }
+      const event = visitEvent(message, details);
+      if (!event?.content) return;
+      if (event.kind === 'failure') lastFailureMessage = event.content;
       if (signal.aborted) return;
-      if (logKind === 'waiting_response') {
+      if (event.kind === 'waiting_response') {
         useStarVisitStore.setState({
           phase: 'waiting_response',
-          statusMessage: focusText,
+          statusMessage: event.content,
         });
       } else {
-        useStarVisitStore.setState({ statusMessage: focusText });
+        useStarVisitStore.setState({ statusMessage: event.content });
       }
     });
 

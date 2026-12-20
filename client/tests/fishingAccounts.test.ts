@@ -64,6 +64,7 @@ describe('fishingAccounts helpers', () => {
 
   it('formats account option labels and scoped export filenames', () => {
     expect(formatFishingAccountOption(accounts[1])).toBe('UID 100***001（2 天）');
+    expect(formatFishingAccountOption(accounts[1], true)).toBe('UID 100000001（2 天）');
     expect(
       formatFishingAccountOption({ key: 'default', uid: null, label: '默认记录', days_count: 0 }),
     ).toBe('默认记录');

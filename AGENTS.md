@@ -4,7 +4,7 @@ MaaPetit 仓库的公开开发参考（面向协作者与 Coding Agent）。
 
 ## 目录结构
 
-- `src/maapetit/`：Python 3.12 包（`paths.py`、`mcp.py` 及 `agent/` 视觉、动作、常驻辅助、寻路、ONNX 推理）。
+- `src/maapetit/`：Python 3.12 包（`paths.py`、`mcp/` 及 `agent/` 视觉、动作、常驻辅助、寻路、ONNX 推理）。
 - `client/src/`：React 19 + TypeScript + Vite + Zustand 前端（桌面与局域网 Web 共用）。
 - `client/src-tauri/`：Rust Tauri 2 Workspace（`src/` 桌面壳 `mxu` -> `MaaPetit.exe`、`crates/maapetit-core/` 核心命令/HDR 色调映射/鼠标守护/Axum Web 服务、`crates/maapetit-daemon/` 无头守护进程）。
 - `interface.json`、`tasks/`、`options/`、`resource/`：MaaFramework ProjectInterface v2 清单、Pipeline、模板/模型与 `resource/i18n/` 双语字典。
@@ -25,7 +25,7 @@ uv sync --frozen
 uv run --frozen ty check
 uv run --frozen pytest -v
 
-# 文档 / MCP 改动（docs/、README*、ai/、src/maapetit/mcp.py）
+# 文档 / MCP 改动（docs/、README*、ai/、src/maapetit/mcp/）
 uv run --frozen pytest tests/test_docs_and_mcp.py -v
 
 # 前端改动（client/src/）

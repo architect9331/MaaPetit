@@ -129,6 +129,21 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(clean["safe_aspect"], "16:9")
         self.assertEqual(clean["safe_long"], "a" * 64)
 
+    def test_sanitization_dict_key_limit_allows_64_keys(self) -> None:
+        raw_48 = {f"k{i}": i for i in range(48)}
+        clean_48 = tm._sanitize_value(raw_48)
+        self.assertIsInstance(clean_48, dict)
+        assert isinstance(clean_48, dict)
+        self.assertEqual(len(clean_48), 48)
+        self.assertEqual(set(clean_48), set(raw_48))
+
+        raw_70 = {f"k{i}": i for i in range(70)}
+        clean_70 = tm._sanitize_value(raw_70)
+        self.assertIsInstance(clean_70, dict)
+        assert isinstance(clean_70, dict)
+        self.assertEqual(len(clean_70), tm.MAX_DICT_KEYS)
+        self.assertEqual(tm.MAX_DICT_KEYS, 64)
+
     def test_aspect_classification_and_perf_summary(self) -> None:
         self.assertEqual(tm._classify_aspect(1280, 720), "16:9")
         self.assertEqual(tm._classify_aspect(1152, 720), "16:10")
@@ -1141,7 +1156,10 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         data = posted[0]["data"]
         self.assertIn(data["os"], ("windows", "linux", "macos"))
-        self.assertIn(data["ort_provider"], ("dml", "dml_fallback_cpu", "cpu", "dml_requested", "cpu_default", "unknown"))
+        self.assertIn(
+            data["ort_provider"],
+            ("dml", "coreml", "dml_fallback_cpu", "cpu", "dml_requested", "cpu_default", "unknown"),
+        )
         self.assertGreaterEqual(tm.DAILY_EVENT_LIMIT, 40)
         if os.cpu_count():
             self.assertGreater(int(data.get("cpu_cores", 0)), 0)

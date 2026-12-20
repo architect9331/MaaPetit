@@ -174,12 +174,9 @@ class ModelMetrics:
             bucket.samples.append(elapsed)
             return
         # Reservoir sampling keeps memory bounded while covering the whole run.
-        rng = self._rng
-        n = bucket.success
-        if rng is None:
-            j = random.randrange(n)
-        else:
-            j = rng.randrange(n)
+        if self._rng is None:
+            self._rng = random.Random()
+        j = self._rng.randrange(bucket.success)
         if j < SAMPLE_CAP:
             bucket.samples[j] = elapsed
 

@@ -116,6 +116,7 @@ describe('conservative redaction', () => {
       githubPat: 'ghp_abcdefghijklmnopqrstuvwxyz',
       cdkEncrypted: 'enc-value',
       appSecret: 'qq-secret',
+      sendKey: 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx',
       userOpenid: 'openid-value',
       runResultWebhook: 'https://hooks.example/secret',
     });
@@ -125,9 +126,10 @@ describe('conservative redaction', () => {
     expect(output).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz');
     expect(output).not.toContain('enc-value');
     expect(output).not.toContain('qq-secret');
+    expect(output).not.toContain('AbCdEfGhIjKlMnOpQrStUvWx');
     expect(output).not.toContain('openid-value');
     expect(output).not.toContain('hooks.example');
-    expect(output.match(/\*\*\*/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(output.match(/\*\*\*/g)?.length).toBeGreaterThanOrEqual(8);
   });
 
   it('redacts known credential patterns in free text', () => {
@@ -142,6 +144,12 @@ describe('conservative redaction', () => {
       'github_pat_',
     );
     expect(redactSensitiveText('sk-abcdefghijklmnopqrstuvwxyz')).not.toContain('sk-abcdef');
+    expect(redactSensitiveText('SendKey scx-475415-AbCdEfGhIjKlMnOpQrStUvWx')).toBe('SendKey ***');
+    expect(redactSensitiveText('value SCX-535273-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3')).toBe('value ***');
+    expect(redactSensitiveText('sendKey=scx-475415-AbCdEfGhIjKlMnOpQrStUvWx')).toBe('sendKey=***');
+    expect(redactSensitiveText('https://475415.max.ft07.com/v1/send')).toBe('https://***/v1/send');
+    expect(redactSensitiveText('错误_scx-475415-AbCdEfGhIjKlMnOpQrStUvWx_来自日志 client_475415.max.ft07.com_1')).toBe('错误_***_来自日志 client_***_1');
+    expect(redactSensitiveText('doc.max.ft07.com 475415')).toBe('doc.max.ft07.com 475415');
     expect(redactSensitiveText('password=hunter2')).toBe('password=***');
     expect(redactSensitiveText('"secret": "hunter2"')).toBe('"secret": ***');
     expect(redactSensitiveText('socks5://alice:pa55@proxy:1080')).toBe(

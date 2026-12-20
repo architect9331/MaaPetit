@@ -55,6 +55,7 @@ import maapetit.agent.action.start_game
 import maapetit.agent.action.tree_chopping
 import maapetit.agent.next.wiring.cooking_inventory_scan  # refactored edition (maapetit.agent.next)
 import maapetit.agent.next.wiring.cooking_recipe_scan  # refactored edition (maapetit.agent.next)
+import maapetit.agent.next.wiring.cooking_auto_cook  # refactored edition (maapetit.agent.next)
 import maapetit.agent.recognition.ui_template
 
 
@@ -68,7 +69,10 @@ def main():
         print("socket_id is provided by AgentIdentifier.")
         sys.exit(1)
     socket_id = sys.argv[-1]
-    AgentServer.start_up(socket_id)
+    if not AgentServer.start_up(socket_id):
+        raise RuntimeError("AgentServer failed to start")
+    if os.environ.get("MAAPETIT_NOTIFY_READY") == "1":
+        print("MAAPETIT_AGENT_READY", flush=True)
     AgentServer.join()
     AgentServer.shut_down()
 

@@ -5,7 +5,7 @@ import i18n from '@/i18n';
 import { useExplorationStore } from '@/services/explorationService';
 import { useAppStore } from '@/stores/appStore';
 import { canRemindStarOrder } from '@/types/exploration';
-import { beginSubscriptionNotification } from '@/components/app/subscriptionNotifications/subscriptionNotification';
+import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import { loggers } from './logger';
 
 function canSend(hour: number) {

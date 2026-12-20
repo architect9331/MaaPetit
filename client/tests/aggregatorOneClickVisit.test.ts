@@ -148,10 +148,10 @@ describe('AggregatorPage one-click star visit button and status', () => {
     fixture.channel = 'vegetable_price';
     fixture.view = 'list';
     fixture.response = makeResponse('vegetable_prices', [
-      { id: 'v1', author_name: '菜农', star_code: 'VEG12345', crops_data: '番茄:48' },
+      { id: 'v1', author_name: '菜农', star_code: 'USA-VEG12345', crops_data: '番茄:48' },
     ]);
     const vegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(vegHtml).toContain('data-aggregator-visit-btn="VEG12345"');
+    expect(vegHtml).toContain('data-aggregator-visit-btn="USA-VEG12345"');
 
     fixture.channel = 'featured_flower';
     fixture.view = 'card';

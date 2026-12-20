@@ -1,6 +1,7 @@
 """Offline checks for the developer-mode time budget accumulator."""
 from __future__ import annotations
 
+import random
 import unittest
 
 from maapetit.agent.time_budget import (
@@ -140,12 +141,15 @@ class TestTimeBudget(unittest.TestCase):
         self.assertAlmostEqual(stats["p95_ms"], 100.0)
 
     def test_stats_reservoir_caps_samples_at_256(self):
+        state = random.getstate()
+        self.addCleanup(random.setstate, state)
         budget = TimeBudget(clock=self.clock)
         for i in range(1000):
             budget.add("capture", 0.001 + (i % 10) * 0.001)
         stats = budget.stats("capture")
         self.assertEqual(stats["count"], 1000)
-        self.assertLessEqual(len(budget._samples["capture"]), 256)
+        self.assertEqual(len(budget._samples["capture"]), 256)
+        self.assertEqual(random.getstate(), state)
         self.assertGreater(stats["p50_ms"], 0.0)
         self.assertGreaterEqual(stats["p95_ms"], stats["p50_ms"])
 

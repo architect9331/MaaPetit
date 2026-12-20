@@ -1,12 +1,13 @@
+import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
 import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
-import { inspectChannel } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
+import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
+import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
-import { NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
+import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
@@ -15,10 +16,12 @@ const settings = vi.hoisted(() => ({
   body: '{}',
   tasks: false,
   webhook: false,
+  duplicate: false,
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
   detailLevel: 'detailed' as 'detailed' | 'compact',
+  serverchan: '' as '' | 'valid' | 'invalid',
 }));
 
 function patrol(id: string, minutes: string) {
@@ -63,14 +66,17 @@ vi.mock('@/stores/appStore', async () => {
         scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
       }] : [],
       notificationDeliveryHistory: {
-        generation: 0, pendingTests: new Map(), channels: {},
+        generation: 0, manual: new Map(),
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
-        configs: settings.markdown ? [
+        configs: settings.serverchan ? [{
+          id: 'scm', type: 'serverChanMax',
+          sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
+        }] : settings.markdown ? [
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
-          id, type: 'customWebhook', enabled: id === 'second',
+          id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
           url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
         })) : [],
         delivery: { ...defaultExternalNotificationSettings.delivery, enable: !settings.desktop, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
@@ -139,6 +145,8 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
+  expect(compact).not.toContain(i18n.t('notification.desktop.name'));
+  expect(compact).toContain(i18n.t('notification.addDestination'));
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
@@ -178,8 +186,9 @@ it('marks the chosen QQ format and shows its experimental preview', () => {
   settings.markdown = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown [(]β[)]/);
-    expect(markup).toContain(i18n.t('notification.qqExperiment'));
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown</);
+    expect(markup).not.toContain('Markdown (β)');
+    expect(markup).toContain(i18n.t('notification.qqMarkdownHint'));
     expect(markup).toContain('QQ Markdown');
     expect(markup).toContain('Webhook JSON');
     expect(markup.match(/<pre /g)).toHaveLength(3);
@@ -193,8 +202,13 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup.includes(i18n.t('notification.addChannel', { name: i18n.t('notification.wxName') }))).toBe(flag !== '1');
-      expect(markup.includes(i18n.t('chrome.clawbot.offlineTrigger'))).toBe(flag === '1');
+      expect(markup).toContain('aria-haspopup="menu"');
+      expect(markup).toContain(i18n.t('notification.addDestination'));
+      function OptionLabel() {
+        return useWeixinPanel({ title: '', content: '' }).add?.label;
+      }
+      const label = renderToStaticMarkup(createElement(OptionLabel));
+      expect(label).toBe(i18n.t(flag === '1' ? 'chrome.clawbot.offlineTrigger' : 'notification.wxName'));
       expect(markup).not.toContain(i18n.t('chrome.clawbot.testSend'));
     }
   } finally {
@@ -212,7 +226,6 @@ it.each([undefined, true, false])('shows the legacy special catch preference %s 
     expect(toggle).not.toContain('disabled');
     expect(markup).toContain(i18n.t('notification.noTasks'));
     expect(markup).toContain(i18n.t('notification.addWarning'));
-    expect(markup).toContain(i18n.t('notification.compatibility'));
   } finally {
     settings.special = undefined;
   }
@@ -260,6 +273,7 @@ it('does not infer missing credentials or expose desktop-only links on the web',
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain(i18n.t('notification.channelsTitle', { count: 2 }));
+    expect(markup).not.toContain(i18n.t('notification.desktop.name'));
     expect(markup).toContain(i18n.t('notification.desktopStatus'));
     expect(markup).toContain(i18n.t('notification.channelAutomatic'));
     for (const key of ['missing', 'noTargets', 'receivers', 'manage', 'sendTest', 'setup'] as const) {
@@ -321,6 +335,54 @@ it.each([
   expect(inspectChannel({ ...hook, ...fields })).toEqual({ issue });
 });
 
+it('validates and summarizes ServerChan Max without exposing the SendKey', () => {
+  const token = 'AbCdEfGhIjKlMnOpQrStUvWx';
+  const key = `scx-475415-${token}`;
+  expect(token).toHaveLength(24);
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: key })).toBe(true);
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: 'bad-key' })).toBe(false);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: ` ${key} ` }))
+    .toEqual({ summary: undefined });
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: '' })).toEqual({ issue: 'missing' });
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` })).toBe(true);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` }))
+    .toEqual({ summary: undefined });
+  for (const sendKey of [
+    'bad-key',
+    'sct-475415-AbCdEfGhIjKlMnOpQrStUvWx',
+    'SCX-475415-AbCdEfGhIjKlMnOpQrStUvWx',
+    'scx-475415-',
+    'scx-abc-AbCdEfGhIjKlMnOpQrStUvWx',
+    `scx-123456789012345678901-${token}`,
+    `scx-475415-${token}x`,
+    `scx-475415-${token.slice(0, 23)}`,
+    `scx-475415-${token.slice(0, 23)}_`,
+  ]) {
+    expect(isChannelConfigured({ type: 'serverChanMax', sendKey })).toBe(false);
+    expect(inspectChannel({ type: 'serverChanMax', sendKey })).toEqual({ issue: 'badSendKey' });
+  }
+});
+
+it('renders ServerChan Max summaries and issues without leaking the key', () => {
+  settings.serverchan = 'valid';
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain(i18n.t('notification.channelServerChanMax'));
+    expect(markup).toContain(i18n.t('notification.channelConfigured'));
+    expect(markup).not.toMatch(/475415|UvWx|ft07\.com/);
+    expect(markup).toContain('aria-haspopup="menu"');
+  } finally {
+    settings.serverchan = 'invalid';
+  }
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain(i18n.t('notification.badSendKey').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    expect(markup).not.toContain('AbCdEfGhIjKlMnOpQrStUvWx');
+  } finally {
+    settings.serverchan = '';
+  }
+});
+
 it('accepts nested templates, CRLF and colons in header values', () => {
   expect(inspectChannel({ ...hook, headers: 'X-Test: a:b\r\nAccept: application/json' }))
     .toEqual({ summary: 'https://example.org' });
@@ -333,7 +395,11 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
     const html = renderToStaticMarkup(createElement(NotificationSection));
     expect(html).toContain(i18n.t('notification.badBody'));
     expect(html).not.toContain('private');
-    expect(html).not.toContain(i18n.t('notification.sendTest'));
+    // The independent desktop test remains available even for an invalid webhook.
+    const tests = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/gs)]
+      .map(match => match[1].replace(/<[^>]+>/g, ''))
+      .filter(label => label.includes(i18n.t('notification.sendTest')));
+    expect(tests).toEqual([]);
     expect(html).not.toMatch(new RegExp(`mp-pill[^>]*>${i18n.t('notification.active').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   } finally {
     settings.webhook = false;
@@ -387,6 +453,33 @@ it('formats QQ Markdown previews with host layouts and line-start escaping', () 
   expect(rendered).not.toContain('**');
 });
 
+it.each([
+  ['unknown', 'weixin_candidate', 'unknown', 'confirmOnPhone'],
+  ['failed', 'weixin_too_long', 'not_started', 'weixinTooLong'],
+  ['failed', 'weixin_rejected', 'rejected', 'segmentRejected'],
+  ['partial', 'qq_rejected', 'rejected', 'segmentRejected'],
+  ['unknown', 'response_read_failed', 'unknown', 'segmentUnknown'],
+] as const)('shares %s / %s evidence across cards and host history', (status, safeErrorCode, state, hint) => {
+  const multi = safeErrorCode === 'qq_rejected' || safeErrorCode === 'response_read_failed';
+  const index = multi ? 2 : 1;
+  const channel = {
+    type: multi ? 'qqBot' as const : 'clawbotLive' as const, id: 'masked',
+    status, phase: state === 'not_started' ? 'validation' as const : 'response' as const,
+    currentSegment: { index, state }, acceptedSegments: index - 1, totalSegments: index,
+    safeErrorCode, error: 'https://private.invalid/secret',
+  };
+  const card = renderToStaticMarkup(createElement(DeliveryReceipt, { result: channel }));
+  const history = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
+    automatic: [{ requestId: 'fixture', source: 'completed', startedAt: 1, runId: null, finishedAt: 2, channels: [channel] }],
+    tests: [],
+  } }));
+  for (const html of [card, history]) {
+    expect(html).toContain(i18n.t('notification.' + hint, { index }));
+    expect(html).toContain(i18n.t('notification.deliveryStatus.' + status));
+    expect(html).not.toContain('private.invalid');
+  }
+});
+
 it('renders the current history, including empty, pending and omitted states', () => {
   const empty = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: { automatic: [], tests: [] } }));
   expect(empty).toContain(i18n.t('notification.historyEmpty'));
@@ -394,6 +487,7 @@ it('renders the current history, including empty, pending and omitted states', (
     finishedAt: null, channels: [
       { type: 'customWebhook' as const, id: 'abcdefgh' },
       { type: 'qqBot' as const, id: 'qqsample' },
+      { type: 'serverChanMax' as const, id: 'scmsamp1' },
       { type: 'clawbotLive' as const, id: 'wxsample' },
       { type: 'other' as const, id: 'fallback' },
     ], omittedChannels: 3 };
@@ -406,6 +500,7 @@ it('renders the current history, including empty, pending and omitted states', (
   expect(html).toContain(i18n.t('notification.historyOmittedChannels', { count: 3 }));
   expect(html).toContain(`${i18n.t('notification.channelCustomWebhook')} abcdefgh`);
   expect(html).toContain(`${i18n.t('notification.channelQqBot')} qqsample`);
+  expect(html).toContain(`${i18n.t('notification.channelServerChanMax')} scmsamp1`);
   expect(html).toContain(`${i18n.t('notification.channelWeixin')} wxsample`);
   expect(html).toContain(`${i18n.t('notification.historyOtherChannel')} fallback`);
 });
@@ -439,4 +534,31 @@ it('matches tree interval input validation without changing legacy fishing optio
   for (const minutes of ['+1', '0001', '', '0', '10000']) {
     expect(taskInterval({ ...toggle, TreeChopping_IntervalMinutes: { type: 'input', values: { minutes } } }, spec)).toBe('invalid');
   }
+});
+
+it('disables duplicate destinations and permits individual removal', () => {
+  settings.duplicate = settings.webhook = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    const cards = markup.match(/<article.*?<\/article>/gs)!;
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toContain(i18n.t('notification.duplicateId'));
+      expect(card).toContain(i18n.t('common.delete'));
+      expect(card).not.toContain(i18n.t('notification.sendTest'));
+      expect(card).not.toContain('<input');
+    }
+  } finally {
+    settings.duplicate = settings.webhook = false;
+  }
+});
+
+it('renders resolved preview data independently of UI settings', async () => {
+  const { reportPreview } = await import('@/notifications/reportPreview');
+  const example = reportPreview({
+    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
+    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
+  }, 'detailed', true, 'progress');
+  expect(example.title).toContain('02-29');
+  expect(example.content).toContain('gold');
 });

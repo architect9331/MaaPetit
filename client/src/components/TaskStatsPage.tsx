@@ -21,6 +21,8 @@ import {
   ChevronRight,
   Clock3,
   Download,
+  Eye,
+  EyeOff,
   Fish,
   Gauge,
   RefreshCw,
@@ -154,6 +156,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<FishingStatsResponse | null>(null);
   const [harvestData, setHarvestData] = useState<HarvestStatsResponse | null>(null);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
+  const [revealUid, setRevealUid] = useState(false);
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
   const requestSeqRef = useRef(0);
@@ -597,14 +600,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   const clearTarget = useMemo(() => {
     if (reportKind === 'fish') {
-      return resolveClearAccountTarget(data, activeAccountKey);
+      return resolveClearAccountTarget(data, activeAccountKey, revealUid);
     }
-    return resolveClearAccountTarget(harvestData, activeAccountKey);
-  }, [activeAccountKey, data, harvestData, reportKind]);
+    return resolveClearAccountTarget(harvestData, activeAccountKey, revealUid);
+  }, [activeAccountKey, data, harvestData, reportKind, revealUid]);
 
   const removeUidTarget = useMemo(
-    () => resolveRemovableUidTarget(data, harvestData, activeAccountKey),
-    [activeAccountKey, data, harvestData],
+    () => resolveRemovableUidTarget(data, harvestData, activeAccountKey, revealUid),
+    [activeAccountKey, data, harvestData, revealUid],
   );
 
   // 主应用内的统计页直接以 useAppStore 中的开关为准，避免切换后在异步落盘窗口内被旧磁盘快照卡回单账号模式。
@@ -700,6 +703,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     },
   ];
 
+  // 眼睛按钮只在确实渲染了 UID 账号标签时出现：多账号看下拉选项，单账号看当前徽标。
+  const showUidToggle =
+    sortedAccounts.length > 1
+      ? sortedAccounts.some((acc) => acc.uid)
+      : Boolean(activeAccount?.uid);
+
   const reportToolbar = (
     <>
       {/* 报告类型切换条：渔获报告 / 赶海报告 / 捕虫报告 */}
@@ -715,22 +724,33 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 onChange={handleAccountChange}
                 align="start"
                 minMenuWidth={220}
-                title={activeAccount ? formatFishingAccountOption(activeAccount) : undefined}
+                title={activeAccount ? formatFishingAccountOption(activeAccount, revealUid) : undefined}
                 className="@container w-[176px] max-w-full sm:w-[208px] xl:w-[248px]"
                 triggerClassName="!h-8 !rounded-md !border-border-strong !bg-bg-elevated !px-2.5 !text-xs !font-semibold !text-text-primary"
                 triggerLeading={<User className="h-3.5 w-3.5 shrink-0 text-accent" />}
                 options={sortedAccounts.map((acc) => ({
                   value: acc.key,
-                  label: formatFishingAccountOption(acc),
+                  label: formatFishingAccountOption(acc, revealUid),
                 }))}
               />
             ) : (
               activeAccount?.uid && (
                 <span className="inline-flex min-w-0 h-8 items-center gap-1.5 rounded-md border border-border bg-bg-elevated px-2.5 text-xs font-medium text-text-secondary tabular-nums">
                   <User className="h-3.5 w-3.5 text-accent" />
-                  <span className="truncate">{localizeFishingAccountLabel(activeAccount.key, activeAccount.label)}</span>
+                  <span className="truncate">{localizeFishingAccountLabel(activeAccount.key, activeAccount.label, revealUid)}</span>
                 </span>
               )
+            )}
+            {showUidToggle && (
+              <Button
+                variant="quiet"
+                size="sm"
+                iconOnly
+                icon={revealUid ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                ariaLabel={revealUid ? t('stats.page.header.hideUid') : t('stats.page.header.showUid')}
+                tooltip={revealUid ? t('stats.page.header.hideUid') : t('stats.page.header.showUid')}
+                onClick={() => setRevealUid((prev) => !prev)}
+              />
             )}
             {!effectiveMultiAccount && (
               <StatusBadge tone="neutral" className="hidden lg:inline-flex">{t('stats.page.header.singleAccountMode')}</StatusBadge>
@@ -746,6 +766,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           )}
           <div className="w-full min-w-0 sm:w-auto sm:min-w-[140px] sm:flex-1">
             <TabRail<StatsReportKind>
+              className="mp-rail-sm"
               overflowMode="menu"
               overflowLabel={t('stats.page.reportKinds.label')}
               ariaLabel={t('stats.page.reportKinds.label')}
@@ -851,6 +872,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             )}
             <Button
               variant="quiet"
+              size="sm"
               iconOnly
               icon={<RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />}
               ariaLabel={t('stats.page.header.refresh')}
@@ -858,7 +880,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               disabled={loading}
               onClick={() => void loadStats()}
             />
-            <ActionMenu label={t('common.more', '更多')} items={headerMenuItems} />
+            <ActionMenu label={t('common.more', '更多')} size="sm" items={headerMenuItems} />
           </div>
         </div>
       </PageToolbar>
@@ -867,7 +889,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <PageFrame scrollKey={`${reportKind}:${activeTab}`}>
+    <PageFrame scrollKey={`${reportKind}:${activeTab}`} className="mp-stats-layout">
       <PageHeader
         title={t('redesign.nav.statistics')}
         leading={

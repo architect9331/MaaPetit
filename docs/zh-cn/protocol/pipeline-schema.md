@@ -9,7 +9,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | 文件路径 | 节点数 | 关键节点示例 | 职责说明 |
 | --- | --- | --- | --- |
 | `resource/pipeline/common.json` | 24 | `MaaPetit_ClaimMail`, `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest`, `MaaPetit_AutoCook`, `MaaPetit_Daily_Message`, `MaaPetit_UITemplate` | 全部日常、钓鱼、做菜、关闭游戏与开发调试任务的 `entry` 入口节点，外加通用消息回传、全屏 OCR 与主界面/奖励层检测节点 |
-| `resource/pipeline/exploration.json` | 14 | `MaaPetit_Exploration`, `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter` | 常驻辅助主循环入口节点，以及 11 项辅助开关和过滤参数的载体节点 |
+| `resource/pipeline/exploration.json` | 18 | `MaaPetit_Exploration`, `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter` | 常驻辅助主循环入口节点，以及辅助开关、过滤参数与节奏挑战识别方式的载体节点 |
 | `resource/pipeline/start_game.json` | 14 | `MaaPetit_StartGame`, `MaaPetit_StartGame_Enter`, `MaaPetit_StartGame_UpdateConfirm`, `MaaPetit_StartGame_Login` | 预任务启动器拉起、热更新弹窗确认（`And` / `Or` 组合识别）、登录点击与主界面就绪检测 |
 | `resource/pipeline/game_keys.json` | 7 | `MaaPetit_Key_Phone`, `MaaPetit_Key_Map`, `MaaPetit_Key_Backpack`, `MaaPetit_Key_Menu`, `MaaPetit_Key_Interact`, `MaaPetit_Key_Jump`, `MaaPetit_Key_Skip` | 逻辑按键动作节点，默认绑定 `PressConfiguredKeyAction`，接收全局键位选项的覆盖参数 |
 | `resource/pipeline/runtime_options.json` | 3 | `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion` | 窗口失焦行为、画面比例配置与鼠标/镜头移动风格载体节点，由 `agent/task_control.py`、`agent/game_view.py` 和 `agent/navigation/controller.py` 在运行期读取 |
@@ -58,6 +58,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.auto_cook` | `agent/action/cooking.py` | `False` | `MaaPetit_AutoCook` | 灶台连续烹饪，内置槽位双帧品质范围校验（蓝色/紫色/金色及以下）与高品质食材确认弹窗自动取消/确认 |
 | `maapetit.next.cooking_inventory_scan` | `agent/next/wiring/cooking_inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入账号料理记录；不选料、不做菜 |
 | `maapetit.next.cooking_recipe_scan` | `agent/next/wiring/cooking_recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入账号料理记录；不做菜 |
+| `maapetit.next.auto_cook` | `agent/next/wiring/cooking_auto_cook.py` | `False` | `MaaPetit_AutoCookNext` | 重构版实验任务：做当前选中的菜或按菜谱清单逐道制作，按份数自动分轮，可为槽位指定食材，开火前检查食材品质范围 |
 | `maapetit.exploration` | `agent/action/exploration.py:9` | `False` | `MaaPetit_Exploration` | 手操探索期间的常驻后台轮询入口，按开关调度 11 项轻量辅助 |
 | `maapetit.feature_settings` | `agent/action/daily_config.py:19` | `False` | `MaaPetit_FocusLost`, `MaaPetit_Assist_*` | 静态遥测豁免的配置载体动作，供运行时查询 `pipeline_override` 参数 |
 | `maapetit.daily_module` | `agent/action/daily_tasks.py:116` | `False` | `MaaPetit_CropMarket`, `MaaPetit_GalacticBazaar` | 单独运行 `MODULE_REGISTRY` 中的指定开发中日常子模块 |

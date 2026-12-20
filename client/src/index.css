@@ -874,6 +874,11 @@ html:not(.dark) .has-background-image:has([data-lift-selection]) {
   }
 }
 
+/* Translucent status banners sit outside the tinted workspace. */
+.has-background-image .mp-shell-banners:not(:empty) {
+  background-color: var(--color-bg-canvas);
+}
+
 /* Tint the whole workspace once, including the rail, header and log. */
 .has-background-image .mp-nav-shell {
   --mp-wallpaper-tint: 66%;

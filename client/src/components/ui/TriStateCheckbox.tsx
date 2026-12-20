@@ -31,6 +31,7 @@ interface TriStateCheckboxProps {
   state: TaskCheckboxState;
   disabled?: boolean;
   title?: string;
+  ariaLabel?: string;
   onClick: () => void;
   onToggleOnce?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
@@ -40,6 +41,7 @@ export function TriStateCheckbox({
   state,
   disabled,
   title,
+  ariaLabel,
   onClick,
   onToggleOnce,
   onContextMenu,
@@ -48,7 +50,7 @@ export function TriStateCheckbox({
     <button
       type="button"
       role="checkbox"
-      aria-label={title}
+      aria-label={ariaLabel ?? title}
       aria-keyshortcuts={onToggleOnce ? 'Shift+Space' : undefined}
       onKeyDown={(event) => {
         if (!onToggleOnce || !event.shiftKey || event.key !== ' ') return;

@@ -1,5 +1,7 @@
 """Synthetic segmented ponds and integration with the existing fishing loop."""
 
+from dataclasses import replace
+from itertools import count
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -9,6 +11,7 @@ import numpy as np
 import pytest
 
 from maapetit.agent.action import inland_lake_fishing as pond
+from maapetit.agent.coastal_vision import INLAND_CAST_STRATEGY_SPECS
 from maapetit.agent.inland_ai import InlandSegResult
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
 from maapetit.agent.task_control import TaskStopped
@@ -19,6 +22,83 @@ def _pools(lip=588, *, mirror=False):
     water[:320, :lip] = 255
     water[500:, :lip] = 255
     return water[:, ::-1].copy() if mirror else water
+
+
+def _spur(top, lip=588, *, yaw=0, sign=1):
+    # Water runs around the free end of a short grass strip.
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :lip] = 255
+    water[top:top + 180, lip - 300:] = 0
+    if yaw:
+        matrix = cv2.getRotationMatrix2D((640, 448), yaw, 1.0)
+        water = cv2.warpAffine(water, matrix, (1280, 720), flags=cv2.INTER_NEAREST)
+    return water if sign == 1 else water[:, ::-1].copy()
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_follow_main_bank_past_a_spur_with_connected_water(sign):
+    route = InnerBankRoute()
+    for top in range(120, 501, 20):
+        water = _spur(top, sign=sign)
+        before = water.copy()
+        assert cv2.connectedComponents(water)[0] == 2
+        plan = route.plan(water)
+        assert plan.found and route.inward == sign and route.rejoin_dx == 0
+        assert abs(plan.bearing_deg) < 16 and abs(plan.preview_bearing_deg) < 8
+        assert np.array_equal(water, before)
+    # With the camera now facing the spur, turn in place back to the main bank.
+    for yaw in (-45, -55, -70, -90):
+        plan = route.plan(_spur(270, yaw=yaw, sign=sign))
+        assert plan.found and plan.bearing_deg * sign > 34
+        assert abs(plan.bearing_deg * sign + yaw) < 12
+        assert route.inward == sign
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_right_angle_is_not_rounded_into_an_early_turn(sign):
+    route = InnerBankRoute(inward=sign)
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    water[:224, :] = 255
+    plan = route.plan(water if sign == 1 else water[:, ::-1].copy())
+    # The near target is still on the straight, the far target sees the bend.
+    assert plan.found and abs(plan.bearing_deg) < 5
+    assert plan.preview_bearing_deg * sign > 20 and route.rejoin_dx == 0
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_rejoin_short_spur_only_on_a_dry_strip(sign):
+    route = InnerBankRoute(inward=sign)
+    water = _spur(320, lip=840, sign=sign)
+    assert not route.plan(water).found and 0 < sign * route.rejoin_dx <= 144
+    barrier = water if sign == 1 else water[:, ::-1]
+    barrier[424:472, 700:724] = 255
+    assert not route.plan(water).found and route.rejoin_dx == 0
+    assert route.plan(_spur(320, sign=sign)).found and route.inward == sign
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_lost_bank_reverses_part_of_last_pivot_then_searches_both_sides(sign):
+    turns = []
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=lambda _, dx, dy: turns.append(dx))
+    route = InnerBankRoute(inward=sign)
+    patrol.inner_bank = route
+    patrol.turn_hint_sign = sign
+    patrol._turn_hint_ticks = 3
+    patrol._last_pivot = (sign * 300, sign * 45.0, 12.0, True)
+    adapter = Mock()
+    runtime = Mock(stopped=False)
+    with patch.object(patrol, "sync_sprint"), patch.object(patrol, "start_walk") as walk:
+        for i in range(4):
+            status, travel = patrol.step(
+                runtime, adapter, _pools(), route.plan(None), now=1.0 + i * 0.1, align_camera=True,
+                loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )
+            assert status == "pivoted" and travel == 0
+        walk.assert_not_called()
+    assert turns[0] == -sign * 150
+    assert min(turns[1:]) < 0 < max(turns[1:])
+    assert route.inward == sign
 
 
 @pytest.mark.parametrize("sign", [1, -1])
@@ -173,3 +253,335 @@ def test_option_is_scoped_to_inland_and_defaults_to_white_line():
         assert case["pipeline_override"] == {
             "MaaPetit_InlandLakeFishing": {"custom_action_param": {"patrol_strategy": case["name"]}}
         }
+
+
+def _school_fish(x, y):
+    return pond.FishShadow(x, y, 6144, 90.0, (x-48, y-32, 96, 64), float(np.hypot(x-640, y-420)), source="ai_fish")
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_inner_bank_orders_by_shore_before_applying_cast_range(sign):
+    from maapetit.agent.navigation.inner_bank import match_on_bank
+    from maapetit.agent.navigation.inner_bank_cast import bank_targets, bank_position
+
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, 720:] = 255
+    if sign == 1:
+        water = water[:, ::-1].copy()
+    side = "right" if sign == -1 else "left"
+    ahead = _school_fish(640 - sign*254, 308)
+    trailing = _school_fish(640 - sign*422, 329)
+    assert not pond.is_ready_to_cast_inland(trailing, water_mask=water)
+    assert bank_targets([ahead, trailing], water, side=side, quality="all") == [trailing, ahead]
+    step = bank_position(trailing, water, side)
+    assert step is not None and "forward" in step.keys
+    assert abs(step.path[-1][1] - trailing.cy) < 18
+    assert all(not water[y, x] for x, y in step.path)
+    moved = _school_fish(640 - sign*467, 476)
+    assert match_on_bank([trailing], [moved], direction=1) is moved
+
+
+def test_inner_bank_position_ignores_short_sprite_bulge_without_mutating_water():
+    from maapetit.agent.navigation.inner_bank_cast import bank_position
+
+    water = np.zeros((720, 1280), np.uint8)
+    for y in range(720):
+        water[y, round(620 + 0.12*y):] = 255
+    water[333:406, 625:] = 255
+    saved = water.copy()
+    step = bank_position(_school_fish(900, 287), water, "right")
+    assert step is not None and step.keys == ("forward",) and step.dy < -70
+    assert np.array_equal(water, saved)
+
+
+def test_inner_bank_resumes_walking_after_one_sharp_turn():
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=Mock())
+    patrol.inner_bank = InnerBankRoute(inward=-1)
+    adapter = Mock()
+    runtime = Mock(stopped=False)
+    results = []
+    with patch.object(patrol, "sync_sprint"):
+        for i, angle in enumerate((35.4, -28, -20.4, -10)):
+            plan = pond.LineContour2DPlan(True, False, bearing_deg=angle, reach_px=350)
+            status, _ = patrol.step(
+                runtime, adapter, _pools(), plan, now=i*0.5, align_camera=True,
+                loop_at_end=False, has_fish_candidate=False, enable_sprint=False,
+            )
+            results.append((status, patrol.walking))
+    assert results == [("pivoted", False)] + [("moved", True)] * 3
+
+
+def test_reacquired_bank_can_turn_even_at_the_search_limit():
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=Mock())
+    patrol.inner_bank = InnerBankRoute(inward=1)
+    patrol.missing_ticks = pond.MAX_MISSING_LINE_TICKS
+    patrol._non_progress_search_ticks = pond.MAX_NON_PROGRESS_SEARCH_TICKS
+    runtime, adapter = Mock(stopped=False), Mock()
+    with patch.object(patrol, "sync_sprint"):
+        for i, angle in enumerate((90, 70, 50, 10)):
+            plan = pond.LineContour2DPlan(True, False, bearing_deg=angle, reach_px=350)
+            status, _ = patrol.step(
+                runtime, adapter, _pools(), plan, now=i*0.1, align_camera=True,
+                loop_at_end=False, has_fish_candidate=False, enable_sprint=False,
+            )
+            assert status == ("pivoted" if angle > 34 else "moved")
+            assert patrol.missing_ticks == patrol._non_progress_search_ticks == 0
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_recess_uses_the_same_hull_chord_for_walking_and_approach(sign):
+    from maapetit.agent.navigation.inner_bank_cast import _bank_lane
+
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    water[224:408, 508:] = 0
+    if sign < 0:
+        water = water[:, ::-1].copy()
+    saved = water.copy()
+    route = InnerBankRoute(inward=sign)
+    plan = route.plan(water)
+    assert plan.found and abs(plan.bearing_deg) < 5 and abs(plan.preview_bearing_deg) < 5
+    lane = _bank_lane(water, route.side)
+    assert lane is not None
+    across = [x for x, y in lane.points if 224 < y < 408]
+    assert across and max(across) - min(across) <= 4
+    assert np.array_equal(water, saved)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_clipped_next_pool_does_not_draw_the_player_onto_the_cross_path(sign):
+    from maapetit.agent.navigation.inner_bank_cast import bank_position
+
+    # Only the far end of the divider is visible below the current pool.
+    water = np.zeros((720, 1280), np.uint8)
+    water[:480, :600] = 255
+    water[480:, :300] = 255
+    if sign < 0:
+        water = water[:, ::-1].copy()
+    fish = _school_fish(640 - sign * 292, 365)
+    step = bank_position(fish, water, "left" if sign > 0 else "right")
+    assert step is not None and step.keys == ("forward",)
+    assert abs(step.path[-1][0] - 640) <= 20
+    assert abs(step.path[-1][1] - fish.cy) <= 22
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_turn_back_to_the_locked_bank_without_stepping_into_the_water(sign):
+    water = np.zeros((720, 1280), np.uint8)
+    water[596:, :] = 255
+    route = InnerBankRoute(inward=sign)
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=Mock())
+    patrol.inner_bank = route
+    plan = route.plan(water)
+    assert plan.found and abs(plan.bearing_deg + sign * 90) <= 3
+    assert route.advance_once and not route.rejoin_dx
+    with patch.object(patrol, "sync_sprint"), patch.object(patrol, "start_walk") as walk:
+        status, distance = patrol.step(
+            Mock(stopped=False), Mock(), water, plan, now=1.0, align_camera=True,
+            loop_at_end=False, has_fish_candidate=False, enable_sprint=True,
+        )
+        assert status == "pivoted" and distance == 0
+        walk.assert_not_called()
+    # An unresponsive camera must not lead to an endless turn.
+    assert any(not route.plan(water).found for _ in range(12))
+    assert route.plan(_pools(mirror=sign < 0)).found
+    assert route.inward == sign and route.plan(water).found
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("visible", [True, False])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_inner_bank_faces_the_current_fish_and_verifies_it_again(sign, visible, reverse):
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+    from maapetit.agent.navigation.inner_bank_cast import BankPosition
+
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    if sign < 0:
+        water = water[:, ::-1].copy()
+    route = InnerBankRoute(inward=sign)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    runtime = Mock(stopped=False)
+    runtime.capture.return_value = frame
+    move = Mock()
+    start = _school_fish(640 - sign * 170, 519)
+    close = _school_fish(640 - sign * 201, 414)
+    fresh = _school_fish(640 - sign * 194, 413)
+    detect = Mock(side_effect=([[close]] if reverse else []) + [[fresh] if visible else [], []])
+    step = BankPosition(((640, 450), (640, 582)), ("backward",), 0, 132)
+    shifts = ([(0, -105)] if reverse else []) + [(0, 0), (0, 0)]
+    with (patch.object(fishing, "bank_position", side_effect=[step if reverse else None, None]),
+          patch.object(fishing, "coastal_background_shift", side_effect=shifts)):
+        result = fishing.position_ring_cast(
+            runtime, move, start if reverse else close, frame, ring=route, water=water,
+            segment=lambda _: Mock(water_px=200000, water_mask=water), detect=detect,
+            target_quality="all", skip_zones=[], expired=lambda: False, ground_shift=Mock(),
+        )
+    expected = [("backward",), (route.side,)] if reverse else [(route.side,)]
+    assert [call.args[0] for call in move.call_args_list] == expected
+    assert move.call_args.args[1] == (0.14 if reverse else 0.075)
+    if visible:
+        assert result is not None and result[0] is fresh
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize("quality", ["all", "gold_priority", "gold_only"])
+@pytest.mark.parametrize("reliable", [True, False])
+def test_approach_filters_sightings_and_shifts_zones_only_with_measured_motion(quality, reliable):
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+    from maapetit.agent.navigation.inner_bank_cast import BankPosition
+
+    route = InnerBankRoute(inward=1)
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    runtime = Mock(stopped=False)
+    runtime.capture.return_value = frame
+    start = replace(_school_fish(448, 286), is_gold=True)
+    goal = replace(_school_fish(448, 418), is_gold=True)
+    ordinary = _school_fish(448, 540)
+    step = BankPosition(((640, 450), (640, 318)), ("forward",), 0, -132)
+    zones = [(300, 240, 100)]
+    # A spurious sideways shift misses the target. Only the stride can associate it.
+    shift = (0, 132) if reliable else (20, 0)
+    with (patch.object(fishing, "bank_position", side_effect=[step, None]),
+          patch.object(fishing, "coastal_background_shift", side_effect=[shift, (0, 0)]),
+          patch.object(fishing, "_landmark_shift", return_value=None),
+          patch.object(fishing.task_time, "monotonic", side_effect=count(1, 0.2))):
+        result = fishing.position_ring_cast(
+            runtime, Mock(), start, frame, ring=route, water=water,
+            segment=lambda _: Mock(water_px=200000, water_mask=water),
+            detect=lambda *_: [ordinary, goal], target_quality=quality,
+            skip_zones=zones, expired=lambda: False, ground_shift=Mock(),
+        )
+    assert result is not None and result[0] is goal
+    assert zones == [(300, 372 if reliable else 240, 100)]
+    assert route.sightings.pending is (None if quality == "gold_only" else ordinary)
+
+
+def test_recent_sighting_uses_the_patrol_timestamp_for_expiry():
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+
+    ring = InnerBankRoute(inward=1)
+    ring.sightings.remember_passed(_school_fish(420, 535), 10.0)
+    with patch.object(fishing, "scan_behind") as back, patch.object(fishing.task_time, "monotonic", return_value=25.1):
+        assert fishing.recent_sighting(ring, _pools(), 24.9, []) is back.return_value
+        assert fishing.recent_sighting(ring, _pools(), 24.9, []) is None
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_lift_keeps_the_same_shadow_when_the_other_moves_onto_its_old_pixel(sign, reverse):
+    from maapetit.agent.navigation.inner_bank import BankSightings
+    from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan
+
+    def fish(x, y):
+        return _school_fish(640 + sign * (x - 640), y)
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    target, other = fish(659.5, 277), fish(563, 223)
+    moved, neighbour = fish(718, 300), fish(611.5, 236.5)
+    later = fish(716, 328)
+    pair = [neighbour, moved] if reverse else [moved, neighbour]
+    sightings = BankSightings()
+    sightings.observe([target, other], target, 1.0, "all")
+    assert sightings.pair == (target, other)
+    detector = Mock(side_effect=[pair, [fish(732, 318)], [fish(541, 219)], [fish(548, 215), later], pair])
+    wrap = paired_bank_scan(frame, target, other)
+    scan = wrap(detector)
+    lifted = frame.copy()
+    assert scan(lifted) == [moved]
+    assert scan(lifted)[0].cy == 318
+    assert not scan(lifted)
+    assert scan(lifted) == [later]
+    assert wrap(detector)(lifted) == pair  # a recast starts with a fresh selection
+
+
+@pytest.mark.parametrize("key", INLAND_CAST_STRATEGY_SPECS)
+def test_all_inland_strategies_pair_at_lift_and_start_fresh_on_target_switch(key):
+    from maapetit.agent import cast_aim_entry
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+
+    strategy = INLAND_CAST_STRATEGY_SPECS[key]
+    runtime = Mock(stopped=False, capture_horizontal_scale=1.0, capture_vertical_scale=1.0)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    runtime.capture.return_value = frame
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    start = [_school_fish(462, 405), _school_fish(350, 352)]
+    lifted = [_school_fish(554, 442), _school_fish(442, 389)]
+    scan = Mock(return_value=lifted[::-1])
+    adaptive, locked = Mock(return_value=scan), Mock(return_value=scan)
+    independent = strategy.aim_engine == "independent"
+    raw = scan if independent else Mock(side_effect=AssertionError)
+    selected = []
+
+    def aim(*args, initial_target, fish_detector, **kwargs):
+        selected.append(initial_target)
+        if key == "predictive_flick":
+            # The unzoomed velocity sample must preserve the full school.
+            assert fish_detector(frame) == lifted[::-1]
+        assert fish_detector(frame.copy()) == [lifted[len(selected)-1]]
+        return pond.AimResult("cancelled" if len(selected) == 1 else "stopped", frame)
+
+    with (patch.object(fishing, "bank_position", return_value=None),
+          patch.object(fishing, "coastal_background_shift", return_value=(0, 0)),
+          patch.object(pond, "aim_and_cast_reticle", side_effect=aim),
+          patch.object(cast_aim_entry, "aim_and_cast_reticle_v2", side_effect=aim)):
+        status, _ = pond._run_confirmed_school_session(
+            runtime, Mock(), Mock(inner_bank=InnerBankRoute(inward=1)),
+            initial_target=start[0], initial_frame=frame, water_mask=water, approach_shore=False,
+            segment_frame=lambda _: Mock(water_px=200000, water_mask=water), plan_frame=Mock(),
+            aim_scan_factory=adaptive if key == "adaptive_flick" else None,
+            make_locked_aim_detector=locked if key != "adaptive_flick" else None,
+            detect_fish=raw, detect_fish_with_water=lambda *_: start,
+            c_vision=Mock(), f_vision=Mock(), detector=Mock(), fd_vision=Mock(), adaptive_tracker=Mock(),
+            stop_ctrl=Mock(**{"check.return_value": None, "timed_stop.return_value": None}),
+            net_guard=Mock(), tracker=Mock(), harvest_counts=Mock(), counters=pond._SessionCounters(),
+            skip_zones=[], target_quality="all", cast_strategy_key=key, verify_fish_before_release=True,
+            predictive_lead=strategy.predictive_lead, direct_first_move=strategy.direct_first_move,
+            bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
+            footprints_vision=None, footprints_state=Mock(),
+        )
+    assert status == "stopped" and selected == start
+    assert adaptive.call_count == (2 if key == "adaptive_flick" else 0)
+    assert locked.call_count == (0 if independent or key == "adaptive_flick" else 2)
+    assert all(call.args[0] is frame and call.args[1] is water for call in locked.call_args_list)
+
+
+def test_inner_bank_single_shadow_and_ambiguous_pair_pass_through():
+    from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    target = _school_fish(810, 320)
+    for hits in ([target], [target, _school_fish(706, 322)]):
+        scan = paired_bank_scan(frame, target, None)(lambda _: hits)
+        assert scan(frame.copy()) is hits
+
+
+def test_stance_arrow_starts_at_end_of_bank_path_and_points_to_fish():
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+    from maapetit.agent.navigation.inner_bank_cast import BankPosition
+
+    path = tuple((640 - i, 450 - 2*i) for i in range(41))
+    with patch.object(fishing.video_annotations, "publish") as publish:
+        fishing._show_stance(BankPosition(path), _school_fish(638, 258))
+        assert publish.call_args.args == ("path", (path[-1], (638, 258)))
+        lane = publish.call_args.kwargs["details"]
+        assert len(lane) <= 24 and lane[0] == path[0] and lane[-1] == path[-1]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_angled_divider_steers_along_the_near_lip(sign):
+    route = InnerBankRoute(inward=sign)
+    # At 420 - 138 the near sample is still on the divider. The far
+    # sample at 420 - 295 can already see the wider pool ahead.
+    water = np.zeros((720, 1280), np.uint8)
+    water[:225, :708] = 255
+    water[405:, :588] = 255
+    if sign < 0:
+        water = water[:, ::-1].copy()
+    plan = route.plan(water)
+    assert plan.found and not route.rejoin_dx
+    assert abs(plan.bearing_deg) < 12 and sign * plan.preview_bearing_deg > 12

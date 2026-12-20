@@ -238,8 +238,10 @@ export function UpdateSection() {
       try {
         const parsed = new URL(normalized);
         if (
-          (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+          parsed.protocol === 'https:' &&
           parsed.hostname &&
+          !parsed.username &&
+          !parsed.password &&
           !parsed.search &&
           !parsed.hash
         ) {
@@ -1153,6 +1155,7 @@ export function UpdateSection() {
                   </div>
                   <div className="mp-set-row-right">
                     <SwitchButton
+                      ariaLabel={t('extraSettings.customMirrorsOnly')}
                       value={!!mirrorChyanSettings.customMirrorsOnly}
                       onChange={(v) => setMirrorChyanCustomMirrorsOnly(v)}
                     />

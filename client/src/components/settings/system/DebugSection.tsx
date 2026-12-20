@@ -139,7 +139,7 @@ export function DebugSection() {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={devMode} onChange={(v) => setDevMode(v)} />
+            <SwitchButton ariaLabel={t('debug.devMode')} value={devMode} onChange={(v) => setDevMode(v)} />
           </div>
         </div>
         <div hidden={!show('debug.saveDraw')} className="mp-set-row">
@@ -150,7 +150,7 @@ export function DebugSection() {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={saveDraw} onChange={(v) => setSaveDraw(v)} />
+            <SwitchButton ariaLabel={t('debug.saveDraw')} value={saveDraw} onChange={(v) => setSaveDraw(v)} />
           </div>
         </div>
         <TaskVideoSettings devMode={devMode} />
@@ -167,6 +167,7 @@ export function DebugSection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('debug.debugOverlayTitle')}
                 value={debugOverlay.enabled}
                 onChange={(v) => setDebugOverlay({ enabled: v })}
               />
@@ -180,7 +181,7 @@ export function DebugSection() {
                     {t('debug.island')}
                   </span>
                 </div>
-                <SwitchButton value={!!debugOverlay.island} onChange={(island) => setDebugOverlay({ island })} />
+                <SwitchButton ariaLabel={t('debug.island')} value={!!debugOverlay.island} onChange={(island) => setDebugOverlay({ island })} />
               </div>
               {debugOverlay.island && <>
                 <div className="flex items-center justify-between gap-3">
@@ -322,6 +323,7 @@ export function DebugSection() {
                   <HelpTip alwaysVisible content={t('debug.debugOverlayShowDetailHint')} />
                 </div>
                 <SwitchButton
+                  ariaLabel={t('debug.debugOverlayShowDetail')}
                   value={debugOverlay.showDetailLogs}
                   onChange={(v) => setDebugOverlay({ showDetailLogs: v })}
                 />
@@ -336,6 +338,7 @@ export function DebugSection() {
                   <HelpTip alwaysVisible content={t('debug.debugOverlayLockHint')} />
                 </div>
                 <SwitchButton
+                  ariaLabel={t('debug.debugOverlayLock')}
                   value={debugOverlay.clickThroughLocked}
                   onChange={(v) => setDebugOverlay({ clickThroughLocked: v })}
                 />

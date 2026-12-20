@@ -1,0 +1,75 @@
+import {
+  isPreActionLocked,
+  LEGACY_PREACTION_INDEX_PREFIX,
+  LEGACY_PREACTION_KEY,
+  type ConfigContainer,
+  type LockedSecretEntry,
+} from '@/utils/lockedSecrets';
+import type { LegacyActionConfig } from '@/types/config';
+import type { ActionConfig, OptionValue, ProjectInterface, SchedulePolicy } from '@/types/interface';
+import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import { loggers } from '@/utils/logger';
+import { generateId, sanitizeOptionValues } from '../helpers';
+
+/**
+ * 规范化定时策略：仅保留 times（分钟精度）字段，丢弃旧版整点 hours 字段。
+ * 不做新旧数据迁移——旧配置中基于 hours 的时间点不会被转换为 times，加载后时间点为空，需用户重新配置。
+ */
+export function normalizeSchedulePolicies(inst: {
+  schedulePolicies?: SchedulePolicy[];
+}): SchedulePolicy[] | undefined {
+  if (!inst.schedulePolicies) return undefined;
+  return inst.schedulePolicies.map((policy) => ({
+    id: policy.id,
+    name: policy.name,
+    enabled: policy.enabled,
+    weekdays: policy.weekdays,
+    times: Array.isArray(policy.times) ? policy.times : [],
+  }));
+}
+
+/** 向后兼容：将旧版单个 preAction 迁移为 preActions 数组 */
+export function migratePreActions(
+  inst: {
+    id?: string;
+    preActions?: ActionConfig[];
+    preAction?: LegacyActionConfig;
+  },
+  container: ConfigContainer = 'instances',
+  lockedSecrets: readonly LockedSecretEntry[] = [],
+): ActionConfig[] | undefined {
+  const instId = inst.id ?? '';
+  if (inst.preActions && inst.preActions.length > 0) {
+    return inst.preActions.map((a, idx) => {
+      if (a.id) return a;
+      const syntheticKey = `${LEGACY_PREACTION_INDEX_PREFIX}${idx}__`;
+      const preserveKey =
+        instId && isPreActionLocked(lockedSecrets, instId, syntheticKey, container);
+      return { ...a, id: preserveKey ? syntheticKey : generateId() };
+    });
+  }
+  if (inst.preAction) {
+    const preserveKey =
+      instId && isPreActionLocked(lockedSecrets, instId, LEGACY_PREACTION_KEY, container);
+    return [{ ...inst.preAction, id: preserveKey ? LEGACY_PREACTION_KEY : generateId() }];
+  }
+  return undefined;
+}
+
+function cleanOptionValues(
+  optionValues: Record<string, OptionValue>,
+  pi: ProjectInterface | null,
+): Record<string, OptionValue> {
+  if (!pi?.option) return {};
+  return sanitizeOptionValues(optionValues, pi.option, (message) => loggers.config.warn(message));
+}
+
+export function restoreOptionValuesFromConfig(
+  optionValues: Record<string, OptionValue>,
+  pi: ProjectInterface | null,
+  projectName?: string,
+): Record<string, OptionValue> {
+  const cleaned = cleanOptionValues(optionValues, pi);
+  if (!pi?.option) return cleaned;
+  return decryptPasswordOptionValues(cleaned, pi.option, projectName);
+}

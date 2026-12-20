@@ -2,7 +2,7 @@ import {
   FLOWER_FAMILIES,
   CUSTOM_GARDEN_MAX_SIZE,
   MAX_PLACEMENT_SIDE,
-  getFamilyRecipes,
+  getFamilyRecipes, flowerRoutes, trialRecipe,
   getFlowerIconName,
   getMultiRecipeTopology,
   type BoundaryMode,
@@ -55,6 +55,7 @@ export type TargetPriority = 'balanced' | 'quality' | 'custom';
 interface FlowerSelection {
   // 每个花系的产物花色唯一，保存它可以避免配方表调整顺序后 ID 失效。
   activeTargets: FlowerColorId[];
+  trialRoute?: string;
   priorityMode: TargetPriority;
   customOrder: FlowerColorId[];
 }
@@ -82,11 +83,11 @@ export interface FlowerPlan extends FlowerSelection {
 
 /** 只保存配方、优先级和地形。库存从看板读取，试算和手动摆花仅在本次使用。 */
 export function flowerPlanSettings({
-  simFamily, activeTargets, priorityMode, customOrder, otherFamilies, objective,
+  simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, objective,
   spaceMode, customRows, customCols, customObstacles, boundaryMode,
 }: FlowerPlan) {
   return {
-    simFamily, activeTargets, priorityMode, customOrder, otherFamilies, objective,
+    simFamily, activeTargets, trialRoute, priorityMode, customOrder, otherFamilies, objective,
     spaceMode, customRows, customCols, customObstacles, boundaryMode,
   };
 }
@@ -141,11 +142,12 @@ export function defaultFlowerPlan(): FlowerPlan {
 export function switchFlowerFamily(plan: FlowerPlan, family: FlowerFamilyId): FlowerPlan {
   if (family === plan.simFamily) return plan;
   const { [family]: saved, ...others } = plan.otherFamilies;
-  const { activeTargets, priorityMode, customOrder } = plan;
+  const { activeTargets, trialRoute, priorityMode, customOrder } = plan;
   return {
     ...plan,
+    trialRoute: undefined,
     ...familySettings(family, saved),
-    otherFamilies: { ...others, [plan.simFamily]: { activeTargets, priorityMode, customOrder } },
+    otherFamilies: { ...others, [plan.simFamily]: { activeTargets, priorityMode, customOrder, trialRoute } },
     quantityMode: 'fixed_pair',
     colorCounts: {},
     manualCells: null,
@@ -193,11 +195,15 @@ function readSelection(family: FlowerFamilyId, value?: FlowerSelection): FlowerS
   if (!value || !Array.isArray(value.activeTargets) || !Array.isArray(value.customOrder) ||
       !['balanced', 'quality', 'custom'].includes(value.priorityMode)) return null;
   const recipes = getFamilyRecipes(family);
-  const selected = selectedFlowerRecipes(recipes, value.activeTargets);
+  const trial = trialRecipe(value.trialRoute);
+  const routeRecipes = trial?.family === family ? flowerRoutes(family, trial.id) : recipes;
+  const selected = selectedFlowerRecipes(routeRecipes, value.activeTargets);
   if (selected.length !== value.activeTargets.length || (recipes.length && !selected.length) ||
       getMultiRecipeTopology(selected).kind === 'disconnected') return null;
   return {
     activeTargets: value.activeTargets,
+    trialRoute: family === trial?.family && value.activeTargets.length === 1 &&
+      value.activeTargets[0] === trial.result ? trial.id : undefined,
     priorityMode: value.priorityMode,
     customOrder: value.customOrder.filter(color => recipes.some(r => r.result === color)),
   };
@@ -234,7 +240,7 @@ export function loadFlowerPlan() {
 
     return {
       plan: {
-        ...fallback.plan, ...flowerPlanSettings(plan),
+        ...fallback.plan, ...flowerPlanSettings(plan), trialRoute: undefined,
         ...familySettings(plan.simFamily, current), otherFamilies,
       },
       showSimulator: showSimulator === true,

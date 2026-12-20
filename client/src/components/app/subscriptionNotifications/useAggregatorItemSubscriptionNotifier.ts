@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { beginSubscriptionNotification } from './subscriptionNotification';
+import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';

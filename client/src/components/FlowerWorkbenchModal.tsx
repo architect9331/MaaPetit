@@ -1,6 +1,10 @@
+import { FlowerInsights } from './FlowerInsights';
+import { FlowerStock, RouteDetails, useFlowerCopy } from './FlowerStock';
+import { reconcileStockNotes, availableStock, padSnapshotForManualLayout, parentNeeds, LEDGER_KEY, loadLedger, requirements, validSnapshot } from '@/utils/flowerJournal';
 import { Slider } from '@/components/ui/Slider';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useModalFocusTrap } from './ui/Modal';
+import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
@@ -38,8 +42,7 @@ import {
   type FlowerPlan,
 } from '@/utils/flowerPlan';
 import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -83,7 +86,7 @@ import {
   computeEffectiveBreedingRate,
   estimateYieldDistribution,
   evaluateGarden,
-  flowerKey,
+  flowerKey, flowerRoutes, trialRecipe, TRIAL_RECIPES,
   getAllBaseFlowerKeys,
   getFamilyColorTiers,
   getFamilyRecipes,
@@ -705,6 +708,12 @@ export function FlowerWorkbenchModal({
   const [owned, setOwned] = useState<Set<string>>(() => loadOwnedSet());
 
   const [inventory, setInventory] = useState(readInventory);
+  const [ledger, setLedger] = useState(loadLedger);
+  const ledgerFailed = useSaveWorkbenchProgress(LEDGER_KEY, ledger, open, undefined, { load: loadLedger, apply: setLedger });
+  const available = useMemo(() => availableStock(inventory, ledger), [inventory, ledger]);
+  const [diagnose, setDiagnose] = useState(false);
+  const [inspected, inspect] = useState<number | null>(null);
+  const l = useFlowerCopy();
   const [plan, setPlan] = useState(initial.plan);
   const {
     spaceMode, customRows, customCols, customObstacles, boundaryMode, customTool,
@@ -783,7 +792,9 @@ export function FlowerWorkbenchModal({
   );
 
   const simTiers = useMemo(() => getFamilyColorTiers(simFamily), [simFamily]);
-  const simRecipes = useMemo(() => getFamilyRecipes(simFamily), [simFamily]);
+  const trial = trialRecipe(plan.trialRoute)?.family === simFamily;
+  const simRecipes = useMemo(() => trial ? flowerRoutes(simFamily, plan.trialRoute) :
+    getFamilyRecipes(simFamily), [simFamily, trial, plan.trialRoute]);
   const activeRecipes = useMemo(() => {
     const selected = selectedFlowerRecipes(simRecipes, activeTargets);
     if (selected.length > 0) return selected;
@@ -816,8 +827,8 @@ export function FlowerWorkbenchModal({
   );
 
   const byproductRiskColors = useMemo(
-    () => getMultiRecipeByproductColors(activeRecipes),
-    [activeRecipes],
+    () => getMultiRecipeByproductColors(activeRecipes, plan.trialRoute),
+    [activeRecipes, plan.trialRoute],
   );
 
   const effectiveRate = useMemo(
@@ -825,9 +836,12 @@ export function FlowerWorkbenchModal({
     [baseRatePct, guestWaterCount, npcWaterCount],
   );
 
-  const changeInventory = (next: FlowerInventory, keepLayout = false) => {
+  const changeInventory = (next: FlowerInventory, keepLayout = false, nextLedger = reconcileStockNotes(ledger, inventory, next, false)) => {
+    if (nextLedger !== ledger) setLedger(nextLedger);
     setInventory(next);
-    const { affectsPlan, remaining } = syncParentDraft(simFamily, parentColors, colorCounts, inventory, next);
+    const previousAvailable = availableStock(inventory, ledger);
+    const nextAvailable = availableStock(next, nextLedger);
+    const { affectsPlan, remaining } = syncParentDraft(simFamily, parentColors, colorCounts, previousAvailable, nextAvailable);
     if (affectsPlan) (keepLayout ? updatePlan : reSolve)({ quantityMode: 'fixed_pair', colorCounts: remaining });
     else if (remaining !== colorCounts) updatePlan({ colorCounts: remaining });
   };
@@ -846,13 +860,19 @@ export function FlowerWorkbenchModal({
       : quantityMode;
 
   const inputs = useMemo(
-    () => getInventoryLayoutInputs(activeRecipes, inventory, colorCounts, maxFlowerCount),
-    [activeRecipes, inventory, colorCounts, maxFlowerCount],
+    () => getInventoryLayoutInputs(activeRecipes, available, colorCounts, maxFlowerCount),
+    [activeRecipes, available, colorCounts, maxFlowerCount],
   );
   const missingRecipes = effectiveQuantityMode === 'fixed_pair' ? inputs.missing : [];
   const { pending, exceedsStockLimit } = useMemo(
-    () => getParentStockUpdate(inventory, simFamily, inputs.editedCounts),
-    [inventory, simFamily, inputs.editedCounts],
+    () => {
+      const edited = { ...inputs.editedCounts };
+      for (const color of Object.keys(edited) as FlowerColorId[]) {
+        edited[color] = edited[color]! + (ledger[flowerKey(simFamily, color)]?.reserve ?? 0);
+      }
+      return getParentStockUpdate(inventory, simFamily, edited);
+    },
+    [inventory, simFamily, inputs.editedCounts, ledger],
   );
 
   const requiredParents = minimumFlowerParents(activeRecipes);
@@ -949,35 +969,47 @@ export function FlowerWorkbenchModal({
       evaluateGarden(displayRows, displayCols, displayCells, {
         obstacles: displayObstacles,
         boundaryMode: displayBoundary,
+        trialRoute: trialRecipe(activeRecipe?.id)?.id,
         targetFamily: activeRecipe?.family,
         targetColors,
       }),
     [displayRows, displayCols, displayCells, displayObstacles, displayBoundary, activeRecipe, targetColors],
   );
 
+  const yieldInput = useMemo(() => ({
+    rows: displayRows,
+    cols: displayCols,
+    cells: displayCells,
+    obstacles: displayObstacles,
+    boundaryMode: displayBoundary,
+    trialRoute: trialRecipe(activeRecipe?.id)?.id,
+    targetFamily: activeRecipe?.family,
+    targetColors,
+    baseRate: baseRatePct / 100,
+    guestWaterCount,
+    npcWaterCount,
+  }), [displayRows, displayCols, displayCells, displayObstacles, displayBoundary,
+    activeRecipe, targetColors, baseRatePct, guestWaterCount, npcWaterCount]);
+  const deferredYieldInput = useDeferredValue(yieldInput);
+
   const yieldEstimate = useMemo(
     () =>
-      estimateYieldDistribution(displayRows, displayCols, displayCells, {
-        obstacles: displayObstacles,
-        boundaryMode: displayBoundary,
-        targetFamily: activeRecipe?.family,
-        targetColors,
-        baseRate: baseRatePct / 100,
-        guestWaterCount,
-        npcWaterCount,
-      }),
-    [
-      displayRows,
-      displayCols,
-      displayCells,
-      displayObstacles,
-      displayBoundary,
-      activeRecipe,
-      targetColors,
-      baseRatePct,
-      guestWaterCount,
-      npcWaterCount,
-    ],
+      estimateYieldDistribution(
+        deferredYieldInput.rows,
+        deferredYieldInput.cols,
+        deferredYieldInput.cells,
+        {
+          obstacles: deferredYieldInput.obstacles,
+          boundaryMode: deferredYieldInput.boundaryMode,
+          trialRoute: deferredYieldInput.trialRoute,
+          targetFamily: deferredYieldInput.targetFamily,
+          targetColors: deferredYieldInput.targetColors,
+          baseRate: deferredYieldInput.baseRate,
+          guestWaterCount: deferredYieldInput.guestWaterCount,
+          npcWaterCount: deferredYieldInput.npcWaterCount,
+        },
+      ),
+    [deferredYieldInput],
   );
 
   const handleResizeCustomGarden = (nextRows: number, nextCols: number) => {
@@ -1031,6 +1063,7 @@ export function FlowerWorkbenchModal({
     setPlan(prev => ({
       ...switchFlowerFamily(prev, recipe.family),
       activeTargets: [recipe.result],
+      trialRoute: trialRecipe(recipe.id)?.id,
       brushColor: recipe.parentA,
       manualCells: null,
       ...(resetQuantity && { quantityMode: 'fixed_pair', colorCounts: {} }),
@@ -1086,7 +1119,14 @@ export function FlowerWorkbenchModal({
     [],
   );
   const ownedPercent = Math.round((owned.size / Math.max(1, totalCatalogColors)) * 100);
-  const nextUnlockables = useMemo(() => getNextUnlockableRecipes(owned), [owned]);
+  const nextUnlockables = useMemo(() => {
+    const known = new Set(owned);
+    for (const key of Object.keys(inventory)) if (inventory[key] > 0) known.add(key);
+    return getNextUnlockableRecipes(known).map(recipe => {
+      return flowerRoutes(recipe.family).find(r => r.result === recipe.result &&
+        parentNeeds(r, available).every(p => p.missing === 0)) ?? recipe;
+    });
+  }, [owned, inventory, available]);
   const selectedTargetOwned = owned.has(flowerKey(selectedFamily, selectedTargetColor));
 
   if (!open) return null;
@@ -1233,6 +1273,7 @@ export function FlowerWorkbenchModal({
                     }}
                   />
                   <SelectDropdown
+                    triggerClassName="mp-control-sm"
                     className="w-28"
                     ariaLabel={t('flowerWorkbench.categoryGroupAria')}
                     value={category}
@@ -1252,6 +1293,7 @@ export function FlowerWorkbenchModal({
                     }))}
                   />
                   <SelectDropdown
+                    triggerClassName="mp-control-sm"
                     className="w-28"
                     value={progressFilter}
                     onChange={(id) => {
@@ -1861,12 +1903,31 @@ export function FlowerWorkbenchModal({
                           ))}
                         </div>
                       )}
-                      <FlowerPlacementPanel rows={displayRows} cols={displayCols} cells={displayCells}
-                        obstacles={displayObstacles} computing={computing || (insufficient && !isManualOverride)} />
+                      {trial && <p className="text-warning">{t('flowerWorkbench.trialOnly')}</p>}
+                      <FlowerPlacementPanel reserve={Object.fromEntries(displayCells.flatMap(cell => cell ?
+                        [[getFlowerIconName(cell.family, cell.color), ledger[flowerKey(cell.family, cell.color)]?.reserve ?? 0]] : []))}
+                        rows={displayRows} cols={displayCols} cells={displayCells}
+                        obstacles={displayObstacles} disabled={trial || displayedParams.recipes.some(r => !!trialRecipe(r.id))}
+                        computing={computing || (insufficient && !isManualOverride)} />
                     </div>
                   );
                 })()}
 
+                <div className="mp-surface space-y-2 p-3 text-xs">
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={diagnose}
+                    onChange={e => { setDiagnose(e.target.checked); inspect(null); }} />
+                    {l('inspect_cells_painting_paused_during_inspection')}</label>
+                  {diagnose && <p>{l('active_blocked_byproduct_competing_checks')}</p>}
+                  {diagnose && inspected !== null && evaluation.perCell[inspected] && <p role="status">
+                    ({Math.floor(inspected / displayCols)+1}, {inspected % displayCols+1}) ·
+                    {displayObstacles[inspected] ? t('flowerWorkbench.obstacleBadge') : displayCells[inspected]
+                      ? [t('flowerWorkbench.targetRecipeTitle')+' ×'+evaluation.perCell[inspected].targetJudgments,
+                        l('byproduct')+' ×'+evaluation.perCell[inspected].byproductJudgments,
+                        l('spawn_slots')+' ×'+evaluation.perCell[inspected].openNeighborCount,
+                        evaluation.perCell[inspected].diagonalFallback ? l('diagonal') : ''].filter(Boolean).join(' · ')
+                      : l('competing_checks')+evaluation.spawnCompetition[inspected]}
+                  </p>}
+                </div>
                 {/* 交互式花田网格 */}
                 <div className="mp-surface p-5 select-none space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
@@ -1972,20 +2033,21 @@ export function FlowerWorkbenchModal({
                                 <button
                                   key={idx}
                                   type="button"
-                                  disabled={!canEdit}
+                                  disabled={!diagnose && !canEdit}
+                                  onClick={diagnose ? () => inspect(idx) : undefined}
                                   onMouseDown={(e) => {
-                                    if (!canEdit) return;
+                                    if (!canEdit || diagnose) return;
                                     e.preventDefault();
                                     setIsPainting(true);
                                     applyCustomCellAction(idx, e.button === 2);
                                   }}
                                   onMouseEnter={(e) => {
-                                    if (canEdit && isPainting) {
+                                    if (!diagnose && canEdit && isPainting) {
                                       applyCustomCellAction(idx, (e.buttons & 2) !== 0);
                                     }
                                   }}
                                   onContextMenu={(e) => {
-                                    if (!canEdit) return;
+                                    if (!canEdit || diagnose) return;
                                     e.preventDefault();
                                     applyCustomCellAction(idx, true);
                                   }}
@@ -2001,11 +2063,14 @@ export function FlowerWorkbenchModal({
                                               name: getFlowerDisplayName(cell.family, cell.color),
                                               target: info?.targetJudgments ?? 0,
                                               byproduct:
-                                                (info?.byproductJudgments ?? 0) > 0
+                                                ((info?.byproductJudgments ?? 0) > 0
                                                   ? t('flowerWorkbench.cellByproductSuffix', {
                                                       count: info?.byproductJudgments ?? 0,
                                                     })
-                                                  : '',
+                                                  : '') +
+                                                (info?.diagonalFallback
+                                                  ? t('flowerWorkbench.cellDiagonalFallbackSuffix')
+                                                  : ''),
                                             })
                                         : t('flowerWorkbench.emptyCellTooltip')
                                   }
@@ -2036,6 +2101,10 @@ export function FlowerWorkbenchModal({
                                         : undefined
                                   }
                                 >
+                                  {diagnose && !isObstacle && <span className="absolute top-0 right-0 z-10 rounded bg-bg-primary px-1 text-xs font-bold">
+                                    {cell ? info.blocked ? '×' : info.byproductJudgments ? '!' : info.targetJudgments ? '✓' : '–'
+                                      : '#'+evaluation.spawnCompetition[idx]}
+                                  </span>}
                                   {isObstacle ? (
                                     <>
                                       <Ban className="h-3.5 w-3.5 opacity-75" />
@@ -2342,9 +2411,27 @@ export function FlowerWorkbenchModal({
 
                   {/* 概率分布柱状图 */}
                   <div className="space-y-2 pt-1">
-                    <p className="text-xs font-semibold text-text-secondary">
-                      {t('flowerWorkbench.distributionChartTitle')}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-text-secondary">
+                        {t('flowerWorkbench.distributionChartTitle')}
+                      </p>
+                      <span
+                        className="rounded-md bg-bg-tertiary px-2 py-0.5 text-micro font-medium text-text-secondary tabular-nums"
+                        data-mp-tooltip={
+                          yieldEstimate.estimationMethod === 'exact'
+                            ? t('flowerWorkbench.estimationMethodExactHint')
+                            : t('flowerWorkbench.estimationMethodSampledHint', {
+                                count: yieldEstimate.sampleCount ?? 4096,
+                              })
+                        }
+                      >
+                        {yieldEstimate.estimationMethod === 'exact'
+                          ? t('flowerWorkbench.estimationMethodExact')
+                          : t('flowerWorkbench.estimationMethodSampled', {
+                              count: yieldEstimate.sampleCount ?? 4096,
+                            })}
+                      </span>
+                    </div>
                     <div className="space-y-1.5">
                       {yieldEstimate.distribution.map((bin) => {
                         const pct = Math.max(0, Math.min(100, bin.prob * 100));
@@ -2410,6 +2497,28 @@ export function FlowerWorkbenchModal({
                     </div>
                   </div>
                 )}
+                <fieldset className="min-w-0 space-y-3" disabled={deferredYieldInput !== yieldInput || computing}><FlowerInsights
+                  input={deferredYieldInput} estimate={yieldEstimate} available={available}
+                  restore={g => {
+                    if (!validSnapshot(g)) return false;
+                    const normalized = padSnapshotForManualLayout(g);
+                    if (Math.max(normalized.rows, normalized.cols) > CUSTOM_GARDEN_MAX_SIZE ||
+                      Math.min(normalized.rows, normalized.cols) < CUSTOM_GARDEN_MIN_SIZE) return false;
+                    const candidate = trialRecipe(normalized.trialRoute);
+                    if (normalized.trialRoute && (!candidate || normalized.family !== candidate.family || normalized.targets.length !== 1 ||
+                      normalized.targets[0] !== candidate.result)) return false;
+                    const catalog = candidate ? [candidate] : getFamilyRecipes(normalized.family);
+                    const selected = selectedFlowerRecipes(catalog, normalized.targets);
+                    if (selected.length !== normalized.targets.length || getMultiRecipeTopology(selected).kind === 'disconnected') return false;
+                    setPlan(prev => ({
+                      ...switchFlowerFamily(prev, normalized.family), customRows: normalized.rows, customCols: normalized.cols,
+                      boundaryMode: normalized.boundaryMode, spaceMode: 'custom', customObstacles: normalized.obstacles,
+                      trialRoute: candidate?.id, activeTargets: normalized.targets,
+                      brushColor: selected[0].parentA, customTool: 'plant', colorCounts: {},
+                      manualCells: normalized.cells.map((color, i) => color && !normalized.obstacles[i] ? { family: normalized.family, color } : null),
+                    }));
+                    return true;
+                  }} /></fieldset>
               </div>
 
               {/* 右侧：配方选择 + 数量滑块与求解约束 + 手动画笔 */}
@@ -2438,7 +2547,7 @@ export function FlowerWorkbenchModal({
                     />
                   </div>
 
-                  {familySupportsMultiRecipe && (
+                  {!trial && familySupportsMultiRecipe && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
                       {isMultiRecipe ? (
                         <>
@@ -2467,11 +2576,24 @@ export function FlowerWorkbenchModal({
                     </div>
                   )}
 
+                  {activeRecipes.map(recipe => <RouteDetails key={recipe.id} recipe={recipe} stock={available} />)}
+                  <FlowerStock family={simFamily} ledger={ledger} stock={inventory}
+                    required={requirements(displayCells, displayObstacles)}
+                    edit={(notes, stock) => changeInventory(stock, false, notes)} />
+                  {ledgerFailed && <p role="alert">{l('stock_notes_could_not_be_saved')}</p>}
+                  {TRIAL_RECIPES.some(r => r.family === simFamily) && <div className="flex flex-wrap gap-2">
+                    {flowerRoutes(simFamily).filter(r => TRIAL_RECIPES.some(c => c.family === r.family && c.result === r.result)).map(r =>
+                      <button type="button" key={r.id} className="mp-btn mp-btn-sm"
+                        aria-pressed={r.id === activeRecipe?.id} onClick={() => chooseRecipe(r, true)}>
+                        {getColorName(simFamily, r.parentA)} + {getColorName(simFamily, r.parentB)} → {getColorName(simFamily, r.result)}
+                        {!!trialRecipe(r.id) && ' · ' + t('flowerWorkbench.trialOnly')}
+                      </button>)}
+                  </div>}
                   <FlowerBreedingChart
                     family={simFamily}
                     activeRecipes={activeRecipes}
                     onSelectRecipe={handleSelectSimRecipe}
-                    onToggleMultiRecipe={handleToggleMultiRecipe}
+                    onToggleMultiRecipe={trial ? undefined : handleToggleMultiRecipe}
                   />
 
                   {isMultiRecipe && (
@@ -2928,10 +3050,11 @@ export function FlowerWorkbenchModal({
 
           {/* ── Tab 3: 种花辅助看板（库存 → 可配组合） ── */}
           {tab === 'board' && (
-            <FlowerBreedBoard
+            <FlowerBreedBoard available={available}
               inventory={inventory}
               focusFamily={boardTarget}
-              onInventoryChange={changeInventory}
+              onInventoryChange={(next, clearAll = false) =>
+                changeInventory(next, false, reconcileStockNotes(ledger, inventory, next, clearAll))}
               onSimulateRecipe={handleSimulateRecipe}
             />
           )}
@@ -2999,6 +3122,7 @@ export function FlowerWorkbenchModal({
                           <ColorChip family={recipe.family} color={recipe.parentB} size="sm" />
                           <ArrowRight className="h-4 w-4 text-text-secondary" />
                           <ColorChip family={recipe.family} color={recipe.result} size="sm" />
+                          <RouteDetails recipe={recipe} stock={available} />
                         </div>
                         <button
                           type="button"
@@ -3155,17 +3279,13 @@ export function FlowerWorkbenchModal({
     );
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <WorkbenchModalShell
+      title={t('flowerWorkbench.title')}
+      onClose={onClose}
+      dialogRef={dialog}
     >
-      <div ref={dialog} data-mp-expand="" role="dialog" aria-modal="true" aria-label={t('flowerWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {workbenchContent}
-      </div>
-    </div>,
-    document.body,
+      {workbenchContent}
+    </WorkbenchModalShell>
   );
 }

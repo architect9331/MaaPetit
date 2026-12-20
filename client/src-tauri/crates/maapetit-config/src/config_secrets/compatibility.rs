@@ -461,11 +461,91 @@ mod multi_account_tests {
     }
 
     #[test]
+    fn serverchan_max_send_key_is_locked_and_reset_disables_the_channel() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let project = "serverchan-max-locked";
+        let key = "scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3";
+        let mut stored = serde_json::json!({
+            "settings": {
+                "externalNotification": {
+                    "delivery": { "enable": true },
+                    "configs": [{
+                        "id": "scm",
+                        "type": "serverChanMax",
+                        "enabled": true,
+                        "sendKey": key
+                    }]
+                }
+            }
+        });
+        transform_with_store(&store_a, project, &mut stored, Operation::Seal).unwrap();
+        let sealed = stored["settings"]["externalNotification"]["configs"][0]["sendKey"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(sealed.starts_with("enc:v2:"));
+        assert!(!sealed.contains(key));
+
+        let opened_b = open_lenient_with_store(&store_b, project, stored.clone());
+        let blanked = &opened_b.config["settings"]["externalNotification"]["configs"][0];
+        assert_eq!(blanked["sendKey"], "");
+        assert!(opened_b
+            .locked_secrets
+            .iter()
+            .any(|entry| entry.field == "sendKey"));
+
+        let mut reset = stored.clone();
+        let after_reset = reset_locked_with_store(&store_b, project, &mut reset);
+        assert_eq!(
+            after_reset.config["settings"]["externalNotification"]["configs"][0]["sendKey"],
+            ""
+        );
+        assert_eq!(
+            after_reset.config["settings"]["externalNotification"]["configs"][0]["enabled"],
+            false
+        );
+
+        let opened_a = open_lenient_with_store(&store_a, project, stored);
+        assert_eq!(
+            opened_a.config["settings"]["externalNotification"]["configs"][0]["sendKey"],
+            key
+        );
+    }
+
+    #[test]
     fn reject_sealed_payload_blocks_only_leading_ciphertext() {
         assert!(reject_sealed_payload("enc:v2:abc").is_err());
         assert!(reject_sealed_payload("{\"url\":\"enc:v2:abc\"}").is_err());
         assert!(reject_sealed_payload("--note=enc:v2:abc").is_ok());
         assert!(reject_sealed_payload("{\"url\":\"https://example/enc:v2:abc\"}").is_ok());
+    }
+
+    #[test]
+    fn reserved_explicit_id_does_not_claim_locked_legacy_slot() {
+        let store = MemStore::default();
+        let mut stored = serde_json::json!({"settings":{"externalNotification":{"configs":[
+            {"id":"","type":"customWebhook","url":"https://first.example"},
+            {"id":"__legacy_channel_idx_0__","type":"customWebhook","url":"https://second.example"}
+        ]}}});
+        transform_with_store(&store, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        let incoming = serde_json::json!({"settings":{"externalNotification":{"configs":[
+            {"id":"__legacy_channel_idx_0__","type":"customWebhook","url":""},
+            {"id":"","legacyChannelIndex":0,"type":"customWebhook","url":""}
+        ]}}});
+        let outcome = seal_preserving_locked_with_store(
+            &MemStore::default(),
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::Seal,
+            false,
+        )
+        .unwrap();
+        let saved = &outcome.config["settings"]["externalNotification"]["configs"];
+        let original = &stored["settings"]["externalNotification"]["configs"];
+        assert_eq!(saved[0], original[1]);
+        assert_eq!(saved[1], original[0]);
     }
 
     #[test]

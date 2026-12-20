@@ -11,7 +11,7 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.file_io import write_json
+from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.flower_vision import (
     BOTTOM_SHADE_Y, HEADER_BOTTOM, Grid, Point, Stack, camera_moved, drop_visible, grid_near,
     over_load_meter, preview_center, vision_for,
@@ -239,6 +239,11 @@ class FlowerPlacement:
     def __init__(self, rt: Runtime):
         self.rt = rt
         self.placed = 0
+        self.last_confirmed: str = ""
+        self.stage = ""
+        self.checkpoint = None
+        self.confirmed: list[int] = []
+        self.unreadable = 0
         self.skipped: list[Target] = []
         self.preview_grid: Grid | None = None
         self._unreadable_preview = None
@@ -569,6 +574,12 @@ class FlowerPlacement:
         for stack in self.vision.stacks(frame):
             if (stack.name, stack.bud, stack.count) == (source.name, source.bud, source.count):
                 return stack
+        if self.vision.card_boxes(frame, highlighted=True):
+            frame = self._wait_for_unhighlighted_cards(frame, recheck_immediately=False)
+            self.check_camera(frame)
+            for stack in self.vision.stacks(frame):
+                if (stack.name, stack.bud, stack.count) == (source.name, source.bud, source.count):
+                    return stack
         raise PlacementError("未确认预览花卉已收回，请核对仓库和地图。")
 
     def find_site(self, rows, cols, obstacles, *, preferred_names=()) -> list[Point | None]:
@@ -622,10 +633,10 @@ class FlowerPlacement:
         aligned = align_to_corners(site, rows, cols, measured)
         return [None if i in blocked else p for i, p in enumerate(aligned)]
 
-    def _wait_for_unhighlighted_cards(self, frame):
+    def _wait_for_unhighlighted_cards(self, frame, *, recheck_immediately: bool = True):
         # A hovered card has a brighter background and disappears from normal
         # card detection even when the row and the thumb have already stopped.
-        for attempt in range(4):
+        for attempt in range(0 if recheck_immediately else 1, 4):
             if attempt:
                 self.rt.sleep(.15)
                 frame = self.capture()
@@ -740,14 +751,87 @@ class FlowerPlacement:
                 if not progress or not self._page_end(progress, direction):
                     raise PlacementError("未能确认花卉栏已翻到边界，已停止扫描。")
 
+    def save_progress(self, target: Target | None = None):
+        if self.checkpoint is None:
+            return
+        path, layout = self.checkpoint
+        pending = None if target is None else target.row * layout["cols"] + target.col
+        try:
+            write_json(path, {"layout": layout, "confirmed": self.confirmed, "pending": pending})
+            if target is None:
+                self.stage = ""
+        except OSError as exc:
+            raise PlacementError("无法记录摆放进度，请核对地图后再试。") from exc
+
+    def prepare_resume(self, params, targets):
+        from maapetit.agent.runtime_paths import data_directory
+
+        path = data_directory(app_root()) / "config" / "flower_progress.json"
+        layout = {key: params.get(key) for key in ("rows", "cols", "cells", "obstacles")}
+        self.checkpoint = path, layout
+        resume = params.get("resume") is True
+        restart = params.get("restart") is True
+        if resume and restart:
+            raise PlacementError("恢复与清场重摆不能同时启用。")
+        if (resume or restart) and params.get("track") is not True:
+            raise PlacementError("恢复或清场重摆需要启用进度记录。")
+        if restart:
+            self.confirmed = []
+            self.save_progress()
+            return targets
+        if not path.exists():
+            if resume:
+                raise PlacementError("未找到上次摆放进度，无法恢复。")
+            return targets
+        saved = read_json(path)
+        if not isinstance(saved, dict):
+            raise PlacementError("无法读取上次摆放进度，请核对地图。")
+        if saved.get("layout") != layout:
+            if resume:
+                raise PlacementError("阵型与上次记录不符，无法恢复。请重新载入原阵型。")
+            if saved.get("pending") is not None or saved.get("confirmed"):
+                raise PlacementError("上次阵型尚未完成，请核对现场并载入原阵型，或清场后重摆。")
+            return targets
+        done = saved.get("confirmed")
+        valid = {t.row * params["cols"] + t.col for t in targets}
+        if not isinstance(done, list) or any(type(i) is not int or i not in valid for i in done):
+            raise PlacementError("上次摆放进度与花田不符。")
+        pending = saved.get("pending")
+        if pending is not None:
+            if type(pending) is not int or pending not in valid:
+                raise PlacementError("待核对格无效。")
+            row, col = divmod(pending, params["cols"])
+            raise PlacementError(f"第 {row+1} 行第 {col+1} 列{layout['cells'][pending]}落位结果未知，"
+                                 "请人工核对该格，清空目标区域后再重新开始。")
+        if not done and pending is None:
+            if resume:
+                raise PlacementError("没有需要恢复的摆放进度。")
+            return targets
+        if not resume:
+            raise PlacementError(f"上次已确认 {len(done)} 株，请核对地图后选择恢复或重新开始。")
+        self.confirmed = sorted(i for i in valid if i in done)
+        remaining = [t for t in targets if t.row * params["cols"] + t.col not in self.confirmed]
+        if not remaining:
+            raise PlacementError("上次已确认全部落位。")
+        self.log(f"继续摆放，已确认 {len(self.confirmed)} 株，重新定位地图并检查剩余 {len(remaining)} 株库存。")
+        return remaining
+
     def read_inventory(self, frame, required: Counter[str] | None = None):
         self.stack_positions.clear()
+        self.unreadable = 0
         read = self.page_stacks if required is not None else self.vision.stacks
 
         def stacks():
             found = False
             for page in self.pages(frame):
-                for stack in read(page):
+                cards = read(page)
+                if required is None:
+                    unknown = getattr(self.vision, "unidentified_cards", 0)
+                    if type(unknown) is int:
+                        self.unreadable += unknown
+                for stack in cards:
+                    if not stack.count:
+                        self.unreadable += 1
                     found = True
                     yield stack
             if self.rt.stopped:
@@ -764,7 +848,10 @@ class FlowerPlacement:
             raise PlacementError("没有识别到可靠的花卉数量，未更新看板。")
         from maapetit.agent.runtime_paths import data_directory
 
-        write_json(data_directory(app_root()) / "config" / "flower_scan.json", {"id": scan_id, "counts": stock})
+        result = {"id": scan_id, "counts": stock}
+        if self.unreadable:
+            result["unreadable"] = self.unreadable
+        write_json(data_directory(app_root()) / "config" / "flower_scan.json", result)
         self.log(f"已识别 {len(stock)} 种花色，共 {sum(stock.values())} 株。")
 
     def find_stack(self, pending: Collection[Target], frame) -> Stack:
@@ -815,10 +902,16 @@ class FlowerPlacement:
             if retry:
                 self.log(f"{target.label}未识别到红框或绿框，已收回{target.name}，"
                          f"正在原格重试（{retry}/{MAX_PREVIEW_RETRIES}）。")
+            label = f"{target.label}{target.name}（重试 {retry}/{MAX_PREVIEW_RETRIES}）"
+            self.stage = label + "未确认预览"
+            self.save_progress(target)
             dropped = self.drag_flower(source, confirm)
+            self.stage = label + "落位结果未知"
             if preview is not None:
                 break
             source = self.check_recall(source)
+            self.stage = label + "已收回"
+            self.save_progress()
         else:
             reason = f"{target.label}重试 {MAX_PREVIEW_RETRIES} 次后仍无法确认红框或绿框，已收回{target.name}。"
             if self._unreadable_preview is not None:
@@ -827,6 +920,8 @@ class FlowerPlacement:
             raise PlacementError(reason)
         if preview.blocked:
             self.check_recall(source)
+            self.stage = label + "已收回"
+            self.save_progress()
             return False
         if not dropped:
             raise PlacementError(f"{target.label}已取消拖动{target.name}。")
@@ -844,6 +939,14 @@ class FlowerPlacement:
             self.check_camera(after)
             current = next((s for s in self.vision.stacks(after)
                             if (s.name, s.bud) == (source.name, source.bud)), None)
+            if current is None and self.vision.card_boxes(after, highlighted=True):
+                # A card that is still highlighted after the drag disappears from
+                # stacks(); wait for the highlight to fade so we neither abort on
+                # count > 1 nor mistake a hidden last stack for count == 0.
+                after = self._wait_for_unhighlighted_cards(after, recheck_immediately=False)
+                self.check_camera(after)
+                current = next((s for s in self.vision.stacks(after)
+                                if (s.name, s.bud) == (source.name, source.bud)), None)
             count = current.count if current else (0 if source.count == 1 else None)
             # When the HUD returns it can completely cover the target. In that
             # case the live green outline and a one-unit decrease must agree.
@@ -853,6 +956,11 @@ class FlowerPlacement:
                     self.stack_positions.pop((source.name, source.bud), None)
                 self.occupied = drag_point(center, self.drag_top, self.drag_bottom)
                 self.placed += 1
+                self.last_confirmed = target.label + target.name
+                self.stage = label + "已落位"
+                if self.checkpoint is not None:
+                    self.confirmed.append(target.row * self.checkpoint[1]["cols"] + target.col)
+                    self.save_progress()
                 self.log(f"已摆放 {self.placed} 株，{target.label}放入{target.name}。")
                 return True
         tile = "已确认绿色可放框" if covered else "目标格已变化" if visible else "未见目标格变化"
@@ -866,6 +974,8 @@ class FlowerPlacement:
         if self.skipped:
             positions = "、".join(t.label for t in self.skipped)
             result += f"，跳过 {len(self.skipped)} 个障碍格（{positions}）"
+        if self.last_confirmed:
+            result += "，最后确认 " + self.last_confirmed
         return result + "。"
 
     def run(self, params):
@@ -886,8 +996,17 @@ class FlowerPlacement:
         if params.get("mode") != "place":
             raise PlacementError("请从花朵工作台启动。")
         targets = parse_targets(params, self.vision.names)
-        flowers = self.open_flowers(frame, reset_heading=True)
+        if (params.get("resume") is True or params.get("restart") is True) and params.get("track") is not True:
+            raise PlacementError("恢复或清场重摆需要启用进度记录。")
+        if params.get("track") is True:
+            targets = self.prepare_resume(params, targets)
         required = Counter(t.name for t in targets)
+        reserve = params.get("reserve", {})
+        if not isinstance(reserve, dict) or any(type(n) is not int or not 0 <= n <= 99 for n in reserve.values()):
+            raise PlacementError("预留母株数量无效。")
+        for name in required:
+            required[name] += reserve.get(name, 0)
+        flowers = self.open_flowers(frame, reset_heading=True)
         self.log(f"正在核对整阵所需的 {len(required)} 种花色，共 {len(targets)} 株。")
         self.read_inventory(flowers, required)
         self.log("整阵库存充足。")
@@ -915,6 +1034,9 @@ class FlowerPlacement:
                 pending[target] = pos
         while pending:
             self.place_next(pending)
+        if self.checkpoint is not None and not self.skipped:
+            self.confirmed.clear()
+            self.save_progress()
         self.log(f"完成，{self.progress()}")
 
 
@@ -929,6 +1051,7 @@ class FlowerPlacementAction(CustomAction):
             raise
         except (PlacementError, NavigationError, RuntimeError) as error:
             progress = f" {placement.progress()}" if placement.placed or placement.skipped else ""
-            placement.log(f"已停止。{error}{progress}")
+            stage = f"{placement.stage}。" if placement.stage else ""
+            placement.log(f"已停止。{stage}{error}{progress}")
             return False
         return True

@@ -349,6 +349,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn headless_host_ignores_portable_marker_and_imported_desktop_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("desktop-notification.enabled"), "enabled").unwrap();
+        let config = AppConfigState::open(dir.path(), dir.path());
+        config.commit(0, json!({
+            "version":"1.0","instances":[],
+            "settings":{"externalNotification":{
+                "delivery":{"enable":true,"systemNotification":true},
+                "configs":[{"id":"desktop","type":"systemNotification","enabled":true}]
+            }}
+        })).unwrap();
+        assert!(!maapetit_app::subscription_notification_available(&config));
+        assert!(maapetit_app::begin_subscription_notification(
+            &config, maapetit_app::SubscriptionKind::Shopping
+        ).is_none());
+    }
+
     fn parse_cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).expect("CLI arguments should parse cleanly")
     }

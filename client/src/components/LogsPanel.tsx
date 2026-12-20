@@ -23,6 +23,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import { getAllLogsFromBackend } from '@/utils/logStdout';
 import { loadPersistedRuntimeLogs, mergeRuntimeLogs } from '@/utils/runtimeLogPersistence';
+import { purifyHtml } from '@/utils/htmlPurify';
 import type { LogEntry } from '@/stores/types';
 
 const DEFAULT_VISIBLE_LOG_LIMIT = 500;
@@ -82,10 +83,11 @@ const LogRow = memo(function LogRow({
   showDivider: boolean;
 }) {
   const formattedTime = formatLogTime(log.timestamp, locale);
+  const cleanHtml = useMemo(() => (log.html ? purifyHtml(log.html) : ''), [log.html]);
 
   return (
     <>
-      {log.html ? (
+      {cleanHtml ? (
         // 富文本内容（focus 消息支持 Markdown/HTML）
         <div
           className={clsx(
@@ -98,7 +100,7 @@ const LogRow = memo(function LogRow({
           </span>
           <span
             className="min-w-0 flex-1 break-words leading-5 focus-content"
-            dangerouslySetInnerHTML={{ __html: log.html }}
+            dangerouslySetInnerHTML={{ __html: cleanHtml }}
           />
         </div>
       ) : (
@@ -370,7 +372,7 @@ export function LogsPanel({
         <div
           className={clsx(
             'h-10 flex items-center justify-between gap-3 shrink-0 select-none',
-            isMobile ? 'px-3' : 'pl-[var(--mp-page-gutter)] pr-4',
+            isMobile ? 'px-3' : 'mp-flow-logs-head pl-[var(--mp-page-gutter)] pr-4',
           )}
         >
           <button
@@ -571,7 +573,7 @@ export function LogsPanel({
           style={drawerMode && drawerOpen && drawerHeight ? { height: `${drawerHeight}px` } : undefined}
           className={clsx(
             'min-h-0 overflow-y-auto pr-4 py-3 font-mono text-body leading-5',
-            drawerMode ? 'pl-[var(--mp-page-gutter)]' : 'pl-4',
+            drawerMode ? 'mp-flow-logs-body pl-[var(--mp-page-gutter)]' : 'pl-4',
             drawerMode
               ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-bg-elevated')
               : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
