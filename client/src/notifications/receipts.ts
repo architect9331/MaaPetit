@@ -24,6 +24,10 @@ export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyCh
 
 type Target = Pick<ChannelDeliveryResult, 'id' | 'type'>;
 
+export function unknownReceipt({ id, type }: Target): ChannelDeliveryResult {
+  return normalizeDeliveryResult({ id, type, success: false });
+}
+
 function notAttempted({ id, type }: Target): ChannelDeliveryResult {
   return {
     id, type, success: false, status: 'not_attempted', error: null,
@@ -44,7 +48,7 @@ export function settleSubscription(recipients: readonly Target[], results: reado
     const replies = results?.filter(matches);
     // Lost IPC or ambiguous identity cannot prove that a send was skipped.
     if (!replies || replies.length > 1 || recipients.filter(matches).length > 1) {
-      return normalizeDeliveryResult({ id, type, success: false });
+      return unknownReceipt({ id, type });
     }
     return replies[0] ?? notAttempted({ id, type });
   });
