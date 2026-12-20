@@ -35,6 +35,11 @@ export function getFlowerDetails(family: FlowerFamilyId, color: FlowerColorId) {
 
 /** Chinese-only strings in flowerDetails.json that have a `flowerWorkbench.*` translation. */
 const FLOWER_TEXT_KEYS: Readonly<Record<string, string>> = {
+  '中文 Wiki': 'sourceChineseWiki',
+  '英文 Wiki': 'sourceEnglishWiki',
+  'PetitPlanet.ink': 'sourcePetitPlanet',
+  'GameNavi': 'sourceGameNavi',
+  'PetitPlanetDex': 'sourcePetitPlanetDex',
   格连商店: 'seedShopGlenn',
   碎钱: 'currencyCoins',
   完成友邻事件: 'sourceNeighborEvent',
