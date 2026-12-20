@@ -8,6 +8,8 @@ Play a set number of challenges at the Galactic Bazaar. If you prefer to sign up
 2. Open **Add Task → Galactic Bazaar** and select **Repeat rhythm challenge**. You can leave Resident Assist off.
 3. Set both options, start the task and keep the game in the foreground. The default stop key is `F11`.
 
+When the signup prompt first appears, the task calibrates the camera and sets its pitch to 0.60 on a scale of 0 to 1. Avoid changing the pitch during the task.
+
 ## Task options
 
 | Option | Default | Effect |
@@ -19,7 +21,7 @@ Both fields accept integers from 1 to 9999. For example, set them to 1 and 30 to
 
 ## Progress and troubleshooting
 
-When hosting, the task selects the first song on Easy. It accepts any song and difficulty when joining an existing group. While the group is short of players, the task tries to reopen a hidden matchmaking window. It also automatically approves early start requests from teammates. A full group waits for the performance to start. If the stage is busy, the task waits for the message to disappear before retrying. Between challenges, it scans horizontally for the signup sign and adjusts the camera pitch after each unsuccessful sweep. It tracks the sign while approaching, searches nearby if it loses sight of it, and interacts when the signup prompt appears.
+When hosting, the task selects the first song on Easy. It accepts any song and difficulty when joining an existing group. While the group is short of players, the task tries to reopen a hidden matchmaking window. It also automatically approves early start requests from teammates. A full group waits for the performance to start. If the stage is busy, the task waits for the message to disappear before retrying. Between challenges, it scans horizontally for the signup sign. It tracks the sign while approaching, searches nearby if it loses sight of it, and interacts when the signup prompt appears.
 
 The run log shows group size, performance progress, completed challenges and elapsed time. A challenge stays uncounted if the task cannot confirm that the results closed and the HUD returned.
 

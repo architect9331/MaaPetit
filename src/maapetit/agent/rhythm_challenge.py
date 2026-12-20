@@ -15,6 +15,7 @@ from maapetit.agent.daily.runtime import OCRHit, Runtime
 from maapetit.agent.game_view import panel_point
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
+from maapetit.agent.navigation.pitch_control import PitchController
 from maapetit.agent.rhythm_sign import SignSearch
 from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
 from maapetit.agent.runtime_paths import data_directory
@@ -129,7 +130,6 @@ class RhythmChallenge(Runtime):
             round_start = task_time.monotonic()
             self.log(f"节奏挑战 {index + 1}/{rounds}：正在报名。")
             if not self._signup(vision, first=index == 0):
-                self.log("报名超时，请检查角色位置、报名交互提示或选曲界面。")
                 break
             if not self._match_and_play(vision, interval):
                 break
@@ -143,7 +143,19 @@ class RhythmChallenge(Runtime):
         self.log(f"节奏挑战共完成 {completed} 场，用时 {minutes} 分 {seconds} 秒。")
         return completed == rounds
 
+    def _initialize_pitch(self) -> bool:
+        self._foreground_guard(require_foreground=True)
+        target = 0.60
+        self.log(f"正在标定镜头并调整至固定俯仰位置 {target:.2f}。")
+        pitch = PitchController.from_runtime(self, self._foreground_input())
+        result = pitch.set_pitch(target, reanchor=False)
+        if not result.succeeded or abs(result.achieved_u - target) > 0.025:
+            self.log(f"镜头初始化失败（{result.reason}），请在报名展牌旁重新启动。")
+            return False
+        return True
+
     def _signup(self, vision: RhythmVision, *, first: bool) -> bool:
+        initialize_pitch = first
         search = None
         generation = None
         submitted_at: float | None = None
@@ -191,6 +203,12 @@ class RhythmChallenge(Runtime):
                 # The world interaction can briefly reappear before the
                 # matchmaking panel has finished loading.
                 if prompt and (submitted_at is None or task_time.monotonic() - submitted_at >= 2):
+                    if initialize_pitch:
+                        if not self._initialize_pitch():
+                            return False
+                        initialize_pitch = False
+                        # Recheck the interaction prompt on a fresh frame after calibration.
+                        continue
                     self._trace(f"交互 {prompt.text} {prompt.center}", frame)
                     search = None
                     self.press_key("interact")
@@ -203,6 +221,8 @@ class RhythmChallenge(Runtime):
                 else:
                     self._trace("等待报名提示或对话", frame)
             self.sleep(0.25)
+        if not self.stopped:
+            self.log("报名超时，请检查角色位置、报名交互提示或选曲界面。")
         return False
 
     def _approach_target(self, search: SignSearch, frame: Frame) -> None:
@@ -215,7 +235,7 @@ class RhythmChallenge(Runtime):
         self._trace(move.reason, frame)
         if move.forward:
             self.hold_key("forward", move.forward)
-        elif not relative_camera(self.controller, move.dx, move.dy):
+        elif not relative_camera(self.controller, move.dx, 0):
             search.reset()
 
     def _select_song(self, frame: Frame, screen: Screen) -> bool:

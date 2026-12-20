@@ -14,7 +14,6 @@ from maapetit.agent.img_types import Frame
 class SignMove:
     reason: str
     dx: int = 0
-    dy: int = 0
     forward: float = 0.0
 
 
@@ -45,29 +44,24 @@ def _match(scene: Frame, templates: list[Frame]) -> _Match | None:
 class SignSearch:
     """One signup attempt. Only static matches can seed a new tracking patch."""
 
-    # About one turn at the navigation default of 0.046 degrees per mouse pixel.
-    _SWEEP_STEPS = 22
-    _PITCH_DELTAS = (-150, 300, -150)
-
     def __init__(self):
         self.templates: list[Frame] = []
-        for filename in (
-            "signup_sign.png",
-            "signup_sign_stage.png",
-            "signup_sign_plaza.png",
-            "signup_sign_stage_face.png",
-            "signup_sign_stage_board.png",
+        widths = (12, 15, 19, 24, 30, 38, 48, 60, 76, 96, 120)
+        for filename, sizes in (
+            ("signup_sign.png", widths),
+            ("signup_sign_stage.png", widths + (33,)),
+            ("signup_sign_plaza.png", widths + (40,)),
+            ("signup_sign_stage_face.png", widths),
+            ("signup_sign_stage_board.png", widths),
         ):
             path = RESOURCE / "image" / "rhythm" / filename
             source = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-            for width in (12, 15, 19, 24, 30, 38, 48, 60, 76, 96, 120):
+            for width in sizes:
                 height = round(width * source.shape[0] / source.shape[1])
                 self.templates.append(cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA))
         self.reset()
 
     def reset(self) -> None:
-        self.sweep = 0
-        self.step = 0
         self.patches: list[Frame] = []
         self.expected_x = 320.0
         self.last_turn = 0
@@ -105,7 +99,6 @@ class SignSearch:
             center = hit.center
             source = f"识别展牌 匹配度={hit.score:.3f}"
 
-        self.step = 0
         self.recovery.clear()
         offset = center / 640 - 0.5
         reason = f"{source} 偏移={offset:.3f}"
@@ -141,10 +134,4 @@ class SignSearch:
                 self.patches.clear()
             return SignMove("在展牌附近回扫", dx=dx)
 
-        self.step += 1
-        dy = 0
-        if self.step == self._SWEEP_STEPS:
-            self.step = 0
-            dy = self._PITCH_DELTAS[self.sweep]
-            self.sweep = (self.sweep + 1) % len(self._PITCH_DELTAS)
-        return SignMove("调整俯仰继续搜索" if dy else "水平搜索展牌", dx=360, dy=dy)
+        return SignMove("水平搜索展牌", dx=360)

@@ -36,13 +36,50 @@ def test_trace_write_failure_does_not_stop_task(tmp_path):
     runner.log.assert_called_once()
 
 
-def test_horizontal_search_changes_pitch_only_between_sweeps():
+def test_search_keeps_camera_level_across_sweeps(monkeypatch):
+    runner = runtime()
+    runner.controller = Mock()
     search = rhythm.SignSearch()
     search.templates.clear()
-    blank = np.zeros((360, 640, 3), np.uint8)
-    moves = [search.next_move(blank) for _ in range(66)]
-    assert all(move.dx > 0 and not move.forward for move in moves)
-    assert [(i, m.dy) for i, m in enumerate(moves, 1) if m.dy] == [(22, -150), (44, 300), (66, -150)]
+    turn = Mock()
+    monkeypatch.setattr(rhythm, "relative_camera", turn)
+    for _ in range(66):
+        rhythm.RhythmChallenge._approach_target(runner, search, runner.capture())
+    assert turn.call_count == 66
+    assert all(call.args == (runner.controller, 360, 0) for call in turn.call_args_list)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_pitch_initialized_once_before_first_interaction(monkeypatch, first):
+    runner = runtime()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    runner._initialize_pitch.side_effect = lambda: rhythm.RhythmChallenge._initialize_pitch(runner)
+    pitch = Mock()
+    pitch.set_pitch.return_value.succeeded = True
+    pitch.set_pitch.return_value.achieved_u = 0.60
+    monkeypatch.setattr(rhythm.PitchController, "from_runtime", Mock(return_value=pitch))
+    prompt = [label("报名", 915, 445)]
+    runner.ocr.side_effect = [prompt] * (3 if first else 2) + [[label("匹配中 3/4", 130, 36)]]
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=first)
+    assert runner.press_key.call_count == 2
+    if first:
+        pitch.set_pitch.assert_called_once_with(0.60, reanchor=False)
+    else:
+        pitch.set_pitch.assert_not_called()
+
+
+def test_failed_pitch_setup_stops_before_interaction(monkeypatch):
+    runner = runtime()
+    runner.ocr.return_value = [label("报名", 915, 445)]
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    runner._initialize_pitch.side_effect = lambda: rhythm.RhythmChallenge._initialize_pitch(runner)
+    pitch = Mock()
+    pitch.set_pitch.return_value.succeeded = False
+    monkeypatch.setattr(rhythm.PitchController, "from_runtime", Mock(return_value=pitch))
+    assert not rhythm.RhythmChallenge._signup(runner, vision, first=True)
+    runner.press_key.assert_not_called()
 
 
 def sign_scene(search, center):
