@@ -35,6 +35,7 @@ impl FishingMetric {
 
 #[derive(Clone, Copy)]
 pub enum FishingStop {
+    CatchLimit { count: std::num::NonZeroU64 },
     Manual,
     Stamina,
     CoopEnergy,
@@ -101,6 +102,9 @@ impl FishingReportStats {
             recognition: (0, 0),
             stop: None,
         };
+        let mut latest = None;
+        let mut last_session = None;
+        let mut complete = true;
         for ((casts, catches), stats) in sessions {
             result.counts.0 = result.counts.0.checked_add(casts)?;
             result.counts.1 = result.counts.1.checked_add(catches)?;
@@ -125,11 +129,20 @@ impl FishingReportStats {
                 Some(false) => result.recognition.1 += 1,
                 None => (),
             }
-            if let Some(stop) = confirmed_stop(stats) {
-                if result.stop.as_ref().is_none_or(|prior| stop.0 >= prior.0) {
-                    result.stop = Some(stop);
-                }
+            // Unknown, unfinished or tied last sessions must never revive an earlier reason.
+            let Some(end) = end_time(stats) else {
+                complete = false;
+                continue;
+            };
+            if latest.is_none_or(|prior| end > prior) {
+                latest = Some(end);
+                last_session = Some(stats);
+            } else if latest == Some(end) {
+                last_session = None;
             }
+        }
+        if complete {
+            result.stop = last_session.and_then(confirmed_stop);
         }
         Some(result)
     }
@@ -209,8 +222,32 @@ fn is_safe_fish_name(name: &str) -> bool {
         && name.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
 }
 
+fn end_time(stats: &SessionStats<'_>) -> Option<DateTime<Utc>> {
+    stats.agreed("ended_at")?.as_str()?.parse().ok()
+}
+
 fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingStop)> {
-    let ended = stats.agreed("ended_at")?.as_str()?.parse().ok()?;
+    let ended = end_time(stats)?;
+    if stats
+        .copies
+        .iter()
+        .any(|copy| copy.get("reason_code").is_some())
+    {
+        let parameter = || std::num::NonZeroU64::new(stats.agreed("reason_value")?.as_u64()?);
+        let reason = match stats.agreed("reason_code")?.as_str()? {
+            "manual" => FishingStop::Manual,
+            "stamina" => FishingStop::Stamina,
+            "coop_energy" => FishingStop::CoopEnergy,
+            "catch_limit" => FishingStop::CatchLimit {
+                count: parameter()?,
+            },
+            "time_limit" => FishingStop::TimeLimit {
+                minutes: parameter()?,
+            },
+            _ => return None,
+        };
+        return Some((ended, reason));
+    }
     let stop = match stats.agreed("stop_reason")?.as_str()? {
         "手动停止" => FishingStop::Manual,
         "体力耗尽" => FishingStop::Stamina,
@@ -233,6 +270,34 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingSto
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_an_unambiguous_last_session_can_supply_a_reason() {
+        let early = json!({"ended_at":"2026-12-16T01:00:00Z","stop_reason":"体力耗尽"});
+        let mut late = json!({"ended_at":"2026-12-16T02:00:00Z","stop_reason":"changed",
+            "reason_code":"catch_limit","reason_value":7});
+        let read = |a: &Value, b: &Value| {
+            let first = SessionStats::new(a);
+            let second = SessionStats::new(b);
+            FishingReportStats::aggregate([((1, 1), &first), ((7, 7), &second)])
+                .unwrap()
+                .stop()
+        };
+        for result in [read(&early, &late), read(&late, &early)] {
+            assert!(matches!(result, Some(FishingStop::CatchLimit { count }) if count.get() == 7));
+        }
+        assert!(read(&early, &early).is_none());
+        assert!(read(&early, &json!({})).is_none());
+        late["reason_code"] = json!("unknown");
+        late["stop_reason"] = json!("手动停止");
+        assert!(read(&early, &late).is_none());
+        late["reason_code"] = json!("time_limit");
+        let mut copies = SessionStats::new(&late);
+        let mut other = late.clone();
+        other["reason_value"] = json!(8);
+        copies.add_copy(&other);
+        assert!(confirmed_stop(&copies).is_none());
+    }
 
     #[test]
     fn time_limit_requires_a_positive_integer_and_confirmed_settlement() {

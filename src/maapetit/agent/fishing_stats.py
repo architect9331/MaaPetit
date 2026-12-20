@@ -1477,6 +1477,15 @@ def try_migrate_legacy_default_ledger(account_key: str, *, root: Path | None = N
         return False
 
 
+def _settled_reason(reason: str) -> dict[str, object]:
+    from maapetit.agent.fishing_stop import LimitReason
+
+    if isinstance(reason, LimitReason) and reason.code in ("catch_limit", "time_limit") and reason.value > 0:
+        return {"reason_code": reason.code, "reason_value": reason.value}
+    code = {"手动停止": "manual", "体力耗尽": "stamina", "联机生机值已耗尽": "coop_energy"}.get(reason)
+    return {"reason_code": code or "unknown"}
+
+
 def upsert_fishing_session(
     *,
     session_id: str,
@@ -1530,6 +1539,7 @@ def upsert_fishing_session(
         "duration_secs": max(0, int(duration_secs or 0)),
         "status": str(status or "running"),
         "stop_reason": str(stop_reason or ""),
+        **(_settled_reason(stop_reason) if ended_at else {}),
         "casts": max(0, int(casts or 0)),
         "catches": safe_catches,
         "gold_catches": max(0, int(gold_catches or 0)),

@@ -676,6 +676,8 @@ impl Text {
         self.recognition(stats, &mut details);
         if let Some(reason) = stats.stop().filter(|_| !progress) {
             let reason = match reason {
+                FishingStop::CatchLimit { count } if self.zh => format!("已钓够 {count} 条"),
+                FishingStop::CatchLimit { count } => format!("Catch target reached ({count})"),
                 FishingStop::Manual => self.get("手动停止", "Manually stopped").into(),
                 FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted").into(),
                 FishingStop::CoopEnergy => {

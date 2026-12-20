@@ -94,6 +94,19 @@ def parse_fishing_stop_policy(
     )
 
 
+class LimitReason(str):
+    """Carry a confirmed policy decision alongside its existing local label."""
+
+    code: str
+    value: int
+
+    def __new__(cls, label: str, code: str, value: int) -> LimitReason:
+        instance = super().__new__(cls, label)
+        instance.code = code
+        instance.value = value
+        return instance
+
+
 class FishingStopController:
     """Tracks active execution time and evaluates catch/duration stop conditions."""
 
@@ -157,17 +170,17 @@ class FishingStopController:
     def catch_reason(self, catches: int) -> str | None:
         target = self.policy.effective_target_catches
         if target > 0 and catches >= target:
-            return f"已钓够 {target} 条"
+            return LimitReason(f"已钓够 {target} 条", "catch_limit", target)
         return None
 
     def duration_reason(self) -> str | None:
         limit_s = self.policy.max_duration_seconds
         if limit_s > 0.0 and self.elapsed_seconds() >= limit_s:
-            return f"已达到 {self.policy.max_duration_minutes} 分钟"
+            return LimitReason(f"已达到 {self.policy.max_duration_minutes} 分钟", "time_limit", self.policy.max_duration_minutes)
         return None
 
     def duration_reason_label(self) -> str:
-        return self.duration_reason() or f"已达到 {self.policy.max_duration_minutes} 分钟"
+        return self.duration_reason() or LimitReason(f"已达到 {self.policy.max_duration_minutes} 分钟", "time_limit", self.policy.max_duration_minutes)
 
     def is_duration_reached(self) -> bool:
         return self.duration_reason() is not None

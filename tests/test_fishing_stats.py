@@ -732,6 +732,22 @@ class FishingStatsLedgerTests(unittest.TestCase):
             self.assertEqual(totals["fish"]["红衫鱼"]["count"], 1)
             self.assertEqual(totals["by_mode"]["coastal"]["catches"], 3)
 
+    def test_confirmed_catch_limit_is_stored_separately_from_the_local_label(self) -> None:
+        from maapetit.agent.fishing_stop import FishingStopController, FishingStopPolicy
+
+        policy = FishingStopPolicy("coastal", custom_enabled=True, target_catches=3)
+        reason = FishingStopController(policy, now_fn=lambda: 0).catch_reason(3)
+        assert reason is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker("coastal", root=root)
+            tracker.finish(status="completed", casts=4, catches=3, stop_reason=reason)
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            session = next(iter(doc["days"].values()))["sessions"][0]
+            self.assertEqual(session["reason_code"], "catch_limit")
+            self.assertEqual(session["reason_value"], 3)
+            self.assertEqual(session["stop_reason"], "已钓够 3 条")
+
     def test_empty_session_is_not_written(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
