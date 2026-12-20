@@ -226,6 +226,7 @@ export default {
     },
     channelWeixin: "微信",
     channelQqBot: 'QQ 机器人',
+    channelConfigured: "已配置",
     channelServerChanMax: "Server酱 Max",
     serverChanSendKey: "SendKey",
     serverChanSendKeyHint: "在 Server酱 Max 控制台复制 SendKey（格式 scx-<uid>-...）。专属推送地址由 UID 自动解析，SendKey 会加密保存，请勿泄露。",

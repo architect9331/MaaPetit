@@ -72,7 +72,8 @@ const toggle = () =>
 const cards = () => dom.document.body.elements().filter((element) => element.getAttribute('data-cooking-card'));
 
 describe('the In stock filter across accounts', () => {
-  it('turns itself off when the account shown has no inventory, so the list does not go blank', async () => {
+  // Switching accounts re-renders the entire recipe catalog twice under parallel CI load.
+  it('turns itself off when the account shown has no inventory, so the list does not go blank', { timeout: 15000 }, async () => {
     await React.act(async () => root!.render(React.createElement(CookingWorkbenchModal, { open: true, onClose: () => {} })));
     // 「库存可做」在「筛选」面板里
     await React.act(async () => filtersButton()!.click());

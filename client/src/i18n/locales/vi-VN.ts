@@ -1350,6 +1350,15 @@ export default {
     empty: 'Không có bước nào. Nhấn Thêm bước để thêm một bước.',
     clear: 'Xóa tuyến đường không hợp lệ',
   },
+  cookingPlanOption: {
+    summaryDishes: '{{count}} món',
+    summaryEmpty: 'Danh sách trống',
+    summaryReserve: 'Giữ lại {{count}} loại',
+    planEmpty: 'Chưa có món nào. Mở danh sách ở trên để thêm món, rồi đặt số phần cần nấu. Khi danh sách trống, nhiệm vụ nấu món đang được chọn trên màn hình nấu ăn.',
+    planHint: 'Đặt số phần là 0 để nấu đến khi hết nguyên liệu. Ô không chọn nguyên liệu sẽ do trò chơi tự đặt. Nếu có bản ghi kho của tài khoản hiện tại, số phần được ước tính theo bản ghi.',
+    reserveEmpty: 'Hãy thêm món vào danh sách công thức trước, rồi chọn nguyên liệu cần giữ lại trong số nguyên liệu các món đó dùng.',
+    clear: 'Xóa và thêm lại',
+  },
   optionEditor: {
     flickResetShort: 'Đặt lại',
     resetAdaptiveFlick: 'Đặt lại quăng vẩy 2.0',
@@ -3204,6 +3213,20 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
+    autoCookReserveStars: "Phạm vi sao của {{name}}",
+    autoCookReserveStarsHint: "Ô chọn nguyên liệu này chỉ dùng các mức sao đã chọn; không chọn mức nào thì theo cài đặt sao chung",
+    autoCookReserveStarsGlobal: "Theo cài đặt chung",
+    autoCookReserveLevel: "{{level}} giữ",
+    autoCookReserveLevelNone: "Giữ",
+    autoCookReserveLevelCount: "Số {{name}} {{level}} cần giữ",
+    autoCookReserveNoStars: "Không sao",
+    autoCookReserveHave: "Kho {{count}}",
+    autoCookReserveUsable: "Còn dùng được {{count}}",
+    autoCookReserveOver: "{{level}}: giữ {{keep}} nhưng kho chỉ có {{have}}.",
+    autoCookReserveZero: "{{name}} còn dùng được 0: món chọn nguyên liệu này sẽ dừng ở đây, phần giữ lại không bị dùng.",
+    autoCookReserveQualityOut: "Phẩm chất vượt phạm vi phẩm chất nguyên liệu: ô chọn nó không dùng được.",
+    autoCookReserveLegacy: "Định dạng cũ: giữ tổng {{count}}",
+    autoCookReserveLegacyHint: "Dòng này dùng định dạng cũ (giữ tổng {{count}} cho mọi mức sao), trợ lý vẫn tuân theo tổng này. Sửa bất kỳ mục nào trong dòng sẽ chuyển sang nhập theo từng mức sao; tổng không được tự chia.",
     customSlotTitle: "Chọn nguyên liệu từng ô (tính chi phí & hiệu quả trực tiếp)",
     resetDishCustom: "Khôi phục mặc định",
     customOnlyFilter: "Chỉ xem đã tùy chỉnh ({{count}})",
