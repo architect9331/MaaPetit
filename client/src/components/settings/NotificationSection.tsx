@@ -1,5 +1,5 @@
 import { useSettingMatch } from '@/components/settings/settingFilter';
-import { SelectDropdown } from '../ui/SelectDropdown';
+import { ActionMenu } from '../ui/ActionMenu';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { NotificationPreview } from './notification/NotificationPreview';
@@ -293,8 +293,8 @@ export function NotificationSection() {
       value: 'systemNotification', label: t('notification.desktop.name'), run: () => setAddingDesktop(true),
     }] : []),
     ...(desktop && weixin.add ? [weixin.add] : []),
-    { value: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, run: handleAdd },
-    { value: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, run: handleAddQq },
+    { id: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, onSelect: handleAdd },
+    { id: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, onSelect: handleAddQq },
   ];
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
@@ -525,15 +525,12 @@ export function NotificationSection() {
         <h3 className="text-sm font-bold text-text-primary">
           {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) + Number(showDesktop) })}
         </h3>
-        <SelectDropdown
-          value=""
-          align="end"
-          minMenuWidth={220}
-          triggerLeading={<Plus className="size-4" />}
-          ariaLabel={t('notification.addDestination')}
-          placeholder={t('notification.addDestination')}
-          options={destinations}
-          onChange={value => destinations.find(option => option.value === value)?.run()}
+        <ActionMenu
+          icon={<Plus className="size-4" />}
+          label={t('notification.addDestination')}
+          showLabel
+          variant="secondary"
+          items={destinations}
         />
       </div>
       {show('notification.addDestination') && !delivery.enable && !hasLocked && (
