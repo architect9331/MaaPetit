@@ -98,7 +98,7 @@ The host checks task state outside the configuration lock, then marks submission
 
 1. Identify the destination and what revokes access. For saved targets, check `notifications/channel.ts`, `NotificationConfig` and `valid_automatic_destination`. Live sessions also require consent checks during request preparation. Keep unknown types out of the webhook branch.
 2. Cover credentials in `maapetit-config/src/config_secrets.rs`, `redact.rs` and `web.rs`. Preserve locked ciphertext. Verify that sharing, backups, web reads, logs and history do not expose secrets. The interface displays configuration state independently of transport details.
-3. Implement formatting, deadlines, segmentation and acceptance checks in `maapetit-notification/src/lib.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
+3. Register the target in `maapetit-notification/src/executor.rs` and share the batch deadline. Use `submission.rs` for per-segment authorization. Keep encoding, segmentation and acceptance checks in the protocol adapter, as in `webhook.rs`, `qq.rs` and `weixin/delivery.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
 4. Check automatic recipients, tests and history in `components/settings/NotificationSection.tsx`. Previews use `notifications/reportExamples.json` and `reportPreview.ts`. Keep reusable formatting and configuration checks independent of views and global state to avoid circular imports between `notifications` and `utils`.
 
 ## Merge risks and regression checks
