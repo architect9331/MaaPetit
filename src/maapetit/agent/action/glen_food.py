@@ -76,7 +76,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                 break
             except Unreadable as error:
                 frame = rt.capture()
-                if selecting or picker_open(frame) or not is_glen_sell_screen(rt, frame):
+                if selecting or rt.panel != "shop" or picker_open(frame) or not is_glen_sell_screen(rt, frame):
                     raise
                 if cursor:
                     cursor.clear(rt)

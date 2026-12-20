@@ -337,6 +337,39 @@ class ScanCursor:
             self.previous = None
 
 
+def pick_servings(rt: ShopView, slot: GridSlot, count: int, total: int, keep: set[int],
+                  expected: list[int] | None, cache: PriceCache | None) -> list[int]:
+    # The slider removes earlier entries from the current selection.
+    # Use it only as a starting point. Verify actual checks on every page.
+    reduced_to_one = count - len(keep) + 2 < len(keep)
+    if reduced_to_one:
+        require(rt.runtime.swipe(*rt.point(812, 477), *rt.point(626, 471), duration_ms=140, end_hold_ms=60, post_delay=.1),
+                "调整数量失败")
+        reduced = rt.capture()
+        require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
+    require(safe_click(rt, 829, 531, post_delay=.39 if keep else .32), "打开逐份选择失败")
+    rt.panel = "picker"
+    popup = wait_frame(rt, lambda img: picker_open(img) and img[220, 315, 1] > 205)
+    require(picker_open(popup), "未打开逐份选择")
+    confirm = False
+    try:
+        if reduced_to_one and count > 14:
+            # The picker opens at the first checked serving, now the last row.
+            wheel(rt, 641, 329, 3 * ((count + 13) // 14))
+            rt.sleep(.46)
+            popup = rt.capture()
+        prices = servings(rt, popup, count, total, keep, expected, cache)
+        confirm = bool(keep)
+    finally:
+        if not rt.stopped:
+            if picker_open(rt.capture()):
+                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=.21), "关闭逐份选择失败")
+            frame = wait_frame(rt, lambda img: not picker_open(img))
+            require(not picker_open(frame), "逐份选择未关闭")
+            rt.panel = "shop"
+    return prices
+
+
 def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
             target: tuple[Dish, set[int]] | None = None, cursor: ScanCursor | None = None) -> Dish | None:
     before = rt.capture()
@@ -380,34 +413,9 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
             expected = old.prices
         prices = [total]
         if count > 1:
-            # The slider removes earlier entries from the current selection.
-            # Use it only as a starting point. Verify actual checks on every page.
-            reduced_to_one = count - len(keep) + 2 < len(keep)
-            if reduced_to_one:
-                require(rt.runtime.swipe(*rt.point(812, 477), *rt.point(626, 471), duration_ms=140, end_hold_ms=60, post_delay=.1),
-                        "调整数量失败")
-                reduced = rt.capture()
-                require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
-            require(safe_click(rt, 829, 531, post_delay=.39 if keep else .32), "打开逐份选择失败")
-            rt.panel = "picker"
-            popup = wait_frame(rt, lambda img: picker_open(img) and img[220, 315, 1] > 205)
-            require(picker_open(popup), "未打开逐份选择")
-            confirm = False
-            try:
-                if reduced_to_one and count > 14:
-                    # The picker opens at the first checked serving, now the last row.
-                    wheel(rt, 641, 329, 3 * ((count + 13) // 14))
-                    rt.sleep(.46)
-                    popup = rt.capture()
-                prices = servings(rt, popup, count, total, keep, expected, cursor.cache if cursor else None)
-                confirm = bool(keep)
-            finally:
-                if not rt.stopped and picker_open(rt.capture()):
-                    require(safe_click(rt, 753 if confirm else 521, 544, post_delay=.21), "关闭逐份选择失败")
-            frame = wait_frame(rt, lambda img: not picker_open(img))
-            require(not picker_open(frame), "逐份选择未关闭")
-            rt.panel = "shop"
-            frame = rt.capture()
+            prices = pick_servings(rt, slot, count, total, keep, expected, cursor.cache if cursor else None)
+            if target:
+                frame = rt.capture()
         if target:
             require(read_selected_quantity(rt, frame, slot) == count - len(keep) and
                     amount(rt, frame) == sum(p for i, p in enumerate(prices) if i not in keep),
@@ -415,7 +423,7 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
             retain = True
         return Dish(index, name, stamina, buff, perfect, prices)
     finally:
-        if not retain and not rt.stopped and cursor is None:
+        if not retain and not rt.stopped and cursor is None and rt.panel == "shop":
             current = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
             require(not picker_open(current) and selected(current, slot), "请检查待售列表")
             clear_slot(rt, slot)
