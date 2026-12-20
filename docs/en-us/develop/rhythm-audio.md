@@ -54,7 +54,7 @@ The host's demonstration sounds are fixed samples. `resource/audio/rhythm/` stor
 - `whoosh.npy`: the 0.35 s bar-start cue.
 - `countdown_beep.npy`: the 0.35 s 3-2-1 count-in beep, used for the beat clock and for song segmentation in offline analysis.
 
-Detection runs normalized cross-correlation (NCC) on a 300-6000 Hz band-pass signal. Strong hits are accepted directly; a weak hit waits until `VERIFY_DELAY = 0.30 s` of audio follows it, and is re-scored within 12 ms of where its template should be after harmonic/percussive separation (HPSS) of the 2 s up to the newest block, so the music bed does not bury it. Detections of one key less than `NOTE_MIN_GAP = 0.12 s` apart are one note: a sound's correlation can peak twice, and the review can find a note that was already accepted again; the charts keep same-key notes at least 227 ms apart, and the offline peak search uses the same gap.
+Detection runs normalized cross-correlation (NCC) on a 300-6000 Hz band-pass signal. Strong hits are accepted directly; a weak hit waits until `VERIFY_DELAY = 0.30 s` of audio follows it, and is re-scored within 12 ms of where its template should be after harmonic/percussive separation (HPSS) of the raw audio of the 2 s up to the newest block, resampled to 22.05 kHz, with only the percussive part band-passed, once (as offline `key_curves` does), so the music bed does not bury it. Detections of one key less than `NOTE_MIN_GAP = 0.12 s` apart are one note: a sound's correlation can peak twice, and the review can find a note that was already accepted again; the charts keep same-key notes at least 227 ms apart, and the offline peak search uses the same gap.
 
 | Threshold | Value | Purpose |
 | --- | --- | --- |

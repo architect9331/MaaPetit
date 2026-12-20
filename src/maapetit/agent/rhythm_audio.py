@@ -10,7 +10,9 @@ Pipeline
 - 48 kHz mono; a 300-6000 Hz band-pass and template normalized cross-correlation give
   the raw candidate score.
 - Weak candidates are re-scored on a harmonic/percussive-separated (HPSS) version of a
-  rolling 2 s window; the percussive component suppresses the sustained music bed.
+  rolling 2 s window; the percussive component suppresses the sustained music bed. The
+  review takes the window's raw audio at 22.05 kHz and band-passes the percussive part
+  once, as ``key_curves`` scores a recording.
 - A ``whoosh`` template marks the start of every LISTEN bar. The bar after the whoosh
   begins one beat later; notes are placed on a 16th grid for display.
 - A -136.3 ms: the A template's reference point is about one 16th later than the sound
@@ -62,14 +64,12 @@ from maapetit.agent.rhythm_dsp import (
     Resampler,
     Signal,
     butter_impulse_response,
-    correlate_valid,
     find_peaks,
     fir_filter,
     hpss_percussive,
     hpss_percussive_range,
     ncc,
     read_wav,
-    sliding_energy,
 )
 from maapetit.paths import app_root
 
@@ -117,7 +117,7 @@ KEYS = "AWD"
 EVIDENCE_BIN = 0.005
 EVIDENCE_SEC = 8.0
 
-# Band-passed audio kept for the HPSS check (the check reads the last HPSS_WIN).
+# Raw audio kept for the HPSS check (the check reads the last HPSS_WIN).
 _HISTORY_LEN = int((HPSS_WIN + 1.0) * SR)
 # Template positions scanned per block for the keys: the newest HOP plus the last one
 # of the previous block, so a peak on the boundary is compared in both blocks.
@@ -348,7 +348,8 @@ class RhythmAudioDetector:
         self.bar = self._default_bar
         self._band_filter.reset()
         self._correlator.reset()
-        self._signal = _History(_HISTORY_LEN)
+        self._signal = _History(WINDOW_LEN)   # band-passed, for the template scan
+        self._raw = _History(_HISTORY_LEN)    # as captured, for the HPSS review
         self._key_ncc = {k: _History(_KEY_LAGS) for k in KEYS}
         self._whoosh_ncc = _History(self._whoosh_lags)
         self._prev = {k: (0.0, 0.0) for k in KEYS}
@@ -376,6 +377,7 @@ class RhythmAudioDetector:
         chunk = np.asarray(chunk, dtype=np.float64)
         if len(chunk) != HOP:
             raise ValueError(f"feed expects {HOP} samples, got {len(chunk)}")
+        self._raw.append(chunk)
         y = self._band_filter.process(chunk)[0]
         self._signal.append(y)
         corr = self._correlator.process(y)
@@ -475,12 +477,15 @@ class RhythmAudioDetector:
     def _hpss_score(self, t_ref: float, key: str, now: float) -> float:
         """The key's NCC on the HPSS percussive part of the last ``HPSS_WIN`` of audio,
         which ends at ``now`` (the end of the newest block fed), within 12 ms of
-        ``t_ref``; -9 before ``HPSS_WIN`` of audio was fed."""
+        ``t_ref``; -9 before ``HPSS_WIN`` of audio was fed.
+
+        The window is scored as ``key_curves`` scores a recording: its raw audio at
+        22.05 kHz is separated, and only the percussive part is band-passed, once."""
         need = int(HPSS_WIN * SR)
-        if self._signal.total < need:
+        if self._raw.total < need:
             return -9.0
         start = now - need / SR
-        seg48 = self._signal.last(need)
+        seg48 = self._raw.last(need)
         resampler = _resampler(RESAMPLE_UP, RESAMPLE_DOWN)
         n22 = resampler.output_length(need)
         tpl = self.t22[key]
@@ -491,15 +496,15 @@ class RhythmAudioDetector:
             return -9.0
         ir = self._ir22
 
-        def band22(a: int, b: int) -> Signal:
-            # 22.05 kHz band-passed samples [a, b) of the segment (zero state at 0).
-            r0 = max(0, a - (len(ir) - 1))
-            return fir_filter(resampler(seg48, r0, b), ir)[a - r0:]
+        def raw22(a: int, b: int) -> Signal:
+            # 22.05 kHz samples [a, b) of the segment.
+            return resampler(seg48, a, b)
 
-        perc = hpss_percussive_range(band22, n22, lo, hi - 1 + len(tpl))
-        c = correlate_valid(perc, tpl)
-        energy = sliding_energy(perc, len(tpl))
-        return float(np.max(c / np.sqrt(np.maximum(energy, 1e-12))))
+        # The band-pass after the separation starts len(ir) - 1 samples early, so the
+        # scored samples have the whole filter history (zero state at the segment start).
+        r0 = max(0, lo - (len(ir) - 1))
+        perc = fir_filter(hpss_percussive_range(raw22, n22, r0, hi - 1 + len(tpl)), ir)[lo - r0:]
+        return float(np.max(ncc(perc, tpl)))
 
 
 # ---------------------------------------------------------------- offline API

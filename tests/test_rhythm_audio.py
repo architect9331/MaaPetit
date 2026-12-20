@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from maapetit.agent import rhythm_audio as ra
-from maapetit.agent.rhythm_dsp import ncc
+from maapetit.agent.rhythm_dsp import fir_filter, ncc
 
 TEMPLATE_DIR = ra.DEFAULT_TEMPLATE_DIR
 
@@ -195,6 +195,28 @@ class TestStreaming(unittest.TestCase):
         self.assertEqual(det.review_pending(now), [])     # off the queue
         notes = det.accept_reviewed(reviewed)
         self.assertEqual([(n.key, n.source) for n in notes], [("D", "hpss")])
+
+    def test_the_hpss_review_scores_its_window_as_key_curves_scores_a_recording(self) -> None:
+        # The raw audio of the window at 22.05 kHz, separated, and only the percussive part
+        # band-passed, once: the review gives the score key_curves' HPSS curve has there.
+        sig = _masked_stream("d", MASKING_TONE["d"])
+        det = ra.RhythmAudioDetector()
+        t0 = 100.0
+        blocks = len(sig) // ra.HOP
+        for b in range(blocks):
+            det.feed(sig[b * ra.HOP:(b + 1) * ra.HOP], t0 + b * ra.HOP / ra.SR, review=False)
+        now = t0 + blocks * ra.HOP / ra.SR
+        need = int(ra.HPSS_WIN * ra.SR)
+        window = sig[blocks * ra.HOP - need:blocks * ra.HOP]
+        perc = fir_filter(ra.hpss_percussive(ra.resample_48k_to_22k(window)), ra._bandpass(ra.SR_HPSS))
+        reviewed = det.review_pending(now)
+        self.assertTrue(reviewed)
+        m = int(0.012 * ra.SR_HPSS)
+        for t_ref, k, score in reviewed:
+            curve = ncc(perc, det.t22[k])
+            exp = int(round((t_ref - ra.PRE - (now - ra.HPSS_WIN)) * ra.SR_HPSS))
+            self.assertAlmostEqual(score, float(curve[max(0, exp - m):exp + m + 1].max()), places=9)
+        self.assertGreaterEqual(max(score for _, _, score in reviewed), ra.HPSS_THR["D"])
 
     def test_without_hpss_weak_candidates_are_not_kept(self) -> None:
         det = ra.RhythmAudioDetector(hpss=False)
