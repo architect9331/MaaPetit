@@ -141,9 +141,9 @@ In these cases the dish is skipped, the tray is emptied first, and the summary s
 
 ## Deciding what to keep after cooking
 
-On Windows, open **Cooking → Dish sales**. Use a 16:9 game window and open the sell screen at Glenn’s Goods with nothing selected. Click **Scan dishes** and keep the game in front. The scan filters to Food and temporarily selects items to read details. It clears these selections before scrolling to the next page.
+On Windows, open **Cooking → Dish sales**. Open the sell screen at Glenn’s Goods with nothing selected. Click **Scan dishes** and keep the game in front. The scan filters to Food and temporarily selects items to read details. It clears these selections before scrolling to the next page.
 
-Each row represents one price within one stack. Non-dishes and unverified stacks are skipped. For example, if two servings each restore 70 Strength and sell for 31 and 53 coins, a threshold of 2 keeps the cheaper serving.
+Each row represents one stack. Expand it to adjust quantities at each price. Non-dishes and unverified stacks are skipped. For example, if two servings each restore 70 Strength and sell for 31 and 53 coins, a threshold of 2 keeps the cheaper serving.
 
 - **Strength / coin** keeps servings at or above the threshold, using the unrounded ratio.
 - **Reserve** counts protected and manually retained servings first, then keeps the highest ratios until the target is met. Whole servings can put you over the target.
