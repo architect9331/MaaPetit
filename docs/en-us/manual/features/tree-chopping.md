@@ -1,5 +1,17 @@
 # Auto Tree Chopping
 
+**Auto Pickup** is on by default for the white-line route (including sideways walking), the low-angle backward route and the blind route. Turn it off to skip individual pickups, then use Planet Construction to collect the drops in bulk. Map selection always picks up wood and verifies receipts, so this switch is hidden on that route.
+
+## Interval notifications
+
+See [Notifications and Troubleshooting](../notifications.md) for setup. Enable external notifications and configure a channel. Turn on interval notifications in the advanced options of each task. The switch is off by default. The default interval is 30 minutes. Enter a whole number from 1 to 9999. Invalid values pause the timer. In notification settings, use **Open task** beside the numbered task to distinguish identical names.
+
+An unchecked task started manually still sends progress updates. Changing queue checkboxes during a run does not interrupt or reset the timer.
+
+White line, low-angle backward white line, blind chopping and map selection all start timing once the task is running and notifications are enabled. Changing the interval, switching tasks or re-enabling notifications restarts the timer. After sleep, at most one overdue update is sent.
+
+Progress shows elapsed time on this timer and the current task total. White-line routes count completed chopping points. Map selection counts trees with confirmed wood collection this run. Blind chopping only counts points where the action sequence ran. Turning off Auto Pickup does not affect point counts. Changing the interval keeps the task total. The count is omitted until available. Waiting counts, so the timer cannot measure productive work or wood collected. Fishing statistics are independent. Progress stops when the task ends. The usual run summary follows the completion settings.
+
 ## Map selection (experimental)
 
 Use this route for mature trees at uneven intervals on level ground without guide tiles. The task visits only the trees you select. Existing white-line and blind routes retain their settings.
@@ -12,20 +24,16 @@ Use this route for mature trees at uneven intervals on level ground without guid
 
 **Fast column travel (experimental)** is off by default. Enable it only for evenly spaced trees on the same level with clear paths. Mark cliffs in the picker before starting. After a wood receipt, the task walks straight to the next tree and checks the landing on the map. If consecutive steps in the same direction fall short, the task gradually extends the key hold only when there is room to stop. It falls back to map navigation for column changes, irregular gaps or missing receipts.
 
-With fast column travel enabled, if the character picks up an old drop after turning toward a trunk, the task checks the map again and turns back toward the tree. If it cannot verify the position, it stops before using any swings on that tree. Once it has tried all selected trees, the task adjusts the pickup order from the current position. When resuming a pickup-only pass, it first checks for a prompt at any pending tree within reach.
-
-In fast column travel, if the canopy blocks the view and backing away barely moves the character, the task can take one diagonal step back on clear ground on the same side of the trunk. If a return trip for loose drops falls short, the task checks the position again. When both readings place the player near the same tree, it collects only the drops within reach and leaves the tree pending.
-
-If a large notification covers the upper right of the map, the task waits for it to clear and checks the position across two frames. If a short step before facing the trunk falls short, the task takes one more step only after verifying the landing and the remaining path. It pauses if the notification persists or the new position cannot be confirmed.
-
-Choose the heading that matches the direction W moves the character. When facing south, the task checks the north side of the tree for drops near the bottom of the screen. If the far side is unreachable, the task checks the foot of the tree from the approach side when possible. The far side stays on the follow-up list. Loose wood picked up on a return trip counts only toward the session total.
+After picking up an old drop, the task rechecks the position and faces the trunk again. If that fails, the attempt is left unused. If backing away is blocked, it tries one diagonal step on verified ground on the same side. Return visits are ordered from the current position.
 
 Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
+
+Scans save all candidate trees from the picker in `orchard/candidates.json`. Navigation and pickup avoid unselected trunks. Only selected trees count toward the task. Older scans can use the matching picker page. Rescan if the candidates are missing or out of date. Mark exclusions around trees missing from the map.
 
 ### Reading results
 
 - The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
-- If both side views are obstructed, the task checks that the camera has returned and the path is clear before adjusting the stance once. On a return visit without a wood receipt, it may take one short step toward the side of the trunk nearest the bottom of the screen if the terrain, spacing and distance allow it. A missed landing or a persistent pickup prompt keeps the check pending across restarts, even after wood has been credited. A checked location may still have drops.
+- If both side views are obstructed, the task checks that the camera has returned and the path is clear before adjusting the stance once. On a return visit without a wood receipt, it may take one short step towards the south side of the trunk if the terrain, spacing and distance allow it. A missed landing or a persistent pickup prompt keeps the check pending across restarts, even after wood has been credited. A checked location may still have drops.
 - The task reserves up to three swings per tree per game day before sending input. Interruptions preserve the reservation. Reuse the selection code to check for pending drops. Previously attempted trees without receipts remain unconfirmed and are skipped for further swings. Three consecutive trees without a confirmed hit pause the task.
 - Refresh the picker after the run. Numbers show credited wood and a question mark indicates missing evidence. In `last_run.json`, match the tree identifiers under `unconfirmed` to their positions and status in `attempts`. Cactus fruits and fibres do not count as wood. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
 - The default folder `config/orchard/` holds map images, the picker, a daily record per account and the latest `last_run.json`. The images mask the UID and detected nameplates but may still contain in-game text. Keep them private. If saving fails, check write permissions.
@@ -222,7 +230,7 @@ The white line and the sand tiles change color with the game's light: more orang
 | Logs are not all picked up | Place shrubs or dig a water channel on the three tiles behind the tree, see [Shrubs Behind Trees](#shrubs-behind-trees). |
 | Trees are missed in the evening or at night | Check that **In-game Daylight** matches the Weather Clock setting in the game; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | The character leaves before the tree falls, or keeps swinging after it is down | Raise or lower **Swing Hold Time**. |
-| Missed chops, wrong turns and similar problems | Turn on **Developer Mode** under **Settings → Debug** and run again (each step's view is saved), then pack the logs with **Settings → Debug → Export Logs** and send them in. |
+| Missed chops, wrong turns and similar problems | Turn on **Developer Mode** under **Settings → Developer Tools** and run again (each step's view is saved), then pack the logs with **Settings → Data & Privacy → Export Logs** and send them in. |
 
 ## Pre-Flight Checklist
 

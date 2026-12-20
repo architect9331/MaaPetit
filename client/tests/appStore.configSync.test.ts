@@ -233,6 +233,32 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     }
   });
 
+  it.each([true, false])('preserves a desktop-only Star Orders setup on Web saves (muted=%s)', async (muted) => {
+    setTauriEnv(false);
+    const config = makeConfig();
+    const exploration = {
+      ...initialState.explorationSettings,
+      AssistDialogue: false,
+      AssistHarvestStats: false,
+      AssistStarOrder: true,
+      starOrderMuted: muted,
+    };
+    config.settings.exploration = exploration;
+    config.settings.explorationEnabled = true;
+    useAppStore.getState().importConfig(config);
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    // The Web UI edits an unrelated setting, then the desktop receives the saved config.
+    useAppStore.getState().setMultiAccountStats(false);
+    await flushSaveConfigAsync();
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    expect(saved.settings.exploration).toEqual(exploration);
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(saved, { preserveLocalState: true });
+    expect(useAppStore.getState().explorationEnabled).toBe(true);
+    expect(useAppStore.getState().explorationSettings).toEqual(exploration);
+  });
+
   it('persists interface motion preference and keeps legacy defaults enabled', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
@@ -1116,5 +1142,41 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
 
     expect(h.saved.length).toBe(2);
     expect((h.saved[1].config.settings as { multiAccountStats?: boolean }).multiAccountStats).toBe(true);
+  });
+
+  it('clears stale isRunning in restoreBackendStates when an instance is absent from the backend snapshot unless excluded', () => {
+    setTauriEnv(false);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().updateInstance('tab-1', {
+      isRunning: true,
+      activeRunId: 'stale-run-1',
+      activeRunStartedAt: 100,
+      runFrameSize: '1280×720',
+    });
+    useAppStore.getState().updateInstance('tab-2', {
+      isRunning: true,
+      activeRunId: 'starting-run-2',
+      activeRunStartedAt: 200,
+    });
+
+    // Empty backend snapshot with skipRunningFor=['tab-2']: tab-1 must be cleared to idle, tab-2 preserved.
+    useAppStore.getState().restoreBackendStates(
+      {
+        instances: {},
+        cachedAdbDevices: [],
+        cachedWin32Windows: [],
+        cachedWlrootsSockets: [],
+        cachedGamescopeInstances: [],
+      },
+      { skipRunningFor: new Set(['tab-2']) },
+    );
+
+    const [tab1, tab2] = useAppStore.getState().instances;
+    expect(tab1.isRunning).toBe(false);
+    expect(tab1.activeRunId).toBeUndefined();
+    expect(tab1.activeRunStartedAt).toBeUndefined();
+    expect(tab1.runFrameSize).toBeUndefined();
+    expect(tab2.isRunning).toBe(true);
+    expect(tab2.activeRunId).toBe('starting-run-2');
   });
 });

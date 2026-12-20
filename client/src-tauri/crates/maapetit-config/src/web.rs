@@ -29,6 +29,7 @@ const DISPLAY: &[&str] = &[
     "theme",
     "accentColor",
     "backgroundOpacity",
+    "backgroundBlur",
     "showOptionPreview",
 ];
 const SETTINGS: &[&str] = &[
@@ -176,15 +177,19 @@ const STATUS: &[&str] = &[
     "credentialVersion",
 ];
 
+fn stable_id(value: &Value) -> Result<&str, CommitError> {
+    value["id"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .ok_or(Invalid("无效 ID"))
+}
+
 /// Parse stable IDs before looking up host-only state. Never merge by list position.
 fn unique(items: &Value) -> Result<&[Value], CommitError> {
     let values = items.as_array().ok_or(Invalid("缺少列表"))?;
     let mut ids = HashSet::new();
     for value in values {
-        let id = value["id"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty() && s.len() <= 256)
-            .ok_or(Invalid("无效 ID"))?;
+        let id = stable_id(value)?;
         if !ids.insert(id) {
             return Err(Invalid("重复 ID"));
         }
@@ -281,11 +286,52 @@ fn delivery_view(delivery: &Value) -> Value {
     view
 }
 
+/// Resolve each submitted identity exactly once against the checked base
+/// revision. Legacy slots are explicit references, not incoming list positions.
+fn notification_inputs<'a>(
+    saved: &'a Value,
+    incoming: &'a Value,
+) -> Result<Vec<(&'a Value, &'a Value)>, CommitError> {
+    let mut ids = HashSet::new();
+    let mut slots = HashSet::new();
+    let mut inputs = Vec::new();
+    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+        let old = if let Some(slot) = item.get("legacyChannelIndex") {
+            let index = slot
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(Invalid("无效的旧渠道下标"))?;
+            let original = saved.get(index).ok_or(Invalid("无效的旧渠道下标"))?;
+            if item["id"] != ""
+                || !slots.insert(index)
+                || !(original.get("id").is_none() || original["id"] == "")
+                || original["type"] != item["type"]
+            {
+                return Err(Invalid("旧通知渠道与原配置不匹配"));
+            }
+            original
+        } else {
+            let id = stable_id(item)?;
+            let mut matches = saved
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["id"] == id);
+            let old = matches.next();
+            if !ids.insert(id) || matches.next().is_some() {
+                return Err(Invalid("重复 ID"));
+            }
+            old.unwrap_or(&Null)
+        };
+        inputs.push((item, old));
+    }
+    Ok(inputs)
+}
+
 /// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
-    for item in unique(&incoming["configs"])? {
-        let old = previous(&previous_settings["configs"], item);
+    for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
         let (fields, secret) = match item["type"].as_str() {
             Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
             Some("qqBot") => (
@@ -296,7 +342,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         };
         let mut channel = select(item, &["id", "type"]);
         if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
-            channel = old;
+            channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
                 if item[key].as_str().is_some_and(|s| !s.is_empty()) {
@@ -350,11 +396,21 @@ const DELIVERY: &[&str] = &[
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
+    "radiantWhale",
     "detailLevel",
     "includeFishingStats",
     "botCommands",
     "botControl",
 ];
+
+fn canonical_task_name(v: &Value) -> Option<&str> {
+    match v.as_str() {
+        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
+            Some("start_game")
+        }
+        other => other,
+    }
+}
 
 impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
@@ -575,11 +631,19 @@ impl AppConfigState {
                 if !task["enabled"].is_boolean() {
                     return Err(Invalid("任务启用状态无效"));
                 }
-                if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
+                if saved["id"].is_null()
+                    || canonical_task_name(&saved["taskName"])
+                        != canonical_task_name(&task["taskName"])
+                {
                     let name = task["taskName"].as_str().ok_or(Invalid("缺少任务名称"))?;
-                    let (scope, entry) = name
-                        .strip_prefix("__MXU_PRETASK__")
-                        .map_or(("task", name), |n| ("pretask", n));
+                    let (scope, entry) = match name {
+                        "__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos" => {
+                            ("task", "start_game")
+                        }
+                        _ => name
+                            .strip_prefix("__MXU_PRETASK__")
+                            .map_or(("task", name), |n| ("pretask", n)),
+                    };
                     let declared = self
                         .interface()
                         .and_then(|p| p[scope].as_array())
@@ -718,6 +782,19 @@ mod tests {
             false
         );
         remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_cannot_import_a_desktop_grant_or_channel() {
+        let saved = json!({"configs":[],"delivery":{}});
+        let forged = json!({"id":"desktop","type":"systemNotification","enabled":true});
+        assert!(notifications(&saved, &json!({"configs":[forged]})).is_err());
+        let edit = json!({"configs":[],"systemNotification":true,
+            "delivery":{"enable":true,"systemNotification":true,"desktop":true}});
+        let result = notifications(&saved, &edit).unwrap();
+        assert!(result.get("systemNotification").is_none());
+        assert!(result["delivery"].get("systemNotification").is_none());
+        assert!(result["delivery"].get("desktop").is_none());
     }
 
     #[test]
@@ -949,6 +1026,46 @@ mod tests {
     }
 
     #[test]
+    fn legacy_channels_follow_the_original_slot_without_claiming_explicit_ids() {
+        let reserved = "__legacy_channel_idx_0__";
+        let saved = json!({"configs":[
+            {"type":"customWebhook","url":"first","headers":"private"},
+            {"type":"customWebhook","id":reserved,"url":"explicit"},
+            {"type":"customWebhook","id":"","url":"last"}
+        ]});
+        let mut edit = json!({"configs":[
+            {"type":"customWebhook","id":"","legacyChannelIndex":2,"url":""},
+            {"type":"customWebhook","id":reserved,"url":""},
+            {"type":"customWebhook","id":"","legacyChannelIndex":0,"url":""}
+        ]});
+        let merged = notifications(&saved, &edit).unwrap();
+        for (new, old) in [(0, 2), (1, 1), (2, 0)] {
+            assert_eq!(merged["configs"][new], saved["configs"][old]);
+        }
+        edit["configs"][2]["url"] = json!("replacement");
+        let updated = notifications(&saved, &edit).unwrap();
+        assert!(updated["configs"][2].get("headers").is_none());
+        assert!(updated["configs"][2].get("legacyChannelIndex").is_none());
+        for slot in [1, 2, 99] {
+            edit["configs"][2]["legacyChannelIndex"] = json!(slot);
+            assert!(notifications(&saved, &edit).is_err());
+        }
+        edit["configs"][2]["legacyChannelIndex"] = json!(0);
+        edit["configs"][2]["type"] = json!("qqBot");
+        assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
+    fn ambiguous_web_channel_cannot_inherit_the_first_matching_secret() {
+        let saved = json!({"configs":[
+            {"type":"customWebhook","id":"same","url":"first"},
+            {"type":"customWebhook","id":"same","url":"second"}
+        ]});
+        let edit = json!({"configs":[{"type":"customWebhook","id":"same","url":""}]});
+        assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
     fn hidden_headers_survive_reload_but_never_move_to_a_new_destination() {
         let saved = json!({"configs":[{"id":"a","type":"customWebhook","url":"original","headers":"private"}]});
         let mut browser = json!({"configs":[{"id":"a","type":"customWebhook","url":""}]});
@@ -974,5 +1091,72 @@ mod tests {
             .contains("private"));
         assert!(store.export_config(Some("../config/mxu.json")).is_err());
         remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_save_preserves_local_start_game_path_when_migrating_legacy_pretask_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = temp_dir().join(format!(
+            "maapetit-start-game-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&root, &data);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "settings": {},
+                    "instances": [{
+                        "id": "a",
+                        "tasks": [{
+                            "id": "sg1",
+                            "taskName": "__MXU_PRETASK__start_game",
+                            "enabled": true,
+                            "optionValues": {
+                                "StartGameProgram": {"type": "input", "values": {"path": "D:/HYP/launcher.exe"}},
+                                "StartGameTimeout": {"type": "input", "values": {"seconds": "900"}}
+                            }
+                        }]
+                    }]
+                }),
+            )
+            .unwrap();
+        store
+            .apply_web(
+                from_value(json!({
+                    "revision": 1,
+                    "config": {
+                        "settings": {},
+                        "instances": [{
+                            "id": "a",
+                            "tasks": [{
+                                "id": "sg1",
+                                "taskName": "start_game",
+                                "enabled": true,
+                                "optionValues": {
+                                    "StartGameProgram": {"type": "input", "values": {}},
+                                    "StartGameTimeout": {"type": "input", "values": {"seconds": "300"}}
+                                }
+                            }]
+                        }]
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let saved = store.snapshot();
+        let task = &saved.value["instances"][0]["tasks"][0];
+        assert_eq!(task["taskName"], "start_game");
+        assert_eq!(
+            task["optionValues"]["StartGameProgram"]["values"]["path"],
+            "D:/HYP/launcher.exe"
+        );
+        assert_eq!(
+            task["optionValues"]["StartGameTimeout"]["values"]["seconds"],
+            "300"
+        );
+        remove_dir_all(data).unwrap();
     }
 }

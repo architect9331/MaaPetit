@@ -1,0 +1,64 @@
+import { useEffect, useRef, useState } from 'react';
+import { DesktopNotificationCard, type Capability } from './DesktopNotificationCard';
+import { invoke } from '@tauri-apps/api/core';
+import type { ChannelDeliveryResult } from '@/notifications/delivery';
+
+type Reply = [boolean, Capability, ChannelDeliveryResult | null];
+
+export function useDesktopNotification(desktop: boolean, locale?: string) {
+  const [[enabled, capability], setState] = useState<[boolean, Capability]>([false, 'unsupported']);
+  const [receipt, setReceipt] = useState<ChannelDeliveryResult>();
+  const [testRevision, setTestRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const pending = useRef(false);
+  const revision = useRef(0);
+
+  async function update(enabled?: boolean, test = false, silent = false) {
+    if (!desktop || pending.current) return;
+    const request = ++revision.current;
+    if (!silent) {
+      pending.current = true;
+      setBusy(true);
+    }
+    if (test) setReceipt(undefined);
+    try {
+      const [active, status, result] = await invoke<Reply>('desktop_notification', { enabled, test, locale });
+      if (revision.current !== request) return;
+      setState([active, status]);
+      if (enabled !== undefined) setSaveFailed(false);
+      if (result) setReceipt(result);
+    } catch {
+      if (revision.current !== request) return;
+      if (enabled !== undefined) setSaveFailed(true);
+      // Disabling immediately retires the in-process grant, even if registry persistence failed.
+      setState(([active]) => [enabled === false ? false : active, 'unavailable']);
+      if (test) setReceipt({
+        id: 'desktop', type: 'systemNotification', status: 'unknown', success: false,
+        error: null, phase: null, acceptedSegments: 0, totalSegments: null,
+        currentSegment: { index: null, state: 'unknown' }, safeErrorCode: null,
+      });
+    } finally {
+      if (test) setTestRevision(value => value + 1);
+      if (!silent) {
+        pending.current = false;
+        setBusy(false);
+      }
+    }
+  }
+  useEffect(() => {
+    if (!desktop) return;
+    const refresh = () => void update(undefined, false, true);
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [desktop, locale]);
+  return {
+    testRevision,
+    saveFailed,
+    enabled,
+    supported: capability !== 'unsupported',
+    active: enabled && capability === 'ready',
+    panel: <DesktopNotificationCard {...{ enabled, capability, busy, receipt, saveFailed, update }} />,
+  };
+}

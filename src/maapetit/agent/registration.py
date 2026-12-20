@@ -9,10 +9,12 @@ from threading import Event
 import time
 import traceback
 from typing import TYPE_CHECKING, Any, TypeVar
-from maapetit.agent.debug_hud import debug_hud_scope, finish_scope as finish_debug_hud
+from maapetit.agent import video_annotations
+from maapetit.agent.debug_hud import debug_hud_scope, emit_log as hud_log, finish_scope as finish_debug_hud
 from maapetit.agent.performance import action_profile
 from maapetit.agent.message_log import message_scope
 from maapetit.agent.model_metrics import model_metrics_scope
+from maapetit.agent.ort_ctypes import ort_provider_scope
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.task_control import TaskStopped, task_session
 from maapetit.agent.telemetry import emit_env_profile_once, emit_event, telemetry_scope
@@ -99,8 +101,13 @@ def agent_action(
             succeeded = False
             outcome = "failed"
             started_at = time.monotonic()
-            with action_profile(argv.node_name) as profile, message_scope(argv.node_name), debug_hud_scope(name, argv.node_name), telemetry_scope() as t_metrics, model_metrics_scope(
-                action=str(argv.node_name or name),
+            with (
+                action_profile(argv.node_name) as profile,
+                message_scope(argv.node_name),
+                debug_hud_scope(name, argv.node_name, task_id=task_id),
+                telemetry_scope() as t_metrics,
+                ort_provider_scope(),
+                model_metrics_scope(action=str(argv.node_name or name)),
             ):
                 try:
                     with task_session(context, task_id) as session:
@@ -143,6 +150,7 @@ def agent_action(
                     return False
                 except Exception as error:
                     outcome = "exception"
+                    hud_log(_debug_exception(error), level="error", task_id=task_id)
                     # Never let an exception escape a ctypes boolean callback:
                     # its undefined return value can otherwise look successful.
                     if profile is not None:
@@ -193,6 +201,27 @@ def agent_action(
     return register
 
 
+def _debug_exception(error: Exception) -> str:
+    # Keep locations, never include local paths, source text or argument values.
+    frames = traceback.extract_tb(error.__traceback__, limit=-8)
+    return type(error).__name__ + " · " + " → ".join(
+        f"{frame.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{frame.lineno} {frame.name}"
+        for frame in frames
+    )
+
+
+_MISS_LOG_INTERVAL = 2.0
+_miss_log_at: dict[str, float] = {}
+
+
+def _miss_log_due(name: str) -> bool:
+    now = time.monotonic()
+    if now - _miss_log_at.get(name, -_MISS_LOG_INTERVAL) < _MISS_LOG_INTERVAL:
+        return False
+    _miss_log_at[name] = now
+    return True
+
+
 def agent_recognition(name: str) -> Callable[[type[_RecognitionT]], type[_RecognitionT]]:
     def register(cls: type[_RecognitionT]) -> type[_RecognitionT]:
         analyze = cls.analyze
@@ -227,7 +256,18 @@ def agent_recognition(name: str) -> Callable[[type[_RecognitionT]], type[_Recogn
                                     argv = copy(argv)
                                     argv.image = image
                             try:
+                                started_at = time.monotonic()
                                 result = analyze(self, context, argv)
+                                elapsed_ms = (time.monotonic() - started_at) * 1000
+                                # Misses fire many times per second; keep hits and
+                                # rate-limit misses so the HUD/UDP stream and the
+                                # island's context buffer are not flooded.
+                                if result is not None or _miss_log_due(name):
+                                    hud_log(
+                                        f"{getattr(argv, 'node_name', name)} · {name} · {'miss' if result is None else 'hit'}"
+                                        f" · {elapsed_ms:.2f} ms",
+                                        action=name, detail=True, task_id=task_id,
+                                    )
                             except TaskStopped:
                                 raise
                             except Exception as error:
@@ -240,6 +280,13 @@ def agent_recognition(name: str) -> Callable[[type[_RecognitionT]], type[_Recogn
                             if session:
                                 session.wait()
                             if not session or generation == session.generation:
+                                box = result.box if isinstance(result, CustomRecognition.AnalyzeResult) else result
+                                if box is not None:
+                                    meta = result.detail if isinstance(result, CustomRecognition.AnalyzeResult) else {}
+                                    score = meta.get("score", meta.get("confidence")) if isinstance(meta, dict) else None
+                                    label = (video_annotations.Label.TEMPLATE if name == "maapetit.ui_template"
+                                             else video_annotations.Label.MATCH)
+                                    video_annotations.publish_frame_boxes(argv.image, (box,), label=label, scores=(score,))
                                 return result
                             captured = session.controller.post_screencap().wait()
                             if not captured.succeeded:
@@ -248,7 +295,8 @@ def agent_recognition(name: str) -> Callable[[type[_RecognitionT]], type[_Recogn
                             argv.image = captured.get()
             except TaskStopped:
                 return None
-            except Exception:
+            except Exception as error:
+                hud_log(_debug_exception(error), action=name, task_id=task_id, level="error")
                 # Recognition callbacks must also return a defined result if
                 # the window/Agent channel closes during a foreground wait.
                 traceback.print_exc()

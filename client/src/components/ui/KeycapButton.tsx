@@ -40,7 +40,7 @@ export function KeycapButton({
           type="button"
           onClick={onReset}
           disabled={disabled}
-          title={resetTitle}
+          data-mp-tooltip={resetTitle}
           aria-label={resetTitle}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
         >
@@ -56,7 +56,7 @@ export function KeycapButton({
         aria-label={ariaLabel}
         aria-pressed={recording}
         className={clsx(
-          'inline-flex h-8 min-w-[96px] items-center justify-center rounded-[8px] px-3 font-mono text-xs font-medium tabular-nums transition-all',
+          'inline-flex h-8 min-w-[96px] items-center justify-center rounded-md px-3 font-mono text-xs font-medium tabular-nums transition-all',
           recording
             ? 'border border-accent bg-[var(--mp-accent-soft)] text-accent ring-2 ring-accent/25'
             : 'border border-border-strong bg-[var(--color-kbd-bg,var(--color-bg-elevated))] text-[var(--color-kbd-text,var(--color-text-primary))] hover:border-accent/60',

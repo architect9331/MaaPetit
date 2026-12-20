@@ -1472,6 +1472,20 @@ fn gameta_consignment_handles_sold_false_and_wanted_maps_dough_and_extras() {
     assert_eq!(listings[1]["id"], "rack-2");
     assert_eq!(listings[1]["author_name"], "WheatStar");
 
+    // Multi-slot listings from the same planet share `id` on gameta.gg; each slot must get a unique record ID.
+    let multi_slot = json!({
+        "listings": [
+            {"id": "planetA", "slot": 0, "item": 30220, "code": "ASIA-AAA11111", "name": "Hana", "n": 5, "price": 36},
+            {"id": "planetA", "slot": 1, "item": 30215, "code": "ASIA-AAA11111", "name": "Hana", "n": 5, "price": 36},
+            {"id": "planetA", "slot": 1, "item": 30136, "code": "ASIA-AAA11111", "name": "Hana", "n": 2, "price": 30}
+        ]
+    });
+    let slotted = gameta::extract_consignment_rows(&multi_slot, "");
+    assert_eq!(slotted.len(), 3);
+    assert_eq!(slotted[0]["id"], "rack-planetA-s0");
+    assert_eq!(slotted[1]["id"], "rack-planetA-s1");
+    assert_eq!(slotted[2]["id"], "rack-planetA-s1-2");
+
     let raw_requests = json!({
         "requests": [
             {

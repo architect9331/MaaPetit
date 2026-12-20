@@ -131,6 +131,15 @@ _RETICLE_SEARCH_MOVES: tuple[tuple[int, int], ...] = (
     + ((0, -250),) * 5
 )
 
+# A sweep input can clamp against the reachable boundary and slide along it.
+# Judge the boundary by forward progress along the requested direction rather
+# than total displacement, otherwise that tangential slide looks like motion.
+_RANGE_SWEEP_MIN_PROGRESS_PX = 3.0
+_RANGE_SWEEP_STALL_FRAMES = 2
+# A ray that never leaves the anchor (for example a downward direction with no
+# third-person fan extent) must not be recorded as an outer boundary point.
+_RANGE_MIN_ENDPOINT_PX = 8.0
+
 
 def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
     """Group samples by target point and return median local gain points."""
@@ -607,8 +616,10 @@ class _MappingDiagnosticSession:
     ) -> tuple[CastReticle | None, bool, CastReticle | None]:
         current = start
         boundary: CastReticle | None = None
-        no_motion = 0
+        no_progress = 0
         edge_boundary = False
+        direction_norm = math.hypot(ux, uy)
+        unit_x, unit_y = ux / direction_norm, uy / direction_norm
         for _ in range(40):
             guard = self.input_guard()
             if guard is not None:
@@ -673,18 +684,26 @@ class _MappingDiagnosticSession:
                 self.evidence.last_ret = current
                 edge_boundary = True
                 break
-            moved = math.hypot(current.cx - before.cx, current.cy - before.cy)
-            if moved < 3.0:
-                no_motion += 1
-                if no_motion >= 2:
+            vx = current.cx - before.cx
+            vy = current.cy - before.cy
+            progress = vx * unit_x + vy * unit_y
+            if progress < _RANGE_SWEEP_MIN_PROGRESS_PX:
+                no_progress += 1
+                if no_progress >= _RANGE_SWEEP_STALL_FRAMES:
+                    if math.hypot(vx, vy) >= _RANGE_SWEEP_MIN_PROGRESS_PX:
+                        self.runtime.log(
+                            f"扫描中准星沿边界滑移，前进仅 {progress:.1f}px，"
+                            "按可达边界处理。",
+                            detail=True,
+                        )
                     break
             else:
-                no_motion = 0
+                no_progress = 0
         # Reaching the iteration cap is not evidence of a boundary: the
         # reticle may still be moving inside the fan (higher real gain
         # means each 180-count input moves less).  Do not publish such an
         # interior point as a range endpoint.
-        if no_motion < 2 and not edge_boundary:
+        if no_progress < _RANGE_SWEEP_STALL_FRAMES and not edge_boundary:
             self.cancelled, self.reason = True, "range_boundary_not_found"
             return None, False, None
         return current, True, boundary if boundary is not None else current
@@ -807,13 +826,22 @@ class _MappingDiagnosticSession:
             if self.auto_range:
                 # Measure the reticle's reachable fan directly instead of assuming
                 # a screen rectangle.  The reticle clamps at the real fan/pole
-                # boundary; use two no-motion confirmations to avoid treating one
-                # skipped input as the edge.  Midpoints of the measured rays are
-                # safe mapping targets inside the fan.
+                # boundary; use two no-forward-progress confirmations so one
+                # skipped input is not treated as the edge.  The reticle may slide
+                # tangentially after clamping, so forward progress along the ray
+                # is the boundary signal rather than total displacement.
+                # The circle is completed with downward rays: some third-person
+                # camera angles do have a downward fan extent, and a direction
+                # without one is skipped when the reticle cannot leave the anchor.
+                # Midpoints of the measured rays are safe mapping targets inside
+                # the fan.
                 direction_specs = (
                     ("up", 0.0, -1.0),
                     ("up_right", 1.0, -1.0),
                     ("right", 1.0, 0.0),
+                    ("down_right", 1.0, 1.0),
+                    ("down", 0.0, 1.0),
+                    ("down_left", -1.0, 1.0),
                     ("left", -1.0, 0.0),
                     ("up_left", -1.0, -1.0),
                 )
@@ -835,8 +863,18 @@ class _MappingDiagnosticSession:
                     if not boundary_found:
                         self.cancelled, self.reason = True, "range_boundary_not_found"
                         break
-                    endpoints.append((name, endpoint.cx, endpoint.cy))
-                    self.observe(self.evidence.last_frame, endpoint)
+                    if math.hypot(endpoint.cx - anchor.cx, endpoint.cy - anchor.cy) < _RANGE_MIN_ENDPOINT_PX:
+                        # A third-person cast fan may have no downward extent;
+                        # the sweep then stops at (or immediately recovers to)
+                        # the anchor.  Keep measuring the remaining directions
+                        # instead of publishing an interior point as boundary.
+                        self.runtime.log(
+                            f"可达范围扫描 {name}：准星未离开锚点，按该方向无可达范围跳过。",
+                            detail=True,
+                        )
+                    else:
+                        endpoints.append((name, endpoint.cx, endpoint.cy))
+                        self.observe(self.evidence.last_frame, endpoint)
                     returned = self.navigate_to(anchor.cx, anchor.cy, edge)
                     if returned is None:
                         break

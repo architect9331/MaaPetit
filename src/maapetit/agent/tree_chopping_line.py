@@ -24,6 +24,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from maapetit.agent import video_annotations
 from maapetit.agent.img_types import Frame, MaskBool
 
 from .tree_chopping_vision import (
@@ -501,19 +502,19 @@ def _segment_line_route_with_ai(
     return (line, soil, hsv), cv_line
 
 
-def segment_line_route(frame: Frame) -> tuple[Frame, Frame, Frame]:
+def segment_line_route(frame: Frame, *, light: LineLight | None = None) -> tuple[Frame, Frame, Frame]:
     """Return read-only masks (line, soil) and the HSV frame."""
-    return _line_scene(frame).masks
+    return _line_scene(frame, light=light).masks
 
 
-def _line_scene(frame: Frame) -> _LineScene:
-    light = _light
+def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
+    eff_light = _light if light is None else light
     seg = _ai_segmenter
     tile_seg = _ai_tile_segmenter
     seg_tag = 0 if seg is None else id(seg)
     tile_seg_tag = 0 if tile_seg is None else id(tile_seg)
     try:
-        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), light, seg_tag, tile_seg_tag)
+        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), eff_light, seg_tag, tile_seg_tag)
     except Exception:
         key = None
     if key is not None:
@@ -522,9 +523,9 @@ def _line_scene(frame: Frame) -> _LineScene:
                 return cached
     tile_line: Frame | None = None
     if seg is not None:
-        masks, tile_line = _segment_line_route_with_ai(frame, light, seg)
+        masks, tile_line = _segment_line_route_with_ai(frame, eff_light, seg)
     else:
-        masks = _segment_line_route_uncached(frame, light)
+        masks = _segment_line_route_uncached(frame, eff_light)
     tile_mask: Frame | None = None
     if tile_seg is not None and int(np.count_nonzero(masks[0])) > 0:
         tile_res = tile_seg.segment(frame)
@@ -536,7 +537,7 @@ def _line_scene(frame: Frame) -> _LineScene:
         *(() if tile_mask is None else (tile_mask,)),
     ):
         m.flags.writeable = False
-    out = _LineScene(masks, light, tile_line, tile_mask)
+    out = _LineScene(masks, eff_light, tile_line, tile_mask)
     if key is not None:
         _LINE_CACHE.insert(0, (key, out))
         del _LINE_CACHE[4:]
@@ -957,6 +958,14 @@ def _observe_line_route(
     elif resume_ahead is not None:
         hidden_ahead = True
 
+    if ahead > 0:
+        y = oy - min(ahead, 140)
+        video_annotations.publish_route(
+            (ox, oy), (leg_x(y), y), (leg_x(oy - ahead), oy - ahead),
+            lane=((leg_x(oy), oy), (leg_x(oy - ahead), oy - ahead)),
+        )
+    else:
+        video_annotations.publish("path", ())
     return LineRouteView(
         rail_x=float(leg_x(oy)),
         skew_deg=_skew_from_slope(b),
@@ -982,16 +991,17 @@ YAW_ROAD_NEAR_PX = 45  # Soil this close to the line is the road tile it is prin
 YAW_MIN_COHERENCE = 0.35
 
 
-def estimate_route_yaw_deg(frame: Frame) -> float | None:
+def estimate_route_yaw_deg(frame: Frame, *, light: LineLight | None = None) -> float | None:
     """Camera yaw off the route grid at any angle (modulo 90 deg), from the line and the road tiles under it.
 
     A leg is only fitted within ~24 deg of straight up the screen. At the start the camera may face any way, so
     this reads the edges of the line and of the soil squares right beside it (they all run along or across the
     grid): edge directions folded four ways, with the ground's foreshortening undone. Same sign as
     `LineRouteView.skew_deg`. `None` without enough line, or when the edges do not agree on a grid.
+    Pass `light` explicitly to avoid reading module-global `_light`.
     """
     h, w = frame.shape[:2]
-    line, soil, _ = segment_line_route(frame)
+    line, soil, _ = segment_line_route(frame, light=light)
     if int(np.count_nonzero(line)) < LINE_MIN_AREA_PX:
         return None
     k = 2 * YAW_ROAD_NEAR_PX + 1
@@ -1065,6 +1075,7 @@ def _task_tiles(
         mask, windowed = _task_masks(hsv, lighting, light, soil_sv)
     n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
     out: list[ForwardChopTile] = []
+    tile_boxes = []
     for i in range(1, n):
         area = int(stats[i, 4])
         if area < TASK_PARTIAL_MIN_AREA_PX or stats[i, 2] > TASK_MAX_BOX_PX[0] or stats[i, 3] > TASK_MAX_BOX_PX[1]:
@@ -1103,7 +1114,11 @@ def _task_tiles(
         else:
             continue  # Beside some other stretch of road, not this leg.
         x0 = int(stats[i, 0])
+        tile_boxes.append(stats[i, :4])
         out.append(ForwardChopTile((cx, cy), cx - float(ox), cy - float(oy), side, area, x0, x0 + int(stats[i, 2])))
+    video_annotations.publish_frame_boxes(
+        hsv, tile_boxes, label=video_annotations.Label.TILE, scores=(t.area_px for t in out),
+    )
     return tuple(sorted(out, key=lambda t: t.dy))
 
 

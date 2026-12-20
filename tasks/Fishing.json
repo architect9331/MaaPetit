@@ -1193,9 +1193,20 @@
     "InlandLakeFishing_CastStrategy": {
       "type": "select",
       "label": "$option.CoastalFishing_CastStrategy.label",
-      "description": "$option.CoastalFishing_CastStrategy.description",
-      "default_case": "flick_cast",
+      "description": "$option.InlandLakeFishing_CastStrategy.description",
+      "default_case": "predictive_flick",
       "cases": [
+        {
+          "name": "predictive_flick",
+          "label": "$option.InlandLakeFishing_CastStrategy.case.predictive_flick",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "predictive_flick"
+              }
+            }
+          }
+        },
         {
           "name": "flick_cast",
           "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",
@@ -1313,6 +1324,37 @@
             "MaaPetit_InlandLakeFishing": {
               "custom_action_param": {
                 "route_end_mode": "stop"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_FastBite": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.InlandLakeFishing_FastBite.label",
+      "description": "$option.InlandLakeFishing_FastBite.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "fast_bite": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "fast_bite": false
               }
             }
           }
@@ -1571,8 +1613,8 @@
         {
           "name": "seconds",
           "label": "$option.InlandLakeFishing_KnockSoundWait.input.seconds.label",
-          "default": "6",
-          "placeholder": "6",
+          "default": "8",
+          "placeholder": "8",
           "pipeline_type": "int",
           "verify": "^(?:[4-9]|1[0-9]|20)$",
           "pattern_msg": "$option.InlandLakeFishing_KnockSoundWait.input.seconds.pattern_msg"
@@ -2091,6 +2133,7 @@
         "InlandLakeFishing_CastStrategy",
         "InlandLakeFishing_LineModel",
         "InlandLakeFishing_RouteEndMode",
+        "InlandLakeFishing_FastBite",
         "InlandLakeFishing_EnableSprint",
         "InlandLakeFishing_SunHours",
         "InlandLakeFishing_AutoEat",

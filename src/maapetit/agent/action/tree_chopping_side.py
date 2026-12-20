@@ -30,6 +30,7 @@ from typing import Any, Callable, assert_never
 
 from maapetit.agent import tree_chopping_line as tl
 from maapetit.agent import tree_chopping_side as sv
+from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import RATIO_TOLERANCE
@@ -95,7 +96,6 @@ TURN_VERIFY_FRAMES = 3
 TURN_AHEAD_PX = 150.0  # After a turn the road at the feet goes on at least this far, or the turn was wrong.
 LOST_STOP = 4
 NO_TILE_STOP_PX = 3200.0  # 32 cells without a tile (longer than any tree-less connector): the route is done.
-LEG_MAX_PX = 6000.0
 VO_MIN_R = 0.08
 VO_TILE_DISAGREE_PX = 12.0
 STEP_ON_PX = 60.0  # Chopping: one step toward the tile puts the road center this far below the feet.
@@ -116,7 +116,7 @@ class SideRouteOptions:
     chop_hits: int = tc.DEFAULT_CHOP_HITS
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S
     chop_hold_s: float = 0.0
-    pickup_hold_s: float = tc.DEFAULT_PICKUP_HOLD_S
+    pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S
     auto_eat: bool = True
     max_trees: int = 0
     # The forward walk's safety stop: this many steps in a row without chopping (a route has no step limit).
@@ -178,11 +178,52 @@ class _LastMove:
     turned: bool
 
 
+_SIDE_YAW_LIGHT = tl.LineLight()
+_SIDE_YAW_FALLBACK_LIGHTS: tuple[tl.LineLight, ...] = (
+    tl.LineLight(dusk=True),
+    tl.LineLight(soil_brown_v_max=int(round(tl.SUN_SOIL_V[0] + tl.SUN_SOIL_V[1]))),
+)
+
+
+def _estimate_side_route_yaw_deg(frame: Frame) -> float | None:
+    """Any-angle road grid yaw (`(-45, 45]` deg) using explicit clock-free lights, ignoring global `tl._light`."""
+    est = tl.estimate_route_yaw_deg(frame, light=_SIDE_YAW_LIGHT)
+    if est is not None:
+        return float(est)
+    for fallback_light in _SIDE_YAW_FALLBACK_LIGHTS:
+        est = tl.estimate_route_yaw_deg(frame, light=fallback_light)
+        if est is not None:
+            return float(est)
+    return None
+
+
+def _side_grid_skew(frame: Frame) -> float | None:
+    """Continuous 4-fold grid skew `(-45, 45]` deg for closed-loop side-walk turns and grid alignment.
+
+    Prefers the whole-road any-angle gradient estimator with explicit clock-free `LineLight` presets
+    (works at intermediate turn angles where the feet-row horizontal road detector returns `None`,
+    without depending on global `tree_chopping_line._light`), falling back to the feet-row slope.
+    """
+    est = _estimate_side_route_yaw_deg(frame)
+    if est is not None:
+        return est
+    sight = sv.see(frame)
+    if sight.road is not None:
+        return sv.skew_from_side_slope(sight.road.k)
+    return None
+
+
 class _Mover:
     """Strafe along the line, step up / down, turn the camera. Signs: along the route + is forward; up / down + is
     `W` (away from the camera, toward the trees)."""
 
-    def __init__(self, runtime: Runtime, adapter: ForegroundInput, ahead: int) -> None:
+    def __init__(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ahead: int,
+        yaw_calibration: lr.YawSensitivity | None = None,
+    ) -> None:
         self.runtime = runtime
         self.adapter = adapter
         self.ahead = ahead
@@ -192,6 +233,7 @@ class _Mover:
         self.last: _LastMove | None = None
         self.watch: Callable[[], None] | None = None  # Called while a left / right press is held.
         self.interrupted = False  # The last press was cut short by a pause: its travel is unknown.
+        self.yaw_cal = lr.YawSensitivity() if yaw_calibration is None else yaw_calibration
 
     @property
     def fwd_key(self) -> str:
@@ -261,21 +303,49 @@ class _Mover:
         self.hold("forward", TAP_S)
         return True
 
-    def drag_yaw_deg(self, deg: float, *, damped: bool) -> None:
-        per = lr.YAW_DAMPED_PX_PER_DEG if damped else lr.YAW_PX_PER_DEG
-        dx = int(round(deg * per))
-        if damped:
-            dx = max(-220, min(220, dx))
-            if abs(dx) < 14:
-                dx = 14 if dx >= 0 else -14
+    def drag_yaw_deg(self, deg: float, *, damped: bool, ppd_override: float | None = None) -> int:
+        if deg == 0.0:
+            return 0
+        ppd = self.yaw_cal.px_per_deg if self.yaw_cal.px_per_deg is not None else ppd_override
+        if ppd is not None:
+            gain = lr.YAW_ALIGN_DAMPING if damped else 1.0
+            step_deg = max(-lr.YAW_TURN_STEP_MAX_DEG, min(lr.YAW_TURN_STEP_MAX_DEG, float(deg) * gain))
+            dx = int(round(step_deg * ppd))
+            if damped:
+                cap = max(220, int(round(lr.YAW_TURN_STEP_MAX_DEG * ppd)))
+                dx = max(-cap, min(cap, dx))
+                min_dx = max(6, min(16, int(round(1.0 * ppd))))
+                if abs(dx) < min_dx:
+                    dx = min_dx if deg >= 0.0 else -min_dx
+        else:
+            dx = int(round(float(deg) * lr.YAW_UNSCALED_ALIGN_PX_PER_DEG))
+            dx = max(-lr.YAW_PROBE_DX, min(lr.YAW_PROBE_DX, dx))
+            if damped and abs(dx) < 12:
+                dx = 12 if deg >= 0.0 else -12
         lr.drag_yaw(self.runtime, self.adapter, dx)
         self.runtime.sleep(lr.YAW_CAMERA_SETTLE_S)
+        return dx
+
+    def align_grid_yaw(self, *, max_iters: int = 6, tol_deg: float = 4.0) -> float | None:
+        """Closed-loop grid yaw alignment (`(-45, 45]` deg) with online sensitivity adaptation."""
+        return lr.align_camera_to_line(
+            self.runtime,
+            self.adapter,
+            max_iters=max_iters,
+            tol_deg=tol_deg,
+            yaw_calibration=self.yaw_cal,
+            skew_fn=_side_grid_skew,
+        )
 
     def quarter_turn(self, k: int) -> None:
-        """Camera `k * 90` deg (+1 right, -1 left), then pitched back fully top-down."""
-        lr.drag_yaw(self.runtime, self.adapter, int(round(k * 90.0 * lr.YAW_PX_PER_DEG)))
-        self.runtime.sleep(lr.YAW_CAMERA_SETTLE_S)
-        lr.pitch_to_top_down(self.runtime, self.adapter, steps=2, dy_step=160)
+        """Camera `k * 90` deg (+1 right, -1 left) with closed-loop sensitivity adaptation, then pitched top-down."""
+        lr.turn_quarter(
+            self.runtime,
+            self.adapter,
+            int(k),
+            yaw_calibration=self.yaw_cal,
+            skew_fn=_side_grid_skew,
+        )
 
 
 class _Stop(Exception):
@@ -306,7 +376,9 @@ class _SideRoute:
         self.ahead = options.ahead
         scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
         self.food_vision = food_vision or FoodVision(horizontal_scale_fn=scale_fn)
-        self.pickup_detector = pickup_detector or PickupDetector(horizontal_scale_fn=scale_fn)
+        self.pickup_detector = pickup_detector
+        if self.pickup_detector is None and options.pickup_hold_s is not None:
+            self.pickup_detector = PickupDetector(horizontal_scale_fn=scale_fn)
         self.dialogue_detector = dialogue_detector or DialogueDetector(
             horizontal_scale_fn=scale_fn,
             vertical_scale_fn=lambda: getattr(runtime, "capture_vertical_scale", 1.0),
@@ -415,14 +487,36 @@ class _SideRoute:
 
     def align_yaw(self, max_iters: int = 5) -> sv.SideSight | None:
         sight = None
+        prev_sk: float | None = None
+        last_dx: int | None = None
+        local_ppd: float | None = None
+        yaw_cal = getattr(self.mover, "yaw_cal", None)
         for _ in range(max_iters):
             if self.runtime.stopped:
                 break
             _, sight = self.look()
             sk = self.skew(sight)
-            if sk is None or abs(sk) <= YAW_ALIGN_DEG:
+            if sk is None:
                 break
-            self.mover.drag_yaw_deg(sk, damped=True)
+            if prev_sk is not None and last_dx is not None and isinstance(yaw_cal, lr.YawSensitivity):
+                step_deg = lr.unwrap_yaw_step_deg(prev_sk, sk, last_dx)
+                yaw_cal.record(last_dx, step_deg)
+                if (
+                    yaw_cal.px_per_deg is None
+                    and float(last_dx) * step_deg > 0.0
+                    and abs(step_deg) >= lr.YAW_LOCAL_SAMPLE_MIN_DEG
+                ):
+                    est = abs(float(last_dx)) / abs(step_deg)
+                    if lr.YAW_MIN_PX_PER_DEG <= est <= lr.YAW_MAX_PX_PER_DEG:
+                        local_ppd = est
+            prev_sk = sk
+            if abs(sk) <= YAW_ALIGN_DEG:
+                break
+            if isinstance(self.mover, _Mover):
+                last_dx = self.mover.drag_yaw_deg(sk, damped=True, ppd_override=local_ppd)
+            else:
+                self.mover.drag_yaw_deg(sk, damped=True)
+                last_dx = None
             self.break_vo()
         self.break_vo()
         return sight
@@ -452,11 +546,14 @@ class _SideRoute:
                 self.mover.quarter_turn(k)
                 break
             # Camera at an angle: straighten it on the road grid (+-45 deg), then look again (it may now face forward).
-            yaw = tl.estimate_route_yaw_deg(frame)
+            yaw = _estimate_side_route_yaw_deg(frame)
             if yaw is None or abs(yaw) <= 4.0:
                 break
             self.log(f"镜头与路网偏 {yaw:+.1f}°，先转正。")
-            self.mover.drag_yaw_deg(yaw, damped=False)
+            if isinstance(self.mover, _Mover):
+                self.mover.align_grid_yaw(max_iters=6, tol_deg=4.0)
+            else:
+                self.mover.drag_yaw_deg(yaw, damped=False)
             frame = self.capture()
             sight = sv.see(frame)
         self.break_vo()
@@ -531,6 +628,19 @@ class _SideRoute:
                 self.log("网络恢复后重新对正镜头。", show=True)
                 lr.pitch_to_top_down(rt, self.adapter, steps=4, dy_step=180)
                 self.track = sv.LegTrack(self.ahead)
+                self.walk_mark = (self.track, 0.0)
+                self.pending_turn = None
+                self.turn_bad = 0
+                self.turn_d = 0.0
+                self.no_road = 0
+                self.last_skew = None
+                self.yaw_flips = 0
+                self.last_rail = 0.0
+                self.stuck = 0
+                self.align_tries = 0
+                self.corner_tries = 0
+                self.end_waits = 0
+                self.break_vo()
                 self.align_yaw(6)
                 return None
             case NetworkFatal() | NetworkStopped():
@@ -737,10 +847,6 @@ class _SideRoute:
             self.last_rail = road.dy
             return f"路离脚 {road.dy:+.0f}px，上下回正"
         self.last_rail = 0.0
-
-        if tr.walked > LEG_MAX_PX:
-            raise _Stop(False, "leg_too_long",
-                        f"侧向平移：这一段路走了 {tr.walked / 100:.0f} 格还没到拐角或尽头，停止（共砍了 {self.trees} 处）。")
 
         # 4. Tiles.
         stop = tr.stop_at()
@@ -955,9 +1061,10 @@ class _SideRoute:
         if outcome == "stopped":
             raise _Stop(False, "stopped")
         self.trees += 1
+        report_tree_count(self.trees)
         self.chop_step = self.steps
-        self.log(f"已完成第 {self.trees} 处砍树点（{tc.chop_done_zh(self.opt.chop_hits, self.opt.chop_hold_s)} + 长按拾取）。",
-                 show=True)
+        detail = tc.chop_done_zh(self.opt.chop_hits, self.opt.chop_hold_s, self.opt.pickup_hold_s)
+        self.log(f"已完成第 {self.trees} 处砍树点（{detail}）。", show=True)
         self.return_to_road()
         if self.opt.max_trees and self.trees >= self.opt.max_trees:
             raise _Stop(True, "max_trees_reached", f"已达到设定的砍树数量（{self.trees} 处），自动砍树完成。")
@@ -1005,7 +1112,7 @@ def run_side_route(
     chop_hits: int = tc.DEFAULT_CHOP_HITS,
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
-    pickup_hold_s: float = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
     max_steps_without_tree: int = tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
@@ -1022,7 +1129,7 @@ def run_side_route(
         chop_hits=max(1, int(chop_hits)),
         chop_interval_s=float(chop_interval_s),
         chop_hold_s=float(chop_hold_s),
-        pickup_hold_s=float(pickup_hold_s),
+        pickup_hold_s=pickup_hold_s,
         auto_eat=bool(auto_eat),
         max_trees=max(0, int(max_trees)),
         max_steps_without_tree=max(1, int(max_steps_without_tree)),

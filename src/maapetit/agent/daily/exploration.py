@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
 from maapetit.agent.img_types import F32Array, Frame, I16Array, MaskBool
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.daily.catalog import DEFAULT_DIALOGUE_CHOICE_BLACKLIST
@@ -34,6 +35,7 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
+    panel_roi,
     panel_x,
     require_game_frame,
     scale_bottom_anchored_roi,
@@ -520,7 +522,7 @@ class DialogueDetector:
         self._arrow_templates: list[tuple[str, Frame, Frame]] = []
         self._dots_templates: list[tuple[str, Frame, Frame]] = []
         self._interact_f_template: Frame | None = None
-        self._scaled_interact_f: dict[float, Frame] = {}
+        self._scaled_interact_f: dict[tuple[float, float], Frame] = {}
         self._scaled_templates: dict[
             tuple[float, float],
             tuple[
@@ -668,10 +670,14 @@ class DialogueDetector:
         vertical_scale: float = 1.0,
         horizontal_scale: float | None = None,
     ) -> tuple[float, float] | None:
-        quote_tpl, _, _ = self._templates_for_scale(vertical_scale, horizontal_scale=horizontal_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        quote_tpl, _, _ = self._templates_for_scale(vertical_scale, horizontal_scale=h_scale)
         if quote_tpl is None:
             return None
-        qx, qy, qw, qh = scale_bottom_anchored_roi(QUOTE_ROI, vertical_scale, pad_y=4)
+        qx, qy, qw, qh = panel_roi(
+            scale_bottom_anchored_roi(QUOTE_ROI, vertical_scale, pad_y=4),
+            h_scale,
+        )
         crop = frame[qy : qy + qh, qx : qx + qw]
         _, bgr, alpha = quote_tpl
         sq, cc = self._match_masked(crop, bgr, alpha)
@@ -680,8 +686,16 @@ class DialogueDetector:
         return None
 
     @staticmethod
-    def _has_cream_bubble_body(frame: Frame, *, vertical_scale: float = 1.0) -> bool:
-        x, y, w, h = scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale)
+    def _has_cream_bubble_body(
+        frame: Frame,
+        *,
+        vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
+    ) -> bool:
+        x, y, w, h = panel_roi(
+            scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale),
+            horizontal_scale,
+        )
         box = frame[y : y + h, x : x + w]
         b = box[:, :, 0].astype(np.int16)
         g = box[:, :, 1].astype(np.int16)
@@ -800,7 +814,11 @@ class DialogueDetector:
         Uses both animation-invariant blob geometry (3 aligned dots inside the
         blank bottom-center strip of the bubble) and the `continue_dots.png` template.
         """
-        bx, by, bw, bh = scale_bottom_anchored_roi((610, 666, 62, 22), vertical_scale, pad_y=3)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        bx, by, bw, bh = panel_roi(
+            scale_bottom_anchored_roi((610, 666, 62, 22), vertical_scale, pad_y=3),
+            h_scale,
+        )
         crop = frame[by : by + bh, bx : bx + bw]
         b = crop[:, :, 0].astype(np.int16)
         g = crop[:, :, 1].astype(np.int16)
@@ -808,49 +826,66 @@ class DialogueDetector:
         diff = np.maximum(np.maximum(np.abs(b - 212), np.abs(g - 234)), np.abs(r - 236))
         min_dh = max(5, int(round(8 * vertical_scale)))
         max_dh = max(min_dh + 4, int(round(18 * vertical_scale)))
-        min_area = max(24, int(round(50 * vertical_scale)))
+        min_dw = max(4, int(round(8 * h_scale)))
+        max_dw = max(min_dw + 2, int(round(18 * h_scale)))
+        min_area = max(16, int(round(50 * vertical_scale * h_scale)))
         count, _, stats, _ = cv2.connectedComponentsWithStats((diff > 25).astype(np.uint8))
         dots = [
             (stats[i][0], stats[i][1], stats[i][2], stats[i][3])
             for i in range(1, count)
-            if 8 <= stats[i][2] <= 18 and min_dh <= stats[i][3] <= max_dh and stats[i][4] >= min_area
+            if min_dw <= stats[i][2] <= max_dw and min_dh <= stats[i][3] <= max_dh and stats[i][4] >= min_area
         ]
         if len(dots) >= 3:
             ys = [d[1] for d in dots]
             if max(ys) - min(ys) <= 4:
                 return True
 
-        dx, dy, dw, dh = scale_bottom_anchored_roi(DOTS_ROI, vertical_scale, pad_y=4)
+        dx, dy, dw, dh = panel_roi(
+            scale_bottom_anchored_roi(DOTS_ROI, vertical_scale, pad_y=4),
+            h_scale,
+        )
         dots_crop = frame[dy : dy + dh, dx : dx + dw]
-        _, _, dots_templates = self._templates_for_scale(vertical_scale, horizontal_scale=horizontal_scale)
+        _, _, dots_templates = self._templates_for_scale(vertical_scale, horizontal_scale=h_scale)
         for _, bgr, alpha in dots_templates:
             sq, cc = self._match_masked(dots_crop, bgr, alpha)
             if sq >= DOTS_SQ_THRESHOLD and cc >= DOTS_CC_THRESHOLD:
                 return True
         return False
 
-    def _interact_f_for_scale(self, vertical_scale: float) -> Frame | None:
+    def _interact_f_for_scale(
+        self,
+        vertical_scale: float,
+        horizontal_scale: float = 1.0,
+    ) -> Frame | None:
         tpl = self._interact_f_template
         if tpl is None:
             return None
-        if abs(vertical_scale - 1.0) < 1e-6:
+        if abs(vertical_scale - 1.0) < 1e-6 and abs(horizontal_scale - 1.0) < 1e-6:
             return tpl
+        key = (vertical_scale, round(horizontal_scale, 4))
         cache = self._scaled_interact_f
-        cached = cache.get(vertical_scale)
+        cached = cache.get(key)
         if cached is not None:
             return cached
         th, tw = tpl.shape[:2]
         sh = max(2, int(round(th * vertical_scale)))
-        if sh == th:
+        sw = max(2, int(round(tw * horizontal_scale)))
+        if sh == th and sw == tw:
             return tpl
-        interp = cv2.INTER_AREA if sh < th else cv2.INTER_LINEAR
-        scaled = np.ascontiguousarray(cv2.resize(tpl, (tw, sh), interpolation=interp))
+        interp = cv2.INTER_AREA if (sh < th or sw < tw) else cv2.INTER_LINEAR
+        scaled = np.ascontiguousarray(cv2.resize(tpl, (sw, sh), interpolation=interp))
         if len(cache) >= 8:
             cache.clear()
-        cache[vertical_scale] = scaled
+        cache[key] = scaled
         return scaled
 
-    def _has_interact_f_prompt(self, frame: Frame, *, vertical_scale: float = 1.0) -> bool:
+    def _has_interact_f_prompt(
+        self,
+        frame: Frame,
+        *,
+        vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
+    ) -> bool:
         """Return True when the overworld `[F]` interact prompt is already visible on screen.
 
         During the closing transition of a neighbor dialogue, the farewell bubble can linger
@@ -862,11 +897,11 @@ class DialogueDetector:
         raw_tpl = self._interact_f_template
         if raw_tpl is None:
             return False
-        scaled_tpl = self._interact_f_for_scale(vertical_scale)
+        scaled_tpl = self._interact_f_for_scale(vertical_scale, horizontal_scale)
         candidates = [scaled_tpl] if scaled_tpl is not None else []
         if raw_tpl is not scaled_tpl:
             candidates.append(raw_tpl)
-        fx, fy, fw, fh = DIALOGUE_INTERACT_F_ROI
+        fx, fy, fw, fh = panel_roi(DIALOGUE_INTERACT_F_ROI, horizontal_scale)
         crop = frame[fy : fy + fh, fx : fx + fw]
         for tpl in candidates:
             sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
@@ -879,24 +914,28 @@ class DialogueDetector:
         frame: Frame | None,
         *,
         vertical_scale: float | None = None,
+        horizontal_scale: float | None = None,
     ) -> bool:
         """Return True when the warm-cream dialogue bubble interior with text ink is visible."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         v_scale = self._resolve_vertical_scale(vertical_scale)
-        return self._has_cream_bubble_body(frame, vertical_scale=v_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        return self._has_cream_bubble_body(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
 
     def has_overworld_interact_f(
         self,
         frame: Frame | None,
         *,
         vertical_scale: float | None = None,
+        horizontal_scale: float | None = None,
     ) -> bool:
         """Return True when an overworld `[F]` interact prompt is visible on screen."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         v_scale = self._resolve_vertical_scale(vertical_scale)
-        return self._has_interact_f_prompt(frame, vertical_scale=v_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        return self._has_interact_f_prompt(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
 
     def find_choice_pills(
         self,
@@ -924,16 +963,17 @@ class DialogueDetector:
             return None
         v_scale = self._resolve_vertical_scale(vertical_scale)
         h_scale = self._resolve_horizontal_scale(horizontal_scale)
-        if not self._has_cream_bubble_body(frame, vertical_scale=v_scale):
+        if not self._has_cream_bubble_body(frame, vertical_scale=v_scale, horizontal_scale=h_scale):
             return None
         quote_scores = self._match_bubble_quote(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
         if self._quote_template is not None and quote_scores is None:
             return None
-        if self._has_interact_f_prompt(frame, vertical_scale=v_scale):
+        if self._has_interact_f_prompt(frame, vertical_scale=v_scale, horizontal_scale=h_scale):
             return None
         # Return choice pills first so Exploration can click or pause per user setting.
         pills = self._find_choice_pills(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
         if pills:
+            video_annotations.publish_frame_boxes(frame, pills, label=video_annotations.Label.DIALOGUE)
             return DialogueHit(
                 "choice",
                 f"choice_{len(pills)}",
@@ -949,7 +989,10 @@ class DialogueDetector:
                 return DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
             return None
 
-        ax, ay, aw, ah = scale_bottom_anchored_roi(ARROW_ROI, v_scale, pad_y=4)
+        ax, ay, aw, ah = panel_roi(
+            scale_bottom_anchored_roi(ARROW_ROI, v_scale, pad_y=4),
+            h_scale,
+        )
         arrow_crop = frame[ay : ay + ah, ax : ax + aw]
         _, arrow_templates, _ = self._templates_for_scale(v_scale, horizontal_scale=h_scale)
         best_arrow: DialogueHit | None = None
@@ -1072,6 +1115,7 @@ class Exploration(Runtime):
     def _bubble_text_sig(
         frame: Frame,
         vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
     ) -> _BubbleTextSig | None:
         """Compute a fade- and bounce-scale-invariant ink signature inside the dialogue bubble.
 
@@ -1083,7 +1127,10 @@ class Exploration(Runtime):
         """
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
-        x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
+        x, y, w, h = panel_roi(
+            scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale),
+            horizontal_scale,
+        )
         crop = frame[y : y + h, x : x + w]
         bg = np.median(crop[::4, ::4].reshape(-1, 3), axis=0).astype(np.int16)
         ink = np.max(np.abs(crop.astype(np.int16) - bg), axis=2)
@@ -1600,6 +1647,7 @@ class Exploration(Runtime):
             detect_reticle=detect_reticle,
             reel_timeout=45.0,
             allow_background=not adapter.capture_requires_foreground,
+            horizontal_scale=self.capture_horizontal_scale,
         )
 
     def _pickup_filter_config(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -1985,6 +2033,9 @@ class Exploration(Runtime):
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
 
+            walking_frames = 0
+            last_walk_at = 0.0
+
             def _reset_jump_prompt_missing_streak() -> None:
                 # Any tick that can't (or didn't) evaluate the jump prompt — unfocused,
                 # minimized, stopped, dialogue-guarded, a skipped/failed capture, or a
@@ -1999,6 +2050,7 @@ class Exploration(Runtime):
                 if not adapter.window_alive():
                     raise GameWindowClosed("连接的游戏窗口已经关闭。")
                 if adapter.minimized():
+                    walking_frames = 0
                     dialogue_burst_active = False
                     dialogue_miss_since = None
                     dialogue_exit_latched = False
@@ -2019,6 +2071,7 @@ class Exploration(Runtime):
                     _reset_jump_prompt_missing_streak()
                 can_bg_capture = not adapter.capture_requires_foreground
                 now = wall_time.monotonic()
+                harvest_coord.retry_activity(now)
                 if dialogue_on:
                     if dialogue_burst_active and not foreground and not can_bg_capture:
                         dialogue_burst_active = False
@@ -2077,6 +2130,7 @@ class Exploration(Runtime):
 
                 due = schedule.due(now, coalesce_window=self.COALESCE_WINDOW)
                 if "auto_sprint" in due and (not foreground or not has_unmodified_key_down(sprint_movement_keys)):
+                    walking_frames = 0
                     schedule.checked("auto_sprint", now)
                     due.remove("auto_sprint")
                 if not due:
@@ -2254,7 +2308,11 @@ class Exploration(Runtime):
                                 # Keep the revealed line's signature across `○ ○ ○` so the 1-frame
                                 # gap between dots vanishing and teardrop appearing does not fire
                                 # a redundant blind typing speedup.
-                                typing_acted_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                typing_acted_sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 last_choice_sig = None
                                 last_choice_at = 0.0
                                 _reset_choice_cache()
@@ -2304,7 +2362,9 @@ class Exploration(Runtime):
                                                 else:
                                                     dialogue_burst_active = False
                                                     last_teardrop_sig = self._bubble_text_sig(
-                                                        frame, self.capture_vertical_scale
+                                                        frame,
+                                                        self.capture_vertical_scale,
+                                                        horizontal_scale=self.capture_horizontal_scale,
                                                     )
                                                     last_teardrop_at = now_d
                                                     if matched_kw and choice_cache.logged_kw != matched_kw:
@@ -2320,7 +2380,11 @@ class Exploration(Runtime):
                                                     action_ts = wall_time.monotonic()
                                                     last_choice_sig = curr_choice_sig
                                                     last_choice_at = action_ts
-                                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                                    last_teardrop_sig = self._bubble_text_sig(
+                                                        frame,
+                                                        self.capture_vertical_scale,
+                                                        horizontal_scale=self.capture_horizontal_scale,
+                                                    )
                                                     last_teardrop_at = action_ts
                                                     choice_cache.settle_boxes = None
                                                     schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
@@ -2330,13 +2394,21 @@ class Exploration(Runtime):
                                 else:
                                     choice_cache.settle_boxes = None
                                     dialogue_burst_active = False
-                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    last_teardrop_sig = self._bubble_text_sig(
+                                        frame,
+                                        self.capture_vertical_scale,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     last_teardrop_at = now_d
                             elif hit.kind == "teardrop":
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 is_same_teardrop = (
                                     last_teardrop_sig is not None
                                     and (now_d - last_teardrop_at) < self.SAME_TEARDROP_RETRY_GUARD
@@ -2379,7 +2451,11 @@ class Exploration(Runtime):
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 is_closing_same_line = (
                                     last_teardrop_sig is not None
                                     and not self._bubble_text_changed(last_teardrop_sig, sig)
@@ -2419,7 +2495,9 @@ class Exploration(Runtime):
                     sprint_acted = False
                     now_s = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_s - last_dialogue_seen_at) < 0.55
-                    if (
+                    # Shift toggles running off too. A transient loss of the glow while
+                    # moving must not send a second toggle. Only count fresh walking frames.
+                    walking = (
                         frame is not None
                         and not in_dialogue_guard
                         and sprint_button_state(
@@ -2429,7 +2507,14 @@ class Exploration(Runtime):
                         ) is False
                         and adapter.foreground()
                         and not self.stopped
-                    ):
+                    )
+                    if not walking or now_s - last_walk_at > 2 * self.AUTO_SPRINT_INTERVAL:
+                        walking_frames = 0
+                    if walking:
+                        last_walk_at = now_s
+                        walking_frames += 1
+                    if walking_frames >= 3:
+                        walking_frames = 0
                         if not dialogue_on and self._detector.ready and self._detector.detect(frame, include_waiting=True) is not None:
                             last_dialogue_seen_at = now_s
                         elif has_unmodified_key_down(sprint_movement_keys) and adapter.foreground() and not self.stopped:
@@ -2506,7 +2591,10 @@ class Exploration(Runtime):
                                         wait_for_catch_dialogue_settle,
                                     )
 
-                                    catch_rarity, _ = inspect_catch_toast_rarity(result.catch_toast_frames)
+                                    catch_rarity, _ = inspect_catch_toast_rarity(
+                                        result.catch_toast_frames,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     settled_dialogue = result.dialogue_frame
                                     if (
                                         result.outcome == "new_catch"
@@ -2574,7 +2662,11 @@ class Exploration(Runtime):
                             try:
                                 d_hit = self._detector.detect(frame, include_waiting=False)
                                 if d_hit is not None and d_hit.kind == "teardrop":
-                                    d_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    d_sig = self._bubble_text_sig(
+                                        frame,
+                                        self.capture_vertical_scale,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     sig_changed = (
                                         harvest_last_passive_sig is None
                                         or self._bubble_text_changed(harvest_last_passive_sig, d_sig)
@@ -2700,6 +2792,7 @@ class Exploration(Runtime):
                         if c_hit is not None and not _check_auto_eat() and adapter.foreground() and not self.stopped:
                             catch_acted = adapter.click_mouse(0, seconds=0.05)
                             if catch_acted:
+                                harvest_coord.activity("shore")
                                 catches += 1
                                 if catches == 1 or catches % 15 == 0:
                                     self.log(
@@ -2725,6 +2818,7 @@ class Exploration(Runtime):
                         if b_hit is not None and not _check_auto_eat() and adapter.foreground() and not self.stopped:
                             bug_acted = adapter.click_mouse(0, seconds=0.05)
                             if bug_acted:
+                                harvest_coord.activity("insect")
                                 bugs += 1
                                 if bugs == 1 or bugs % 15 == 0:
                                     self.log(
@@ -2973,7 +3067,9 @@ class Exploration(Runtime):
                                 )
                                 is not None
                                 and (
-                                    claim_helpers.is_encyclopedia_bar_expanded(frame)
+                                    claim_helpers.is_encyclopedia_bar_expanded(
+                                        frame, self.capture_horizontal_scale
+                                    )
                                     or self.find_text(
                                         "收集度",
                                         roi=claim_helpers.ENCYCLOPEDIA_CAPSULE_ROI,

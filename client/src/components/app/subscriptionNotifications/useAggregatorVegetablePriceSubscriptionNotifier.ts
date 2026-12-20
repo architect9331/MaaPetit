@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { beginSubscriptionNotification } from './subscriptionNotification';
+import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch } from '@/services/aggregatorService';
@@ -7,6 +7,7 @@ import { isTauri } from '@/utils/paths';
 import { useAppStore } from '@/stores/appStore';
 
 import { loggers } from '@/utils/logger';
+import { marketItemName } from '@/components/aggregator/aggregatorLocale';
 import {
   buildAggregatorVegetablePriceAlertText,
   dispatchAggregatorVegetablePriceSubscriptions,
@@ -75,14 +76,19 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           (content, batch) => persistVegetablePriceDispatch(batch, plan.requestId, () =>
             plan.submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content).then(({ outcome }) =>
                 outcome === 'unconfirmed' ? outcome : outcome === 'accepted')),
-          (batch) => buildAggregatorVegetablePriceAlertText(batch, {
-            allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
-            highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
-            price: i18n.t('aggregator.priceSubscriptions.price'),
-            starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
-            noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),
-            currency: i18n.t('aggregator.currency'),
-          }),
+          (batch) => {
+            const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+            return buildAggregatorVegetablePriceAlertText(batch, {
+              allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
+              highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
+              price: i18n.t('aggregator.priceSubscriptions.price'),
+              starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
+              noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),
+              currency: i18n.t('aggregator.currency'),
+              formatCropName: (crop) => marketItemName(crop, i18n.language),
+              listSeparator: isCjkLang ? '、' : ', ',
+            });
+          },
           loadAggregatorVegetablePriceSubscriptions,
           {
             isActive: () => active,

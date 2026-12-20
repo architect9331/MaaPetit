@@ -51,7 +51,7 @@ function wheelEvent(deltaY: number, ctrlKey = false) {
 }
 
 describe('TabRail wheel target resolution', () => {
-  it('clamps targets and releases the wheel at the scroll edge', () => {
+  it('clamps targets and returns no new target at either edge', () => {
     expect(resolveTabRailWheelTarget(0, 120, 400)).toBe(120);
     expect(resolveTabRailWheelTarget(380, 120, 400)).toBe(400);
     expect(resolveTabRailWheelTarget(400, 120, 400)).toBeNull();
@@ -172,7 +172,13 @@ describe('TabRail wheel and selection behavior', () => {
     expect(scroll.scrollLeft).toBe(0);
   });
 
-  it('does not consume a wheel event at the end of the scroll range', async () => {
+  it.each([
+    { scrollWidth: 600, scrollLeft: 0, deltaX: 0, deltaY: -120, consumed: true },
+    { scrollWidth: 600, scrollLeft: 400, deltaX: 0, deltaY: 120, consumed: true },
+    { scrollWidth: 200, scrollLeft: 0, deltaX: 0, deltaY: 120, consumed: false },
+    { scrollWidth: 201, scrollLeft: 0, deltaX: 0, deltaY: 120, consumed: false },
+    { scrollWidth: 600, scrollLeft: 0, deltaX: 120, deltaY: 10, consumed: false },
+  ])('handles wheel at a rail boundary: %o', async ({ scrollWidth, scrollLeft, deltaX, deltaY, consumed }) => {
     await render(
       React.createElement(TabRail, {
         ariaLabel: '测试标签',
@@ -188,15 +194,16 @@ describe('TabRail wheel and selection behavior', () => {
     const scroll = dom.document.body
       .elements('div')
       .find((el) => el.getAttribute('role') === 'tablist')!;
-    Object.assign(scroll, { scrollWidth: 600, clientWidth: 200, scrollLeft: 400 });
+    Object.assign(scroll, { scrollWidth, clientWidth: 200, scrollLeft });
 
-    const event = wheelEvent(120);
+    const event = { ...wheelEvent(deltaY), deltaX };
     await React.act(async () => {
       scroll.dispatchEvent(event as never);
     });
 
-    expect(event.defaultPrevented).toBe(false);
-    expect(scroll.scrollLeft).toBe(400);
+    expect(event.defaultPrevented).toBe(consumed);
+    expect(scroll.scrollLeft).toBe(scrollLeft);
+    expect(dom.pendingFrames()).toBe(0);
   });
 
   it('leaves Ctrl+wheel zoom gestures to the browser', async () => {
@@ -315,6 +322,28 @@ describe('TabRail wheel and selection behavior', () => {
       el.getAttribute('tabindex') ?? String((el as unknown as { tabIndex?: number }).tabIndex);
 
     expect(tabs.map(tabIndex)).toEqual(['0', '-1', '-1']);
+  });
+
+  it('renames the focused workflow on F2 without switching workflows', async () => {
+    const onSelect = vi.fn();
+    const onStartEdit = vi.fn();
+    await render(
+      React.createElement(TabRail, {
+        mode: 'editable',
+        ariaLabel: 'Workflows',
+        activeId: 'a',
+        items: [{ id: 'a', content: 'A' }, { id: 'b', content: 'B' }],
+        onSelect,
+        editable: { editing: null, closeLabel: 'Close', onStartEdit },
+      }),
+    );
+    const tab = dom.document.body.elements('div')
+      .find((el) => el.getAttribute('data-mp-tab-id') === 'b');
+    await React.act(async () => {
+      tab!.dispatchEvent({ type: 'keydown', key: 'F2', preventDefault: vi.fn() } as never);
+    });
+    expect(onStartEdit).toHaveBeenCalledWith('b');
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('keeps editable-tab context menus separate from selection', async () => {

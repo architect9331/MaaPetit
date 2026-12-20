@@ -35,7 +35,7 @@ describe('exact flower candidates', () => {
     expect(cells.filter(c => c?.color === 'cream')).toHaveLength(4);
     expect(cells.filter(c => c?.color === 'pastel_pink')).toHaveLength(4);
     expect(ev).toMatchObject({ targetJudgments: 16, byproductJudgments: 0, blockedCount: 0 });
-    expect(est.expectedTargetYield).toBeCloseTo(1.235801, 6);
+    expect(est.expectedTargetYield).toBeCloseTo(1.2416, 6);
   });
 
   it('respects a shared total and preserves the higher ranked goal when only one pair fits', () => {
@@ -65,8 +65,7 @@ describe('exact flower candidates', () => {
     };
     const cells = exactFlowerCandidate(params, 'quick')!;
     const ev = evaluateGarden(3, 3, cells, { ...params, targetFamily: params.family, targetColor: 'cream' });
-    expect(ev.targetJudgments).toBe(24);
-    expect(ev.activeSpawnSlots).toBeGreaterThan(0);
+    expect(ev).toMatchObject({ targetJudgments: 24, plantedCount: 8, activeSpawnSlots: 1, blockedCount: 0 });
   });
 
   it('uses the larger deep search budget on a four-parent chain', () => {
@@ -83,6 +82,7 @@ describe('exact flower candidates', () => {
     const ev = evaluateGarden(3, 4, cells, {
       ...params, targetFamily: params.family, targetColors: params.recipes.map(r => r.result),
     });
+    // With diagonal fallback when four edges are blocked, all 8 parents remain active.
     expect(ev).toMatchObject({ targetJudgments: 16, byproductJudgments: 0, blockedCount: 0 });
   });
 

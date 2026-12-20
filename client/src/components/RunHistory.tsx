@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { query } from '@/services/hostClient';
 import { DialogFrame } from './ui/DialogFrame';
 
@@ -24,7 +25,7 @@ export function RunHistory({ instance }: { instance?: string | null }) {
   const title = t('runHistory.title');
   return <>
     <button type="button" className="p-1 text-text-secondary hover:text-text-primary"
-      title={title} aria-label={title} disabled={loading} onClick={async event => {
+      data-mp-tooltip={title} aria-label={title} disabled={loading} onClick={async event => {
         event.stopPropagation();
         setLoading(true);
         setError(false);
@@ -44,7 +45,7 @@ export function RunHistory({ instance }: { instance?: string | null }) {
         {!rows.length && <li className="py-3 text-text-muted">{t(error ? 'runHistory.error' : 'runHistory.empty')}</li>}
         {rows.map(row => <li key={row.id} className="flex items-center justify-between gap-3 py-2 text-sm">
           <div>
-            <time>{new Date(row.startedAt).toLocaleString()}</time>
+            <time>{new Date(row.startedAt).toLocaleString(uiLanguage())}</time>
             <div className="text-xs text-text-muted">{t(`runHistory.${row.trigger}`)} · {Math.max(0, Math.round((row.finishedAt - row.startedAt) / 1000))} s</div>
           </div>
           <div className="text-right">

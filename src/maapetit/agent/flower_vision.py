@@ -7,6 +7,8 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.paths import app_root
 
 DATA = app_root() / "resource" / "data"
@@ -187,8 +189,10 @@ def _edge_preview(mask, grid: Grid, left: int, top: int) -> bool:
     west, east = cols[:5].max(), cols[-5:].max()
     north, south = rows[:5].max(), rows[-5:].max()
     if over_load_meter(grid.center):
-        # The load meter can mask the top or one side, never the bottom.
-        # All four edges must remain visible, with at most one weak edge.
+        # The label can cover an upper corner on small tiles. Require strong
+        # support along the bottom and opposite side before accepting that case.
+        if south >= .75 and max(west, east) >= .75 and min(west, east) >= .42 and north >= .22:
+            return True
         weak, middle, _ = sorted((west, east, north))
         return bool(south >= .60 and middle >= .50 and weak >= .25)
     # Shading at the bottom or a yellow ground marking anywhere can
@@ -222,12 +226,19 @@ def preview_center(frame, expected: Point, grid: Grid, *, blocked=False) -> Poin
         # shaded grass around a small preview can merge into the square.
         center = _preview_span(green & (g >= 104), width, height, left, top)
     if center is None and not blocked:
-        # Pale ground shows through the translucent outline, raising its blue
-        # component. Only accept a full green outline against a neutral background.
-        pale = (b >= 96) & (abs(g-b) <= 24) & (abs(r-b) <= 24)
-        if pale.mean() >= .35:
-            outline = (g >= 128) & (20*b <= 9*g) & (g-r >= 35) & (5*r >= 2*g)
-            center = _preview_span(outline, width, height, left, top, require_outline=True)
+        # Pale paving and cool/emerald ground bleed blue through the translucent
+        # green preview, raising B/G above 0.30. Require a hollow green outline
+        # over blue-tinted ground, trying the brighter border threshold first so
+        # a fainter translucent green fill does not turn the square solid.
+        blue_ground = (b >= (36 if at_bottom else 48)) & (5*b >= 2*g)
+        if blue_ground.mean() >= .35:
+            ratio_ok = (10*b <= 7*g) & (5*r >= 2*g)
+            levels = ((185, 55, 35), (128, 55, 35), (104, 38, 26)) if at_bottom else ((185, 55, 35), (128, 55, 35))
+            for min_g, min_gb, min_gr in levels:
+                outline = ratio_ok & (g >= min_g) & (g-b >= min_gb) & (g-r >= min_gr)
+                center = _preview_span(outline, width, height, left, top, require_outline=True)
+                if center is not None:
+                    break
     # A yellow patch above the top row can pull the measured outline up
     # even when its overall span looks plausible. Recheck on the local grid.
     if center and not (y < 100 and abs(center[1]-y) > .20*height):
@@ -258,6 +269,7 @@ class Stack:
     bud: bool
     count: int | None
     center: Point
+    card_size: tuple[int, int] = (80, 80)
 
 
 def _features(tiles):
@@ -291,7 +303,7 @@ class FlowerVision:
         # The construction HUD follows the screen edges, independently of map scale.
         if name in ("brush", "moon", "items"):
             # Toolbar icons are full color and change slots when the category or tool changes.
-            return self._match(frame[:110, :275], name)
+            return self._match(frame[:110, :275], name, frame, (0, 0))
         x1, y1, x2, y2 = {
             "plant": (410, 472, 1100, 590), "flower": (25, 536, 495, 610),
             "ten": (1070, 75, 1210, 200), "selector": (1160, 75, 1275, 200),
@@ -305,20 +317,25 @@ class FlowerVision:
                 if 39*self.sx <= w <= 56*self.sx and 39*self.sy <= h <= 56*self.sy:
                     # The other selected subcategories are also yellow, so match the glyph.
                     roi_mask = dark[y:y+h, x:x+w]
-                    p = self._match(roi_mask, name)
+                    p = self._match(roi_mask, name, frame, (x1 + x, y1 + y))
                     if p:
                         return int(x1+x+p[0]), int(y1+y+p[1])
         mask = _mask(roi, (160, 200, 210), (255, 255, 255))
-        p = self._match(mask, name)
+        p = self._match(mask, name, frame, (x1, y1))
         return (x1+p[0], y1+p[1]) if p else None
 
-    def _match(self, image, name) -> Point | None:
+    def _match(self, image, name, frame=None, offset=(0, 0)) -> Point | None:
         target = cv2.resize(self.ui[name], None, fx=self.sx, fy=self.sy, interpolation=cv2.INTER_AREA)
         h, w = target.shape[:2]
         if image.shape[0] < h or image.shape[1] < w:
             return None
         _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(image, target, cv2.TM_CCOEFF_NORMED))
-        return (int(x+w//2), int(y+h//2)) if score >= .74 else None
+        if score >= .74:
+            video_annotations.publish_frame_boxes(
+                frame, ((offset[0] + x, offset[1] + y, w, h),), label=video_annotations.Label.BUTTON, scores=(score,),
+            )
+            return int(x+w//2), int(y+h//2)
+        return None
 
     def flowers_open(self, frame) -> bool:
         pos = self.button(frame, "flower")
@@ -376,14 +393,75 @@ class FlowerVision:
                     return shift
         return None
 
+    def _split_card_blob(self, mask, x: int, y: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
+        """Recover full cards from a blob merged with ground above the bottom dock."""
+        min_w, max_w = 75*self.sx, 83*self.sx
+        min_h, max_h = 76*self.sy, 84*self.sy
+        expected_h = round(80*self.sy)
+        strip = round(28*self.sy)
+        dock_card_bot = round(720 - 30*self.sy) - 594
+        top_band = max(1, round(6*self.sy))
+        lower_top = y + h - strip
+        recovered: list[tuple[int, int, int, int]] = []
+        for cx, cy, cw, ch in _rects(mask[lower_top:y+h, x:x+w]):
+            if not (min_w <= cw <= max_w and ch >= round(20*self.sy)):
+                continue
+            card_x = x + cx
+            card_bot = lower_top + cy + ch
+            col = mask[y:card_bot, card_x:card_x+cw] > 0
+            ys = np.flatnonzero(col.any(axis=1))
+            if not len(ys):
+                continue
+            card_top = y + int(ys[0])
+            card_h = card_bot - card_top
+            if card_h > max_h:
+                # Trim sparse ground pixels leaking above the card top edge.
+                dense = np.flatnonzero(col.sum(axis=1) >= .45*cw)
+                if len(dense):
+                    card_top = y + int(dense[0])
+                    card_h = card_bot - card_top
+            if card_h > max_h and w > max_w and abs(card_bot - dock_card_bot) <= 10*self.sy:
+                # Uniform ground matching card color fills above the dock;
+                # anchor the card height from its clean dock-backed bottom edge.
+                card_top = card_bot - expected_h
+                card_h = expected_h
+            if not (min_h <= card_h <= max_h) or card_top < 0:
+                continue
+            tile_mask = mask[card_top:card_bot, card_x:card_x+cw] > 0
+            if tile_mask.mean() >= .35 and tile_mask[:top_band].sum(axis=1).max() >= .45*cw:
+                recovered.append((card_x, card_top + 594, cw, card_h))
+        return recovered
+
     def card_boxes(self, frame, *, highlighted=False) -> list[tuple[int, int, int, int]]:
         """Full cards only, including flowers whose name or count is unreadable."""
+        area = frame[594:]
         bounds = ((84, 95, 99), (105, 118, 129)) if highlighted else ((64, 73, 80), (86, 94, 102))
-        mask = _mask(frame[594:], *bounds)
-        # A thin horizontal toolbar edge can join adjacent cards after resizing.
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 1), np.uint8))
-        return [(x, y+594, w, h) for x, y, w, h in _rects(mask)
-                if 75*self.sx <= w <= 83*self.sx and 76*self.sy <= h <= 84*self.sy]
+        mask = _mask(area, *bounds)
+        # Card plates have a warm taupe tint (R > G > B); reject neutral/cool
+        # sand or stone ground that falls inside the raw BGR box.
+        b, g, r = area.astype(np.int16).transpose(2, 0, 1)
+        mask[(r-g < 3) | (g-b < 3)] = 0
+        # A thin horizontal toolbar edge can join adjacent cards after resizing,
+        # or slice a single-pixel neutral seam across a card face.
+        vertical = np.ones((3, 1), np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, vertical)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, vertical)
+        min_w, max_w = 75*self.sx, 83*self.sx
+        min_h, max_h = 76*self.sy, 84*self.sy
+        boxes: list[tuple[int, int, int, int]] = []
+        for x, y, w, h in _rects(mask):
+            if w < min_w or h < min_h:
+                continue
+            if w <= max_w and h <= max_h:
+                boxes.append((x, y+594, w, h))
+            else:
+                boxes.extend(self._split_card_blob(mask, x, y, w, h))
+        boxes.sort()
+        if boxes:
+            video_annotations.publish_frame_boxes(
+                frame, boxes, label=video_annotations.Label.MARKED if highlighted else video_annotations.Label.FLOWER,
+            )
+        return boxes
 
     @staticmethod
     def _card_tile(frame, box):
@@ -392,13 +470,16 @@ class FlowerVision:
 
     def stacks(self, frame) -> list[Stack]:
         result = []
+        self.unidentified_cards = 0
         for box in self.card_boxes(frame):
             tile = self._card_tile(frame, box)
             match = self._identify(tile)
+            if match is None:
+                self.unidentified_cards += 1
             if match is not None:
                 x, y, w, h = box
                 result.append(Stack(self.names[match//2], match % 2 == 0,
-                                    self._count(tile), (x+w//2, y+h//2)))
+                                    self._count(tile), (x+w//2, y+h//2), (w, h)))
         return result
 
     def _identify(self, tile):
@@ -406,7 +487,7 @@ class FlowerVision:
         crops = [cv2.resize(tile[y:y+69, x:x+69], (32, 32), interpolation=cv2.INTER_AREA)
                  for y in range(2, 10) for x in range(1, 11)]
         candidates = _features(np.stack(crops))
-        dot = cv2.gemm(candidates, self.icons, 2, np.empty((0, 0), np.float32), 0, flags=cv2.GEMM_2_T)
+        dot = 2 * (candidates @ self.icons.T)
         score = (dot / (np.square(candidates).sum(1)[:, None] + self.energy)).max(axis=0)
         second, best = np.argsort(score)[-2:]
         if score[best] >= .90 and score[best] - score[second] >= .012:

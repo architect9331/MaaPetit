@@ -1,6 +1,6 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, receipt_weixin_id, Plan},
+    automatic_targets::{notification, receipt_weixin_id, Plan, Target},
     delivery_history::{self, Source},
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
@@ -18,29 +18,17 @@ pub(super) enum FishingMode {
 
 impl FishingMode {
     pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
-        let (mode, toggle, interval) = match task["taskName"].as_str()? {
-            "fishing_coastal" => (
-                Self::Coastal,
-                "CoastalFishing_IntervalNotify",
-                "CoastalFishing_IntervalMinutes",
-            ),
-            "fishing_inland_lake" => (
-                Self::InlandLake,
-                "InlandLakeFishing_IntervalNotify",
-                "InlandLakeFishing_IntervalMinutes",
-            ),
-            "fishing_bazaar_bridge" => (
-                Self::BazaarBridge,
-                "BazaarFishing_IntervalNotify",
-                "BazaarFishing_IntervalMinutes",
-            ),
+        let mode = match task["taskName"].as_str()? {
+            "fishing_coastal" => Self::Coastal,
+            "fishing_inland_lake" => Self::InlandLake,
+            "fishing_bazaar_bridge" => Self::BazaarBridge,
             _ => return None,
         };
-        let options = &task["optionValues"];
-        if options[toggle]["value"] != true {
+        let (toggle, input) = maapetit_config::progress_options(task)?;
+        if toggle["value"] != true {
             return None;
         }
-        let raw = options[interval]["values"].get("minutes");
+        let raw = input.and_then(|input| input["values"].get("minutes"));
         let minutes = match raw {
             Some(value) => value.as_str()?.parse::<u64>().ok()?,
             None => 30,
@@ -76,6 +64,7 @@ struct FishingEvidence {
 enum Report {
     Final(Outcome),
     Progress(FishingMode),
+    TreeChopping,
 }
 
 /// No paths, arguments, arbitrary user labels, or raw native errors in outbound reports.
@@ -113,7 +102,7 @@ impl Summary {
             for (index, (id, status)) in record.tasks.iter().enumerate() {
                 let (position, task) = lookup(*id).unwrap_or((index + 1, None));
                 match status {
-                    TaskStatus::Succeeded => succeeded.push(ReportJob::new(position, None)),
+                    TaskStatus::Succeeded => succeeded.push(ReportJob::new(position, task)),
                     TaskStatus::Failed => failed.push(ReportJob::new(position, task)),
                     _ => (),
                 }
@@ -137,6 +126,25 @@ impl Summary {
 }
 
 impl Summary {
+    pub(super) fn tree_progress(
+        run: &crate::history::Run,
+        minutes: u64,
+        count: Option<maapetit_maa::TreeCount>,
+    ) -> Self {
+        Self {
+            report: Some(RunReport::new(
+                ReportOutcome::TreeChopping(minutes, count),
+                run.trigger,
+                0,
+                0,
+            )),
+            result: Report::TreeChopping,
+            trigger: run.trigger,
+            run_id: uuid::Uuid::parse_str(run.id()).ok(),
+            fishing: None,
+        }
+    }
+
     /// A progress timer belongs to one running fishing task.
     pub(super) fn progress(
         mode: FishingMode,
@@ -165,23 +173,21 @@ impl Summary {
         }
     }
 
-    pub(super) fn final_fishing(&mut self, record: &Record, group: &maapetit_maa::TaskGroup) {
-        if group.expected() != group.ids().len() {
+    pub(super) fn final_fishing_evidence(
+        &mut self,
+        record: &Record,
+        evidence: &crate::history::RunEvidence,
+    ) {
+        if !evidence.fishing_complete
+            || evidence.expected != evidence.tasks.len()
+            || evidence.fishing_tasks.is_empty()
+        {
             return;
         }
-        let entries = [
-            FishingMode::Coastal,
-            FishingMode::InlandLake,
-            FishingMode::BazaarBridge,
-        ]
-        .map(FishingMode::entry);
-        let tasks = group.ids_for_entries(&entries);
-        self.fishing = tasks
-            .filter(|tasks| !tasks.is_empty())
-            .map(|tasks| FishingEvidence {
-                run: record.run.id().into(),
-                tasks,
-            });
+        self.fishing = Some(FishingEvidence {
+            run: record.run.id().into(),
+            tasks: evidence.fishing_tasks.clone(),
+        });
     }
 
     async fn fishing_stats(
@@ -195,7 +201,7 @@ impl Summary {
         let evidence = self.fishing.as_ref()?;
         let mode = match self.result {
             Report::Progress(mode) => Some(mode.journal()),
-            Report::Final(_) => None,
+            Report::Final(_) | Report::TreeChopping => None,
         };
         maapetit_account::fishing_report_stats(root, &evidence.run, &evidence.tasks, mode).await
     }
@@ -207,7 +213,7 @@ impl Summary {
 
     fn preference(&self) -> Option<&'static str> {
         match self.result {
-            Report::Progress(_) => None,
+            Report::Progress(_) | Report::TreeChopping => None,
             Report::Final(outcome) => Some(outcome.preference()),
         }
     }
@@ -216,21 +222,26 @@ impl Summary {
         match self.result {
             Report::Final(Outcome::Completed) => Source::Completed,
             Report::Final(Outcome::Stopped) => Source::Stopped,
-            Report::Final(Outcome::Rejected) if matches!(self.trigger, Trigger::Schedule | Trigger::Startup) => Source::StartFailed,
+            Report::Final(Outcome::Rejected)
+                if matches!(self.trigger, Trigger::Schedule | Trigger::Startup) =>
+            {
+                Source::StartFailed
+            }
             Report::Final(_) => Source::Failed,
             Report::Progress(_) => Source::FishingProgress,
+            Report::TreeChopping => Source::TreeChoppingProgress,
         }
     }
 
     pub(super) async fn send(self, config: &AppConfigState, plan: Plan) {
-        self.send_if_current(config, plan, || true).await;
+        self.send_if_current(config, plan, |_| true).await;
     }
 
     pub(super) async fn send_if_current(
         self,
         config: &AppConfigState,
         plan: Plan,
-        current: impl FnOnce() -> bool,
+        current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
     ) {
         self.send_using(config, plan, current, Self::fishing_stats)
             .await;
@@ -240,7 +251,7 @@ impl Summary {
         self,
         config: &AppConfigState,
         plan: Plan,
-        is_current: impl FnOnce() -> bool,
+        is_current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
         load: impl AsyncFnOnce(
             &Self,
             &std::path::Path,
@@ -259,12 +270,18 @@ impl Summary {
             recipients.iter().map(|target| target.identity()),
             async {
                 let snapshot = config.snapshot();
-                let stats = load(&self, config.data(), &notification(&snapshot)["delivery"]).await;
+                let stats = match self.result {
+                    Report::TreeChopping => None,
+                    _ => load(&self, config.data(), &notification(&snapshot)["delivery"]).await,
+                };
                 let current = config.snapshot();
                 let settings = &current.value["settings"];
                 let delivery = &notification(&current)["delivery"];
-                let targets = plan.resolve(config, &current);
-                if targets.is_empty() || !is_current() {
+                if !is_current(&current) {
+                    return Vec::new();
+                }
+                let targets = plan.resolve(config, &current, is_current);
+                if targets.is_empty() {
                     return Vec::new();
                 }
                 let (title, body, qq_markdown) = report.render_delivery(
@@ -273,7 +290,7 @@ impl Summary {
                     delivery["detailLevel"] != "compact",
                     delivery["includeFishingStats"] != false,
                     stats.as_ref(),
-                    targets.iter().any(uses_qq_markdown),
+                    targets.iter().any(|(target, _)| uses_qq_markdown(target)),
                 );
                 dispatch(targets, title, body, qq_markdown).await
             },
@@ -286,14 +303,14 @@ fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool 
     target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
 }
 
-fn prepare_qq_markdown(
-    channels: &mut [maapetit_notification::NotificationConfig],
+fn prepare_qq_markdown<'a>(
+    channels: impl IntoIterator<Item = &'a mut maapetit_notification::NotificationConfig>,
     title: &str,
     body: &str,
     mut markdown: Option<String>,
 ) {
     for target in channels
-        .iter_mut()
+        .into_iter()
         .filter(|target| uses_qq_markdown(target))
     {
         let rendered = markdown.get_or_insert_with(|| {
@@ -304,22 +321,21 @@ fn prepare_qq_markdown(
 }
 
 pub(super) async fn dispatch(
-    mut channels: Vec<maapetit_notification::NotificationConfig>,
+    mut channels: Vec<Target>,
     title: String,
     body: String,
     qq_markdown: Option<String>,
 ) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    prepare_qq_markdown(&mut channels, &title, &body, qq_markdown);
-    maapetit_notification::send_external_notifications_v2(channels, title, body)
+    prepare_qq_markdown(
+        channels.iter_mut().map(|(target, _)| target),
+        &title,
+        &body,
+        qq_markdown,
+    );
+    maapetit_notification::send_automatic_notifications(channels, title, body)
         .await
         .into_iter()
         .map(|receipt| {
-            if !receipt.accepted() {
-                log::warn!(
-                    "Automatic notification delivery failed for {}",
-                    receipt.kind()
-                );
-            }
             if receipt.kind() == "clawbotLive" {
                 receipt.with_recipient_id(receipt_weixin_id)
             } else {
@@ -332,13 +348,22 @@ pub(super) async fn dispatch(
 #[derive(Default)]
 struct Catches(std::collections::VecDeque<(String, String)>);
 
+/// Resident assist keeps local history but never sends external notifications.
+pub(super) fn external_notifications(id: &str) -> bool {
+    id != maapetit_maa::EXPLORATION_INSTANCE_ID
+}
+
 impl Catches {
     fn message(
         &mut self,
         settings: &Value,
         event: maapetit_maa::AgentEventPayload,
     ) -> Option<(String, String)> {
-        if event.kind != "fishing.radiant_catch" || event.data.mode != "coastal" {
+        let mode = event.data.mode.as_str();
+        if !external_notifications(&event.instance_id)
+            || event.kind != "fishing.radiant_catch"
+            || !matches!(mode, "coastal" | "inland_lake")
+        {
             return None;
         }
         let key = (event.instance_id, event.event_id);
@@ -349,12 +374,33 @@ impl Catches {
             self.0.pop_front();
         }
         self.0.push_back(key);
-        let (title, fallback, place) = match settings["language"].as_str() {
-            Some("en-US") => ("Radiant Catch", "Radiant fish", "Coastal Patrol"),
-            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏"),
-            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回"),
-            Some("ko-KR") => ("빛나는 어획", "빛나는 물고기", "해안 순찰"),
-            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻"),
+        let (title, fallback, coastal_place, pond_place) = match settings["language"].as_str() {
+            Some("en-US") => (
+                "Radiant Catch",
+                "Radiant fish",
+                "Coastal Patrol",
+                "Pond Auto-Fishing",
+            ),
+            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚"),
+            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り"),
+            Some("ko-KR") => (
+                "빛나는 어획",
+                "빛나는 물고기",
+                "해안 순찰",
+                "연못 자동 낚시",
+            ),
+            Some("vi-VN") => (
+                "Cá Rực Rỡ",
+                "Cá Rực Rỡ",
+                "Tuần tra bờ biển",
+                "Tự động câu cá ở ao",
+            ),
+            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼"),
+        };
+        let place = if mode == "inland_lake" {
+            pond_place
+        } else {
+            coastal_place
         };
         // Agent text also enters Markdown and webhook templates.
         let fish = event
@@ -392,7 +438,7 @@ pub(super) async fn radiant(
         };
         if let Some(plan) = Plan::capture(config, &snapshot, Some("sendOnRadiantCatch")) {
             let recipients = plan.recipients();
-            let targets = plan.resolve(config, &config.snapshot());
+            let targets = plan.resolve(config, &config.snapshot(), |_| true);
             delivery_history::track(
                 config,
                 uuid::Uuid::new_v4(),
@@ -403,7 +449,7 @@ pub(super) async fn radiant(
                     // The radiant catch title already includes its own decoration.
                     let markdown = targets
                         .iter()
-                        .any(uses_qq_markdown)
+                        .any(|(target, _)| uses_qq_markdown(target))
                         .then(|| maapetit_notification::report_markdown(&title, &body));
                     dispatch(targets, title, body, markdown).await
                 },
@@ -464,6 +510,9 @@ mod tests {
                 cast_index: Some(3),
             },
         };
+        let mut assist = event.clone();
+        assist.instance_id = maapetit_maa::EXPLORATION_INSTANCE_ID.into();
+        assert!(Catches::default().message(&json!({}), assist).is_none());
         bus.emit(CoreEvent::AgentEvent(event.clone()));
         bus.emit(CoreEvent::FishingStatsChanged);
         let mut catches = Catches::default();
@@ -473,6 +522,153 @@ mod tests {
             Some(("✨ Radiant Catch ✨".into(), "青鱼 · Coastal Patrol".into()))
         );
         assert!(catches.message(&settings, event).is_none());
+    }
+
+    #[test]
+    fn inland_lake_radiant_messages_use_pond_place_by_language() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let cases = [
+            ("en-US", "✨ Radiant Catch ✨", "鲤鱼 · Pond Auto-Fishing"),
+            ("zh-TW", "✨ 煥彩魚獲 ✨", "鲤鱼 · 魚塘自動釣魚"),
+            ("ja-JP", "✨ 輝く魚獲 ✨", "鲤鱼 · 池の自動釣り"),
+            ("ko-KR", "✨ 빛나는 어획 ✨", "鲤鱼 · 연못 자동 낚시"),
+            ("vi-VN", "✨ Cá Rực Rỡ ✨", "鲤鱼 · Tự động câu cá ở ao"),
+            ("zh-CN", "✨ 焕彩鱼获 ✨", "鲤鱼 · 鱼塘自动钓鱼"),
+            ("unknown", "✨ 焕彩鱼获 ✨", "鲤鱼 · 鱼塘自动钓鱼"),
+        ];
+        for (index, (language, title, body)) in cases.into_iter().enumerate() {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: format!("inland-{index}"),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: "inland_lake".into(),
+                    fish_name: Some("鲤鱼".into()),
+                    cast_index: Some(4),
+                },
+            };
+            assert_eq!(
+                catches.message(&json!({ "language": language }), event),
+                Some((title.into(), body.into()))
+            );
+        }
+        let unknown_mode = AgentEventPayload {
+            v: 1,
+            event_id: "bad-mode".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "spot".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        assert!(catches
+            .message(&json!({ "language": "zh-CN" }), unknown_mode)
+            .is_none());
+    }
+
+    #[test]
+    fn radiant_messages_fall_back_when_fish_name_is_missing() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let cases = [
+            (
+                "en-US",
+                "coastal",
+                "✨ Radiant Catch ✨",
+                "Radiant fish · Coastal Patrol",
+            ),
+            (
+                "en-US",
+                "inland_lake",
+                "✨ Radiant Catch ✨",
+                "Radiant fish · Pond Auto-Fishing",
+            ),
+            (
+                "zh-TW",
+                "inland_lake",
+                "✨ 煥彩魚獲 ✨",
+                "煥彩魚 · 魚塘自動釣魚",
+            ),
+            (
+                "ja-JP",
+                "inland_lake",
+                "✨ 輝く魚獲 ✨",
+                "輝く魚 · 池の自動釣り",
+            ),
+            (
+                "ko-KR",
+                "inland_lake",
+                "✨ 빛나는 어획 ✨",
+                "빛나는 물고기 · 연못 자동 낚시",
+            ),
+            (
+                "vi-VN",
+                "inland_lake",
+                "✨ Cá Rực Rỡ ✨",
+                "Cá Rực Rỡ · Tự động câu cá ở ao",
+            ),
+            (
+                "zh-CN",
+                "inland_lake",
+                "✨ 焕彩鱼获 ✨",
+                "焕彩鱼 · 鱼塘自动钓鱼",
+            ),
+            ("unknown", "coastal", "✨ 焕彩鱼获 ✨", "焕彩鱼 · 海岸巡逻"),
+        ];
+        for (index, (language, mode, title, body)) in cases.into_iter().enumerate() {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: format!("missing-name-{index}"),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: mode.into(),
+                    fish_name: None,
+                    cast_index: Some(1),
+                },
+            };
+            assert_eq!(
+                catches.message(&json!({ "language": language }), event),
+                Some((title.into(), body.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn inland_lake_catches_deduplicate_by_instance_and_event_id() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let settings = json!({"language":"zh-CN"});
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "inland-dup".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "inland_lake".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        assert_eq!(
+            catches.message(&settings, event.clone()),
+            Some(("✨ 焕彩鱼获 ✨".into(), "鲤鱼 · 鱼塘自动钓鱼".into()))
+        );
+        assert!(catches.message(&settings, event.clone()).is_none());
+        let mut next_cast = event;
+        next_cast.event_id = "inland-dup-2".into();
+        assert_eq!(
+            catches.message(&settings, next_cast),
+            Some(("✨ 焕彩鱼获 ✨".into(), "鲤鱼 · 鱼塘自动钓鱼".into()))
+        );
     }
 
     #[tokio::test]
@@ -528,6 +724,80 @@ mod tests {
             json!({"title":"✨ 焕彩鱼获 ✨","text":"青鱼 · 海岸巡逻"})
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn radiant_delivers_inland_lake_once_and_respects_switch_off() {
+        use axum::{routing::post, Json, Router};
+        use maapetit_maa::{AgentEventPayload, CoreEvent, EventBus, RadiantCatchData};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let router = Router::new().route(
+            "/",
+            post(move |Json(message): Json<Value>| async move {
+                tx.send(message).await.unwrap();
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let commit = |send_catch: bool| {
+            config
+                .commit(
+                    config.snapshot().revision,
+                    json!({
+                        "version":"1.0","instances":[],
+                        "settings":{
+                            "language":"zh-CN",
+                            "externalNotification":{
+                                "delivery":{"enable":true,"sendOnRadiantCatch":send_catch},
+                                "configs":[{"type":"customWebhook","id":"channel","url":url,
+                                    "body":r#"{"title":"{title}","text":"{content}"}"#}]
+                            }
+                        },
+                    }),
+                )
+                .unwrap();
+        };
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "inland-delivery".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "inland_lake".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        let emit = || {
+            let bus = EventBus::new(1);
+            let events = bus.agent_events();
+            bus.emit(CoreEvent::AgentEvent(event.clone()));
+            bus.emit(CoreEvent::AgentEvent(event.clone()));
+            drop(bus);
+            events
+        };
+
+        commit(true);
+        let mut events = emit();
+        radiant(&config, &mut events).await;
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"title":"✨ 焕彩鱼获 ✨","text":"鲤鱼 · 鱼塘自动钓鱼"})
+        );
+        assert!(rx.try_recv().is_err());
+
+        commit(false);
+        let mut events = emit();
+        radiant(&config, &mut events).await;
+        assert!(rx.try_recv().is_err());
+
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+        server.abort();
     }
 
     #[tokio::test]
@@ -598,6 +868,35 @@ mod tests {
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn named_successes_preserve_builtin_labels_and_fallback_positions() {
+        use maapetit_maa::BuiltinTask;
+        let mut record = Run::new("private-instance", Trigger::Manual).finish(Err(Outcome::Stopped));
+        record.expected = 3;
+        record.tasks = [
+            (101, TaskStatus::Succeeded),
+            (102, TaskStatus::Succeeded),
+            (103, TaskStatus::Failed),
+        ]
+        .into();
+        let lookup = |id| match id {
+            101 => Some((1, BuiltinTask::named("fishing_coastal"))),
+            102 => Some((2, None)),
+            103 => Some((3, BuiltinTask::named("claim_mail"))),
+            _ => None,
+        };
+        let report = Summary::summarize(&record, lookup).report.unwrap();
+        for detailed in [false, true] {
+            let (_, zh) = report.render(&chrono::Utc, Some("zh-CN"), detailed, false, None);
+            assert!(zh.contains("#1 海岸巡逻自动钓鱼、#2"), "{zh}");
+            assert!(zh.contains("#3 领取飞件箱"), "{zh}");
+            assert!(!zh.contains("private-instance"), "{zh}");
+            let (_, en) = report.render(&chrono::Utc, Some("en-US"), detailed, false, None);
+            assert!(en.contains("#1 Coastal Patrol Auto-Fishing, #2"), "{en}");
+            assert!(en.contains("#3 Claim Mailbox"), "{en}");
+        }
     }
 
     #[test]
@@ -870,19 +1169,37 @@ mod tests {
         summary.send(&config, plan).await;
         expect_delivery(heading, None);
 
+        for running in [false, true] {
+            let tree = Summary::tree_progress(&run, 30, Some(maapetit_maa::TreeCount::Points(47)));
+            let plan = tree.plan(&config).unwrap();
+            tree.send_using(
+                &config,
+                plan,
+                move |_| running,
+                async |_, _, _| panic!("unexpected ledger read"),
+            )
+            .await;
+        }
+        expect_delivery(
+            "Auto tree chopping progress",
+            Some("Task still running · Timer: 30 min\nChopping points completed: 47"),
+        );
+
         config.commit(revision, settings(true)).unwrap();
-        let alive = std::cell::Cell::new(true);
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let alive = std::sync::Arc::new(AtomicBool::new(true));
+        let status = alive.clone();
         let summary = progress(Some(7));
         let plan = summary.plan(&config).unwrap();
         summary
             .send_using(
                 &config,
                 plan,
-                || alive.get(),
+                move |_| status.load(Ordering::SeqCst),
                 async |summary, root, delivery| {
                     let stats = summary.fishing_stats(root, delivery).await;
                     assert!(stats.is_some());
-                    alive.set(false);
+                    alive.store(false, Ordering::SeqCst);
                     stats
                 },
             )
@@ -900,6 +1217,125 @@ mod tests {
         let plan = summary.plan(&config).unwrap();
         summary.send(&config, plan).await;
         expect_delivery("Completed", Some("Catches 5 / Casts 6"));
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fishing_interval_must_still_belong_to_the_run_after_stats_and_at_submission() {
+        use crate::runner::ProgressInterval;
+        use axum::{routing::post, Router};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let router = Router::new().route("/", post(move || async move { tx.send(()).unwrap() }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let save = |value| config.commit(config.snapshot().revision, value).unwrap();
+        for (name, prefix, mode) in [
+            ("fishing_coastal", "CoastalFishing", FishingMode::Coastal),
+            (
+                "fishing_inland_lake",
+                "InlandLakeFishing",
+                FishingMode::InlandLake,
+            ),
+            (
+                "fishing_bazaar_bridge",
+                "BazaarFishing",
+                FishingMode::BazaarBridge,
+            ),
+        ] {
+            let toggle = format!("{prefix}_IntervalNotify");
+            let input = format!("{prefix}_IntervalMinutes");
+            let mut task = json!({"id":"fish","taskName":name,"optionValues":{}});
+            task["optionValues"][&toggle] = json!({"value":true});
+            task["optionValues"][&input] = json!({"values":{"minutes":"10"}});
+            let settings = json!({
+                "version":"1.0","instances":[{"id":"test","tasks":[task]}],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[{"type":"customWebhook","id":"stable","url":url,"body":"{}"}]
+                }}
+            });
+            let run = Run::new("test", Trigger::Manual);
+            for change in [
+                "unchanged",
+                "off",
+                "period",
+                "off_on",
+                "period_restored",
+                "other_task",
+                "recreated",
+                "stopped",
+                "queue_only",
+            ] {
+                save(settings.clone());
+                let interval =
+                    ProgressInterval::capture(&config.snapshot(), "test", "fish").unwrap();
+                let running = Arc::new(AtomicBool::new(true));
+                let owner = running.clone();
+                let current = interval.guard("test", "fish", move || owner.load(Ordering::SeqCst));
+                let summary = Summary::progress(mode, run.started_at, &run, Some(7));
+                let plan = summary.plan(&config).unwrap();
+                summary
+                    .send_using(&config, plan, current, async |_, _, _| {
+                        // The report owns the old run while this statistics read is pending.
+                        let mut next = settings.clone();
+                        let tasks = &mut next["instances"][0]["tasks"];
+                        match change {
+                            "off" | "off_on" => {
+                                tasks[0]["optionValues"][&toggle]["value"] = json!(false)
+                            }
+                            "period" | "period_restored" => {
+                                tasks[0]["optionValues"][&input]["values"]["minutes"] = json!("20");
+                            }
+                            "other_task" => tasks[0]["id"] = json!("other"),
+                            "recreated" => *tasks = json!([]),
+                            "stopped" => running.store(false, Ordering::SeqCst),
+                            "queue_only" => tasks[0]["enabled"] = json!(false),
+                            _ => {}
+                        }
+                        save(next);
+                        if matches!(change, "off_on" | "period_restored" | "recreated") {
+                            save(settings.clone());
+                        }
+                        None
+                    })
+                    .await;
+                if matches!(change, "unchanged" | "queue_only") {
+                    assert_eq!(rx.try_recv(), Ok(()), "{name} {change}");
+                }
+                assert!(rx.try_recv().is_err(), "{name} {change}: unexpected POST");
+            }
+
+            // The stats and resolution checks passed. Revoke while the prepared
+            // target is queued. It must not submit even after an immediate undo.
+            let snapshot = config.snapshot();
+            let permit = ProgressInterval::capture(&snapshot, "test", "fish")
+                .unwrap()
+                .guard("test", "fish", || true);
+            let targets = Plan::capture(&config, &snapshot, None)
+                .unwrap()
+                .resolve(&config, &snapshot, permit);
+            assert_eq!(targets.len(), 1);
+            let mut off = settings.clone();
+            off["instances"][0]["tasks"][0]["optionValues"][&toggle]["value"] = json!(false);
+            save(off);
+            save(settings);
+            let result = dispatch(targets, "progress".into(), "old".into(), None).await;
+            assert_eq!(
+                serde_json::to_value(&result[0]).unwrap()["status"],
+                "not_attempted"
+            );
+            assert!(rx.try_recv().is_err(), "{name}: revoked after resolution");
+        }
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
@@ -941,7 +1377,7 @@ mod tests {
             .send_using(
                 &config,
                 plan,
-                || true,
+                |_| true,
                 async |_, _, delivery| {
                     assert_eq!(delivery["includeFishingStats"], true);
                     let next = config.commit(revision, config_value(true)).unwrap();

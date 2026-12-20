@@ -10,6 +10,7 @@ from collections.abc import Iterable
 import json
 import os
 import re
+from threading import Thread, current_thread
 import time
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ from maapetit.agent.creature_catalog import lookup_creature
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT
 from maapetit.agent.img_types import Frame
+from maapetit.agent.message_log import write_message
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
@@ -107,16 +109,19 @@ def to_uniform_ui(frame: Frame, viewport: GameViewport | None = None) -> Frame:
     - 16:9 (`vertical_scale == 1`, `horizontal_scale == 1`): unchanged `1280x720`.
     - 16:10 (`vertical_scale < 1`, e.g. 0.90): expands height to `1280x800` so vertical
       row pitches (194/198), anchor circles (31x30), and glyph aspect ratios match 16:9.
-    - 21:9 (`horizontal_scale < 1`, e.g. 0.744): expands width back to `1280/horizontal_scale`
-      and crops the centred `1280x720` encyclopedia panel band.
+    - 21:9 (`horizontal_scale < 1`, e.g. 0.75 for 5120x2160 or 0.744 for 3440x1440):
+      expands width back to `1280/horizontal_scale` (1707 / 1720 px). 万象收藏 pages use a
+      height-scaled UI that spans the whole ultrawide canvas: group anchors and the first
+      grid column stay at their 16:9 x (80 / 167), the grid simply shows extra columns to
+      the right (8 columns on 21:9 instead of 6), and right-anchored controls stay pinned to
+      the right edge. Cropping a centred 1280 band would cut off the group anchor circles
+      (x=80..111) and the extra columns, leaving `nameplates()` with no groups at all.
     """
     vp = viewport or REFERENCE_VIEWPORT
     h, w = frame.shape[:2]
     if vp.horizontal_scale < 0.999:
         expanded_w = max(w, int(round(w / vp.horizontal_scale)))
-        expanded = cv2.resize(frame, (expanded_w, h), interpolation=cv2.INTER_LINEAR)
-        left = max(0, (expanded_w - 1280) // 2)
-        return expanded[:, left : left + 1280].copy()
+        return cv2.resize(frame, (expanded_w, h), interpolation=cv2.INTER_LINEAR)
     if vp.vertical_scale < 0.999:
         expanded_h = max(h, int(round(h / vp.vertical_scale)))
         return cv2.resize(frame, (w, expanded_h), interpolation=cv2.INTER_LINEAR)
@@ -127,8 +132,9 @@ def header_crop(norm_frame: Frame, viewport: GameViewport | None = None) -> Fram
     """Slice the top-left HUD title bar from a normalized 1280x720 frame.
 
     Using the normalized frame with `vp.hud_roi(...)` keeps the header anchored on
-    the left screen edge on 21:9 ultrawide (where `to_uniform_ui()` crops the left
-    HUD margin away).
+    the left screen edge on 21:9 ultrawide, where `to_uniform_ui()` expands the frame
+    to its full natural width and the squeezed header sits at `hud_x()` rather than at
+    its 16:9 reference x.
     """
     vp = viewport or REFERENCE_VIEWPORT
     hx, hy, hw, hh = vp.hud_roi((10, 10, 250, 58))
@@ -153,9 +159,10 @@ def difference(a: Frame, b: Frame) -> float:
     span = bot - 100
     rows = 30
     trim = (span // rows) * rows
-    if trim <= 0 or a.shape[1] < 1180:
+    right = a.shape[1] - 100
+    if trim <= 0 or right <= 90:
         return float(cv2.absdiff(a, b).mean())
-    diff = cv2.absdiff(a[100 : 100 + trim, 90:1180, 1], b[100 : 100 + trim, 90:1180, 1])
+    diff = cv2.absdiff(a[100 : 100 + trim, 90:right, 1], b[100 : 100 + trim, 90:right, 1])
     return float(np.median(diff.reshape(rows, trim // rows, -1).mean(axis=(1, 2))))
 
 
@@ -188,18 +195,19 @@ def join_frames(frames: list[Frame]) -> Frame:
         best_near_dup_score = -1.0
         band2_tested = False
         band2_near_dup_score = -1.0
+        right = frame.shape[1] - 110
         # Try bottom band first; fall back to an upper band if the bottom band is sparse/blank.
         for band_idx, tpl_bot in enumerate((bot_cut, bot_cut - 140)):
             tpl_top = tpl_bot - tpl_h
             if tpl_top < top_cut:
                 continue
-            tpl = previous[tpl_top:tpl_bot, 90:1170]
+            tpl = previous[tpl_top:tpl_bot, 90:right]
             if float(tpl.std()) < 3.5:
                 continue
             if band_idx == 1:
                 band2_tested = True
             scores = cv2.matchTemplate(
-                frame[top_cut:bot_cut, 90:1170],
+                frame[top_cut:bot_cut, 90:right],
                 tpl,
                 cv2.TM_CCOEFF_NORMED,
             )
@@ -280,11 +288,16 @@ def nameplates(image: Frame, tab: str) -> Iterable[Frame]:
         raise ValueError("未找到图鉴分组，请使用默认分组并展开列表。")
 
     creature = tab in ("fish", "land", "star")
-    columns = (167, 351, 535, 719, 903, 1087)
+    # 16:9 fits 6 columns at x=167..1087 (pitch 184). 21:9 keeps the same height-scaled grid and
+    # simply extends it rightwards to the wider canvas (8 columns at x=167..1455 on a 1707px frame).
+    width = image.shape[1]
+    columns = [167 + 184 * i for i in range(16) if 167 + 184 * i + 85 <= width - 100]
+    if tab == "crop":
+        columns = columns[:-1]
     pitch = 194 if creature else 198
     for top, bottom in zip(anchors, anchors[1:] + [height - 70]):
         for y in range(top + 194, bottom - 20, pitch):
-            for x in columns[: 5 if tab == "crop" else 6]:
+            for x in columns:
                 if creature:
                     if (
                         np.count_nonzero(gray[y - 13 : y + 14, x - 70 : x + 70] < 140)
@@ -325,15 +338,22 @@ def normalize_sections_param(raw: object) -> tuple[str, ...]:
     return tuple(ordered)
 
 
+def _require_owner(owner: Thread) -> None:
+    if current_thread() is not owner:
+        raise RuntimeError("图鉴同步禁止跨线程访问 Agent，请重新开始同步。")
+
+
 class Reader:
     """Run OCR on supplied uniform-UI crops through the active agent context, without game input."""
 
     def __init__(self, context):
         # Keep OCR strictly on the main agent thread using the live callback context;
         # MaaFramework Agent IPC uses a single shared ZMQ socket and is not thread-safe.
+        self._owner = current_thread()
         self.context = context
 
     def read_name(self, patch: Frame) -> str:
+        _require_owner(self._owner)
         if patch.size == 0 or patch.shape[0] == 0 or patch.shape[1] == 0:
             return ""
         enlarged = cv2.resize(patch, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
@@ -380,6 +400,7 @@ class Scanner:
         creature_tabs: object = None,
         creature_counts: object = None,
     ):
+        self._owner = current_thread()
         self.rt = rt
         self.session = session
         self.speed = speed
@@ -406,25 +427,32 @@ class Scanner:
     ) -> None:
         label = TAB_LABELS.get(tab, tab)
         self.check()
-        self.report(f"{label} · 已截取 {len(frames)} 屏，正在拼接")
+        self._recognition_progress(f"{label} · 已截取 {len(frames)} 屏，正在拼接")
         stitched = join_frames(frames)
         del frames
         patches = list(nameplates(stitched, tab))
         del stitched
         total = len(patches)
-        self.report(f"{label} · 正在识别 0/{total}")
+        self._recognition_progress(f"{label} · 正在识别 0/{total}")
         names: list[str] = []
         for idx, patch in enumerate(patches, start=1):
             self.check()
             names.append(Reader._canonicalize_name(tab, reader.read_name(patch)))
             if idx % 10 == 0:
-                self.report(f"{label} · 正在识别 {idx}/{total}")
+                self._recognition_progress(f"{label} · 正在识别 {idx}/{total}")
         self.check()
+        nonempty = sum(bool(name) for name in names)
         self.results[tab] = dict(count=count, names=names)
-        self.report(
-            f"{label} · 已缓存识别结果（识别 {len(names)} / 图鉴 {count}）",
+        self._recognition_progress(
+            f"{label} · 已缓存识别结果（非空 {nonempty} / 名牌 {total} / 图鉴 {count}）",
             critical=True,
         )
+
+    def _recognition_progress(self, message: str, *, critical: bool = False) -> None:
+        # A disconnected Agent may never publish a terminal report. Leave the
+        # last OCR checkpoint in the diagnostic bundle without another IPC call.
+        write_message(f"图鉴同步 · {message}", None)
+        self.report(message, critical=critical)
 
     def report(
         self,
@@ -476,6 +504,8 @@ class Scanner:
                 pass
 
     def check(self) -> None:
+        # Even reading rt.stopped may use the shared Agent connection.
+        _require_owner(self._owner)
         if self.rt.stopped:
             raise TaskStopped("图鉴同步已停止。")
 
@@ -613,7 +643,10 @@ class Scanner:
             self.check()
             vp = self.rt.viewport
             duration, wait, distance = SPEEDS[self.speed]
-            swipe_x = vp.panel_x(810)
+            # The grid is left-anchored and keeps its 16:9 natural x on 21:9 (only the glyphs are
+            # squeezed in the normalized frame), so x=810 stays in the gap between columns 4/5
+            # (x=719 and x=903).
+            swipe_x = int(round(810 * vp.horizontal_scale))
             vs = vp.vertical_scale
             start_y, end_y = (
                 (int(round(450 * vs)), int(round((450 - distance) * vs)))

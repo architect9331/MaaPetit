@@ -1240,6 +1240,26 @@ fn dynamic_island_poll_reports_telemetry_and_orb_hit_only_when_visible() {
     let hidden_poll = state.poll(true, Instant::now());
     assert!(!hidden_poll.island_telemetry_active);
 
+    state.options.visible = false;
+    state.options.watch_harvest = true;
+    state.wakeup_requested = false;
+    assert!(!state.should_poll(false, 4));
+    assert!(state.harvest_standby(false));
+    state.emitted_visibility = None;
+    assert!(state.should_poll(true, 4));
+    state.emitted_visibility = Some(false);
+    state.emitted_options_revision = state.options_revision;
+    assert!(!state.should_poll(true, 4));
+    assert!(state.harvest_standby(true));
+    state.wakeup_requested = true;
+    assert!(state.should_poll(false, 4));
+    state.wakeup_requested = false;
+    assert!(!state.should_coordinator_exit(false));
+    assert!(state.poll(false, Instant::now()).island_telemetry_active);
+    state.options.watch_harvest = false;
+    assert!(!state.poll(false, Instant::now()).island_telemetry_active);
+    state.options.visible = true;
+
     // Visible window activates telemetry and reports right-aligned orb hit area.
     state.window_is_hidden = false;
     let visible_poll = state.poll(true, Instant::now());
@@ -1492,4 +1512,71 @@ fn desktop_restore_keeps_resize_and_layout_after_hidden_work_area_and_dpi_change
         }
         _ => panic!("missing resize or layout after DPI change while hidden"),
     }
+}
+
+#[test]
+fn failed_capture_hides_until_retry_and_recovers_without_repeated_alerts() {
+    let state = Mutex::new(OverlayState::default());
+    let options = FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        ui_mode: "dynamic-island".into(),
+        ..Default::default()
+    };
+    state.lock().unwrap().apply_synced_options(options.clone());
+    let plan = |now, visible| Plan {
+        state: &state,
+        action: state.lock().unwrap().plan_reconcile_step(
+            true,
+            Some(visible),
+            GameActive(test_rect()),
+            1.0,
+            true,
+            now,
+        ),
+    };
+    let now = Instant::now();
+    for i in 0..2 {
+        let at = now + Duration::from_secs(i * 30);
+        let mut attempt = plan(at, i == 0);
+        assert!(matches!(
+            attempt.effect(),
+            Place {
+                anti_capture: true,
+                ..
+            }
+        ));
+        assert_eq!(attempt.capture_failed(at), i == 0);
+        assert!(matches!(attempt.effect(), Effect::Hide));
+        attempt.complete(|_| panic!(), |config| !config.visible);
+        assert!(matches!(plan(at, true).effect(), Effect::Hide));
+        assert!(matches!(
+            plan(at + Duration::from_secs(29), false).effect(),
+            Effect::Idle
+        ));
+        assert!(!state.lock().unwrap().poll(true, at).island_telemetry_active);
+    }
+    let recovered = plan(now + Duration::from_secs(60), false);
+    assert!(matches!(recovered.effect(), Place { show: true, .. }));
+    recovered.complete(|_| true, |config| config.visible);
+    assert!(state.lock().unwrap().capture_retry_after.is_none());
+
+    let mut failed = plan(now + Duration::from_secs(61), true);
+    assert!(failed.capture_failed(now + Duration::from_secs(61)));
+    failed.complete(|_| true, |_| true);
+    state
+        .lock()
+        .unwrap()
+        .apply_synced_options(FishingOverlayOptions {
+            anti_capture: false,
+            ..options
+        });
+    assert!(matches!(
+        plan(now + Duration::from_secs(62), false).effect(),
+        Place {
+            show: true,
+            anti_capture: false,
+            ..
+        }
+    ));
 }

@@ -17,10 +17,24 @@ export function aggregatorWindowStartMs(endpoint: AggregatorEndpoint, now = Date
 export const normalizeStarCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 export const isValidStarCode = (value: string) => /^[A-Z0-9]{8}$/.test(value) && /[A-Z]/.test(value);
 
+const INTERNATIONAL_STAR_CODE_RE = /^[A-Z]{2,6}-[A-Z0-9]{6,16}$/;
+
+/**
+ * Normalizes a star code for read-only alerts/reminders across both CN (8-char alphanumeric)
+ * and international Gameta servers (e.g. `ASIA-XCRREENR`, `US-ABCD1234`, `EU-12AB34CD`).
+ */
+export function normalizeAlertStarCode(value: string): string {
+  const trimmed = value.normalize('NFKC').trim().toUpperCase();
+  if (INTERNATIONAL_STAR_CODE_RE.test(trimmed)) return trimmed;
+  const cn = normalizeStarCode(trimmed);
+  return isValidStarCode(cn) ? cn : '';
+}
+
 export const CROP_PRICE_RANGES: Readonly<Record<string, readonly [number, number]>> = {
-  '小麦': [6, 24], '辣椒': [6, 24], '水稻': [6, 24],
+  '小麦': [6, 24], '辣椒': [6, 24], '水稻': [6, 24], '大蒜': [6, 24], '火龙果': [6, 24],
   '番茄': [12, 48], '菠萝': [12, 48], '卷心菜': [12, 48], '玉米': [12, 48], '土豆': [12, 48],
   '甜瓜': [12, 48], '胡萝卜': [12, 48], '茄子': [12, 48], '黄瓜': [12, 48], '草莓': [12, 48],
+  '百香果': [12, 48], '蓝莓': [12, 48],
 };
 export function isValidCropPrice(crop: string, price: number) {
   const [min, max] = Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, crop) ? CROP_PRICE_RANGES[crop] : [0, 48];

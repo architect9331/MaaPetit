@@ -1,13 +1,16 @@
 use maapetit_config::{notification_channels, notification_preference, AppConfigState, Snapshot};
 use maapetit_notification::NotificationConfig;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+
+pub(super) type Target = (NotificationConfig, maapetit_config::NotificationGuard);
 
 pub(super) struct Plan {
     preference: Option<&'static str>,
     enabled_at: u64,
     event_at: Option<u64>,
     channels: HashMap<String, (u64, String)>,
+    desktop: Option<NotificationConfig>,
     weixin: Option<String>,
 }
 
@@ -56,13 +59,15 @@ impl Plan {
                 Some((id, (revision, target.kind)))
             })
             .collect();
-        if channels.is_empty() && weixin.is_none() {
+        let desktop = maapetit_notification::desktop::automatic();
+        if desktop.is_none() && channels.is_empty() && weixin.is_none() {
             return None;
         }
         Some(Self {
             preference,
             enabled_at: snapshot.notification_switch_revision("enable"),
             event_at: preference.map(|key| snapshot.notification_switch_revision(key)),
+            desktop,
             channels,
             weixin,
         })
@@ -75,6 +80,10 @@ impl Plan {
                 id: channel_id(key),
                 kind: kind.clone(),
             })
+            .chain(self.desktop.iter().map(|target| Recipient {
+                id: target.id.clone(),
+                kind: target.kind.clone(),
+            }))
             .chain(self.weixin.as_deref().map(|id| Recipient {
                 id: receipt_weixin_id(id),
                 kind: "clawbotLive".into(),
@@ -86,11 +95,13 @@ impl Plan {
         self,
         config: &AppConfigState,
         snapshot: &Snapshot,
-    ) -> Vec<NotificationConfig> {
+        current: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+    ) -> Vec<Target> {
         self.resolve_with_weixin(
             config,
             snapshot,
             maapetit_notification::weixin::automatic_recipient,
+            current,
         )
     }
 
@@ -99,7 +110,8 @@ impl Plan {
         config: &AppConfigState,
         snapshot: &Snapshot,
         weixin: impl FnOnce() -> Option<String>,
-    ) -> Vec<NotificationConfig> {
+        current: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+    ) -> Vec<Target> {
         if !self.enabled(snapshot) {
             return Vec::new();
         }
@@ -113,21 +125,40 @@ impl Plan {
             })
             .collect();
         let binding = weixin().filter(|id| Some(id) == self.weixin.as_ref());
+        let desktop = self.desktop.clone().filter(maapetit_notification::desktop::current);
         let latest = config.snapshot();
         if !self.enabled(&latest) {
             return Vec::new();
         }
+        // Keep the original internal key, including legacy indices. Never
+        // reconstruct permission from the public receipt ID or a new address.
+        let plan = Arc::new(self);
+        let current = Arc::new(current);
         opened
             .into_iter()
-            .filter(|(key, _)| self.unchanged(&latest, key))
-            .map(|(_, target)| target)
+            .filter(|(key, _)| plan.unchanged(&latest, key))
+            .map(|(key, target)| (Some(key), target))
+            .chain(desktop.map(|target| (None, target)))
             .chain(binding.and_then(|id| {
-                serde_json::from_value(serde_json::json!({
+                let target = serde_json::from_value(serde_json::json!({
                     "type": "clawbotLive",
                     "id": id,
                 }))
-                .ok()
+                .ok()?;
+                Some((None, target))
             }))
+            .map(|(key, target)| {
+                let plan = Arc::clone(&plan);
+                let current = Arc::clone(&current);
+                let guard = config.notification_guard(move |snapshot| {
+                    plan.enabled(snapshot)
+                        && key
+                            .as_deref()
+                            .is_none_or(|key| plan.unchanged(snapshot, key))
+                        && current(snapshot)
+                });
+                (target, guard)
+            })
             .collect()
     }
 
@@ -141,9 +172,11 @@ impl Plan {
     }
 
     fn unchanged(&self, snapshot: &Snapshot, key: &str) -> bool {
-        self.channels
-            .get(key)
-            .is_some_and(|(revision, _)| *revision == snapshot.notification_channel_revision(key))
+        self.channels.get(key).is_some_and(|(revision, _)| {
+            *revision == snapshot.notification_channel_revision(key)
+                && (*revision != 0
+                    || notification_channels(notification(snapshot)).any(|(id, _)| id == key))
+        })
     }
 }
 
@@ -162,16 +195,21 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
         return None;
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
-    if id.starts_with("legacy:") {
-        opened["id"] = Value::String(channel_id(id));
-    }
+    // Open with the original AAD first. The projected ID is only for receipts.
+    opened["id"] = Value::String(channel_id(id));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
 }
 
 fn channel_id(key: &str) -> String {
     if let Some(id) = key.strip_prefix("id:") {
-        id.to_owned()
+        // Escape both namespaces so an explicit ID cannot impersonate a legacy
+        // slot or another escaped ID. Keep ordinary IDs compatible with old hosts.
+        if id.starts_with("__legacy_channel_idx_") || id.starts_with("__explicit__:") {
+            format!("__explicit__:{id}")
+        } else {
+            id.to_owned()
+        }
     } else {
         format!(
             "__legacy_channel_idx_{}__",
@@ -212,12 +250,12 @@ mod tests {
             let collect = |before: &str, after: &str| {
                 Plan::capture_with_weixin(&config, &snapshot, preference, || Some(before.into()))
                     .unwrap()
-                    .resolve_with_weixin(&config, &snapshot, || Some(after.into()))
+                    .resolve_with_weixin(&config, &snapshot, || Some(after.into()), |_| true)
             };
             let accepted = collect("bound-b:0", "bound-b:0");
             assert_eq!(accepted.len(), 1);
-            assert_eq!(accepted[0].kind, "clawbotLive");
-            assert_eq!(receipt_weixin_id(&accepted[0].id), "bound-b");
+            assert_eq!(accepted[0].0.kind, "clawbotLive");
+            assert_eq!(receipt_weixin_id(&accepted[0].0.id), "bound-b");
             assert!(collect("bound-a:0", "bound-b:0").is_empty());
             assert!(collect("bound-a:0", "bound-a:2").is_empty());
         }
@@ -261,16 +299,159 @@ mod tests {
         let rev = config.commit(0, settings(true)).unwrap();
         let snapshot = config.snapshot();
         let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
-        let targets = plan.resolve_with_weixin(&config, &snapshot, || {
-            let rev = config.commit(rev, settings(false)).unwrap();
-            config.commit(rev, settings(true)).unwrap();
-            None
-        });
+        let targets = plan.resolve_with_weixin(
+            &config,
+            &snapshot,
+            || {
+                let rev = config.commit(rev, settings(false)).unwrap();
+                config.commit(rev, settings(true)).unwrap();
+                None
+            },
+            |_| true,
+        );
         assert_eq!(
-            targets.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            targets
+                .iter()
+                .map(|(c, _)| c.id.as_str())
+                .collect::<Vec<_>>(),
             ["b"]
         );
         drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn queued_targets_keep_only_their_original_grants_at_submission() {
+        use axum::{extract::OriginalUri, response::Redirect, routing::post, Router};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let router = Router::new()
+            .route(
+                "/redirect",
+                post(|| async { Redirect::temporary("/other") }),
+            )
+            .fallback(post(move |uri: OriginalUri| async move {
+                tx.send(uri.path().to_owned()).unwrap();
+            }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&root, &root));
+        let hook = |id: &str| json!({"id":id,"type":"customWebhook","url":format!("{base}/{id}"),"body":"{}"});
+        let settings = json!({
+            "version":"1.0","instances":[],
+            "settings":{"externalNotification":{
+                "delivery":{"enable":true,"sendOnRadiantCatch":true},
+                "configs":[hook("a"), hook("b")]
+            }}
+        });
+        let save = |value| config.commit(config.snapshot().revision, value).unwrap();
+        for (edit, expected) in [
+            ("unchanged", vec!["/a", "/b"]),
+            ("off", vec![]),
+            ("off_on", vec![]),
+            ("event_off_on", vec![]),
+            ("disable_a", vec!["/b"]),
+            ("replace_restore", vec!["/b"]),
+            ("rename_add", vec!["/a", "/b"]),
+        ] {
+            save(settings.clone());
+            let snapshot = config.snapshot();
+            let plan =
+                Plan::capture_with_weixin(&config, &snapshot, Some("sendOnRadiantCatch"), || None)
+                    .unwrap();
+            let targets = plan.resolve_with_weixin(&config, &snapshot, || None, |_| true);
+            // The original targets are already prepared. Do not resolve again.
+            let mut next = settings.clone();
+            let notification = &mut next["settings"]["externalNotification"];
+            match edit {
+                "off" | "off_on" => notification["delivery"]["enable"] = json!(false),
+                "event_off_on" => notification["delivery"]["sendOnRadiantCatch"] = json!(false),
+                "disable_a" => notification["configs"][0]["enabled"] = json!(false),
+                "replace_restore" => notification["configs"][0]["url"] = json!(format!("{base}/x")),
+                "rename_add" => {
+                    notification["configs"][0]["name"] = json!("renamed");
+                    notification["configs"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(hook("new"));
+                }
+                _ => {}
+            }
+            save(next);
+            if matches!(edit, "off_on" | "event_off_on" | "replace_restore") {
+                save(settings.clone());
+            }
+            let results =
+                crate::delivery::dispatch(targets, "test".into(), "ok".into(), None).await;
+            assert_eq!(results.len(), 2);
+            for result in results {
+                let (id, _, evidence) = result.evidence();
+                let receipt = serde_json::to_value(evidence).unwrap();
+                if expected.contains(&format!("/{id}").as_str()) {
+                    assert!(result.accepted(), "{edit} {id}");
+                } else {
+                    assert_eq!(receipt["status"], "not_attempted", "{edit} {id}");
+                    assert_eq!(receipt["currentSegment"]["state"], "not_started");
+                }
+            }
+            let mut seen = Vec::new();
+            while let Ok(path) = rx.try_recv() {
+                seen.push(path);
+            }
+            seen.sort();
+            assert_eq!(seen, expected, "{edit}");
+        }
+        let mut redirect = settings.clone();
+        redirect["settings"]["externalNotification"]["configs"] = json!([hook("redirect")]);
+        save(redirect);
+        let snapshot = config.snapshot();
+        let targets = Plan::capture_with_weixin(&config, &snapshot, None, || None)
+            .unwrap()
+            .resolve_with_weixin(&config, &snapshot, || None, |_| true);
+        let results = crate::delivery::dispatch(targets, "test".into(), "ok".into(), None).await;
+        assert!(!results[0].accepted());
+        assert!(
+            rx.try_recv().is_err(),
+            "a redirect must not replay the POST"
+        );
+        let sample = serde_json::from_value(hook("redirect")).unwrap();
+        let manual = maapetit_notification::test_external_notification_v2(sample, None).await;
+        assert!(manual.accepted());
+        assert_eq!(rx.try_recv().unwrap(), "/other");
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn final_check_observes_saves_during_the_runtime_probe() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&root, &root));
+        for revoke in [false, true] {
+            let host = Arc::clone(&config);
+            let probes = AtomicUsize::new(0);
+            let guard = config.notification_guard(move |snapshot| {
+                if snapshot.value["settings"]["revoked"] == true {
+                    return false;
+                }
+                let probe = probes.fetch_add(1, Ordering::Relaxed);
+                if probe < 3 {
+                    let value = json!({
+                        "version":"1.0","instances":[],
+                        "settings":{"name":probe,"revoked":revoke}
+                    });
+                    host.commit(snapshot.revision, value).unwrap();
+                }
+                true
+            });
+            assert_eq!(guard.try_start(|| true, || true), (!revoke).then_some(true));
+        }
+        let guard = config.notification_guard(|_| true);
+        assert!(guard.try_start(|| false, || ()).is_none());
+        drop(config);
+        assert!(guard.try_start(|| true, || ()).is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -294,13 +475,15 @@ mod tests {
         let rev = config.commit(rev, settings(true, false)).unwrap();
         let rev = config.commit(rev, settings(true, true)).unwrap();
         let snapshot = config.snapshot();
-        assert!(catch.resolve(&config, &snapshot).is_empty());
-        assert_eq!(progress.resolve(&config, &snapshot).len(), 1);
+        assert!(catch.resolve(&config, &snapshot, |_| true).is_empty());
+        assert_eq!(progress.resolve(&config, &snapshot, |_| true).len(), 1);
         let progress = Plan::capture(&config, &snapshot, None).unwrap();
         let rev = config.commit(rev, settings(false, true)).unwrap();
         assert!(Plan::capture(&config, &config.snapshot(), None).is_none());
         config.commit(rev, settings(true, true)).unwrap();
-        assert!(progress.resolve(&config, &config.snapshot()).is_empty());
+        assert!(progress
+            .resolve(&config, &config.snapshot(), |_| true)
+            .is_empty());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
     }

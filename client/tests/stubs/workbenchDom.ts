@@ -2,7 +2,7 @@
 // event APIs used by ReactDOM so reconciliation can be exercised without a new dependency.
 type Listener = (event: WorkbenchEvent) => void;
 
-class WorkbenchEvent {
+export class WorkbenchEvent {
   target: WorkbenchNode | null = null;
   defaultPrevented = false;
   propagationStopped = false;
@@ -113,12 +113,27 @@ export class WorkbenchElement extends WorkbenchNode {
   get value() { return this.inputValue; }
   set value(value: string) { this.inputValue = String(value); }
   get options() { return this.elements('option'); }
+  get tabIndex() { return Number(this.getAttribute('tabindex') ?? 0); }
+  matches(selector: string) { return selector === ':disabled' && this.getAttribute('disabled') !== null; }
   get className() { return this.getAttribute('class') ?? ''; }
   getAttribute(name: string) { return this.attributes.get(name) ?? null; }
   setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
   setAttributeNS(_namespace: string, name: string, value: string) { this.setAttribute(name, value); }
   removeAttribute(name: string) { this.attributes.delete(name); }
   getClientRects() { return this.isConnected ? [{ width: 1, height: 1 }] : []; }
+  clientWidth = 0;
+  clientHeight = 0;
+  closest(selector: string): WorkbenchElement | null {
+    let current: WorkbenchElement | null = this;
+    while (current) {
+      if (
+        (selector === '.has-background-image' && current.className.split(/\s+/).includes('has-background-image'))
+        || (selector === '[data-mp-blocking-modal="true"]' && current.getAttribute('data-mp-blocking-modal') === 'true')
+      ) return current;
+      current = current.parentNode instanceof WorkbenchElement ? current.parentNode : null;
+    }
+    return null;
+  }
   focus() { this.ownerDocument!.activeElement = this; }
 
   elements(tag?: string): WorkbenchElement[] {

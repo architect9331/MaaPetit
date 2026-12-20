@@ -20,6 +20,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
 from maapetit.agent.game_view import (
     clamp_hs, click_hud, desquash_frame, horizontal_scale_of, ocr_roi, scale_swipe_x, squash_box, squash_xy,
 )
@@ -1194,6 +1195,18 @@ def locate_map_player(
     if hs < 0.999:
         detections = [_squash_detection(det, hs) for det in detections]
     primary = _select_primary(detections, target_name)
+    if (orig_w, orig_h) == (1280, 720) and video_annotations.listening():
+        boxes, details = [], []
+        for det in detections:
+            if det.nameplate_bbox is not None:
+                boxes.append(det.nameplate_bbox)
+                label = video_annotations.Label.TARGET if det is primary else video_annotations.Label.MAP
+                details.append((label, det.confidence * 1000))
+            for arrow in (det.orange_arrow, det.white_arrow):
+                if arrow is not None:
+                    boxes.append(arrow.bbox)
+                    details.append((video_annotations.Label.ARROW, arrow.confidence * 1000))
+        video_annotations.publish("boxes", boxes, details=details)
     state = primary.state if primary is not None else MapPlayerLocateState.NOT_FOUND
     return MapPlayerLocateFrameResult(
         state=state,

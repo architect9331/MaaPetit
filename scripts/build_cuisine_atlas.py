@@ -1,4 +1,11 @@
-"""Build the local cooking ingredient recognition atlas from the handbook icon index."""
+"""Build the local cooking recognition atlases from the handbook icon index.
+
+Without options: the ingredient atlas (``cuisine_ingredient_icons.npz``) and the slot lists.
+With ``--dishes``: the dish atlas (``cuisine_dish_icons.npz``, one 72x72 RGBA picture per
+recipe id), which names recipe-list cards from their picture in any client language.
+``--dishes --from FILE`` builds it from a JSON of base64 PNGs (``{"icons": {id: png}}``)
+saved earlier, for machines that cannot reach the wiki.
+"""
 import concurrent.futures
 import json
 from pathlib import Path
@@ -19,6 +26,45 @@ def report_missing(slots, names):
     for item in missing:
         print(f"  - {item}")
     return missing
+
+
+WIKI = "https://patchwiki.biligame.com/images/xbgd/"
+DISH_SIZE = 72
+
+
+def build_dishes(saved: Path | None = None):
+    import base64
+
+    recipes = [item["id"] for item in json.loads((DATA / "cuisine_recipes.json").read_text(encoding="utf-8"))]
+    if saved is not None:
+        stored = json.loads(saved.read_text(encoding="utf-8"))["icons"]
+        blobs = {name: base64.b64decode(stored[name]) for name in recipes if name in stored}
+    else:
+        paths = json.loads((ROOT / "client/src/data/aggregatorWikiIcons.json").read_text(encoding="utf-8"))
+
+        def fetch(name):
+            path = paths.get(name)
+            if not path:
+                return name, None
+            for _ in range(3):
+                try:
+                    with urlopen(WIKI + path, timeout=15) as response:
+                        return name, response.read()
+                except OSError:
+                    continue
+            return name, None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            blobs = {name: blob for name, blob in pool.map(fetch, recipes) if blob}
+    icons = []
+    for name in recipes:
+        blob = blobs.get(name)
+        icon = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_UNCHANGED) if blob else None
+        if icon is None or icon.ndim != 3 or icon.shape[2] != 4:
+            raise RuntimeError(f"Missing dish picture: {name}. Existing files were not replaced.")
+        icons.append(cv2.resize(icon, (DISH_SIZE, DISH_SIZE), interpolation=cv2.INTER_AREA))
+    np.savez_compressed(DATA / "cuisine_dish_icons.npz", names=np.array(recipes), icons=np.stack(icons))
+    print(f"Dish pictures: {len(icons)}/{len(recipes)}")
 
 
 def build():
@@ -70,7 +116,12 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-missing", action="store_true", help="List missing templates without rebuilding")
-    if parser.parse_args().check_missing:
+    parser.add_argument("--dishes", action="store_true", help="Build the dish picture atlas instead")
+    parser.add_argument("--from", dest="saved", type=Path, help="With --dishes: a saved JSON of base64 PNGs")
+    args = parser.parse_args()
+    if args.dishes:
+        build_dishes(args.saved)
+    elif args.check_missing:
         slots = json.loads((DATA / "cuisine_slot_items.json").read_text(encoding="utf8"))
         with np.load(DATA / "cuisine_ingredient_icons.npz") as atlas:
             report_missing(slots, atlas["names"].tolist())

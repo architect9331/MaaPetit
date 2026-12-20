@@ -29,7 +29,10 @@ export function gameKeyName(code: string): string | null {
   return NAMED_KEYS[code] ?? null;
 }
 
-export function GameKeyInput({ value, onChange, placeholder, disabled, className }: {
+export function GameKeyInput({ value, onChange, placeholder, disabled, className, ariaLabel, describedBy, hasError }: {
+  ariaLabel?: string;
+  describedBy?: string;
+  hasError?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -166,8 +169,10 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         placeholder={placeholder}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        aria-label={t('gameKeyInput.ariaLabel')}
-        className="w-full min-w-0 px-3 py-1.5 text-sm rounded-lg border bg-bg-secondary text-text-primary border-border focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20"
+        aria-label={ariaLabel || t('gameKeyInput.ariaLabel')}
+        aria-describedby={describedBy}
+        aria-invalid={hasError || undefined}
+        className="w-full min-w-0 px-3 py-1.5 text-sm rounded-lg border bg-bg-secondary text-text-primary border-border mp-field"
       />
       <button
         type="button"

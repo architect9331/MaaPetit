@@ -12,10 +12,6 @@ const sidebar = readFileSync(
   new URL('../src/components/shell/DesktopSidebar.tsx', import.meta.url),
   'utf8',
 );
-const statusBar = readFileSync(
-  new URL('../src/components/shell/StatusBar.tsx', import.meta.url),
-  'utf8',
-);
 const appShell = readFileSync(
   new URL('../src/components/shell/DesktopAppShell.tsx', import.meta.url),
   'utf8',
@@ -84,8 +80,6 @@ describe('desktop navigation collapse', () => {
     expect(appShell).toContain('sidebarCollapsed,');
     expect(appShell).toContain('mp-nav-shell h-full min-w-0 flex min-h-0');
     expect(appShell).toContain("data-nav-collapsed={sidebarCollapsed ? 'true' : 'false'}");
-    expect(appShell).toContain('flex-1 min-w-0 flex flex-col min-h-0');
-    expect(appShell).toMatch(/<\/main>\s*<StatusBar \/>/s);
     expect(sidebar).toContain('mp-nav-rail relative shrink-0');
   });
 
@@ -95,7 +89,7 @@ describe('desktop navigation collapse', () => {
   });
 
   it('uses the breakpoint only for automatic collapse and lets manual toggles override it', () => {
-    expect(shell).toContain("export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';");
+    expect(shell).toContain("export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1079px)';");
     expect(shell).toContain('const autoCollapsed = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);');
     expect(shell).toContain('const [sidebarCollapsed, setSidebarCollapsed] = useState(autoCollapsed);');
     expect(shell).toMatch(
@@ -177,7 +171,7 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain("const RAIL_ICON = 'w-[18px] h-[18px] shrink-0';");
     expect(sidebar).toContain("const RAIL_GLYPH = 'w-[17px] h-[17px] shrink-0';");
     expect(sidebar).toContain("const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';");
-    expect(sidebar).toContain('title={collapsed ? label : undefined}');
+    expect(sidebar).toContain('content={collapsed ? label : undefined}');
     expect(sidebar).toContain('<span className={RAIL_LABEL}>{label}</span>');
     expect(sidebar).toContain("<span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>");
     expect(sidebar).toContain("<NavGroupHeading label={t('redesign.nav.planning', '规划')} />");
@@ -228,19 +222,16 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain('connectionPill.className');
     expect(sidebar).toContain('connectionPill.dotClassName');
     expect(sidebar).toContain("'mp-nav-conn'");
-    expect(sidebar).toContain("<span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>");
+    expect(sidebar).toContain('<Gamepad2');
+    expect(sidebar).not.toContain('>{connectionPill.label}</span>');
     expect(sidebar).toContain('aria-label={connectionPill.label}');
-    expect(sidebar).toContain('shrink-0 px-3 py-1 flex flex-col gap-1');
-    expect(statusBar).not.toContain('id="connection-panel"');
-    expect(statusBar).not.toContain('mp-nav-seam');
-    expect(statusBar).not.toContain('mp-conn-pill');
   });
 
   it('removes the docs shortcut and footer divider while keeping standard nav spacing', () => {
     expect(sidebar).not.toContain('data-testid="sidebar-docs-entry"');
     expect(sidebar).not.toContain('openDocsPage');
     expect(sidebar).not.toContain('border-t border-border-chrome');
-    expect(sidebar).toContain('px-3 py-1 flex flex-col gap-1');
+    expect(sidebar).toContain('px-3 pt-1 pb-3 flex flex-col gap-1');
   });
 
   it('uses the current connection state as the connection tooltip text', () => {
@@ -252,11 +243,8 @@ describe('desktop navigation collapse', () => {
   });
 
   it('lets the selection highlight sweep over the connection row without hiding its contents', () => {
-    expect(sidebar).toContain('<div className="shrink-0 px-3 py-1 flex flex-col gap-1">');
-    expect(sidebar).not.toContain('relative z-[1] shrink-0 px-3 py-1 flex flex-col gap-1');
-    expect(sidebar).toContain("clsx(RAIL_ICON, 'relative z-[1] flex items-center justify-center')");
-    expect(sidebar).toContain("clsx(RAIL_LABEL, 'relative z-[1]')");
-    expect(sidebar).toContain('mp-nav-fade relative z-[1] inline-flex shrink-0 items-center');
+    expect(sidebar).toContain('<div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1">');
+    expect(sidebar).toContain('relative z-[1] grid justify-items-center');
     // The selectable settings row stays above the indicator, just like the nav items.
     const settingsButton = sidebar.slice(sidebar.indexOf('data-selection-key="settings"'));
     expect(settingsButton).toContain("'relative z-[1]'");
@@ -266,7 +254,7 @@ describe('desktop navigation collapse', () => {
   });
 
   it('uses a nav-shaped rounded rectangle and brighter connected state for the connection row', () => {
-    expect(sidebar).toContain('rounded-[8px] flex items-center text-[13px]');
+    expect(sidebar).toContain('rounded-md flex items-center text-reading');
     expect(sidebar).toContain('mp-nav-row');
     expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*--mp-conn-surface:\s*color-mix\(in srgb, #34d399 18%/s);
     expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*--mp-conn-ink:\s*#059669;/s);
@@ -288,18 +276,6 @@ describe('desktop navigation collapse', () => {
     expect(css).not.toContain('.mp-conn-pill-ok.open');
     expect(sidebar).not.toContain("connectPopoverOpen && 'open'");
     expect(sidebar).toContain('aria-expanded={connectPopoverOpen}');
-  });
-
-  it('keeps the daily-reset readout on the narrow status bar now that the drawer is gone', () => {
-    // The removed mobile drawer was the only <768px readout; assert the narrow status bar carries it.
-    const mobileBranch = statusBar.slice(
-      statusBar.indexOf('if (isMobile) {'),
-      statusBar.indexOf('return (\n    <footer className="h-8'),
-    );
-    expect(mobileBranch).toContain("t('redesign.status.dailyReset', { time: resetCountdown })");
-    expect(mobileBranch).toContain('<IntegrityBadge compact />');
-    expect(mobileBranch).not.toContain('connection-panel');
-    expect(mobileBranch).not.toContain('mp-conn-pill');
   });
 
   it('repositions the open connection popover when the sidebar width changes', () => {

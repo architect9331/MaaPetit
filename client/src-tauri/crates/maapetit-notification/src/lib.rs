@@ -13,11 +13,22 @@
 //! 普通开放平台机器人的主动推送已于 2025-04-21 下线，但扫码绑定的个人机器人对绑定者
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
+pub mod desktop;
+mod executor;
+mod qq;
+mod submission;
+mod webhook;
+pub use qq::{
+    qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
+};
+use qq::QqReceipt;
+use executor::deliver_batch;
+use submission::{Deadline, DeliveryProgress};
+
 pub mod weixin;
 pub mod qq_command_api;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -244,6 +255,8 @@ fn report_reqwest_error_throttled(
 /// 前端外部通知配置（与 TS `ExternalNotificationConfig` 联合类型对应，扁平结构 + type 判别）
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct NotificationConfig {
+    #[serde(skip)]
+    desktop: Option<desktop::Permit>,
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -310,11 +323,11 @@ impl NotificationConfig {
     pub fn valid_automatic_destination(&self) -> bool {
         let present = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
         match self.kind.as_str() {
-            "customWebhook" => {
-                ensure_http_url(self.url.as_deref().unwrap_or_default().trim()).is_ok()
-                    && parse_custom_headers(self.headers.as_deref().unwrap_or_default()).is_ok()
-                    && render_custom_body(self.body.as_deref().unwrap_or_default(), "", "", "").is_ok()
-            }
+            "customWebhook" => webhook::valid_destination(
+                self.url.as_deref().unwrap_or_default(),
+                self.headers.as_deref().unwrap_or_default(),
+                self.body.as_deref().unwrap_or_default(),
+            ),
             "qqBot" => present(self.app_id.as_deref())
                 && present(self.app_secret.as_deref())
                 && present(self.user_openid.as_deref()),
@@ -323,199 +336,8 @@ impl NotificationConfig {
     }
 }
 
-fn ensure_http_url(url: &str) -> Result<(), String> {
-    if (url.starts_with("https://") || url.starts_with("http://"))
-        && reqwest::Url::parse(url).is_ok_and(|url| url.has_host())
-    {
-        Ok(())
-    } else {
-        Err("地址需要以 http:// 或 https:// 开头".to_string())
-    }
-}
-
 fn status_error(status: reqwest::StatusCode) -> String {
     format!("服务返回 {}", status.as_u16())
-}
-
-/// 把标题 / 内容嵌入 JSON 字符串字面量时的转义：用 serde_json 生成字符串表示再去掉外层引号，
-/// 覆盖引号、反斜杠、Tab、CR、LF 及其他控制字符，且保留原始换行语义（\r 不丢弃）。
-fn escape_json_string(value: &str) -> String {
-    let serialized = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
-    serialized
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or("")
-        .to_string()
-}
-
-/// 检查模板中所有占位符是否都位于 JSON 字符串字面量内（跟踪引号与转义状态）。
-/// 占位符值是按 JSON 字符串内容转义的，放在字符串外会改变 JSON 结构或类型，一律拒绝。
-fn placeholders_inside_strings(template: &str) -> bool {
-    let bytes = template.as_bytes();
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if in_string => {
-                i += 2;
-                continue;
-            }
-            b'"' => in_string = !in_string,
-            b'{' if !in_string => {
-                for placeholder in ["{title}", "{content}", "{time}"] {
-                    if template[i..].starts_with(placeholder) {
-                        return false;
-                    }
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    true
-}
-
-const PLACEHOLDER_SENTINELS: [(&str, &str); 3] = [
-    ("{title}", "__MXU_PH_TITLE__"),
-    ("{content}", "__MXU_PH_CONTENT__"),
-    ("{time}", "__MXU_PH_TIME__"),
-];
-
-/// 单次扫描替换占位符：只替换模板中原本出现的占位符，已插入的值不再被扫描，
-/// 避免标题 / 正文里恰好含有「{time}」等字样时被二次替换。
-fn substitute_placeholders(template: &str, values: &[(&str, String)]) -> String {
-    let mut rendered = String::with_capacity(template.len());
-    let mut rest = template;
-    while !rest.is_empty() {
-        let mut matched = false;
-        for (placeholder, value) in values {
-            if let Some(tail) = rest.strip_prefix(placeholder) {
-                rendered.push_str(value);
-                rest = tail;
-                matched = true;
-                break;
-            }
-        }
-        if matched {
-            continue;
-        }
-        let ch_len = rest.chars().next().map_or(1, |c| c.len_utf8());
-        rendered.push_str(&rest[..ch_len]);
-        rest = &rest[ch_len..];
-    }
-    rendered
-}
-
-/// 占位符不得位于 JSON 键名中：先用哨兵值渲染并解析模板，任一键名包含哨兵即拒绝。
-/// 探针解析失败（模板本身结构不合法）时不在此处报错，交给最终 JSON 校验给出统一错误。
-fn placeholders_not_in_keys(template: &str) -> bool {
-    let values: Vec<(&str, String)> = PLACEHOLDER_SENTINELS
-        .iter()
-        .map(|(placeholder, sentinel)| (*placeholder, sentinel.to_string()))
-        .collect();
-    let probe = substitute_placeholders(template, &values);
-    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&probe) else {
-        return true;
-    };
-    fn key_contains_sentinel(value: &serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(map) => map.iter().any(|(key, child)| {
-                PLACEHOLDER_SENTINELS
-                    .iter()
-                    .any(|(_, sentinel)| key.contains(sentinel))
-                    || key_contains_sentinel(child)
-            }),
-            serde_json::Value::Array(items) => items.iter().any(key_contains_sentinel),
-            _ => false,
-        }
-    }
-    !key_contains_sentinel(&parsed)
-}
-
-/// 渲染 CustomWebhook 请求体：替换 {title} / {content} / {time} 后校验整体是合法 JSON。
-/// 模板约定：占位符必须位于 JSON 字符串值内（不能位于键名或字符串外）；替换后不是
-/// 合法 JSON 时拒绝发送并报错，错误信息不回显请求体内容（可能内嵌凭据）。
-fn render_custom_body(
-    body_template: &str,
-    title: &str,
-    content: &str,
-    time: &str,
-) -> Result<String, String> {
-    if !placeholders_inside_strings(body_template) {
-        return Err("请求体模板中的占位符必须位于 JSON 字符串值内".to_string());
-    }
-    if !placeholders_not_in_keys(body_template) {
-        return Err("请求体模板中的占位符不能位于 JSON 键名中".to_string());
-    }
-    let body = substitute_placeholders(
-        body_template,
-        &[
-            ("{title}", escape_json_string(title)),
-            ("{content}", escape_json_string(content)),
-            ("{time}", time.to_string()),
-        ],
-    );
-    if serde_json::from_str::<serde_json::Value>(&body).is_err() {
-        return Err("请求体模板替换后不是合法 JSON，请检查模板".to_string());
-    }
-    Ok(body)
-}
-
-/// 解析 CustomWebhook 请求头（每行「名称: 值」）。
-/// 非法行、空名称、重复名称（不区分大小写）都明确报错，只报行号 / 头名称，不回显头的值。
-fn parse_custom_headers(
-    headers: &str,
-) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>, String> {
-    let mut parsed = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for (index, line) in headers.lines().enumerate() {
-        let line_no = index + 1;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(2, ':');
-        let (Some(name), Some(value)) = (parts.next(), parts.next()) else {
-            return Err(format!("请求头第 {line_no} 行格式无效（应为「名称: 值」）"));
-        };
-        let name = name.trim();
-        let name_parsed = reqwest::header::HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| format!("请求头第 {line_no} 行名称无效"))?;
-        if !seen.insert(name.to_ascii_lowercase()) {
-            return Err(format!("请求头第 {line_no} 行名称重复"));
-        }
-        let value_parsed = reqwest::header::HeaderValue::from_str(value.trim())
-            .map_err(|_| format!("请求头第 {line_no} 行的值无效"))?;
-        parsed.push((name_parsed, value_parsed));
-    }
-    Ok(parsed)
-}
-
-/// 自定义 Webhook：POST JSON，Body 模板支持 {title} / {content} / {time}，Headers 每行 "名称: 值"
-fn custom_webhook_request(
-    client: &reqwest::Client,
-    config: &NotificationConfig,
-    title: &str,
-    content: &str,
-) -> Result<reqwest::Request, String> {
-    let url = config.url.as_deref().unwrap_or("").trim();
-    let body_template = config.body.as_deref().unwrap_or("");
-    if url.is_empty() || body_template.trim().is_empty() {
-        return Err("Webhook 地址或请求体模板为空".to_string());
-    }
-    ensure_http_url(url)?;
-    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let body = render_custom_body(body_template, title, content, &now)?;
-    let headers = parse_custom_headers(config.headers.as_deref().unwrap_or(""))?;
-
-    let mut request = client.post(url).body(body);
-    request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-
-    request
-        .build()
-        .map_err(|_| "Webhook 请求配置无效".to_string())
 }
 
 // ---------- QQ 官方机器人（OpenClaw 扫码绑定个人机器人，C2C 私聊） ----------
@@ -528,10 +350,9 @@ fn custom_webhook_request(
 // 本期只做 C2C 私聊；群聊需网关事件发现 group_openid，后续与 WebSocket 网关一并实现。
 
 const QQ_PORTAL_BASE_URL: &str = "https://q.qq.com";
-const QQ_API_BASE_URL: &str = "https://api.sgroup.qq.com";
-const QQ_TOKEN_URL: &str = "https://bots.qq.com/app/getAppAccessToken";
+
 const QQ_BIND_TTL: Duration = Duration::from_secs(5 * 60);
-const QQ_TEXT_CHUNK_LIMIT: usize = 3800;
+
 const QQ_USER_AGENT: &str = "MaaPetit QQ Official Bot";
 
 struct QqBindSession {
@@ -544,11 +365,6 @@ struct QqBindSession {
 
 static QQ_BIND_SESSIONS: LazyLock<Mutex<HashMap<String, QqBindSession>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static QQ_MSG_SEQ: AtomicU64 = AtomicU64::new(0);
-/// (app_id, access_token, 到期时刻)；绑定凭据变更时按 app_id 不匹配自然失效
-static QQ_TOKEN_CACHE: LazyLock<Mutex<Option<(String, String, Instant)>>> =
-    LazyLock::new(|| Mutex::new(None));
-
 fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
     ["code", "retcode", "errcode", "errno"]
         .iter()
@@ -870,93 +686,6 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
     }
 }
 
-fn next_qq_msg_seq() -> u64 {
-    (QQ_MSG_SEQ.fetch_add(1, Ordering::SeqCst) % 0xFFFF_FFFF) + 1
-}
-
-/// 换取并缓存 access_token（按 expires_in 缓存，提前 60 秒失效）。
-async fn qq_access_token(
-    client: &reqwest::Client,
-    token_url: &str,
-    app_id: &str,
-    app_secret: &str,
-) -> Result<String, String> {
-    if let Ok(cache) = QQ_TOKEN_CACHE.lock() {
-        if let Some((cached_app, token, expires_at)) = cache.as_ref() {
-            if cached_app == app_id && *expires_at > Instant::now() + Duration::from_secs(60) {
-                return Ok(token.clone());
-            }
-        }
-    }
-    let response = client
-        .post(token_url)
-        .header("User-Agent", QQ_USER_AGENT)
-        .json(&serde_json::json!({ "appId": app_id, "clientSecret": app_secret }))
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| {
-            report_reqwest_error(
-                NotificationOperation::QqToken,
-                RequestStage::RequestSend,
-                &error,
-                error.status().map(|status| status.as_u16()),
-            )
-        })?;
-    let status = response.status().as_u16();
-    let value: serde_json::Value = response.json().await.map_err(|error| {
-        report_reqwest_error(
-            NotificationOperation::QqToken,
-            RequestStage::ResponseRead,
-            &error,
-            Some(status),
-        )
-    })?;
-    if let Some(token) = value
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .filter(|t| !t.is_empty())
-    {
-        let expires_in = value
-            .get("expires_in")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
-            .unwrap_or(7200);
-        if let Ok(mut cache) = QQ_TOKEN_CACHE.lock() {
-            *cache = Some((
-                app_id.to_string(),
-                token.to_string(),
-                Instant::now()
-                    .checked_add(Duration::from_secs(expires_in))
-                    .unwrap_or_else(Instant::now),
-            ));
-        }
-        return Ok(token.to_string());
-    }
-    Err("QQ 官方机器人获取 access_token 失败".into())
-}
-
-fn chunk_text(text: &str, limit: usize) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= limit {
-        return vec![text.to_string()];
-    }
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    while start < chars.len() {
-        let mut end = (start + limit).min(chars.len());
-        if end < chars.len() {
-            if let Some(pos) = chars[start..end].iter().rposition(|&c| c == '\n') {
-                if pos > limit / 2 {
-                    end = start + pos + 1;
-                }
-            }
-        }
-        chunks.push(chars[start..end].iter().collect());
-        start = end;
-    }
-    chunks
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DeliveryStatus {
@@ -1009,9 +738,12 @@ enum DeliveryCode {
     QqRejected,
     QqResponseUnconfirmed,
     WeixinCandidate,
+    WeixinTooLong,
     WeixinRevoked,
     WeixinChanged,
     WeixinRejected,
+    DesktopUnavailable,
+    DesktopUnconfirmed,
     WeixinUnconfirmed,
     ResponseReadFailed,
     Interrupted,
@@ -1043,6 +775,11 @@ pub struct DeliveryEvidence {
 }
 
 impl DeliveryEvidence {
+    /// Only bounded enums and counts may enter diagnostics, never the legacy fields.
+    pub fn diagnostic(&self) -> String {
+        serde_json::to_string(self).expect("typed delivery evidence is serializable")
+    }
+
     pub fn interrupted() -> Self {
         Self {
             status: DeliveryStatus::Unknown,
@@ -1089,671 +826,17 @@ impl ChannelDeliveryResult {
     }
 }
 
-type Failure = (DeliveryCode, String);
-type Deadline = tokio::time::Instant;
-type Progress = Arc<Mutex<DeliveryProgress>>;
-
-#[derive(Default)]
-struct DeliveryProgress {
-    phase: DeliveryPhase,
-    accepted: usize,
-    total: Option<usize>,
-    segment: CurrentSegment,
-    failure: Option<Failure>,
-}
-
-impl DeliveryProgress {
-    fn prepare(&mut self, index: usize, total: usize, phase: DeliveryPhase) {
-        self.total = Some(total);
-        self.phase = phase;
-        self.segment = CurrentSegment {
-            index: Some(index),
-            state: SegmentState::NotStarted,
-        };
-    }
-
-    fn advance(&mut self, phase: DeliveryPhase) {
-        self.phase = phase;
-        if matches!(phase, DeliveryPhase::Send) {
-            self.segment.state = SegmentState::InFlight;
-        }
-    }
-
-    fn finish(&mut self, result: Result<(), Failure>) {
-        if let Err((code, message)) = result {
-            // Only explicit rejections resolve an in-flight segment. A lost
-            // response must remain unknown to prevent unsafe automatic retries.
-            if matches!(code, DeliveryCode::QqRejected | DeliveryCode::WebhookHttpError | DeliveryCode::WeixinRevoked | DeliveryCode::WeixinRejected) {
-                self.segment.state = SegmentState::Rejected;
-            }
-            self.failure = Some((code, message));
-        }
-    }
-
-    fn accept(&mut self) {
-        self.accepted += 1;
-        self.segment.state = SegmentState::Accepted;
-        if self.total == Some(self.accepted) {
-            self.phase = DeliveryPhase::Finished;
-        }
-    }
-
-    fn snapshot(&self, config: &NotificationConfig, timed_out: bool) -> ChannelDeliveryResult {
-        let mut current_segment = self.segment;
-        let status = if current_segment.state == SegmentState::InFlight {
-            current_segment.state = SegmentState::Unknown;
-            DeliveryStatus::Unknown
-        } else if self.total == Some(self.accepted) && self.accepted > 0 {
-            DeliveryStatus::Accepted
-        } else if self.accepted > 0 {
-            DeliveryStatus::Partial
-        } else if self
-            .failure
-            .as_ref()
-            .is_some_and(|(code, _)| !matches!(code, DeliveryCode::Deadline))
-        {
-            DeliveryStatus::Failed
-        } else {
-            DeliveryStatus::NotAttempted
-        };
-        let error = match status {
-            DeliveryStatus::Accepted => None,
-            DeliveryStatus::Unknown => {
-                let detail = match &self.failure {
-                    Some((DeliveryCode::WeixinUnconfirmed, detail)) => detail.as_str(),
-                    _ => "",
-                };
-                Some(format!("{detail}投递结果未知，请先确认是否收到，以免重复发送。"))
-            }
-            DeliveryStatus::Partial => {
-                let mut summary =
-                    format!("部分受理（{} 段）。请先核对已收到的内容。", self.accepted);
-                if let Some((DeliveryCode::QqRejected, detail)) = &self.failure {
-                    summary.push_str(detail);
-                }
-                Some(summary)
-            }
-            DeliveryStatus::NotAttempted => Some("投递已截止或中止，尚未发起消息请求。".into()),
-            DeliveryStatus::Failed => self.failure.as_ref().map(|(_, message)| message.clone()),
-        };
-        let safe_error_code = (status != DeliveryStatus::Accepted).then(|| {
-            self.failure
-                .as_ref()
-                .map(|(code, _)| *code)
-                .unwrap_or(if timed_out {
-                    DeliveryCode::Deadline
-                } else {
-                    DeliveryCode::Interrupted
-                })
-        });
-        ChannelDeliveryResult {
-            legacy: NotificationChannelResult {
-                id: config.id.clone(),
-                kind: config.kind.clone(),
-                success: status == DeliveryStatus::Accepted,
-                error,
-            },
-            status,
-            phase: self.phase,
-            accepted_segments: self.accepted,
-            total_segments: self.total,
-            current_segment,
-            safe_error_code,
-        }
-    }
-}
-
-async fn before_deadline<F: std::future::Future>(
-    deadline: Deadline,
-    future: F,
-) -> Result<F::Output, Failure> {
-    let timeout = || (DeliveryCode::Deadline, "通知投递超时".to_string());
-    if Deadline::now() >= deadline {
-        return Err(timeout());
-    }
-    let result = tokio::time::timeout_at(deadline, future).await;
-    if Deadline::now() >= deadline {
-        return Err(timeout());
-    }
-    result.map_err(|_| timeout())
-}
-
-fn request_deadline(deadline: Deadline) -> Deadline {
-    deadline.min(Deadline::now() + Duration::from_secs(CHANNEL_TIMEOUT_SECS))
-}
-
-async fn send_request(
-    operation: NotificationOperation,
-    client: &reqwest::Client,
-    request: reqwest::Request,
-    deadline: Deadline,
-    progress: &Progress,
-) -> Result<reqwest::Response, Failure> {
-    before_deadline(deadline, async {
-        {
-            let mut progress = progress.lock().unwrap();
-            progress.advance(DeliveryPhase::Send);
-        }
-        client.execute(request).await
-    })
-    .await?
-    .map_err(|error| {
-        report_reqwest_error(operation, RequestStage::RequestSend, &error, None);
-        (DeliveryCode::RequestFailed, "消息请求结果未知".into())
-    })
-}
-
-async fn send_webhook(
-    config: &NotificationConfig,
-    title: &str,
-    content: &str,
-    deadline: Deadline,
-    progress: &Progress,
-) -> Result<(), Failure> {
-    let operation = NotificationOperation::CustomWebhook;
-    let client = reqwest::Client::builder().build().map_err(|error| {
-        (
-            DeliveryCode::ClientInit,
-            report_reqwest_error(operation, RequestStage::ClientBuild, &error, None),
-        )
-    })?;
-    let url = config.url.as_deref().unwrap_or("").trim();
-    ensure_http_url(url).map_err(|error| (DeliveryCode::InvalidUrl, error))?;
-    let request = custom_webhook_request(&client, config, title, content)
-        .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
-    {
-        let mut progress = progress.lock().unwrap();
-        progress.prepare(1, 1, DeliveryPhase::Connect);
-    }
-    let response = send_request(
-        operation,
-        &client,
-        request,
-        request_deadline(deadline),
-        progress,
-    )
-    .await?;
-    let mut progress = progress.lock().unwrap();
-    progress.advance(DeliveryPhase::Response);
-    if response.status().is_success() {
-        progress.accept();
-        Ok(())
-    } else {
-        // A Webhook rejection is scoped to HTTP status, independently of downstream delivery.
-        Err((DeliveryCode::WebhookHttpError, status_error(response.status())))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct QqService<'a> {
-    token_url: &'a str,
-    api_url: &'a str,
-}
-
-const QQ_SERVICE: QqService<'static> = QqService {
-    token_url: QQ_TOKEN_URL,
-    api_url: QQ_API_BASE_URL,
-};
-
-// Named fields reject duplicate receipt keys. Missing error codes are equivalent to zero,
-// while an explicitly supplied null or other malformed value leaves delivery unconfirmed.
-#[derive(Deserialize)]
-struct QqReceipt {
-    id: Option<serde_json::Value>,
-    timestamp: Option<serde_json::Value>,
-    #[serde(default = "zero_qq_code")]
-    code: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    retcode: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    errcode: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    errno: serde_json::Value,
-}
-
-fn zero_qq_code() -> serde_json::Value {
-    0.into()
-}
-
-impl QqReceipt {
-    fn codes(&self) -> [&serde_json::Value; 4] {
-        [&self.code, &self.retcode, &self.errcode, &self.errno]
-    }
-
-    fn confirms_acceptance(&self) -> bool {
-        self.has_message_id()
-            && self.timestamp.as_ref().is_some_and(|time| {
-                time.is_i64() || time.as_str().is_some_and(|time| !time.trim().is_empty())
-            })
-            && self
-                .codes()
-                .iter()
-                .all(|code| code.as_i64() == Some(0) || code.as_str() == Some("0"))
-    }
-
-    fn has_message_id(&self) -> bool {
-        self.id
-            .as_ref()
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty())
-    }
-
-    fn rejection_code(&self) -> Option<i64> {
-        let code = self
-            .codes()
-            .into_iter()
-            .filter_map(parse_qq_receipt_code)
-            .find(|code| *code != 0)?;
-        (!self.has_message_id()
-            && self.codes().into_iter().all(|value| {
-                parse_qq_receipt_code(value).is_some_and(|value| value == 0 || value == code)
-            }))
-        .then_some(code)
-    }
-
-    fn rejects_token(&self) -> bool {
-        self.codes().into_iter().any(|code| {
-            matches!(
-                parse_qq_receipt_code(code),
-                Some(401 | 401001 | 11200 | 11201)
-            )
-        })
-    }
-}
-
-fn parse_qq_receipt_code(value: &serde_json::Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
-}
-
-fn invalidate_qq_token(app_id: &str, token: &str) {
-    if let Ok(mut cache) = QQ_TOKEN_CACHE.lock() {
-        if cache
-            .as_ref()
-            .is_some_and(|(app, cached, _)| app == app_id && cached == token)
-        {
-            *cache = None;
-        }
-    }
-}
-
-/// Shared QQ Bot access token lookup for notification delivery and the command gateway.
-/// Uses the same cache and expiry handling as automatic notifications.
-pub async fn qq_bot_access_token(app_id: &str, app_secret: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .user_agent(QQ_USER_AGENT)
-        .build()
-        .map_err(|_| "无法初始化 QQ 请求客户端".to_string())?;
-    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret).await
-}
-
-/// Invalidate a cached QQ Bot token after the server rejected it.
-pub fn qq_bot_invalidate_token(app_id: &str, token: &str) {
-    invalidate_qq_token(app_id, token);
-}
-
-/// Split a QQ text reply with the same limits used by automatic notifications.
-pub fn qq_bot_text_chunks(content: &str) -> Vec<String> {
-    let chunks = chunk_text(content, QQ_TEXT_CHUNK_LIMIT - 16);
-    let total = chunks.len();
-    chunks
-        .into_iter()
-        .enumerate()
-        .map(|(index, chunk)| {
-            if total > 1 {
-                format!("[{}/{}]\n{chunk}", index + 1, total)
-            } else {
-                chunk
-            }
-        })
-        .collect()
-}
-
-/// Split a QQ Markdown reply with the same limits used by automatic notifications.
-pub fn qq_bot_markdown_chunks(content: &str) -> Result<Vec<String>, String> {
-    markdown_chunks(content).map_err(|_| "QQ Markdown 内容为空或单行过长".to_string())
-}
-
-// Local UTF-16 budget, independent of the plain text limit. Keep complete
-// lines together so inline formatting and escape sequences never span requests.
-const QQ_MARKDOWN_LIMIT: usize = 1800;
-
-fn markdown_chunks(body: &str) -> Result<Vec<String>, Failure> {
-    let mut chunks = split_markdown_lines(body, QQ_MARKDOWN_LIMIT)?;
-    if chunks.len() == 1 {
-        return Ok(chunks);
-    }
-
-    // Reserve the longest prefix before sending anything. Repacking can
-    // increase the total across a digit boundary (e.g. 9 -> 10).
-    let prefix = |index, total| format!("（{index}/{total}）  \n");
-    loop {
-        let total = chunks.len();
-        let reserved = prefix(total, total).encode_utf16().count();
-        chunks = split_markdown_lines(body, QQ_MARKDOWN_LIMIT - reserved)?;
-        let total = chunks.len();
-        if prefix(total, total).encode_utf16().count() <= reserved {
-            for (index, chunk) in chunks.iter_mut().enumerate() {
-                chunk.insert_str(0, &prefix(index + 1, total));
-            }
-            return Ok(chunks);
-        }
-    }
-}
-
-fn split_markdown_lines(body: &str, budget: usize) -> Result<Vec<String>, Failure> {
-    let mut chunks = Vec::new();
-    let mut chunk = String::new();
-    let mut used = 0;
-    let mut paragraph = false;
-    for line in body.lines() {
-        if line.is_empty() {
-            paragraph = true;
-            continue;
-        }
-        let size = line.encode_utf16().count();
-        if size > budget {
-            return Err((DeliveryCode::InvalidConfig, "QQ Markdown 单行过长".into()));
-        }
-        // Keep a paragraph break only when both lines fit in this message.
-        let separator = if paragraph { "\n\n" } else { "  \n" };
-        if !chunk.is_empty() {
-            if used + separator.len() + size > budget {
-                chunks.push(std::mem::take(&mut chunk));
-                used = 0;
-            } else {
-                chunk.push_str(separator);
-                used += separator.len();
-            }
-        }
-        chunk.push_str(line);
-        used += size;
-        paragraph = false;
-    }
-    if chunk.is_empty() {
-        return Err((DeliveryCode::InvalidConfig, "QQ Markdown 内容为空".into()));
-    }
-    chunks.push(chunk);
-    Ok(chunks)
-}
-
-fn qq_payload(markdown: bool, text: String) -> serde_json::Value {
-    let seq = next_qq_msg_seq();
-    if markdown {
-        serde_json::json!({"markdown": {"content": text}, "msg_type": 2, "msg_seq": seq})
-    } else {
-        serde_json::json!({"content": text, "msg_type": 0, "msg_seq": seq})
-    }
-}
-
-async fn send_qq_bot(
-    config: &NotificationConfig,
-    title: &str,
-    content: &str,
-    deadline: Deadline,
-    progress: &Progress,
-    service: QqService<'_>,
-) -> Result<(), Failure> {
-    let app_id = config.app_id.as_deref().unwrap_or("").trim();
-    let secret = config.app_secret.as_deref().unwrap_or("").trim();
-    let openid = config.user_openid.as_deref().unwrap_or("").trim();
-    if app_id.is_empty() || secret.is_empty() || openid.is_empty() {
-        return Err((
-            DeliveryCode::InvalidConfig,
-            "QQ 机器人尚未绑定，请先扫码绑定".into(),
-        ));
-    }
-    let client = reqwest::Client::builder()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| {
-            (
-                DeliveryCode::ClientInit,
-                report_reqwest_error(
-                    NotificationOperation::QqSend,
-                    RequestStage::ClientBuild,
-                    &error,
-                    None,
-                ),
-            )
-        })?;
-    let markdown = config.format.as_deref() == Some("markdown");
-    let chunks = if markdown {
-        markdown_chunks(config.qq_markdown.as_deref().unwrap_or_default())?
-    } else {
-        chunk_text(&format!("{title}\n{content}"), QQ_TEXT_CHUNK_LIMIT - 16)
-    };
-    let total = chunks.len();
-    let url = format!(
-        "{}/v2/users/{}/messages",
-        service.api_url,
-        urlencoding::encode(openid)
-    );
-    for (offset, chunk) in chunks.into_iter().enumerate() {
-        let index = offset + 1;
-        progress
-            .lock()
-            .unwrap()
-            .prepare(index, total, DeliveryPhase::Token);
-        let token = before_deadline(
-            request_deadline(deadline),
-            qq_access_token(&client, service.token_url, app_id, secret),
-        )
-        .await?
-        .map_err(|_| {
-            (
-                DeliveryCode::TokenFailed,
-                "无法获取 QQ 令牌，请检查绑定和网络".into(),
-            )
-        })?;
-        let text = if !markdown && total > 1 {
-            format!("[{index}/{total}]\n{chunk}")
-        } else {
-            chunk
-        };
-        let request = client
-            .post(&url)
-            .header("Authorization", format!("QQBot {token}"))
-            .header("X-Union-Appid", app_id)
-            .header("User-Agent", QQ_USER_AGENT)
-            .json(&qq_payload(markdown, text))
-            .build()
-            .map_err(|_| (DeliveryCode::InvalidConfig, "QQ 请求配置无效".into()))?;
-        progress.lock().unwrap().advance(DeliveryPhase::Connect);
-        let request_end = request_deadline(deadline);
-        let response = send_request(
-            NotificationOperation::QqSend,
-            &client,
-            request,
-            request_end,
-            progress,
-        )
-        .await?;
-        progress.lock().unwrap().advance(DeliveryPhase::Response);
-        let status = response.status();
-        if matches!(
-            status,
-            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-        ) {
-            invalidate_qq_token(app_id, &token);
-        }
-        let body = before_deadline(request_end, response.bytes())
-            .await?
-            .map_err(|error| {
-                report_reqwest_error(
-                    NotificationOperation::QqSend,
-                    RequestStage::ResponseRead,
-                    &error,
-                    Some(status.as_u16()),
-                );
-                (DeliveryCode::ResponseReadFailed, "无法读取 QQ 响应".into())
-            })?;
-        let receipt = std::str::from_utf8(&body)
-            .ok()
-            .filter(|text| text.trim_start().starts_with('{'))
-            .and_then(|text| serde_json::from_str::<QqReceipt>(text).ok());
-        if receipt.as_ref().is_some_and(QqReceipt::rejects_token) {
-            invalidate_qq_token(app_id, &token);
-        }
-        if !status.is_success() || !receipt.as_ref().is_some_and(QqReceipt::confirms_acceptance) {
-            let qq_code = receipt.as_ref().and_then(|receipt| {
-                receipt
-                    .codes()
-                    .into_iter()
-                    .filter_map(parse_qq_receipt_code)
-                    .find(|code| *code != 0)
-            });
-            log::warn!(
-                "QQ 投递未确认 http_status={} qq_code={qq_code:?}",
-                status.as_u16()
-            );
-            if status.is_success() || status.is_client_error() {
-                let rejection = match receipt.as_ref().and_then(QqReceipt::rejection_code) {
-                    Some(40054004) => Some("QQ 拒收通知，请先在 QQ 中添加机器人为好友。"),
-                    Some(401 | 401001 | 11200 | 11201) => {
-                        Some("QQ 拒收通知，机器人令牌无效。若再次失败，请检查扫码绑定。")
-                    }
-                    _ => None,
-                };
-                if let Some(detail) = rejection {
-                    return Err((DeliveryCode::QqRejected, detail.into()));
-                }
-            }
-            return Err((
-                DeliveryCode::QqResponseUnconfirmed,
-                "未能确认 QQ 已受理".into(),
-            ));
-        }
-        progress.lock().unwrap().accept();
-    }
-    Ok(())
-}
-
-async fn send_one(
-    config: &NotificationConfig,
-    title: &str,
-    content: &str,
-    manual: bool,
-    deadline: Deadline,
-    progress: &Progress,
-) {
-    let has_sealed_field = [
-        config.url.as_deref(),
-        config.headers.as_deref(),
-        config.body.as_deref(),
-        config.app_secret.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(maapetit_config::has_sealed_prefix);
-
-    let started = Deadline::now();
-    let result = if has_sealed_field {
-        log::warn!(
-            "notification_blocked_sealed_secret channel_id={} kind={}",
-            config.id,
-            config.kind
-        );
-        Err((
-            DeliveryCode::InvalidConfig,
-            "通知渠道包含尚未解密的锁定密文，无法在当前账户发送".into(),
-        ))
-    } else if started >= deadline {
-        Err((DeliveryCode::Deadline, "通知发送总超时".into()))
-    } else {
-        match config.kind.as_str() {
-            "clawbotLive" => {
-                let text = format!("{title}\n{content}");
-                let prepared = before_deadline(
-                    request_deadline(deadline), weixin::prepare(config.id.clone(), text, manual),
-                ).await;
-                match prepared {
-                    Err(timeout) => Err(timeout),
-                    Ok(Err(weixin::CHANGED)) => Err((DeliveryCode::WeixinChanged, weixin::CHANGED.into())),
-                    Ok(Err(e)) => Err((DeliveryCode::InvalidConfig, e.into())),
-                    Ok(Ok(req)) => {
-                        {
-                            let mut p = progress.lock().unwrap();
-                            p.prepare(1, 1, DeliveryPhase::Connect);
-                            p.advance(DeliveryPhase::Send);
-                        }
-                        let reply = before_deadline(
-                            request_deadline(deadline), weixin::send(&config.id, req),
-                        ).await;
-                        progress.lock().unwrap().advance(DeliveryPhase::Response);
-                        match reply {
-                            Ok(weixin::SendOutcome::Revoked) => Err((DeliveryCode::WeixinRevoked, weixin::REVOKED.into())),
-                            Ok(weixin::SendOutcome::Candidate) => Err((DeliveryCode::WeixinCandidate, "请在微信确认是否收到。".into())),
-                            Ok(weixin::SendOutcome::Rejected(code)) => Err((DeliveryCode::WeixinRejected, format!("微信拒绝发送（错误码 {code}），未自动重试。"))),
-                            Ok(weixin::SendOutcome::Unknown(detail)) => Err((DeliveryCode::WeixinUnconfirmed, detail)),
-                            Err(_) => Err((DeliveryCode::WeixinUnconfirmed, "等待微信响应超时。".into())),
-                        }
-                    }
-                }
-            }
-            "qqBot" => {
-                send_qq_bot(
-                    config,
-                    title,
-                    content,
-                    deadline.min(started + Duration::from_secs(QQ_SEND_DEADLINE_SECS)),
-                    progress,
-                    QQ_SERVICE,
-                )
-                .await
-            }
-            "customWebhook" => {
-                send_webhook(config, title, content, deadline, progress).await
-            }
-            _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
-        }
-    };
-    progress.lock().unwrap().finish(result);
-}
-
-/// 向全部已配置渠道并发发送一条通知，逐渠道按配置顺序返回结果。
-/// 单渠道失败不影响其他渠道；整批受总超时约束：各渠道在 JoinSet 中并发，
-/// 到期后 shutdown 统一取消未完成的任务（不会在后台继续发送），汇总各渠道投递进度。
-async fn deliver_batch(
-    configs: Vec<NotificationConfig>,
+/// Automatic deliveries must carry the host's per-target permission.
+pub async fn send_automatic_notifications(
+    targets: Vec<(NotificationConfig, maapetit_config::NotificationGuard)>,
     title: String,
     content: String,
-    manual: bool,
-    deadline: Deadline,
 ) -> Vec<ChannelDeliveryResult> {
-    let started = Deadline::now();
-    let (title, content) = (Arc::new(title), Arc::new(content));
-    let mut tasks = tokio::task::JoinSet::new();
-    let entries: Vec<_> = configs
+    let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+    let configs = targets
         .into_iter()
-        .map(|config| {
-            let progress = Progress::default();
-            let (task_config, task_progress) = (config.clone(), progress.clone());
-            let (title, content) = (title.clone(), content.clone());
-            tasks.spawn(async move {
-                send_one(&task_config, &title, &content, manual, deadline, &task_progress).await
-            });
-            (config, progress)
-        })
-        .collect();
-    let timed_out = before_deadline(deadline, async {
-        while tasks.join_next().await.is_some() {}
-    })
-    .await
-    .is_err();
-    if timed_out {
-        tasks.shutdown().await;
-    }
-    entries.into_iter().enumerate().map(|(index, (config, progress))| {
-        let progress = progress.lock().unwrap_or_else(|error| error.into_inner());
-        let result = progress.snapshot(&config, timed_out);
-        log::debug!("notification_delivery channel_index={} phase={:?} elapsed_ms={} accepted_segments={} total_segments={:?} safe_error_code={:?}",
-            index, result.phase, started.elapsed().as_millis(), result.accepted_segments, result.total_segments, result.safe_error_code);
-        result
-    }).collect()
+        .map(|(config, guard)| (config, Some(guard)));
+    deliver_batch(configs, title, content, false, deadline).await
 }
 
 pub async fn send_external_notifications_v2(
@@ -1762,6 +845,7 @@ pub async fn send_external_notifications_v2(
     content: String,
 ) -> Vec<ChannelDeliveryResult> {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+    let configs = configs.into_iter().map(|config| (config, None));
     deliver_batch(configs, title, content, false, deadline).await
 }
 pub async fn send_external_notifications(
@@ -1783,7 +867,7 @@ async fn deliver_test(
     content: String,
 ) -> ChannelDeliveryResult {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
-    deliver_batch(vec![config], title, content, true, deadline)
+    deliver_batch([(config, None)], title, content, true, deadline)
         .await
         .pop()
         .expect("one configured channel")
@@ -1797,7 +881,8 @@ pub async fn test_external_notification_v2(
         return offline_clawbot_test(&config);
     }
     let mut config = config;
-    let (title, content) = test_message(&mut config, locale.as_deref());
+    let (title, content) =
+        test_message(&mut config, locale.as_deref(), chrono::Local::now().date_naive());
     deliver_test(config, title, content).await
 }
 
@@ -1806,12 +891,10 @@ fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
     let mut progress = DeliveryProgress::default();
     let enabled = cfg!(test) || option_env!("VITE_CLAWBOT_LAB") == Some("1");
     match (enabled, config.id.as_str()) {
-        (true, "before_dispatch") => return progress.snapshot(config, true),
+        (true, "before_dispatch") => return progress.snapshot(&config.id, &config.kind, true),
         (true, "zero" | "lost_after_dispatch" | "empty" | "not_json" | "missing" | "string"
             | "boolean" | "conflict" | "business" | "redirect" | "auth" | "rate" | "server") => {
-            progress.prepare(1, 1, DeliveryPhase::Connect);
-            progress.advance(DeliveryPhase::Send);
-            progress.advance(DeliveryPhase::Response);
+            progress = DeliveryProgress::simulated_response();
             // Even ret=0 is only a candidate until service acceptance is established.
             progress.finish(Err((DeliveryCode::ResponseReadFailed, String::new())));
         }
@@ -1819,10 +902,14 @@ fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
             progress.finish(Err((DeliveryCode::InvalidConfig, "离线验证不可用或缺少模拟上下文".into())));
         }
     }
-    progress.snapshot(config, false)
+    progress.snapshot(&config.id, &config.kind, false)
 }
 
-fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (String, String) {
+fn test_message(
+    config: &mut NotificationConfig,
+    locale: Option<&str>,
+    date: chrono::NaiveDate,
+) -> (String, String) {
     let (title, content) = match locale {
         Some("en-US") => (
             "Test notification",
@@ -1847,7 +934,7 @@ fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (Strin
         Some("en-US" | "ko-KR" | "vi-VN") => ": ",
         _ => "：",
     };
-    let title = format!("{}{separator}{title}", chrono::Local::now().format("%m-%d"));
+    let title = format!("{}{separator}{title}", date.format("%m-%d"));
     let sign_off = match locale {
         Some("en-US") => "Regards, MaaPetit",
         Some("ja-JP") => "MaaPetit より",

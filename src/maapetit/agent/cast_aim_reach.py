@@ -2,9 +2,12 @@
 
 The calibration measures the reticle's outer fan and records an inner anchor.
 Both are needed: the reachable area is an annular fan, not the convex hull of
-its outer points.  A straight reticle move between two reachable targets can
-cross the unreachable centre hole, so the aim servo asks this module for a
-shortest safe waypoint instead of always aiming straight at the fish.
+its outer points.  A general ellipse is fitted to the measured outer
+endpoints when enough non-degenerate boundary points exist; the convex fan
+remains the fallback when the fit is unavailable.  A straight reticle move
+between two reachable targets can cross the unreachable centre hole, so the
+aim servo asks this module for a shortest safe waypoint instead of always
+aiming straight at the fish.
 """
 from __future__ import annotations
 
@@ -18,6 +21,8 @@ from pathlib import Path
 import tempfile
 from typing import Iterable
 
+import numpy as np
+
 from maapetit.agent.cast_aim_defaults import ContentSize, default_reach_spec
 
 REACH_CACHE_VERSION = 1
@@ -25,8 +30,133 @@ REACH_CACHE_KIND = "reticle_reach_v1"
 GRID_STEP_PX = 12.0
 GRID_MARGIN_PX = 2.0
 
+ELLIPSE_MIN_POINTS = 5
+ELLIPSE_MIN_AXIS_PX = 8.0
+ELLIPSE_MAX_ASPECT = 5.0
+ELLIPSE_MAX_RESIDUAL = 0.25
+ELLIPSE_EPSILON = 1e-9
+
 Point = tuple[float, float]
 Endpoint = tuple[str, float, float]
+
+
+@dataclass(frozen=True)
+class ReachEllipse:
+    """Outer reach boundary fitted in screen pixels.
+
+    ``angle`` rotates the ``radius_x`` semi-axis (the major axis) from the
+    screen x-axis.  Points are classified by their normalized radius, so the
+    model handles rotated fans without converting the anchors.
+    """
+
+    center: Point
+    radius_x: float
+    radius_y: float
+    angle: float
+
+    def normalized_radius(self, x: float, y: float) -> float:
+        dx = x - self.center[0]
+        dy = y - self.center[1]
+        cos_a, sin_a = math.cos(self.angle), math.sin(self.angle)
+        u = dx * cos_a + dy * sin_a
+        v = -dx * sin_a + dy * cos_a
+        return math.hypot(u / self.radius_x, v / self.radius_y)
+
+    def contains(self, x: float, y: float, *, margin: float = 0.0) -> bool:
+        radius = self.normalized_radius(x, y)
+        if margin <= 0.0:
+            return radius <= 1.0 + ELLIPSE_EPSILON
+        # A radial inset by at least `margin` pixels; conservative at the
+        # minor-axis ends and never pushes the boundary outward.
+        inset = max(1.0 - margin / min(self.radius_x, self.radius_y), 0.0)
+        return radius <= inset + ELLIPSE_EPSILON
+
+
+def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
+    """Fit a general conic ellipse to measured outer boundary points.
+
+    Returns ``None`` for too few/duplicate points, a non-elliptic conic, a
+    numerically degenerate solution, an implausible axis ratio, or a fit whose
+    measured endpoints do not actually lie on the ellipse.  Callers then keep
+    the convex-fan model.
+    """
+    samples = [(float(x), float(y)) for x, y in endpoints]
+    if len(samples) < ELLIPSE_MIN_POINTS or len(set(samples)) < ELLIPSE_MIN_POINTS:
+        return None
+    if not all(math.isfinite(x) and math.isfinite(y) for x, y in samples):
+        return None
+    mean_x = sum(x for x, _ in samples) / len(samples)
+    mean_y = sum(y for _, y in samples) / len(samples)
+    scale = max(math.hypot(x - mean_x, y - mean_y) for x, y in samples)
+    if not math.isfinite(scale) or scale <= 0.0:
+        return None
+    design = np.array(
+        [
+            [
+                ((x - mean_x) / scale) ** 2,
+                ((x - mean_x) / scale) * ((y - mean_y) / scale),
+                ((y - mean_y) / scale) ** 2,
+                (x - mean_x) / scale,
+                (y - mean_y) / scale,
+                1.0,
+            ]
+            for x, y in samples
+        ],
+        dtype=np.float64,
+    )
+    try:
+        _u, singular, vt = np.linalg.svd(design)
+    except np.linalg.LinAlgError:
+        return None
+    if singular.size == 0 or not np.isfinite(singular).all() or float(singular[0]) <= 0.0:
+        return None
+    coefficients = vt[-1]
+    if not np.isfinite(coefficients).all():
+        return None
+    a, b, c, d, e, f = (float(value) for value in coefficients)
+    quad = np.array([[a, b / 2.0], [b / 2.0, c]], dtype=np.float64)
+    try:
+        eigenvalues, eigenvectors = np.linalg.eigh(quad)
+    except np.linalg.LinAlgError:
+        return None
+    lam_low, lam_high = float(eigenvalues[0]), float(eigenvalues[1])
+    if not (math.isfinite(lam_low) and math.isfinite(lam_high)):
+        return None
+    if lam_low * lam_high <= 0.0:
+        return None
+    try:
+        center_norm = np.linalg.solve(quad * 2.0, np.array([-d, -e], dtype=np.float64))
+    except np.linalg.LinAlgError:
+        return None
+    center_x_n, center_y_n = float(center_norm[0]), float(center_norm[1])
+    if not (math.isfinite(center_x_n) and math.isfinite(center_y_n)):
+        return None
+    constant = float(center_norm @ quad @ center_norm) - f
+    ratios = (constant / lam_low, constant / lam_high)
+    if not all(math.isfinite(ratio) and ratio > 0.0 for ratio in ratios):
+        return None
+    axes = (math.sqrt(ratios[0]), math.sqrt(ratios[1]))
+    major_index = 0 if axes[0] >= axes[1] else 1
+    major_vector = eigenvectors[:, major_index]
+    angle = math.atan2(float(major_vector[1]), float(major_vector[0])) % math.pi
+    major_axis_px = axes[major_index] * scale
+    minor_axis_px = axes[1 - major_index] * scale
+    if not (math.isfinite(major_axis_px) and math.isfinite(minor_axis_px)):
+        return None
+    if minor_axis_px < ELLIPSE_MIN_AXIS_PX:
+        return None
+    if major_axis_px / minor_axis_px > ELLIPSE_MAX_ASPECT:
+        return None
+    ellipse = ReachEllipse(
+        center=(mean_x + center_x_n * scale, mean_y + center_y_n * scale),
+        radius_x=major_axis_px,
+        radius_y=minor_axis_px,
+        angle=angle,
+    )
+    for x, y in samples:
+        if abs(ellipse.normalized_radius(x, y) - 1.0) > ELLIPSE_MAX_RESIDUAL:
+            return None
+    return ellipse
 
 
 def _number(value: object) -> float:
@@ -73,6 +203,28 @@ class CastAimReachMap:
     def inner_radius(self) -> float:
         return math.hypot(self.anchor[0] - self.player_center[0], self.anchor[1] - self.player_center[1])
 
+    @cached_property
+    def ellipse(self) -> ReachEllipse | None:
+        """Fitted outer boundary, or ``None`` to use the convex-fan fallback."""
+        ellipse = fit_reach_ellipse((x, y) for _name, x, y in self.endpoints)
+        if ellipse is None:
+            return None
+        width, height = self.content_size
+        if not (0.0 <= ellipse.center[0] <= width and 0.0 <= ellipse.center[1] <= height):
+            return None
+        # The unreachable hole is anchored at the player centre and its edge
+        # passes through the calibration anchor; both must stay in the outer
+        # boundary for the annular model to make sense.
+        if ellipse.normalized_radius(*self.player_center) > 1.0 + ELLIPSE_EPSILON:
+            return None
+        if ellipse.normalized_radius(*self.anchor) > 1.0 + ELLIPSE_EPSILON:
+            return None
+        return ellipse
+
+    @property
+    def outer_model(self) -> str:
+        return "ellipse" if self.ellipse is not None else "fan"
+
     @property
     def valid(self) -> bool:
         return len(self.hull) >= 3 and self.inner_radius >= 1.0
@@ -101,11 +253,14 @@ class CastAimReachMap:
         inner_margin: float = 0.0,
         outer_margin: float = 0.0,
     ) -> bool:
-        """Inside the outer fan and outside the unreachable inner hole."""
+        """Inside the outer reach boundary and outside the unreachable inner hole."""
         if not self.valid:
             return False
         if math.hypot(x - self.player_center[0], y - self.player_center[1]) < self.inner_radius + inner_margin:
             return False
+        ellipse = self.ellipse
+        if ellipse is not None:
+            return ellipse.contains(x, y, margin=outer_margin)
         return self._inside_polygon(x, y, margin=outer_margin)
 
     def to_dict(self) -> dict[str, object]:

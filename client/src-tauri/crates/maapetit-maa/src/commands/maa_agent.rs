@@ -138,7 +138,7 @@ fn parse_agent_event_line(line: &str) -> Result<Option<AgentEventPayload>, Strin
     if raw.kind != "fishing.radiant_catch" {
         return Err(format!("unsupported client event kind: {}", raw.kind));
     }
-    if raw.data.mode != "coastal" {
+    if !matches!(raw.data.mode.as_str(), "coastal" | "inland_lake") {
         return Err(format!("unsupported radiant-catch mode: {}", raw.data.mode));
     }
     if raw.event_id.is_empty()
@@ -396,6 +396,35 @@ fn agent_spawn_hint_tag(error: &std::io::Error) -> Option<&'static str> {
 /// Agent 连接默认超时（毫秒）。MaaFramework 里 `-1` 表示无限等待，会让任务永久卡在启动阶段。
 const DEFAULT_AGENT_CONNECT_TIMEOUT_MS: i64 = 60_000;
 
+// Killing an unconnected child does not interrupt MaaFramework's socket poll.
+// Wait for the bundled server outside the SDK, then bound only the final IPC exchange.
+fn wait_for_agent_ready(
+    ready: &std::sync::mpsc::Receiver<()>,
+    stop: &crate::StopSignal,
+    budget: Duration,
+) -> Result<i64, &'static str> {
+    let start = Instant::now();
+    loop {
+        if stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED");
+        }
+        let remaining = budget.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err("等待 Agent 服务就绪超时");
+        }
+        match ready.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(()) => {
+                let left = budget.saturating_sub(start.elapsed());
+                return Ok(left.as_millis().clamp(1, 2_000) as i64);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Agent 在服务就绪前已关闭输出");
+            }
+        }
+    }
+}
+
 /// 运行时自检超时：加载依赖 DLL 是毫秒级操作，10 秒足以覆盖冷启动与安全软件首次扫描。
 const AGENT_RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -473,17 +502,73 @@ fn recent_output_tail(recent: &RecentOutput) -> String {
     }
 }
 
-/// 把一行诊断写进 agent 日志文件（文件不存在则创建），保证「子进程零输出」时也留下现场。
-fn append_agent_log(log_file: &Arc<Mutex<Option<std::fs::File>>>, path: &Path, line: &str) {
-    if let Ok(mut guard) = log_file.lock() {
-        if guard.is_none() {
-            *guard = OpenOptions::new().create(true).append(true).open(path).ok();
+// stdout, stderr and connection diagnostics share one writer per process.
+const AGENT_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Default)]
+struct AgentLog {
+    file: Option<std::fs::File>,
+    written: u64,
+}
+
+impl AgentLog {
+    fn append(&mut self, path: &Path, line: &str, cap: u64) -> std::io::Result<()> {
+        if self.file.is_none() {
+            let file = OpenOptions::new().create(true).append(true).open(path)?;
+            self.written = file.metadata()?.len();
+            self.file = Some(file);
         }
-        if let Some(file) = guard.as_mut() {
-            let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(file, "{} {}", timestamp, line);
+        let size = line.len() as u64;
+        if size > cap {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "oversized log line"));
         }
+        if self.written.saturating_add(size) > cap {
+            // Close our own handle before renaming on Windows. On failure retry on
+            // the next write without appending beyond the configured budget.
+            self.file.take();
+            std::fs::rename(path, path.with_extension("previous.log"))?;
+            self.file = Some(OpenOptions::new().create_new(true).write(true).open(path)?);
+            self.written = 0;
+        }
+        let result = self.file.as_mut().unwrap().write_all(line.as_bytes());
+        if result.is_ok() {
+            self.written += size;
+        } else {
+            self.file.take();
+        }
+        result
     }
+}
+
+fn append_agent_log(log_file: &Arc<Mutex<AgentLog>>, path: &Path, line: &str) {
+    if let Ok(mut guard) = log_file.lock() {
+        let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+        let text = if line.len() > 65536 {
+            format!("{} {}… [truncated]\n", timestamp, &line[..line.floor_char_boundary(65536)])
+        } else {
+            format!("{} {}\n", timestamp, line)
+        };
+        let _ = guard.append(path, &text, AGENT_LOG_BYTES);
+    }
+}
+
+#[test]
+fn agent_log_keeps_only_previous_and_current_segments() {
+    let dir = std::env::temp_dir().join(format!("maa-log-{}-{}", std::process::id(), Local::now().timestamp_nanos_opt().unwrap()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("agent.log");
+    std::fs::write(&path, "1234").unwrap();
+    let mut writer = AgentLog::default();
+    for part in ["56", "中文", "a"] {
+        writer.append(&path, part, 6).unwrap();
+    }
+    drop(writer);
+    let backup = path.with_extension("previous.log");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "中文");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 /// 自检失败时单独落一份日志，避免与子进程输出日志互相覆盖。
@@ -503,7 +588,10 @@ fn write_runtime_probe_log(agent_index: usize, exec_path: &Path, cwd: &str, deta
 ///
 /// 依赖 DLL 缺失时 `CreateProcess` 仍会成功返回，但子进程随即以加载器错误退出（常见 `0xC0000135`），
 /// stdout / stderr 都是空的；若继续 `AgentClient::connect`，只会无限等待且日志里一个字都没有。
-fn probe_agent_runtime(exec_path: &Path, cwd: &str) -> Result<(), String> {
+fn probe_agent_runtime(exec_path: &Path, cwd: &str, stop: &crate::StopSignal) -> Result<(), String> {
+    if stop.requested() {
+        return Err("MXU_PRE_ACTION_CANCELLED".into());
+    }
     #[cfg(windows)]
     let mut probe = {
         use std::os::windows::process::CommandExt;
@@ -541,11 +629,14 @@ fn probe_agent_runtime(exec_path: &Path, cwd: &str) -> Result<(), String> {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if started.elapsed() >= AGENT_RUNTIME_PROBE_TIMEOUT {
+                if stop.requested() || started.elapsed() >= AGENT_RUNTIME_PROBE_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = stdout_reader.join();
                     let _ = stderr_reader.join();
+                    if stop.requested() {
+                        return Err("MXU_PRE_ACTION_CANCELLED".into());
+                    }
                     let timeout_msg = if cfg!(windows) {
                         format!(
                             "内置 Python 自检超时（{} 秒无响应），可能被安全软件拦截",
@@ -675,6 +766,7 @@ fn classify_runtime_probe(
 
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
+    tree_counts: tokio::sync::watch::Sender<Option<crate::tree_count::Snapshot>>,
     timeouts: tokio::sync::watch::Sender<Option<crate::NoCatch>>,
     events: Arc<EventBus>,
     agent: AgentConfig,
@@ -694,6 +786,7 @@ async fn start_single_agent(
     launch: AgentLaunch,
 ) -> Result<Agent, String> {
     let AgentLaunch {
+        tree_counts,
         timeouts,
         events,
         agent,
@@ -762,7 +855,10 @@ async fn start_single_agent(
         // 内置 Python 缺依赖 DLL 时，CreateProcess 会“成功”但子进程立刻退出且零输出，
         // 后续 socket 握手只能无限等待。这里先探活一次，把「不可用」变成可读错误。
         if is_python_executable(&exec_path) {
-            if let Err(detail) = probe_agent_runtime(&exec_path, &cwd) {
+            if let Err(detail) = probe_agent_runtime(&exec_path, &cwd, &stop) {
+                if stop.requested() {
+                    return Err("MXU_PRE_ACTION_CANCELLED".into());
+                }
                 write_runtime_probe_log(agent_index, &exec_path, &cwd, &detail);
                 let guidance = if cfg!(windows) {
                     "请重新解压完整安装包（不要用增量包覆盖），并确认安全软件没有隔离 python 目录。"
@@ -797,6 +893,11 @@ async fn start_single_agent(
         #[cfg(windows)]
         cmd.env("MAAPETIT_VIDEO_CHANNEL", crate::MaaState::video_channel(&instance_id));
 
+        let notify_ready = is_python_executable(&exec_path)
+            && args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "maapetit.agent");
+        if notify_ready {
+            cmd.env("MAAPETIT_NOTIFY_READY", "1");
+        }
         cmd.args(&args)
             .current_dir(&cwd)
             .env("PYTHONIOENCODING", "utf-8")
@@ -804,6 +905,7 @@ async fn start_single_agent(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        cmd.env("MAAPETIT_DEBUG_INSTANCE", &instance_id);
         cmd.env("MAAPETIT_DATA_DIR", maapetit_storage::get_app_data_dir()?);
 
         #[cfg(windows)]
@@ -862,12 +964,13 @@ async fn start_single_agent(
         // agent 日志文件路径（延迟创建：仅在有实际输出时才打开文件）
         let log_filename = format!("mxu-agent-{}-{}.log", agent_index, pid);
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
-        let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let log_file = Arc::new(Mutex::new(AgentLog::default()));
         let event_bus = events.clone();
         let output = output(events, instance_id.clone());
         let recent_output = recent_output_new();
         let event_instance_id = instance_id.clone();
 
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         // 在单独线程中读取 stdout
         if let Some(stdout) = stdout {
             let lf = log_file.clone();
@@ -884,22 +987,17 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
-                            if crate::no_catch::consume(clean_line, &timeouts) {
+                            if notify_ready && clean_line == "MAAPETIT_AGENT_READY" {
+                                let _ = ready_tx.try_send(());
                                 continue;
                             }
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stdout] {}", timestamp, clean_line);
-                                }
+                            if crate::tree_count::consume(clean_line, &tree_counts)
+                                || crate::no_catch::consume(clean_line, &timeouts)
+                            {
+                                continue;
                             }
+                            append_agent_log(&lf, lf_path.as_ref(), &format!("[stdout] {clean_line}"));
+
                             match parse_agent_event_line(clean_line) {
                                 Ok(Some(mut event)) => {
                                     event.instance_id = event_instance_id.clone();
@@ -937,19 +1035,8 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stderr] {}", timestamp, clean_line);
-                                }
-                            }
+                            append_agent_log(&lf, lf_path.as_ref(), &format!("[stderr] {clean_line}"));
+
                             warn!(target: "agent", "[agent#{}][stderr] {}", agent_index, clean_line);
                             let _ = output.send(("stderr", clean_line.to_owned()));
                             push_recent_output(&recent, "stderr", clean_line);
@@ -964,26 +1051,45 @@ async fn start_single_agent(
 
         // 设置连接超时：`-1` 在 MaaFramework 中等于无限等待，会让任务永久卡在启动阶段。
         let connect_timeout = effective_connect_timeout(agent.timeout);
-        if let Err(e) = client.set_timeout(connect_timeout) {
+        let handshake_ms = if notify_ready {
+            wait_for_agent_ready(&ready_rx, &stop, Duration::from_millis(connect_timeout as u64))
+                .map_err(|reason| {
+                    if stop.requested() {
+                        return "MXU_PRE_ACTION_CANCELLED".to_string();
+                    }
+                    let detail = format!("{reason} (pid={pid}, timeout_ms={connect_timeout}) {}", recent_output_tail(&recent_output));
+                    append_agent_log(&log_file, agent_log_path.as_ref(), &format!("[ready-failure] {detail}"));
+                    detail
+                })?
+        } else {
+            connect_timeout
+        };
+        if let Err(e) = client.set_timeout(handshake_ms) {
             error!(
                 "[agent#{}] Failed to set connect timeout ({}ms): {}",
-                agent_index, connect_timeout, e
+                agent_index, handshake_ms, e
             );
             return Err(format!(
                 "无法为 agent 设置连接超时（{}ms）：{}",
-                connect_timeout, e
+                handshake_ms, e
             ));
         }
 
         info!(
             "[agent#{}] Connecting to agent... (timeout={}ms)",
-            agent_index, connect_timeout
+            agent_index, handshake_ms
         );
 
         if stop.requested() {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let connected = process.handshake(&stop, || client.connect());
+        if stop.requested() {
+            if connected.is_ok() {
+                let _ = client.disconnect();
+            }
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
         if let Err(e) = connected {
             let exit_hint = match process.status() {
                 Ok(Some(status)) => match status.code() {
@@ -1012,12 +1118,19 @@ async fn start_single_agent(
                 agent_log_path.as_ref(),
                 &format!(
                     "[connect-failure] error={} timeout_ms={}{} recent_output={}",
-                    e, connect_timeout, exit_hint, tail
+                    e, handshake_ms, exit_hint, tail
                 ),
             );
             return Err(format!("{}{}", e, exit_hint));
         }
 
+        // Restore the configured timeout for long-running action RPCs.
+        if handshake_ms != connect_timeout {
+            if let Err(e) = client.set_timeout(connect_timeout) {
+                let _ = client.disconnect();
+                return Err(format!("恢复 Agent 运行超时失败：{e}"));
+            }
+        }
         info!("[agent#{}] Connected successfully!", agent_index);
         append_agent_log(
             &log_file,
@@ -1041,6 +1154,7 @@ async fn start_single_agent(
 }
 
 pub(super) struct Jobs {
+    pub(super) tree_counts: tokio::sync::watch::Receiver<Option<crate::tree_count::Snapshot>>,
     pub(super) submitted: crate::SubmittedJobs,
     pub(super) timeouts: tokio::sync::watch::Receiver<Option<crate::NoCatch>>,
     #[cfg(windows)]
@@ -1070,6 +1184,9 @@ pub(super) async fn start_tasks(
         pi_envs,
         reset_state,
         controller_info,
+        remaining_segments,
+        extra_pending_selected_ids,
+        all_task_names,
     } = start;
     info!("start_tasks called");
 
@@ -1200,6 +1317,7 @@ pub(super) async fn start_tasks(
     // Keep the new agents local until all handshakes have succeeded. On any early
     // return the instance lock is released before the clients and processes drop.
     let configs = agent_configs.unwrap_or_default();
+    let (tree_tx, tree_counts) = tokio::sync::watch::channel(None);
     let (timeout_tx, timeouts) = tokio::sync::watch::channel(None);
     let mut agents = Vec::with_capacity(configs.len());
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
@@ -1208,6 +1326,7 @@ pub(super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let started = start_single_agent(AgentLaunch {
+            tree_counts: tree_tx.clone(),
             timeouts: timeout_tx.clone(),
             events: Arc::clone(&events),
             agent,
@@ -1220,13 +1339,24 @@ pub(super) async fn start_tasks(
             controller: controller.clone(),
             tasker: tasker.clone(),
             pi_envs: Arc::clone(&pi_envs),
-        }).await.map_err(|error| format!("Agent start failed: {error}"))?;
+        }).await.map_err(|error| {
+            if stop.requested() {
+                "MXU_PRE_ACTION_CANCELLED".to_string()
+            } else {
+                format!("Agent start failed: {error}")
+            }
+        })?;
         agents.push(started);
     }
 
-    let names = reset_state.then(|| tasks.iter()
-        .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
-        .collect::<Vec<_>>());
+    let names = reset_state.then(|| {
+        all_task_names.unwrap_or_else(|| {
+            tasks
+                .iter()
+                .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
+                .collect::<Vec<_>>()
+        })
+    });
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
     let task_ids_ret;
     let mut submitted = crate::SubmittedJobs::default();
@@ -1244,6 +1374,10 @@ pub(super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         instance.agents.append(&mut agents);
+        instance.remaining_segments = remaining_segments;
+        instance.segment_task_ids.clear();
+        instance.privileged_task_ids.clear();
+        instance.runtime_privileged_nodes.clear();
         // A stop cannot slip between validating the generation and starting telemetry.
         if let Some(names) = names {
             maapetit_telemetry::on_run_start(&instance_id, &names, controller_info.as_ref());
@@ -1257,6 +1391,9 @@ pub(super) async fn start_tasks(
             state.mappings.clear();
             state.pending_task_ids.clear();
             state.current_task_index = 0;
+            for key in &extra_pending_selected_ids {
+                state.statuses.insert(key.clone(), "pending".into());
+            }
         }
         for (idx, task) in tasks.iter().enumerate() {
             debug!("[start_tasks] Preparing task {}: entry={}", idx, task.entry);
@@ -1267,16 +1404,24 @@ pub(super) async fn start_tasks(
                 task.pipeline_override.len()
             );
             match tasker.post_task(&task.entry, &task.pipeline_override) {
-                Ok(job) if job.id == 0 => warn!("Invalid task ID for {}", task.entry),
+                Ok(job) if job.id == 0 => {
+                    warn!("Invalid task ID for {}", task.entry);
+                    instance
+                        .task_run_state
+                        .mark_submission_failed(task.selected_task_id.as_deref());
+                    if let Some(posting) = telemetry_posting.as_mut() {
+                        posting.mark_failed();
+                    }
+                }
                 Ok(job) => {
                     info!("[start_tasks] post_task returned task_id: {}", job.id);
                     #[cfg(windows)]
                     {
                         regular |= task.entry != "MaaPetit_Exploration";
                     }
-                    if reset_state {
-                        submitted.accepted(job.id, idx + 1, &task.entry, task.task_name.as_deref());
-                    }
+                    submitted.accepted(job.id, idx + 1, &task.entry, task.task_name.as_deref());
+                    instance.segment_task_ids.push(job.id);
+                    instance.record_submitted_task(job.id, &task.entry, &task.pipeline_override);
                     instance
                         .task_run_state
                         .register(job.id, task.selected_task_id.as_deref());
@@ -1297,22 +1442,28 @@ pub(super) async fn start_tasks(
                 }
                 Err(_e) => {
                     warn!("[start_tasks] Failed to post task: {}", task.entry);
+                    instance
+                        .task_run_state
+                        .mark_submission_failed(task.selected_task_id.as_deref());
+                    if let Some(posting) = telemetry_posting.as_mut() {
+                        posting.mark_failed();
+                    }
                 }
             }
         }
-        let task_ids = &instance.task_run_state.pending_task_ids;
-        if task_ids.is_empty() {
+        if instance.segment_task_ids.is_empty() {
             drop(telemetry_posting);
+            instance.remaining_segments = 0;
             if reset_state {
                 instance.task_run_state.overall_status = Some("Failed".into());
                 maapetit_telemetry::on_run_start_failed(&instance_id);
             }
             return Err("没有任务成功提交".into());
         }
-        task_ids_ret = task_ids.clone();
+        task_ids_ret = instance.segment_task_ids.clone();
         debug!(
             "[start_tasks] All tasks submitted, total: {} task_ids",
-            task_ids.len()
+            task_ids_ret.len()
         );
         drop(telemetry_posting);
     }
@@ -1326,6 +1477,7 @@ pub(super) async fn start_tasks(
     );
 
     Ok(Jobs {
+        tree_counts,
         submitted,
         timeouts,
         #[cfg(windows)]
@@ -1414,6 +1566,55 @@ mod agent_runtime_tests {
     use super::*;
 
     #[test]
+    fn cancelled_probe_never_spawns_python() {
+        let stop = crate::StopSignal::default();
+        stop.set(crate::StopReason::User);
+        assert_eq!(
+            probe_agent_runtime(Path::new("missing-python"), ".", &stop),
+            Err("MXU_PRE_ACTION_CANCELLED".into())
+        );
+    }
+
+    #[test]
+    fn cold_start_can_stop_without_a_socket_peer() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let stop = crate::StopSignal::default();
+        let trigger = stop.clone();
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            trigger.set(crate::StopReason::User);
+        });
+        let start = Instant::now();
+        let result = wait_for_agent_ready(&rx, &stop, Duration::from_secs(3));
+        worker.join().unwrap();
+        assert_eq!(result, Err("MXU_PRE_ACTION_CANCELLED"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn ready_handshake_respects_budget_and_prior_stop() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = crate::StopSignal::default();
+        let budget = Duration::from_secs(60);
+        tx.send(()).unwrap();
+        assert_eq!(wait_for_agent_ready(&rx, &stop, budget), Ok(2_000));
+        tx.send(()).unwrap();
+        assert!(matches!(wait_for_agent_ready(&rx, &stop, Duration::from_millis(500)), Ok(1..=500)));
+        tx.send(()).unwrap();
+        stop.set(crate::StopReason::User);
+        assert_eq!(wait_for_agent_ready(&rx, &stop, budget), Err("MXU_PRE_ACTION_CANCELLED"));
+    }
+
+    #[test]
+    fn missing_ready_signal_fails_on_timeout_or_eof() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = crate::StopSignal::default();
+        assert_eq!(wait_for_agent_ready(&rx, &stop, Duration::ZERO), Err("等待 Agent 服务就绪超时"));
+        drop(tx);
+        assert_eq!(wait_for_agent_ready(&rx, &stop, Duration::from_secs(60)), Err("Agent 在服务就绪前已关闭输出"));
+    }
+
+    #[test]
     fn cancellation_reaches_the_child_during_native_connect() {
         #[cfg(windows)]
         let mut command = {
@@ -1466,6 +1667,20 @@ mod agent_runtime_tests {
     }
 
     #[test]
+    fn parses_inland_lake_radiant_catch_event() {
+        let line = concat!(
+            "__MAAPETIT_EVENT_V1__",
+            r#"{"v":1,"event_id":"1d8ee7b79ce34f92bbf2281c64ec93ab","kind":"fishing.radiant_catch","occurred_at":"2026-12-12T16:08:01.284+08:00","data":{"mode":"inland_lake","fish_name":"鲤鱼","cast_index":4}}"#
+        );
+        let event = parse_agent_event_line(line)
+            .expect("parse client event")
+            .expect("recognized client event");
+        assert_eq!(event.data.mode, "inland_lake");
+        assert_eq!(event.data.fish_name.as_deref(), Some("鲤鱼"));
+        assert_eq!(event.data.cast_index, Some(4));
+    }
+
+    #[test]
     fn ignores_plain_output_and_rejects_malformed_client_events() {
         assert!(parse_agent_event_line("normal agent output")
             .expect("plain output")
@@ -1479,6 +1694,11 @@ mod agent_runtime_tests {
         assert!(parse_agent_event_line(concat!(
             "__MAAPETIT_EVENT_V1__",
             r#"{"v":1,"event_id":"bad id","kind":"fishing.radiant_catch","occurred_at":"now","data":{"mode":"coastal","fish_name":null,"cast_index":null}}"#
+        ))
+        .is_err());
+        assert!(parse_agent_event_line(concat!(
+            "__MAAPETIT_EVENT_V1__",
+            r#"{"v":1,"event_id":"1d8ee7b79ce34f92bbf2281c64ec93ab","kind":"fishing.radiant_catch","occurred_at":"now","data":{"mode":"spot","fish_name":null,"cast_index":null}}"#
         ))
         .is_err());
     }

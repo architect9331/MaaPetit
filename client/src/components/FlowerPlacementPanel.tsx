@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { AlertTriangle, CircleHelp, Crosshair, Play, ScanSearch, Square } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -19,12 +20,15 @@ interface Layout {
   cells: ReadonlyArray<FlowerPlantCell | null>;
   obstacles: ReadonlyArray<boolean>;
   computing: boolean;
+  reserve?: Record<string, number>;
+  disabled?: boolean;
 }
 
 const usePlacement = create<{
   active: AbortController | null;
   message: string;
   scan: Record<string, unknown> | null;
+  report?: { at: string; count: number; unknown: number };
 }>(() => ({ active: null, message: '', scan: null }));
 
 // Apply the completed scan to the latest board, even if the user switched tabs during the task.
@@ -44,7 +48,7 @@ export function useFlowerScan(open: boolean, inventory: FlowerInventory, apply: 
     usePlacement.setState({ message });
     toast.success(message);
     if (capped.length) {
-      const names = new Intl.ListFormat(i18n.language, { type: 'unit' }).format(capped);
+      const names = new Intl.ListFormat(uiLanguage(i18n.language), { type: 'unit' }).format(capped);
       toast.warning(t('flowerWorkbench.placement.capped', { names }));
     }
   }, [open, inventory, apply, scan, t, i18n.language]);
@@ -74,7 +78,7 @@ const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg borde
 
 export function FlowerScanButton() {
   const { t } = useTranslation();
-  const active = usePlacement(state => state.active);
+  const { active, report } = usePlacement();
   const available = isTauri() && isWindowsOS();
   const scan = () => {
     const id = String(Date.now());
@@ -84,7 +88,11 @@ export function FlowerScanButton() {
       if (data?.id !== id || !data.counts || typeof data.counts !== 'object') {
         throw new Error(t('flowerWorkbench.placement.noResult'));
       }
-      if (!usePlacement.getState().active?.signal.aborted) usePlacement.setState({ scan: data.counts });
+      if (!usePlacement.getState().active?.signal.aborted) usePlacement.setState({
+        scan: data.counts,
+        report: { at: new Date().toLocaleString(), count: Object.keys(data.counts).length,
+          unknown: Number.isSafeInteger(data.unreadable) ? data.unreadable : 0 },
+      });
     });
   };
   if (active) return (
@@ -93,11 +101,15 @@ export function FlowerScanButton() {
     </button>
   );
   return (
+    <>
+    {report && <span role="status" className="text-xs text-text-secondary">
+      {report.at} · {t('flowerWorkbench.scanSummary', { count: report.count, unknown: report.unknown })}
+    </span>}
     <button type="button" disabled={!available} onClick={scan}
-      title={t(available ? 'flowerWorkbench.placement.scanHint' : 'flowerWorkbench.placement.desktop')}
+      data-mp-tooltip={t(available ? 'flowerWorkbench.placement.scanHint' : 'flowerWorkbench.placement.desktop')}
       className={`${button} border-border bg-bg-primary text-text-primary hover:border-accent`}>
       <ScanSearch className="size-3.5" />{t('flowerWorkbench.placement.check')}
-    </button>
+    </button></>
   );
 }
 
@@ -141,7 +153,7 @@ function PlacementHelp({ instructions }: { instructions: string }) {
   );
 }
 
-export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing }: Layout) {
+export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing, reserve, disabled = false }: Layout) {
   const { t } = useTranslation();
   const { active, message } = usePlacement();
   const available = isTauri() && isWindowsOS();
@@ -151,9 +163,16 @@ export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing }
   const instructions = oversized
     ? t('flowerWorkbench.placement.sizeLimit', { rows, cols, limit: MAX_PLACEMENT_SIDE })
     : t('flowerWorkbench.placement.autoLocate', { rows, cols });
-  const place = () => void startTask(label, {
-    mode: 'place', rows, cols, cells: placementCells(cells, obstacles), obstacles,
-  });
+  const [mode, setMode] = useState('normal');
+  const place = () => {
+    if (mode !== 'normal' && !window.confirm(t(mode === 'restart'
+      ? 'flowerWorkbench.restartWarning' : 'flowerWorkbench.resumeWarning'))) return;
+    setMode('normal');
+    void startTask(label, {
+      track: true, reserve, resume: mode === 'resume', restart: mode === 'restart',
+      mode: 'place', rows, cols, cells: placementCells(cells, obstacles), obstacles,
+    });
+  };
 
   return (
     <div className="space-y-2 border-t border-border pt-2.5 text-xs">
@@ -165,10 +184,16 @@ export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing }
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <FlowerScanButton />
+          {available && !active && <select className="rounded-lg bg-bg-primary p-2" aria-label={label}
+            value={mode} onChange={e => setMode(e.target.value)}>
+            <option value="normal">{label}</option>
+            <option value="resume">{t('flowerWorkbench.resumeLayout')}</option>
+            <option value="restart">{t('flowerWorkbench.restartLayout')}</option>
+          </select>}
           {!active && (
-            <button type="button" disabled={!available || computing || oversized || !cells.some((c, i) => c && !obstacles[i])}
+            <button type="button" disabled={disabled || !available || computing || oversized || !cells.some((c, i) => c && !obstacles[i])}
               aria-describedby={oversized ? warningId : undefined}
-              onClick={place} className={`${button} border-accent bg-accent text-white hover:opacity-90`}>
+              onClick={place} className="mp-btn mp-btn-primary mp-btn-sm">
               <Play className="size-3.5" />{t('flowerWorkbench.placement.start')}
             </button>
           )}

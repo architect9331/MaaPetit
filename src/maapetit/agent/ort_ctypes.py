@@ -14,7 +14,9 @@ fails initialization.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import ctypes
 import importlib.util
 import logging
@@ -22,6 +24,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+from weakref import WeakKeyDictionary, WeakSet
 
 import numpy as np
 from maapetit.agent.img_types import F32Array, Frame
@@ -374,8 +377,39 @@ class _OrtRuntime:
         raise OrtCtypesError(f"ORT status {code}: {msg}")
 
 
+_DML_DEVICE_FATAL_MARKERS = (
+    "dxgi_error_device_",
+    "dxgi_error_driver_internal_error",
+    "887a0005",  # DXGI_ERROR_DEVICE_REMOVED
+    "887a0006",  # DXGI_ERROR_DEVICE_HUNG
+    "887a0007",  # DXGI_ERROR_DEVICE_RESET
+    "887a0020",  # DXGI_ERROR_DRIVER_INTERNAL_ERROR
+    "device removed",
+    "device hung",
+    "device reset",
+)
+_DML_FAILURE_MARKERS = (
+    "dmlfusednode",
+    "dmlexecutionprovider",
+    "directml",
+    *_DML_DEVICE_FATAL_MARKERS,
+)
+
+
+def _is_dml_fatal_error(exc: BaseException) -> bool:
+    """Return True for process-wide GPU/driver faults (DXGI device removed/hung/reset)."""
+    message = str(exc).lower()
+    return any(marker in message for marker in _DML_DEVICE_FATAL_MARKERS)
+
+
+def _is_dml_failure(exc: OrtCtypesError) -> bool:
+    """Exclude unrelated ORT errors such as invalid inputs and output shapes."""
+    message = str(exc).lower()
+    return any(marker in message for marker in _DML_FAILURE_MARKERS)
+
+
 class OrtCtypesSession:
-    """Thread-safe single-input / single-output float32 CPU inference session via `onnxruntime_maa.dll`."""
+    """Thread-safe single-input / single-output float32 inference session via `onnxruntime_maa.dll`."""
 
     def __init__(
         self,
@@ -395,99 +429,34 @@ class OrtCtypesSession:
         self._cold = ColdOnce()
         self._rt = runtime
         self._lock = threading.Lock()
-        self._session = ctypes.c_void_p(0)
-        self._closed = False
-        self.execution_provider = "CPUExecutionProvider"
-
-        self.backend_device: str = "cpu"  # [gpu patch] "cpu", "coreml", 或 "dml:<设备号>"
+        self._session: ctypes.c_void_p | None = None
+        self._closed = True
+        self._intra_op_threads = intra_op_threads
+        self._inter_op_threads = inter_op_threads
+        self._allow_spinning = allow_spinning
+        self._fallback_model: bytes | None = None
+        self.execution_provider = ""
+        self.backend_device = "closed"
         # 候选顺序：macOS CoreML（如启用）→ Windows DirectML（按设备号逐个探测）→ CPU（最后兜底）
         coreml_requested = bool(use_coreml and runtime.AppendExecutionProvider_CoreML is not None)
         dml_requested = _dml_enabled()
-        dml_devices = _dml_device_candidates() if dml_requested else []
-        attempts: list[int | str | None] = []
-        if coreml_requested:
-            attempts.append("coreml")
-        attempts.extend(dml_devices)
-        attempts.append(None)
-        buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
-        tried_dml: list[int] = []
-        created = False
-        last_error: Exception | None = None
-        for dev in attempts:
-            sess_ptr = ctypes.c_void_p(0)
-            opts = ctypes.c_void_p(0)
-            try:
-                runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
-                runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
-                runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
-                runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
-                runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
-                spin_val = b"1" if allow_spinning else b"0"
-                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
-                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
-                if dev == "coreml":
-                    assert runtime.AppendExecutionProvider_CoreML is not None
-                    try:
-                        runtime.check_status(runtime.AppendExecutionProvider_CoreML(opts, 0))
-                    except Exception as exc:
-                        last_error = exc
-                        continue
-                elif isinstance(dev, int):
-                    tried_dml.append(int(dev))
-                    if not _append_dml(runtime, opts, int(dev)):
-                        continue
-                    # ORT 官方要求：启用 DirectML EP 时必须禁用内存复用，否则部分显卡会显存异常/D3D12 崩溃
-                    try:
-                        runtime.check_status(runtime.DisableMemPattern(opts))
-                    except Exception as exc:
-                        _LOG.debug("DisableMemPattern 调用失败: %s", exc)
-                try:
-                    runtime.check_status(
-                        runtime.CreateSessionFromArray(
-                            runtime.env,
-                            ctypes.c_void_p(ctypes.addressof(buf)),
-                            len(model_bytes),
-                            opts,
-                            ctypes.byref(sess_ptr),
-                        )
-                    )
-                except Exception as exc:
-                    last_error = exc
-                    continue
-                if not sess_ptr.value:
-                    continue
-                self._session = sess_ptr
-                if dev == "coreml":
-                    self.backend_device = "coreml"
-                    self.execution_provider = "CoreMLExecutionProvider"
-                elif isinstance(dev, int):
-                    self.backend_device = f"dml:{int(dev)}"
-                    self.execution_provider = "DmlExecutionProvider"
-                else:
-                    self.backend_device = "cpu"
-                    self.execution_provider = "CPUExecutionProvider"
-                created = True
-                break
-            finally:
-                if opts.value:
-                    runtime.ReleaseSessionOptions(opts)
-        if not created:
-            detail = f"; last error: {last_error}" if last_error else ""
-            raise OrtCtypesError(
-                f"ONNX session creation failed: DML devices {tried_dml or 'none'} and CPU all unavailable{detail}"
-            )
+        dml_devices = _dml_device_candidates() if (dml_requested and not _dml_is_fatal()) else []
+        self._create_session(model_bytes, dml_devices, use_coreml=coreml_requested)
         with _DML_LOCK:
             log_key = (dml_requested, self.backend_device)
             _first_log = log_key not in _BACKEND_LOGGED
             _BACKEND_LOGGED.add(log_key)
+            _ACTIVE_BACKENDS[self] = log_key
         if _first_log:
             if self.backend_device.startswith("dml"):
                 _LOG.warning("DirectML 推理已启用（%s，ORT %s）", self.backend_device, self._rt.version)
+            elif self.backend_device == "coreml":
+                _LOG.info("CoreML 推理已启用（ORT %s）", self._rt.version)
             elif dml_requested:
                 # 仅当用户显式开启 DirectML 却失败时才告警，默认 CPU 配置保持安静
                 _LOG.warning(
-                    "DirectML 不可用（已尝试设备 %s），自动回退 CPU 推理（ORT %s）",
-                    tried_dml or "无",
+                    "DirectML 不可用（候选设备 %s），自动回退 CPU 推理（ORT %s）",
+                    dml_devices or "无",
                     self._rt.version,
                 )
             else:
@@ -511,37 +480,54 @@ class OrtCtypesSession:
             self.close()
             raise
 
-        # [gpu patch] DirectML 首次推理试跑：老驱动/核显可能建会话成功但首推失败，失败则重建 CPU 会话
-        if warmup_shape and self.backend_device.startswith("dml"):
-            try:
-                import numpy as _np
+        # Only a live DirectML session needs the weights for a possible CPU rebuild.
+        if self.backend_device.startswith("dml:"):
+            self._fallback_model = model_bytes
+            if warmup_shape:
+                try:
+                    shape = tuple(int(v) for v in warmup_shape)
+                    self._run_once(np.zeros(shape, dtype=np.float32), record=False)
+                except Exception as exc:
+                    _LOG.warning("DirectML 首次推理失败，释放会话并回退 CPU: %s", exc)
+                    self._fallback_to_cpu(exc)
 
-                self.run(_np.zeros(tuple(int(v) for v in warmup_shape), dtype=_np.float32), record=False)
-            except Exception as exc:
-                _LOG.warning("DirectML 首次推理失败，释放会话并回退 CPU: %s", exc)
+    def _create_session(self, model_bytes: bytes, dml_devices: list[int], *, use_coreml: bool = False) -> None:
+        runtime = self._rt
+        attempts: list[int | str | None] = []
+        if use_coreml:
+            attempts.append("coreml")
+        attempts.extend(dml_devices)
+        attempts.append(None)
+        buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
+        last_error: Exception | None = None
+        for dev in attempts:
+            sess_ptr = ctypes.c_void_p(0)
+            opts = ctypes.c_void_p(0)
+            try:
+                runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
+                runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(self._intra_op_threads)))
+                runtime.check_status(runtime.SetInterOpNumThreads(opts, int(self._inter_op_threads)))
+                runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
+                runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
+                spin_val = b"1" if self._allow_spinning else b"0"
+                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
+                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
+                if dev == "coreml":
+                    assert runtime.AppendExecutionProvider_CoreML is not None
+                    try:
+                        runtime.check_status(runtime.AppendExecutionProvider_CoreML(opts, 0))
+                    except Exception as exc:
+                        last_error = exc
+                        continue
+                elif isinstance(dev, int):
+                    if _dml_is_fatal() or not _append_dml(runtime, opts, int(dev)):
+                        continue
+                    # ORT 官方要求：启用 DirectML EP 时必须禁用内存复用，否则部分显卡会显存异常/D3D12 崩溃
+                    try:
+                        runtime.check_status(runtime.DisableMemPattern(opts))
+                    except Exception as exc:
+                        _LOG.debug("DisableMemPattern 调用失败: %s", exc)
                 try:
-                    self.close()
-                except Exception:
-                    pass
-                self._session = ctypes.c_void_p(0)
-                self._closed = False
-                self.backend_device = "cpu"
-                self._cold.reset()
-                opts = ctypes.c_void_p(0)
-                try:
-                    runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
-                    runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
-                    runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
-                    runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
-                    runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
-                    spin_val = b"1" if allow_spinning else b"0"
-                    runtime.check_status(
-                        runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val)
-                    )
-                    runtime.check_status(
-                        runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val)
-                    )
-                    sess_ptr = ctypes.c_void_p(0)
                     runtime.check_status(
                         runtime.CreateSessionFromArray(
                             runtime.env,
@@ -551,25 +537,42 @@ class OrtCtypesSession:
                             ctypes.byref(sess_ptr),
                         )
                     )
-                    self._session = sess_ptr
-                except Exception:
-                    self.close()
-                    raise
-                finally:
-                    if opts.value:
-                        runtime.ReleaseSessionOptions(opts)
-                try:
-                    in_cnt = ctypes.c_size_t(0)
-                    out_cnt = ctypes.c_size_t(0)
-                    runtime.check_status(runtime.SessionGetInputCount(self._session, ctypes.byref(in_cnt)))
-                    runtime.check_status(runtime.SessionGetOutputCount(self._session, ctypes.byref(out_cnt)))
-                    self.input_name = self._query_io_name(is_input=True, index=0)
-                    self.output_name = self._query_io_name(is_input=False, index=0)
-                    self._in_names = (ctypes.c_char_p * 1)(self.input_name)
-                    self._out_names = (ctypes.c_char_p * 1)(self.output_name)
-                except Exception:
-                    self.close()
-                    raise
+                except Exception as exc:
+                    if isinstance(dev, int) and _is_dml_fatal_error(exc):
+                        _mark_dml_fatal(exc)
+                    last_error = exc
+                    continue
+                if not sess_ptr.value:
+                    continue
+                self._session = sess_ptr
+                self._closed = False
+                if dev == "coreml":
+                    self.backend_device = "coreml"
+                    self.execution_provider = "CoreMLExecutionProvider"
+                elif isinstance(dev, int):
+                    self.backend_device = f"dml:{int(dev)}"
+                    self.execution_provider = "DmlExecutionProvider"
+                else:
+                    self.backend_device = "cpu"
+                    self.execution_provider = "CPUExecutionProvider"
+                return
+            finally:
+                if opts.value:
+                    runtime.ReleaseSessionOptions(opts)
+        detail = f"; last error: {last_error}" if last_error else ""
+        raise OrtCtypesError(f"ONNX session creation failed (DML devices: {dml_devices}, CPU unavailable){detail}")
+
+    def _fallback_to_cpu(self, exc: Exception | None = None) -> None:
+        if exc is not None and _is_dml_fatal_error(exc):
+            _mark_dml_fatal(exc)
+        # I/O names are owned Python bytes and remain valid for the same model.
+        model_bytes = self._fallback_model
+        assert model_bytes is not None
+        self._release_session()
+        self._create_session(model_bytes, dml_devices=[])
+        with _DML_LOCK:
+            _ACTIVE_BACKENDS[self] = (True, self.backend_device)
+        self._cold.reset()
 
     def _query_io_name(self, *, is_input: bool, index: int) -> bytes:
         name_ptr = ctypes.c_void_p(0)
@@ -583,8 +586,31 @@ class OrtCtypesSession:
             if name_ptr.value:
                 self._rt.check_status(self._rt.AllocatorFree(self._rt.allocator, name_ptr))
 
+    @property
+    def ready(self) -> bool:
+        # Wait for a concurrent CPU rebuild before deciding to replace the cache entry.
+        with self._lock:
+            return not self._closed
+
     def run(self, blob: Frame, *, record: bool = True) -> F32Array:
-        """Run inference, optionally recording one bounded timing attempt."""
+        """Serialize inference, session replacement and one retry of the same frame."""
+        with self._lock:
+            used = _ACTION_SESSIONS.get()
+            if used is not None and self not in used:
+                used.add(self)
+            try:
+                return self._run_once(blob, record=record)
+            except OrtCtypesError as exc:
+                if self._fallback_model is None or not _is_dml_failure(exc):
+                    raise
+                _LOG.warning(
+                    "DirectML 推理失败（%s，%s），切换到 CPU 重试当前帧: %s",
+                    self.model_id, self.backend_device, exc,
+                )
+                self._fallback_to_cpu(exc)
+                return self._run_once(blob, record=record)
+
+    def _run_once(self, blob: Frame, *, record: bool) -> F32Array:
         cold = self._cold.consume()
         if not record:
             return self._run_impl(blob)
@@ -597,72 +623,71 @@ class OrtCtypesSession:
         dims = (ctypes.c_int64 * arr.ndim)(*arr.shape)
         rt = self._rt
 
-        with self._lock:
-            session = self._session
-            if self._closed or session is None or not session.value:
-                raise OrtCtypesError("OrtCtypesSession is closed")
-            in_val = ctypes.c_void_p(0)
-            out_vals = (ctypes.c_void_p * 1)(ctypes.c_void_p(0))
-            type_info = ctypes.c_void_p(0)
-            try:
-                rt.check_status(
-                    rt.CreateTensorWithDataAsOrtValue(
-                        rt.cpu_mem_info,
-                        ctypes.c_void_p(arr.ctypes.data),
-                        arr.nbytes,
-                        dims,
-                        arr.ndim,
-                        _ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
-                        ctypes.byref(in_val),
-                    )
+        session = self._session
+        if self._closed or session is None or not session.value:
+            raise OrtCtypesError("OrtCtypesSession is closed")
+        in_val = ctypes.c_void_p(0)
+        out_vals = (ctypes.c_void_p * 1)(ctypes.c_void_p(0))
+        type_info = ctypes.c_void_p(0)
+        try:
+            rt.check_status(
+                rt.CreateTensorWithDataAsOrtValue(
+                    rt.cpu_mem_info,
+                    ctypes.c_void_p(arr.ctypes.data),
+                    arr.nbytes,
+                    dims,
+                    arr.ndim,
+                    _ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+                    ctypes.byref(in_val),
                 )
-                in_vals = (ctypes.c_void_p * 1)(in_val)
-                rt.check_status(
-                    rt.Run(
-                        session,
-                        None,
-                        self._in_names,
-                        in_vals,
-                        1,
-                        self._out_names,
-                        1,
-                        out_vals,
-                    )
+            )
+            in_vals = (ctypes.c_void_p * 1)(in_val)
+            rt.check_status(
+                rt.Run(
+                    session,
+                    None,
+                    self._in_names,
+                    in_vals,
+                    1,
+                    self._out_names,
+                    1,
+                    out_vals,
                 )
-                if not out_vals[0]:
-                    raise OrtCtypesError("ORT Run returned NULL output tensor")
-                out_val = ctypes.c_void_p(out_vals[0])
+            )
+            if not out_vals[0]:
+                raise OrtCtypesError("ORT Run returned NULL output tensor")
+            out_val = ctypes.c_void_p(out_vals[0])
 
-                rt.check_status(rt.GetTensorTypeAndShape(out_val, ctypes.byref(type_info)))
-                elem_type = ctypes.c_int(0)
-                rt.check_status(rt.GetTensorElementType(type_info, ctypes.byref(elem_type)))
-                if elem_type.value != _ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
-                    raise OrtCtypesError(f"Unsupported ORT output element type: {elem_type.value}")
+            rt.check_status(rt.GetTensorTypeAndShape(out_val, ctypes.byref(type_info)))
+            elem_type = ctypes.c_int(0)
+            rt.check_status(rt.GetTensorElementType(type_info, ctypes.byref(elem_type)))
+            if elem_type.value != _ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
+                raise OrtCtypesError(f"Unsupported ORT output element type: {elem_type.value}")
 
-                ndim = ctypes.c_size_t(0)
-                rt.check_status(rt.GetDimensionsCount(type_info, ctypes.byref(ndim)))
-                out_dims = (ctypes.c_int64 * ndim.value)()
-                if ndim.value > 0:
-                    rt.check_status(rt.GetDimensions(type_info, out_dims, ndim.value))
-                shape = tuple(int(out_dims[i]) for i in range(ndim.value))
-                if any(d < 0 for d in shape):
-                    raise OrtCtypesError(f"Invalid negative output shape: {shape}")
+            ndim = ctypes.c_size_t(0)
+            rt.check_status(rt.GetDimensionsCount(type_info, ctypes.byref(ndim)))
+            out_dims = (ctypes.c_int64 * ndim.value)()
+            if ndim.value > 0:
+                rt.check_status(rt.GetDimensions(type_info, out_dims, ndim.value))
+            shape = tuple(int(out_dims[i]) for i in range(ndim.value))
+            if any(d < 0 for d in shape):
+                raise OrtCtypesError(f"Invalid negative output shape: {shape}")
 
-                data_ptr = ctypes.c_void_p(0)
-                rt.check_status(rt.GetTensorMutableData(out_val, ctypes.byref(data_ptr)))
-                result = np.empty(shape, dtype=np.float32)
-                if result.nbytes > 0:
-                    if not data_ptr.value:
-                        raise OrtCtypesError("GetTensorMutableData returned NULL for non-empty tensor")
-                    ctypes.memmove(result.ctypes.data, data_ptr.value, result.nbytes)
-                return result
-            finally:
-                if type_info.value:
-                    rt.ReleaseTensorTypeAndShapeInfo(type_info)
-                if out_vals[0]:
-                    rt.ReleaseValue(ctypes.c_void_p(out_vals[0]))
-                if in_val.value:
-                    rt.ReleaseValue(in_val)
+            data_ptr = ctypes.c_void_p(0)
+            rt.check_status(rt.GetTensorMutableData(out_val, ctypes.byref(data_ptr)))
+            result = np.empty(shape, dtype=np.float32)
+            if result.nbytes > 0:
+                if not data_ptr.value:
+                    raise OrtCtypesError("GetTensorMutableData returned NULL for non-empty tensor")
+                ctypes.memmove(result.ctypes.data, data_ptr.value, result.nbytes)
+            return result
+        finally:
+            if type_info.value:
+                rt.ReleaseTensorTypeAndShapeInfo(type_info)
+            if out_vals[0]:
+                rt.ReleaseValue(ctypes.c_void_p(out_vals[0]))
+            if in_val.value:
+                rt.ReleaseValue(in_val)
 
     def close(self) -> None:
         lock = getattr(self, "_lock", None)
@@ -671,14 +696,23 @@ class OrtCtypesSession:
         with lock:
             if self._closed:
                 return
-            self._closed = True
-            session = self._session
-            self._session = None
-            if session is not None and session.value:
-                try:
-                    self._rt.ReleaseSession(session)
-                except Exception:
-                    pass
+            self._release_session()
+
+    def _release_session(self) -> None:
+        # A failed CPU rebuild must leave the old GPU session fully closed.
+        self._closed = True
+        self.backend_device = "closed"
+        self.execution_provider = ""
+        self._fallback_model = None
+        with _DML_LOCK:
+            _ACTIVE_BACKENDS.pop(self, None)
+        session = self._session
+        self._session = None
+        if session is not None and session.value:
+            try:
+                self._rt.ReleaseSession(session)
+            except Exception:
+                pass
 
     def __del__(self) -> None:
         try:
@@ -780,9 +814,23 @@ def create_ort_session(
 
 
 # --- [gpu patch] DirectML GPU 推理（可选，默认关闭） ---
-_DML_LOCK = threading.Lock()
+# Session finalization may unregister a backend during a registry allocation.
+_DML_LOCK = threading.RLock()
 _BACKEND_LOGGED: set[tuple[bool, str]] = set()
+# Log deduplication is historical. Provider diagnostics must follow live sessions.
+_ACTIVE_BACKENDS: WeakKeyDictionary[OrtCtypesSession, tuple[bool, str]] = WeakKeyDictionary()
 _DML_FATAL: dict[str, str | None] = {"reason": None}
+_ACTION_SESSIONS: ContextVar[WeakSet[OrtCtypesSession] | None] = ContextVar("ort_action_sessions", default=None)
+
+
+@contextmanager
+def ort_provider_scope() -> Generator[None]:
+    """Keep idle cached models out of the current action's provider summary."""
+    token = _ACTION_SESSIONS.set(WeakSet())
+    try:
+        yield
+    finally:
+        _ACTION_SESSIONS.reset(token)
 
 
 def _dml_enabled() -> bool:
@@ -796,21 +844,41 @@ def _dml_enabled() -> bool:
     return session is not None and session.directml_enabled
 
 
+def _dml_is_fatal() -> bool:
+    with _DML_LOCK:
+        return bool(_DML_FATAL["reason"])
+
+
+def _mark_dml_fatal(exc: BaseException, *, reason: str = "device_error") -> None:
+    """Disable DirectML for subsequent sessions in this process after a GPU/driver fault."""
+    with _DML_LOCK:
+        if _DML_FATAL["reason"]:
+            return
+        _DML_FATAL["reason"] = reason
+    _LOG.warning("检测到 DirectML 驱动/设备致命异常，后续新建会话将直接使用 CPU: %s", exc)
+
+
 def current_ort_provider() -> str:
     """Return a compact, PII-free summary of the active ORT execution provider without loading DLLs."""
+    used = _ACTION_SESSIONS.get()
+    requested = _dml_enabled()
     with _DML_LOCK:
-        logged = list(_BACKEND_LOGGED)
-        fatal = _DML_FATAL.get("reason")
-    if any(dev.startswith("dml") for _, dev in logged):
+        if used is None:
+            active = [entry for entry in _ACTIVE_BACKENDS.values() if entry[0] == requested]
+        else:
+            active = [_ACTIVE_BACKENDS[session] for session in used if session in _ACTIVE_BACKENDS]
+        dml_fatal = bool(_DML_FATAL["reason"])
+    if any(dev.startswith("dml") for _, dev in active):
         return "dml"
-    if any(req and dev == "cpu" for req, dev in logged) or fatal:
+    if any(dev == "coreml" for _, dev in active):
+        return "coreml"
+    if (True, "cpu") in active:
         return "dml_fallback_cpu"
-    if any(dev == "cpu" for _, dev in logged):
+    if (False, "cpu") in active:
         return "cpu"
-    try:
-        return "dml_requested" if _dml_enabled() else "cpu_default"
-    except Exception:
-        return "unknown"
+    if requested:
+        return "dml_fallback_cpu" if dml_fatal else "dml_requested"
+    return "cpu_default"
 
 
 def _dxgi_hardware_adapters() -> list[int]:
@@ -937,5 +1005,7 @@ def _append_dml(runtime, opts, device_id: int) -> bool:
             runtime.check_status(status)
         return True
     except Exception as exc:
+        if _is_dml_fatal_error(exc):
+            _mark_dml_fatal(exc)
         _LOG.info("DirectML 设备 %d 不可用: %s", int(device_id), exc)
         return False

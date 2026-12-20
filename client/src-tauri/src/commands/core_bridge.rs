@@ -137,6 +137,27 @@ pub async fn set_redeem_code_status(
 }
 
 #[tauri::command]
+pub async fn get_cuisine_record(account_key: Option<String>) -> Result<Value, String> {
+    maapetit_account::get_cuisine_record(account_key).await
+}
+
+#[tauri::command]
+pub async fn update_cuisine_record(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+    patch: Value,
+) -> Result<Value, String> {
+    maapetit_account::update_cuisine_record(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        patch,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     maapetit_account::get_fishing_stats(account_key).await
 }
@@ -666,6 +687,9 @@ pub async fn maa_start_tasks(
             pi_envs,
             reset_state: reset_state.unwrap_or(true),
             controller_info,
+            remaining_segments: 0,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
         },
         saved_revision,
     )?;
@@ -715,7 +739,9 @@ pub fn clear_log_files(
     exclude_file_name: Option<String>,
     confirmed: bool,
 ) -> Result<u64, String> {
-    runtime::clear_log_files(&state, exclude_file_name, confirmed)
+    let deleted = runtime::clear_log_files(&state, exclude_file_name, confirmed)?;
+    crate::debug_trace::clear();
+    Ok(deleted + crate::debug_incidents::clear()?)
 }
 
 #[tauri::command]
@@ -749,7 +775,10 @@ pub async fn export_logs(
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    runtime::export_logs(project_name, project_version, client_context).await
+    let diagnostics = tauri::async_runtime::spawn_blocking(crate::debug_export::diagnostics)
+        .await
+        .unwrap_or_default();
+    runtime::export_logs(project_name, project_version, client_context, diagnostics).await
 }
 
 #[tauri::command]
@@ -1087,6 +1116,9 @@ fn check_notification_window(
     window: &tauri::WebviewWindow,
     configs: &[NotificationConfig],
 ) -> Result<(), &'static str> {
+    if configs.iter().any(|c| c.kind == "systemNotification") {
+        return Err("Desktop command required");
+    }
     if configs.iter().any(|c| c.kind == "clawbotLive") {
         check_weixin(window)?;
     }
@@ -1129,6 +1161,20 @@ pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Valu
 pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
     check_weixin(&window)?;
     maapetit_notification::weixin::clear(id).await
+}
+
+#[tauri::command]
+pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+    use tauri::{Emitter, Manager};
+    check_weixin(&window)?;
+    maapetit_notification::weixin::observe(|| {
+        let handle = window.app_handle().clone();
+        let label = window.label().to_owned();
+        move |value| {
+            let _ = handle.emit_to(label.as_str(), "wx-session", value);
+        }
+    });
+    maapetit_notification::weixin::snapshot()
 }
 
 #[tauri::command]
@@ -1195,6 +1241,40 @@ pub async fn test_external_notification_v2(
 ) -> Result<ChannelDeliveryResult, &'static str> {
     check_notification_window(&window, std::slice::from_ref(&config))?;
     Ok(maapetit_app::test_notification(&state, config, locale).await)
+}
+
+#[tauri::command]
+pub async fn desktop_notification(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    enabled: Option<bool>,
+    test: bool,
+    locale: Option<String>,
+) -> Result<
+    (
+        bool,
+        maapetit_notification::desktop::Capability,
+        Option<ChannelDeliveryResult>,
+    ),
+    &'static str,
+> {
+    use maapetit_notification::desktop;
+    if window.label() != "main" || (test && enabled.is_some()) {
+        return Err("Invalid desktop request");
+    }
+    let (active, capability) =
+        tokio::task::spawn_blocking(move || desktop::settings(enabled, test))
+            .await
+            .map_err(|_| "Desktop unavailable")??;
+    if !test {
+        return Ok((active, capability, None));
+    }
+    let receipt = maapetit_app::test_notification(&state, desktop::sample(), locale).await;
+    let (active, capability) = tokio::task::spawn_blocking(|| desktop::settings(None, false))
+        .await
+        .map_err(|_| "Desktop unavailable")?
+        .unwrap_or((active, capability));
+    Ok((active, capability, Some(receipt)))
 }
 
 #[tauri::command]
@@ -1397,23 +1477,34 @@ pub async fn qq_start_result(
 }
 
 #[tauri::command]
-pub fn subscription_notification_available(
+pub async fn subscription_notification_available(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<AppConfigState>>,
-) -> bool {
-    window.label() == "main" && maapetit_app::subscription_notification_available(&state)
+) -> Result<bool, &'static str> {
+    if window.label() != "main" {
+        return Ok(false);
+    }
+    let config = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || maapetit_app::subscription_notification_available(&config))
+        .await
+        .map_err(|_| "Subscription check failed")
 }
 
 #[tauri::command]
-pub fn begin_subscription_notification(
+pub async fn begin_subscription_notification(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<AppConfigState>>,
     kind: maapetit_app::SubscriptionKind,
-) -> Option<maapetit_app::SubscriptionNotification> {
+) -> Result<Option<maapetit_app::SubscriptionNotification>, &'static str> {
     if window.label() != "main" {
-        return None;
+        return Ok(None);
     }
-    maapetit_app::begin_subscription_notification(&state, kind)
+    let config = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || {
+        maapetit_app::begin_subscription_notification(&config, kind)
+    })
+    .await
+    .map_err(|_| "Subscription preparation failed")
 }
 
 #[tauri::command]

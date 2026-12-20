@@ -95,7 +95,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
     let _ = window.set_ignore_cursor_events(true);
 }
 
-fn apply_plan(plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut Option<bool>) {
+fn apply_plan(mut plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut Option<bool>) {
     if !plan.is_current() {
         return;
     }
@@ -112,7 +112,29 @@ fn apply_plan(plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut Opti
             position,
         } => {
             if show || *applied_capture != Some(anti_capture) {
-                configure_overlay_window(window, "fishing_overlay", anti_capture);
+                let applied = configure_overlay_window(window, "fishing_overlay", anti_capture);
+                if anti_capture && !applied {
+                    *applied_capture = None;
+                    let notify = plan.capture_failed(Instant::now());
+                    if !plan.is_current() {
+                        return;
+                    }
+                    let hidden = hide_window(window);
+                    if notify {
+                        let _ = window
+                            .app_handle()
+                            .emit("fishing-overlay-capture-failed", ());
+                    }
+                    if !hidden {
+                        let _ = window.destroy();
+                        return;
+                    }
+                    plan.complete(
+                        |_| false,
+                        |config| window.emit("fishing-overlay-config", config).is_ok(),
+                    );
+                    return;
+                }
                 *applied_capture = Some(anti_capture);
             }
             if let Some((w, h)) = resize {
@@ -159,7 +181,8 @@ fn ensure_coordinator_running(app: &AppHandle) {
                 let existing = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
                 let window_exists = existing.is_some();
 
-                if guard.should_poll(window_exists, tick) {
+                let reconciled = guard.should_poll(window_exists, tick);
+                if reconciled {
                     let scale = existing
                         .as_ref()
                         .and_then(|w| w.scale_factor().ok())
@@ -196,7 +219,11 @@ fn ensure_coordinator_running(app: &AppHandle) {
                     }
                 }
                 // 每 ~55ms 更新一次智能鼠标穿透状态（仅窗口存活且可见时）
-                let live_window = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
+                let live_window = if !reconciled {
+                    existing
+                } else {
+                    app_handle.get_webview_window(OVERLAY_WINDOW_LABEL)
+                };
 
                 let Some(Poll {
                     can_poll_cursor,
@@ -251,7 +278,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
 
                 tick = tick.wrapping_add(1);
 
-                guard.wait(wait_duration);
+                guard.wait(wait_duration, live_window.is_some());
             }
         });
 }

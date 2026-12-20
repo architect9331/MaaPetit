@@ -1,14 +1,14 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
-    delivery::{FishingMode, Summary},
-    history::{Outcome, Run, Trigger},
+    delivery::{external_notifications, FishingMode, Summary},
+    history::{Outcome, Run, RunEvidence, Trigger},
     options::items,
     prepare::Saved,
-    schedule, RunPlan,
+    schedule, ContinuationPlan, RunPlan,
 };
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, Snapshot};
 use maapetit_maa::{self as maa, EventBus, MaaState};
-use std::{sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// Borrow host-owned services for the lifetime of a scheduled run.
 struct Runner {
@@ -28,51 +28,124 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
     Outcome::Rejected
 }
 
-fn should_notify(outcome: Outcome, reason: Option<maa::StopReason>) -> bool {
-    !matches!(
-        (outcome, reason),
-        (Outcome::Stopped, Some(maa::StopReason::ExplorationRestart))
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProgressKind {
+    Fishing(FishingMode),
+    Tree,
+}
+
+fn unique_item<'a>(list: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    let mut matches = items(list).iter().filter(|item| item["id"] == id);
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
+// Queue checkboxes govern future submissions. A manual run can start an unchecked task.
+fn tree_interval(task: &serde_json::Value) -> Option<Duration> {
+    let (toggle, input) = maapetit_config::progress_options(task)?;
+    if task["taskName"] != "tree_chopping" || toggle["value"] != true {
+        return None;
+    }
+    let minutes = match input {
+        None => 30,
+        Some(input) => {
+            let values = input["values"].as_object()?;
+            let raw = values.get("minutes").map_or(Some("30"), |v| v.as_str())?;
+            if raw.len() > 4 || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            raw.parse::<u64>().ok()?
+        }
+    };
+    Some(Duration::from_secs(minutes * 60))
+}
+
+type ProgressGuard = Box<dyn Fn(&Snapshot) -> bool + Send + Sync>;
+
+/// Timer identity and dispatch eligibility must observe the same task options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ProgressInterval {
+    kind: ProgressKind,
+    period: Duration,
+    revision: u64,
+}
+
+impl ProgressInterval {
+    pub(super) fn capture(snapshot: &Snapshot, instance: &str, key: &str) -> Option<Self> {
+        let data = &snapshot.value;
+        if instance.is_empty()
+            || key.is_empty()
+            || data["settings"]["externalNotification"]["delivery"]["enable"] != true
+        {
+            return None;
+        }
+        let selected = unique_item(&data["instances"], instance)?;
+        let task = unique_item(&selected["tasks"], key)?;
+        let (kind, period) = if task["taskName"] == "tree_chopping" {
+            (ProgressKind::Tree, tree_interval(task)?)
+        } else {
+            let (mode, period) = FishingMode::interval(task)?;
+            (ProgressKind::Fishing(mode), period)
+        };
+        Some(Self {
+            kind,
+            period,
+            revision: snapshot.progress_interval_revision(instance, key),
+        })
+    }
+
+    pub(super) fn guard(
+        self,
+        instance: &str,
+        key: &str,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> ProgressGuard {
+        let instance = instance.to_owned();
+        let key = key.to_owned();
+        Box::new(move |latest| Self::capture(latest, &instance, &key) == Some(self) && current())
+    }
 }
 
 struct ProgressTimer {
     task: Box<str>,
     native_id: Option<i64>,
-    mode: FishingMode,
-    interval: Duration,
+    interval: ProgressInterval,
+    since: tokio::time::Instant,
     started: i64,
     next: tokio::time::Instant,
 }
 
 impl ProgressTimer {
+    fn elapsed_minutes(&self) -> u64 {
+        self.since.elapsed().as_secs() / 60
+    }
+
     fn tick(
         timer: &mut Option<Self>,
         task: &str,
         native_id: Option<i64>,
-        mode: FishingMode,
-        interval: Duration,
-    ) -> Option<(FishingMode, i64)> {
+        interval: ProgressInterval,
+    ) -> Option<i64> {
         let now = tokio::time::Instant::now();
         if let Some(active) = timer {
             if active.task.as_ref() == task
                 && active.native_id == native_id
-                && active.mode == mode
                 && active.interval == interval
             {
                 if now < active.next {
                     return None;
                 }
-                active.next = now + interval;
-                return Some((mode, active.started));
+                active.next = now + interval.period;
+                return Some(active.started);
             }
         }
         *timer = Some(Self {
             task: task.into(),
             native_id,
-            mode,
             interval,
+            since: now,
             started: chrono::Utc::now().timestamp_millis(),
-            next: now + interval,
+            next: now + interval.period,
         });
         None
     }
@@ -80,46 +153,68 @@ impl ProgressTimer {
 
 impl Runner {
     /// Resolve the running selected task only when the user has enabled progress reports.
-    fn fishing_interval(
+    fn progress_due(
         &self,
         id: &str,
+        run: &Run,
         timer: &mut Option<ProgressTimer>,
         group: &maa::TaskGroup,
-    ) -> Option<(FishingMode, i64, Option<i64>)> {
+    ) -> Option<(Summary, ProgressGuard)> {
         let previous = timer.take();
         let snapshot = self.config.snapshot();
-        let data = &snapshot.value;
-        if data["settings"]["externalNotification"]["delivery"]["enable"] != true {
+        if snapshot.value["settings"]["externalNotification"]["delivery"]["enable"] != true {
             return None;
         }
-        let instance = items(&data["instances"]).iter().find(|v| v["id"] == id)?;
         let state = maa::get_instance_state(&self.maa, id).ok()?;
-        let (key, mode, interval) = items(&instance["tasks"]).iter().find_map(|task| {
-            let key = task["id"].as_str()?;
-            if state.task_run_state.statuses.get(key)?.as_str() != "running" {
-                return None;
-            }
-            let (mode, interval) = FishingMode::interval(task)?;
-            Some((key, mode, interval))
-        })?;
-        let native_id = group.running_task_id(key);
-        if mode == FishingMode::BazaarBridge && native_id.is_none() {
+        if state.active_run.as_ref()?.id != run.id() {
             return None;
+        }
+        let (key, native_id) = state.task_run_state.progress_task()?;
+        let interval = ProgressInterval::capture(&snapshot, id, key)?;
+        if group.running_task_id(key) != native_id {
+            return None;
+        }
+        match interval.kind {
+            ProgressKind::Tree => {
+                // The submission freezes the entry. Recheck native details only at dispatch.
+                let (_, submitted) = group.submitted().lookup(native_id?)?;
+                if submitted? != maa::BuiltinTask::named("tree_chopping")? {
+                    return None;
+                }
+            }
+            ProgressKind::Fishing(FishingMode::BazaarBridge) if native_id.is_none() => return None,
+            _ => {}
         }
         *timer = previous;
-        ProgressTimer::tick(timer, key, native_id, mode, interval)
-            .map(|(mode, start)| (mode, start, native_id))
+        let start = ProgressTimer::tick(timer, key, native_id, interval)?;
+        match interval.kind {
+            ProgressKind::Fishing(mode) => Some((
+                Summary::progress(mode, start, run, native_id),
+                interval.guard(id, key, group.progress_guard(key, native_id, mode.entry())),
+            )),
+            ProgressKind::Tree => {
+                let minutes = timer.as_ref()?.elapsed_minutes();
+                let current = group.tree_progress_guard(key, native_id?);
+                Some((
+                    Summary::tree_progress(run, minutes, group.tree_count(native_id?)),
+                    interval.guard(id, key, current),
+                ))
+            }
+        }
     }
 
-    async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
+    async fn launch(
+        &self,
+        id: &str,
+        permit: maa::Reservation,
+    ) -> Result<(maa::TaskGroup, Option<ContinuationPlan>), String> {
         let snapshot = self.config.snapshot();
         let saved = Saved::resolve(&self.config, &snapshot, id)?;
-        let (request, launch) = saved.scheduled_start(&self.maa)?;
-        let plan = RunPlan::parse(&self.config, request)?;
+        let (plan, first_launch) = saved.scheduled_start(&self.maa)?;
         let run_id = permit.id();
         permit.check()?;
         saved
-            .connect(&self.maa, &self.events, run_id, launch)
+            .connect(&self.maa, &self.events, run_id, first_launch.as_ref())
             .await?;
         permit.check()?;
         let paths = saved.resource_paths()?;
@@ -165,7 +260,8 @@ impl Runner {
             self.events.clone(),
             maa::is_update_installing(&self.maa),
         );
-        maa::TaskGroup::submit(permit, self.events.clone(), plan.0).await
+        let group = maa::TaskGroup::submit(permit, self.events.clone(), plan.first).await?;
+        Ok((group, plan.continuation))
     }
 
     /// Admit triggers in clock order, before spawning work that may run out of order.
@@ -209,109 +305,288 @@ impl Runner {
         })
     }
 
-    /// Observe a group independently of the HTTP connection that submitted it.
+    /// Observe one or more connected segments independently of the HTTP connection that submitted them.
     async fn report(
         &self,
         id: &str,
         run: Run,
-        mut result: Result<maa::TaskGroup, Outcome>,
+        result: Result<(maa::TaskGroup, Option<ContinuationPlan>), Outcome>,
         fishing: maapetit_account::FishingRun,
     ) {
-        if let Ok(group) = &mut result {
-            #[cfg(windows)]
-            group.hold_power(
-                self.config.snapshot().value["globalOptionValues"]["TaskKeepAwake"]["caseName"]
-                    .as_str(),
-            );
-            log::info!("Started {id} with {} tasks", group.ids().len());
-            let mut timer = None;
-            let mut sending = tokio::task::JoinSet::new();
-            let mut timeouts = super::no_catch::Episodes::default();
-            let mut stopping = None;
-            let mut retry = tokio::time::Instant::now();
-            let mut force_killed = false;
-            while group.running() {
-                if group.stopped() {
-                    sending.abort_all();
+        let notify = external_notifications(id);
+        let mut active_reservation: Option<maa::Reservation> = None;
+        let evidence_result: Result<RunEvidence, Outcome> = match result {
+            Err(outcome) => Err(outcome),
+            Ok((mut group, continuation_plan)) => {
+                let mut evidence = RunEvidence {
+                    fishing_complete: true,
+                    ..Default::default()
+                };
+                let (mut continuations, reconnect_and_template) = match continuation_plan {
+                    Some(plan) => (
+                        VecDeque::from(plan.continuations),
+                        Some((plan.reconnect, plan.template)),
+                    ),
+                    None => (VecDeque::new(), None),
+                };
+                let mut timer = None;
+                let mut sending = tokio::task::JoinSet::new();
+                let mut timeouts = super::no_catch::Episodes::default();
+
+                loop {
                     #[cfg(windows)]
-                    group.release_power();
-                    let now = tokio::time::Instant::now();
-                    let since = *stopping.get_or_insert(now);
-                    if !force_killed && now.duration_since(since) >= Duration::from_secs(5) {
-                        force_killed = true;
-                        // Terminate child processes first without destroying BoundAgentClient
-                        // while MaaTasker is still running, avoiding native IPC use-after-free.
-                        let maa = Arc::clone(&self.maa);
-                        let instance_id = id.to_owned();
-                        match tokio::task::spawn_blocking(move || {
-                            maa::terminate_agent_processes(&maa, &instance_id)
-                        })
+                    group.hold_power(
+                        self.config.snapshot().value["globalOptionValues"]["TaskKeepAwake"]
+                            ["caseName"]
+                            .as_str(),
+                    );
+                    log::info!("Started {id} segment with {} tasks", group.ids().len());
+                    let mut stopping = None;
+                    let mut retry = tokio::time::Instant::now();
+                    let mut force_killed = false;
+                    while group.running() {
+                        if group.stopped() {
+                            sending.abort_all();
+                            #[cfg(windows)]
+                            group.release_power();
+                            let now = tokio::time::Instant::now();
+                            let since = *stopping.get_or_insert(now);
+                            if !force_killed && now.duration_since(since) >= Duration::from_secs(5) {
+                                force_killed = true;
+                                // Terminate child processes first without destroying BoundAgentClient
+                                // while MaaTasker is still running, avoiding native IPC use-after-free.
+                                let maa = Arc::clone(&self.maa);
+                                let instance_id = id.to_owned();
+                                match tokio::task::spawn_blocking(move || {
+                                    maa::terminate_agent_processes(&maa, &instance_id)
+                                })
+                                .await
+                                {
+                                    Ok(Ok(())) => {}
+                                    Ok(Err(error)) => {
+                                        log::warn!("Agent process termination for {id}: {error}");
+                                    }
+                                    Err(error) => {
+                                        log::warn!(
+                                            "Agent process termination task for {id}: {error}"
+                                        );
+                                    }
+                                }
+                            }
+                            if now >= retry {
+                                if let Err(error) = group.request_stop() {
+                                    log::warn!("Stopping {id}: {error}");
+                                }
+                                retry = now + Duration::from_millis(800);
+                            }
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                        if notify {
+                            timeouts.poll(&mut group, &self.config, run.id(), id);
+                            if let Some((summary, current)) =
+                                self.progress_due(id, &run, &mut timer, &group)
+                            {
+                                while sending.try_join_next().is_some() {}
+                                if sending.is_empty() {
+                                    if let Some(plan) = summary.plan(&self.config) {
+                                        let config = Arc::clone(&self.config);
+                                        sending.spawn(async move {
+                                            summary.send_if_current(&config, plan, current).await;
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    // The group still owns the activity guard, so a successor cannot lose its agents.
+                    // Disconnect/destroy BoundAgentClient only after `group.running()` is false, and
+                    // run the blocking SDK teardown off Tokio worker threads.
+                    let maa = Arc::clone(&self.maa);
+                    let instance_id = id.to_owned();
+                    match tokio::task::spawn_blocking(move || maa::stop_agent(&maa, &instance_id))
                         .await
-                        {
-                            Ok(Ok(())) => {}
-                            Ok(Err(error)) => {
-                                log::warn!("Agent process termination for {id}: {error}");
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => log::warn!("Agent cleanup for {id}: {error}"),
+                        Err(error) => log::warn!("Agent cleanup task for {id}: {error}"),
+                    }
+
+                    let statuses = group.statuses();
+                    let ids = group.ids().to_vec();
+                    evidence
+                        .submitted
+                        .extend_shifted(evidence.expected, group.submitted());
+                    evidence.expected += group.expected();
+                    evidence.stopped |= group.stopped();
+                    evidence.exit_requested |= group.exit_requested();
+                    if group.expected() == ids.len() {
+                        let entries = [
+                            FishingMode::Coastal,
+                            FishingMode::InlandLake,
+                            FishingMode::BazaarBridge,
+                        ]
+                        .map(FishingMode::entry);
+                        match group.ids_for_entries(&entries) {
+                            Some(found) => evidence.fishing_tasks.extend(found),
+                            None => evidence.fishing_complete = false,
+                        }
+                    } else {
+                        evidence.fishing_complete = false;
+                    }
+                    let start_game_ids = group
+                        .ids_for_entries(&[super::options::START_GAME_ENTRY])
+                        .unwrap_or_default();
+                    let start_game_failed = ids.iter().zip(statuses.iter()).any(|(tid, status)| {
+                        start_game_ids.contains(tid)
+                            && !matches!(status, maa::TaskStatus::Succeeded)
+                    });
+                    let aborted_early = statuses
+                        .iter()
+                        .any(|status| matches!(status, maa::TaskStatus::Pending));
+                    evidence.tasks.extend(ids.into_iter().zip(statuses));
+
+                    let permit = group.into_reservation();
+                    let Some(next_seg) = continuations.pop_front() else {
+                        active_reservation = Some(permit);
+                        break;
+                    };
+                    let remaining_tasks = next_seg.tasks.len()
+                        + continuations.iter().map(|c| c.tasks.len()).sum::<usize>();
+                    if evidence.stopped
+                        || evidence.exit_requested
+                        || start_game_failed
+                        || aborted_early
+                    {
+                        evidence.expected += remaining_tasks;
+                        if !evidence.stopped {
+                            evidence.failed = true;
+                        }
+                        permit.finalize_incomplete(None, evidence.stopped, &self.events);
+                        active_reservation = Some(permit);
+                        break;
+                    }
+
+                    let Some((reconnect, template)) = reconnect_and_template.as_ref() else {
+                        evidence.expected += remaining_tasks;
+                        evidence.failed = true;
+                        permit.finalize_incomplete(
+                            next_seg.launch.selected_task_id.as_deref(),
+                            false,
+                            &self.events,
+                        );
+                        active_reservation = Some(permit);
+                        break;
+                    };
+
+                    if let Err(err) = permit.begin_next_segment() {
+                        let stopped = permit.signal().requested()
+                            || self.maa.runs.is_closed()
+                            || err == "MXU_PRE_ACTION_CANCELLED";
+                        if stopped {
+                            evidence.stopped = true;
+                        } else {
+                            log::error!("Mid-run segment reset failed for {id}: {err}");
+                            evidence.failed = true;
+                        }
+                        evidence.expected += remaining_tasks;
+                        permit.finalize_incomplete(
+                            next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
+                            stopped,
+                            &self.events,
+                        );
+                        active_reservation = Some(permit);
+                        break;
+                    }
+
+                    if let Some(sel_id) = next_seg.launch.selected_task_id.as_deref() {
+                        permit.set_task_status(sel_id, "running", &self.events);
+                    }
+                    maa::emit_state_changed(&self.events, id, "preparing");
+
+                    if let Err(err) = reconnect
+                        .reconnect_and_load(
+                            &self.config,
+                            &self.maa,
+                            &self.events,
+                            id,
+                            &permit,
+                            &next_seg.launch,
+                        )
+                        .await
+                    {
+                        let stopped = permit.signal().requested()
+                            || self.maa.runs.is_closed()
+                            || err == "MXU_PRE_ACTION_CANCELLED";
+                        if stopped {
+                            evidence.stopped = true;
+                        } else {
+                            log::error!("Mid-run start_game launch/reconnect failed for {id}: {err}");
+                            evidence.failed = true;
+                        }
+                        evidence.expected += remaining_tasks;
+                        permit.finalize_incomplete(
+                            next_seg.launch.selected_task_id.as_deref().filter(|_| !stopped),
+                            stopped,
+                            &self.events,
+                        );
+                        active_reservation = Some(permit);
+                        break;
+                    }
+
+                    let next_request = template.next_start(next_seg.tasks, continuations.len());
+                    match maa::TaskGroup::submit_continuation(
+                        permit,
+                        self.events.clone(),
+                        next_request,
+                    )
+                    .await
+                    {
+                        Ok(next_group) => {
+                            group = next_group;
+                        }
+                        Err((permit, err)) => {
+                            let stopped = permit.signal().requested()
+                                || self.maa.runs.is_closed()
+                                || err == "MXU_PRE_ACTION_CANCELLED";
+                            if stopped {
+                                evidence.stopped = true;
+                            } else {
+                                log::error!("Mid-run segment submit failed for {id}: {err}");
+                                evidence.failed = true;
                             }
-                            Err(error) => {
-                                log::warn!("Agent process termination task for {id}: {error}");
-                            }
-                        }
-                    }
-                    if now >= retry {
-                        if let Err(error) = group.request_stop() {
-                            log::warn!("Stopping {id}: {error}");
-                        }
-                        retry = now + Duration::from_millis(800);
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
-                }
-                timeouts.poll(group, &self.config, run.id(), id);
-                if let Some((mode, start, task)) = self.fishing_interval(id, &mut timer, group) {
-                    while sending.try_join_next().is_some() {}
-                    if sending.is_empty() {
-                        let summary = Summary::progress(mode, start, &run, task);
-                        if let Some(plan) = summary.plan(&self.config) {
-                            let config = Arc::clone(&self.config);
-                            let current = group.progress_guard(task, mode.entry());
-                            sending.spawn(async move {
-                                summary.send_if_current(&config, plan, current).await;
-                            });
+                            evidence.expected += remaining_tasks;
+                            active_reservation = Some(permit);
+                            break;
                         }
                     }
                 }
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(evidence)
             }
-            // The group still owns the activity guard, so a successor cannot lose its agents.
-            // Disconnect/destroy BoundAgentClient only after `group.running()` is false, and
-            // run the blocking SDK teardown off Tokio worker threads.
-            let maa = Arc::clone(&self.maa);
-            let instance_id = id.to_owned();
-            match tokio::task::spawn_blocking(move || maa::stop_agent(&maa, &instance_id)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => log::warn!("Agent cleanup for {id}: {error}"),
-                Err(error) => log::warn!("Agent cleanup task for {id}: {error}"),
-            }
-        }
-        let record = run.finish(result.as_ref().map_err(|&outcome| outcome));
-        let exit = result.as_ref().is_ok_and(maa::TaskGroup::exit_requested);
+        };
+        let record = run.finish_evidence(evidence_result.as_ref().map_err(|&outcome| outcome));
+        let exit = evidence_result
+            .as_ref()
+            .is_ok_and(|evidence| evidence.exit_requested);
         if exit {
             // Close admission while we still own the run, before a successor can start.
             self.maa.runs.close();
         }
-        let mut summary =
-            Summary::final_run(&record, result.as_ref().ok().map(maa::TaskGroup::submitted));
-        if let Ok(group) = &result {
-            summary.final_fishing(&record, group);
-        }
-        let reason = result.as_ref().ok().and_then(|group| group.stop_reason());
-        let notification = if should_notify(record.outcome, reason) {
-            summary.plan(&self.config)
+        let notification = if notify {
+            let mut summary = Summary::final_run(
+                &record,
+                evidence_result.as_ref().ok().map(|e| &e.submitted),
+            );
+            if let Ok(evidence) = &evidence_result {
+                summary.final_fishing_evidence(&record, evidence);
+            }
+            summary.plan(&self.config).map(|plan| (summary, plan))
         } else {
             None
         };
         drop(fishing);
-        drop(result);
+        drop(active_reservation);
         let outcome = record.outcome.preference();
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
@@ -320,7 +595,7 @@ impl Runner {
             self.events.emit(maa::CoreEvent::ExitAfterRun {
                 instance_id: id.to_owned(),
             });
-        } else if let Some(plan) = notification.filter(|_| !self.maa.runs.is_closed()) {
+        } else if let Some((summary, plan)) = notification.filter(|_| !self.maa.runs.is_closed()) {
             summary.send(&self.config, plan).await;
         }
     }
@@ -359,6 +634,8 @@ pub async fn unattended(
     on_startup_finished: impl Fn() + Send + 'static,
 ) {
     super::apply_capture_settings(&config);
+    #[cfg(windows)]
+    maa.watch_uid_mask(&config);
     let runner = Runner {
         config: config.clone(),
         maa,
@@ -469,6 +746,10 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
         let fishing = maapetit_account::track_fishing_run(run.id());
         let result = match prepared {
             Some(prepared) => {
+                let continuation = prepared
+                    .extra
+                    .and_then(|extra| extra.downcast::<ContinuationPlan>().ok())
+                    .map(|boxed| *boxed);
                 maapetit_core::integrity::trigger_fast_recheck_async(
                     runner.events.clone(),
                     maa::is_update_installing(&runner.maa),
@@ -481,7 +762,9 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
                         .map(|group| group.ids().to_vec())
                         .map_err(Clone::clone),
                 );
-                result.map_err(|e| start_error(&id, &stop, e))
+                result
+                    .map(|group| (group, continuation))
+                    .map_err(|e| start_error(&id, &stop, e))
             }
             None => {
                 drop(permit);
@@ -503,14 +786,18 @@ pub async fn start_interactive(
 ) -> Result<Vec<i64>, String> {
     let run = match run_id {
         Some(run) => run,
-        None => begin_manual(config, events, maa, plan.0.instance_id.clone()).await?,
+        None => begin_manual(config, events, maa, plan.first.instance_id.clone()).await?,
     };
     let (reply, accepted) = tokio::sync::oneshot::channel();
+    let extra = plan
+        .continuation
+        .map(|cont| Box::new(cont) as Box<dyn std::any::Any + Send>);
     maa.submit_prepared(
         &run,
         maa::Prepared {
-            request: plan.0,
+            request: plan.first,
             reply,
+            extra,
         },
     )?;
     accepted.await.map_err(|_| "启动任务中断".to_string())?
@@ -521,59 +808,204 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_exploration_restart_stops_are_silent() {
-        use maa::StopReason::{ExplorationRestart, User};
-        assert!(!should_notify(Outcome::Stopped, Some(ExplorationRestart)));
-        assert!(should_notify(Outcome::Stopped, Some(User)));
-        assert!(should_notify(Outcome::Failed, Some(ExplorationRestart)));
-        assert!(should_notify(Outcome::Rejected, None));
+    fn resident_assist_is_silent_regardless_of_outcome() {
+        assert!(!external_notifications("maapetit-exploration"));
+        assert!(external_notifications("daily"));
+        assert!(external_notifications("maapetit-exploration-copy"));
     }
 
     use serde_json::json;
+    #[test]
+    fn manual_tree_progress_ignores_queue_selection_but_requires_unique_identity() {
+        let task = json!({"id":"a","taskName":"tree_chopping","enabled":false,
+            "enabledByController":{"pc":true},"optionValues":{"TreeChopping_IntervalNotify":{"value":true}}});
+        let mut data = json!({"settings":{"externalNotification":{"delivery":{"enable":true}}},
+            "instances":[{"id":"i","controllerName":"pc","tasks":[task]}]});
+        let read = |data: &serde_json::Value| {
+            let mut view = Snapshot::default();
+            view.value = Arc::new(data.clone());
+            ProgressInterval::capture(&view, "i", "a").map(|v| v.period)
+        };
+        assert_eq!(read(&data), Some(Duration::from_secs(1800)));
+        data["instances"][0]["tasks"][0]["enabledByController"]["pc"] = json!(false);
+        assert_eq!(read(&data), Some(Duration::from_secs(1800)));
+        data["instances"][0]["controllerName"] = json!("other");
+        assert_eq!(read(&data), Some(Duration::from_secs(1800)));
+        data["instances"][0]["tasks"] = json!([task, task]);
+        assert_eq!(read(&data), None);
+        data["instances"][0]["tasks"] = json!([]);
+        assert_eq!(read(&data), None);
+    }
+
+    #[test]
+    fn every_tree_route_uses_the_task_interval() {
+        let mut task = json!({"taskName":"tree_chopping","enabled":true,"optionValues":{}});
+        assert_eq!(tree_interval(&task), None);
+        task["optionValues"]["TreeChopping_IntervalNotify"] = json!({"value":true});
+        for route in ["line", "low_angle_backward", "blind", "orchard_select"] {
+            task["optionValues"]["TreeChopping_Route"] = json!({"value": route});
+            assert_eq!(tree_interval(&task), Some(Duration::from_secs(1800)));
+        }
+        for bad in [
+            json!("0"),
+            json!("10000"),
+            json!("1.5"),
+            json!("+1"),
+            json!("0001"),
+            json!(null),
+            json!(1),
+        ] {
+            task["optionValues"]["TreeChopping_IntervalMinutes"] =
+                json!({"values":{"minutes":bad}});
+            assert_eq!(tree_interval(&task), None);
+        }
+        task["optionValues"]["TreeChopping_IntervalMinutes"] = json!({"values":{"minutes":"9999"}});
+        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        task["enabled"] = json!(false);
+        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        task["optionValues"]["TreeChopping_IntervalNotify"]["value"] = json!(false);
+        assert_eq!(tree_interval(&task), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tree_clock_tracks_continuous_time_and_resets_on_edits() {
+        let mut timer = None;
+        let mut tick = |key: &str, version, minutes: u64| {
+            ProgressTimer::tick(
+                &mut timer,
+                key,
+                Some(3),
+                ProgressInterval {
+                    kind: ProgressKind::Tree,
+                    period: Duration::from_secs(minutes * 60),
+                    revision: version,
+                },
+            )?;
+            Some(timer.as_ref()?.elapsed_minutes())
+        };
+        assert!(tick("a", 1, 30).is_none());
+        tokio::time::advance(Duration::from_secs(1799)).await;
+        assert!(tick("a", 1, 30).is_none());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(tick("a", 1, 30), Some(30));
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert!(tick("a", 1, 30).is_none());
+        assert!(tick("a", 2, 1).is_none());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(tick("a", 2, 1), Some(1));
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(tick("a", 4, 1).is_none());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(tick("b", 4, 1).is_none());
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert_eq!(tick("b", 4, 1), Some(10));
+        assert!(tick("b", 4, 1).is_none());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn inland_progress_uses_its_own_deadline_and_never_bursts_after_sleep() {
-        use FishingMode::{Coastal, InlandLake};
-        let interval = Duration::from_secs(60);
+        let coastal = ProgressInterval {
+            kind: ProgressKind::Fishing(FishingMode::Coastal),
+            period: Duration::from_secs(60),
+            revision: 0,
+        };
+        let inland = ProgressInterval {
+            kind: ProgressKind::Fishing(FishingMode::InlandLake),
+            ..coastal
+        };
         let mut timer = None;
-        assert!(ProgressTimer::tick(&mut timer, "a", Some(1), Coastal, interval).is_none());
-        tokio::time::advance(interval).await;
-        assert!(ProgressTimer::tick(&mut timer, "b", Some(2), InlandLake, interval).is_none());
-        tokio::time::advance(interval).await;
-        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).is_none());
-        tokio::time::advance(interval).await;
-        let due = ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).unwrap();
-        assert_eq!(due.0, InlandLake);
-        tokio::time::advance(interval * 10).await;
+        assert!(ProgressTimer::tick(&mut timer, "a", Some(1), coastal).is_none());
+        tokio::time::advance(coastal.period).await;
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(2), inland).is_none());
+        tokio::time::advance(inland.period).await;
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), inland).is_none());
+        tokio::time::advance(inland.period).await;
+        let due = ProgressTimer::tick(&mut timer, "b", Some(3), inland).unwrap();
+        assert_eq!(timer.as_ref().unwrap().interval, inland);
+        tokio::time::advance(inland.period * 10).await;
         assert_eq!(
-            ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval),
+            ProgressTimer::tick(&mut timer, "b", Some(3), inland),
             Some(due)
         );
-        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).is_none());
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), inland).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_manual_stop_at_the_interval_boundary_invalidates_the_due_report() {
+        let state = Arc::new(maa::MaaState::default());
+        let events = maa::EventBus::new(8);
+        let run = Run::new("test", Trigger::Manual);
+        let permit = maa::Reservation::acquire(&state, "test", run.active(None), &events).unwrap();
+        let stop = permit.signal().clone();
+        let mut snapshot = Snapshot::default();
+        snapshot.value = Arc::new(json!({
+            "settings":{"externalNotification":{"delivery":{"enable":true}}},
+            "instances":[{"id":"test","tasks":[{
+                "id":"fish","taskName":"fishing_inland_lake",
+                "optionValues":{"InlandLakeFishing_IntervalNotify":{"value":true}}
+            }]}]
+        }));
+        let interval = ProgressInterval::capture(&snapshot, "test", "fish").unwrap();
+        let current = interval.guard("test", "fish", move || !stop.requested());
+        let mut timer = None;
+        assert!(ProgressTimer::tick(&mut timer, "fish", Some(7), interval).is_none());
+        tokio::time::advance(interval.period).await;
+        assert!(ProgressTimer::tick(&mut timer, "fish", Some(7), interval).is_some());
+        assert!(current(&snapshot));
+        maa::stop_task(&state, "test", run.id()).unwrap();
+        assert!(!current(&snapshot));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fishing_restarts_after_edits_even_if_the_period_was_restored_between_polls() {
+        for mode in [
+            FishingMode::Coastal,
+            FishingMode::InlandLake,
+            FishingMode::BazaarBridge,
+        ] {
+            let mut timer = None;
+            let mut tick = |revision, seconds| {
+                let interval = ProgressInterval {
+                    kind: ProgressKind::Fishing(mode),
+                    period: Duration::from_secs(seconds),
+                    revision,
+                };
+                ProgressTimer::tick(&mut timer, "a", Some(7), interval)
+            };
+            assert!(tick(0, 60).is_none());
+            tokio::time::advance(Duration::from_secs(60)).await;
+            assert!(tick(2, 60).is_none());
+            tokio::time::advance(Duration::from_secs(59)).await;
+            assert!(tick(2, 60).is_none());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(tick(2, 60).is_some());
+            assert!(tick(3, 120).is_none());
+            tokio::time::advance(Duration::from_secs(119)).await;
+            assert!(tick(3, 120).is_none());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(tick(3, 120).is_some());
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn bazaar_progress_runs_once_before_minute_35_and_restarts_with_the_native_task() {
-        let interval = Duration::from_secs(30 * 60);
-        let mut timer = None;
-        let mut tick = |id| {
-            ProgressTimer::tick(
-                &mut timer,
-                "bazaar",
-                Some(id),
-                FishingMode::BazaarBridge,
-                interval,
-            )
+        let interval = ProgressInterval {
+            kind: ProgressKind::Fishing(FishingMode::BazaarBridge),
+            period: Duration::from_secs(30 * 60),
+            revision: 0,
         };
+        let mut timer = None;
+        let mut tick = |id| ProgressTimer::tick(&mut timer, "bazaar", Some(id), interval);
         assert!(tick(7).is_none());
         tokio::time::advance(Duration::from_secs(29 * 60)).await;
         assert!(tick(7).is_none());
         tokio::time::advance(Duration::from_secs(60)).await;
-        assert_eq!(tick(7).unwrap().0, FishingMode::BazaarBridge);
+        assert!(tick(7).is_some());
         tokio::time::advance(Duration::from_secs(5 * 60)).await;
         assert!(tick(7).is_none());
         assert!(tick(8).is_none());
-        tokio::time::advance(interval).await;
-        assert_eq!(tick(8).unwrap().0, FishingMode::BazaarBridge);
+        tokio::time::advance(interval.period).await;
+        assert!(tick(8).is_some());
     }
 
     #[tokio::test]
@@ -613,6 +1045,54 @@ mod tests {
             assert_eq!(records[0].outcome, expected);
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn switching_to_reminder_during_preparation_stays_silent() {
+        use maa::StopReason::{ExplorationRestart, User};
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&dir, &dir));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = axum::Router::new().route("/", axum::routing::post(|| async { "ok" }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        config
+            .commit(
+                0,
+                json!({
+                    "version":"1.0", "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true, "sendWhenStopped":true},
+                        "configs":[{"id":"local","type":"customWebhook","url":url,"body":"{}"}],
+                    }}
+                }),
+            )
+            .unwrap();
+        let state = Arc::new(MaaState::default());
+        let id = "maapetit-exploration";
+        for reason in [ExplorationRestart, User] {
+            let events = Arc::new(EventBus::new(8));
+            let run = begin_manual(&config, events, &state, id.into())
+                .await
+                .unwrap();
+            assert_eq!(
+                maa::request_stop(&state, id, &run, reason).unwrap(),
+                maa::StopOutcome::Requested
+            );
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !state.runs.is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let history =
+                serde_json::to_value(crate::notification_delivery_history(&config)).unwrap();
+            assert_eq!(history["automatic"].as_array().unwrap().len(), 0);
+        }
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

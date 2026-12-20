@@ -14,6 +14,21 @@ def _short_route():
     return Route([tree], set(), heading=1, interval=160, grid=grid, floor=grid.copy()), tree
 
 
+def test_default_route_does_not_inject_a_calibration_step():
+    tree = Tree("first", Point(485, 260), 1, 40.)
+    grid = np.ones((360, 500), np.uint8)
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=grid.copy())
+    start = Point(414, 275)
+    goals = []
+
+    def travel(steps, goal):
+        goals.append(goal)
+        return goal
+
+    route.approach(start, travel)
+    assert goals[0].distance(start) > 18
+
+
 @pytest.mark.parametrize("side", [-1, 1])
 def test_first_diagonal_drift_checks_the_reverse_and_the_corrected_step(side):
     route, tree = _short_route()
@@ -27,7 +42,7 @@ def test_first_diagonal_drift_checks_the_reverse_and_the_corrected_step(side):
             return actual
         return target
 
-    visit = route.approach(start, travel)
+    visit = route.approach(start, travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert calls[0][1] == Point(428, 275)
     assert calls[1][1] == start
@@ -56,7 +71,7 @@ def test_facing_the_coast_needs_a_measured_round_trip_before_reorienting(offset,
             assert all(p.right_ms < 0 and p.forward_ms == 0 for p in actual)
         return target
 
-    visit = route.approach(start, travel)
+    visit = route.approach(start, travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     for command in [*calls[2], *(route.history.orient(p) for p in visit.facing)]:
         assert (command.right_ms, command.forward_ms) == tuple(k * command.duration_ms for k in keys)
@@ -84,7 +99,7 @@ def test_round_trip_compensates_camera_angles_between_key_directions(angle):
         path.append(at)
         return at
 
-    visit = route.approach(at, travel)
+    visit = route.approach(at, travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert path[1].distance(origin) < 1
     assert path[2].distance(Point(origin.x + 16, origin.y)) < 1
@@ -100,7 +115,7 @@ def test_canopy_tilt_waits_until_the_reoriented_short_step_is_measured():
         moves.append(steps)
         return Point(424, 265) if len(moves) == 1 else goal
 
-    visit = route.approach(Point(414, 275), travel, prepare=look_while_walking)
+    visit = route.approach(Point(414, 275), travel, prepare=look_while_walking, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert all(not (p.dx or p.dy) for steps in moves[:3] for p in steps)
     assert any(p.dy for steps in moves[3:] for p in steps)
@@ -119,7 +134,7 @@ def test_a_faster_return_can_use_the_visible_segment_behind_the_origin():
             return Point(414, 269)
         return goal
 
-    visit = route.approach(start, travel)
+    visit = route.approach(start, travel, fast=True)
     assert calls[2][1] == start
     assert all(0 < p.right_ms <= 200 and not p.forward_ms for p in calls[2][0])
     assert aligned(visit.at, tree, [tree])
@@ -148,7 +163,7 @@ def test_return_correction_is_limited_and_requires_visible_ground(failure):
         return Point(414, 280)
 
     with pytest.raises(OrchardError, match="回程|起步位置"):
-        route.approach(origin, travel)
+        route.approach(origin, travel, fast=True)
     assert len(calls) == (2 if failure in ("sideways", "far") else 3)
     assert "first" in route.remaining
 
@@ -164,7 +179,7 @@ def test_slow_but_consistent_short_steps_require_a_third_measured_direction():
             return Point(414, 283)
         return goal
 
-    visit = route.approach(start, travel)
+    visit = route.approach(start, travel, fast=True)
     assert calls[1] == start
     assert calls[2].distance(start) == pytest.approx(16)
     assert aligned(visit.at, tree, [tree])
@@ -183,7 +198,7 @@ def test_short_return_finishes_with_one_checked_step_on_the_same_path():
             return Point(417, 272)
         return goal
 
-    visit = route.approach(origin, travel)
+    visit = route.approach(origin, travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert moves[2][1] == origin
     assert 70 <= sum(p.duration_ms for p in moves[2][0]) <= 150
@@ -204,7 +219,7 @@ def test_overshoot_retraces_the_measured_return_before_heading_verification():
             return Point(411, 278)
         return goal
 
-    visit = route.approach(origin, travel)
+    visit = route.approach(origin, travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert calls[2][1] == origin
     assert all(0 < p.right_ms <= 200 and not p.forward_ms for p in calls[2][0])
@@ -224,7 +239,7 @@ def test_round_trip_can_straddle_the_threshold_for_starting_a_probe():
             return Point(414, 276)
         return goal
 
-    visit = route.approach(start, travel)
+    visit = route.approach(start, travel, fast=True)
     assert path[1] == start
     assert path[2].distance(Point(414, 276)) == pytest.approx(16)
     assert aligned(visit.at, tree, [tree])
@@ -251,7 +266,7 @@ def test_return_cannot_authorize_a_swing_without_consistent_positions(unsafe):
         return Point(415, 259)
 
     with pytest.raises(OrchardError):
-        route.approach(start, travel)
+        route.approach(start, travel, fast=True)
     assert len(calls) == (3 if unsafe == "wrong_heading" else 2)
     assert "first" in route.remaining
 
@@ -267,7 +282,7 @@ def test_leaving_a_tree_recovers_from_clipping_its_footprint_on_the_next_leg(unk
     route = Route([first, second], set(), heading=1, interval=160, grid=grid, floor=floor)
     stand, clipped = Point(540.5, 309.5), Point(551.5, 301)
     assert not orchard_map.walkable(grid, clipped)
-    assert route.approach(stand, lambda steps, goal: goal).tree.name == "first"
+    assert route.approach(stand, lambda steps, goal: goal, fast=True).tree.name == "first"
     goals = []
 
     def travel(steps, goal):
@@ -278,12 +293,12 @@ def test_leaving_a_tree_recovers_from_clipping_its_footprint_on_the_next_leg(unk
         x, y = orchard_map.cell(clipped)
         floor[y, x] = 0
         with pytest.raises(OrchardError):
-            route.approach(stand, travel)
+            route.approach(stand, travel, fast=True)
         assert len(goals) == 1
         assert "second" in route.remaining
         return
 
-    visit = route.approach(stand, travel)
+    visit = route.approach(stand, travel, fast=True)
     assert goals[1].x < clipped.x and goals[1].y == clipped.y
     assert visit.tree.name == "second"
     assert not orchard_map.walkable(grid, clipped)
@@ -300,9 +315,28 @@ def test_long_diagonal_departure_from_an_open_plaza_checks_heading_first():
         targets.append(goal)
         return goal
 
-    visit = route.approach(origin, travel)
+    visit = route.approach(origin, travel, fast=True)
     assert targets[0] == Point(428, 275)
     assert aligned(visit.at, tree, [tree])
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_resuming_near_either_side_of_a_trunk_uses_the_measured_side(direction):
+    tree = Tree("first", Point(650, 175), 1, 40.)
+    floor = np.ones((360, 500), np.uint8)
+    grid = floor.copy()
+    cv2.circle(grid, orchard_map.cell(tree.foot()), 1, (0,), -1)
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor)
+    at = Point(650 - direction * 6, 190)
+    checks = []
+
+    def confirm(steps, goal):
+        assert not steps
+        checks.append(goal)
+        return at
+
+    visit = route.approach(at, confirm, fast=True)
+    assert visit.tree.side == direction and checks == [at]
 
 
 @pytest.mark.parametrize("case", ["stable", "unknown", "moved", "visited"])
@@ -328,12 +362,12 @@ def test_resume_at_the_edge_of_a_trunk_requires_a_second_stable_fix(case):
         return Point(546, 320 if case == "moved" else 305)
 
     if case == "stable":
-        visit = route.approach(at, confirm)
+        visit = route.approach(at, confirm, fast=True)
         assert visit.tree == tree and visit.at == Point(546, 305)
         assert checks == [at]
     else:
         with pytest.raises(OrchardError):
-            route.approach(at, confirm)
+            route.approach(at, confirm, fast=True)
         assert "other" in route.remaining
     assert not orchard_map.walkable(grid, at)
 
@@ -346,7 +380,7 @@ def test_regular_heading_never_reverses_the_first_move():
         history.extend(route.history.orient(p) for p in steps)
         return target
 
-    visit = route.approach(Point(414, 275), travel)
+    visit = route.approach(Point(414, 275), travel, fast=True)
     assert aligned(visit.at, tree, [tree])
     assert all(p.right_ms > 0 and p.forward_ms == 0 for p in history)
 

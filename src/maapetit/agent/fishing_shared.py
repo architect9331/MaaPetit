@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
 from maapetit.agent import debug_hud, fishing_vision as _fv
+from maapetit.agent.fishing_bite import BiteProbe
 from maapetit.agent.fishing_vision import (
     BiteHit,
     CENTER_TOAST_ROI,
@@ -345,19 +346,47 @@ def confirm_cast_entered(
     *,
     initial_frame: Frame | None = None,
     timeout_s: float = 2.2,
-    poll_s: float = 0.12,
+    poll_s: float = 0.05,
+    food_vision: FoodVisionProtocol | None = None,
 ) -> CastConfirmOutcome:
     """Confirm that a cast entered the fishing state (bottom-right Tab disappears)."""
-    check_frame = initial_frame if initial_frame is not None else runtime.capture()
     if runtime.stopped:
         return CastConfirmStopped()
     if not vision.tool_tab_ready:
+        check_frame = initial_frame if initial_frame is not None else runtime.capture()
+        if runtime.stopped:
+            return CastConfirmStopped()
         return CastConfirmed(frame=check_frame)
     cast_confirm_deadline = task_time.monotonic() + timeout_s
     while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
         runtime.sleep(poll_s)
         check_frame = runtime.capture()
+        if runtime.stopped:
+            return CastConfirmStopped()
         if not vision.is_tool_visible(check_frame):
+            skip_stamina_ocr = False
+            fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
+            fv_toast_ready = food_vision is not None and bool(getattr(food_vision, "toast_ready", False))
+            if fv_ready and fv_toast_ready:
+                assert food_vision is not None
+                st = food_vision.inspect(check_frame)
+                toast_pill_fn = getattr(food_vision, "has_center_toast_pill", None)
+                has_toast_pill = bool(toast_pill_fn(check_frame)) if callable(toast_pill_fn) else False
+                stamina_alert = (
+                    bool(st.hunger_zero)
+                    or bool(getattr(st, "low_stamina_toast", False))
+                    or has_toast_pill
+                )
+                if not stamina_alert and (
+                    st.hud_visible
+                    or (
+                        getattr(vision, "rod_action_ready", False)
+                        and vision.is_fishing_rod_active(check_frame)
+                    )
+                ):
+                    skip_stamina_ocr = True
+            if skip_stamina_ocr:
+                return CastConfirmed(frame=check_frame)
             has_stamina_toast = (
                 runtime.find_text(
                     NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True
@@ -467,6 +496,7 @@ def wait_for_bite(
     *,
     initial_frame: Frame | None,
     bite_timeout: float,
+    bite_probe: BiteProbe | None = None,
     duration_expired_fn: Callable[[], bool] = _never_expired,
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
@@ -507,6 +537,7 @@ def wait_for_bite(
 
     knock_gate_was_available = False
     knock_gate_warned = False
+    knock_protect_logged = False
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn():
             return BiteStopped() if runtime.stopped else BiteDurationReached(frame=frame)
@@ -521,7 +552,7 @@ def wait_for_bite(
             if early_net is not None:
                 return early_net
 
-        hit = vision.detect_bite(frame)
+        hit = vision.detect_bite(frame) if bite_probe is None else bite_probe.detect(vision, frame, now_b)
         if hit is not None:
             if debug_hud.is_active():
                 cc_v = float(getattr(hit, "cc_score", 0.0) or 0.0)
@@ -608,7 +639,33 @@ def wait_for_bite(
             else:
                 tab_return_streak = 0
 
-        if check_escape(frame, now_b, bite_start):
+        knock_silent: float | None = None
+        knock_protects_visual = False
+        if knock_gate is not None:
+            if knock_gate.available:
+                knock_gate_was_available = True
+                knock_silent = knock_gate.silent_seconds()
+                knock_count = knock_gate.knocks()
+                if knock_count > 0 and knock_silent < knock_gate.silence_seconds:
+                    knock_protects_visual = True
+                    if not knock_protect_logged:
+                        knock_protect_logged = True
+                        runtime.log(
+                            f"已检测到碰钩声（{knock_count} 次），暂停视觉鱼影游走提前收竿，继续等咬钩。",
+                            detail=True,
+                        )
+            elif not knock_gate_warned:
+                knock_gate_warned = True
+                runtime.log(
+                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
+                    "本竿回退为纯视觉等待。"
+                    if knock_gate_was_available
+                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
+                    "本竿按纯视觉流程等待。",
+                    detail=True,
+                )
+
+        if check_escape is not None and not knock_protects_visual and check_escape(frame, now_b, bite_start):
             if debug_hud.is_active():
                 debug_hud.update_fishing(
                     phase="retreating",
@@ -624,21 +681,6 @@ def wait_for_bite(
                 return BiteDurationReached(frame=frame)
             return BiteEscaped(frame=frame)
 
-        knock_silent: float | None = None
-        if knock_gate is not None:
-            if knock_gate.available:
-                knock_gate_was_available = True
-                knock_silent = knock_gate.silent_seconds()
-            elif not knock_gate_warned:
-                knock_gate_warned = True
-                runtime.log(
-                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
-                    "本竿回退为纯视觉等待。"
-                    if knock_gate_was_available
-                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
-                    "本竿按纯视觉流程等待。",
-                    detail=True,
-                )
         if (
             knock_gate is not None
             and knock_silent is not None
@@ -784,7 +826,9 @@ def settle_catch_outcome(
 ) -> SettleCatchOutcome:
     """Settle a completed reel (`new_catch` / `caught` / incomplete) without mutating harvest counters."""
     if reel_outcome == "new_catch":
-        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(toast_frames)
+        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(
+            toast_frames, horizontal_scale=_fv.runtime_horizontal_scale(runtime),
+        )
         catch_info = _fv.finish_catch_dialogue(
             runtime,
             vision,
@@ -813,7 +857,9 @@ def settle_catch_outcome(
         )
 
     if reel_outcome == "caught":
-        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(toast_frames)
+        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(
+            toast_frames, horizontal_scale=_fv.runtime_horizontal_scale(runtime),
+        )
         caught_name, caught_radiant = None, False
         if record_harvest or screenshot_dir is not None or detect_radiant:
             if not toast_frames:
@@ -858,6 +904,7 @@ def finish_cast_and_reel(
     food_vision: FoodVisionProtocol,
     *,
     policy: CastReelPolicy,
+    bite_probe: BiteProbe | None = None,
     bite_timeout: float,
     reel_timeout: float,
     record_harvest: bool,
@@ -874,7 +921,7 @@ def finish_cast_and_reel(
 ) -> CastReelOutcome:
     """Confirm cast, wait for bite, reel in with red-line guard, and settle catch dialogue/OCR."""
     with timed("cast"):
-        confirm = confirm_cast_entered(runtime, vision)
+        confirm = confirm_cast_entered(runtime, vision, food_vision=food_vision)
     if isinstance(confirm, CastConfirmStopped):
         return CastStopped()
     if isinstance(confirm, CastConfirmStamina):
@@ -892,6 +939,7 @@ def finish_cast_and_reel(
             detector,
             food_vision,
             initial_frame=confirm.frame,
+            bite_probe=bite_probe,
             bite_timeout=bite_timeout,
             duration_expired_fn=duration_expired_fn,
             network_guard=network_guard,
@@ -899,6 +947,8 @@ def finish_cast_and_reel(
             reset_escape=reset_escape,
             knock_gate=knock_gate,
         )
+    if bite_probe is not None and not isinstance(bite_res, BiteDetected):
+        runtime.log(bite_probe.summary(cast_idx, type(bite_res).__name__), detail=True)
     if isinstance(bite_res, BiteStopped):
         return CastStopped()
     if isinstance(bite_res, BiteNetworkFailed):
@@ -911,7 +961,8 @@ def finish_cast_and_reel(
         return CastMiss(cause="bite_cancelled")
     if isinstance(bite_res, BiteDurationReached):
         if not bite_res.cast_cancelled:
-            _fv.retract_cast_and_wait(runtime, adapter, vision)
+            with timed("retract"):
+                _fv.retract_cast_and_wait(runtime, adapter, vision)
         return CastDurationReached()
     if isinstance(bite_res, BiteNoKnock):
         runtime.log(
@@ -919,7 +970,9 @@ def finish_cast_and_reel(
             detail=True,
         )
         idle_frame: Frame | None = None
-        if _fv.retract_cast_and_wait(runtime, adapter, vision) and not runtime.stopped:
+        with timed("retract"):
+            retracted_ok = _fv.retract_cast_and_wait(runtime, adapter, vision)
+        if retracted_ok and not runtime.stopped:
             captured = runtime.capture()
             if _fv.is_idle_hud(vision, captured):
                 idle_frame = captured
@@ -934,7 +987,9 @@ def finish_cast_and_reel(
             detail=True,
         )
         idle_frame: Frame | None = None
-        if _fv.retract_cast_and_wait(runtime, adapter, vision) and not runtime.stopped:
+        with timed("retract"):
+            retracted_ok = _fv.retract_cast_and_wait(runtime, adapter, vision)
+        if retracted_ok and not runtime.stopped:
             captured = runtime.capture()
             if _fv.is_idle_hud(vision, captured):
                 idle_frame = captured
@@ -983,7 +1038,11 @@ def finish_cast_and_reel(
                     on_fatal=_on_fatal,
                     dismiss_overlay_fn=dismiss_overlay,
                 ),
+                horizontal_scale=_fv.runtime_horizontal_scale(runtime),
             )
+        # Keep summary formatting and logging out of the hook-to-hold path.
+        if bite_probe is not None:
+            runtime.log(bite_probe.summary(cast_idx, type(bite_res).__name__, reel_result), detail=True)
         reel_outcome = reel_result.outcome
         red_pauses = reel_result.red_events
         if reel_result.dialogue_frame is not None:

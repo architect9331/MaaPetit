@@ -158,7 +158,7 @@ class KnockGateTests(unittest.TestCase):
     def test_silence_starts_after_landing_delay(self) -> None:
         monitor = _FakeMonitor()
         clock = _Clock(100.0)
-        gate = self._gate(monitor, clock)
+        gate = self._gate(monitor, clock, silence_seconds=6.0)
         self.assertTrue(gate.available)
         clock.now = 106.8
         self.assertLess(gate.silent_seconds(), 6.0)
@@ -176,7 +176,7 @@ class KnockGateTests(unittest.TestCase):
     def test_knock_after_landing_resets_silence_and_protects(self) -> None:
         monitor = _FakeMonitor()
         clock = _Clock(100.0)
-        gate = self._gate(monitor, clock)
+        gate = self._gate(monitor, clock, silence_seconds=6.0)
         monitor.add(101.2)
         clock.now = 102.0
         self.assertEqual(gate.knocks(), 1)
@@ -222,7 +222,7 @@ class KnockGateTests(unittest.TestCase):
     def test_long_gap_restarts_silence_but_keeps_landing_floor(self) -> None:
         monitor = _FakeMonitor()
         clock = _Clock(100.0)
-        gate = self._gate(monitor, clock)
+        gate = self._gate(monitor, clock, silence_seconds=6.0)
         clock.now = 110.0  # loop paused (focus lost) for 10 s
         self.assertLess(gate.silent_seconds(), 6.0)
         # The landing floor is still 100.9 s, so a knock right after the pause is
@@ -367,10 +367,14 @@ class KnockMonitorTests(unittest.TestCase):
 
 
 class _BiteGate:
-    def __init__(self, *, available: bool, silent: float) -> None:
+    def __init__(self, *, available: bool, silent: float, knock_count: int = 0) -> None:
         self.available = available
         self._silent = silent
+        self._knocks = knock_count
         self.silence_seconds = 6.0
+
+    def knocks(self) -> int:
+        return self._knocks
 
     def silent_seconds(self) -> float:
         return self._silent
@@ -388,12 +392,12 @@ class _SharedClock:
 
 
 class WaitForBiteKnockGateTests(unittest.TestCase):
-    def _run_with_runtime(self, gate, *, timeout: float = 10.0):
+    def _run_with_runtime(self, gate, *, timeout: float = 10.0, check_escape=None, detect_bite=None):
         vision = SimpleNamespace(
             tool_tab_ready=False,
             rod_action_ready=False,
             is_tool_visible=lambda _frame: False,
-            detect_bite=lambda _frame: None,
+            detect_bite=detect_bite or (lambda _frame: None),
         )
         runtime = FakeRuntime(frames=[np.zeros((4, 4, 3), dtype=np.uint8)])
         with (
@@ -408,6 +412,7 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
                 SimpleNamespace(ready=False),
                 initial_frame=None,
                 bite_timeout=timeout,
+                check_escape=check_escape,
                 knock_gate=gate,
             )
         return result, runtime
@@ -444,6 +449,9 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
                 self._calls += 1
                 return value
 
+            def knocks(self) -> int:
+                return 0
+
             def silent_seconds(self) -> float:
                 return 0.2
 
@@ -452,6 +460,41 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
         self.assertIsInstance(res, fs.BiteTimeout)
         failed = [line for line in runtime.logs if "在等待中失效" in line]
         self.assertEqual(len(failed), 1, runtime.logs)
+
+    def test_heard_knock_vetoes_visual_escape_until_bite_or_silence(self) -> None:
+        # Once a knock has been heard and the audio gate is still active, a visual
+        # escape false-positive must NOT abort the cast before the fish bites.
+        calls = 0
+
+        def _bite(_frame):
+            nonlocal calls
+            calls += 1
+            return SimpleNamespace(cx=1, cy=1, score=0.95, scale=1.0) if calls >= 3 else None
+
+        res, runtime = self._run_with_runtime(
+            _BiteGate(available=True, silent=1.2, knock_count=1),
+            timeout=5.0,
+            check_escape=lambda *_a: True,
+            detect_bite=_bite,
+        )
+        self.assertIsInstance(res, fs.BiteDetected)
+        self.assertTrue(any("暂停视觉鱼影游走提前收竿" in line for line in runtime.logs), runtime.logs)
+
+        # Before any knock is heard, visual escape still retracts promptly.
+        res_no_knock, _ = self._run_with_runtime(
+            _BiteGate(available=True, silent=1.2, knock_count=0),
+            timeout=5.0,
+            check_escape=lambda *_a: True,
+        )
+        self.assertIsInstance(res_no_knock, fs.BiteEscaped)
+
+        # When audio is unavailable (muted / capture down), visual escape falls back automatically.
+        res_unavail, _ = self._run_with_runtime(
+            _BiteGate(available=False, silent=1.2, knock_count=2),
+            timeout=5.0,
+            check_escape=lambda *_a: True,
+        )
+        self.assertIsInstance(res_unavail, fs.BiteEscaped)
 
 
 class FinishCastKnockGateTests(unittest.TestCase):
@@ -511,11 +554,11 @@ class KnockOptionWiringTests(unittest.TestCase):
         self.assertNotIn("advanced", wait_opt)  # follows other sub-option inputs
         second = wait_opt["inputs"][0]
         self.assertEqual(second["name"], "seconds")
-        self.assertEqual(second["default"], "6")
+        self.assertEqual(second["default"], "8")
         self.assertEqual(second["pipeline_type"], "int")
         import re as _re
         pattern = _re.compile(second["verify"])
-        for value in ("4", "6", "10", "20"):
+        for value in ("4", "6", "8", "10", "20"):
             self.assertIsNotNone(pattern.fullmatch(value), value)
         for value in ("0", "3", "21", "99", "abc", "6.5"):
             self.assertIsNone(pattern.fullmatch(value), value)
@@ -539,7 +582,9 @@ class KnockOptionWiringTests(unittest.TestCase):
         )
         default = pipeline["MaaPetit_InlandLakeFishing"]["custom_action_param"]
         self.assertIs(default["knock_sound_gate"], False)
-        self.assertEqual(default["knock_silence_seconds"], 6.0)
+        self.assertEqual(default["knock_silence_seconds"], 8.0)
+        # The runtime fallback constant must match the UI/pipeline default.
+        self.assertEqual(fa.KNOCK_SILENCE_SECONDS, 8.0)
 
     def test_aim_result_has_default_release_timestamp(self) -> None:
         from maapetit.agent.coastal_vision import AimResult

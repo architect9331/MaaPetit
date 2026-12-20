@@ -14,6 +14,7 @@ import {
   type SolveMultiRecipeResult as Layout,
 } from './flowerHybrid';
 import { exactFlowerCandidate } from './flowerExact';
+import { annealFlowerCandidate } from './flowerAnneal';
 
 type Field = Pick<Layout, 'rows' | 'cols' | 'cells' | 'obstacles' | 'boundaryMode'>;
 
@@ -26,7 +27,7 @@ function encode(params: Params, field: Field) {
   const { targetColors, parentColors } = getMultiRecipeTopology(params.recipes);
   const context = createFastMultiEvalContext(
     rows, cols, boundaryMode === 'open_grass', params.family, parentColors,
-    new Set(targetColors), params.effectiveRate, params.targetRanks,
+    new Set(targetColors), params.effectiveRate, params.targetRanks, params.recipes[0]?.id,
   );
   const grid = Int8Array.from(cells, (cell, i) => obstacles[i] ? -1 : cell ? parentColors.indexOf(cell.color) + 1 : 0);
   return { context, grid };
@@ -41,7 +42,7 @@ function inspect(params: Params, field: Field, score?: CandidateScore) {
     score = fastEvaluateMultiGrid(grid, context);
   }
   const garden = evaluateGarden(rows, cols, cells, {
-    obstacles, boundaryMode, targetFamily: params.family, targetColors,
+    obstacles, boundaryMode, targetFamily: params.family, targetColors, trialRoute: params.recipes[0]?.id,
   });
   const checks = targetColors.map(color => garden.outcomeCounts.find(x => x.color === color)?.judgments ?? 0);
   const isolated: number[] = [];
@@ -145,6 +146,10 @@ export function solveFlowerPlan(
   const decode = (grid: Int8Array) => Array.from(grid, v =>
     v > 0 ? { family: params.family, color: best.parentColors[v - 1] } : null);
   const refine = () => {
+    annealFlowerCandidate(params, best, (grid, score) => {
+      inspected ??= inspect(params, best);
+      return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);
+    });
     refinePairs(params, best, (grid, score) => {
       inspected ??= inspect(params, best);
       return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);

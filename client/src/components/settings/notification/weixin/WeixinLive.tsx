@@ -1,11 +1,14 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { DeliveryReceipt } from '../DeliveryReceipt';
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 'lucide-react';
+import { Check, Copy, LoaderCircle, QrCode, Send } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
 
@@ -56,17 +59,22 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
   const active = enabled && canReceiveAutomatically;
   const status = problem ?? (!id ? 'unbound' : active ? 'active' : 'off');
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
+  useEffect(() => { setAction('view'); }, [id, error]);
   const removing = action === 'remove';
-  const rebinding = action === 'rebind';
-  const testing = useAppStore(state => state.notificationDeliveryHistory.pendingTests.has(id));
-  const delivery = useAppStore(state => state.notificationDeliveryHistory.channels[id]);
+  const rebinding = !!id && !error && action === 'rebind';
+  const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(testKey({ type: 'clawbotLive', id })));
+  const testing = delivery?.result === null;
+  const reportCandidate = useAppStore(state => {
+    const latest = state.notificationDeliveryHistory.latest;
+    return latest?.source === 'run' && latest.results.some(result =>
+      result.type === 'clawbotLive' && result.id === id && result.safeErrorCode === 'weixin_candidate');
+  });
   const result = delivery?.result;
   const feedback = result?.safeErrorCode === 'weixin_candidate'
-    ? t(delivery.source === 'test' ? 'notification.binding.checkTest' : 'notification.binding.checkReport')
+    ? t('notification.binding.checkTest')
     : result?.error ?? (result?.status === 'unknown' ? t('notification.binding.unknown') : '');
   const disabled = testing || busy || rebinding;
   const expanded = !id || editing;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
     <article className="mp-card">
       <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
@@ -79,22 +87,15 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
                 {t(`notification.${status}`)}
               </span>
             </div>
-            <span className="truncate text-xs text-text-muted">
-              {id && t('notification.bound') + ' · '}{t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
+            <span className="text-xs text-text-muted">
+              {t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
             </span>
-            {id && <span className="text-xs text-text-muted">
-              {t('notification.wxHint')}{' '}
-              <button type="button" className="text-accent hover:underline" onClick={() =>
-                document.getElementById('notification-report-preview')?.scrollIntoView({ block: 'nearest' })}>
-                {t('notificationReport.previewTitle')}
-              </button>
-            </span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {id && <>
             <ChannelAutomatic channel={t('notification.wxName')} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
-            <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, i18n.resolvedLanguage)}>
+            <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, uiLanguage(i18n.resolvedLanguage))}>
               {testing ? <LoaderCircle className="animate-spin" size={14} /> : <Send size={14} />}
               <span>{testing ? t('notification.testSending') : t('notification.sendTest')}</span>
             </button>
@@ -106,14 +107,25 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           {id ? (
             <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} aria-expanded={expanded}
               onClick={() => { setEditing(!editing); setAction('view'); }}>
-              <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span><Chevron className="h-3.5 w-3.5" />
+              <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span><DisclosureChevron expanded={expanded} />
             </button>
           ) : !error && (
-            <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} onClick={onClose}>{t('notification.collapse')}<ChevronUp size={14} /></button>
+            <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} onClick={onClose}>{t('notification.collapse')}<DisclosureChevron expanded /></button>
           )}
         </div>
       </div>
       {expanded && <div className="space-y-3 border-t border-border bg-bg-canvas p-4 text-sm text-text-primary">
+        {id && <span className="block text-xs text-text-secondary">
+          {t('notification.wxHint')}{' '}
+          <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
+            const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
+            if (!preview) return;
+            preview.open = true;
+            preview.scrollIntoView({ block: 'nearest' });
+          }}>
+            {t('notificationReport.previewTitle')}
+          </button>
+        </span>}
         {error && <div className="space-y-2">
           <p role="alert">{t(`notification.binding.${error}`)}</p>
           <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>{t('notification.binding.reload')}</button>
@@ -149,8 +161,14 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         {(!id || rebinding) && !error && <BindingSteps saving={busy} replaceId={id || undefined}
           onCancel={() => setAction('view')} />}
       </div>}
+      {id && reportCandidate && (
+        <div role="status" className="px-4 py-2 border-t border-border text-xs text-text-secondary">
+          {t('notification.binding.checkReport')}
+        </div>
+      )}
       {id && (testing || feedback || result) && (
         <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
+          <span className="font-medium">{t('notification.lastSendTest')} · </span>
           {testing ? t('notification.testSending') : result && (
             <DeliveryReceipt result={result} feedback={feedback} />
           )}

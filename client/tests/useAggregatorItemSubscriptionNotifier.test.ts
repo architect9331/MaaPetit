@@ -43,7 +43,7 @@ vi.mock('@/services/aggregatorService', async (importOriginal) => {
 });
 vi.mock('@/utils/logger', () => ({ loggers: { app: { warn: vi.fn() } } }));
 
-vi.mock('@/components/app/subscriptionNotifications/subscriptionNotification', () => ({
+vi.mock('@/services/subscriptionNotification', () => ({
   beginSubscriptionNotification: notifier.begin,
 }));
 
@@ -60,8 +60,8 @@ vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge } })
 describe('subscription receipts', () => {
   async function start() {
     const { beginSubscriptionNotification } = await vi.importActual<
-      typeof import('@/components/app/subscriptionNotifications/subscriptionNotification')
-    >('@/components/app/subscriptionNotifications/subscriptionNotification');
+      typeof import('@/services/subscriptionNotification')
+    >('@/services/subscriptionNotification');
     bridge.invoke.mockResolvedValueOnce({ token: 'once', recipients: [{ id: 'wx', type: 'clawbotLive' }] });
     return (await beginSubscriptionNotification('shopping'))!;
   }
@@ -194,6 +194,55 @@ describe('aggregator item subscription notifier', () => {
       hookHarness.flush();
       await vi.advanceTimersByTimeAsync(300_000);
       expect(notifier.dispatch).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('fetches gameta_asia sellers, matches localized names, and preserves international star codes', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(Date.parse('2026-12-14T09:00:00+08:00'));
+    (bridge as Record<string, unknown>).aggregatorSource = 'gameta_asia';
+    const subscription = { id: 'gameta-due', itemName: '行人信号灯', remindAt: Date.now() - 1 };
+    let saved = JSON.stringify([subscription]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === storageKey ? saved : null,
+      setItem: vi.fn((_key, value: string) => { saved = value; }),
+    });
+    vi.stubGlobal('window', {
+      setInterval,
+      clearInterval,
+      addEventListener: (name: string, listener: () => void) => notifier.windowListeners.set(name, listener),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    });
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (name: string, listener: () => void) => notifier.documentListeners.set(name, listener),
+      removeEventListener: vi.fn(),
+    });
+    notifier.fetch.mockResolvedValue({
+      stale: false,
+      windowKey: 'shop_items',
+      data: { items: [{ id: 'glenn-1', item_name: '行人信号灯', star_code: 'ASIA-XCRREENR', status: 'active' }] },
+    });
+    notifier.begin.mockResolvedValue({ requestId: 'req-gm', submit: notifier.dispatch, cancel: vi.fn() });
+    notifier.dispatch.mockResolvedValue({ outcome: 'accepted' });
+
+    try {
+      hookHarness.begin();
+      useAggregatorItemSubscriptionNotifier();
+      hookHarness.flush();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(notifier.fetch).toHaveBeenCalledWith(expect.objectContaining({
+        endpoint: 'shop_items',
+        source: 'gameta_asia',
+      }));
+      expect(notifier.dispatch).toHaveBeenCalledTimes(1);
+      const body = String(notifier.dispatch.mock.calls[0][1]);
+      expect(body).toContain('ASIA-XCRREENR');
+      expect(body).not.toContain('ASIAXCRR');
+    } finally {
+      delete (bridge as Record<string, unknown>).aggregatorSource;
     }
   });
 });

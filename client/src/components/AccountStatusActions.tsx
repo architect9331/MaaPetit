@@ -180,14 +180,14 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-1">
         <span
           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary tabular-nums"
-          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
+          data-mp-tooltip={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
         >
           <Clock className="h-3.5 w-3.5 text-accent" />
           {t('quickAssist.resetCompact', { countdown: resetCountdown })}
         </span>
         <details className="relative shrink-0">
           <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md border border-border bg-bg-secondary px-2 py-1 text-text-primary"
-            aria-label={t('handbook.menu')} title={t('handbook.menu')}>
+            aria-label={t('handbook.menu')} data-mp-tooltip={t('handbook.menu')}>
             <LibraryBig className="h-4 w-4 text-accent" />
           </summary>
           <div className="absolute right-0 top-full z-50 mt-1 min-w-44 space-y-1 rounded-lg border border-border bg-bg-secondary p-1.5 shadow-xl">
@@ -216,7 +216,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                     : 'border-accent/50 bg-accent/15 text-accent hover:bg-accent/25'
                   : 'border-border bg-bg-secondary text-text-primary hover:bg-bg-hover',
               )}
-              title={
+              data-mp-tooltip={
                 assistError ||
                 (selectedCount > 0
                   ? t('residentAssist.compactTooltipSelected', {
@@ -245,7 +245,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   ? 'border-accent/50 bg-accent/15 text-accent'
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title={t('residentAssist.configTooltip')}
+              data-mp-tooltip="" aria-label={t('residentAssist.configTooltip')}
               aria-expanded={assistModalOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -266,10 +266,10 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     <div className="rounded-xl border border-border bg-bg-secondary p-3.5 space-y-2.5">
       {/* 标题行 */}
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[13px] font-semibold tracking-tight text-text-primary">
+        <span className="truncate text-reading font-semibold tracking-tight text-text-primary">
           {t('quickAssist.title')}
         </span>
-        <span className="shrink-0 rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent tabular-nums">
+        <span className="shrink-0 rounded-md bg-accent/12 px-2 py-0.5 text-caption font-medium text-accent tabular-nums">
           {dayKey}
         </span>
       </div>
@@ -278,13 +278,13 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       <div className="grid grid-cols-2 gap-2">
         <div
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
-          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
+          data-mp-tooltip={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
         >
           <span className="inline-flex items-center gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
             <Clock className="h-3.5 w-3.5 shrink-0 text-accent" />
             <span className="truncate">{t('quickAssist.resetTileLabel')}</span>
           </span>
-          <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums leading-tight">
+          <span className="truncate text-reading font-semibold text-text-primary tabular-nums leading-tight">
             {resetCountdown}
           </span>
         </div>
@@ -293,27 +293,27 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           type="button"
           onClick={() => openWorkbench({ type: 'crop', tab: 'market' })}
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
-          title={`${t('quickAssist.marketNextCountdown', {
+          data-mp-tooltip={`${t('quickAssist.marketNextCountdown', {
             next: market.nextLabel,
             countdown: market.countdown,
           })} · ${t('quickAssist.cropMarketOpenTooltip')}`}
         >
           <span className="flex w-full items-center justify-between gap-1 min-w-0">
             <span className="inline-flex items-center gap-1 min-w-0 text-xs">
-              <Store className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-300" />
+              <Store className="h-3.5 w-3.5 shrink-0 text-accent" />
               <span className="truncate font-medium text-text-primary/90 group-hover:text-accent transition-colors">
                 {t('quickAssist.marketTitle')}
               </span>
             </span>
-            <span className="shrink-0 rounded bg-sky-500/18 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-sky-700 dark:text-sky-300">
+            <span className="shrink-0 rounded mp-accent-tint px-1.5 py-0.5 text-caption font-semibold leading-none">
               {market.label}
             </span>
           </span>
           <span className="flex w-full items-center justify-between gap-1 min-w-0 leading-tight">
-            <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums">
+            <span className="truncate text-reading font-semibold text-text-primary tabular-nums">
               {market.countdown}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-text-secondary tabular-nums group-hover:text-accent transition-colors">
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-caption font-medium text-text-secondary tabular-nums group-hover:text-accent transition-colors">
               <span>{marketNextClock}</span>
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -324,10 +324,10 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       {/* 六大工作台 */}
       <div className="grid grid-cols-3 gap-2">
         {workbenches.map(({ type, icon: Icon, title }) => (
-          <button key={type} type="button" onClick={() => openTile(type)} title={t(title)} aria-haspopup="dialog"
+              <button key={type} type="button" onClick={() => openTile(type)} data-mp-tooltip="" aria-label={t(title)} aria-haspopup="dialog"
             className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary px-1 py-2.5 text-center hover:border-accent/50 hover:bg-accent/10">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent/10 text-accent"><Icon size={16} /></span>
-            <span className="max-w-full text-[12px] font-semibold leading-tight text-text-primary [overflow-wrap:anywhere]">{t(title)}</span>
+            <span className="max-w-full text-body font-semibold leading-tight text-text-primary [overflow-wrap:anywhere]">{t(title)}</span>
           </button>
         ))}
       </div>
@@ -347,7 +347,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           {/* 统一总开关行 */}
           <label
             className="relative flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5"
-            title={assistError || t('residentAssist.masterTooltip')}
+            data-mp-tooltip={assistError || t('residentAssist.masterTooltip')}
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span
@@ -364,16 +364,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13px] font-semibold text-text-primary">
+                  <span className="text-reading font-semibold text-text-primary">
                     {t('residentAssist.title')}
                   </span>
-                  <span className="rounded border border-border/70 bg-bg-tertiary px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-text-primary/90">
+                  <span className="rounded border border-border/70 bg-bg-tertiary px-1.5 py-0.5 font-mono text-caption font-medium leading-none text-text-primary/90">
                     {dialogueHotkey}
                   </span>
                   {assistEnabled && (
                     <span
                       className={clsx(
-                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none',
+                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-semibold leading-none',
                         assistStatus === 'running'
                           ? 'bg-accent/18 text-accent'
                           : assistStatus === 'error'

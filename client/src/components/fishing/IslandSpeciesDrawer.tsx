@@ -1,6 +1,8 @@
 import { memo, useMemo, useState } from 'react';
 import { Fish, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
+import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 
 import { HandbookItemIcon } from '@/components/handbook/HandbookItemIcon';
 import {
@@ -15,12 +17,12 @@ export interface IslandSpeciesDrawerProps {
   vm: FishingOverlayViewModel;
   isLight: boolean;
   clickThroughLocked: boolean;
-  scopeLabel?: string;
+  scope?: 'session' | 'today';
   onInteract: () => void;
 }
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {
@@ -34,6 +36,7 @@ function IslandSpeciesRow({
   item: OverlayDisplaySpeciesItem;
   isLight: boolean;
 }) {
+  const { t } = useTranslation();
   const ringClass = item.isRadiant
     ? 'ring-fuchsia-400/75 bg-fuchsia-500/20 text-fuchsia-300'
     : item.rarity === 'gold'
@@ -47,7 +50,7 @@ function IslandSpeciesRow({
   return (
     <div
       className={clsx(
-        'flex items-center justify-between gap-1.5 rounded-[9px] px-1.5 py-[3px] transition-colors',
+        'flex items-center justify-between gap-1.5 rounded-md px-1.5 py-[3px] transition-colors',
         item.isRadiant
           ? isLight
             ? 'bg-fuchsia-500/10 ring-1 ring-fuchsia-400/35 hover:bg-fuchsia-500/15'
@@ -61,7 +64,7 @@ function IslandSpeciesRow({
         <HandbookItemIcon
           name={item.name}
           size={20}
-          className={clsx('shrink-0 ring-1 p-0.5 !rounded-[6px]', ringClass)}
+          className={clsx('shrink-0 ring-1 p-0.5 !rounded-sm', ringClass)}
           fallbackIcon={<Fish className="h-3 w-3" />}
         />
         {item.isRadiant && (
@@ -74,7 +77,7 @@ function IslandSpeciesRow({
             )}
           >
             <Sparkles className="h-2 w-2" />
-            焕彩
+            {t('fishingIsland.radiant')}
           </span>
         )}
         <span
@@ -88,7 +91,7 @@ function IslandSpeciesRow({
                 ? 'text-slate-800'
                 : 'text-slate-100',
           )}
-          title={item.isRadiant ? `焕彩 · ${item.name}` : item.name}
+          data-mp-tooltip={item.isRadiant ? t('fishingIsland.radiantTitle', { name: item.name }) : item.name}
         >
           {item.name}
         </span>
@@ -125,9 +128,10 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
   vm,
   isLight,
   clickThroughLocked,
-  scopeLabel = '今日',
+  scope = 'today',
   onInteract,
 }: IslandSpeciesDrawerProps) {
+  const { t } = useTranslation();
   const [rarityFilter, setRarityFilter] = useState<RarityFilter>('all');
 
   // 将炫彩/焕彩鱼与普通同种鱼彻底拆分，避免「1条炫彩 + 10条普通」被合并成「炫彩 ×11」
@@ -171,7 +175,7 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
     <>
       <div
         className={clsx(
-          'rounded-[15px] border px-2.5 py-2 space-y-1.5',
+          'rounded-xl border px-2.5 py-2 space-y-1.5',
           isLight
             ? 'border-slate-400/25 bg-white/55'
             : 'border-white/12 bg-white/[0.055]',
@@ -184,9 +188,9 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
               isLight ? 'text-slate-700' : 'text-slate-200/90',
             )}
           >
-            {scopeLabel}渔获鱼种{' '}
+            {t(scope === 'session' ? 'fishingIsland.speciesSession' : 'fishingIsland.speciesToday')}{' '}
             <span className="opacity-70">
-              ({vm.speciesCount}种 · {separatedCounts.total}条)
+              ({t('fishingIsland.speciesMeta', { kinds: vm.speciesCount, total: separatedCounts.total })})
             </span>
           </div>
 
@@ -195,22 +199,22 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
               [
                 {
                   key: 'all',
-                  label: '全部',
+                  label: t('fishingIsland.filterAll'),
                   activeCls: 'bg-sky-500/20 text-sky-400 border-sky-400/45',
                 },
                 {
                   key: 'radiant',
-                  label: `焕彩${separatedCounts.radiant}`,
+                  label: t('fishingIsland.filterRadiant', { count: separatedCounts.radiant }),
                   activeCls: 'bg-fuchsia-500/25 text-fuchsia-300 border-fuchsia-400/50',
                 },
                 {
                   key: 'gold',
-                  label: `金${separatedCounts.gold}`,
+                  label: t('fishingIsland.filterGold', { count: separatedCounts.gold }),
                   activeCls: 'bg-amber-400/20 text-amber-300 border-amber-400/45',
                 },
                 {
                   key: 'purple',
-                  label: `紫${separatedCounts.purple}`,
+                  label: t('fishingIsland.filterPurple', { count: separatedCounts.purple }),
                   activeCls: 'bg-purple-400/20 text-purple-300 border-purple-400/45',
                 },
               ] as const
@@ -287,8 +291,8 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
             )}
           >
             {displaySpecies.length === 0
-              ? `${scopeLabel}暂无上鱼记录，挂机后将自动实时展示`
-              : '当前筛选分类下暂无渔获'}
+              ? t(scope === 'session' ? 'fishingIsland.emptySession' : 'fishingIsland.emptyToday')
+              : t('fishingIsland.emptyFilter')}
           </div>
         )}
       </div>
@@ -311,12 +315,12 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
                     : 'bg-amber-400/20 text-amber-300',
                 )}
               >
-                最新
+                {t('fishingIsland.latest')}
               </span>
               <span className="shrink-0">{vm.lastCatch.timeLabel}</span>
               {vm.lastCatch.radiant && (
                 <span className="rounded bg-fuchsia-500/25 px-1 py-[0.5px] text-[8.5px] font-bold text-fuchsia-300 shrink-0">
-                  焕彩
+                  {t('fishingIsland.radiant')}
                 </span>
               )}
               <span
@@ -343,17 +347,20 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
               </span>
             </>
           ) : (
-            <span>上鱼率 {vm.totalCasts > 0 ? `${formatOneDecimal(vm.catchRatePct)}%` : '—'}</span>
+            <span>{t('fishingIsland.catchRateShort', { rate: vm.totalCasts > 0 ? `${formatOneDecimal(vm.catchRatePct)}%` : '—' })}</span>
           )}
         </div>
 
         <div className="shrink-0">
           {clickThroughLocked ? (
-            <span className="text-amber-400 font-semibold">已锁穿透(Alt解锁)</span>
+            <span className="text-amber-400 font-semibold">{t('fishingIsland.lockedAlt')}</span>
           ) : (
             <span>
-              上鱼率 {vm.totalCasts > 0 ? `${formatOneDecimal(vm.catchRatePct)}%` : '—'} · 跑鱼{' '}
-              {vm.escaped} · 超时 {vm.timeouts}
+              {t('fishingIsland.missSummary', {
+                rate: vm.totalCasts > 0 ? `${formatOneDecimal(vm.catchRatePct)}%` : '—',
+                escaped: vm.escaped,
+                timeouts: vm.timeouts,
+              })}
             </span>
           )}
         </div>

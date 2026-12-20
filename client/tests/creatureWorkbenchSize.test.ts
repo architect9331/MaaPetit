@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,13 +17,6 @@ vi.mock('react', async importOriginal => {
   };
 });
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, defaultOrParams?: string | Record<string, unknown>) =>
-      typeof defaultOrParams === 'string' ? defaultOrParams : key,
-    i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
-  }),
-}));
 
 vi.mock('@/components/handbook/HandbookItemIcon', () => ({
   HandbookItemIcon: ({ name, size }: { name: string; size?: number }) =>
@@ -42,10 +36,10 @@ describe('CreatureWorkbenchModal Artideck UI sizing', () => {
 
     expect(html).toContain('data-creature-grid="true"');
     expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2');
-    expect(html).toContain('w-[72px] h-[72px] rounded-[10px] p-1 border');
+    expect(html).toContain('w-[72px] h-[72px] rounded-panel p-1 border');
     expect(html).toContain('data-size="64"');
     expect(html).toContain('-top-[7px] -right-[7px] z-10 w-[26px] h-[26px] rounded-full');
-    expect(html).toContain('text-[16px] font-bold leading-[22px]');
+    expect(html).toContain('text-heading font-bold');
     expect(html).toContain('px-[clamp(14px,5cqi,18px)]');
   });
 
@@ -60,16 +54,16 @@ describe('CreatureWorkbenchModal Artideck UI sizing', () => {
     );
 
     expect(html).toContain('data-creature-list-stage="true"');
-    expect(html).toContain('handbook.creatures');
-    expect(html).toContain('handbook.conditions');
-    expect(html).toContain('handbook.creatureColPrice');
+    expect(html).toContain(i18n.t('handbook.creatures'));
+    expect(html).toContain(i18n.t('handbook.conditions'));
+    expect(html).toContain(i18n.t('handbook.creatureColPrice'));
     expect(html).toContain('data-creature-l2-loc=');
 
     // 41080 (樱鳟): single-season (winter) + all-day -> highlight season chip, keep time chip neutral
-    expect(html).toMatch(/data-creature-l1-season="41080" class="[^"]*bg-\[#fef3c7\]/);
+    expect(html).toMatch(/data-creature-l1-season="41080" class="[^"]*mp-chip-gold/);
     expect(html).toMatch(/data-creature-l1-time="41080" class="[^"]*bg-bg-panel/);
     // 41009 (红纹刺鳅): multi-season + night -> keep season chip neutral, highlight time chip
     expect(html).toMatch(/data-creature-l1-season="41009" class="[^"]*bg-bg-canvas/);
-    expect(html).toMatch(/data-creature-l1-time="41009" class="[^"]*bg-\[#fef3c7\]/);
+    expect(html).toMatch(/data-creature-l1-time="41009" class="[^"]*mp-chip-gold/);
   });
 });

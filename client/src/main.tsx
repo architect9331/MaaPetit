@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { isTauri } from './utils/paths';
+import { restoreUiScale } from './stores/uiScaleStore';
 import {
   applyHeartbeatReady,
   applyPairSubmitOutcome,
@@ -17,16 +18,20 @@ import { loadWebUIAppearance } from './services/appearanceStorage';
 import ReactDOM from 'react-dom/client';
 import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';
-import App from './App';
 import { FishingOverlayApp } from './components/FishingOverlayApp';
 import MinimapOverlay from './windows/MinimapOverlay';
 import { DebugOverlayApp } from './components/DebugOverlayApp';
-import { installAutoTruncateTitle } from './utils/autoTruncateTitle';
+import { installTextTooltip } from './utils/textTooltip';
 import { installTabBarWheelScroll } from './utils/tabBarWheelScroll';
+import { installControlMotion } from './utils/controlMotion';
 import i18n from './i18n';
 import { useTranslation } from 'react-i18next';
 import './index.css';
 import './maapetit.css';
+
+// The overlay WebViews share this entry but never mount the desktop workspace.
+// Keep its page modules and their data out of the overlay startup graph.
+const App = React.lazy(() => import('./App'));
 
 const windowParam = new URLSearchParams(window.location.search).get('window');
 const isFishingOverlay = windowParam === 'fishing-overlay';
@@ -54,6 +59,7 @@ function applyBrowserBootstrapTheme(): boolean {
 // Initialize browser theme and extract `#pair=<code>` once before React mounts
 // (prevents unstyled first paint and survives StrictMode double-mount).
 const browserFollowsSystemTheme = isBrowserMainEntry ? applyBrowserBootstrapTheme() : false;
+if (isMinimapWindow) applyTheme('dark', 'quece');
 let initialPairingInvite: string | null = isBrowserMainEntry
   ? consumePairingCodeFromLocation(window.location, window.history)
   : null;
@@ -100,8 +106,13 @@ if (isFishingOverlay) {
 } else if (isMinimapWindow) {
   document.documentElement.classList.add('minimap-transparent');
 } else if (!isDebugOverlay) {
-  installAutoTruncateTitle();
+  if (isTauri()) void restoreUiScale();
+  // Fixed-size overlay windows cannot draw DOM tooltips outside their bounds.
+  const removeTextTooltip = installTextTooltip();
+  import.meta.hot?.dispose(removeTextTooltip);
   installTabBarWheelScroll();
+  const removeControlMotion = installControlMotion();
+  import.meta.hot?.dispose(removeControlMotion);
 }
 
 function BrowserSession() {
@@ -240,7 +251,7 @@ function BrowserSession() {
           <p role="alert" className="rounded-lg bg-error/10 p-3 text-xs leading-5 text-red-700 dark:text-error">
             {t(status === 'forbidden' ? 'webserver.originForbidden' : 'webserver.unavailable')}
           </p>
-          <button type="button" className="mp-btn mp-btn-primary !h-10 w-full" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
+          <button type="button" className="mp-btn mp-btn-primary mp-control-lg w-full" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
             {t('webserver.retry')}
           </button>
         </> : invite.code ? (
@@ -251,7 +262,7 @@ function BrowserSession() {
                 {t('webserver.inviteDetected')}
               </p>
               <p className="text-xs leading-5 text-text-secondary">{t('webserver.inviteHint')}</p>
-              <code className="block break-all font-mono text-[13px] font-semibold tabular-nums text-text-primary">
+              <code className="block break-all font-mono text-reading font-semibold tabular-nums text-text-primary">
                 {window.location.host}
               </code>
             </div>
@@ -265,7 +276,7 @@ function BrowserSession() {
               <button
                 type="button"
                 disabled={connecting}
-                className="mp-btn mp-btn-primary !h-10 w-full"
+                className="mp-btn mp-btn-primary mp-control-lg w-full"
                 onClick={() => void submitPairing(invite.code!, true)}
               >
                 {t(connecting ? 'common.loading' : 'webserver.connect')}
@@ -292,11 +303,11 @@ function BrowserSession() {
               </p>
             )}
             <div className="space-y-2">
-              <label className="block text-[13px] font-medium text-text-primary" htmlFor="code">
+              <label className="block text-reading font-medium text-text-primary" htmlFor="code">
                 {t('webserver.pairPrompt')}
               </label>
               <input
-                className="mp-input !h-10 w-full"
+                className="mp-input mp-control-lg w-full"
                 id="code"
                 name="code"
                 required
@@ -305,7 +316,7 @@ function BrowserSession() {
               />
             </div>
             <p className="text-xs leading-5 text-text-secondary">{t('webserver.trustHint')}</p>
-            <button disabled={connecting} className="mp-btn mp-btn-primary !h-10 w-full">
+            <button disabled={connecting} className="mp-btn mp-btn-primary mp-control-lg w-full">
               {t(connecting ? 'common.loading' : 'webserver.connect')}
             </button>
           </form>
@@ -313,6 +324,26 @@ function BrowserSession() {
       </div>
     </main>
   );
+}
+
+class AppErrorBoundary extends React.Component<React.PropsWithChildren> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main role="alert" className="grid h-screen place-content-center gap-4 bg-bg-primary text-text-primary">
+        <h1>{i18n.t('common.error')}</h1>
+        <button className="mp-btn mp-btn-primary" onClick={() => window.location.reload()}>
+          {i18n.t('common.retry')}
+        </button>
+      </main>
+    );
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -327,7 +358,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <DebugOverlayApp />
     ) : (
       <AppTooltipProvider delayDuration={300}>
-        {isTauri() ? <App /> : <BrowserSession />}
+        <AppErrorBoundary>
+          <React.Suspense fallback={null}>
+            {isTauri() ? <App /> : <BrowserSession />}
+          </React.Suspense>
+        </AppErrorBoundary>
       </AppTooltipProvider>
     )}
   </React.StrictMode>,

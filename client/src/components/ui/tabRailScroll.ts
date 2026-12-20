@@ -31,10 +31,7 @@ export function computeTabRailScrollLeftForItem({
   return current;
 }
 
-/**
- * Resolve the next scroll target for a wheel gesture. Returns null when the rail cannot move
- * any further in the requested direction, so the event can fall through to normal page scroll.
- */
+/** Return null when the wheel gesture requires no further horizontal movement. */
 export function resolveTabRailWheelTarget(
   currentTarget: number,
   delta: number,

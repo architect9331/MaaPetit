@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { beginSubscriptionNotification } from './subscriptionNotification';
+import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';
@@ -13,7 +13,7 @@ import {
   persistShoppingDispatch,
   retryShoppingSettlement,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { expandLocalizedMarketSearch } from '@/components/aggregator/aggregatorLocale';
+import { expandLocalizedMarketSearch, marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 import { isGametaSource } from '@/components/aggregator/aggregatorUtils';
 import { loggers } from '@/utils/logger';
 
@@ -47,9 +47,12 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           subscriptions,
           Date.now(),
           async (itemName) => {
+            const search = external
+              ? expandLocalizedMarketSearch(itemName, i18n.language)
+              : (resolvePrimaryChineseSearch(itemName, i18n.language) || itemName);
             const response = await aggregatorFetch<AggregatorListData>({
               endpoint: 'shop_items',
-              search: external ? expandLocalizedMarketSearch(itemName, i18n.language) : itemName,
+              search,
               page: 1,
               limit: 50,
               ...(external ? { source } : {}),
@@ -64,11 +67,17 @@ export function useAggregatorItemSubscriptionNotifier(): void {
               plan.submit(i18n.t('aggregator.subscriptions.notificationTitle'), content).then(({ outcome }) =>
                 outcome === 'unconfirmed' ? outcome : outcome === 'accepted'))
             : Promise.resolve(false),
-          (itemName, listings) => buildAggregatorReminderItemText(itemName, listings, {
-            noListings: i18n.t('aggregator.subscriptions.notificationNoListings'),
-            noStarCodes: i18n.t('aggregator.subscriptions.notificationNoStarCodes'),
-            starCodes: i18n.t('aggregator.subscriptions.notificationStarCodes'),
-          }),
+          (itemName, listings) => {
+            const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+            return buildAggregatorReminderItemText(itemName, listings, {
+              noListings: i18n.t('aggregator.subscriptions.notificationNoListings'),
+              noStarCodes: i18n.t('aggregator.subscriptions.notificationNoStarCodes'),
+              starCodes: i18n.t('aggregator.subscriptions.notificationStarCodes'),
+              formatItemName: (name) => marketItemName(name, i18n.language),
+              resolveCanonical: (token) => resolvePrimaryChineseSearch(token, i18n.language),
+              listSeparator: isCjkLang ? '、' : ', ',
+            });
+          },
           (items) => {
             const current = loadAggregatorItemSubscriptions();
             return items.filter((snapshot) => current.some((item) =>

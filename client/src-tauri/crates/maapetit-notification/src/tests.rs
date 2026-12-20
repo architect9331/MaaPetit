@@ -1,4 +1,11 @@
 use super::*;
+use super::qq::{
+    chunk_text, markdown_chunks, qq_payload, send_qq_bot, split_markdown_lines, QqService,
+    QQ_MARKDOWN_LIMIT, QQ_TEXT_CHUNK_LIMIT, QQ_TOKEN_CACHE,
+};
+use super::submission::{before_deadline, Progress};
+use std::sync::atomic::Ordering;
+use super::webhook::{escape_json_string, render_custom_body, parse_custom_headers};
 
 #[test]
 fn markdown_escape_keeps_midline_hashes_and_escapes_block_markers() {
@@ -19,13 +26,23 @@ fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
         for kind in ["customWebhook", "qqBot"] {
             let mut config = delivery_config(kind);
-            let before = chrono::Local::now().format("%m-%d").to_string();
-            let (title, body) = test_message(&mut config, Some(locale));
-            let after = chrono::Local::now().format("%m-%d").to_string();
-            assert!(title.starts_with(&before) || title.starts_with(&after));
+            let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+            let (title, body) = test_message(&mut config, Some(locale), date);
+            assert!(title.starts_with("02-29"));
             assert!(body.contains("MaaPetit"));
             assert!(config.qq_markdown.is_none());
         }
+    }
+}
+
+#[test]
+fn test_title_uses_the_local_calendar_day() {
+    let instant = chrono::DateTime::parse_from_rfc3339("2025-12-31T23:30:00Z").unwrap();
+    for (hours, expected) in [(-8, "12-31"), (8, "01-01")] {
+        let zone = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+        let date = instant.with_timezone(&zone).date_naive();
+        let (title, _) = test_message(&mut delivery_config("qqBot"), Some("en-US"), date);
+        assert!(title.starts_with(expected));
     }
 }
 
@@ -101,17 +118,35 @@ fn delivery_config(kind: &str) -> NotificationConfig {
 fn weixin_rejection_and_missing_ack_have_distinct_feedback() {
     let config = delivery_config("clawbotLive");
     for (code, status) in [
+        (DeliveryCode::WeixinCandidate, DeliveryStatus::Unknown),
         (DeliveryCode::WeixinRejected, DeliveryStatus::Failed),
         (DeliveryCode::WeixinUnconfirmed, DeliveryStatus::Unknown),
     ] {
-        let mut progress = DeliveryProgress::default();
-        progress.prepare(1, 1, DeliveryPhase::Connect);
-        progress.advance(DeliveryPhase::Send);
+        let mut progress = DeliveryProgress::simulated_response();
         progress.finish(Err((code, "fixture".into())));
-        let result = progress.snapshot(&config, false);
+        let result = progress.snapshot(&config.id, &config.kind, false);
         assert_eq!(result.status, status);
-        assert!(result.legacy.error.unwrap().contains("fixture"));
+        check_diagnostic(&result);
+        if !matches!(code, DeliveryCode::WeixinCandidate) {
+            assert!(result.legacy.error.unwrap().contains("fixture"));
+        }
     }
+}
+
+#[test]
+fn expired_weixin_consent_never_reports_a_broken_binding_or_an_in_flight_send() {
+    let config = delivery_config("clawbotLive");
+    let mut progress = DeliveryProgress::default();
+    progress.prepare(1, 1, DeliveryPhase::Connect);
+    let result = progress.begin_send(Deadline::now() + Duration::from_secs(1), || false);
+    progress.finish(result);
+    let receipt = progress.snapshot(&config.id, &config.kind, false);
+    assert_eq!(receipt.status, DeliveryStatus::NotAttempted);
+    assert_eq!(receipt.current_segment.state, SegmentState::NotStarted);
+    assert!(matches!(
+        receipt.safe_error_code,
+        Some(DeliveryCode::Interrupted)
+    ));
 }
 
 #[test]
@@ -143,20 +178,19 @@ fn clawbot_offline_cases_never_claim_delivery() {
 #[test]
 fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
     let config = delivery_config("qqBot");
-    let mut progress = DeliveryProgress {
-        total: Some(2),
-        ..Default::default()
-    };
+    let mut progress = DeliveryProgress::default();
     progress.prepare(1, 2, DeliveryPhase::Response);
     progress.accept();
     progress.prepare(2, 2, DeliveryPhase::Token);
     assert_eq!(
-        progress.snapshot(&config, true).status,
+        progress.snapshot(&config.id, &config.kind, true).status,
         DeliveryStatus::Partial
     );
 
-    progress.advance(DeliveryPhase::Send);
-    let result = progress.snapshot(&config, true);
+    progress
+        .begin_send(Deadline::now() + Duration::from_secs(1), || true)
+        .unwrap();
+    let result = progress.snapshot(&config.id, &config.kind, true);
     assert_eq!(result.status, DeliveryStatus::Unknown);
     assert_eq!(result.accepted_segments, 1);
     assert_eq!(result.current_segment.state, SegmentState::Unknown);
@@ -175,10 +209,11 @@ fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
         serde_json::json!({ "index": 2, "state": "unknown" })
     );
     assert_eq!(wire["safeErrorCode"], "deadline");
+    check_diagnostic(&result);
 
     progress.accept();
     assert_eq!(
-        progress.snapshot(&config, true).status,
+        progress.snapshot(&config.id, &config.kind, true).status,
         DeliveryStatus::Accepted
     );
 }
@@ -190,7 +225,7 @@ fn expired_deadline_never_polls_a_request() {
             before_deadline(Deadline::now(), async { panic!("expired request started") }).await;
         assert!(matches!(result, Err((DeliveryCode::Deadline, _))));
         let result = deliver_batch(
-            vec![delivery_config("qqBot")],
+            [(delivery_config("qqBot"), None)],
             "test".into(),
             "test".into(),
             false,
@@ -228,8 +263,12 @@ fn validates_channel_config_before_sending() {
     });
 }
 
+// Multi-segment mock sessions share the single process-wide QQ token cache.
+static MOCK_QQ_SESSION: Mutex<()> = Mutex::new(());
+
 #[test]
 fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
+    let _session = MOCK_QQ_SESSION.lock().unwrap();
     use std::io::Write;
     let cases: &[(&str, u16, &[u8], DeliveryStatus)] = &[
         (
@@ -371,7 +410,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         let progress = Progress::default();
         run_async(async {
             let result = send_qq_bot(
-                &config,
+                &qq::Qq::from(config.clone()),
                 "test",
                 content,
                 Deadline::now() + Duration::from_secs(3),
@@ -385,7 +424,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         assert!(
             matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
         );
-        let result = progress.lock().unwrap().snapshot(&config, false);
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
         assert_eq!(result.status, expected, "{case}");
         if matches!(case, "friend" | "friend_after_receipt") {
             assert_eq!(result.current_segment.state, SegmentState::Rejected);
@@ -406,6 +445,100 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
                 .is_none_or(|(app, _, _)| { Some(app.as_str()) != config.app_id.as_deref() }));
         }
     }
+}
+
+#[test]
+fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
+    use std::io::Write;
+    use std::sync::atomic::AtomicBool;
+
+    let _session = MOCK_QQ_SESSION.lock().unwrap();
+    let mut nonce = [0u8; 16];
+    getrandom::getrandom(&mut nonce).unwrap();
+    let root = std::env::temp_dir().join(format!("qq-revoke-{}", u128::from_le_bytes(nonce)));
+    std::fs::create_dir(&root).unwrap();
+    let host = maapetit_config::AppConfigState::open(&root, &root);
+    for (stage, expected, index, state) in [
+        (
+            "token",
+            DeliveryStatus::NotAttempted,
+            1,
+            SegmentState::NotStarted,
+        ),
+        (
+            "accepted",
+            DeliveryStatus::Partial,
+            2,
+            SegmentState::NotStarted,
+        ),
+        ("lost", DeliveryStatus::Unknown, 1, SegmentState::Unknown),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let active = Arc::new(AtomicBool::new(true));
+        let permission = Arc::clone(&active);
+        let progress = DeliveryProgress::shared(Some(
+            host.notification_guard(move |_| permission.load(Ordering::SeqCst)),
+        ));
+        let server = std::thread::spawn(move || {
+            let reply = |mut stream: std::net::TcpStream, body: &str| {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            };
+            let mut token = accept_with_timeout(listener.try_clone().unwrap()).unwrap();
+            assert!(read_full_http_request(&mut token).starts_with(b"POST /token "));
+            if stage == "token" {
+                active.store(false, Ordering::SeqCst);
+            }
+            reply(token, r#"{"access_token":"mock-token","expires_in":3600}"#);
+            if stage != "token" {
+                let mut first = accept_with_timeout(listener.try_clone().unwrap()).unwrap();
+                assert!(read_full_http_request(&mut first)
+                    .starts_with(b"POST /v2/users/mock/messages "));
+                // The sender cannot observe a receipt until after this revocation.
+                active.store(false, Ordering::SeqCst);
+                if stage == "accepted" {
+                    reply(first, r#"{"id":"mock-id","timestamp":"1710000000"}"#);
+                }
+            }
+            listener.set_nonblocking(true).unwrap();
+            listener
+        });
+        let config = NotificationConfig {
+            app_id: Some(format!("mock-revoke-{stage}")),
+            app_secret: Some("mock-secret".into()),
+            user_openid: Some("mock".into()),
+            ..delivery_config("qqBot")
+        };
+        run_async(async {
+            let result = send_qq_bot(
+                &qq::Qq::from(config.clone()),
+                "test",
+                &"a".repeat(QQ_TEXT_CHUNK_LIMIT + 1),
+                Deadline::now() + Duration::from_secs(3),
+                &progress,
+                QqService {
+                    token_url: &format!("{url}/token"),
+                    api_url: &url,
+                },
+            )
+            .await;
+            progress.lock().unwrap().finish(result);
+        });
+        let listener = server.join().unwrap();
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+        assert_eq!(result.status, expected, "{stage}");
+        assert_eq!(result.accepted_segments, usize::from(stage == "accepted"));
+        assert_eq!(result.current_segment.index, Some(index));
+        assert_eq!(result.current_segment.state, state);
+    }
+    drop(host);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -444,7 +577,7 @@ fn token_deadline_leaves_message_unattempted() {
             api_url: &url,
         };
         let result = send_qq_bot(
-            &config,
+            &qq::Qq::from(config.clone()),
             "test",
             "test",
             Deadline::now() + Duration::from_secs(1),
@@ -455,7 +588,7 @@ fn token_deadline_leaves_message_unattempted() {
         progress.lock().unwrap().finish(result);
     });
     server.join().unwrap();
-    let result = progress.lock().unwrap().snapshot(&config, false);
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
     assert_eq!(result.status, DeliveryStatus::NotAttempted);
     assert!(matches!(result.phase, DeliveryPhase::Token));
     assert!(matches!(
@@ -496,7 +629,7 @@ fn batch_deadline_keeps_completed_webhook_and_drops_in_flight_request() {
     });
     let results = run_async(async {
         deliver_batch(
-            configs.into(),
+            configs.map(|config| (config, None)),
             "test".into(),
             "a b".into(),
             false,
@@ -718,20 +851,16 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
     let title = "\"header\" 🦀";
     let content = "line one\nline two\\{time} {title} {content}";
     run_async(async {
-        let progress = Progress::default();
-        send_webhook(
-            &config,
-            title,
-            content,
-            Deadline::now() + Duration::from_secs(15),
-            &progress,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            progress.lock().unwrap().snapshot(&config, false).status,
-            DeliveryStatus::Accepted
-        );
+        // A new event supplies only its payload. Exercise the public batch
+        // entry point, including target preparation and the v2 receipt.
+        let results = send_external_notifications_v2(vec![config], title.into(), content.into()).await;
+        assert_eq!(results.len(), 1);
+        let receipt = serde_json::to_value(&results[0]).unwrap();
+        assert_eq!(receipt["id"], "mock");
+        assert_eq!(receipt["type"], "customWebhook");
+        assert_eq!(receipt["status"], "accepted");
+        assert_eq!(receipt["acceptedSegments"], 1);
+        assert_eq!(receipt["currentSegment"]["state"], "accepted");
     });
 
     let request = server.join().unwrap();
@@ -884,11 +1013,12 @@ fn unknown_request_error_uses_generic_prompt() {
 
 #[test]
 fn local_connect_failure_uses_connect_prompt_without_leaking_url() {
-    // 先占用再释放一个本地端口，随后连接该端口：不依赖外部 DNS，也不依赖公网。
+    // Keep the port bound but never listen. A concurrent webhook fixture must
+    // not claim it between address selection and the connection attempt.
     // Windows 上拒绝连接可能耗时约 2 秒，所以请求超时留足余量；connect_timeout 单独限制建连。
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地端口失败");
-    let addr = listener.local_addr().expect("读取本地端口失败");
-    drop(listener);
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -1168,4 +1298,53 @@ fn tls_failure_is_not_misreported_as_certificate_error() {
     assert!(!line.contains("TLS"));
     assert!(!line.contains("https://"));
     eprintln!("TLS diagnostic (sanitized): {line}");
+}
+
+#[test]
+fn weixin_length_uses_unicode_scalars_including_title_and_separator() {
+    assert!(!weixin::too_long("🐟".repeat(1800).chars()));
+    let mut config = delivery_config("clawbotLive");
+    config.id = "private-binding".into();
+    let receipts = run_async(send_external_notifications_v2(
+        vec![config], "题".into(), "🐟".repeat(1799),
+    ));
+    let wire = serde_json::to_value(&receipts[0]).unwrap();
+    assert_eq!(wire["status"], "failed");
+    assert_eq!(wire["phase"], "validation");
+    assert_eq!(wire["currentSegment"]["state"], "not_started");
+    assert_eq!(wire["safeErrorCode"], "weixin_too_long");
+    check_diagnostic(&receipts[0]);
+    assert_eq!(wire["success"], false);
+}
+
+fn check_diagnostic(result: &ChannelDeliveryResult) {
+    let line = result.evidence().2.diagnostic();
+    let safe: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let wire = serde_json::to_value(result).unwrap();
+    assert_eq!(wire["success"], wire["status"] == "accepted");
+    assert_eq!(safe.as_object().unwrap().len(), 6);
+    for key in ["status", "phase", "acceptedSegments", "totalSegments", "currentSegment", "safeErrorCode"] {
+        assert_eq!(safe[key], wire[key]);
+    }
+    for forbidden in ["private-binding", "fixture", "private-body", "unique.invalid", "Authorization", "Bearer"] {
+        assert!(!line.contains(forbidden));
+    }
+}
+
+#[test]
+fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
+    let mut progress = DeliveryProgress::default();
+    progress.prepare(1, 2, DeliveryPhase::Response);
+    progress.accept();
+    progress.prepare(2, 2, DeliveryPhase::Response);
+    progress.finish(Err((
+        DeliveryCode::QqRejected,
+        "private-body https://unique.invalid Authorization: Bearer token".into(),
+    )));
+    let result = progress.snapshot("fixture", "qqBot", false);
+    let wire = serde_json::to_value(&result).unwrap();
+    assert_eq!(wire["status"], "partial");
+    assert_eq!(wire["acceptedSegments"], 1);
+    assert_eq!(wire["currentSegment"]["state"], "rejected");
+    check_diagnostic(&result);
 }

@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ChevronUp,
   ChevronDown,
@@ -145,6 +145,7 @@ interface InlineNameEditorProps {
   onSave: () => void;
   onCancel: () => void;
   placeholder: string;
+  compact?: boolean;
 }
 
 export function InlineNameEditor({
@@ -153,45 +154,58 @@ export function InlineNameEditor({
   onSave,
   onCancel,
   placeholder,
+  compact = false,
 }: InlineNameEditorProps) {
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') onSave();
-    else if (e.key === 'Escape') onCancel();
-  };
-
+  const { t } = useTranslation();
   return (
-    <div className="flex-1 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="flex-1 min-w-0 flex items-center gap-1"
+      onClick={e => e.stopPropagation()}
+      onBlur={e => {
+        if (!e.currentTarget.contains(e.relatedTarget)) onSave();
+      }}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
       <input
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={handleKeyDown}
-        onBlur={onSave}
-        placeholder={placeholder}
-        autoFocus
-        className={clsx(
-          'flex-1 px-2 py-1 text-sm rounded-lg border border-accent',
-          'bg-bg-primary text-text-primary',
-          'focus:outline-none focus:ring-1 focus:ring-accent/20',
-        )}
-      />
-      <button
-        onMouseDown={(e) => {
+        onChange={e => onChange(e.target.value)}
+        onKeyDown={e => {
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           e.stopPropagation();
           onSave();
         }}
-        className="p-1 rounded-lg hover:bg-success/10 text-success"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        autoFocus
+        className={clsx(
+          'flex-1 min-w-0 text-sm rounded-lg border border-accent bg-bg-primary text-text-primary',
+          compact ? 'px-1 py-0.5' : 'px-2 py-1 mp-field',
+        )}
+      />
+      <button
+        type="button"
+        aria-label={t('common.save')}
+        onMouseDown={e => e.preventDefault()}
+        onClick={onSave}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg hover:bg-success/10 text-success"
       >
         <Check className="w-4 h-4" />
       </button>
       <button
-        onMouseDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onCancel();
-        }}
-        className="p-1 rounded-lg hover:bg-error/10 text-error"
+        type="button"
+        aria-label={t('common.cancel')}
+        onMouseDown={e => e.preventDefault()}
+        onClick={onCancel}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg hover:bg-error/10 text-error"
       >
         <X className="w-4 h-4" />
       </button>

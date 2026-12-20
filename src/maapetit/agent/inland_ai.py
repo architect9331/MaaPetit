@@ -20,7 +20,7 @@ import threading
 import cv2
 import numpy as np
 
-from maapetit.agent.coastal_ai import _OnnxNet, _infer_net, _load_onnx_net, _net_backend_name
+from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_onnx_net, _net_backend_name, _net_ready
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.ort_ctypes import OrtCtypesSession
@@ -360,7 +360,7 @@ class InlandSegmenterAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -447,20 +447,13 @@ class InlandSegmenterAI:
         )
 
 
-_inland_seg_lock = threading.Lock()
-_inland_seg_singletons: dict[str, InlandSegmenterAI | None] = {}
-_inland_seg_init_attempted: set[str] = set()
+_inland_seg_singletons: dict[str, dict[bool, InlandSegmenterAI | None]] = {key: {} for key in INLAND_LINE_MODEL_KEYS}
 
 
 def get_inland_segmenter(model: str = DEFAULT_INLAND_LINE_MODEL) -> InlandSegmenterAI | None:
-    """Return the shared `InlandSegmenterAI` singleton for `model` (`'v7'`/`'v6'` 4-class 480x288 or `'v4'` 3-class 320x192)."""
+    """Share one segmenter per line model and DirectML setting."""
     key = normalize_inland_line_model(model)
-    if key in _inland_seg_init_attempted:
-        return _inland_seg_singletons.get(key)
-    with _inland_seg_lock:
-        if key not in _inland_seg_init_attempted:
-            model_path, input_w, input_h = _INLAND_LINE_MODEL_SPECS[key]
-            seg = InlandSegmenterAI(model_path, input_w=input_w, input_h=input_h)
-            _inland_seg_singletons[key] = seg if seg.ready else None
-            _inland_seg_init_attempted.add(key)
-    return _inland_seg_singletons.get(key)
+    model_path, input_w, input_h = _INLAND_LINE_MODEL_SPECS[key]
+    return _get_model(
+        _inland_seg_singletons[key], lambda: InlandSegmenterAI(model_path, input_w=input_w, input_h=input_h),
+    )

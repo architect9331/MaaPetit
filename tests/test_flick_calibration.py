@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 import random
 import statistics
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from maapetit.agent import coastal_vision as cv
 from maapetit.agent.flick_calibration import (
-    FlickCalibration, FlickModel, FlickObservation, MotionContext, Sample, plan_z,
+    FlickCalibration, FlickModel, FlickObservation, MotionContext, PondMotion, Sample, plan_z,
 )
 from maapetit.agent.game_view import GameViewport
 
@@ -29,6 +30,87 @@ def motion(scale=1.0):
 
 def end(scale=1.0):
     return FlickObservation(2, 1.2, 1, (660, 380 - 180 * scale), (660, 140), "hit", True)
+
+
+class PondMotionTests(unittest.TestCase):
+    def setUp(self):
+        self.trial = FlickModel().snapshot()
+        self.motion = PondMotion()
+        self.frame = 0
+
+    def observe(self, t, x, y=360, *, shift=(0, 0), state="miss", epoch=0, valid=True):
+        self.frame += 1
+        obs = FlickObservation(self.frame, t, epoch, (420, 360), (x, y), state, valid)
+        self.motion.observe(self.trial, obs, shift, min_speed=26, max_lead=52)
+        return self.motion.ahead
+
+    def test_pan_is_removed_and_forecast_uses_observed_cadence(self):
+        self.assertEqual(self.observe(0, 500), (0, 0))
+        self.assertEqual(self.observe(0.25, 450, 350, shift=(-50, -10)), (0, 0))
+        self.assertEqual(self.observe(0.5, 440, 350, shift=(-30, 0)), (10, 0))
+        self.assertEqual(self.observe(1, 480, 350), (40, 0))
+        self.assertEqual(self.observe(1.125, 490, 350), (10, 0))
+        self.assertEqual(self.observe(1.25, 490, 350), (0, 0))
+
+    def test_reversal_turn_loss_and_reacquisition(self):
+        self.observe(0, 500)
+        self.observe(0.25, 520)
+        self.assertEqual(self.observe(0.5, 500), (0, 0))
+        self.assertEqual(self.observe(0.75, 500, 380), (0, 0))
+        self.assertEqual(self.observe(1, 520, valid=False), (0, 0))
+        self.assertEqual(self.observe(1.25, 540), (0, 0))
+        self.assertEqual(self.observe(1.5, 560, state="red"), (0, 0))
+        self.assertEqual(self.observe(1.75, 580), (0, 0))
+        self.assertEqual(self.observe(2, 600, epoch=1), (0, 0))
+        self.assertEqual(self.observe(3, 610, epoch=1), (0, 0))
+        self.assertEqual(self.observe(3.25, 720, epoch=1), (0, 0))
+
+    def test_learned_perspective_is_local_and_does_not_change_calibration(self):
+        model = FlickModel()
+        for _ in range(24):
+            for z in (-0.3, 0.3):
+                learn(model, 0.15 * (1 - z), z)
+                learn(model, 0.2, axis=0)
+        self.trial = model.snapshot()
+        before = model.snapshot()
+        self.observe(0, 920, 300)
+        self.observe(0.25, 924, 330)
+        dx, dy = self.observe(0.5, 928, 360)
+        self.assertGreater(dy, 30)
+        self.assertGreater(dx, 4)
+        self.assertEqual(before, self.trial)
+
+    def test_forecast_cannot_run_away_on_long_steps(self):
+        self.observe(0, 500)
+        self.observe(0.5, 560, 400)
+        self.assertAlmostEqual(math.hypot(*self.observe(1, 620, 440)), 52)
+
+    def test_duration_prior_shortens_a_mature_swim_without_forcing_a_stop(self):
+        self.observe(0, 400)
+        self.observe(0.5, 430)
+        early = self.observe(1, 460)[0]
+        self.observe(1.5, 490)
+        later = self.observe(2, 520)[0]
+        self.assertGreater(later, 0)
+        self.assertLess(later, early)
+        self.assertEqual(self.observe(2.5, 520), (0, 0))
+
+    def test_long_rest_only_increases_lead_after_observed_restart(self):
+        self.observe(0, 500)
+        self.observe(0.5, 500)
+        short = self.observe(1, 520)[0]
+        for i in range(1, 12):
+            self.assertEqual(self.observe(1 + 0.5 * i, 520), (0, 0))
+        self.assertLess(self.observe(7, 500)[0], -short)
+
+    def test_measured_motion_survives_a_run_longer_than_the_duration_model(self):
+        self.observe(0, 100)
+        for i in range(1, 30):
+            lead = self.observe(i / 2, 100 + i * 20)
+        self.assertAlmostEqual(lead[0], 20)
+        for i in range(30, 44):
+            self.assertEqual(self.observe(i / 2, 680), (0, 0))
+        self.assertLess(self.observe(22, 660)[0], -10)
 
 
 class ResponseTests(unittest.TestCase):
@@ -120,6 +202,26 @@ class ResponseTests(unittest.TestCase):
 
 
 class PerspectiveTests(unittest.TestCase):
+    def test_pond_single_outlier_does_not_throttle_a_learned_axis(self):
+        tracker = cv.CoastalAdaptiveTracker()
+        runtime = SimpleNamespace()
+        tracker.begin_flick(runtime, "pond")
+        model = tracker._flick_model
+        for i in range(60):
+            learn(model, 0.15, (-1) ** i * 0.2)
+        start = cv.CastReticle("miss", 600, 420, 0.9, 0.4, 8, 50)
+        for i in range(3):
+            learn(model, 0.3, (-1) ** i * 0.2, (-1) ** i, success=False)
+            tracker.begin_flick(runtime, "pond")
+            servo = cv._ReticleServo(tracker, 1, flick=True)
+            self.assertEqual(servo.trial.confidence(1), 0)
+            _, dy = servo.approach_move(start, 600, 295, 125)
+            if i < 2:
+                self.assertEqual(dy, round(-125 * servo.gain_y))
+            else:
+                # Multiple independent casts now support a changed response.
+                self.assertLess(abs(dy), 125 * servo.gain_y)
+
     def test_second_cast_uses_only_device_response_and_weak_geometry(self):
         for b in (0.025, 0.2, 2.0):
             model = FlickModel()
@@ -243,6 +345,15 @@ class CacheTests(unittest.TestCase):
         self.rt.frame_viewport = GameViewport((1920, 1080), 0, 1080)
         tracker.begin_flick(self.rt, "pond")
         self.assertEqual(tracker._flick_trial.gain(0), 3.2)
+
+    def test_dirty_flick_cast_does_not_commit_or_save(self) -> None:
+        tracker = cv.CoastalAdaptiveTracker()
+        tracker.begin_flick(self.rt, "pond")
+        tracker.mark_cast_dirty("鱼影掉头")
+        tracker._flick_model.commit = Mock(return_value=[])
+        tracker.finish_flick(self.rt, cv.AimResult("hit_cast", None))
+        tracker._flick_model.commit.assert_not_called()
+        self.assertIsNone(self.cache.load())
 
     def test_candidate_stays_in_memory_until_a_new_success(self):
         model = FlickModel()

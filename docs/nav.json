@@ -133,6 +133,15 @@
           ]
         },
         {
+          "slug": "manual/notifications",
+          "file": "manual/notifications.md",
+          "title": { "zh-cn": "消息通知与排障", "en-us": "Notifications and Troubleshooting" },
+          "description": {
+            "zh-cn": "绑定渠道、设置任务提醒、查看投递历史与排查漏发或重复。",
+            "en-us": "Connect channels, choose events, and investigate missing or duplicate alerts."
+          }
+        },
+        {
           "slug": "manual/settings",
           "file": "manual/settings.md",
           "title": { "zh-cn": "设置、主题与更新", "en-us": "Settings, Themes & Updates" },
@@ -197,8 +206,8 @@
           "file": "protocol/mcp-protocol.md",
           "title": { "zh-cn": "MCP 工具协议", "en-us": "MCP Tool Protocol" },
           "description": {
-            "zh-cn": "ai/mcp_server.py 的 JSON-RPC 2.0 通信、8 个工具参数与写入保护约束。",
-            "en-us": "JSON-RPC 2.0 stdio transport, all 8 tool schemas, and write-safety rules for ai/mcp_server.py."
+            "zh-cn": "src/maapetit/mcp.py 的 JSON-RPC 2.0 通信、12 个工具参数与写入保护约束。",
+            "en-us": "JSON-RPC 2.0 stdio transport, all 12 tool schemas, and write-safety rules for src/maapetit/mcp.py."
           }
         }
       ]
@@ -253,12 +262,30 @@
           }
         },
         {
+          "slug": "develop/notification-architecture",
+          "file": "develop/notification-architecture.md",
+          "title": { "zh-cn": "通知系统架构", "en-us": "Notification Architecture" },
+          "description": {
+            "zh-cn": "自动通知的事件来源、接收方授权、任务归属和新增事件或渠道的验证方法。",
+            "en-us": "Event sources, recipient authorization, task identity, and checks for new events and channels."
+          }
+        },
+        {
           "slug": "develop/notification-delivery-ipc",
           "file": "develop/notification-delivery-ipc.md",
           "title": { "zh-cn": "外部通知投递 IPC v2", "en-us": "External Notification Delivery IPC v2" },
           "description": {
-            "zh-cn": "外部通知的 IPC 返回结构、QQ 回执与投递截止语义。",
-            "en-us": "IPC result fields, QQ acknowledgments, and delivery deadlines for external notifications."
+            "zh-cn": "桌面命令、Web 路由、分段回执、订阅计划与投递历史。",
+            "en-us": "Desktop commands, web routes, segment results, subscription plans, and delivery history."
+          }
+        },
+        {
+          "slug": "develop/cooking-framework",
+          "file": "develop/cooking-framework.md",
+          "title": { "zh-cn": "料理功能统一框架", "en-us": "Cooking Framework" },
+          "description": {
+            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）。",
+            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned)."
           }
         },
         {

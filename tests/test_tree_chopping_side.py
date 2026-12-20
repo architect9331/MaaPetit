@@ -67,6 +67,34 @@ class SideVisionTests(unittest.TestCase):
         # Walking left the ground moves right, and one cell (187 px) the other way is more than a frame's shift.
         self.assertIsNone(sv.tile_shift(prev, cur, direction=-1))
 
+    def test_open_road_end_stays_stop_across_sub_bin_offsets_and_detects_real_occluder(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -12, -1)}
+        spurs = {(1, y): (2, y) for y in (-2, -4, -6, -8, -10)}
+        cells.update({sp: "chop" for sp in spurs})
+        for i in range(16):
+            wy = -8.0 - i * 0.01
+            with self.subTest(wy=round(wy, 2)):
+                world = _line_world(cells, spurs, start_xy=(0.0, wy), camera_yaw_deg=90.0, lighting="day")
+                sight = sv.see(world.capture())
+                self.assertIsNotNone(sight.road)
+                assert sight.road is not None
+                self.assertEqual(sight.road.left.reason, "stop")
+
+        # A genuine high-texture occluder (e.g., foliage/prompt) spanning >= 3 bins past the end still reads "hidden".
+        world = _line_world(cells, spurs, start_xy=(0.0, -8.0), camera_yaw_deg=90.0, lighting="day")
+        frame = world.capture()
+        sight = sv.see(frame)
+        assert sight.road is not None and sight.road.left.x is not None
+        x1 = int(sight.road.left.x) - 4
+        x0 = max(0, x1 - 36)
+        patch_h, patch_w = 80, x1 - x0
+        checker = ((np.indices((patch_h, patch_w)).sum(axis=0) % 2) * 180 + 30).astype(np.uint8)
+        frame[410:490, x0:x1] = np.repeat(checker[:, :, None], 3, axis=2)
+        occluded_sight = sv.see(frame)
+        self.assertIsNotNone(occluded_sight.road)
+        assert occluded_sight.road is not None
+        self.assertEqual(occluded_sight.road.left.reason, "hidden")
+
 
 class LegTrackTests(unittest.TestCase):
     def test_tiles_scale_to_the_road_row_and_correct_the_position(self) -> None:
@@ -626,3 +654,475 @@ class SunHoursWarningTests(unittest.TestCase):
                 logs, captured = self._run(line_walk)
                 self.assertEqual(captured["line_walk"], line_walk)
                 self.assertIs(any("日照设置无效" in m for m in logs), warned)
+
+
+class LongStraightLegTests(unittest.TestCase):
+    """A single straight leg longer than 60 cells keeps going while chopping trees, while true empty-road and stuck
+    safety stops (`NO_TILE_STOP_PX` and `max_steps_without_tree`) remain active."""
+
+    def _route(
+        self,
+        tile_us: list[float],
+        *,
+        end_u: float | None,
+        tree_side: str = "left",
+        blocked: bool = False,
+        max_steps_without_tree: int = side.tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
+    ) -> tuple[side._SideRoute, list[float], list[str]]:
+        route = object.__new__(side._SideRoute)
+        logs: list[str] = []
+        pos = [0.0]
+        chopped_us: list[float] = []
+        frame = np.zeros((1, 1, 3), dtype=np.uint8)
+        tile_scale = sv.pitch_at(383.0) / sv.PITCH_ROAD
+        opt = side.SideRouteOptions(tree_side=tree_side, max_steps_without_tree=max_steps_without_tree)
+
+        route.runtime = SimpleNamespace(stopped=False, log=lambda text, detail=False: logs.append(text))  # type: ignore[assignment]
+        route.opt = opt
+        route.ahead = opt.ahead
+        route.track = sv.LegTrack(opt.ahead)
+        route.sight = None
+        route.mover = SimpleNamespace(settle=lambda s=0.0: None, lat_speed=300.0)  # type: ignore[assignment]
+        route.trees = route.eaten = route.steps = route.chop_step = route.corners = 0
+        route.prev = None
+        route.prev_tiles = None
+        route.vo_bad = route.vo_good = route.vo_tile = 0
+        route.vo_good_px = 0.0
+        route.walk_dir = 0
+        route.walk_turn_s = 0.0
+        route.walk_from = None
+        route.no_tile_px = 0.0
+        route.walk_mark = (route.track, 0.0)
+        route.last_skew = None
+        route.last_rail = 0.0
+        route.yaw_flips = route.stuck = route.end_waits = route.align_tries = route.corner_tries = 0
+        route.turn_d = 0.0
+        route.end_wait_kept = False
+        route.pending_turn = None
+        route.turn_bad = route.no_road = 0
+
+        def make_sight() -> sv.SideSight:
+            visible = [
+                sv.OX + (u - pos[0]) * tile_scale
+                for u in tile_us
+                if (60.0 <= sv.OX + (u - pos[0]) * tile_scale <= 520.0)
+                or (760.0 <= sv.OX + (u - pos[0]) * tile_scale <= 1220.0)
+            ]
+            right: tuple[str, float | None, str | None, float | None] = ("edge", 1276.0, None, None)
+            left: tuple[str, float | None, str | None, float | None] = ("edge", 4.0, None, None)
+            if end_u is not None:
+                ex = sv.OX + (end_u - pos[0])
+                if route.ahead > 0:
+                    if ex < float(sv.CHAR_BOX[2]):
+                        right = ("none", None, None, None)
+                    elif ex < 1240.0:
+                        right = ("stop", ex, None, None)
+                else:
+                    if ex > float(sv.CHAR_BOX[0]):
+                        left = ("none", None, None, None)
+                    elif ex > 40.0:
+                        left = ("stop", ex, None, None)
+            return _sight(visible, right=right, left=left)
+
+        def walk(px: float) -> None:
+            tr = route.track
+            if px * route.ahead > 0:
+                pend = [tr.fwd(r.u) for r in tr.tiles if r.n < 2 and not r.chopped and tr.fwd(r.u) > side.UNSURE_LOOK_PX + 40]
+                if pend:
+                    px = route.ahead * min(abs(px), min(pend) - side.UNSURE_LOOK_PX)
+            if not blocked:
+                pos[0] += px
+                tr.moved(px)
+
+        def chop(tile: sv.TileRec, d: float) -> str:
+            tile.chopped = True
+            route.trees += 1
+            route.chop_step = route.steps
+            chopped_us.append(tile.u)
+            return "砍树"
+
+        def look(cur_frame=None) -> tuple[np.ndarray, sv.SideSight]:
+            sight = make_sight()
+            route.sight = sight
+            return frame if cur_frame is None else cur_frame, sight
+
+        route.startup = lambda: None  # type: ignore[method-assign]
+        route.capture = lambda: frame  # type: ignore[method-assign]
+        route.guards = lambda shot: shot  # type: ignore[method-assign]
+        route.look = look  # type: ignore[method-assign]
+        route.walk = walk  # type: ignore[method-assign]
+        route.chop = chop  # type: ignore[method-assign]
+        return route, chopped_us, logs
+
+    def test_long_straight_leg_past_60_cells_chops_all_trees_to_route_end(self) -> None:
+        for tree_side, sign in (("left", 1.0), ("right", -1.0)):
+            with self.subTest(tree_side=tree_side):
+                tile_us = [sign * float(u) for u in range(300, 9300, 300)]  # 30 trees across a 95-cell straight leg.
+                route, chopped_us, logs = self._route(tile_us, end_u=sign * 9500.0, tree_side=tree_side)
+                with (
+                    patch.object(side.tc, "_reset_trace_sequence"),
+                    patch.object(side.tc, "_save_trace_step"),
+                ):
+                    result = route.run()
+                self.assertTrue(result.succeeded, logs[-8:])
+                self.assertEqual(result.stop_reason, "route_end")
+                self.assertEqual(result.trees_chopped, len(tile_us))
+                self.assertEqual(len(chopped_us), len(tile_us))
+                self.assertGreater(route.track.walked, 9000.0)
+
+    def test_empty_straight_road_still_stops_via_no_tile_limit(self) -> None:
+        route, _, logs = self._route([], end_u=None)
+        with (
+            patch.object(side.tc, "_reset_trace_sequence"),
+            patch.object(side.tc, "_save_trace_step"),
+        ):
+            result = route.run()
+        self.assertTrue(result.succeeded, logs[-8:])
+        self.assertEqual(result.stop_reason, "no_more_trees")
+        self.assertEqual(result.trees_chopped, 0)
+        self.assertGreater(route.no_tile_px, side.NO_TILE_STOP_PX)
+        self.assertLess(route.track.walked, 4000.0)
+
+    def test_blocked_on_straight_road_still_stops_via_step_budget(self) -> None:
+        route, _, logs = self._route([], end_u=None, blocked=True, max_steps_without_tree=25)
+        with (
+            patch.object(side.tc, "_reset_trace_sequence"),
+            patch.object(side.tc, "_save_trace_step"),
+        ):
+            result = route.run()
+        self.assertFalse(result.succeeded, logs[-8:])
+        self.assertEqual(result.stop_reason, "steps_without_tree")
+        self.assertEqual(result.grid_steps, 25)
+        self.assertEqual(route.no_tile_px, 0.0)
+
+    def test_tiles_seen_while_blocked_still_stops_via_step_budget(self) -> None:
+        route, _, logs = self._route([300.0, 600.0], end_u=None, blocked=True, max_steps_without_tree=25)
+        with (
+            patch.object(side.tc, "_reset_trace_sequence"),
+            patch.object(side.tc, "_save_trace_step"),
+        ):
+            result = route.run()
+        self.assertFalse(result.succeeded, logs[-8:])
+        self.assertEqual(result.stop_reason, "steps_without_tree")
+        self.assertEqual(result.grid_steps, 25)
+        self.assertEqual(route.trees, 0)
+        self.assertEqual(route.no_tile_px, 0.0)
+
+
+class ReconnectStateResetTests(unittest.TestCase):
+    """Network recovery replaces `track` and must clear turn-verification state so stale turns never roll back."""
+
+    def test_network_recovered_clears_pending_turn_and_never_rolls_back_camera_or_track(self) -> None:
+        route = object.__new__(side._SideRoute)
+        logs: list[str] = []
+        quarter_turns: list[int] = []
+        aligned: list[int] = []
+        frame = np.zeros((1, 1, 3), dtype=np.uint8)
+
+        old_track = sv.LegTrack(+1)
+        old_track.s = 300.0
+        old_track.walked = 300.0
+        corner = sv.EndRec(300.0, "up", seen=2)
+
+        route.runtime = SimpleNamespace(stopped=False, log=lambda text, detail=False: logs.append(text))  # type: ignore[assignment]
+        route.adapter = SimpleNamespace()  # type: ignore[assignment]
+        route.vision = SimpleNamespace(tool_tab_ready=False)  # type: ignore[assignment]
+        route.opt = side.SideRouteOptions(tree_side="left")
+        route.ahead = +1
+        route.net_guard = SimpleNamespace(  # type: ignore[assignment]
+            check_and_recover=lambda *a, **k: side.NetworkRecovered(frame=frame, retries_in_window=1)
+        )
+        route.mover = SimpleNamespace(  # type: ignore[assignment]
+            quarter_turn=quarter_turns.append,
+            settle=lambda s=0.0: None,
+            lat_speed=300.0,
+            facing="right",
+        )
+        route.align_yaw = lambda max_iters=5: aligned.append(max_iters) or None  # type: ignore[method-assign]
+        route.walk = lambda px: None  # type: ignore[method-assign]
+        route.break_vo = lambda: None  # type: ignore[method-assign]
+        route.log = lambda text, show=False: logs.append(text)  # type: ignore[method-assign]
+
+        route.track = sv.LegTrack(+1)
+        route.walk_mark = (old_track, old_track.walked)
+        route.pending_turn = (old_track, corner, -1)
+        route.turn_bad = side.TURN_VERIFY_FRAMES - 1
+        route.turn_d = 10.0
+        route.corners = 1
+        route.trees = 0
+        route.no_road = side.LOST_STOP - 1
+        route.last_skew = 3.5
+        route.yaw_flips = 2
+        route.last_rail = 30.0
+        route.stuck = 2
+        route.align_tries = 3
+        route.corner_tries = 2
+        route.end_waits = 2
+        route.end_wait_kept = False
+
+        with patch.object(side.lr, "pitch_to_top_down") as pitch_mock:
+            refreshed = route.guards(frame)
+
+        self.assertIsNone(refreshed)
+        pitch_mock.assert_called_once()
+        self.assertEqual(aligned, [6])
+        self.assertIsNone(route.pending_turn)
+        self.assertEqual(route.turn_bad, 0)
+        self.assertEqual(route.turn_d, 0.0)
+        self.assertIsNot(route.track, old_track)
+        self.assertEqual(route.walk_mark, (route.track, 0.0))
+        self.assertEqual(route.no_road, 0)
+        self.assertIsNone(route.last_skew)
+        self.assertEqual(route.yaw_flips, 0)
+        self.assertEqual(route.last_rail, 0.0)
+        self.assertEqual(route.stuck, 0)
+        self.assertEqual(route.align_tries, 0)
+        self.assertEqual(route.corner_tries, 0)
+        self.assertEqual(route.end_waits, 0)
+
+        recovered_track = route.track
+        # Even if the road is absent or short on the very next frame after reconnect, no stale turn rollback occurs.
+        route.sight = sv.SideSight(None, [], 10.0)
+        decision_missing = route.decide()
+        self.assertIn("没认出路", decision_missing)
+        self.assertEqual(quarter_turns, [])
+        self.assertEqual(route.corners, 1)
+        self.assertIs(route.track, recovered_track)
+
+        route.sight = _sight(right=("stop", sv.OX + 40.0, None, None))
+        decision_short = route.decide()
+        self.assertNotIn("转回来", decision_short)
+        self.assertEqual(quarter_turns, [])
+        self.assertEqual(route.corners, 1)
+        self.assertIs(route.track, recovered_track)
+
+    def test_network_recovered_breaks_vo_before_align_yaw_so_new_track_has_no_bogus_shift(self) -> None:
+        pre_frame = _side_frame("day")
+        post_frame = np.roll(pre_frame, -40, axis=1)  # Shifted ground relative to pre-disconnect frame.
+        route = object.__new__(side._SideRoute)
+        route.runtime = SimpleNamespace(  # type: ignore[assignment]
+            stopped=False,
+            log=lambda text, detail=False: None,
+            capture=lambda: post_frame,
+        )
+        route.adapter = SimpleNamespace()  # type: ignore[assignment]
+        route.vision = SimpleNamespace(tool_tab_ready=False)  # type: ignore[assignment]
+        route.opt = side.SideRouteOptions(tree_side="left")
+        route.ahead = +1
+        route.net_guard = SimpleNamespace(  # type: ignore[assignment]
+            check_and_recover=lambda *a, **k: side.NetworkRecovered(frame=post_frame, retries_in_window=1)
+        )
+        route.mover = SimpleNamespace(  # type: ignore[assignment]
+            drag_yaw_deg=lambda deg, *, damped: None,
+            settle=lambda s=0.0: None,
+            lat_speed=300.0,
+        )
+        route.track = sv.LegTrack(+1)
+        route.sight = None
+        route.prev = pre_frame
+        route.prev_tiles = [(840.0, 383.0)]
+        route.walk_from = (0.0, None)
+        route.walk_dir = +1
+        route.vo_bad = route.vo_good = route.vo_tile = 0
+        route.vo_good_px = 0.0
+        route.walk_mark = (route.track, 0.0)
+        route.pending_turn = None
+        route.turn_bad = 0
+        route.turn_d = 0.0
+        route.no_road = 0
+        route.last_skew = None
+        route.yaw_flips = 0
+        route.last_rail = 0.0
+        route.stuck = route.align_tries = route.corner_tries = route.end_waits = 0
+
+        with patch.object(side.lr, "pitch_to_top_down"):
+            refreshed = route.guards(pre_frame)
+
+        self.assertIsNone(refreshed)
+        self.assertIsNone(route.prev)
+        self.assertIsNone(route.prev_tiles)
+        self.assertEqual(route.vo_good, 0)
+        self.assertEqual(route.track.s, 0.0)
+        self.assertEqual(route.track.walked, 0.0)
+
+
+def _angular_error_deg(actual: float, expected: float) -> float:
+    return ((float(actual) - float(expected) + 180.0) % 360.0) - 180.0
+
+
+@contextlib.contextmanager
+def _side_sim_with_ppd(world: _VirtualTileWorld, ppd: float):
+    """Side-walk simulator with configurable camera mouse sensitivity (`px_per_deg`) and no template disk I/O."""
+
+    def _rot_cam(_ctrl, dx: int, dy: int) -> bool:
+        del dy
+        if dx != 0:
+            world.camera_yaw_deg += float(dx) / float(ppd)
+        return True
+
+    def _capture(*_args, **_kwargs):
+        return _VirtualTileWorld.capture(world)
+
+    def _hold_watch(adapter, key, seconds, poll):
+        left = float(seconds)
+        with adapter.pressed(key):
+            while left > 1e-9:
+                d = min(side.WATCH_INTERVAL_S, left)
+                adapter.wait(d, restore=False)
+                left -= d
+                if left > side.WATCH_MIN_LEFT_S:
+                    poll()
+        return float(seconds), False
+
+    with (
+        patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam),
+        patch.object(world, "capture", side_effect=_capture),
+        patch.object(side, "_hold_watch", side_effect=_hold_watch),
+        patch.object(side, "ensure_axe_equipped", return_value=True),
+    ):
+        yield
+
+
+class SideYawSensitivityTests(unittest.TestCase):
+    """Side-walk corner turns and yaw alignment adapt to low and high mouse sensitivities via `YawSensitivity`."""
+
+    def test_mover_quarter_turn_converges_across_low_and_high_sensitivities(self) -> None:
+        cells = {**{(0, y): "path" for y in range(0, -7, -1)}, **{(x, -6): "path" for x in range(1, 8)}}
+        spurs = {(-1, -2): (-2, -2), (-1, -4): (-2, -4), (3, -7): (3, -8), (5, -7): (5, -8)}
+        cells.update({sp: "chop" for sp in spurs})
+
+        for label, ppd in (("0.5x_low", 34.4), ("1.0x_default", 17.2), ("1.8x_high", 9.55), ("2.5x_high", 6.88)):
+            for k in (-1, +1):
+                with self.subTest(sens=label, ppd=ppd, k=k):
+                    world = _line_world(cells, spurs, start_xy=(0.0, -6.0), camera_yaw_deg=-90.0)
+                    mover = side._Mover(world, world, +1)  # type: ignore[arg-type]
+                    with _side_sim_with_ppd(world, ppd):
+                        mover.quarter_turn(k)
+                    target = -90.0 + k * 90.0
+                    self.assertLessEqual(
+                        abs(_angular_error_deg(world.camera_yaw_deg, target)),
+                        side.lr.YAW_ALIGN_TOL_DEG,
+                        f"{label} k={k}: yaw={world.camera_yaw_deg:.2f} vs {target:.1f}",
+                    )
+                    self.assertIsNotNone(mover.yaw_cal.px_per_deg)
+                    self.assertAlmostEqual(
+                        mover.yaw_cal.px_per_deg or 0.0,
+                        ppd,
+                        delta=max(1.2, ppd * 0.15),
+                    )
+
+    def test_align_yaw_learns_sensitivity_and_converges_without_overshoot(self) -> None:
+        cells = {(x, 0): "path" for x in range(-8, 9)}
+        spurs = {(x, -1): (x, -2) for x in (-4, -2, 2, 4)}
+        cells.update({sp: "chop" for sp in spurs})
+        fake_vision = SimpleNamespace(tool_tab_ready=False, axe_action_ready=False)
+
+        for label, ppd in (("0.5x_low", 34.4), ("1.8x_high", 9.55), ("2.5x_high", 6.88)):
+            with self.subTest(sens=label, ppd=ppd):
+                world = _line_world(cells, spurs, start_xy=(0.0, 0.0), camera_yaw_deg=10.0)
+                route = side._SideRoute(
+                    world,  # type: ignore[arg-type]
+                    world,  # type: ignore[arg-type]
+                    fake_vision,  # type: ignore[arg-type]
+                    side.SideRouteOptions(tree_side="left"),
+                )
+                with _side_sim_with_ppd(world, ppd):
+                    sight = route.align_yaw(6)
+                self.assertIsNotNone(sight)
+                self.assertLessEqual(abs(_angular_error_deg(world.camera_yaw_deg, 0.0)), side.YAW_ALIGN_DEG + 0.5)
+                self.assertIsNotNone(route.mover.yaw_cal.px_per_deg)
+                self.assertAlmostEqual(
+                    route.mover.yaw_cal.px_per_deg or 0.0,
+                    ppd,
+                    delta=max(1.5, ppd * 0.18),
+                )
+
+    def test_side_route_right_angle_corner_chops_all_trees_at_low_and_high_sensitivity(self) -> None:
+        cells = {**{(0, y): "path" for y in range(0, -7, -1)}, **{(x, -6): "path" for x in range(1, 8)}}
+        spurs = {(-1, -2): (-2, -2), (-1, -4): (-2, -4), (3, -7): (3, -8), (5, -7): (5, -8), (7, -7): (7, -8)}
+        cells.update({sp: "chop" for sp in spurs})
+        fake_vision = SimpleNamespace(tool_tab_ready=False, axe_action_ready=False)
+
+        for label, ppd, start_yaw in (
+            ("0.5x_low", 34.4, 0.0),
+            ("1.8x_high", 9.55, 0.0),
+            ("2.5x_high_skewed_start", 6.88, 22.0),
+        ):
+            with self.subTest(sens=label, ppd=ppd, start_yaw=start_yaw):
+                world = _line_world(cells, spurs, start_xy=(0.0, 0.0), camera_yaw_deg=start_yaw)
+                records = _install_swing_recorder(world)
+                with _side_sim_with_ppd(world, ppd):
+                    res = side.run_side_route(
+                        world,  # type: ignore[arg-type]
+                        world,  # type: ignore[arg-type]
+                        fake_vision,  # type: ignore[arg-type]
+                        tree_side="left",
+                        chop_hits=3,
+                        max_steps_without_tree=200,
+                    )
+                self.assertTrue(res.succeeded, (label, world.logs[-8:]))
+                self.assertEqual(res.stop_reason, "route_end")
+                self.assertEqual(res.trees_chopped, 5)
+                _assert_each_spot_chopped_once_facing_up(self, records, spurs)
+                self.assertTrue(any("第 1 个拐角" in m for m in world.logs), world.logs[-8:])
+
+    def test_side_grid_skew_ignores_global_line_light_pollution(self) -> None:
+        cells = {**{(0, y): "path" for y in range(0, -7, -1)}, **{(x, -6): "path" for x in range(1, 8)}}
+        spurs = {(-1, -2): (-2, -2), (-1, -4): (-2, -4)}
+        cells.update({sp: "chop" for sp in spurs})
+        prev_light = side.tl._light
+        polluted_lights = (
+            side.tl.LineLight(),
+            side.tl.LineLight(sun=0.0, dusk=True),
+            side.tl.LineLight(soil_brown_v_max=202, sun=1.0, dusk=False),
+        )
+        try:
+            for lighting in ("day", "night"):
+                world = _line_world(cells, spurs, start_xy=(0.0, -4.0), camera_yaw_deg=22.0, lighting=lighting)
+                frame = world.capture()
+                readings: list[float | None] = []
+                for polluted in polluted_lights:
+                    side.tl.set_line_light(polluted)
+                    got = side._side_grid_skew(frame)
+                    self.assertEqual(side.tl._light, polluted)
+                    readings.append(got)
+                self.assertIsNotNone(readings[0])
+                assert readings[0] is not None
+                self.assertAlmostEqual(readings[0], -22.0, delta=1.5)
+                self.assertTrue(all(r == readings[0] for r in readings), (lighting, readings))
+
+            # Dim dusk pale-blue line (H=116, S=71, V=138 < LINE_V_MIN=160) returns None under daytime
+            # global `_light`, yet `_side_grid_skew` still recovers the rotated grid angle via its explicit
+            # clock-free `LineLight(dusk=True)` fallback without reading or mutating global `tl._light`.
+            cv2 = side.sv.cv2
+
+            def _hsv_bgr(h: int, s: int, v: int) -> tuple[int, int, int]:
+                bgr = cv2.cvtColor(np.uint8([[[h, s, v]]]), cv2.COLOR_HSV2BGR)[0, 0]
+                return (int(bgr[0]), int(bgr[1]), int(bgr[2]))
+
+            dusk_base = np.full((720, 1280, 3), _hsv_bgr(59, 146, 42), np.uint8)
+            cv2.rectangle(dusk_base, (sv.OX - 30, 60), (sv.OX + 30, 700), _hsv_bgr(5, 130, 45), -1)
+            cv2.rectangle(dusk_base, (sv.OX - 5, 60), (sv.OX + 5, 700), _hsv_bgr(116, 71, 138), -1)
+            rot = cv2.getRotationMatrix2D((float(sv.OX), float(sv.OY)), 22.0, 1.0)
+            dusk_frame = cv2.warpAffine(
+                dusk_base,
+                rot,
+                (1280, 720),
+                flags=cv2.INTER_NEAREST,
+                borderValue=_hsv_bgr(59, 146, 42),
+            )
+
+            daytime_light = side.tl.line_light(15.0)
+            side.tl.set_line_light(daytime_light)
+            self.assertIsNone(side.tl.estimate_route_yaw_deg(dusk_frame))
+            skew = side._side_grid_skew(dusk_frame)
+            self.assertIsNotNone(skew)
+            assert skew is not None
+            self.assertAlmostEqual(
+                skew,
+                side.tl.estimate_route_yaw_deg(dusk_frame, light=side.tl.LineLight(dusk=True)) or 0.0,
+                places=4,
+            )
+            self.assertEqual(side.tl._light, daytime_light)
+        finally:
+            side.tl.set_line_light(prev_light)

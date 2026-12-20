@@ -161,27 +161,27 @@ export function RedeemCodesPanel({
 
     if (item.status === 'available') {
       return (
-        <span className="mp-pill mp-pill-accent shrink-0" title={title}>
+        <span className="mp-pill mp-pill-accent shrink-0" data-mp-tooltip={title}>
           {t('redeemCodes.statusAvailable')}
         </span>
       );
     }
     if (item.status === 'redeemed') {
       return (
-        <span className="mp-pill mp-pill-ok shrink-0" title={title}>
+        <span className="mp-pill mp-pill-ok shrink-0" data-mp-tooltip={title}>
           {t('redeemCodes.statusRedeemed')}
         </span>
       );
     }
     if (item.status === 'invalid') {
       return (
-        <span className="mp-pill mp-pill-neutral shrink-0" title={title}>
+        <span className="mp-pill mp-pill-neutral shrink-0" data-mp-tooltip={title}>
           {t('redeemCodes.statusInvalid')}
         </span>
       );
     }
     return (
-      <span className="mp-pill mp-pill-neutral opacity-75 shrink-0" title={title}>
+      <span className="mp-pill mp-pill-neutral opacity-75 shrink-0" data-mp-tooltip={title}>
         {t('redeemCodes.statusExpired')}
       </span>
     );
@@ -193,7 +193,7 @@ export function RedeemCodesPanel({
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <Ticket className="h-4 w-4 shrink-0 text-accent" />
-          <h3 className="text-[13px] font-semibold text-text-primary truncate">
+          <h3 className="text-reading font-semibold text-text-primary truncate">
             {t('redeemCodes.panelTitle')}
           </h3>
           {data && (
@@ -259,7 +259,7 @@ export function RedeemCodesPanel({
               'inline-flex items-center gap-1 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors',
               'hover:bg-bg-hover hover:text-text-primary disabled:opacity-50 disabled:cursor-not-allowed',
             )}
-            title={t('redeemCodes.refreshTooltip')}
+            data-mp-tooltip={t('redeemCodes.refreshTooltip')}
           >
             <RefreshCw className={clsx('h-3.5 w-3.5', (refreshing || loading) && 'animate-spin')} />
             <span>{t('redeemCodes.refresh')}</span>
@@ -268,7 +268,7 @@ export function RedeemCodesPanel({
       </div>
 
       {/* Meta + Multi-account note + Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-bg-panel/45 px-4 py-2 text-[11px] text-text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-bg-panel/45 px-4 py-2 text-caption text-text-muted">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
           {catalog && (
             <span>
@@ -300,11 +300,12 @@ export function RedeemCodesPanel({
               <button
                 key={tab}
                 type="button"
+                aria-pressed={filter === tab}
                 onClick={() => setFilter(tab)}
                 className={clsx(
-                  'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  'rounded-md px-2 py-0.5 text-caption font-medium transition-colors',
                   filter === tab
-                    ? 'bg-accent/15 text-accent'
+                    ? 'mp-btn-selected'
                     : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                 )}
               >
@@ -353,14 +354,14 @@ export function RedeemCodesPanel({
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[13px] font-semibold tracking-wide text-text-primary select-all">
+                    <span className="font-mono text-reading font-semibold tracking-wide text-text-primary select-all">
                       {item.code}
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCopy(item.code)}
                       className="inline-flex items-center rounded p-0.5 text-text-muted hover:bg-bg-hover hover:text-text-primary transition-colors"
-                      title={t('redeemCodes.copyCode')}
+                      data-mp-tooltip={t('redeemCodes.copyCode')}
                       aria-label={t('redeemCodes.copyCode')}
                     >
                       {copiedCode === item.code ? (
@@ -375,13 +376,13 @@ export function RedeemCodesPanel({
                     {rewardText && (
                       <span
                         className="inline-flex items-center gap-1 min-w-0"
-                        title={item.all_rewards || item.reward}
+                        data-mp-tooltip={item.all_rewards || item.reward}
                       >
                         <Gift className="h-3 w-3 shrink-0 text-accent/80" />
                         <span className="truncate">{rewardText}</span>
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-1 text-[11px] text-text-muted tabular-nums">
+                    <span className="inline-flex items-center gap-1 text-caption text-text-muted tabular-nums">
                       <Clock className="h-3 w-3 shrink-0" />
                       {item.expires_at
                         ? t('redeemCodes.expiresAt', { time: item.expires_at })
@@ -396,12 +397,12 @@ export function RedeemCodesPanel({
                     disabled={disabled || isBusy}
                     onClick={() => void handleToggle(item.code, !isDone)}
                     className={clsx(
-                      'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-45 disabled:cursor-not-allowed',
+                      'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption font-medium transition-colors disabled:opacity-45 disabled:cursor-not-allowed',
                       isDone
                         ? 'border-border bg-bg-primary text-text-secondary hover:bg-bg-hover hover:text-text-primary'
-                        : 'border-border bg-bg-primary text-text-secondary hover:border-accent/40 hover:bg-accent/10 hover:text-accent',
+                        : 'border-border bg-bg-primary text-text-secondary hover:border-accent/40 hover:bg-bg-hover hover:text-accent',
                     )}
-                    title={
+                    data-mp-tooltip={
                       isDone
                         ? t('redeemCodes.markUnredeemedTooltip')
                         : t('redeemCodes.markRedeemedTooltip')
@@ -437,14 +438,14 @@ export function RedeemCodesPanel({
                   <span
                     key={code}
                     className={clsx(
-                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]',
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-caption',
                       alreadyDone
                         ? 'border-border bg-bg-secondary text-text-muted line-through'
                         : 'border-accent/35 bg-accent/10 text-accent',
                     )}
                   >
                     {code}
-                    <span className="font-sans no-underline text-[10px]">
+                    <span className="font-sans no-underline text-micro">
                       {alreadyDone
                         ? t('redeemCodes.statusRedeemed')
                         : t('redeemCodes.statusAvailable')}
@@ -461,8 +462,8 @@ export function RedeemCodesPanel({
               {data!.custom_redeemed.map((rec) => (
                 <span
                   key={rec.code}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-bg-primary px-2 py-0.5 font-mono text-[11px] text-text-secondary"
-                  title={rec.record_message || undefined}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-bg-primary px-2 py-0.5 font-mono text-caption text-text-secondary"
+                  data-mp-tooltip={rec.record_message || undefined}
                 >
                   <span>{rec.code}</span>
                   <button
@@ -470,7 +471,7 @@ export function RedeemCodesPanel({
                     disabled={disabled || mutatingCode === rec.code}
                     onClick={() => void handleToggle(rec.code, false)}
                     className="text-text-muted hover:text-error transition-colors disabled:opacity-40"
-                    title={t('redeemCodes.markUnredeemedTooltip')}
+                    data-mp-tooltip={t('redeemCodes.markUnredeemedTooltip')}
                     aria-label={t('redeemCodes.markUnredeemed')}
                   >
                     <RotateCcw className="h-3 w-3" />

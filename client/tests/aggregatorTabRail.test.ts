@@ -1,10 +1,10 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AggregatorTabRail, computeVisibleTabCount } from '@/components/aggregator/AggregatorTabRail';
+import { TabRail, computeVisibleTabCount } from '@/components/ui/TabRail';
 import { createAggregatorDevClient, normalizeAggregatorRequest } from '@/services/aggregatorService';
 
-describe('AggregatorTabRail Priority+ overflow layout', () => {
+describe('shared TabRail Priority+ overflow layout', () => {
   const vietnameseWidths = [142, 130, 96, 102, 118, 178, 186]; // 7 long tabs (e.g. vi-VN)
 
   it('shows all tabs horizontally with no dropdown when the viewport is wide enough', () => {
@@ -97,16 +97,17 @@ describe('normalizeAggregatorRequest source alignment', () => {
 
   it('keeps single roving tabIndex=0 on the active tab', () => {
     const html = renderToStaticMarkup(
-      createElement(AggregatorTabRail, {
-        tabs: [
-          { id: 'channel:shop', domId: 'tab-shop', label: 'Shop' },
-          { id: 'channel:vegetable_price', domId: 'tab-veg', label: 'Veg' },
-          { id: 'favorites', domId: 'tab-fav', label: 'Fav', badge: 2 },
+      createElement(TabRail, {
+        overflowMode: 'menu',
+        items: [
+          { id: 'channel:shop', domId: 'tab-shop', content: 'Shop', controls: 'aggregator-panel' },
+          { id: 'channel:vegetable_price', domId: 'tab-veg', content: 'Veg', controls: 'aggregator-panel' },
+          { id: 'favorites', domId: 'tab-fav', content: 'Fav · 2', controls: 'aggregator-panel' },
         ],
         activeId: 'channel:vegetable_price',
         onSelect: vi.fn(),
         ariaLabel: 'Channels',
-        moreLabel: 'More',
+        overflowLabel: 'More',
       }),
     );
     expect(html.match(/tabIndex="0"|tabindex="0"/g)).toHaveLength(1);

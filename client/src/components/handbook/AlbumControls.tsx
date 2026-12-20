@@ -32,6 +32,7 @@ import {
 } from '@/utils/albumProgress';
 import { clearCorrections, correctionCount } from '@/utils/albumCorrections';
 import { DialogFrame } from '../ui/DialogFrame';
+import { Button } from '../ui/Button';
 
 export function AlbumControls() {
   const { t } = useTranslation();
@@ -52,6 +53,7 @@ export function AlbumControls() {
     lastPlan,
     pendingPlan,
     review,
+    saving,
   } = useAlbum();
   const counts = open && sections.includes('creature') ? readCreatureCounts() : null;
   const choices = [t('album.safe'), t('album.normal'), t('album.fast'), t('album.turbo')];
@@ -77,7 +79,7 @@ export function AlbumControls() {
   const summaryIsWarning = Boolean(
     pendingPlan || (summaryPlan && summaryPlan.totalMatched === 0 && missingCount > 0),
   );
-  const controlsLocked = busy || !!pendingPlan;
+  const controlsLocked = busy || saving || !!pendingPlan;
 
   const triggerLabel = busy
     ? retrying
@@ -89,27 +91,26 @@ export function AlbumControls() {
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant={pendingPlan ? 'warning' : 'quiet'}
         data-testid="album-sync-trigger"
-        className={clsx(
-          'mp-btn mp-btn-sm shrink-0 whitespace-nowrap',
-          busy && 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent',
-          !busy && pendingPlan && 'border-warning/60 bg-warning/10 text-warning font-semibold',
-        )}
-        title={t('album.tip')}
-        aria-label={triggerLabel}
+        className={clsx(busy && '!text-accent')}
+        tooltip={t('album.tip')}
+        ariaLabel={triggerLabel}
+        icon={
+          busy ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+          ) : pendingPlan ? (
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
+          )
+        }
+        collapseLabel
         onClick={() => setOpen(true)}
       >
-        {busy ? (
-          <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-        ) : pendingPlan ? (
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-warning" />
-        ) : (
-          <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
-        )}
-        <span className="hidden sm:inline">{triggerLabel}</span>
-      </button>
+        {triggerLabel}
+      </Button>
 
       <DialogFrame
         open={open}
@@ -125,7 +126,7 @@ export function AlbumControls() {
               type="button"
               className="mp-btn mp-btn-sm"
               disabled={controlsLocked}
-              title={t('album.retryTip')}
+              data-mp-tooltip={t('album.retryTip')}
               onClick={() => void retryAlbum()}
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -152,7 +153,7 @@ export function AlbumControls() {
                   type="button"
                   data-testid="album-sync-start"
                   className="mp-btn mp-btn-sm mp-btn-primary"
-                  disabled={!sections.length || !!pendingPlan}
+                  disabled={!sections.length || !!pendingPlan || saving}
                   onClick={() => void startAlbum()}
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -179,12 +180,12 @@ export function AlbumControls() {
                     type="button"
                     aria-pressed={selected}
                     disabled={controlsLocked || onlyOne}
-                    title={onlyOne ? t('album.keepOneSection') : undefined}
+                    data-mp-tooltip={onlyOne ? t('album.keepOneSection') : undefined}
                     onClick={() => toggleAlbumSection(key)}
                     className={clsx(
                       'mp-btn mp-btn-sm transition-colors',
                       selected
-                        ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                        ? 'mp-btn-selected'
                         : 'text-text-secondary',
                     )}
                   >
@@ -194,13 +195,12 @@ export function AlbumControls() {
               })}
             </div>
             {counts && (
-              <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-2">
+              <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-2">
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {CREATURE_TABS.map((tab) => (
                     <label key={tab} className="flex items-center gap-1.5 select-none">
                       <input
                         type="checkbox"
-                        className="accent-accent"
                         checked={creatureTabs.includes(tab)}
                         disabled={controlsLocked || (creatureTabs.includes(tab) && creatureTabs.length === 1)}
                         onChange={() => toggleCreatureTab(tab)}
@@ -215,7 +215,6 @@ export function AlbumControls() {
                 <label className="flex items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
-                    className="accent-accent"
                     checked={!overwrite && skipUnchanged}
                     disabled={controlsLocked || overwrite}
                     onChange={(event) => useAlbum.setState({ skipUnchanged: event.target.checked })}
@@ -243,7 +242,7 @@ export function AlbumControls() {
                   className={clsx(
                     'mp-btn mp-btn-sm justify-center',
                     speed === index
-                      ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                      ? 'mp-btn-selected'
                       : 'text-text-secondary',
                   )}
                 >
@@ -253,14 +252,14 @@ export function AlbumControls() {
             </div>
           </div>
 
-          <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-1.5">
+          <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-1.5">
             <label className="flex items-start gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={overwrite}
                 disabled={controlsLocked}
                 onChange={(event) => setAlbumOverwrite(event.target.checked)}
-                className="mt-0.5 accent-accent"
+                className="mt-0.5"
               />
               <span className="font-medium text-text-primary">{t('album.replace')}</span>
             </label>
@@ -270,7 +269,7 @@ export function AlbumControls() {
           {saved > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary">
               <span>{t('album.memoryCount', { count: saved })}</span>
-              <button type="button" className="mp-btn mp-btn-sm" disabled={busy || !!pendingPlan}
+              <button type="button" className="mp-btn mp-btn-sm" disabled={controlsLocked}
                 onClick={() => {
                   try {
                     clearCorrections();
@@ -293,7 +292,7 @@ export function AlbumControls() {
               ref={overwriteConfirmRef}
               role="alert"
               data-testid="album-overwrite-confirm"
-              className="rounded-[8px] border border-warning/50 bg-warning/10 p-3 space-y-2.5"
+              className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2.5"
             >
               <div className="flex items-start gap-2 text-warning font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -303,6 +302,7 @@ export function AlbumControls() {
                 <button
                   type="button"
                   className="mp-btn mp-btn-sm"
+                  disabled={saving}
                   onClick={cancelPendingAlbumOverwrite}
                 >
                   {t('common.cancel')}
@@ -310,8 +310,9 @@ export function AlbumControls() {
                 <button
                   type="button"
                   data-testid="album-overwrite-confirm-btn"
-                  className="mp-btn mp-btn-sm border-amber-600/40 bg-amber-600 text-white font-semibold hover:bg-amber-700 dark:border-amber-400/50 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300"
-                  onClick={confirmPendingAlbumOverwrite}
+                  className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
+                  disabled={saving}
+                  onClick={() => void confirmPendingAlbumOverwrite()}
                 >
                   {t('album.confirmOverwrite')}
                 </button>
@@ -322,7 +323,7 @@ export function AlbumControls() {
           {summaryPlan && summaryPlan.summaries.length > 0 && (
             <div
               data-testid="album-sync-summary"
-              className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-2"
+              className="rounded-md border border-border bg-bg-canvas p-3 space-y-2"
             >
               <div className="flex items-center gap-1.5 font-medium text-text-primary">
                 {summaryIsWarning ? (
@@ -370,7 +371,7 @@ export function AlbumControls() {
             <span className="sr-only" aria-live="polite">
               {lines[lines.length - 1] ?? ''}
             </span>
-            <pre className="max-h-32 overflow-auto rounded-[8px] border border-border bg-bg-canvas p-2.5 font-mono text-[11px] leading-5 text-text-secondary whitespace-pre-wrap break-words">
+            <pre className="max-h-32 overflow-auto rounded-md border border-border bg-bg-canvas p-2.5 font-mono text-caption leading-5 text-text-secondary whitespace-pre-wrap break-words">
               {lines.length ? [...lines].reverse().join('\n') : t('album.idle')}
             </pre>
           </div>
@@ -382,6 +383,7 @@ export function AlbumControls() {
 
 function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   const { t } = useTranslation();
+  const saving = useAlbum((state) => state.saving);
   const [remember, setRemember] = useState(false);
   const [choices, setChoices] = useState(new Map<number, string>());
   const panel = useRef<HTMLDivElement>(null);
@@ -392,14 +394,14 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   }, [review]);
 
   return (
-    <div ref={panel} className="rounded-[8px] border border-warning/50 bg-bg-canvas p-3 space-y-2">
+    <div ref={panel} className="rounded-md border border-warning/50 bg-bg-canvas p-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold">{t('album.reviewTitle', { count: review.rows.length })}</span>
         <button
           type="button"
           className="mp-btn mp-btn-sm mp-btn-primary"
-          disabled={!choices.size}
-          onClick={() => applyAlbumChoices(review, choices, remember)}
+          disabled={!choices.size || saving}
+          onClick={() => void applyAlbumChoices(review, choices, remember)}
         >
           {t('album.reviewApply', { count: choices.size })}
         </button>
@@ -407,7 +409,7 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
       <p className="text-text-muted leading-relaxed">{t(review.report.status === 'failed' ? 'album.reviewFailedHint' : 'album.reviewHint')}</p>
       {!review.overwrite && review.report.status === 'succeeded' && (
         <label className="flex items-start gap-2 cursor-pointer select-none">
-          <input type="checkbox" className="mt-0.5 accent-accent" checked={remember}
+          <input type="checkbox" className="mt-0.5" checked={remember}
             onChange={(event) => setRemember(event.target.checked)} />
           {t('album.rememberChoices')}
         </label>
@@ -430,7 +432,6 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
                   <label key={name} className={clsx('mp-btn mp-btn-sm', taken ? 'opacity-50' : 'cursor-pointer')}>
                     <input
                       type="checkbox"
-                      className="accent-accent"
                       checked={selected}
                       disabled={taken}
                       onChange={() => {

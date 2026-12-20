@@ -1,7 +1,21 @@
 import type { SavedTask } from '@/types/config';
-import type { ActionConfig, Instance, OptionDefinition, OptionValue } from '@/types/interface';
-import { findMxuOptionByKey } from '@/types/specialTasks';
+import type {
+  ActionConfig,
+  Instance,
+  OptionDefinition,
+  OptionValue,
+  ProjectInterface,
+} from '@/types/interface';
+import {
+  findMxuOptionByKey,
+  getAllMxuSpecialTasks,
+  getAllMxuSpecialTasksOptions,
+} from '@/types/specialTasks';
+import { generateId, initializeAllOptionValues, sanitizeOptionValues } from '@/stores/helpers';
+import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
+import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import { normalizeLegacyTaskName } from '@/utils/startGameTask';
 import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 import { toast } from 'sonner';
 
@@ -141,7 +155,7 @@ function decodeOptionValue(w: WireOptionValue): OptionValue {
 function decodeTask(w: WireTask): SavedTask {
   return {
     id: w.i,
-    taskName: w.tn,
+    taskName: normalizeLegacyTaskName(w.tn),
     customName: w.cn,
     enabled: w.e,
     enabledByController: w.ec,
@@ -241,6 +255,19 @@ function fromBase64Url(str: string): Uint8Array {
   return bytes;
 }
 
+const NON_SHAREABLE_INPUT_TYPES = new Set(['file', 'directory', 'folder']);
+
+// 不随配置分享链接外泄的个人身份、兑换码与本机路径/参数字段。
+const NON_SHAREABLE_INPUT_FIELDS: Record<string, ReadonlySet<string>> = {
+  __MXU_WEBHOOK_OPTION__: new Set(['url']),
+  __MXU_LAUNCH_OPTION__: new Set(['args']),
+  ShopItemScan_PublishIdentity: new Set(['author_name', 'author_uid', 'star_code']),
+  StartGameProgram: new Set(['path']),
+  Redeem_Codes: new Set(['codes']),
+  MapLocate_TargetName: new Set(['target_name']),
+  MacGacha: new Set(['app', 'data_dir']),
+};
+
 function shareableOptions(
   options: Record<string, OptionValue>,
   definitions?: Record<string, OptionDefinition>,
@@ -251,19 +278,22 @@ function shareableOptions(
       result[key] = option;
       continue;
     }
-    // 没有定义时无法判断哪些输入为密码，只分享已知的普通字段。
+    // 没有定义时无法判断哪些输入为密码、个人身份或本机路径，只分享已知的安全字段。
     const def = findMxuOptionByKey(key) ?? definitions?.[key];
     if (def?.type !== 'input') continue;
+    const blockedFields = NON_SHAREABLE_INPUT_FIELDS[key];
     const values: Record<string, string> = {};
     for (const input of def.inputs) {
       if (input.password || input.name in (option.encryptedValues ?? {})) continue;
-      if (key === '__MXU_WEBHOOK_OPTION__' && input.name === 'url') continue;
-      if (key === '__MXU_LAUNCH_OPTION__' && input.name === 'args') continue;
+      if (blockedFields?.has(input.name)) continue;
+      if (NON_SHAREABLE_INPUT_TYPES.has(String(input.input_type ?? ''))) continue;
       if (Object.prototype.hasOwnProperty.call(option.values, input.name)) {
         values[input.name] = option.values[input.name];
       }
     }
-    result[key] = { type: 'input', values };
+    if (Object.keys(values).length > 0) {
+      result[key] = { type: 'input', values };
+    }
   }
   return result;
 }
@@ -424,6 +454,59 @@ export async function importTabConfigFromText(
   }
 
   return { tabName, payload };
+}
+
+/**
+ * 统一将导入的配置任务列表归一化为当前 ProjectInterface 下的可执行任务（含旧版 start_game 迁移、
+ * 选项清洗、密码字段解密与嵌套默认选项补齐），供「当前页导入」与「导入配置新建自动流」共用。
+ */
+export function materializeImportedTabTasks(
+  tasks: SavedTask[],
+  projectInterface: ProjectInterface,
+  projectName: string,
+): {
+  tasks: Array<SavedTask & { expanded: boolean }>;
+  mergedOptions: Record<string, OptionDefinition>;
+} {
+  const specialTaskDefs = getAllMxuSpecialTasks().map((item) => item.taskDef);
+  const specialTaskOptions = getAllMxuSpecialTasksOptions();
+  const mergedDefs = [...projectInterface.task, ...specialTaskDefs];
+  const mergedOptions: Record<string, OptionDefinition> = {
+    ...projectInterface.option,
+    ...specialTaskOptions,
+  };
+
+  const materialized = tasks
+    .map((task) => {
+      const normalizedTaskName = normalizeLegacyTaskName(task.taskName);
+      const taskDef = mergedDefs.find((def) => def.name === normalizedTaskName);
+      if (!taskDef) {
+        loggers.config.warn(
+          `导入标签页配置时，任务 "${task.taskName}" 在当前 Project Interface 中不存在，已跳过`,
+        );
+        return null;
+      }
+
+      const cleanedValues = decryptPasswordOptionValues(
+        sanitizeOptionValues(task.optionValues, mergedOptions),
+        mergedOptions,
+        projectName,
+      );
+      const mergedValues = taskDef.option
+        ? initializeAllOptionValues(taskDef.option, mergedOptions, { ...cleanedValues })
+        : cleanedValues;
+
+      return {
+        ...task,
+        taskName: normalizedTaskName,
+        id: generateId(),
+        optionValues: mergedValues,
+        expanded: true,
+      };
+    })
+    .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
+
+  return { tasks: materialized, mergedOptions };
 }
 
 export async function importTabConfigFromClipboard(projectName: string): Promise<TabImportResult> {

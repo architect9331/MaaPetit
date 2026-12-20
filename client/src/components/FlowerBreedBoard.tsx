@@ -1,3 +1,4 @@
+import { SearchInput } from '@/components/ui/SearchInput';
 /**
  * 种花辅助看板（Issue #212）。
  *
@@ -11,7 +12,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eraser, Grid3X3, Search, Sprout } from 'lucide-react';
+import { uiLanguage } from '@/i18n';
+import { Eraser, Grid3X3, Sprout } from 'lucide-react';
 
 import {
   COLOR_SWATCHES,
@@ -31,9 +33,10 @@ import { isVietnameseLanguage, matchesHandbookQuery } from '@/utils/handbook';
 import { FlowerScanButton } from './FlowerPlacementPanel';
 
 interface Props {
+  available?: FlowerInventory;
   inventory: FlowerInventory;
   focusFamily: FlowerFamilyId | null;
-  onInventoryChange: (next: FlowerInventory) => void;
+  onInventoryChange: (next: FlowerInventory, clearAll?: boolean) => void;
   onSimulateRecipe: (recipe: FlowerRecipe) => void;
 }
 
@@ -52,7 +55,7 @@ function ColorDot({ color }: { color: FlowerColorId }) {
   );
 }
 
-export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, onSimulateRecipe }: Props) {
+export function FlowerBreedBoard({ inventory, available = inventory, focusFamily, onInventoryChange, onSimulateRecipe }: Props) {
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const [onlyOwned, setOnlyOwned] = useState(false);
@@ -85,12 +88,12 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
   const ownedKinds = Object.keys(inventory).length;
 
   const recommendations = useMemo<BreedRecommendation[]>(
-    () => buildBreedRecommendations(inventory),
-    [inventory],
+    () => buildBreedRecommendations(available),
+    [available],
   );
 
   const normalizedQuery = query.trim().toLowerCase();
-  const language = i18n.language;
+  const language = uiLanguage(i18n.language);
   const visibleFamilies = useMemo(() => {
     return FLOWER_FAMILIES.filter((family) => {
       const tiers = getFamilyColorTiers(family.id);
@@ -104,7 +107,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
             getFlowerDisplayName(family.id, tier.color),
           ]),
           // 越南语界面：传入中文名以映射官方越南语名，支持不带声调检索。
-          ...(isVietnameseLanguage(language || '')
+          ...(isVietnameseLanguage(language)
             ? [family.name, ...tiers.map((tier) => getFlowerZhDisplayName(family.id, tier.color))]
             : []),
         );
@@ -120,23 +123,18 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-text-secondary">{t('flowerWorkbench.boardHint')}</p>
         <FlowerScanButton />
-        <label className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-sm focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30">
-          <Search className="h-3.5 w-3.5 text-text-secondary" aria-hidden />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('flowerWorkbench.boardSearch')}
-            aria-label={t('flowerWorkbench.boardSearch')}
-            className="w-32 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-secondary sm:w-40"
-          />
-        </label>
+        <SearchInput
+          className="w-44 sm:w-52"
+          value={query}
+          onChange={setQuery}
+          placeholder={t('flowerWorkbench.boardSearch')}
+        />
         <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary">
           <input
             type="checkbox"
             checked={onlyOwned}
             onChange={(event) => setOnlyOwned(event.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+            className="h-3.5 w-3.5"
           />
           {t('flowerWorkbench.boardOnlyOwned')}
         </label>
@@ -144,7 +142,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)] lg:items-start">
         {/* 库存区：DOM 顺序第一位，宽屏落在左侧宽栏，Tab 顺序也先走库存输入 */}
-        <section className="space-y-3 rounded-2xl border border-border bg-bg-primary p-4 sm:p-5">
+        <section className="space-y-3 mp-surface p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-base font-bold text-text-primary">
               <Sprout className="h-4 w-4 text-accent" />
@@ -153,7 +151,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
             <button
               type="button"
               onClick={() => {
-                onInventoryChange({});
+                onInventoryChange({}, true);
                 setQtyDraft({});
               }}
               className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary hover:border-accent/60"
@@ -175,7 +173,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
                   <div
                     key={family.id}
                     ref={family.id === focusFamily ? targetCard : null}
-                    className="rounded-xl border border-border bg-bg-secondary p-3"
+                    className="border-b border-border p-3"
                   >
                     <h4 className="mb-2 text-sm font-semibold text-text-primary">
                       {getFamilyName(family.id)}
@@ -224,7 +222,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
         </section>
 
         {/* 推荐区：窄屏用 order-first 提到最前，宽屏 lg:order-none 回到右栏并吸顶，滚动库存时始终可见 */}
-        <section className="order-first space-y-3 rounded-2xl border border-border bg-bg-primary p-4 sm:p-5 lg:order-none lg:sticky lg:top-4 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
+        <section className="order-first space-y-3 mp-surface p-4 sm:p-5 lg:order-none lg:sticky lg:top-[calc(var(--mp-page-inset,0px)+1rem)] lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
           <h3 className="flex items-center gap-2 text-base font-bold text-text-primary">
             {t('flowerWorkbench.boardRecommend')}
             <span className="text-xs font-normal text-text-secondary">
@@ -240,7 +238,7 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
               {recommendations.map((item) => (
                 <li
                   key={item.id}
-                  className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-bg-secondary px-3 py-2 text-sm"
+                  className="flex flex-wrap items-center gap-1.5 border-b border-border last:border-transparent px-3 py-2 text-sm"
                 >
                   <ColorDot color={item.parentA} />
                   <span>{getColorName(item.family, item.parentA)}</span>
@@ -265,7 +263,6 @@ export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, on
                     type="button"
                     onClick={() => onSimulateRecipe(item.recipe)}
                     className="rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs font-medium text-text-primary hover:border-accent/60"
-                    title={t('flowerWorkbench.boardGoSimulate')}
                   >
                     <Grid3X3 className="mr-1 inline h-3 w-3" />
                     {t('flowerWorkbench.boardGoSimulate')}

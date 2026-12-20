@@ -1,7 +1,9 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useState, type MouseEvent as ReactMouseEvent } from 'react';
 import clsx from 'clsx';
-import { ChevronDown, ChevronUp, Crown, Filter } from 'lucide-react';
+import { Crown, Filter } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { FishAvatar } from '@/components/fishing/FishAvatar';
 import { RarityStarPill } from '@/components/fishing/FishingCuteDecor';
 import { RadiantBadge } from '@/components/fishing/RadiantBadge';
@@ -41,7 +43,7 @@ export function FishingSpeciesRankingCard({
   className,
 }: FishingSpeciesRankingCardProps) {
   const { t, i18n } = useTranslation();
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage(i18n.language);
   const num = (val: number) => val.toLocaleString(lang);
   const T = (key: string, vars?: Record<string, unknown>) => t(`stats.fishing.dashboard.ranking.${key}`, vars);
   const [expanded, setExpanded] = useState(false);
@@ -113,7 +115,7 @@ export function FishingSpeciesRankingCard({
                     {/* Rank Badge */}
                     <span
                       className={clsx(
-                        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums',
+                        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-caption font-bold tabular-nums',
                         idx < 3
                           ? RANK_BADGE_STYLE[idx]
                           : 'bg-bg-panel text-text-muted',
@@ -129,7 +131,7 @@ export function FishingSpeciesRankingCard({
                     {/* Clickable fish info & proportional bar */}
                     <button
                       type="button"
-                      title={rowTitle}
+                      data-mp-tooltip={rowTitle}
                       onClick={(event) => onSelectSpecies(item.name, active, event)}
                       onDoubleClick={() => onFilterSpecies(item.name, active)}
                       className="flex flex-1 min-w-0 items-center gap-2.5 text-left"
@@ -143,7 +145,7 @@ export function FishingSpeciesRankingCard({
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="text-[13px] font-semibold text-text-primary whitespace-nowrap">
+                            <span className="text-reading font-semibold text-text-primary whitespace-nowrap">
                               {displayName}
                             </span>
                             <RarityStarPill rarity={item.rarity} compact />
@@ -153,7 +155,7 @@ export function FishingSpeciesRankingCard({
                             <strong className="font-bold text-text-primary">
                               ×{num(item.count)}
                             </strong>
-                            <span className="w-10 text-right text-[11px] text-text-muted">
+                            <span className="w-10 text-right text-caption text-text-muted">
                               {item.sharePct}%
                             </span>
                           </div>
@@ -171,13 +173,13 @@ export function FishingSpeciesRankingCard({
                     <button
                       type="button"
                       onClick={() => onFilterSpecies(item.name, active)}
-                      title={active ? T('clearFilter') : T('filterByFish', { name: displayName })}
+                      data-mp-tooltip={active ? T('clearFilter') : T('filterByFish', { name: displayName })}
                       aria-label={active ? T('clearFilter') : T('filterByFish', { name: displayName })}
                       aria-pressed={active}
                       className={clsx(
                         'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-[border-color,background-color,color] duration-150',
                         active
-                          ? 'border-accent bg-accent text-on-accent'
+                          ? 'mp-btn-selected'
                           : 'border-transparent text-text-muted hover:border-border hover:bg-bg-hover hover:text-text-primary',
                       )}
                     >
@@ -191,20 +193,12 @@ export function FishingSpeciesRankingCard({
             {hasMore && (
               <button
                 type="button"
+                aria-expanded={expanded}
                 onClick={() => setExpanded((prev) => !prev)}
                 className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-bg-canvas/70 py-1.5 text-xs font-medium text-text-secondary transition-[border-color,color,background-color] duration-150 hover:border-border-strong hover:bg-bg-hover hover:text-text-primary"
               >
-                {expanded ? (
-                  <>
-                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{T('collapse')}</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{T('expandMore', { n: items.length - DEFAULT_VISIBLE_ROWS })}</span>
-                  </>
-                )}
+                <DisclosureChevron expanded={expanded} />
+                <span>{expanded ? T('collapse') : T('expandMore', { n: items.length - DEFAULT_VISIBLE_ROWS })}</span>
               </button>
             )}
           </>

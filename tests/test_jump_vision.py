@@ -263,6 +263,29 @@ def test_rejects_large_disc_in_nearby_non_yellow_hues() -> None:
         assert not has_jump_prompt(frame), name
 
 
+def test_large_prompt_against_yellow_green_grass_requires_glyph() -> None:
+    # Grass on the uphill side joins the right rim at H=32, deforming the disc.
+    grass = tuple(int(v) for v in cv2.cvtColor(
+        np.uint8([[[32, 204, 190]]]), cv2.COLOR_HSV2BGR,
+    )[0, 0])
+    for glyph in (False, True):
+        frame = _frame()
+        frame[445:513, 1258:1280] = grass
+        _add_large_prompt(frame, glyph=glyph)
+        for sx, sy in ((1.0, 1.0), (1.0, 0.9), (0.76, 1.0)):
+            assert has_jump_prompt(
+                _squeeze_prompt_frame(frame, sx, sy),
+                horizontal_scale=sx, vertical_scale=sy,
+            ) == glyph, (glyph, sx, sy)
+
+
+def test_grass_removal_does_not_turn_scenery_into_compact_prompt() -> None:
+    frame = _frame()
+    frame[445:513, 1245:1280] = (38, 190, 180)
+    cv2.circle(frame, PROMPT_CENTER, 26, YELLOW, -1)
+    assert not has_jump_prompt(frame)
+
+
 def test_rejects_large_prompt_fused_with_yellow_scene() -> None:
     frame = _frame()
     frame[440:560, 1140:1280] = YELLOW

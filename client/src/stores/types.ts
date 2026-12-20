@@ -1,4 +1,4 @@
-import type { ChannelDeliveryResult } from '@/types/notificationDelivery';
+import type { ChannelDeliveryResult } from '@/notifications/delivery';
 import type {
   ProjectInterface,
   Instance,
@@ -169,13 +169,16 @@ export interface GlobalHotkeyError {
   message: string;
 }
 
-export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/types/notificationDelivery';
+export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/notifications/delivery';
 export type DeliverySource = 'run' | 'test' | 'radiant';
 
 export interface DeliveryHistory {
   generation: number;
-  pendingTests: ReadonlyMap<string, number>;
-  channels: Record<string, { generation: number; source: DeliverySource; result: ChannelDeliveryResult | null }>;
+  manual: ReadonlyMap<string, {
+    generation: number;
+    started: number;
+    result: ChannelDeliveryResult | null;
+  }>;
   latest: { at: number; source: DeliverySource; results: ChannelDeliveryResult[] } | null;
 }
 
@@ -198,6 +201,7 @@ export interface AppState {
   language: Language;
   backgroundImage?: string;
   backgroundOpacity: number;
+  backgroundBlur: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
   /** 界面轻动效；系统的减少动态效果设置始终优先 */
@@ -226,7 +230,7 @@ export interface AppState {
   setAccentColor: (accent: AccentColor) => void;
   setLanguage: (lang: Language) => void;
   setBackgroundImage: (path?: string) => void;
-  setBackgroundOpacity: (opacity: number) => void;
+  setBackgroundEffects: (opacity: number, blur: number) => void;
   setConfirmBeforeDelete: (enabled: boolean) => void;
   setMaxLogsPerInstance: (value: number) => void;
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;
@@ -527,7 +531,7 @@ export interface AppState {
   explorationEnabled: boolean;
   setExplorationEnabledPreference: (enabled: boolean) => void;
   explorationSettings: import('@/types/exploration').ExplorationSettings;
-  setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature, enabled: boolean) => void;
+  setExplorationFeature: (key: keyof import('@/types/exploration').ExplorationSettings, enabled: boolean) => void;
   setTcpCompatMode: (enabled: boolean) => void;
 
   /** Web 服务器是否启用（默认 true，重启生效） */
@@ -611,7 +615,7 @@ export interface AppState {
   removeExternalNotificationConfig: (id: string, index?: number) => void;
   /** 最近一次发送结果（内存态，不落盘） */
   notificationDeliveryHistory: DeliveryHistory;
-  beginNotificationDispatch: (ids: string[], source: DeliverySource) => number;
+  beginNotificationDispatch: (targets: readonly Pick<ChannelDeliveryResult, 'id' | 'type'>[], source: DeliverySource) => number;
   finishNotificationDispatch: (generation: number, results: ChannelDeliveryResult[], source: DeliverySource) => void;
 
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */

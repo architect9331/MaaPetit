@@ -3,7 +3,7 @@
 //! 提供 MaaFramework 初始化、版本检查、设备搜索、控制器、资源和任务管理
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::c_void,
     fs::create_dir_all,
     mem::take,
@@ -174,6 +174,7 @@ fn update_instance_controller(
     new_config: ControllerConfig,
     ticket: &Arc<()>,
     cache: bool,
+    isolated_window: Option<u64>,
 ) -> Result<(), String> {
     // Validate the attempt and publish both references under the same lock.
     // Native destructors may call back into the instance table, so drop outside it.
@@ -182,9 +183,11 @@ fn update_instance_controller(
         let runtime = instances.get_mut(instance_id).ok_or("Instance not found")?;
         runtime.finish_connection(ticket)?;
         let mut pool = state.controller_pool.lock().map_err(|e| e.to_string())?;
-        let replaced = cache.then(|| pool.insert(new_config.clone(), controller.clone()));
+        let replaced =
+            cache.then(|| pool.insert(new_config.clone(), (controller.clone(), isolated_window)));
         runtime.start_generation = runtime.start_generation.wrapping_add(1);
         let old_tasker = runtime.tasker.take();
+        runtime.isolated_window = isolated_window;
         let old_ctrl = runtime.controller.replace(controller);
         let old_config = runtime.controller_config.replace(new_config);
         let unused = old_config
@@ -196,6 +199,8 @@ fn update_instance_controller(
             .and_then(|old| pool.remove(&old));
         (old_tasker, old_ctrl, replaced, unused)
     };
+    #[cfg(windows)]
+    state.wake_uid_mask();
     drop(retired);
     Ok(())
 }
@@ -303,7 +308,12 @@ fn unused_controller(
     {
         return None;
     }
-    state.controller_pool.lock().ok()?.remove(config)
+    state
+        .controller_pool
+        .lock()
+        .ok()?
+        .remove(config)
+        .map(|(controller, _)| controller)
 }
 
 /// 销毁实例的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
@@ -536,7 +546,16 @@ fn connect_win32_ordered(
     // Register the normal sink only after all connection work has completed.
     let sink = Arc::clone(on_event);
     controller.add_sink(move |message, detail| sink(message, detail))?;
-    update_instance_controller(state, instance_id, controller, config, ticket, true)?;
+    let isolated_window = (method == Win32ScreencapMethod::FRAME_POOL.bits()).then_some(*handle);
+    update_instance_controller(
+        state,
+        instance_id,
+        controller,
+        config,
+        ticket,
+        true,
+        isolated_window,
+    )?;
     on_event("Controller.Action.Succeeded", &details.to_string());
     Ok(conn_id)
 }
@@ -566,10 +585,10 @@ pub async fn connect_controller(
                 .controller_pool
                 .lock()
                 .map_err(|e| e.to_string())?;
-            pool.get(&config).filter(|c| c.connected()).cloned()
+            pool.get(&config).filter(|(c, _)| c.connected()).cloned()
         };
 
-        if let Some(pooled_ctrl) = pooled {
+        if let Some((pooled_ctrl, isolated_window)) = pooled {
             info!(
                 "ControllerPool hit: reusing connected controller for {:?}",
                 config
@@ -577,7 +596,7 @@ pub async fn connect_controller(
 
             let conn_id = next_synthetic_conn_id();
 
-            update_instance_controller(&state_arc, &instance_id, pooled_ctrl, config,&ticket,false)?;
+            update_instance_controller(&state_arc, &instance_id, pooled_ctrl, config,&ticket,false, isolated_window)?;
 
             // 发送合成回调事件，前端无感知
             let details = format!(r#"{{"ctrl_id":{},"action":"Connect"}}"#, conn_id);
@@ -868,7 +887,12 @@ let helper = linux.portal()?;
         // 发起连接
         let conn_id = controller.post_connection().map_err(|e| e.to_string())?;
 
-        update_instance_controller(&state_arc, &instance_id, controller, config,&ticket,true)?;
+        let isolated_window = match &config {
+            Win32 { handle, screencap_method, .. }
+                if *screencap_method == Win32ScreencapMethod::FRAME_POOL.bits() => Some(*handle),
+            _ => None,
+        };
+        update_instance_controller(&state_arc, &instance_id, controller, config,&ticket,true, isolated_window)?;
         Ok(conn_id)
     })
     .await
@@ -910,6 +934,17 @@ pub fn load_resource(
 
     state.library.ensure_loaded()?;
 
+    // 在持有 instances 全局锁之前扫描资源包内的特权节点，避免持锁执行文件 I/O。
+    let scanned_bundles: Vec<(PathBuf, HashSet<String>)> = paths
+        .iter()
+        .map(|path| {
+            let normalized = normalize_path(path);
+            let mut nodes = HashSet::new();
+            crate::pipeline_guard::collect_privileged_nodes_from_bundle(&normalized, &mut nodes);
+            (normalized, nodes)
+        })
+        .collect();
+
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
@@ -946,16 +981,24 @@ pub fn load_resource(
     };
     let mut res_ids = Vec::new();
 
-    for path in paths {
-        let normalized = normalize_path(path);
+    for (normalized, privileged_nodes) in scanned_bundles {
         match resource.post_bundle(&normalized.to_string_lossy()) {
             Ok(job) => {
-                info!("Posted resource bundle: {} -> id: {}", normalized.display(), job.id);
+                info!(
+                    "Posted resource bundle: {} -> id: {}",
+                    normalized.display(),
+                    job.id
+                );
                 instance.bundles.push((normalized, job.id));
+                instance.resource_privileged_nodes.extend(privileged_nodes);
                 res_ids.push(job.id);
             }
             Err(e) => {
-                warn!("Failed to post resource bundle {}: {}", normalized.display(), e);
+                warn!(
+                    "Failed to post resource bundle {}: {}",
+                    normalized.display(),
+                    e
+                );
             }
         }
     }
@@ -969,7 +1012,9 @@ pub fn matches_resource(state: &MaaState, id: &str, paths: &[String]) -> Result<
     let instance = instances.get(id).ok_or("Instance not found")?;
     Ok(instance.resource.as_ref().is_some_and(|resource| {
         resource.loaded()
-            && bundles_match(&instance.bundles, paths, |job| resource.status(job) == MaaStatus::SUCCEEDED)
+            && bundles_match(&instance.bundles, paths, |job| {
+                resource.status(job) == MaaStatus::SUCCEEDED
+            })
     }))
 }
 
@@ -981,9 +1026,10 @@ fn bundles_match(
 ) -> bool {
     !paths.is_empty()
         && bundles.len() == paths.len()
-        && bundles.iter().zip(paths).all(|((path, job), expected)| {
-            *path == normalize_path(expected) && succeeded(*job)
-        })
+        && bundles
+            .iter()
+            .zip(paths)
+            .all(|((path, job), expected)| *path == normalize_path(expected) && succeeded(*job))
 }
 
 #[cfg(test)]
@@ -1036,6 +1082,7 @@ pub fn destroy_resource(
         instance.check_setup(run_id)?;
         // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
         instance.bundles.clear();
+        instance.resource_privileged_nodes.clear();
         (instance.tasker.take(), instance.resource.take())
     };
     drop(old_tasker);
@@ -1084,6 +1131,8 @@ pub fn run_task(
             return Err("无效任务编号".into());
         }
 
+        instance.segment_task_ids.push(task_id);
+        instance.record_submitted_task(task_id, entry, pipeline_override);
         instance.task_run_state.register(task_id, selected_task_id);
         if let Some(mut posting) = begin_posting(instance_id) {
             posting.register(
@@ -1159,9 +1208,10 @@ fn stop_matching(
             Client(id, User) => r.id == id,
             Client(id, StopReason::ExplorationRestart) => {
                 // A late settings change must not turn an already reported failure into a silent stop.
-                instance_id == "maapetit-exploration"
+                instance_id == crate::EXPLORATION_INSTANCE_ID
                     && r.id == id
-                    && i.task_run_state.overall_status.as_deref() == Some("Running")
+                    && (i.task_run_state.overall_status.as_deref() == Some("Running")
+                        || (i.pending.is_some() && i.task_run_state.overall_status.is_none()))
             }
             Client(id, _) => r.id == id && i.pending.is_some(),
             Native { task, .. } => i.task_run_state.pending_task_ids.contains(&task),
@@ -1206,13 +1256,36 @@ pub fn override_pipeline(
     pipeline_override: &str,
 ) -> Result<bool, String> {
     reject_sealed_payload(pipeline_override)?;
-    let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get(instance_id).ok_or("Instance not found")?;
+    let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+    let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
     let tasker = instance.tasker.as_ref().ok_or("Tasker not created")?;
 
-    tasker
+    let ok = tasker
         .override_pipeline(task_id, pipeline_override)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if ok {
+        instance.record_submitted_override(task_id, pipeline_override);
+    }
+    Ok(ok)
+}
+
+/// 获取指定实例当前已知的特权节点集合，以及目标 `task_id` 是否属于特权任务。
+pub fn instance_privileged_snapshot(
+    state: &MaaState,
+    instance_id: &str,
+    task_id: Option<i64>,
+) -> Result<crate::pipeline_guard::InstancePrivilegedSnapshot, String> {
+    let instances = state.instances.lock().map_err(|e| e.to_string())?;
+    let Some(instance) = instances.get(instance_id) else {
+        return Ok(crate::pipeline_guard::InstancePrivilegedSnapshot::default());
+    };
+    let privileged_nodes = instance.known_privileged_nodes();
+    let task_is_privileged =
+        task_id.is_some_and(|id| instance.privileged_task_ids.contains(&id));
+    Ok(crate::pipeline_guard::InstancePrivilegedSnapshot {
+        privileged_nodes,
+        task_is_privileged,
+    })
 }
 
 /// 检查实例是否正在运行的内部实现。
@@ -1391,5 +1464,119 @@ mod linux_controller_tests {
         assert_eq!(portal.uinput_screen_width, Some(1920));
         assert_eq!(portal.uinput_screen_height, Some(1080));
         assert_eq!(portal.use_win32_vk_code, Some(true));
+    }
+}
+
+/// Never block automation to obtain a decorative overlay target.
+fn radiant_instance_eligible(
+    stop_requested: bool,
+    has_controller: bool,
+    has_isolated_window: bool,
+    competing_controller: bool,
+) -> bool {
+    !stop_requested && has_controller && has_isolated_window && !competing_controller
+}
+
+pub fn is_radiant_stopped(state: &MaaState, id: &str) -> bool {
+    state
+        .instances
+        .try_lock()
+        .ok()
+        .and_then(|instances| instances.get(id).map(|instance| instance.stop.requested()))
+        .unwrap_or(false)
+}
+
+pub fn radiant_target(state: &MaaState, id: &str) -> Option<(u64, u64)> {
+    let instances = state.instances.try_lock().ok()?;
+    let instance = instances.get(id)?;
+    let handle = instance.isolated_window?;
+    // A natural last cast can finish the task before its effect has played.
+    // Explicit stops and controller/generation changes still invalidate it.
+    let competing_controller = instances.iter().any(|(other, run)| {
+        other != id && run.controller.is_some() && run.isolated_window.is_none()
+    });
+    if !radiant_instance_eligible(
+        instance.stop.requested(),
+        instance.controller.is_some(),
+        true,
+        competing_controller,
+    ) {
+        return None;
+    }
+    Some((handle, instance.start_generation))
+}
+
+#[cfg(test)]
+mod radiant_target_tests {
+    use super::radiant_instance_eligible;
+
+    #[test]
+    fn allows_natural_completion_but_rejects_explicit_stop_and_unsafe_targets() {
+        // Tasker completion is intentionally not part of this eligibility check.
+        assert!(radiant_instance_eligible(false, true, true, false));
+        assert!(!radiant_instance_eligible(true, true, true, false));
+        assert!(!radiant_instance_eligible(false, false, true, false));
+        assert!(!radiant_instance_eligible(false, true, false, false));
+        assert!(!radiant_instance_eligible(false, true, true, true));
+    }
+}
+
+#[cfg(test)]
+mod privileged_task_tracking_tests {
+    use super::{instance_privileged_snapshot, MaaState};
+
+    #[test]
+    fn tracks_desktop_privileged_tasks_nodes_and_dynamic_overrides() {
+        let state = MaaState::default();
+        let empty = instance_privileged_snapshot(&state, "missing", Some(1)).unwrap();
+        assert!(!empty.task_is_privileged);
+        assert!(empty.privileged_nodes.is_empty());
+
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let runtime = instances.entry("inst-1".to_owned()).or_default();
+            runtime.record_submitted_task(
+                10,
+                "MaaPetit_ClaimMail",
+                r#"[{"MaaPetit_ClaimMail":{"custom_action_param":{}}}]"#,
+            );
+            runtime.record_submitted_task(
+                11,
+                "MyDesktopLauncher",
+                r#"{"MyDesktopLauncher":{"action":"Custom","custom_action":"MXU_LAUNCH_ACTION","custom_action_param":{"program":"notepad.exe"}}}"#,
+            );
+            // A follow-up task reusing MyDesktopLauncher without custom_action is also tracked.
+            runtime.record_submitted_task(
+                12,
+                "MyDesktopLauncher",
+                r#"{"MyDesktopLauncher":{"custom_action_param":{"program":"calc.exe"}}}"#,
+            );
+        }
+
+        let benign = instance_privileged_snapshot(&state, "inst-1", Some(10)).unwrap();
+        assert!(!benign.task_is_privileged);
+        assert!(benign.privileged_nodes.contains("mydesktoplauncher"));
+
+        let direct = instance_privileged_snapshot(&state, "inst-1", Some(11)).unwrap();
+        assert!(direct.task_is_privileged);
+
+        let chained = instance_privileged_snapshot(&state, "inst-1", Some(12)).unwrap();
+        assert!(chained.task_is_privileged);
+
+        // Upgrading benign task 10 via Desktop override marks task 10 as privileged too.
+        {
+            let mut instances = state.instances.lock().unwrap();
+            instances
+                .get_mut("inst-1")
+                .unwrap()
+                .record_submitted_override(
+                    10,
+                    r#"{"UpgradedNode":{"action":"Command","exec":"cmd.exe"}}"#,
+                );
+        }
+
+        let upgraded = instance_privileged_snapshot(&state, "inst-1", Some(10)).unwrap();
+        assert!(upgraded.task_is_privileged);
+        assert!(upgraded.privileged_nodes.contains("upgradednode"));
     }
 }

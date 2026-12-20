@@ -7,7 +7,7 @@ import { getFlowerDetails } from '@/utils/handbookFlowers';
 import {
   canToggleMultiRecipe,
   getFamilyColorTiers,
-  getFamilyRecipes,
+  getFamilyRecipes, flowerRoutes, trialRecipe,
   type FlowerColorId,
   type FlowerFamilyId,
   type FlowerRecipe,
@@ -59,8 +59,8 @@ export type ChartEdge = {
 type Size = { w: number; h: number };
 
 /** 培育路线结构：父本在左、子代在右；同一朵花的来源只展开一次 */
-export function buildFamilyTree(family: FlowerFamilyId): { nodes: ChartNode[]; edges: ChartEdge[] } {
-  const recipes = getFamilyRecipes(family);
+export function buildFamilyTree(family: FlowerFamilyId, trialRoute?: string): { nodes: ChartNode[]; edges: ChartEdge[] } {
+  const recipes = trialRecipe(trialRoute) ? flowerRoutes(family, trialRoute) : getFamilyRecipes(family);
   // 无配方花系（如矮牵牛）即使有色阶，也不应画出孤立节点，交给空态文案
   if (recipes.length === 0) return { nodes: [], edges: [] };
 
@@ -249,7 +249,8 @@ export function FlowerBreedingChart({
   className,
 }: FlowerBreedingChartProps) {
   const { t, i18n } = useTranslation();
-  const tree = useMemo(() => buildFamilyTree(family), [family]);
+  const route = activeRecipes[0]?.id;
+  const tree = useMemo(() => buildFamilyTree(family, route), [family, route]);
   const activeIds = useMemo(() => new Set(activeRecipes.map((r) => r.id)), [activeRecipes]);
   const isMultiRecipe = activeRecipes.length > 1;
 
@@ -346,7 +347,7 @@ export function FlowerBreedingChart({
   return (
     <div className={clsx('relative w-full space-y-2', className)}>
       <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-text-secondary"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text-secondary"
         aria-label={t('flowerWorkbench.breedingChartRarityLegend')}
       >
         {QUALITY_ORDER.map((q) => (
@@ -412,14 +413,14 @@ export function FlowerBreedingChart({
                   className={clsx(
                     'transition-colors',
                     isStub && !active && 'border-dashed opacity-80',
-                    active && 'border-accent bg-accent/15 ring-2 ring-accent/60',
-                    isProduct && !active && 'hover:border-accent/55 hover:bg-accent/10',
+                    active && 'border-transparent! bg-[var(--mp-selected-bg)]!',
+                    isProduct && !active && 'hover:border-border-strong hover:bg-bg-hover',
                   )}
                 />
                 {isProduct && active && !(isMultiRecipe && canToggle) && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow-xs"
+                    className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full mp-checkbox-checked shadow-xs"
                   >
                     <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
                   </span>
@@ -453,7 +454,7 @@ export function FlowerBreedingChart({
                     active && isMultiRecipe ? (
                       <button
                         type="button"
-                        title={t('flowerWorkbench.multiRecipeRemoveTitle')}
+                        data-mp-tooltip={t('flowerWorkbench.multiRecipeRemoveTitle')}
                         aria-label={t('flowerWorkbench.multiRecipeRemoveTitle')}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -468,7 +469,7 @@ export function FlowerBreedingChart({
                     ) : !active ? (
                       <button
                         type="button"
-                        title={t('flowerWorkbench.multiRecipeAddTitle')}
+                        data-mp-tooltip={t('flowerWorkbench.multiRecipeAddTitle')}
                         aria-label={t('flowerWorkbench.multiRecipeAddTitle')}
                         onClick={(e) => {
                           e.stopPropagation();

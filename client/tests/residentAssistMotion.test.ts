@@ -2,9 +2,6 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
 
 vi.mock('@/utils/logger', () => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -17,6 +14,11 @@ vi.mock('@/utils/logger', () => {
 vi.mock('@/utils/paths', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/paths')>()),
   isTauri: () => true,
+}));
+
+vi.mock('@/types/exploration', async (original) => ({
+  ...await original<typeof import('@/types/exploration')>(),
+  canRemindStarOrder: true,
 }));
 
 vi.mock('@/stores/appStore', async (importOriginal) => {
@@ -44,6 +46,7 @@ vi.mock('@/services/explorationService', async () => {
   };
 });
 
+import i18n from '@/i18n';
 import * as ResidentAssistModule from '@/components/ResidentAssistModal';
 import { useAppStore } from '@/stores/appStore';
 import { useExplorationStore } from '@/services/explorationService';
@@ -62,6 +65,39 @@ afterEach(() => {
 });
 
 describe('resident assist master switch layout', () => {
+  it('includes Star Orders in the group name and its selection count when reminders are supported', () => {
+    useAppStore.setState({
+      explorationSettings: {
+        ...initialAppState.explorationSettings,
+        AssistFootprints: false,
+        AssistEncyclopedia: false,
+        AssistStarOrder: true,
+      },
+    });
+    const html = renderToStaticMarkup(createElement(ResidentAssistModule.ResidentAssistModal, {
+      open: true, onClose: vi.fn(), hotkeyLabel: 'F9', variant: 'page',
+    }));
+    const title = i18n.t('residentAssist.groups.claimAndRemind.title');
+    expect(html).toContain(`aria-label="${title} · 1/3"`);
+    expect(html).toContain(`>${title}</h2>`);
+  });
+
+  it.each([true, false])('names the Star Orders sound action consistently (muted=%s)', (muted) => {
+    useAppStore.setState({
+      explorationSettings: { ...initialAppState.explorationSettings, AssistStarOrder: true, starOrderMuted: muted },
+    });
+    const html = renderToStaticMarkup(createElement(ResidentAssistModule.ResidentAssistModal, {
+      open: true, onClose: vi.fn(), hotkeyLabel: 'F9', variant: 'page',
+    }));
+    const action = muted ? 'unmute' : 'mute';
+    const label = i18n.t(`residentAssist.features.AssistStarOrder.${action}`);
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const button = html.match(new RegExp(`<button[^>]+aria-label="${escaped}"[^>]*>`))?.[0];
+    expect(button).toContain(`aria-label="${label}"`);
+    expect(button).toContain(`data-mp-tooltip="${label}"`);
+    expect(button).not.toContain(' title=');
+  });
+
   it('keeps the master switch in the page header without an off-state overlay', () => {
     const renderPage = () => renderToStaticMarkup(
       createElement(ResidentAssistModule.ResidentAssistModal, {

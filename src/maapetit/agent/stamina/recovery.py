@@ -57,16 +57,16 @@ class RecoveryGuard:
         active = self.policy.active(img) if self.policy.active else None
         on_map = overlays.is_map_overlay_frame(img)
         call = overlays.detect_incoming_call_popup(img) is not None
-        popup = overlays.has_blocking_popup_cue(img)
+        popup = overlays.blocking_popup_cue(img)
         dialogue = self.policy.dialogue(img) if self.policy.dialogue else None
         blockers = [label for detected, label in (
             (rejected, "游戏拒绝打开界面"), (idle is False, "未确认工具空闲"),
             (active, "鱼竿激活"), (not slot.hud_visible, "快捷栏不可见"),
-            (on_map, "地图"), (call, "来电"), (popup, "疑似弹窗"), (dialogue, "对话"),
+            (on_map, "地图"), (call, "来电"), (popup is not None, f"疑似弹窗（{popup}）"), (dialogue, "对话"),
         ) if detected]
         return "、".join(blockers) or "界面未稳定", {
             "tool_idle": idle, "rod_active": active, "map": on_map, "call": call,
-            "dialogue": dialogue, "popup_cue": popup, "rejected": rejected,
+            "dialogue": dialogue, "popup_cue": popup is not None, "rejected": rejected,
             "hud_visible": slot.hud_visible,
             "food_configured": slot.food_configured if slot.hud_visible else None,
             "hunger_zero": slot.hunger_zero if slot.hud_visible else None,
@@ -111,8 +111,18 @@ class RecoveryGuard:
 
     def on_timeout(self, img: Frame, event: PreEatTimeout) -> str:
         reason, checks = self.inspect_blockers(img, event.blocked)
+        trigger = "力气不足提示" if event.from_toast else "体力归零"
+        if not checks["hud_visible"]:
+            slot = "快捷栏不可见，食物和零值未知"
+        else:
+            food = "食物已配置" if checks["food_configured"] else "食物未配置"
+            zero = "识别到零值" if checks["hunger_zero"] else "未识别到零值"
+            slot = f"快捷栏可见，{food}，{zero}"
+        context = (f"触发来源：{trigger}，当前帧：{slot}，已发进食键 {event.sent} 次，"
+                   f"前置等待 {event.elapsed_s:.1f} 秒，已重试 {event.retries}/2")
         if event.failure:
             reason = event.failure
+            summary = f"进食失败：{reason}。{context}"
         else:
             self.last_blocker = _eat_blocker_code(checks)
             # 仅使用现有检查的首个阻塞项；本窗口的主因与最后一帧分开记录。
@@ -120,9 +130,10 @@ class RecoveryGuard:
             self.timeouts["timeout_" + primary.value.removeprefix("eat_")] += 1
             self.samples.clear()
             action = "安全停止" if event.final else f"准备重试 {event.retries + 1}/2"
-            self.runtime.log(f"进食前等待 {event.elapsed_s:.1f} 秒后超时：{reason}，已发进食键 {event.sent} 次，{action}。")
+            summary = f"进食前置检测超时：{reason}。{context}，{action}。"
+        self.runtime.log(summary)
         if (not event.retries or event.final) and not self.runtime.stopped:
-            self.save_evidence(img, event, reason, checks)
+            self.save_evidence(img, event, summary, checks)
         if not event.final and not self.runtime.stopped and engine.task_time.monotonic() < event.deadline:
             self.recover(event, checks)
         return reason

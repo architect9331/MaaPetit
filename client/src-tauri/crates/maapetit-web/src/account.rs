@@ -57,6 +57,46 @@ pub(super) async fn set_redeem_code_status(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct CuisineRecordQuery {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct CuisineRecordPayload {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+    patch: serde_json::Value,
+}
+
+pub(super) async fn get_cuisine_record(
+    Query(query): Query<CuisineRecordQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_cuisine_record(query.account_key)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+pub(super) async fn update_cuisine_record(
+    State(state): State<WebState>,
+    Json(payload): Json<CuisineRecordPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_cuisine_record(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        payload.account_key,
+        payload.patch,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct FishingStatsQuery {
     #[serde(rename = "accountKey")]
     account_key: Option<String>,

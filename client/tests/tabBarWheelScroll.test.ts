@@ -177,6 +177,20 @@ describe('tabBarWheelScroll', () => {
     }
   });
 
+  it('keeps vertical wheel input on overflowing inline filters at both edges', () => {
+    const row = createEl({
+      attrs: { 'data-tab-wheel-scroll': 'true' },
+      scrollWidth: 400,
+      clientWidth: 300,
+    });
+    for (const [deltaY, expectedLeft] of [[-120, 0], [120, 100], [120, 100]] as const) {
+      const event = createWheelEvent(row as unknown as EventTarget, { deltaY });
+      expect(handleTabBarWheelEvent(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(row.scrollLeft).toBe(expectedLeft);
+    }
+  });
+
   it('clamps scrollLeft at start/end boundaries while still preventing outer page scroll', () => {
     const scroller = createEl({
       classes: ['mp-rail-scroll'],

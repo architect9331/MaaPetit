@@ -408,7 +408,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 self.assertEqual(result.target_is_gold, policy == "gold_only")
                 self.assertIs(result.aim_frame, frames[4 if retry_ret is not None else 2])
 
-    def test_coastal_release_nudges_up_to_twice_then_waits_for_solid_ring(self) -> None:
+    def test_coastal_release_nudges_once_then_waits_for_solid_ring(self) -> None:
         fish = FishShadow(460, 300, 500, 90.0, (445, 290, 30, 20), 160, source="ai_fish")
         shifted = FishShadow(500, 300, 500, 90.0, (485, 290, 30, 20), 160, source="ai_fish")
         original = CastReticle("hit", 400, 300, 0.95, 0.85, 0, 120)
@@ -416,15 +416,20 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         centered = CastReticle("hit", 448, 300, 0.95, 0.85, 0, 120)
         dashed = CastReticle("miss", 420, 300, 0.95, 0.40, 8, 50)
         relocked = CastReticle("hit", 485, 300, 0.95, 0.85, 0, 120)
-        for reticles, detections, final, expected_moves in (
-            ([original, original, centered, centered], [[fish], [fish]], centered, 1),
-            ([original, original, mid, mid, centered, centered], [[fish], [fish], [fish]], centered, 2),
-            ([original, original, mid, mid], [[fish], []], mid, 1),
-            ([original, original, dashed, relocked, relocked], [[fish], [shifted], [shifted]], relocked, 2),
+        # The center nudge is capped at one.  Cases 2 and 4 still make two
+        # camera moves: the single nudge plus a later aim/tracking correction
+        # (the 40px unsafe-release guard, or a re-lock after a dashed ring).
+        for reticles, detections, final, expected_moves, expected_nudges in (
+            ([original, original, centered, centered], [[fish], [fish]], centered, 1, 1),
+            ([original, original, mid, mid, centered, centered], [[fish], [fish], [fish]], centered, 2, 1),
+            ([original, original, mid, mid], [[fish], []], mid, 1, 1),
+            ([original, original, dashed, relocked, relocked], [[fish], [shifted], [shifted]], relocked, 2, 1),
         ):
             with self.subTest(reticles=reticles, detections=detections):
                 runtime = _make_stub_runtime()
                 runtime.capture = Mock(side_effect=[np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(len(reticles) + 1)])
+                logs: list[str] = []
+                runtime.log = lambda message, **kw: logs.append(str(message))
                 events = []
                 with (
                     patch("maapetit.agent.navigation.controller.relative_camera",
@@ -444,6 +449,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 self.assertEqual(result.drop_xy, (final.cx, final.cy))
                 self.assertIs(events[0], True)
                 self.assertIs(events[-1], False)
+                self.assertEqual(sum("抛竿前收心" in line for line in logs), expected_nudges)
                 self.assertEqual(len(events[1:-1]), expected_moves)
                 self.assertTrue(all(dx > 0 and dy == 0 for dx, dy in events[1:-1]))
 
@@ -1435,7 +1441,16 @@ class TestManualStopSummary(unittest.TestCase):
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
         no_sea = np.zeros((720, 1280), dtype=np.uint8)
         action = cf_mod.CoastalFishingAction()
-        action._finish_cast_and_reel = self._finish_cast
+        caught = 0
+
+        def finish_three_caught(*_args, **_kwargs):
+            nonlocal caught
+            caught += 1
+            if caught == 3:
+                self.runtime.stopped = True
+            return fsh_mod.CastCaught(name="沙丁鱼")
+
+        action._finish_cast_and_reel = finish_three_caught
         self.runtime.frame_viewport = SimpleNamespace(content_size=(1280, 720))
         trackers: list[cv_mod.CoastalAdaptiveTracker] = []
 
@@ -1461,21 +1476,22 @@ class TestManualStopSummary(unittest.TestCase):
                 cf_mod,
                 action,
                 {"cast_strategy": "independent_reticle"},
+                expected_catches=3,
                 pitch_to_top_down=lambda *_a, **_kw: None,
                 segment_open_ocean=lambda *_a, **_kw: no_sea,
                 segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
                 detect_ocean_side=lambda *_a, **_kw: "left",
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
-            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 42.0)
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 40.0)
             self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 95.0)
             loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
             self.assertIsNotNone(loaded)
             assert loaded is not None
-            self.assertEqual(loaded.direct_max_speed_px_s, 42.0)
+            self.assertEqual(loaded.direct_max_speed_px_s, 40.0)
             self.assertEqual(loaded.predict_max_speed_px_s, 95.0)
 
-    def test_coastal_confirmed_escape_tightens_used_speed_band_and_persists_it(self) -> None:
+    def test_coastal_escape_does_not_train_speed_band_and_clears_attempt(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
         no_sea = np.zeros((720, 1280), dtype=np.uint8)
         action = cf_mod.CoastalFishingAction()
@@ -1518,12 +1534,9 @@ class TestManualStopSummary(unittest.TestCase):
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
             self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 38.0)
-            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 74.0)
-            loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
-            self.assertIsNotNone(loaded)
-            assert loaded is not None
-            self.assertEqual(loaded.predict_max_speed_px_s, 74.0)
-            self.assertEqual(loaded.predict_escapes, 1)
+            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 95.0)
+            self.assertIsNone(trackers[0]._last_release_attempt)
+            self.assertIsNone(MovingSpeedStore("coastal", (1280, 720), sector="up").load())
 
     def test_coastal_empty_miss_discards_attempt_without_changing_speed_bands(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)

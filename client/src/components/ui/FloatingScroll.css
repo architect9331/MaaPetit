@@ -1,0 +1,65 @@
+.mp-floating-scroll {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mp-scroll-pane {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.mp-scroll-pane[data-floating] {
+  scrollbar-width: none;
+}
+
+@media not (forced-colors: active) {
+  .mp-scroll-pane[data-floating]::-webkit-scrollbar { display: none; }
+}
+
+.mp-scroll-thumb {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 1px;
+  width: 8px;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: var(--color-text-muted) padding-box;
+  touch-action: none;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+@media (hover: hover) {
+  .mp-floating-scroll:hover > .mp-scroll-thumb {
+    opacity: 0.32;
+    pointer-events: auto;
+  }
+}
+
+.mp-floating-scroll > .mp-scroll-thumb.scrolling {
+  pointer-events: auto;
+  opacity: 0.55;
+}
+
+.mp-floating-scroll > .mp-scroll-thumb:is(:hover, :active) {
+  opacity: 0.9;
+  border-inline-width: 1px;
+}
+
+html[data-mp-motion='off'] .mp-scroll-thumb { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-scroll-thumb { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .mp-scroll-pane[data-floating] { scrollbar-width: auto; }
+  .mp-scroll-thumb { display: none; }
+}

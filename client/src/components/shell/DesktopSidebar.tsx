@@ -1,9 +1,9 @@
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
-  ChevronDown,
-  ChevronUp,
+  Gamepad2,
   Images,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,6 +19,10 @@ import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { MinimapToolbarButtons } from '../MinimapToolbarButtons';
+import { TopBarUpdateIndicator } from '../TopBarUpdateIndicator';
+import { IntegrityBadge } from './IntegrityNotice';
+import { WindowPinControl } from './WindowPinControl';
 import { useShell } from './ShellContext';
 
 interface SidebarNavItem {
@@ -79,7 +83,7 @@ const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
 function NavGroupHeading({ label }: { label: string }) {
   return (
     <div className="relative h-5">
-      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
+      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-body font-semibold text-text-muted tracking-[0.01em]">
         {label}
       </div>
       <div
@@ -92,7 +96,7 @@ function NavGroupHeading({ label }: { label: string }) {
   );
 }
 
-export function DesktopSidebar() {
+export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   const { t } = useTranslation();
   const {
     navigateRootPage,
@@ -126,6 +130,7 @@ export function DesktopSidebar() {
   );
 
   const collapsed = sidebarCollapsed;
+  const assistEnabled = useExplorationStore(state => state.enabled);
   const assistStatus = useExplorationStore((state) => state.status);
 
   const runningCount = useMemo(
@@ -180,44 +185,59 @@ export function DesktopSidebar() {
   const renderNavItem = (item: SidebarNavItem) => {
     const active = currentPage === item.page;
     const label = t(item.labelKey, item.fallback);
+    const assist = item.page === 'assist';
+    const description = assist
+      ? [label, t(assistEnabled ? 'redesign.status.on' : 'redesign.status.off'), dialogueHotkey].join(' · ')
+      : label;
     return (
-      <button
-        key={item.page}
-        type="button"
-        onClick={() => navigateRootPage(item.page)}
-        aria-current={active ? 'page' : undefined}
-        data-selection-key={item.page}
-        title={collapsed ? label : undefined}
-        className={clsx(
-          'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-          RAIL_ROW,
-          active
-            ? 'text-accent font-semibold'
-            : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-        )}
-      >
-        {item.iconSrc ? (
-          <img
-            src={item.iconSrc}
-            alt=""
-            aria-hidden="true"
-            className={clsx(RAIL_ICON, 'object-contain select-none')}
-          />
-        ) : item.icon ? (
-          <item.icon
-            className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-        ) : null}
-        <span className={RAIL_LABEL}>{label}</span>
-      </button>
+      <Tooltip key={item.page} side="right" content={collapsed ? label : undefined}>
+        <button
+          type="button"
+          onClick={() => navigateRootPage(item.page)}
+          aria-current={active ? 'page' : undefined}
+          data-selection-key={item.page}
+          aria-label={assist ? description : undefined}
+          className={clsx(
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
+            assist && 'relative',
+            active
+              ? 'text-accent font-semibold'
+              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+          )}
+        >
+          {item.iconSrc ? (
+            <img
+              src={item.iconSrc}
+              alt=""
+              aria-hidden="true"
+              className={clsx(RAIL_ICON, 'object-contain select-none')}
+            />
+          ) : item.icon ? (
+            <item.icon
+              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : null}
+          <span className={RAIL_LABEL}>{label}</span>
+          {assist && assistEnabled && collapsed && (
+            <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
+          )}
+          {assist && (
+            <span className="mp-nav-fade flex shrink-0 items-center gap-1.5 text-xs">
+              {assistEnabled && <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />}
+              <kbd className="mp-kbd mp-status-key max-w-12 truncate">{dialogueHotkey}</kbd>
+            </span>
+          )}
+        </button>
+      </Tooltip>
     );
   };
 
   const sidebarBody = () => (
     <>
-      <nav className="relative z-[1] flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-4">
+      <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
         {/* Pinned primary entry: 自动流 */}
         <div>
           <button
@@ -226,9 +246,9 @@ export function DesktopSidebar() {
             onClick={() => navigateRootPage('main')}
             aria-current={currentPage === 'main' ? 'page' : undefined}
             data-selection-key="main"
-            title={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
+            data-mp-tooltip={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
             className={clsx(
-              'mp-nav-row mp-nav-row-primary relative w-full rounded-[8px] flex items-center text-[14px] text-left focus-visible:outline-2 focus-visible:outline-accent',
+              'mp-nav-row mp-nav-row-primary relative w-full rounded-md flex items-center text-reading text-left focus-visible:outline-2 focus-visible:outline-accent',
               currentPage === 'main'
                 ? 'text-accent font-semibold'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
@@ -250,10 +270,10 @@ export function DesktopSidebar() {
                 />
                 <span
                   className="mp-nav-fade mp-nav-fade-badge shrink-0"
-                  title={t('redesign.nav.running')}
+                  data-mp-tooltip={t('redesign.nav.running')}
                   aria-hidden="true"
                 >
-                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums">
+                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-body font-semibold tabular-nums">
                     <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
                     <span className="truncate">
                       {runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}
@@ -287,51 +307,59 @@ export function DesktopSidebar() {
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
 
-      </nav>
+      </FloatingScroll>
 
       {/* Keep the footer out of its own stacking context so the selection highlight can sweep
           over the connection surface; its contents lift themselves above the indicator. */}
-      <div className="shrink-0 px-3 py-1 flex flex-col gap-1">
-        <Tooltip
-          content={connectionPill.label}
-          className={connectPopoverOpen ? 'hidden' : undefined}
-        >
-          <button
-            id="connection-panel"
-            ref={connectAnchorRef}
-            type="button"
-            data-connect-trigger="true"
-            onClick={(event) => toggleConnectPopover(event.currentTarget)}
-            aria-expanded={connectPopoverOpen}
-            aria-label={connectionPill.label}
-            className={clsx(
-              'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent font-medium',
-              RAIL_ROW,
-              'mp-nav-conn',
-              connectionPill.className,
-            )}
+      <div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1">
+        <div className="relative z-[1] flex flex-wrap items-center gap-1 empty:hidden">
+          {tauriRuntime && <TopBarUpdateIndicator placement="sidebar" />}
+          <IntegrityBadge />
+        </div>
+        <div className={clsx(
+          'relative z-[1] grid justify-items-center',
+          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-5',
+        )}>
+          <Tooltip
+            content={connectionPill.label}
+            className={connectPopoverOpen ? 'hidden' : undefined}
           >
-            <span className={clsx(RAIL_ICON, 'relative z-[1] flex items-center justify-center')}>
-              <span className={clsx('w-[7px] h-[7px] rounded-full shrink-0', connectionPill.dotClassName)} />
-            </span>
-            <span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>
-            <span className="mp-nav-fade relative z-[1] inline-flex shrink-0 items-center" aria-hidden="true">
-              {connectPopoverOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 opacity-75" />
-              ) : (
-                <ChevronUp className="w-3.5 h-3.5 opacity-75" />
+            <button
+              id="connection-panel"
+              ref={connectAnchorRef}
+              type="button"
+              data-connect-trigger="true"
+              onClick={(event) => toggleConnectPopover(event.currentTarget)}
+              aria-expanded={connectPopoverOpen}
+              aria-label={connectionPill.label}
+              className={clsx(
+                'relative size-8 max-w-full rounded-md inline-flex items-center justify-center',
+                'mp-nav-conn',
+                connectionPill.className,
               )}
-            </span>
-          </button>
-        </Tooltip>
+            >
+              <Gamepad2 className="size-[18px]" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className={clsx('absolute top-1 right-1 size-[7px] rounded-full ring-2 ring-bg-chrome', connectionPill.dotClassName)}
+              />
+            </button>
+          </Tooltip>
+          {tauriRuntime && (
+            <>
+              <MinimapToolbarButtons placement="sidebar" collapsed={collapsed} />
+              <WindowPinControl collapsed={collapsed} />
+            </>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => navigateRootPage('settings')}
           aria-current={currentPage === 'settings' ? 'page' : undefined}
           data-selection-key="settings"
-          title={collapsed ? t('settings.title', '设置') : undefined}
+          data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
           className={clsx(
-            'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
             RAIL_ROW,
             'relative z-[1]',
             currentPage === 'settings'
@@ -356,13 +384,14 @@ export function DesktopSidebar() {
       data-collapsed={collapsed ? 'true' : 'false'}
       aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
       className={clsx(
-        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
+        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none',
         sidebarCollapsed
           ? 'w-[var(--mp-sidebar-collapsed-width)]'
           : 'w-[var(--mp-sidebar-width)]',
       )}
     >
-      <div className="relative flex flex-col min-h-0 flex-1 w-full">
+      <div className="mp-sidebar-content relative flex flex-col min-h-0 flex-1 w-full">
+        <div className="mp-sidebar-caption" data-tauri-drag-region />
         <SelectionIndicator
           containerRef={asideRef}
           activeKey={currentPage}
@@ -383,7 +412,7 @@ export function DesktopSidebar() {
           }
           aria-expanded={!collapsed}
           aria-controls="desktop-sidebar"
-          title={
+          data-mp-tooltip={
             !collapsed
               ? t('redesign.nav.collapseSidebar', '收起侧边栏')
               : t('redesign.nav.expandSidebar', '展开侧边栏')

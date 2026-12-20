@@ -1,3 +1,4 @@
+import { useSettingMatch } from './settingFilter';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -41,7 +42,7 @@ function VideoLimit({ label, unit, value, max, onSave }: {
         max={max}
         step={1}
         value={draft}
-        className="w-20 rounded-lg border border-border-chrome bg-bg-primary px-2 py-1.5 text-center text-text-primary tabular-nums focus:border-accent focus:outline-none"
+        className="w-20 rounded-lg border border-border-chrome bg-bg-primary px-2 py-1.5 text-center text-text-primary tabular-nums mp-field"
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
@@ -59,16 +60,20 @@ function VideoLimit({ label, unit, value, max, onSave }: {
 }
 
 export function TaskVideoSettings({ devMode }: { devMode: boolean }) {
+  const show = useSettingMatch();
   const desktop = isTauri() && detectPlatform() === 'windows';
   useEffect(() => {
     if (desktop && !devMode) {
       void invoke('task_video_settings', { devMode: false }).catch((error) => toast.error(String(error)));
     }
   }, [desktop, devMode]);
-  return desktop && devMode ? <VideoControls /> : null;
+  // Filtering must not skip the disable effect above, or start polling hidden controls.
+  if (!desktop || !devMode || !show('debug.videoPreview', 'debug.saveReplay')) return null;
+  return <VideoControls />;
 }
 
 function VideoControls() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const [settings, setSettings] = useState<VideoSettings>();
   const mounted = useRef(false);
@@ -207,9 +212,9 @@ function VideoControls() {
 
   return (
     <>
-      {toggle('preview', settings.preview, t('debug.videoPreview'), t('debug.videoPreviewHint'))}
-      {toggle('record', settings.record, t('debug.saveReplay'), t('debug.saveReplayHint'))}
-      {settings.record && (
+      {show('debug.videoPreview') && toggle('preview', settings.preview, t('debug.videoPreview'), t('debug.videoPreviewHint'))}
+      {show('debug.saveReplay') && toggle('record', settings.record, t('debug.saveReplay'), t('debug.saveReplayHint'))}
+      {show('debug.saveReplay') && settings.record && (
         <div className="mp-set-row flex-wrap">
           <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
             <VideoLimit label={t('debug.clipCount')} unit={t('debug.clipUnit')}

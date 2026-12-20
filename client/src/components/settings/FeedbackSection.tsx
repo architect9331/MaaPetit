@@ -1,3 +1,5 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
+import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, BookOpen, ExternalLink, RefreshCw } from 'lucide-react';
@@ -13,7 +15,7 @@ import { isTauri } from '@/utils/paths';
 import { openDocsPage } from '@/utils/docsLinks';
 import { useExportLogs } from '@/utils/useExportLogs';
 import { IntegritySupportNotice } from '@/components/shell/IntegrityNotice';
-import { ExportLogsModal } from './ExportLogsModal';
+import { ExportLogsModal } from './system/ExportLogsModal';
 import { FeedbackScreenshots } from './FeedbackScreenshots';
 
 async function readFailureNodes(failure?: FailureFeedback): Promise<FeedbackNode[]> {
@@ -30,6 +32,7 @@ async function readFailureNodes(failure?: FailureFeedback): Promise<FeedbackNode
 }
 
 export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const language = useAppStore((state) => state.language);
   const desktop = isTauri();
@@ -83,12 +86,12 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
     <section id="section-feedback" className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-bold text-text-primary">{t('feedback.title')}</h2>
-        <div className="flex items-center gap-2">
+        <div hidden={!show('docs.faq')} className="flex items-center gap-2">
           <button
             type="button"
             data-testid="feedback-faq-docs-link"
             className="mp-btn mp-btn-sm"
-            title={t('docs.openFaqHint', '在文档中心查看常见问题与排查指南')}
+            data-mp-tooltip={t('docs.openFaqHint', '在文档中心查看常见问题与排查指南')}
             onClick={() => void openDocsPage('manual/faq/', language)}
           >
             <BookOpen size={14} aria-hidden="true" />
@@ -105,15 +108,15 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
       </div>
       <IntegritySupportNotice />
       {failure && (
-        <div className="mp-card p-3 text-[13px] leading-5">
+        <div className="mp-card p-3 text-reading leading-5">
           <strong className={failure.startedAt ? 'text-text-primary' : 'text-warning'}>
             {failure.startedAt ? t('feedback.linked') : t('feedback.incomplete')}
           </strong>
           <span className="ml-2 text-text-secondary">{t('feedback.scope')}</span>
         </div>
       )}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="mp-card p-4 space-y-3">
+      <div hidden={!show('feedback.problem', 'feedback.steps', 'feedback.expected', 'feedback.preview', 'feedback.includeLogs')} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div hidden={!show('feedback.problem', 'feedback.steps', 'feedback.expected')} className="mp-card p-4 space-y-3">
           {(['problem', 'steps', 'expected', 'phase', 'display'] as const).map((key) => {
             const field = {
               value: draft[key],
@@ -122,11 +125,11 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
                 setDraft({ ...draft, [key]: e.target.value }),
             };
             return (
-              <label key={key} className="block space-y-1.5 text-[13px] font-medium text-text-primary">
+              <label hidden={!show("feedback." + key)} key={key} className="block space-y-1.5 text-reading font-medium text-text-primary">
                 <span>{t(`feedback.${key}`)}</span>
                 {key === 'problem' || key === 'steps' ? (
                   <textarea {...field} rows={3} maxLength={2000}
-                    className="block w-full resize-y rounded-lg border border-border-strong bg-bg-elevated px-3 py-2 font-normal focus:border-accent focus:outline-none" />
+                    className="block w-full resize-y rounded-lg border border-border-strong bg-bg-elevated px-3 py-2 font-normal mp-field" />
                 ) : (
                   <input {...field} className="mp-input block w-full font-normal" maxLength={300} />
                 )}
@@ -135,9 +138,9 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
           })}
           {includeLogs && snapshot && snapshot.archiveLogs.length > snapshot.logs.length && (
             <details className="text-xs text-text-secondary">
-              <summary className="cursor-pointer leading-5">
+              <DisclosureSummary className="leading-5">
                 {t('feedback.moreLogs', { report: snapshot.logs.length, total: snapshot.archiveLogs.length })}
-              </summary>
+              </DisclosureSummary>
               <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-bg-canvas p-2 leading-5">
                 {snapshot.archiveLogs.join('\n')}
               </pre>
@@ -146,17 +149,17 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
           <FeedbackScreenshots report={report} logs={includeLogs ? snapshot?.archiveLogs ?? [] : null}
             onCopyText={copyReport} onPacking={setPacking} />
         </div>
-        <div className="mp-card flex flex-col">
+        <div hidden={!show('feedback.preview', 'feedback.includeLogs')} className="mp-card flex flex-col">
           <div className="mp-card-head flex-wrap">
             <h3 className="mp-card-title">{t('feedback.preview')}</h3>
             <label className="inline-flex items-center gap-2 text-xs text-text-secondary">
-              <input type="checkbox" className="accent-accent" checked={includeLogs} disabled={packing}
+              <input type="checkbox" checked={includeLogs} disabled={packing}
                 onChange={(e) => setIncludeLogs(e.target.checked)} />
               {t(failure ? 'feedback.includeFailure' : 'feedback.includeLogs')}
             </label>
           </div>
           <textarea readOnly ref={preview} aria-label={t('feedback.preview')}
-            className="w-full flex-1 min-h-80 lg:min-h-96 resize-none bg-bg-canvas p-4 font-mono text-[13px] leading-5 text-text-primary focus:outline-accent"
+            className="w-full flex-1 min-h-80 lg:min-h-96 resize-none bg-bg-canvas p-4 font-mono text-reading leading-5 text-text-primary focus:outline-accent"
             value={snapshot ? report : t('common.loading')} />
           <div className="border-t border-border p-4 space-y-3">
             <p className="text-xs leading-5 text-text-secondary">{t('feedback.privacy')}</p>

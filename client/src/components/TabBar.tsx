@@ -1,3 +1,4 @@
+import { InlineNameEditor } from './listItemShared';
 import { useState, useCallback, useRef, useEffect, Suspense, lazy, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -24,7 +25,6 @@ import {
   Settings,
   Sun,
   Moon,
-  Check,
   Copy,
   Edit3,
   XCircle,
@@ -74,7 +74,6 @@ interface SortableTabItemProps {
   canClose: boolean;
   editName: string;
   onEditNameChange: (val: string) => void;
-  onKeyDown: (e: React.KeyboardEvent) => void;
   onSaveEdit: () => void;
   onCancelEdit: () => void;
   onSelect: () => void;
@@ -99,7 +98,6 @@ function SortableTabItem({
   canClose,
   editName,
   onEditNameChange,
-  onKeyDown,
   onSaveEdit,
   onCancelEdit,
   onSelect,
@@ -154,7 +152,7 @@ function SortableTabItem({
               ? 'cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100'
               : 'cursor-not-allowed opacity-30',
           )}
-          title={dragHint}
+          data-mp-tooltip={dragHint}
           aria-label={dragHint}
         >
           <GripVertical className="w-3 h-3" />
@@ -162,50 +160,20 @@ function SortableTabItem({
       )}
 
       {isEditing ? (
-        <div
-          className="flex-1 flex items-center gap-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <input
-            type="text"
-            value={editName}
-            onChange={(e) => onEditNameChange(e.target.value)}
-            onKeyDown={onKeyDown}
-            onBlur={onSaveEdit}
-            autoFocus
-            className={clsx(
-              'flex-1 w-full px-1 py-0.5 text-sm rounded-lg border border-accent',
-              'bg-bg-primary text-text-primary',
-              'focus:outline-none',
-            )}
-          />
-          <button
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSaveEdit();
-            }}
-            className="p-0.5 rounded-lg hover:bg-success/10 text-success"
-          >
-            <Check className="w-3 h-3" />
-          </button>
-          <button
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onCancelEdit();
-            }}
-            className="p-0.5 rounded-lg hover:bg-error/10 text-error"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        </div>
+        <InlineNameEditor
+          compact
+          value={editName}
+          placeholder={renameHint}
+          onChange={onEditNameChange}
+          onSave={onSaveEdit}
+          onCancel={onCancelEdit}
+        />
       ) : (
         <>
           {isRunning && (
             <span className="w-2 h-2 rounded-full bg-accent task-running-indicator flex-shrink-0" />
           )}
-          <span className="flex-1 truncate text-[15px]" title={renameHint}>
+          <span className="flex-1 truncate text-heading" data-mp-tooltip={renameHint}>
             {name}
           </span>
           {!isClosing && (
@@ -218,7 +186,7 @@ function SortableTabItem({
                   ? 'opacity-0 group-hover:opacity-100 text-text-muted hover:bg-error/10 hover:text-error'
                   : 'opacity-30 cursor-not-allowed',
               )}
-              title={closeHint}
+              data-mp-tooltip="" aria-label={closeHint}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -355,14 +323,6 @@ export function TabBar() {
   const handleCancelEdit = () => {
     setEditingId(null);
     setEditName('');
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSaveEdit();
-    } else if (e.key === 'Escape') {
-      handleCancelEdit();
-    }
   };
 
   const toggleTheme = () => {
@@ -566,7 +526,6 @@ export function TabBar() {
                   canClose={instances.length > 1}
                   editName={editName}
                   onEditNameChange={setEditName}
-                  onKeyDown={handleKeyDown}
                   onSaveEdit={handleSaveEdit}
                   onCancelEdit={handleCancelEdit}
                   onSelect={() => {
@@ -596,7 +555,7 @@ export function TabBar() {
         <button
           onClick={handleNewTab}
           className="flex shrink-0 items-center justify-center w-10 h-full hover:bg-bg-hover transition-colors"
-          title={t('titleBar.newTab')}
+          data-mp-tooltip="" aria-label={t('titleBar.newTab')}
         >
           <Plus className="w-5 h-5 text-text-secondary" />
         </button>
@@ -614,7 +573,7 @@ export function TabBar() {
         <button
           onClick={() => setCurrentPage('statistics')}
           className="p-2 rounded-lg hover:bg-bg-hover transition-colors text-text-secondary"
-          title={t('titleBar.statistics')}
+          data-mp-tooltip={t('titleBar.statistics')}
           aria-label={t('titleBar.statistics')}
         >
           <BarChart3 className="w-5 h-5" />
@@ -628,10 +587,10 @@ export function TabBar() {
             className={clsx(
               'p-2 rounded-lg transition-colors',
               showRecentlyClosedPanel
-                ? 'bg-accent/10 text-accent'
+                ? 'mp-btn-selected'
                 : 'hover:bg-bg-hover text-text-secondary',
             )}
-            title={t('recentlyClosed.title')}
+            data-mp-tooltip="" aria-label={t('recentlyClosed.title')}
           >
             <History className="w-5 h-5" />
           </button>
@@ -639,7 +598,7 @@ export function TabBar() {
         <button
           onClick={toggleTheme}
           className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-          title={
+          data-mp-tooltip={
             resolveThemeMode(theme) === 'light' ? t('settings.themeDark') : t('settings.themeLight')
           }
         >
@@ -652,7 +611,7 @@ export function TabBar() {
         <button
           onClick={() => setCurrentPage('settings')}
           className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-          title={t('titleBar.settings')}
+          data-mp-tooltip="" aria-label={t('titleBar.settings')}
         >
           <Settings className="w-5 h-5 text-text-secondary" />
         </button>
