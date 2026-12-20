@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DesktopNotificationCard, type Capability } from './DesktopNotificationCard';
+import { DesktopNotificationCard, type Capability, type DesktopAction } from './DesktopNotificationCard';
 import { invoke } from '@tauri-apps/api/core';
 import type { ChannelDeliveryResult } from '@/notifications/delivery';
 
@@ -15,8 +15,11 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
   const pending = useRef(false);
   const revision = useRef(0);
 
-  async function update(enabled?: boolean, test = false, silent = false) {
+  async function update(action: DesktopAction | 'refresh') {
     if (!desktop || pending.current) return;
+    const silent = action === 'refresh';
+    const test = action === 'test';
+    const enabled = typeof action === 'boolean' ? action : action === 'remove' ? false : undefined;
     const request = ++revision.current;
     if (!silent) {
       pending.current = true;
@@ -27,7 +30,11 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
       const [active, status, result] = await invoke<Reply>('desktop_notification', { enabled, test, locale });
       if (revision.current !== request) return;
       setState([active, status]);
-      if (enabled !== undefined) setSaveFailed(false);
+      if (enabled !== undefined) setSaveFailed(active !== enabled);
+      if (action === 'remove' && !active) {
+        setEditor('initial');
+        setReceipt(undefined);
+      }
       if (result) setReceipt(result);
     } catch {
       if (revision.current !== request) return;
@@ -49,7 +56,7 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
   }
   useEffect(() => {
     if (!desktop) return;
-    const refresh = () => void update(undefined, false, true);
+    const refresh = () => void update('refresh');
     refresh();
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);

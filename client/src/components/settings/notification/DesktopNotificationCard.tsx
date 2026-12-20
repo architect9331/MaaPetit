@@ -7,6 +7,8 @@ import type { ChannelDeliveryResult } from '@/stores/types';
 
 export type Capability = 'pending' | 'unsupported' | 'unregistered' | 'denied' | 'unavailable' | 'ready';
 
+export type DesktopAction = boolean | 'check' | 'test' | 'remove';
+
 interface Props {
   expanded: boolean;
   onToggle: () => void;
@@ -15,7 +17,7 @@ interface Props {
   busy: boolean;
   receipt?: ChannelDeliveryResult;
   saveFailed?: boolean;
-  update: (enabled?: boolean, test?: boolean) => Promise<void>;
+  update: (action: DesktopAction) => Promise<void>;
 }
 
 export function DesktopNotificationCard({
@@ -40,12 +42,16 @@ export function DesktopNotificationCard({
         <div className="flex flex-wrap items-center gap-2">
           <ChannelAutomatic channel={name} value={enabled} disabled={blocked} onChange={next => void update(next)} />
           {expanded && <>
-            <button type="button" className="mp-btn mp-btn-sm" disabled={busy} onClick={() => void update()}>
+            <button type="button" className="mp-btn mp-btn-sm" disabled={busy} onClick={() => void update('check')}>
               {t('notification.desktop.check')}
             </button>
-            <button type="button" className="mp-btn mp-btn-sm" disabled={blocked} onClick={() => void update(undefined, true)}>
+            <button type="button" className="mp-btn mp-btn-sm" disabled={blocked} onClick={() => void update('test')}>
               <Send size={14} />
               {t('notification.desktop.test')}
+            </button>
+            <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error"
+              disabled={blocked} onClick={() => void update('remove')}>
+              {t('common.delete')}
             </button>
           </>}
           <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost" aria-expanded={expanded} onClick={onToggle}>
