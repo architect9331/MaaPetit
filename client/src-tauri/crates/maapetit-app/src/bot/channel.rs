@@ -97,10 +97,7 @@ pub fn qq_targets(config: &AppConfigState) -> Vec<Target> {
 /// Which query switch value wins when both the new and legacy keys exist.
 /// Missing values default to disabled (explicit opt-in).
 pub fn commands_enabled_value(delivery: &Value) -> bool {
-    delivery["botCommands"]
-        .as_bool()
-        .or_else(|| delivery["qqCommands"].as_bool())
-        .unwrap_or(false)
+    maapetit_config::bot_commands_enabled(delivery)
 }
 
 /// Whether remote start/stop control is explicitly enabled.

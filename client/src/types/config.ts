@@ -375,7 +375,7 @@ export interface ExternalNotificationSettings {
   configs: ExternalNotificationConfig[];
 }
 
-export const defaultExternalNotificationSettings: ExternalNotificationSettings = {
+export const defaultExternalNotificationSettings = {
   delivery: {
     enable: false,
     sendWhenComplete: true,
@@ -388,8 +388,8 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     detailLevel: 'detailed',
     includeFishingStats: true,
   },
-  configs: [],
-};
+  configs: [] as ExternalNotificationConfig[],
+} satisfies ExternalNotificationSettings;
 
 /** Windows HDR 画面兼容采集模式（仅影响助手内部采集，不修改系统或游戏 HDR）。 */
 export type HdrCaptureMode = 'auto' | 'force' | 'off';
