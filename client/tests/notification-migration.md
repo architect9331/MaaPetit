@@ -14,5 +14,6 @@
 | 7、8 | subscriptionNotification.test.ts 撤权与换绑，automatic_targets.rs 的 queued_targets_keep_only_their_original_grants_at_submission、revocation_during_destination_lookup_wins_over_a_stale_snapshot | 浏览器把微信追加到宿主计划 |
 | aggregatorItemSubscriptions.test.ts 渠道筛选、notificationConfig.test.ts 保留 ID | subscription_notifications.rs 的 legacy_and_reserved_ids_round_trip_through_plan_and_dispatch、desk_subscription_submits_the_batch_once_through_the_host 及 automatic_targets.rs 的 locked_header_and_disabled_channel_are_ineligible | 本地渠道列表决定能否投递。配置加载、保存和编辑器校验保留 |
 
-改前：业务断言 → 浏览器旧构造器和分发器  
+改前：业务断言 → 浏览器旧构造器和分发器
+
 改后：业务断言 → 宿主报告与授权检查、订阅计划、真实手测 IPC
