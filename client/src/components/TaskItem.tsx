@@ -2273,7 +2273,7 @@ export function TaskDetailPanel({
 
   return (
     <FloatingScroll className="mp-pane-scroll px-3 py-4 md:px-5 md:py-5 lg:px-8 lg:py-6 @container">
-      <div className="w-full flex flex-col gap-4 md:gap-5">
+      <div className="mp-flow-content w-full flex flex-col gap-4 md:gap-5">
         {isMobile && (
           <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 p-1.5 rounded-panel border border-border bg-bg-panel/70">
             <button

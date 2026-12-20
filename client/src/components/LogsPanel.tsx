@@ -370,7 +370,7 @@ export function LogsPanel({
         <div
           className={clsx(
             'h-10 flex items-center justify-between gap-3 shrink-0 select-none',
-            isMobile ? 'px-3' : 'pl-[var(--mp-page-gutter)] pr-4',
+            isMobile ? 'px-3' : 'mp-flow-logs-head pl-[var(--mp-page-gutter)] pr-4',
           )}
         >
           <button
@@ -571,7 +571,7 @@ export function LogsPanel({
           style={drawerMode && drawerOpen && drawerHeight ? { height: `${drawerHeight}px` } : undefined}
           className={clsx(
             'min-h-0 overflow-y-auto pr-4 py-3 font-mono text-body leading-5',
-            drawerMode ? 'pl-[var(--mp-page-gutter)]' : 'pl-4',
+            drawerMode ? 'mp-flow-logs-body pl-[var(--mp-page-gutter)]' : 'pl-4',
             drawerMode
               ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-bg-elevated')
               : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
