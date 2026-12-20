@@ -334,7 +334,7 @@ export interface QqBotNotificationConfig {
 
 /**
  * Server酱 Max：SendKey 格式为 scx-<uid>-...，专属推送地址由 UID 自动解析，
- * 不需要也不允许在界面填写自定义 URL。SendKey 落盘加密，日志与摘要不展示完整值。
+ * 不需要也不允许在界面填写自定义 URL。SendKey 落盘加密，摘要仅显示配置状态。
  */
 export interface ServerChanMaxNotificationConfig {
   id: string;

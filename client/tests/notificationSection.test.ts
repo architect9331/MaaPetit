@@ -342,11 +342,11 @@ it('validates and summarizes ServerChan Max without exposing the SendKey', () =>
   expect(isChannelConfigured({ type: 'serverChanMax', sendKey: key })).toBe(true);
   expect(isChannelConfigured({ type: 'serverChanMax', sendKey: 'bad-key' })).toBe(false);
   expect(inspectChannel({ type: 'serverChanMax', sendKey: ` ${key} ` }))
-    .toEqual({ summary: 'UID 475415 · SendKey …UvWx' });
+    .toEqual({ summary: undefined });
   expect(inspectChannel({ type: 'serverChanMax', sendKey: '' })).toEqual({ issue: 'missing' });
   expect(isChannelConfigured({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` })).toBe(true);
   expect(inspectChannel({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` }))
-    .toEqual({ summary: 'UID 12345678901234567890 · SendKey …UvWx' });
+    .toEqual({ summary: undefined });
   for (const sendKey of [
     'bad-key',
     'sct-475415-AbCdEfGhIjKlMnOpQrStUvWx',
@@ -368,8 +368,8 @@ it('renders ServerChan Max summaries and issues without leaking the key', () => 
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain(i18n.t('notification.channelServerChanMax'));
-    expect(markup).toContain('UID 475415');
-    expect(markup).not.toContain('AbCdEfGhIjKlMnOpQrStUvWx');
+    expect(markup).toContain(i18n.t('notification.channelConfigured'));
+    expect(markup).not.toMatch(/475415|UvWx|ft07\.com/);
     expect(markup).toContain('aria-haspopup="menu"');
   } finally {
     settings.serverchan = 'invalid';
