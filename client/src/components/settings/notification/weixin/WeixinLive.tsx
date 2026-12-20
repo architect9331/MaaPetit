@@ -167,6 +167,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
       )}
       {id && (testing || feedback || result) && (
         <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
+          <span className="font-medium">{t('notification.lastSendTest')} · </span>
           {testing ? t('notification.testSending') : result && (
             <DeliveryReceipt result={result} feedback={feedback} />
           )}

@@ -140,6 +140,7 @@ impl Pending {
 }
 
 struct ActiveBinding {
+    recipient: String,
     automatic: bool,
     consent_revision: u64,
     // Prepared requests only borrow the current grant. Revocation, replacement
@@ -171,13 +172,24 @@ pub fn binding_epoch() -> u64 {
     BINDING_EPOCH.load(Ordering::Relaxed)
 }
 
+mod view;
+pub use view::{observe, snapshot};
+
 // Never block the UI or an async worker on a credential service or its session lock.
 async fn transaction<T: Send + 'static>(
     operation: impl FnOnce(&mut Sessions) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(move || {
         let mut state = STATE.lock().map_err(|_| CHANGED)?;
-        operation(&mut state)
+        let epoch = binding_epoch();
+        let grant = state.active.as_ref().map(|active| active.consent_revision);
+        let result = operation(&mut state);
+        let change = if epoch != binding_epoch() || grant != state.active.as_ref().map(|active| active.consent_revision) {
+            view::record(state.active.as_ref(), result.as_ref().err().copied())
+        } else { None };
+        drop(state);
+        if let Some(change) = change { view::publish(change); }
+        result
     })
     .await
     .map_err(|_| CHANGED)?
@@ -235,6 +247,7 @@ impl Sessions {
         self.pending = None;
         bump_binding_epoch();
         self.active = Some(ActiveBinding {
+            recipient: masked_owner(&binding.owner),
             automatic: binding.automatic,
             consent_revision: 0,
             consent: Arc::new(()),
@@ -741,11 +754,12 @@ async fn suspend_active(id: &str) {
                 store.verified(&identity)?;
                 store.suspend()
             })?;
+            return Err(REVOKED);
         }
         Ok(())
     })
     .await;
-    if suspended.is_err() {
+    if suspended.is_err() && suspended != Err(REVOKED) {
         log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
     }
 }
@@ -1283,6 +1297,7 @@ mod tests {
             consent: Arc::new(()),
             automatic: true,
             id: "bound".into(),
+            recipient: String::new(),
             identity: [0; 32],
         };
         let first = binding.automatic_handle();
@@ -1310,7 +1325,8 @@ mod tests {
                 consent: Arc::new(()),
                 automatic: false,
                 id: "old".into(),
-                identity: [0; 32],
+                recipient: String::new(),
+            identity: [0; 32],
             }),
             pending: None,
         };

@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useSyncExternalStore } from 'react';
 
@@ -21,7 +22,9 @@ function recoveryMessage(error: unknown) {
 const empty = { recipient: '', id: '', automatic: false, error: '', busy: false };
 let state = empty;
 type ExpiredCandidate = { code: 'candidate_expired' };
-let inFlight: { snapshot: typeof empty; invalidation?: string } | undefined;
+type HostView = { host: string; version: number; binding: Session | null; error: string | null };
+let latest: HostView | undefined;
+let inFlight: { snapshot: typeof empty; invalidation?: string; view?: HostView } | undefined;
 const listeners = new Set<() => void>();
 
 function publish(next: typeof state) {
@@ -101,8 +104,59 @@ async function update(operation: () => Promise<Session | ExpiredCandidate | null
     publish({ ...empty, error: recoveryMessage(error) ?? 'recover' });
     return false;
   } finally {
-    if (inFlight === pending) inFlight = undefined;
+    if (inFlight === pending) {
+      inFlight = undefined;
+      if (pending.view) applyView(pending.view);
+    }
   }
+}
+
+// Only an authoritative read may establish a new host after a restart.
+export function acceptWeixinView(view: HostView, read = false) {
+  if (latest?.host !== view.host && !read) return;
+  if (latest?.host === view.host && latest.version >= view.version) return;
+  latest = view;
+  if (inFlight) inFlight.view = view;
+  else applyView(view);
+}
+
+function applyView({ binding, error }: HostView) {
+  publish(error ? { ...empty, error: recoveryMessage(error) ?? 'recover' } : { ...empty, ...binding });
+}
+
+let watching: Promise<boolean> | undefined;
+export function watchWeixinSession() {
+  return watching ??= connect().catch(() => {
+    watching = undefined;
+    return false;
+  });
+}
+
+async function connect() {
+  // Queue changes until we know which host owns this window.
+  let pending: HostView[] | undefined = [];
+  const stop = await listen<HostView>('wx-session', ({ payload }) => {
+    if (pending) pending.push(payload);
+    else acceptWeixinView(payload);
+  });
+  let generation = 0;
+  async function read() {
+    const current = ++generation;
+    const view = await invoke<HostView>('wx_snapshot');
+    if (current === generation) acceptWeixinView(view, true);
+  }
+  try {
+    await read();
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  pending.forEach(view => acceptWeixinView(view));
+  pending = undefined;
+  // One listener per main window. Focus recovery never reopens the vault.
+  window.addEventListener('focus', () => { void read().catch(() => undefined); });
+  if (latest?.version === 0) return restoreWeixinSession();
+  return !state.error;
 }
 
 export function restoreWeixinSession() {
