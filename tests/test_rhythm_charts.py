@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import tempfile
 import unittest
 from collections import defaultdict
 from pathlib import Path
+from unittest import mock
 
 from maapetit.agent import rhythm_charts
 from tests.rhythm_audio_debug import charts as chart_io
+from tests.rhythm_audio_debug import media
 
 ROOT = Path(__file__).resolve().parents[1]
 CHARTS = ROOT / "resource" / "audio" / "rhythm" / "charts.json"
@@ -144,6 +147,37 @@ class ChartModelTest(unittest.TestCase):
         self.assertEqual(rhythm_charts.count_in_beats([dataclasses.replace(chart, count_in=[-0.98])]), ())
         halves = dataclasses.replace(chart, count_in=[-0.98, -0.49])
         self.assertEqual(rhythm_charts.count_in_beats([halves]), (-1.0, -0.5, 0.0))
+
+
+class DebugAudioCacheTest(unittest.TestCase):
+    """The debug UI reuses the audio it extracted only while its sources are unchanged."""
+
+    def test_the_audio_cache_follows_its_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "rec.mp4"
+            video.write_bytes(b"v" * 2048)
+            other = root / "other.m4a"
+            other.write_bytes(b"a" * 2048)
+            cache = root / "rec_rhythm_debug"
+            out = cache / "audio_48k_mono.wav"
+
+            def extract(_ffmpeg: str, _args: list[str], target: Path) -> None:
+                target.write_bytes(b"w" * 2048)
+
+            with mock.patch.object(media, "run_ffmpeg", side_effect=extract) as run:
+                self.assertEqual(media.ensure_audio(video, cache, "ffmpeg"), out)
+                self.assertEqual(media.ensure_audio(video, cache, "ffmpeg"), out)
+                self.assertEqual(run.call_count, 1)    # the second call reused the cache
+                # Another --audio source, or a replaced recording, extracts again.
+                media.ensure_audio(video, cache, "ffmpeg", other)
+                self.assertEqual(run.call_count, 2)
+                self.assertIn(str(other), run.call_args.args[1])
+                media.ensure_audio(video, cache, "ffmpeg")
+                self.assertEqual(run.call_count, 3)
+                video.write_bytes(b"v" * 4096)
+                media.ensure_audio(video, cache, "ffmpeg")
+                self.assertEqual(run.call_count, 4)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,9 @@ Tunables / conventions
 ----------------------
 - Audio cache: 48 kHz mono ``pcm_f32le`` -> ``audio_48k_mono.wav``, from the recording
   or, when it has no audio track, from a same-name ``.m4a``/``.aac``/... next to it.
+  ``audio_48k_mono.source.json`` records the candidate sources it was made from (path,
+  size, mtime); the cache is reused only while the candidates are exactly those, so
+  switching ``--audio`` or replacing a file extracts again.
 - Proxy: 960 wide @30 fps -> ``proxy_960_30.mp4`` (4K120 source decodes too slowly).
 - Cache dir: ``<video_stem>_rhythm_debug/`` next to the recording. ffmpeg writes a
   ``.part`` file that replaces the cache only when complete, so an interrupted run never
@@ -12,6 +15,7 @@ Tunables / conventions
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -78,8 +82,9 @@ def ensure_audio(
         return audio
     sources = [audio] if audio is not None else audio_sources(video)
     out = cache_dir / "audio_48k_mono.wav"
-    newest = max(p.stat().st_mtime for p in sources)
-    if out.is_file() and out.stat().st_size > 1024 and out.stat().st_mtime >= newest:
+    record = cache_dir / "audio_48k_mono.source.json"
+    stamp = _source_stamp(sources)
+    if out.is_file() and out.stat().st_size > 1024 and _read_stamp(record) == stamp:
         return out
     if not ffmpeg:
         raise RuntimeError(
@@ -92,11 +97,28 @@ def ensure_audio(
         error = run_ffmpeg(ffmpeg, ["-i", str(source), "-vn", "-ac", "1", "-ar", "48000",
                                     "-c:a", "pcm_f32le"], out)
         if error is None:
+            record.write_text(json.dumps(stamp, ensure_ascii=False), encoding="utf-8")
             return out
         errors.append(f"{source.name}: {error}")
     if audio is not None:
         raise RuntimeError("无法从指定的音频抽取声音：" + " | ".join(errors))
     raise RuntimeError("录屏里没有可用的音轨，旁边也没有同名音频（.m4a 等）：" + " | ".join(errors))
+
+
+def _source_stamp(sources: list[Path]) -> list[list[object]]:
+    """Path, size and mtime of each candidate audio source, in order."""
+    stamp: list[list[object]] = []
+    for path in sources:
+        st = path.stat()
+        stamp.append([str(path.resolve()), st.st_size, st.st_mtime_ns])
+    return stamp
+
+
+def _read_stamp(record: Path) -> object:
+    try:
+        return json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def ensure_proxy(

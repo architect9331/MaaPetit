@@ -143,7 +143,7 @@ uv run python -m tests.rhythm_audio_debug --video "path/to/recording.mp4" --star
 - `audio_48k_mono.wav`：抽取的音频；
 - `proxy_960_30.mp4`：预览代理（4K120 直接解码太慢）。
 
-录屏或同名音频比缓存新时自动重建；删掉该目录也会重建。
+音频缓存旁的 `audio_48k_mono.source.json` 记着抽取时的候选来源（路径、大小、修改时间），来源有任何变化（换了 `--audio`、替换了录屏或同名音频）都会重新抽取；预览代理在录屏比它新时重建。删掉该目录也会重建。
 
 ## 文件
 
