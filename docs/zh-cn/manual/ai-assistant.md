@@ -48,5 +48,7 @@ MaaPetit 客户端本体不内置任何大语言模型，不会在后台调用�
 | `set_task_option` | 写入 | 修改指定配置页下某条任务的参数值 |
 | `set_game_keys` | 写入 | 修改全局游戏键位选项（如 `GameKey_Skip`） |
 
+在同一配置页按名称查询或修改任务时，如果有多条同名任务，`get_task_options`、`set_task_enabled` 和 `set_task_option` 会列出各条的 `id` 和 `index`。确认目标后，保留 `page` 和 `task`，再传入 `task_id` 或 `index`。按 `get_setup_status` 返回的可见队列从 `0` 开始计数，隐藏任务不占位置。
+
 > [!NOTE]
 > 删除已读飞件等不可恢复选项、游戏内的实际画面比例（16:9 或 16:10）以及各玩法的解锁进度，配套 Skill 约定必须交由你本人确认后再写入。如果你想自己开发接入脚本或查阅完整的 JSON-RPC 2.0 输入输出结构，请参阅协议文档中的 [MCP 工具协议](../protocol/mcp-protocol.md)。

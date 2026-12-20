@@ -110,9 +110,13 @@
 
 查询指定任务的全部可调选项（会自动递归展开 `cases[].option` 下的嵌套子选项），提供 `page` 时一并返回该配置页中已保存的值。
 
+在同一配置页按名称查询或修改任务时，如果有多条同名任务，`get_task_options`、`set_task_enabled` 和 `set_task_option` 会列出各条的 `id` 和 `index`。确认目标后，保留 `page` 和 `task`，再传入 `task_id` 或 `index`。按 `get_setup_status` 返回的可见队列从 `0` 开始计数，隐藏任务不占位置。多个条件必须指向同一条任务。匹配失败时不会写入配置或生成备份。
+
 - **请求参数**：
   - `task`（`string`，必填）：来自 `list_tasks` 的任务名。
-  - `page`（`string`，可选）：来自 `get_setup_status` 的配置页名称（或配置页 `id`）。
+  - `page`（`string`，可选）为配置页名称或 `id`。使用 `task_id` 或 `index` 时必填。
+  - `task_id`（`string`，可选）为目标任务的 `id`。
+  - `index`（`integer`，可选）为目标任务在当前可见队列中的位置，从 `0` 开始。
 - **返回字段**：
   - `options`（`array`）：每项含 `key`、`type`、`label`、`description`；`select` / `checkbox` 附带 `cases: [{name, label}]` 与 `default`；`switch` 附带 `default`（`"Yes"` 或 `"No"`）；`input` / `hotkey` 附带 `fields: [{name, label, default, format}]`（敏感输入字段额外标记 `"password": true`）。
   - `current`（`object`，仅传入 `page` 时返回）：该配置页下此任务当前已显式保存的 `optionValues` 子集；返回前会剥离 `encryptedValues` 密文，已配置的敏感字段在 `values` 中以 `"[REDACTED]"` 脱敏展示，并附带 `configuredSecrets` 布尔状态映射。
@@ -136,6 +140,7 @@
 - **请求参数**：
   - `page`（`string`，必填）：配置页名称（或 `id`）。
   - `task`（`string`，必填）：任务名（如 `"claim_mail"` 或 `"start_game"`）。
+  - `task_id`（`string`，可选）或 `index`（`integer`，从 `0` 开始）用于指定可见队列中的一项。同名时至少提供一个，所有条件必须一致。
   - `enabled`（`boolean`，必填）：`true` 为勾选，`false` 为取消。
 - **返回字段**：`{"task": "<task>", "enabled": <bool>, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。
 - **常见报错**：软件正在运行、配置页无此任务（需先调 `add_task`）、`enabled` 非布尔类型。
@@ -211,6 +216,7 @@
 - **请求参数**：
   - `page`（`string`，必填）：配置页名称（或 `id`）。
   - `task`（`string`，必填）：任务名。
+  - `task_id`（`string`，可选）或 `index`（`integer`，从 `0` 开始）用于指定可见队列中的一项。同名时至少提供一个，所有条件必须一致。
   - `option`（`string`，必填）：该任务（含嵌套子选项）关联的选项键名，如 `"CoastalFishing_TargetQuality"`。
   - `value`（`boolean | string | string[] | object`，必填）：普通 JSON 值（`switch` 传布尔值，`select` 传 `case` 名，`checkbox` 传 `case` 名数组，`input` 传 `{字段名: 字符串}` 对象）。
 - **返回字段**：`{"option": "<option>", "stored": <脱敏后的落盘对象>, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。

@@ -75,4 +75,6 @@ When `--allow-write` is enabled, three local safeguards protect `config/mxu-MaaP
 | `set_task_option` | Write | Updates a task option (`boolean` for `switch`, case string for `select`, case list for `checkbox`, field dict for `input`/`hotkey`) |
 | `set_game_keys` | Write | Updates global `GameKey_*` bindings (currently `GameKey_Skip`) |
 
+If a task name matches several entries on a page, `get_task_options`, `set_task_enabled` and `set_task_option` report the matching IDs and positions. Confirm which copy to use, keep `page` and `task`, and pass `task_id` or `index`. Count from zero in the visible queue returned by `get_setup_status`. Hidden tasks do not count.
+
 For complete JSON-RPC request/response payloads and argument schemas, see [MCP Tool Protocol](../protocol/mcp-protocol.md).

@@ -75,9 +75,13 @@ Lists all user-visible task presets declared in `interface.json` (including impo
 
 Returns the recursive option tree (including child options nested under `cases[].option`) for one visible task, plus current saved values when `page` is supplied.
 
+If a task name matches several entries on a page, `get_task_options`, `set_task_enabled` and `set_task_option` report the matching IDs and positions. Confirm which copy to use, keep `page` and `task`, and pass `task_id` or `index`. Count from zero in the visible queue returned by `get_setup_status`. Hidden tasks do not count. All supplied selectors must match the same task. A failed match leaves the configuration and backups untouched.
+
 - **Arguments**:
   - `task` (`string`, **required**): task name from `list_tasks`.
-  - `page` (`string`, optional): config page `name` or `id` from `get_setup_status`.
+  - `page` (`string`) accepts a page name or ID. It is required only when using `task_id` or `index`.
+  - `task_id` (`string`, optional) identifies the saved task by ID.
+  - `index` (`integer`, optional) selects its zero-based position in the visible queue.
 - **Returns**:
   - `options` (`array`): each item includes `key`, `type` (`select`, `switch`, `checkbox`, `input`, or `hotkey`), `label`, `description`, plus `cases` and `default` (for `select`/`checkbox`), `default` (for `switch`), or `fields` (`name`, `label`, `default`, `format`, and `"password": true` for secret inputs).
   - `current` (`object`, present when `page` is passed): saved `optionValues` entries for this task on that page, with `encryptedValues` stripped, configured secret fields masked as `"[REDACTED]"` in `values`, and a `configuredSecrets` boolean map attached.
@@ -107,6 +111,7 @@ Enables or disables an existing task entry on a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): `taskName` already present on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `enabled` (`boolean`, **required**): `true` or `false` (non-booleans raise `ToolError`).
 - **Returns**: `{"task": "<task>", "enabled": true|false, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
@@ -176,6 +181,7 @@ Updates one option value on a task within a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): task name on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `option` (`string`, **required**): option key belonging to `task` (including nested `cases[].option` keys).
   - `value` (`boolean | string | string[] | object`, **required**): plain JSON value converted by `checked_value()`:
     - `switch`: `true` or `false` -> stored as `{"type": "switch", "value": bool}`.

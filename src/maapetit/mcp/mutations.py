@@ -6,6 +6,7 @@ from .task_schema import (
     task_definitions,
     option_keys,
     _visible_task_entries,
+    _locate_task,
     _summarize_page_tasks,
     _find_duplicates,
     _new_task_id,
@@ -25,10 +26,11 @@ def set_task_enabled(args):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
-    definition = task_definitions(interface).get(task_name)
+    definitions = task_definitions(interface)
+    definition = definitions.get(task_name)
     if not definition or not visible(definition):
         raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
-    task = task_of(page, task_name)
+    task = task_of(page, task_name, definitions, task_id=args.get("task_id"), index=args.get("index"))
     if not isinstance(args["enabled"], bool):
         raise ToolError("enabled 需要 true 或 false。")
     task["enabled"] = args["enabled"]
@@ -77,49 +79,8 @@ def remove_task(args):
     else:
         target_name = None
 
-    if raw_task_id is not None and (not isinstance(raw_task_id, str) or not raw_task_id.strip()):
-        raise ToolError("task_id 需要是非空字符串。")
-
-    if raw_index is not None and (isinstance(raw_index, bool) or not isinstance(raw_index, int)):
-        raise ToolError("index 需要是整数。")
-
-    raw_tasks = page.setdefault("tasks", [])
-    visible_entries = _visible_task_entries(page, definitions)
-    if not visible_entries:
-        raise ToolError(f"配置页「{page.get('name')}」当前没有可移除的任务。")
-
-    if raw_index is not None and (raw_index < 0 or raw_index >= len(visible_entries)):
-        raise ToolError(
-            f"index {raw_index} 越界，配置页「{page.get('name')}」共有 {len(visible_entries)} 个可见任务"
-            f"（合法范围 0..{len(visible_entries) - 1}）。"
-        )
-
-    candidates = list(enumerate(visible_entries))
-    if raw_index is not None:
-        candidates = [item for item in candidates if item[0] == raw_index]
-    if raw_task_id is not None:
-        candidates = [item for item in candidates if item[1][1].get("id") == raw_task_id]
-    if target_name is not None:
-        candidates = [
-            item for item in candidates
-            if canonical_task_name(item[1][1].get("taskName")) == target_name
-        ]
-
-    if not candidates:
-        raise ToolError(
-            f"在配置页「{page.get('name')}」中找不到匹配条件的任务；请核对当前任务队列后再重试。"
-        )
-    if len(candidates) > 1:
-        matched = [
-            {"index": vis_idx, "id": entry.get("id"), "task": canonical_task_name(entry.get("taskName"))}
-            for vis_idx, (_, entry) in candidates
-        ]
-        raise ToolError(
-            f"配置页「{page.get('name')}」存在多个同名任务 {target_name}，请改用 task_id 或 index 精确定位：{matched}"
-        )
-
-    vis_idx, (raw_idx, _) = candidates[0]
-    removed = raw_tasks.pop(raw_idx)
+    vis_idx, raw_idx, removed = _locate_task(page, definitions, target_name, raw_task_id, raw_index)
+    page["tasks"].pop(raw_idx)
     return {
         "page": page.get("name"),
         "removed": {
@@ -340,7 +301,8 @@ def set_task_option(args):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
-    definition = task_definitions(interface).get(task_name)
+    definitions = task_definitions(interface)
+    definition = definitions.get(task_name)
     if not definition or not visible(definition):
         raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
     allowed = []
@@ -348,7 +310,7 @@ def set_task_option(args):
         option_keys(key, interface["options"], allowed)
     if args["option"] not in allowed:
         raise ToolError(f"任务 {task_name} 没有选项 {args['option']}。可用选项：{allowed}")
-    task = task_of(page, task_name)
+    task = task_of(page, task_name, definitions, task_id=args.get("task_id"), index=args.get("index"))
     option_def = interface["options"][args["option"]]
     existing = task.get("optionValues", {}).get(args["option"])
     value = checked_value(args["option"], option_def, args["value"], existing=existing)

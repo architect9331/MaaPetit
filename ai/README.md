@@ -39,6 +39,8 @@ MaaPetit 不内置模型。使用 Codex、Claude Code 等工具的用户，可�
 | `set_task_option` | 写入 | 修改任务选项 |
 | `set_game_keys` | 写入 | 修改全局游戏键位 |
 
+在同一配置页按名称查询或修改任务时，如果有多条同名任务，`get_task_options`、`set_task_enabled` 和 `set_task_option` 会列出各条的 `id` 和 `index`。确认目标后，保留 `page` 和 `task`，再传入 `task_id` 或 `index`。按 `get_setup_status` 返回的可见队列从 `0` 开始计数，隐藏任务不占位置。
+
 选项值使用普通 JSON：`switch` 传布尔值，`select` 传 case 名，`checkbox` 传 case 名数组，`input` 传字段名到字符串的对象。工具的错误信息是给用户看的，可以直接转述。
 
 ## 交互约定
