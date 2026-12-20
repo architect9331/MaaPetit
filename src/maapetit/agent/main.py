@@ -55,6 +55,7 @@ import maapetit.agent.action.start_game
 import maapetit.agent.action.tree_chopping
 import maapetit.agent.next.wiring.cooking_inventory_scan  # refactored edition (maapetit.agent.next)
 import maapetit.agent.next.wiring.cooking_recipe_scan  # refactored edition (maapetit.agent.next)
+import maapetit.agent.next.wiring.cooking_auto_cook  # refactored edition (maapetit.agent.next)
 import maapetit.agent.recognition.ui_template
 
 

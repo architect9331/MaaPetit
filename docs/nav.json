@@ -293,8 +293,8 @@
           "file": "develop/cooking-framework.md",
           "title": { "zh-cn": "料理功能统一框架", "en-us": "Cooking Framework" },
           "description": {
-            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）。",
-            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned)."
+            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）；附采用重构版后可以删除的旧代码清单。",
+            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned), with a list of the old code that can go once it is adopted."
           }
         },
         {

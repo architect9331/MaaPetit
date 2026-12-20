@@ -12,6 +12,7 @@ import { getMxuSpecialTask, isMxuSpecialTask } from '@/types/specialTasks';
 import type { TFunction } from 'i18next';
 import { findSwitchCase } from './optionHelpers';
 import { parseSteps, validStep } from './movementSteps';
+import { cookingOptionInvalid, cookingOptionKind } from './cookingPlanOption';
 
 export interface InputOptionViolation {
   optionKey: string;
@@ -38,6 +39,7 @@ export function normalizeInputFieldValue(raw: unknown): string {
 export function getInputFieldPatternError(input: InputItem, rawValue: unknown): boolean {
   const value = normalizeInputFieldValue(rawValue);
   if (input.input_type === 'movement_steps') return !parseSteps(value)?.every(validStep);
+  if (cookingOptionKind(input)) return cookingOptionInvalid(input, value);
   if (!input.verify || !value) return false;
   try {
     return !new RegExp(input.verify).test(value);
