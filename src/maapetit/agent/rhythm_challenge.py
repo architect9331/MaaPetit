@@ -79,7 +79,13 @@ class SignupTargets:
 
     def __init__(self):
         self.sizes: list[Frame] = []
-        for filename in ("signup_sign.png", "signup_sign_stage.png", "signup_sign_plaza.png"):
+        for filename in (
+            "signup_sign.png",
+            "signup_sign_stage.png",
+            "signup_sign_plaza.png",
+            "signup_sign_stage_face.png",
+            "signup_sign_stage_board.png",
+        ):
             path = RESOURCE / "image" / "rhythm" / filename
             source = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
             for width in (12, 15, 19, 24, 30, 38, 48, 60, 76, 96, 120):
