@@ -11,6 +11,7 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.glen_food import Dish, ScanCursor, Unreadable, filter_food, grid, inspect, normalize, picker_open, require, selected
+from maapetit.agent.glen_food_view import ShopView
 from maapetit.agent.glen_sell_vision import is_glen_sell_screen
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
@@ -38,7 +39,8 @@ def report(params: dict[str, Any], **details: object) -> None:
     write_json(path, {"request": params.get("request"), **details})
 
 
-def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
+def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
+    rt = ShopView(runtime)
     root = app_root()
     path = data_directory(root) / "config" / "glen-food.json"
     token = params.get("scan")
@@ -82,16 +84,16 @@ def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
                     raise
                 if attempt:
                     skipped += 1
-                    rt.log(f"第 {index+1} 格未计入，{error}")
+                    runtime.log(f"第 {index+1} 格未计入，{error}")
         if selecting and len(dishes) == len(targets):
             break
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
-        rt.log(f"已勾选 {len(dishes)} 格料理，请在游戏中核对后自行出售")
+        runtime.log(f"已勾选 {len(dishes)} 格料理，请在游戏中核对后自行出售")
     else:
         write_json(path, {"scan": token, "time": datetime.now(timezone.utc).isoformat(),
                           "dishes": dishes, "skipped": skipped})
-        rt.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
+        runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
 
 
 @agent_action("maapetit.glen_food")

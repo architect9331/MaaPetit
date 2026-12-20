@@ -226,7 +226,9 @@ def detect_grid_slots(
     warn_template: Frame | None = None,
 ) -> list[GridSlot]:
     """Detect all visible circular inventory slots in the 4-column right-hand grid."""
-    gx, gy, gw, gh = _clamp_roi(frame, GRID_REGION_ROI)
+    extra = max(0, frame.shape[0] - 720)
+    gx, gy, gw, gh = GRID_REGION_ROI
+    gx, gy, gw, gh = _clamp_roi(frame, (gx, gy, gw, gh + extra))
     roi = frame[gy : gy + gh, gx : gx + gw].astype(np.float32)
     non_beige = (np.linalg.norm(roi - _PANEL_BEIGE_BGR, axis=2) > 22.0).astype(np.float32)
     resp = cv2.filter2D(non_beige, cv2.CV_32F, _tile_disk_kernel(), borderType=cv2.BORDER_CONSTANT)
@@ -239,7 +241,7 @@ def detect_grid_slots(
     )
     kept: list[tuple[float, int, int]] = []
     for score, cx, cy in candidates:
-        if not (55 <= cy <= 615 and 895 <= cx <= 1175):
+        if not (55 <= cy <= 615 + extra and 895 <= cx <= 1175):
             continue
         if any(abs(cx - kx) < 42 and abs(cy - ky) < 42 for _, kx, ky in kept):
             continue

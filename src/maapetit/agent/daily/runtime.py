@@ -749,8 +749,12 @@ class Runtime:
         unfiltered: bool = False,
     ) -> list[OCRHit]:
         source = self.capture() if frame is None else frame
-        search = self._search_roi(roi, anchor)
-        image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
+        if anchor == "natural":
+            # Supplied image already has the game's natural pixel proportions.
+            image, ocr_roi, scale_back = source, list(roi), 1.0
+        else:
+            search = self._search_roi(roi, anchor)
+            image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": ocr_roi,
