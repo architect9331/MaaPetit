@@ -39,16 +39,19 @@ def test_trace_write_failure_does_not_stop_task(tmp_path):
 def test_host_back_requires_purple_ears_above_pink_head():
     hsv = np.zeros((270, 640, 3), np.uint8)
     hsv[130:170, 360:420] = (155, 145, 205)
-    detect = rhythm.SignupTargets._host_back
+    detect = rhythm.SignupTargets._host_head
     assert detect(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))[0] is None
     hsv[95:130, 365:375] = hsv[95:130, 400:410] = (132, 190, 200)
-    offset, _ = detect(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-    assert offset == 390/640 - 0.5
+    box, _ = detect(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+    assert box == (360, 130, 60, 40)
 
 
-def test_occlusion_after_turn_widens_view_before_walking(monkeypatch):
+@pytest.mark.parametrize(("offset", "key"), [(-0.25, "left"), (0.25, "right")])
+def test_occlusion_after_turn_widens_view_before_walking(monkeypatch, offset, key):
     runner = object.__new__(rhythm.RhythmChallenge)
-    runner._recently_aligned = False
+    runner._last_target_offset = None
+    runner._search_dx = 150
+    runner._widened_view = False
     runner._foreground_guard = Mock()
     runner.hold_key = Mock()
     runner.scroll = Mock()
@@ -56,13 +59,30 @@ def test_occlusion_after_turn_widens_view_before_walking(monkeypatch):
     turn = Mock(return_value=True)
     monkeypatch.setattr(rhythm, "relative_camera", turn)
     targets = Mock()
-    targets.locate.side_effect = [(-0.12, 0.85), (None, 0.65), (None, 0.65)]
-    for _ in range(3):
+    targets.locate.side_effect = [(offset, 0.85), (None, 0.65), (None, 0.65), (None, 0.65)]
+    for _ in range(4):
         runner._approach_target(targets, np.zeros((10, 10, 3), np.uint8))
     assert turn.call_count == 2
-    assert turn.call_args_list[0].args[1] < 0
-    runner.hold_key.assert_not_called()
+    assert all(call.args[1] * offset > 0 for call in turn.call_args_list)
+    runner.hold_key.assert_called_once_with(key, 0.16)
     runner.scroll.assert_called_once_with(640, 360, dy=-240, steps=2)
+
+
+def test_recent_costume_can_bridge_two_frames_of_head_occlusion():
+    targets = rhythm.SignupTargets()
+    targets.sizes = []
+    hsv = np.zeros((360, 640, 3), np.uint8)
+    hsv[130:170, 360:420] = (155, 145, 205)
+    hsv[95:130, 365:375] = hsv[95:130, 400:410] = (132, 190, 200)
+    frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+    costume = np.random.default_rng(1).integers(0, 256, (16, 24, 3), np.uint8)
+    frame[178:194, 378:402] = costume
+    assert targets.locate(frame)[0] == 390 / 640 - 0.5
+    frame[:] = 0
+    frame[179:195, 348:372] = costume
+    for _ in range(2):
+        assert targets.locate(frame)[0] == 360 / 640 - 0.5
+    assert targets.locate(frame)[0] is None
 
 
 def label(text, x, y):
@@ -317,8 +337,8 @@ def test_narrow_side_profile_can_be_located_on_either_side():
         hsv = np.zeros((270, 640, 3), np.uint8)
         hsv[155:182, x:x + 22] = (153, 135, 167)
         hsv[136:155, x:x + 6] = (140, 125, 155)
-        offset, _ = rhythm.SignupTargets._host_back(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-        assert offset == (x + 11) / 640 - 0.5
+        box, _ = rhythm.SignupTargets._host_head(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+        assert box == (x, 155, 22, 27)
 
 
 def test_settlement_waits_for_world_after_dismissal(monkeypatch):

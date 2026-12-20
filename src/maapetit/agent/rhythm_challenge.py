@@ -77,6 +77,9 @@ class SignupTargets:
     """Find the host on stage or the illustrated sign from the stage and plaza."""
 
     def __init__(self):
+        self.body_patch: Frame | None = None
+        self.body_origin = (0, 0)
+        self.body_misses = 0
         self.sizes: list[Frame] = []
         for filename in ("signup_sign.png", "signup_sign_stage.png", "signup_sign_plaza.png", "stage_host.png"):
             path = RESOURCE / "image" / "rhythm" / filename
@@ -86,14 +89,14 @@ class SignupTargets:
                 self.sizes.append(cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA))
 
     @staticmethod
-    def _host_back(scene: Frame) -> tuple[float | None, float]:
+    def _host_head(scene: Frame) -> tuple[tuple[int, int, int, int] | None, float]:
         # The back of the pink head and the purple ears remain visible when
         # looking away from the stage screen. Reject isolated pink costumes.
         hsv = cv2.cvtColor(scene, cv2.COLOR_BGR2HSV)
         head = cv2.inRange(hsv, np.array([148, 80, 95]), np.array([160, 235, 255]))
         ears = cv2.inRange(hsv, np.array([126, 105, 75]), np.array([148, 255, 255]))
         best = 0.0
-        offset = None
+        box = None
         for x, y, w, h, area in cv2.connectedComponentsWithStats(head)[2][1:]:
             if not (16 <= w < 112 and 0.62*h < w < 2*h and 65 < y < 240):
                 continue
@@ -105,15 +108,38 @@ class SignupTargets:
                 score = float(area / (w*h) * min(1.0, ear_fraction / 0.2))
                 if score > best:
                     best = score
-                    offset = float((x + w/2) / scene.shape[1] - 0.5)
-        return offset, best
+                    box = int(x), int(y), int(w), int(h)
+        return box, best
 
     def locate(self, frame: Frame) -> tuple[float | None, float]:
         # Return horizontal error as a fraction of screen width; retain perspective cues.
         scene = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)[:270]
-        host, coverage = self._host_back(scene)
-        if host is not None:
-            return host, coverage
+        head, coverage = self._host_head(scene)
+        if head is not None:
+            x, y, w, h = head
+            cx = x + w // 2
+            top = y + round(1.2 * h)
+            height = round(0.4 * h)
+            self.body_patch = None
+            # The hat can hide the ears while the costume is still visible.
+            # Only learn from a clear head, never from a tracked patch.
+            if coverage >= 0.45 and top + height <= scene.shape[0]:
+                patch = scene[top:top + height, cx-w//5:cx+w//5]
+                self.body_patch = patch.copy() if patch.std(axis=(0, 1)).max() >= 18 else None
+                self.body_origin = cx, top
+                self.body_misses = 0
+            return cx / 640 - 0.5, coverage
+        if self.body_patch is not None and self.body_misses < 2:
+            self.body_misses += 1
+            cx, top = self.body_origin
+            ph, pw = self.body_patch.shape[:2]
+            left, upper = max(0, cx - 150), max(0, top - 25)
+            region = scene[upper:top + ph + 25, left:cx + 150]
+            scores = cv2.matchTemplate(region, self.body_patch, cv2.TM_CCOEFF_NORMED)
+            _, confidence, _, (x, _) = cv2.minMaxLoc(scores)
+            if confidence >= 0.78:
+                return (left + x + pw / 2) / 640 - 0.5, confidence
+            return None, confidence
         best = 0.0
         offset = None
         for template in self.sizes:
@@ -196,7 +222,10 @@ class RhythmChallenge(Runtime):
         return completed == rounds
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
-        self._recently_aligned = False
+        self._last_target_offset = None
+        self._search_dx = 150
+        self._widened_view = False
+        targets.body_patch = None
         submitted_at: float | None = None
         deadline = task_time.monotonic() + (45 if first else 100)
         while task_time.monotonic() < deadline and not self.stopped:
@@ -259,25 +288,32 @@ class RhythmChallenge(Runtime):
         self._foreground_guard(require_foreground=True)
         session = active_session()
         if session and session.generation != self._viewport_generation:
-            self._recently_aligned = False
+            self._last_target_offset = None
+            targets.body_patch = None
             return
-        # The player can occlude the host during the last part of the turn.
-        # Widen the view and measure again before walking.
-        aligned = self._recently_aligned
-        self._recently_aligned = False
-        if offset is None and aligned:
-            self.scroll(640, 360, dy=-240, steps=2)
-        elif offset is None or abs(offset) > 0.035:
-            dx = 150 if offset is None else round(max(-300, min(300, offset * 1200)))
+        if offset is None and self._last_target_offset is not None:
+            last_offset = self._last_target_offset
+            if not self._widened_view:
+                self._widened_view = True
+                self._trace("目标被遮挡，拉远镜头后重新定位", frame)
+                self.scroll(640, 360, dy=-240, steps=2)
+            else:
+                self._last_target_offset = None
+                key = "left" if last_offset < 0 else "right"
+                self._trace(f"目标仍不可见，短距离侧移 {key} 后重新定位", frame)
+                self.hold_key(key, 0.16)
+            return
+        if offset is not None:
+            self._last_target_offset = offset
+            self._search_dx = -100 if offset < 0 else 100
+        if offset is None or abs(offset) > 0.035:
+            dx = self._search_dx if offset is None else round(max(-300, min(300, offset * 1200)))
             self._trace(f"转向 dx={dx} 匹配度={score:.3f}", frame, repeat=1.0)
             if not relative_camera(self.controller, dx, 0):
                 self.log("节奏挑战：视角调整未成功。", detail=True)
-            elif offset is not None and abs(offset) < 0.23:
-                self._recently_aligned = True
         else:
             self._trace(f"前进 0.22s 偏移={offset:.3f} 匹配度={score:.3f}", frame, repeat=1.0)
             self.hold_key("forward", 0.22)
-            self._recently_aligned = True
 
     def _select_song(self, frame: Frame, screen: Screen) -> bool:
         track = screen.find("星空漫游指北", (75, 80, 445, 565))
