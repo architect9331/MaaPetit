@@ -8,7 +8,6 @@ import { withFieldDefaults } from '@/utils/notificationConfig';
 import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
-import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { normalizeDeliveryResult, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
 import { isChannelLocked } from '@/utils/lockedSecrets';
@@ -29,7 +28,12 @@ async function deliver(
   }
   results.forEach(handleWeixinResult);
   if (results.some(result => !result.success && !(result.type === 'clawbotLive' && result.safeErrorCode === 'weixin_candidate'))) {
-    loggers.app.warn(i18n.t('notificationReport.reportDispatchError'));
+    // Count only known statuses. Never log raw IPC values, target IDs or server text.
+    const count = (status: ChannelDeliveryResult['status']) => results.filter(r => r.status === status).length;
+    loggers.app.warn('notification_batch', {
+      accepted: count('accepted'), failed: count('failed'), partial: count('partial'),
+      unknown: count('unknown'), not_attempted: count('not_attempted'),
+    });
   }
   useAppStore.getState().finishNotificationDispatch(generation, results, source);
   return results.some(({ success }) => success);
