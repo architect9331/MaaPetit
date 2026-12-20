@@ -18,6 +18,11 @@ fn listener(state: &Web) -> Option<(u16, bool)> {
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app_handle.hide();
+        let _ = app_handle.set_dock_visibility(false);
+    }
     super::mac_update::cancel_mac_update();
     if let Some(video) = app_handle.try_state::<super::task_video::VideoHub>() {
         video.shutdown();
@@ -49,8 +54,9 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     super::overlay::close(app_handle);
     // 托盘退出/重启显式带走悬浮小地图；隐藏主窗口到托盘的路径不会调用这里。
     super::minimap::shutdown(app_handle);
-    // 放在最后：正常退出期间锁必须一直有效，否则收尾那几百毫秒里的第二次启动会真的多开。
+    // 服务停止后再放锁。等待遥测期间的新启动不应被转交给即将退出的旧进程。
     release_single_instance_lock(app_handle);
+    maapetit_telemetry::on_app_exit();
 }
 
 /// 幂等释放单实例锁：普通退出与 `restart_app` 在 `cleanup_before_exit` 末尾调用；

@@ -1,8 +1,10 @@
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub(crate) struct Lifecycle {
     requests: Mutex<Requests>,
-    transition: Mutex<()>,
+    transition: Arc<Mutex<()>>,
 }
 
 struct Requests {
@@ -11,13 +13,13 @@ struct Requests {
 }
 
 impl Lifecycle {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             requests: Mutex::new(Requests {
                 latest: 0,
                 exiting: false,
             }),
-            transition: Mutex::new(()),
+            transition: Arc::new(Mutex::new(())),
         }
     }
 
@@ -55,14 +57,41 @@ impl Lifecycle {
         }
     }
 
-    pub(crate) fn exit(&self, finish: impl FnOnce()) {
-        // Invalidate queued requests before waiting for a transition already in progress.
-        self.requests.lock().unwrap().exiting = true;
-        let _transition = self
-            .transition
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        finish();
+    pub(crate) fn exit(&self, timeout: Duration, finish: impl FnOnce() + Send + 'static) {
+        let started = Instant::now();
+        {
+            let mut requests = self.requests.lock().unwrap();
+            if requests.exiting {
+                return;
+            }
+            // Invalidate queued requests before handing off to the shutdown thread.
+            requests.exiting = true;
+        }
+
+        // A settings change may already be dropping the Sentry transport. Include
+        // that wait in the same budget and never join the worker after a timeout.
+        let transition = Arc::clone(&self.transition);
+        let (done, completion) = mpsc::channel();
+        if let Err(err) = thread::Builder::new()
+            .name("telemetry-shutdown".into())
+            .spawn(move || {
+                let _transition = transition.lock().unwrap_or_else(|err| err.into_inner());
+                finish();
+                let _ = done.send(());
+            })
+        {
+            log::warn!("[telemetry] 无法启动退出收尾线程: {err}");
+            return;
+        }
+        match completion.recv_timeout(timeout.saturating_sub(started.elapsed())) {
+            Ok(()) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                log::warn!("[telemetry] 退出收尾超过 {timeout:?}，不再等待");
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                log::warn!("[telemetry] 退出收尾线程异常结束");
+            }
+        }
     }
 }
 
@@ -70,11 +99,9 @@ impl Lifecycle {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::{Duration, Instant};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
+    const EXIT_BUDGET: Duration = Duration::from_millis(50);
 
     #[test]
     fn latest_request_wins_when_workers_run_out_of_order() {
@@ -157,7 +184,34 @@ mod tests {
     }
 
     #[test]
-    fn exit_waits_for_active_transition_and_cancels_other_requests() {
+    fn exit_waits_for_normal_shutdown_off_the_calling_thread() {
+        let lifecycle = Lifecycle::new();
+        let (finished, result) = mpsc::channel();
+        lifecycle.exit(TIMEOUT, move || {
+            finished.send(thread::current().id()).unwrap();
+        });
+        assert_ne!(result.try_recv().unwrap(), thread::current().id());
+    }
+
+    #[test]
+    fn exit_does_not_wait_indefinitely_or_start_a_second_shutdown() {
+        let lifecycle = Lifecycle::new();
+        let (resume, blocked) = mpsc::channel();
+        let (finished, result) = mpsc::channel();
+        lifecycle.exit(EXIT_BUDGET, move || {
+            let _ = finished.send(blocked.recv_timeout(TIMEOUT));
+        });
+
+        // Simulate a second exit notification while the transport is still stuck.
+        let (duplicate, repeated) = mpsc::channel();
+        lifecycle.exit(EXIT_BUDGET, move || duplicate.send(()).unwrap());
+        let _ = resume.send(());
+        assert_eq!(result.recv_timeout(TIMEOUT), Ok(Ok(())));
+        assert_eq!(repeated.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn exit_times_out_without_overtaking_an_active_transition_or_accepting_new_requests() {
         let lifecycle = Lifecycle::new();
         let first = lifecycle.request(|| {}).unwrap();
         let (started, wait_for_start) = mpsc::channel();
@@ -179,14 +233,10 @@ mod tests {
                     },
                 );
             });
-            wait_for_start.recv().unwrap();
+            wait_for_start.recv_timeout(TIMEOUT).unwrap();
             let queued = lifecycle.request(|| {}).unwrap();
-            scope.spawn(move || lifecycle.exit(|| transitions.send("exit").unwrap()));
-            let deadline = Instant::now() + TIMEOUT;
-            while !lifecycle.requests.lock().unwrap().exiting && Instant::now() < deadline {
-                thread::yield_now();
-            }
-            assert!(lifecycle.requests.lock().unwrap().exiting);
+            lifecycle.exit(EXIT_BUDGET, move || transitions.send("exit").unwrap());
+            assert_eq!(order.try_recv(), Err(mpsc::TryRecvError::Empty));
             assert_eq!(lifecycle.request(|| panic!("published during exit")), None);
             resume.send(()).unwrap();
             lifecycle.reconcile::<()>(
@@ -196,6 +246,7 @@ mod tests {
                 |_| panic!("started after exit"),
             );
         });
-        assert_eq!(order.into_iter().collect::<Vec<_>>(), ["init", "exit"]);
+        assert_eq!(order.recv_timeout(TIMEOUT).unwrap(), "init");
+        assert_eq!(order.recv_timeout(TIMEOUT).unwrap(), "exit");
     }
 }
