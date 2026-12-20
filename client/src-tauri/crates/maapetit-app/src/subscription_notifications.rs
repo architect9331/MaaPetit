@@ -282,7 +282,16 @@ mod tests {
         plans.0.insert(SubscriptionKind::Shopping, make_pending());
         assert!(targets[0].1.try_start(|| true, || ()).is_none());
         assert!(plans.take(shopping_token, Instant::now()).is_none());
-        tokio::time::advance(PLAN_LIFETIME - Duration::from_secs(200)).await;
+        let star = make_pending();
+        let star_token = star.token;
+        plans.0.insert(SubscriptionKind::StarOrder, star);
+        let tick = Duration::from_nanos(1);
+        tokio::time::advance(PLAN_LIFETIME - Duration::from_secs(200) - tick).await;
+        assert!(plans.take(star_token, Instant::now()).is_some());
+        tokio::time::advance(tick).await;
+        assert_eq!(Instant::now(), time + PLAN_LIFETIME);
+        assert!(plans.take(price_token, Instant::now()).is_none());
+        tokio::time::advance(tick).await;
         assert!(plans.take(price_token, Instant::now()).is_none());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
