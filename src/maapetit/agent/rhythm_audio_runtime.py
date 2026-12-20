@@ -410,11 +410,11 @@ class RhythmAudioRuntime:
         from the banner when the whoosh is masked (see ``banner_phase``). Without
         ``initial_ts`` the first valid whoosh starts it. ``song`` is the song card read
         before the song: the chart tracker then follows only the charts it names, from
-        their first round when this is the card's first session and it begins on LISTEN
-        within ``SONG_START_SEC`` of the card (``ChartTracker.know``); such a session can
-        also start from the song's 3-2-1 count-in (``count_in_start``), and its banner
-        frames a bar that began ``opening_banner_beat`` earlier (half a beat for the slow
-        songs).
+        their first round when this is the card's first session and it begins within
+        ``SONG_START_SEC`` of the card (``ChartTracker.know``); such a session that begins
+        on LISTEN can also start from the song's 3-2-1 count-in (``count_in_start``), and
+        its banner frames a bar that began ``opening_banner_beat`` earlier (half a beat for
+        the slow songs).
 
         ``False`` also when the capture recorded no sound before the banner (``_silent``:
         a muted game); ``error`` then says so, and the session runs on vision.
@@ -459,11 +459,14 @@ class RhythmAudioRuntime:
                     # The slow songs count half beats: their bar is 8 beeps, not 4.
                     self._beats_per_bar = self.tracker.countdown_counts(found[1])
         if song is not None and self.tracker is not None:
-            from_start = (song.opening and initial_phase == "LISTEN" and initial_ts is not None
+            # Also on a PLAY banner (its LISTEN banner missed): a whoosh start keeps that
+            # round as tracker round 0, a banner start moves the prior to the next one
+            # (``ChartTracker.begin``).
+            from_start = (song.opening and initial_ts is not None
                           and 0.0 <= initial_ts - song.seen_at <= SONG_START_SEC)
             known = self.tracker.know(song.numbers, from_start=from_start)
             bar = self.tracker.tempo()
-            if known and from_start and bar:
+            if known and from_start and bar and initial_phase == "LISTEN":
                 name = self.tracker.known[0].song
                 counts = count_in_beats([c for c in self.tracker.library.charts if c.song == name])
                 if counts:
@@ -830,7 +833,10 @@ class RhythmAudioRuntime:
         banner alone would add its detection delay (different every session) to every
         press. The first banner of a slow song that counts half beats shows half a beat
         into its bar (``_opening_lag``): its window would otherwise hold the cue-shaped
-        sound there and leave the count-in two counts to choose from.
+        sound there and leave the count-in two counts to choose from. A PLAY banner's LISTEN
+        bar began one bar earlier: on the tempo the tracker gives, the whoosh is looked for
+        in the same window there, else anywhere ``PLAY_WHOOSH_MIN_BAR`` to
+        ``PLAY_WHOOSH_MAX_BAR`` before it.
         """
         banner = self.initial_ts
         if banner is None:
@@ -840,7 +846,13 @@ class RhythmAudioRuntime:
             return True
         shown = banner - BANNER_LAG_SEC - self._opening_lag   # when the banner's bar began, about
         play = self.initial_phase == "PLAY"
-        if play:
+        tempo = self.tracker.tempo() if self.tracker is not None and play else None
+        if tempo:
+            # Not across the whole range, where a whoosh-shaped sound of the LISTEN bar
+            # could start the clock.
+            near = [w for w in self.detector.whooshes
+                    if -BANNER_WHOOSH_EARLY <= w - (shown - tempo) <= BANNER_WHOOSH_LATE]
+        elif play:
             near = [w for w in self.detector.whooshes
                     if PLAY_WHOOSH_MIN_BAR <= shown - w <= PLAY_WHOOSH_MAX_BAR]
         else:

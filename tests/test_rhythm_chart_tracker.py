@@ -402,25 +402,45 @@ class TrackerTest(unittest.TestCase):
 
     def test_a_play_banner_start_tracks_from_the_next_round(self) -> None:
         # The session began 30 ms into a PLAY bar; that round's LISTEN bar was not all
-        # heard, so tracker round 0 is the next one.
+        # heard, so tracker round 0 is the next one, also in the card's first session.
         c = chart(3)
-        song = play(c, rounds=6, seed=8)
-        tracker = ChartTracker(LIBRARY)
-        tracker.begin(song.listens[0] + c.bar + 0.03, play=True, approximate=True)
-        t = song.listens[0]
-        while t < song.listens[-1] + 2 * c.bar:
-            song.evidence.final = t
-            tracker.advance(song.evidence, (), [d for d in song.detections if d.t <= t])
-            t += 0.1
-        planned = 0
-        for n, listen in enumerate(song.listens[1:], start=1):
-            plan = tracker.evaluate(listen + 0.03, song.evidence, song.detections)
-            if plan is None:
-                continue
-            planned += 1
-            self.assertEqual((plan.chart_round, plan.tracker_round), (n, n - 1))
-            self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
-        self.assertGreaterEqual(planned, 3)
+        for known in (False, True):
+            with self.subTest(known=known):
+                song = play(c, rounds=6, seed=8)
+                tracker = ChartTracker(LIBRARY)
+                if known:
+                    tracker.know([3], from_start=True)
+                tracker.begin(song.listens[0] + c.bar + 0.03, play=True, approximate=True)
+                t = song.listens[0]
+                while t < song.listens[-1] + 2 * c.bar:
+                    song.evidence.final = t
+                    tracker.advance(song.evidence, (), [d for d in song.detections if d.t <= t])
+                    t += 0.1
+                planned = 0
+                for n, listen in enumerate(song.listens[1:], start=1):
+                    plan = tracker.evaluate(listen + 0.03, song.evidence, song.detections)
+                    if plan is None:
+                        continue
+                    planned += 1
+                    self.assertEqual((plan.chart_round, plan.tracker_round), (n, n - 1))
+                    self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+                self.assertGreaterEqual(planned, 3)
+
+    def test_a_play_banner_start_moves_the_first_round_prior_to_the_next_round(self) -> None:
+        # A countdown before the song, or the card's first session: the song's first round
+        # is the one the session began in, tracker round 0 from a whoosh and the round
+        # before it from a PLAY banner.
+        c = LIBRARY.charts.index(chart(21))
+        for on_play, favoured in ((False, 0), (True, 1)):
+            for heard in ("card", "countdown"):
+                with self.subTest(play=on_play, heard=heard):
+                    tracker = ChartTracker(LIBRARY)
+                    if heard == "card":
+                        tracker.know([21], from_start=True)
+                    else:
+                        tracker.note_countdown(chart(21).bar / 4.0)
+                    tracker.begin(50.0, play=on_play, approximate=on_play)
+                    self.assertEqual([f for f, p in enumerate(tracker._prior[c]) if p > 0.0], [favoured])
 
     def test_a_known_chart_is_followed_from_its_first_round(self) -> None:
         c = chart(21)

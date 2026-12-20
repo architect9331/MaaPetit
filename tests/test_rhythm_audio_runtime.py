@@ -915,6 +915,42 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertAlmostEqual(rt._phase_origin or 0.0, play - 2.1818, delta=1e-9)
         self.assertEqual(rt.banner_phase(play + 2.1818 + 0.01), "LISTEN")
 
+    @staticmethod
+    def _play_start(tempo: float | None, whoosh: float) -> tuple[rar.RhythmAudioRuntime, mock.Mock]:
+        rt = rar.RhythmAudioRuntime(bar=2.82)
+        tracker = mock.Mock()
+        tracker.tempo.return_value = tempo
+        tracker.snap_tempo.return_value = None
+        tracker.grid.return_value = None
+        tracker.clock.return_value = None
+        rt.tracker = tracker
+        rt.initial_ts = 12.13
+        rt.initial_phase = "PLAY"
+        rt.detector.whooshes = [whoosh]
+        return rt, tracker
+
+    def test_a_play_banner_takes_the_whoosh_of_its_listen_bar(self) -> None:
+        # No tempo yet: anywhere PLAY_WHOOSH_MIN_BAR to PLAY_WHOOSH_MAX_BAR before it.
+        rt, tracker = self._play_start(None, 9.0)    # 3.15 s before the banner's bar
+        self.assertEqual(rt.banner_phase(12.3), "PLAY")
+        self.assertEqual(rt.phase_source, "whoosh")
+        tracker.begin.assert_called_once_with(9.0)
+
+    def test_on_a_known_tempo_a_play_banner_looks_for_its_whoosh_one_bar_before_it(self) -> None:
+        # A slow song's first bar: the last count-in beep masks its whoosh, and a
+        # cue-shaped sound comes half a beat later, still within the range above.
+        play = 12.13 - rar.BANNER_LAG_SEC
+        listen = play - 2.8235
+        for whoosh, source in ((listen + 0.353, "banner"), (listen - 0.1, "whoosh")):
+            with self.subTest(source=source):
+                rt, tracker = self._play_start(2.8235, whoosh)
+                self.assertEqual(rt.banner_phase(play + rar.BANNER_START_WAIT_SEC), "PLAY")
+                self.assertEqual(rt.phase_source, source)
+                if source == "whoosh":
+                    tracker.begin.assert_called_once_with(whoosh)
+                else:
+                    tracker.begin.assert_called_once_with(play, play=True, approximate=True)
+
     def test_the_tracker_grid_drives_the_phase_once_its_tempo_is_placed(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.181)
         tracker = mock.Mock()
@@ -958,16 +994,24 @@ class TestRuntimeSongCard(unittest.TestCase):
         know.assert_called_once_with((21,), from_start=True)
         self.assertEqual([c.number for c in rt.known_charts], [21])
 
-    def test_only_the_cards_first_listen_start_can_be_the_first_round(self) -> None:
+    def test_only_the_cards_first_session_can_be_the_first_round(self) -> None:
         for ts, phase, card in (
-            (130.0, "PLAY", self.CARD),
             (100.0 + SONG_START_SEC + 1.0, "LISTEN", self.CARD),
             (99.0, "LISTEN", self.CARD),
             (130.0, "LISTEN", dataclasses.replace(self.CARD, opening=False)),
+            (130.0, "PLAY", dataclasses.replace(self.CARD, opening=False)),
         ):
             with self.subTest(ts=ts, phase=phase, opening=card.opening):
                 _, know = self._begin(ts, phase, card)
                 know.assert_called_once_with((21,), from_start=False)
+
+    def test_the_cards_first_session_begun_on_play_is_the_first_round_without_a_count_in(self) -> None:
+        # Its LISTEN banner was missed. The count-in and the opening banner's lag are the
+        # LISTEN start's.
+        rt, know = self._begin(130.0, "PLAY")
+        know.assert_called_once_with((21,), from_start=True)
+        self.assertIsNone(rt._count_in)
+        self.assertEqual(rt._opening_lag, 0.0)
 
     def test_a_session_without_a_card_knows_no_chart(self) -> None:
         rt, _ = _started_runtime()

@@ -273,7 +273,8 @@ class ChartTracker:
         ``evaluate`` starts them itself when called first; starting them when the phase
         clock starts lets ``advance`` score the rounds before the session asks. With
         ``play`` the time is the start of the PLAY bar the session began in, and tracker
-        round 0 is the next round (this one's LISTEN bar was not all heard).
+        round 0 is the next round (this one's LISTEN bar was not all heard): a prior for
+        the song's first round (``note_countdown``, ``know``) moves one round on.
         ``approximate``: the time comes from the banner, not a whoosh (see Clock in the
         module docstring); an exact one can still move by whole sixteenths on a known
         chart's opening notes (see Known chart).
@@ -282,6 +283,9 @@ class ChartTracker:
             self._anchor = float(listen)
             self._anchor_bars = 1.0 if play else 0.0
             self._approx = approximate
+            if play:
+                for c in range(len(self.charts)):
+                    self._prior[c] = np.roll(self._prior[c], 1)
 
     def note_countdown(self, period: float | None) -> None:
         """A 3-2-1 was heard before the first round, ``period`` apart (None: unknown).
@@ -316,8 +320,9 @@ class ChartTracker:
     def know(self, numbers: Sequence[int], *, from_start: bool = False) -> bool:
         """The song card named the charts ``numbers`` (one song): score only their
         hypotheses (see Known chart in the module docstring). ``from_start``: the session
-        began at the first round after the card, which they then favour. False when the
-        library has none of them or they are not one tempo (nothing changes)."""
+        began in the first round after the card, which they then favour (call it before
+        ``begin``). False when the library has none of them or they are not one tempo
+        (nothing changes)."""
         wanted = {int(n) for n in numbers}
         indices = tuple(c for c, chart in enumerate(self.charts) if chart.number in wanted)
         if not indices or len({self._group_of[c] for c in indices}) != 1:
