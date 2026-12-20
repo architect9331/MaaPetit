@@ -117,3 +117,7 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 ```
 
 定位漏发时，先核对[投递历史与回执](notification-delivery-ipc.md)，再查对应事件的生成条件。构建和提交前检查见[测试、CI 与发布](testing-and-ci.md)。
+
+### 接收方身份与旧配置
+
+无 ID 的渠道按原始数组下标投影为 `__legacy_channel_idx_N__`。显式 ID 若以该命名空间或 `__explicit__:` 开头，运行时再加一层 `__explicit__:`。凭据仍按磁盘原 ID 打开，保存时恢复原 ID，锁定项的原始下标只用于回填。显式重号跨类型排除。订阅按类型和投影 ID 关联回执；旧宿主返回歧义结果时保留待确认状态。

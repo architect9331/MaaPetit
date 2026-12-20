@@ -117,3 +117,7 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 ```
 
 For missing messages, first inspect [delivery history and receipts](notification-delivery-ipc.md), then check the trigger for the relevant source. See [Testing, CI & Release](testing-and-ci.md) for build and submission checks.
+
+### Recipient identity and legacy settings
+
+Channels without IDs use their original array slot as __legacy_channel_idx_N__. Explicit IDs starting with that namespace or __explicit__: gain one __explicit__: prefix at runtime. Credential access uses the original stored ID. Saves restore that ID and use the original slot only to recover locked fields. Explicit duplicates are excluded across types. Subscriptions match receipts by type and projected ID and leave ambiguous legacy replies unconfirmed.

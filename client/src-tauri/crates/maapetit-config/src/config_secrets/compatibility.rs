@@ -469,6 +469,33 @@ mod multi_account_tests {
     }
 
     #[test]
+    fn reserved_explicit_id_does_not_claim_locked_legacy_slot() {
+        let store = MemStore::default();
+        let mut stored = serde_json::json!({"settings":{"externalNotification":{"configs":[
+            {"id":"","type":"customWebhook","url":"https://first.example"},
+            {"id":"__legacy_channel_idx_0__","type":"customWebhook","url":"https://second.example"}
+        ]}}});
+        transform_with_store(&store, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        let incoming = serde_json::json!({"settings":{"externalNotification":{"configs":[
+            {"id":"__legacy_channel_idx_0__","type":"customWebhook","url":""},
+            {"id":"","legacyChannelIndex":0,"type":"customWebhook","url":""}
+        ]}}});
+        let outcome = seal_preserving_locked_with_store(
+            &MemStore::default(),
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::Seal,
+            false,
+        )
+        .unwrap();
+        let saved = &outcome.config["settings"]["externalNotification"]["configs"];
+        let original = &stored["settings"]["externalNotification"]["configs"];
+        assert_eq!(saved[0], original[1]);
+        assert_eq!(saved[1], original[0]);
+    }
+
+    #[test]
     fn synthetic_legacy_channel_id_preserves_ciphertext_after_deleting_preceding_channel() {
         let store_a = MemStore::default();
         let store_b = MemStore::default();

@@ -14,7 +14,6 @@ import {
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
   makeLegacyChannelId,
-  parseLegacyChannelIndex,
   remapLegacyChannelIds,
   stripLockedSecretsFromInstance,
   stripLockedSecretsFromPreAction,
@@ -2715,7 +2714,7 @@ export const useAppStore = create<AppState>()(
         },
       })),
     updateExternalNotificationConfig: (id, config) => {
-      if (!id) return;
+      if (!id || get().externalNotification.configs.filter(c => c.id === id).length !== 1) return;
       set((state) => ({
         externalNotification: {
           ...state.externalNotification,
@@ -2727,10 +2726,10 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         const configs = state.externalNotification.configs;
         let next: typeof configs | null = null;
-        if (id) {
-          next = configs.filter((c) => c.id !== id);
-        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+        if (typeof index === 'number' && configs[index]?.id === id) {
           next = configs.filter((_, i) => i !== index);
+        } else if (id && configs.filter(c => c.id === id).length === 1) {
+          next = configs.filter(c => c.id !== id);
         }
         if (!next) return {};
         return { externalNotification: { ...state.externalNotification, configs: next } };
@@ -3248,9 +3247,10 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     const uploadedChannels = config.settings.externalNotification?.configs ?? [];
     const legacyIdRemap = new Map<string, string>();
     for (const [index, channel] of uploadedChannels.entries()) {
-      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+      const original = makeLegacyChannelId(channel.legacyChannelIndex);
       const nextId = makeLegacyChannelId(index);
-      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+      if (nextId !== original) legacyIdRemap.set(original, nextId);
     }
     const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
@@ -3321,8 +3321,8 @@ async function drainConfigSaveQueue(): Promise<boolean> {
         // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
         // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
         for (const [index, channel] of uploadedChannels.entries()) {
-          if (parseLegacyChannelIndex(channel.id) !== undefined) {
-            channel.id = makeLegacyChannelId(index);
+          if ('legacyChannelIndex' in channel) {
+            channel.legacyChannelIndex = index;
           }
         }
       }

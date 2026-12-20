@@ -17,6 +17,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
+import { duplicateChannelIds } from '@/utils/notificationConfig';
 import { inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
@@ -287,6 +288,7 @@ export function NotificationSection() {
     { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
     { kind: 'end', example: preview, label: t('notificationReport.endPreview') },
   ] as const;
+  const duplicates = duplicateChannelIds(configs);
   const channels = configs.map((config, index) => {
     const repeated = configs.some(other => other !== config && other.type === config.type);
     const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
@@ -294,9 +296,10 @@ export function NotificationSection() {
     const { issue, summary } = channelLocked
       ? { issue: undefined, summary: t('notification.lockedChannelSummary') }
       : inspectChannel(config);
-    const configured = !issue;
+    const duplicate = duplicates.has(config.id);
+    const configured = !duplicate && !issue;
     const active = desktop && delivery.enable && configured && !channelLocked && config.enabled !== false;
-    return { config, label, summary, channelLocked, configured, issue, active };
+    return { config, label, summary, channelLocked, configured, issue, active, duplicate };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
@@ -543,20 +546,20 @@ export function NotificationSection() {
       {show('notification.addDestination') && desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue }, index) => {
+      {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
         const testing = notificationHistory.pendingTests.has(config.id);
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
-        const expanded = !channelLocked && isChannelExpanded(config, configured);
-        const statusText = channelLocked ? t('config.lockedBadge')
+        const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
+        const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
           : !desktop ? t('notification.unavailable') : null;
 
         return (
-          <article key={config.id || `locked-channel-${index}`} className="mp-card">
+          <article key={JSON.stringify([config.id, duplicate ? index : null])} className="mp-card">
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
@@ -582,8 +585,8 @@ export function NotificationSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <ChannelAutomatic
                   channel={label}
-                  disabled={channelLocked}
-                  value={config.enabled !== false}
+                  disabled={channelLocked || duplicate}
+                  value={!duplicate && config.enabled !== false}
                   onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
                 />
                 {configured && (
@@ -598,7 +601,7 @@ export function NotificationSection() {
                     <span>{t('notification.sendTest')}{config.type === 'qqBot' && config.format === 'markdown' && ' · Markdown'}</span>
                   </button>
                 )}
-                {expanded && (
+                {(expanded || (duplicate && !channelLocked)) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -612,7 +615,7 @@ export function NotificationSection() {
                 )}
                 <button
                   type="button"
-                  disabled={channelLocked}
+                  disabled={channelLocked || duplicate}
                   aria-expanded={expanded}
                   onClick={() => toggleChannelExpanded(config, configured)}
                   className="mp-btn mp-btn-sm mp-btn-ghost"
@@ -829,7 +832,7 @@ export function NotificationSection() {
               </div>
             )}
 
-            {(testing || (!channelLocked && channelDelivery?.result)) && (
+            {!duplicate && (testing || (!channelLocked && channelDelivery?.result)) && (
               <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
                 {testing && <div role="status">{t('notification.testSending')}</div>}
                 {!channelLocked && channelDelivery?.result && <div><DeliveryReceipt result={channelDelivery.result} /></div>}

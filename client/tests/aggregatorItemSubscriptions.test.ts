@@ -212,7 +212,8 @@ describe('aggregator item subscriptions', () => {
         { id: 'empty-hook', type: 'customWebhook', url: '  ', headers: '', body: '' },
         { id: 'disabled-hook', type: 'customWebhook', enabled: false, url: 'https://example.com', headers: '', body: '' },
         { id: 'unbound-bot', type: 'qqBot', appId: 'app', appSecret: '', userOpenid: '' },
-        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'invalid-body', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '{}' },
         { id: 'ready-bot', type: 'qqBot', appId: 'app', appSecret: 'secret', userOpenid: 'user' },
       ],
     } as const;

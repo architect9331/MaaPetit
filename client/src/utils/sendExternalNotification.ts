@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
 import type { ExternalNotificationConfig, ExternalNotificationDeliverySettings } from '@/types/config';
-import { withFieldDefaults } from '@/utils/notificationConfig';
+import { duplicateChannelIds, withFieldDefaults } from '@/utils/notificationConfig';
 import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
@@ -64,10 +64,12 @@ export function dispatchExternalNotification(
 ): Promise<boolean> {
   const state = useAppStore.getState();
   const storeConfigs = state.externalNotification?.configs;
+  const duplicates = duplicateChannelIds(storeConfigs ?? []);
+  for (const id of duplicateChannelIds(configs)) duplicates.add(id);
   const enabledConfigs = configs.filter((config, index) => {
     const storeIdx = storeConfigs ? storeConfigs.indexOf(config) : index;
     return (
-      config.enabled !== false &&
+      !duplicates.has(config.id) && config.enabled !== false &&
       !isChannelLocked(state.lockedSecrets, config.id, storeIdx >= 0 ? storeIdx : index)
     );
   });
@@ -87,7 +89,8 @@ export function dispatchExternalNotification(
 export function testExternalNotification(config: ExternalNotificationConfig, locale?: string) {
   const state = useAppStore.getState();
   const idx = state.externalNotification?.configs?.indexOf(config) ?? -1;
-  if (isChannelLocked(state.lockedSecrets, config.id, idx >= 0 ? idx : undefined)) {
+  if (duplicateChannelIds(state.externalNotification?.configs ?? []).has(config.id) ||
+      isChannelLocked(state.lockedSecrets, config.id, idx >= 0 ? idx : undefined)) {
     return Promise.resolve();
   }
   return testChannel(withFieldDefaults(config), locale);

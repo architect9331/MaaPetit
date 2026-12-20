@@ -162,16 +162,21 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
         return None;
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
-    if id.starts_with("legacy:") {
-        opened["id"] = Value::String(channel_id(id));
-    }
+    // Open with the original AAD first. The projected ID is only for receipts.
+    opened["id"] = Value::String(channel_id(id));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
 }
 
 fn channel_id(key: &str) -> String {
     if let Some(id) = key.strip_prefix("id:") {
-        id.to_owned()
+        // Escape both namespaces so an explicit ID cannot impersonate a legacy
+        // slot or another escaped ID. Keep ordinary IDs compatible with old hosts.
+        if id.starts_with("__legacy_channel_idx_") || id.starts_with("__explicit__:") {
+            format!("__explicit__:{id}")
+        } else {
+            id.to_owned()
+        }
     } else {
         format!(
             "__legacy_channel_idx_{}__",
@@ -223,6 +228,42 @@ mod tests {
         }
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_and_reserved_ids_round_trip_through_plan_and_dispatch() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let mut configs = Vec::new();
+        for id in [
+            None,
+            Some("__legacy_channel_idx_0__"),
+            Some("__explicit__:__legacy_channel_idx_0__"),
+            Some("dup"),
+            Some("dup"),
+        ] {
+            let mut item = json!({"type":"customWebhook","url":"https://example.org","headers":"","body":"{}"});
+            if let Some(id) = id {
+                item["id"] = json!(id);
+            }
+            configs.push(item);
+        }
+        config.commit(0, json!({"version":"1.0","instances":[],
+            "settings":{"externalNotification":{"delivery":{"enable":true},"configs":configs}}
+        })).unwrap();
+        let snapshot = config.snapshot();
+        let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
+        let ids = plan
+            .recipients()
+            .into_iter()
+            .map(|r| r.id)
+            .collect::<std::collections::HashSet<_>>();
+        let actual = plan.resolve_with_weixin(&config, &snapshot, || None);
+        assert_eq!(ids.len(), 3);
+        assert_eq!(actual.len(), 3);
+        assert_eq!(ids, actual.into_iter().map(|c| c.id).collect());
+        assert!(ids.contains("__legacy_channel_idx_0__"));
+        assert!(!ids.contains("dup"));
     }
 
     #[test]

@@ -28,12 +28,19 @@ export async function beginSubscriptionNotification(kind: 'shopping' | 'vegetabl
         // The host may already have sent the batch when the IPC reply was lost.
         results = recipients.map(({ id, type }) => normalizeDeliveryResult({ id, type, success: false }));
       }
-      const receipts = recipients.map(({ id, type }): ChannelDeliveryResult =>
-        results.find(result => result.id === id && result.type === type) ?? {
+      const receipts = recipients.map(({ id, type }): ChannelDeliveryResult => {
+        const matches = (candidate: { id: string; type: string }) => candidate.id === id && candidate.type === type;
+        const replies = results.filter(matches);
+        // Older hosts may alias two destinations. Never guess by response order.
+        if (replies.length > 1 || recipients.filter(matches).length > 1) {
+          return normalizeDeliveryResult({ id, type, success: false });
+        }
+        return replies[0] ?? {
           id, type, success: false, status: 'not_attempted', error: null,
           phase: 'validation', acceptedSegments: 0, totalSegments: null,
           currentSegment: { index: null, state: 'not_started' }, safeErrorCode: null,
-        });
+        };
+      });
       receipts.forEach(handleWeixinResult);
       if (generation !== null) state.finishNotificationDispatch(generation, receipts, 'run');
       const outcome = receipts.some(result => result.success) ? 'accepted'

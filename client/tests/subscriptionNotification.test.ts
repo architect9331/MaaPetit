@@ -58,3 +58,24 @@ it('keeps recorded outcomes in host history when the plan has a request ID', asy
   expect(begin).not.toHaveBeenCalled();
   expect(finish).not.toHaveBeenCalled();
 });
+
+it.each([false, true])('settles mixed receipts independently of reply order (reverse %s)', async reverse => {
+  const recipients = ['__legacy_channel_idx_0__', '__explicit__:__legacy_channel_idx_0__']
+    .map(id => ({ id, type: 'customWebhook' }));
+  const replies = recipients.map((r, i) => ({ ...r, success: i === 1, status: i ? 'accepted' : 'failed' }));
+  vi.mocked(invoke).mockResolvedValueOnce({ token: 'p', recipients })
+    .mockResolvedValueOnce(reverse ? [...replies].reverse() : replies);
+  const plan = await beginSubscriptionNotification('shopping');
+  expect(await plan?.submit('title', 'body')).toMatchObject({ outcome: 'accepted', receipts: replies });
+  expect(finish).toHaveBeenCalledTimes(1);
+});
+
+it('leaves ambiguous old-host receipts unconfirmed', async () => {
+  const r = { id: '__legacy_channel_idx_0__', type: 'customWebhook' };
+  vi.mocked(invoke).mockResolvedValueOnce({ token: 'p', recipients: [r, r] })
+    .mockResolvedValueOnce([{ ...r, success: false, status: 'failed' }, { ...r, success: true }]);
+  const plan = await beginSubscriptionNotification('shopping');
+  expect(await plan?.submit('title', 'body')).toMatchObject({
+    outcome: 'unconfirmed', receipts: [{ status: 'unknown' }, { status: 'unknown' }],
+  });
+});
