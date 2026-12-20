@@ -157,8 +157,11 @@ export function calculateCatchRatePct(
 }
 
 export function calcCatchesPerHour(catches: number, durationSecs: number): number {
-  if (catches <= 0 || durationSecs < 30) return 0;
-  return Number((catches / (durationSecs / 3600)).toFixed(1));
+  if (!Number.isSafeInteger(catches) || catches <= 0) return 0;
+  if (!Number.isSafeInteger(durationSecs) || durationSecs < 30) return 0;
+  // Round once in integer tenths even when the scaled count exceeds 2^53.
+  const seconds = BigInt(durationSecs);
+  return Number((BigInt(catches) * 36_000n + seconds / 2n) / seconds) / 10;
 }
 
 export function formatDuration(seconds: number): string {

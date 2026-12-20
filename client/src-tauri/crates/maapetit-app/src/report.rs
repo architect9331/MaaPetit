@@ -510,11 +510,10 @@ impl Text {
     fn efficiency(self, stats: &FishingReportStats) -> Option<String> {
         let (_, catches) = stats.counts();
         let (duration_secs, recorded) = stats.metric(Metric::Duration)?;
-        if catches == 0 || recorded != stats.sessions() || duration_secs < 30 {
+        if recorded != stats.sessions() {
             return None;
         }
-        let tenths =
-            ((catches as u128 * 36_000) + (duration_secs as u128 / 2)) / duration_secs as u128;
+        let tenths = hourly_tenths(catches, duration_secs);
         if tenths == 0 {
             return None;
         }
@@ -774,11 +773,29 @@ impl Text {
     }
 }
 
+fn hourly_tenths(catches: u64, seconds: u64) -> u128 {
+    if seconds < 30 {
+        return 0;
+    }
+    (u128::from(catches) * 36_000 + u128::from(seconds / 2)) / u128::from(seconds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Utc;
     use serde_json::{json, Value};
+
+    #[test]
+    fn hourly_rates_match_client() {
+        let cases: Vec<(u64, Option<u64>, u64)> = serde_json::from_str(include_str!(
+            "../../../../tests/fishingRates.json"
+        ))
+        .unwrap();
+        for (count, seconds, expected) in cases {
+            assert_eq!(hourly_tenths(count, seconds.unwrap_or_default()), u128::from(expected));
+        }
+    }
 
     fn example_report(progress: bool) -> RunReport {
         let start = Utc
