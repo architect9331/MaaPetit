@@ -3582,7 +3582,7 @@ export default {
         removeUidHint: 'Xóa tệp thống kê cục bộ của UID này và đặt lại lịch sử nhận dạng để lần chạy sau tự nhận lại UID đúng',
         singleAccountMode: 'Một tài khoản',
         showUid: 'Hiện đầy đủ UID',
-        hideUid: 'Ẩn 4 chữ số cuối của UID',
+        hideUid: 'Che các chữ số giữa của UID',
       },
       export: {
         fish: 'Xuất thống kê câu cá cục bộ (JSON)',

@@ -3601,7 +3601,7 @@ export default {
         removeUidHint: '删除该 UID 的本地统计文件并重置识别记录，下次运行时将重新识别正确 UID',
         singleAccountMode: '单账号模式',
         showUid: '显示完整 UID',
-        hideUid: '隐藏 UID 后四位',
+        hideUid: '隐藏 UID 中间位',
       },
       export: {
         fish: '导出本地钓鱼统计 JSON',

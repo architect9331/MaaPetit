@@ -3620,7 +3620,7 @@ export default {
         removeUidHint: '이 UID의 로컬 통계 파일을 삭제하고 인식 기록을 초기화하여 다음 실행 시 올바른 UID를 다시 인식합니다',
         singleAccountMode: '단일 계정',
         showUid: '전체 UID 표시',
-        hideUid: 'UID 마지막 4자리 숨기기',
+        hideUid: 'UID 가운데 가리기',
       },
       export: {
         fish: '로컬 낚시 통계 JSON 내보내기',

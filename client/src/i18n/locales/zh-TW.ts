@@ -3587,7 +3587,7 @@ export default {
         removeUidHint: '刪除該 UID 的本機統計檔案並重設識別紀錄，下次執行時將重新識別正確 UID',
         singleAccountMode: '單帳號模式',
         showUid: '顯示完整 UID',
-        hideUid: '隱藏 UID 後四位',
+        hideUid: '隱藏 UID 中間位數',
       },
       export: {
         fish: '匯出本機釣魚統計 JSON',

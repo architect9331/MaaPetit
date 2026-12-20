@@ -702,6 +702,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     },
   ];
 
+  // 眼睛按钮只在确实渲染了 UID 账号标签时出现：多账号看下拉选项，单账号看当前徽标。
+  const showUidToggle =
+    sortedAccounts.length > 1
+      ? sortedAccounts.some((acc) => acc.uid)
+      : Boolean(activeAccount?.uid);
+
   const reportToolbar = (
     <>
       {/* 报告类型切换条：渔获报告 / 赶海报告 / 捕虫报告 */}
@@ -734,7 +740,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </span>
               )
             )}
-            {sortedAccounts.some((acc) => acc.uid) && (
+            {showUidToggle && (
               <Button
                 variant="quiet"
                 size="sm"

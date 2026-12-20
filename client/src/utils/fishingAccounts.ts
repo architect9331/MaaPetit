@@ -1,6 +1,6 @@
 import type { FishingStatsAccount } from '@/components/FishingReportPanel';
 import i18n from '@/i18n';
-import { maskUidTailInText } from '@/utils/uid';
+import { maskUidInText } from '@/utils/uid';
 
 function parseUpdatedAt(value?: string | null): number {
   if (!value) return Number.MIN_SAFE_INTEGER;
@@ -50,7 +50,7 @@ export function buildFishingStatsApiPath(
   return `${basePath}?accountKey=${encodeURIComponent(key)}`;
 }
 
-/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号默认隐藏后四位，显式揭示时显示原样。 */
+/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号默认沿用全站中间位脱敏（`100***001`），显式揭示时显示原样。 */
 export function localizeFishingAccountLabel(
   key: string,
   label: string | null | undefined,
@@ -58,7 +58,7 @@ export function localizeFishingAccountLabel(
 ): string {
   if (key === 'default') return i18n.t('stats.page.account.default');
   const raw = label ?? key;
-  return revealUid ? raw : maskUidTailInText(raw);
+  return revealUid ? raw : maskUidInText(raw);
 }
 
 /** 格式化账号下拉选项文案；`revealUid` 为真时暂时显示完整 UID。 */
