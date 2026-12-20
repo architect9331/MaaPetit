@@ -287,10 +287,10 @@ export function NotificationSection() {
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
   const [addingDesktop, setAddingDesktop] = useState(false);
-  const showDesktop = desktop && (addingDesktop || local.enabled);
+  const showDesktop = desktop && local.supported && (addingDesktop || local.enabled || local.saveFailed);
   const destinations = [
     ...(desktop && !showDesktop && local.supported ? [{
-      value: 'systemNotification', label: t('notification.desktop.name'), run: () => setAddingDesktop(true),
+      id: 'systemNotification', label: t('notification.desktop.name'), onSelect: () => setAddingDesktop(true),
     }] : []),
     ...(desktop && weixin.add ? [weixin.add] : []),
     { id: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, onSelect: handleAdd },

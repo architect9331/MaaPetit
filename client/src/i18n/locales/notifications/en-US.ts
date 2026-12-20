@@ -210,6 +210,7 @@ export default {
     lockedChannelSummary: 'Locked by another OS account; original settings preserved',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {
+      saveFailed: "Could not save. Check permissions and try again. The previous setting may return after restart.",
       summary: "Show task notifications on this Windows desktop, including the lock screen if allowed.",
       name: 'System notifications · This desktop',
       unsupported: 'Unsupported',

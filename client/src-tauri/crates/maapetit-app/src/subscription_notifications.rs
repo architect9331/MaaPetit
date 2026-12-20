@@ -62,6 +62,7 @@ pub struct SubscriptionNotification {
 }
 
 pub fn subscription_notification_available(config: &AppConfigState) -> bool {
+    maapetit_notification::desktop::refresh_enabled();
     Plan::capture(config, &config.snapshot(), None).is_some()
 }
 
@@ -90,6 +91,7 @@ pub fn begin_subscription_notification(
     // Reserve this kind before probing the vault or Windows. A newer slot
     // may replace an expired reservation while the host is busy.
     drop(plans);
+    maapetit_notification::desktop::refresh_enabled();
     let captured = Plan::capture(config, &config.snapshot(), None);
     let mut plans = PLANS.lock().ok()?;
     let pending = plans.0.get_mut(&kind).filter(|slot| slot.token == token)?;
@@ -108,7 +110,10 @@ pub fn begin_subscription_notification(
 
 impl Plans {
     fn take(&mut self, token: uuid::Uuid, now: Instant) -> Option<Submission> {
-        let (kind, pending) = self.0.iter_mut().find(|(_, pending)| pending.token == token)?;
+        let (kind, pending) = self
+            .0
+            .iter_mut()
+            .find(|(_, pending)| pending.token == token)?;
         if pending.deadline <= now {
             return None;
         }
@@ -162,7 +167,8 @@ pub async fn submit_subscription_notification(
             }
             delivery::dispatch(targets, title, body, None).await
         },
-    ).await
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -315,14 +321,19 @@ mod tests {
         let star = begin_subscription_notification(&config, kind).unwrap();
         let title = "星订单已刷新";
         let body = "打开游戏查看本轮星订单。";
-        let send = || submit_subscription_notification(&config, &star.token, title.into(), body.into());
+        let send =
+            || submit_subscription_notification(&config, &star.token, title.into(), body.into());
         assert!(send().await[0].accepted());
         assert!(send().await.is_empty());
         assert_eq!(rx.try_recv().unwrap(), json!({"title":title,"text":body}));
         assert!(rx.try_recv().is_err());
         let history = serde_json::to_value(crate::notification_delivery_history(&config)).unwrap();
-        let receipt = history["automatic"].as_array().unwrap().iter()
-            .find(|entry| entry["requestId"] == star.request_id).unwrap();
+        let receipt = history["automatic"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["requestId"] == star.request_id)
+            .unwrap();
         assert_eq!(receipt["source"], "starOrder");
         assert_eq!(receipt["channels"][0]["status"], "accepted");
         assert!(!history.to_string().contains(body));

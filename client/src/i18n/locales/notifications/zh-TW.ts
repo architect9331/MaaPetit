@@ -210,6 +210,7 @@ export default {
     lockedChannelSummary: '由其他系統帳戶加密鎖定，已保留原設定',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {
+      saveFailed: "儲存失敗，請檢查權限後重試。重新啟動後可能恢復原設定。",
       summary: "在目前的 Windows 桌面顯示任務通知，鎖定時也可能顯示。",
       name: '系統通知 · 目前桌面',
       unsupported: '不支援',

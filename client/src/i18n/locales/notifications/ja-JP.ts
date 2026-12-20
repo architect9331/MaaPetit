@@ -210,6 +210,7 @@ export default {
     lockedChannelSummary: '別のOSアカウントによりロック中（元の設定は保持されています）',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {
+      saveFailed: "保存できませんでした。権限を確認して再試行してください。再起動後に元の設定に戻る場合があります。",
       summary: "この Windows デスクトップに通知します。ロック画面にも表示される場合があります。",
       name: 'システム通知 · このデスクトップ',
       unsupported: '非対応',

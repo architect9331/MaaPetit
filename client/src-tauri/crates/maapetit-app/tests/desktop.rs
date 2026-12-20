@@ -20,7 +20,10 @@ impl Desktop for Mock {
     fn register(&self) -> Result<(), &'static str> {
         Ok(())
     }
-    fn save(&self, _: bool) -> Result<(), &'static str> {
+    fn save(&self, enabled: bool) -> Result<(), &'static str> {
+        if !enabled && MODE.load(SeqCst) == 6 {
+            return Err("Save failed");
+        }
         Ok(())
     }
     fn show(&self, _: &str, _: &str, _: bool, authorize: &mut dyn FnMut() -> bool) -> Outcome {
@@ -64,8 +67,8 @@ async fn finish(config: &AppConfigState, token: &str) -> serde_json::Value {
 }
 #[tokio::test]
 async fn desktop_is_local_revocable_and_independent() {
-    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    let config = AppConfigState::open(&root, &root);
+    let root = tempfile::tempdir().unwrap();
+    let config = AppConfigState::open(root.path(), root.path());
     assert!(desktop::automatic().is_none());
     let forged = json!({"type":"systemNotification","id":"desktop","desktop":"Test"});
     let settings = |enable: bool, configs: serde_json::Value| json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":enable},"configs":configs}}});
@@ -147,6 +150,11 @@ async fn desktop_is_local_revocable_and_independent() {
     assert_eq!(revoked[0]["status"], "accepted");
     assert_eq!(revoked[1]["status"], "not_attempted");
     assert_eq!(SHOWS.load(SeqCst), before);
+    MODE.store(6, SeqCst);
+    desktop::settings(Some(true), false).unwrap();
+    assert!(desktop::settings(Some(false), false).is_err());
+    assert!(!desktop::settings(None, false).unwrap().0);
+    assert!(desktop::automatic().is_none());
     server.abort();
     let history = serde_json::to_string(&notification_delivery_history(&config)).unwrap();
     assert!(history.contains("systemNotification") && !history.contains("private-"));

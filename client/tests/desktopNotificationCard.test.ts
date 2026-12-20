@@ -8,7 +8,7 @@ it('keeps desktop controls visible and details closed by default', async () => {
   const html = renderToStaticMarkup(createElement(DesktopNotificationCard, {
     enabled: false, capability: 'ready', busy: false, update: async () => {},
   }));
-  expect(html).toContain(`aria-checked="false" aria-label="${i18n.t('notification.desktop.name')}"`);
+  expect(html).toContain(`aria-checked="false" aria-label="${i18n.t('notification.desktop.name')} · ${i18n.t('notification.channelAutomatic')}"`);
   expect(html).toContain(i18n.t('notification.desktop.test'));
   expect(html).toContain(i18n.t('notification.desktop.summary'));
   expect(html).toContain(i18n.t('notification.desktop.hint'));

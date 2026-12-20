@@ -13,6 +13,15 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 | QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
+| Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
+
+## System notifications
+
+In the Windows desktop app, open external notification settings and select “System notifications · This desktop”. It starts off. Older settings and imported channels cannot grant access. Enabling or testing registers MaaPetit for the current Windows user. A fixed test works with automatic delivery off. If blocked, review Windows notification settings and select “Check permission”. Web clients can view receipts only. Headless hosts cannot send desktop messages.
+
+Enable automatic delivery and select events. Use this target alone or alongside network channels. Notification Center may retain task details. Accepted means Windows took the request. Check Do Not Disturb, banner preferences and tray behavior separately. For unknown results, check Notification Center before retrying. Queue notifications and Webhook GET actions still execute independently at their queue positions. Turning this target off stops future automatic desktop delivery.
+
+Consent belongs to the Windows user and data directory. Enable it again after moving the app or changing users. If the app identity is pending, send a test and check permission again. Task details may appear on the lock screen.
 
 ## Choose when to receive alerts
 

@@ -58,6 +58,10 @@ pub fn install(host: impl Desktop + 'static, enabled: bool) {
     let mut state = CONSENT.lock().unwrap();
     if HOST.set(Box::new(host)).is_ok() {
         state.enabled = enabled;
+        drop(state);
+        if enabled {
+            refresh();
+        }
     }
 }
 impl Consent {
@@ -164,24 +168,57 @@ fn target(permit: Permit) -> NotificationConfig {
 pub fn sample() -> NotificationConfig {
     target(Permit::Test)
 }
+pub fn refresh_enabled() {
+    if CONSENT.lock().unwrap().enabled {
+        let _ = settings(None, false);
+    }
+}
+
+fn refresh() {
+    let Some(host) = HOST.get() else { return };
+    let _ = enqueue(
+        &CONTROL,
+        Box::new(move || {
+            let capability = host.capability();
+            CONSENT.lock().unwrap().observe(capability);
+        }),
+    );
+}
+
+// Plan capture and resolution run on async executors. Use the last observed
+// grant here; the SHOW worker must still recheck it immediately before Show.
 pub fn automatic() -> Option<NotificationConfig> {
     let state = CONSENT.lock().unwrap();
     if !state.enabled {
         return None;
     }
-    let request = state.request;
+    if state.last != Some(Capability::Ready) {
+        drop(state);
+        refresh();
+        return None;
+    }
+    let revision = state.revision;
     drop(state);
-    let (_, cap) = settings(None, false).ok()?;
-    let state = CONSENT.lock().unwrap();
-    (state.enabled
-        && cap == Capability::Ready
-        && state.last == Some(cap)
-        && request == state.request)
-        .then(|| target(Permit::Automatic(state.revision)))
+    Some(target(Permit::Automatic(revision)))
 }
 pub fn current(config: &NotificationConfig) -> bool {
     automatic().is_some_and(|next| next.desktop == config.desktop)
 }
+fn expired() -> Failure {
+    (DeliveryCode::Deadline, "本机通知投递超时".into())
+}
+
+fn before_show(end: Deadline, show: impl FnOnce() -> Outcome) -> Result<Outcome, Failure> {
+    if Deadline::now() >= end {
+        return Err(expired());
+    }
+    let result = show();
+    if matches!(result, Outcome::Revoked) && Deadline::now() >= end {
+        return Err(expired());
+    }
+    Ok(result)
+}
+
 pub(super) async fn send(
     permit: Permit,
     title: &str,
@@ -190,12 +227,7 @@ pub(super) async fn send(
     deadline: Deadline,
     progress: &Progress,
 ) -> Result<(), Failure> {
-    let unavailable = || {
-        (
-            DeliveryCode::DesktopUnavailable,
-            "Desktop unavailable".into(),
-        )
-    };
+    let unavailable = || (DeliveryCode::DesktopUnavailable, "本机通知暂不可用".into());
     let host = HOST.get().ok_or_else(unavailable)?;
     let end = deadline.min(Deadline::now() + Duration::from_secs(5));
     let (title, body) = (title.to_owned(), body.to_owned());
@@ -208,7 +240,7 @@ pub(super) async fn send(
     enqueue(
         &SHOW,
         Box::new(move || {
-            if tx.is_closed() || Deadline::now() >= end {
+            if tx.is_closed() {
                 return;
             }
             let mut authorize = || {
@@ -227,22 +259,42 @@ pub(super) async fn send(
                         .begin_send(end, || !tx.is_closed())
                         .is_ok()
             };
-            let result = host.show(&title, &body, manual, &mut authorize);
+            let result = before_show(end, || host.show(&title, &body, manual, &mut authorize));
             let _ = tx.send(result);
         }),
     )
     .map_err(|_| unavailable())?;
     match tokio::time::timeout_at(end, rx)
         .await
-        .map_err(|_| (DeliveryCode::Deadline, "Desktop deadline".into()))?
-        .map_err(|_| unavailable())?
+        .map_err(|_| expired())?
+        .map_err(|_| unavailable())??
     {
         Outcome::Accepted => {
             progress.lock().unwrap().accept();
             Ok(())
         }
         Outcome::Revoked => Err(interrupted()),
-        Outcome::Unconfirmed => Err((DeliveryCode::DesktopUnconfirmed, "OS result unknown".into())),
+        Outcome::Unconfirmed => Err((
+            DeliveryCode::DesktopUnconfirmed,
+            "本机通知受理结果未知".into(),
+        )),
         Outcome::Unavailable => Err(unavailable()),
     }
+}
+
+#[test]
+fn expired_queue_entry_never_calls_show_and_reports_deadline() {
+    let result = before_show(Deadline::now(), || panic!("expired entry reached Show"));
+    let mut progress = super::submission::DeliveryProgress::default();
+    progress.prepare(1, 1, DeliveryPhase::Connect);
+    progress.finish(result.map(|_| ()));
+    let receipt = progress.snapshot("desktop", "systemNotification", false);
+    assert!(matches!(
+        receipt.status,
+        super::DeliveryStatus::NotAttempted
+    ));
+    assert!(matches!(
+        receipt.safe_error_code,
+        Some(DeliveryCode::Deadline)
+    ));
 }

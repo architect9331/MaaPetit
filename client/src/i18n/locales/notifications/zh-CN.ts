@@ -210,6 +210,7 @@ export default {
     lockedChannelSummary: '由其他系统账户加密锁定，已保留原配置',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {
+      saveFailed: "保存失败，请检查权限并重试。重启后可能恢复原设置。",
       summary: "在当前 Windows 桌面显示任务通知，锁屏时也可能可见。",
       name: '操作系统通知 · 当前桌面',
       unsupported: '暂不支持',

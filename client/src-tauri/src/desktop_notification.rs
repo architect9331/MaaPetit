@@ -1,6 +1,8 @@
 use maapetit_notification::desktop::{self, Capability, Desktop, Outcome};
 use windows::{
-    core::HSTRING, Data::Xml::Dom::XmlDocument, Win32::System::StationsAndDesktops::*,
+    core::HSTRING,
+    Data::Xml::Dom::XmlDocument,
+    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     UI::Notifications::*,
 };
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -34,19 +36,30 @@ fn preferences_follow_the_data_directory_without_exposing_the_path() {
     assert_ne!(key, scope(Path::new(r"D:\便携版")));
 }
 
+// Each worker enters and leaves its own WinRT apartment. A nested capability
+// check during Show balances S_FALSE with a second RoUninitialize.
+struct Apartment;
+impl Apartment {
+    fn enter() -> windows::core::Result<Self> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        Ok(Self)
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() };
+    }
+}
+
 fn notifier() -> windows::core::Result<ToastNotifier> {
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(ID))
 }
 impl Desktop for Windows {
     fn capability(&self) -> Capability {
-        // Open only for a presence check. Never switch the user's desktop.
-        unsafe {
-            let Ok(handle) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
-            else {
-                return Capability::Unavailable;
-            };
-            let _ = CloseDesktop(handle);
-        }
+        // The foreground desktop can be Winlogon while this session is locked.
+        let Ok(_apartment) = Apartment::enter() else {
+            return Capability::Unavailable;
+        };
         if RegKey::predef(HKEY_CURRENT_USER).open_subkey(APP).is_err() {
             return Capability::Unregistered;
         }
@@ -87,6 +100,9 @@ impl Desktop for Windows {
         manual: bool,
         authorize: &mut dyn FnMut() -> bool,
     ) -> Outcome {
+        let Ok(_apartment) = Apartment::enter() else {
+            return Outcome::Unavailable;
+        };
         let (Ok(sender), Ok(toast)) = (notifier(), prepare(title, body)) else {
             return Outcome::Unavailable;
         };
@@ -115,4 +131,17 @@ fn prepare(title: &str, body: &str) -> windows::core::Result<ToastNotification> 
         nodes.Item(i as u32)?.SetInnerText(&HSTRING::from(text))?;
     }
     ToastNotification::CreateToastNotification(&xml)
+}
+
+#[test]
+fn worker_can_prepare_xml_with_nested_apartment_without_showing_a_banner() {
+    std::thread::spawn(|| {
+        let _worker = Apartment::enter().unwrap();
+        let _nested = Apartment::enter().unwrap();
+        let toast = prepare("<test>", "A&B").unwrap();
+        let xml = toast.Content().unwrap().GetXml().unwrap().to_string();
+        assert!(xml.contains("&lt;test&gt;") && xml.contains("A&amp;B"));
+    })
+    .join()
+    .unwrap();
 }

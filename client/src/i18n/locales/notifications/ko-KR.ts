@@ -210,6 +210,7 @@ export default {
     lockedChannelSummary: '다른 OS 계정으로 암호화되어 잠김(기존 설정 유지)',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {
+      saveFailed: "저장하지 못했습니다. 권한을 확인하고 다시 시도하세요. 다시 시작하면 이전 설정으로 돌아갈 수 있습니다.",
       summary: "현재 Windows 데스크톱에 작업 알림을 표시하며 잠금 화면에도 표시될 수 있습니다.",
       name: '시스템 알림 · 현재 데스크톱',
       unsupported: '지원 안 함',
