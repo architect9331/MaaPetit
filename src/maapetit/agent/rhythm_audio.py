@@ -18,7 +18,10 @@ Pipeline
 
 The module exposes both an offline analyzer (``analyze``, plus ``key_curves`` for the
 per-key scores; used by the debug UI) and a streaming detector (``feed`` +
-``service_pending``) for the agent.
+``service_pending``) for the agent. A caller that shares the detector with readers
+under a lock feeds with ``review=False`` and runs the HPSS review on its own
+(``review_pending`` outside the lock, then ``accept_reviewed`` under it), so readers
+never wait for it.
 
 Streaming cost
 --------------
@@ -27,7 +30,8 @@ uniformly partitioned convolution (``BlockCorrelator``): one 1920-point FFT of t
 block, a multiply-add over the stored block spectra, and one inverse FFT per output.
 Each correlation value is computed once and kept, instead of re-correlating the whole
 0.42 s window every block. The HPSS check runs only on the STFT frames that reach the
-scored lags.
+scored lags, on the last ``HPSS_WIN`` of audio up to the block that completes a weak
+candidate's ``VERIFY_DELAY``.
 
 Tunables (module constants)
 ---------------------------
@@ -45,6 +49,7 @@ Tunables (module constants)
 """
 from __future__ import annotations
 
+from collections import deque
 import math
 from dataclasses import dataclass, field
 from functools import cache
@@ -96,6 +101,10 @@ RAW_FLOOR = 0.40
 HPSS_THR = {"A": 0.55, "W": 0.50, "D": 0.55}
 HPSS_WIN = 2.0
 VERIFY_DELAY = 0.30
+# Same-key detections closer than this are one sound: a sound can peak twice within a
+# few ms, and the HPSS review re-finds one already accepted. The charts keep same-key
+# notes at least 227 ms apart, and the offline peak search keeps this gap as well.
+NOTE_MIN_GAP = 0.12
 
 # The A template reference is one 16th later than the actual sound.
 KEY_TIME_OFFSET = {"A": -0.1363, "W": 0.0, "D": 0.0}
@@ -323,8 +332,11 @@ class RhythmAudioDetector:
     """Streaming detector. Feed 20 ms (960-sample @48k) blocks; service weak notes.
 
     ``feed`` returns the notes it resolves. Strong candidates are accepted directly;
-    weak ones are queued and re-scored on HPSS once their window is complete, at the
-    end of a later ``feed`` (``service_pending`` can also be called on its own).
+    weak ones are queued (with ``hpss``; dropped without it) and re-scored on HPSS once
+    ``VERIFY_DELAY`` of audio follows them, at the end of a later ``feed``. With
+    ``review=False`` the caller runs that review itself: ``review_pending`` scores the
+    ready candidates and takes them off the queue, ``accept_reviewed`` adds the ones that
+    pass (``service_pending`` does both).
     """
 
     def __init__(
@@ -371,15 +383,20 @@ class RhythmAudioDetector:
         self.last_whoosh = -1e9
         self.whooshes: list[float] = []
         self.notes: list[Note] = []
-        self._seen: set[tuple[float, str]] = set()
+        # Per key: the times of its newest notes (``NOTE_MIN_GAP``). A weak note resolves
+        # ``VERIFY_DELAY`` late, out of order by well under 8 same-key notes.
+        self._recent: dict[str, deque[float]] = {k: deque(maxlen=8) for k in KEYS}
         # Kept across reset() so readers holding it stay valid; cleared in place.
         if not hasattr(self, "evidence"):
             self.evidence = KeyEvidence()
         self.evidence.reset()
 
     # ------------------------------------------------------------ streaming
-    def feed(self, chunk: Signal, t: float) -> list[Note]:
-        """Feed one 20 ms block (``HOP`` samples) starting at absolute time ``t`` (s)."""
+    def feed(self, chunk: Signal, t: float, *, review: bool = True) -> list[Note]:
+        """Feed one 20 ms block (``HOP`` samples) starting at absolute time ``t`` (s).
+
+        ``review=False`` leaves the weak candidates queued for ``review_pending``.
+        """
         chunk = np.asarray(chunk, dtype=np.float64)
         if len(chunk) != HOP:
             raise ValueError(f"feed expects {HOP} samples, got {len(chunk)}")
@@ -427,46 +444,58 @@ class RhythmAudioDetector:
                 if pv >= RAW_FLOOR and v <= pv:
                     if pv >= RAW_ACCEPT[k]:
                         emitted.extend(self._emit(pt, k, pv, "raw"))
-                    else:
-                        self._pending.append((pt, k, pv, pt + VERIFY_DELAY + 0.02))
+                    elif self.hpss:
+                        self._pending.append((pt, k, pv, pt + VERIFY_DELAY))
                 self._prev[k] = (v, t_ref)
 
-        emitted.extend(self.service_pending(t + HOP / SR))
+        if review:
+            emitted.extend(self.service_pending(t + HOP / SR))
         return emitted
 
     def service_pending(self, now: float) -> list[Note]:
-        """Resolve weak candidates whose HPSS window is complete."""
-        if not self._pending or not self.hpss:
+        """Resolve weak candidates whose HPSS window is complete (``now``: the end of the
+        newest block fed)."""
+        return self.accept_reviewed(self.review_pending(now))
+
+    def review_pending(self, now: float) -> list[tuple[float, str, float]]:
+        """HPSS scores ``(t_ref, key, score)`` of the weak candidates ``VERIFY_DELAY`` or more
+        before ``now``, the end of the newest block fed; they leave the queue. Reads only the
+        detector's own audio history, which only ``feed`` and ``reset`` change, so it can run
+        outside a lock that serialises those with readers of the notes."""
+        if not self._pending:
             return []
+        ready = [p for p in self._pending if now >= p[3]]
+        if not ready:
+            return []
+        self._pending = [p for p in self._pending if now < p[3]]
+        return [(t_ref, k, self._hpss_score(t_ref, k, now)) for t_ref, k, _raw, _ in ready]
+
+    def accept_reviewed(self, reviewed: list[tuple[float, str, float]]) -> list[Note]:
+        """Add the reviewed candidates whose HPSS score passes ``HPSS_THR``."""
         out: list[Note] = []
-        still = []
-        for t_ref, k, raw, ready in self._pending:
-            if now < ready:
-                still.append((t_ref, k, raw, ready))
-                continue
-            score = self._hpss_score(t_ref, k)
+        for t_ref, k, score in reviewed:
             if score >= HPSS_THR[k]:
                 out.extend(self._emit(t_ref, k, score, "hpss"))
-        self._pending = still
         return out
 
     def _emit(self, t_ref: float, key: str, score: float, source: str) -> list[Note]:
         t = t_ref + KEY_TIME_OFFSET[key]
-        dedup = (round(t, 2), key)
-        if dedup in self._seen:
+        recent = self._recent[key]
+        if any(abs(t - u) < NOTE_MIN_GAP for u in recent):
             return []
-        self._seen.add(dedup)
+        recent.append(t)
         note = Note(t=t, key=key, score=score, source=source)
         self.notes.append(note)
         return [note]
 
-    def _hpss_score(self, t_ref: float, key: str) -> float:
-        end = t_ref + VERIFY_DELAY
-        start = max(0.0, end - HPSS_WIN)
-        # The history ends at the newest block; the check reads its last HPSS_WIN.
-        need = int((end - start) * SR)
+    def _hpss_score(self, t_ref: float, key: str, now: float) -> float:
+        """The key's NCC on the HPSS percussive part of the last ``HPSS_WIN`` of audio,
+        which ends at ``now`` (the end of the newest block fed), within 12 ms of
+        ``t_ref``; -9 before ``HPSS_WIN`` of audio was fed."""
+        need = int(HPSS_WIN * SR)
         if self._signal.total < need:
             return -9.0
+        start = now - need / SR
         seg48 = self._signal.last(need)
         resampler = _resampler(RESAMPLE_UP, RESAMPLE_DOWN)
         n22 = resampler.output_length(need)

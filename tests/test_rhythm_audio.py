@@ -90,6 +90,20 @@ def _synthetic_stream(placements: list[tuple[str, float, float]], seconds: float
     return sig
 
 
+def _masked_stream(key: str, tone: float, start: float = 2.5, seconds: float = 3.6) -> np.ndarray:
+    """A key sound at ``start`` under a sustained 1 kHz tone (the music bed) of amplitude ``tone``."""
+    n = int(seconds * ra.SR)
+    t = np.arange(n) / ra.SR
+    sig = 0.002 * np.random.default_rng(5).normal(size=n) + tone * np.sin(2 * np.pi * 1000.0 * t)
+    i = int(round(start * ra.SR))
+    sig[i:i + ra.TEMPLATE_LEN] += 0.8 * _template(key)
+    return sig
+
+
+# Tone amplitudes that keep each key's band-passed score between RAW_FLOOR and RAW_ACCEPT.
+MASKING_TONE = {"a": 0.006, "d": 0.01}
+
+
 def _feed_all(det: ra.RhythmAudioDetector, sig: np.ndarray, t0: float) -> list[ra.Note]:
     out: list[ra.Note] = []
     for b in range(len(sig) // ra.HOP):
@@ -132,6 +146,56 @@ class TestStreaming(unittest.TestCase):
         det = ra.RhythmAudioDetector(hpss=False)
         with self.assertRaises(ValueError):
             det.feed(np.zeros(ra.HOP - 1), 0.0)
+
+    def test_a_weak_note_under_the_music_is_found_by_the_hpss_review(self) -> None:
+        # The tone keeps the band-passed score under RAW_ACCEPT; the review of the last
+        # HPSS_WIN, VERIFY_DELAY after the sound, must look for it where it is.
+        t0 = 100.0
+        for key, tone in MASKING_TONE.items():
+            with self.subTest(key=key):
+                det = ra.RhythmAudioDetector()
+                emitted = _feed_all(det, _masked_stream(key, tone), t0)
+                k = key.upper()
+                t = t0 + 2.5 + ra.PRE + ra.KEY_TIME_OFFSET[k]
+                raw = det.evidence.score(k, t, 0.01)
+                self.assertTrue(ra.RAW_FLOOR <= raw < ra.RAW_ACCEPT[k], raw)
+                # One note for the sound, which can peak twice (the same-key gap).
+                self.assertEqual([(n.key, n.source) for n in emitted], [(k, "hpss")])
+                self.assertEqual(det.notes, emitted)
+                self.assertAlmostEqual(emitted[0].t, t, delta=0.002)
+                self.assertGreaterEqual(emitted[0].score, ra.HPSS_THR[k])
+
+    def test_review_false_leaves_the_hpss_review_to_the_caller(self) -> None:
+        sig = _masked_stream("d", MASKING_TONE["d"])
+        det = ra.RhythmAudioDetector()
+        t0 = 100.0
+        blocks = len(sig) // ra.HOP
+        for b in range(blocks):
+            self.assertEqual(det.feed(sig[b * ra.HOP:(b + 1) * ra.HOP], t0 + b * ra.HOP / ra.SR, review=False), [])
+        self.assertEqual(det.notes, [])
+        now = t0 + blocks * ra.HOP / ra.SR
+        reviewed = det.review_pending(now)
+        self.assertTrue(reviewed)
+        self.assertTrue(all(k == "D" for _, k, _ in reviewed), reviewed)
+        self.assertEqual(det.review_pending(now), [])     # off the queue
+        notes = det.accept_reviewed(reviewed)
+        self.assertEqual([(n.key, n.source) for n in notes], [("D", "hpss")])
+
+    def test_without_hpss_weak_candidates_are_not_kept(self) -> None:
+        det = ra.RhythmAudioDetector(hpss=False)
+        _feed_all(det, _masked_stream("d", MASKING_TONE["d"]), 100.0)
+        self.assertEqual(det.notes, [])
+        self.assertEqual(det._pending, [])
+
+    def test_same_key_detections_of_one_sound_give_one_note(self) -> None:
+        det = ra.RhythmAudioDetector(hpss=False)
+        notes = det.accept_reviewed([
+            (10.0, "D", 0.7), (10.004, "D", 0.6), (10.002, "W", 0.6), (10.0 + ra.NOTE_MIN_GAP + 0.01, "D", 0.7),
+        ])
+        self.assertEqual([(round(n.t, 3), n.key) for n in notes], [(10.0, "D"), (10.002, "W"), (10.13, "D")])
+        self.assertEqual(det.accept_reviewed([(9.995, "D", 0.9)]), [])   # late, but the same sound
+        det.reset()
+        self.assertEqual(len(det.accept_reviewed([(10.0, "D", 0.7)])), 1)
 
 
 class TestKeyEvidence(unittest.TestCase):

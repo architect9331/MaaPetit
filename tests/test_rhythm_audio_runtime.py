@@ -93,12 +93,37 @@ class _RecordingDetector:
     def __init__(self) -> None:
         self.fed: list[tuple[float, bool]] = []
 
-    def feed(self, chunk: np.ndarray, t: float) -> list[Note]:
+    def feed(self, chunk: np.ndarray, t: float, *, review: bool = True) -> list[Note]:
         self.fed.append((t, not np.any(chunk)))
+        return []
+
+    def review_pending(self, now: float) -> list[tuple[float, str, float]]:
+        return []
+
+    def accept_reviewed(self, reviewed: list[tuple[float, str, float]]) -> list[Note]:
         return []
 
     def reset(self) -> None:
         pass
+
+
+class _CountingLock:
+    """A lock that counts how often it is taken."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.taken = 0
+
+    def __enter__(self) -> _CountingLock:
+        self._lock.acquire()
+        self.taken += 1
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
 
 
 def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
@@ -338,6 +363,49 @@ class TestRuntimeLostAudio(unittest.TestCase):
         self.assertLess((rar._FILL_BLOCKS - 1) * HOP, HPSS_WIN * SR)
         self.assertAlmostEqual(silent[0], 31.0 - rar._FILL_BLOCKS * BLOCK_SEC, delta=1e-9)
         self.assertEqual(fed[-1], (31.0, False))
+
+    def test_the_hpss_review_runs_outside_the_lock(self) -> None:
+        # The review takes tens of ms; the session's reads of the key scores must not wait
+        # for it, nor for the whole silence fill of a gap.
+        rt = rar.RhythmAudioRuntime(capture=_FakeCapture())  # type: ignore[arg-type]
+        lock = _CountingLock()
+        rt._lock = lock  # type: ignore[assignment]
+        calls: list[tuple[str, bool]] = []
+        reviews: list[bool] = []    # the review flag of each detector feed
+        nows: list[float] = []
+        accepted: list[list[tuple[float, str, float]]] = []
+
+        class Detector(_RecordingDetector):
+            def feed(self, chunk: np.ndarray, t: float, *, review: bool = True) -> list[Note]:
+                calls.append(("feed", lock.locked()))
+                reviews.append(review)
+                return super().feed(chunk, t, review=review)
+
+            def review_pending(self, now: float) -> list[tuple[float, str, float]]:
+                calls.append(("review", lock.locked()))
+                nows.append(now)
+                return [(now - 0.4, "A", 0.9)]
+
+            def accept_reviewed(self, reviewed: list[tuple[float, str, float]]) -> list[Note]:
+                calls.append(("accept", lock.locked()))
+                accepted.append(reviewed)
+                return []
+
+        rt.detector = Detector()  # type: ignore[assignment]
+        data = np.ones(HOP)
+        data.setflags(write=False)
+        rt._feed(AudioBlock(0, 1.0, 0, data, False))
+        rt._feed(AudioBlock(1, 1.0 + 3 * BLOCK_SEC, 3 * HOP, data, True))   # two blocks lost
+        self.assertEqual(calls, [
+            ("feed", True), ("review", False), ("accept", True),
+            ("feed", True), ("feed", True), ("feed", True), ("review", False), ("accept", True),
+        ])
+        self.assertEqual(lock.taken, 6)    # once per detector block, once per accept
+        self.assertEqual(reviews, [False] * 4)
+        self.assertEqual(len(nows), 2)
+        self.assertAlmostEqual(nows[0], 1.0 + BLOCK_SEC, delta=1e-12)
+        self.assertAlmostEqual(nows[1], 1.0 + 4 * BLOCK_SEC, delta=1e-12)
+        self.assertEqual([r[0][1] for r in accepted], ["A", "A"])
 
     def test_a_new_session_does_not_fill_from_the_last_one(self) -> None:
         rt, capture = _started_runtime()

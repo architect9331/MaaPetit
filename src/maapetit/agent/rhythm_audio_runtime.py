@@ -14,7 +14,9 @@ Threading model
   just before the banner is not lost) and then follows live blocks.
 
 - The feed thread and the session share the detector under one lock: the session
-  reads the pooled key scores (``chart_round``, ``chart_keys``) between two blocks.
+  reads the pooled key scores (``chart_round``, ``chart_keys``) between two blocks. The
+  feed thread holds it for one detector block at a time and runs the HPSS review of
+  weak candidates outside it, so a read waits at most one block.
 
 - Between sessions the resident loop listens for the song card's sound through a
   cursor of its own (``song_card_cue``), which catches up on the capture's history
@@ -275,8 +277,8 @@ class RhythmAudioRuntime:
             _LOG.warning("song card sound template unreadable; cards are read from frames only", exc_info=True)
         # The resident loop's cursor for ``song_card_cue``.
         self._cue_reader: AudioReader | None = None
-        # Held by the feed thread around each block and by the session while it reads
-        # the detector's key scores.
+        # Held by the feed thread around each detector block and while it adds reviewed
+        # notes, and by the session while it reads the detector's key scores.
         self._lock = threading.Lock()
         self._feed_thread: threading.Thread | None = None
         # The session's cursor; closing it ends that session's feed thread.
@@ -889,11 +891,21 @@ class RhythmAudioRuntime:
             reader.close()
 
     def _feed(self, block: AudioBlock) -> None:
-        """Feed one block, after silence for audio lost just before it."""
+        """Feed one block, after silence for audio lost just before it.
+
+        The lock is held for one detector block at a time, and the HPSS review of weak
+        candidates (``RhythmAudioDetector.review_pending``, tens of ms) runs outside it:
+        the session's reads of the key scores never wait for either.
+        """
+        if self._next_position is not None:
+            lost = min((block.position - self._next_position) // HOP, _FILL_BLOCKS)
+            for k in range(lost, 0, -1):
+                with self._lock:
+                    self.detector.feed(_SILENCE, block.t - k * HOP / SR, review=False)
         with self._lock:
-            if self._next_position is not None:
-                lost = min((block.position - self._next_position) // HOP, _FILL_BLOCKS)
-                for k in range(lost, 0, -1):
-                    self.detector.feed(_SILENCE, block.t - k * HOP / SR)
-            self.detector.feed(block.samples, block.t)
+            self.detector.feed(block.samples, block.t, review=False)
         self._next_position = block.position + HOP
+        reviewed = self.detector.review_pending(block.t + HOP / SR)
+        if reviewed:
+            with self._lock:
+                self.detector.accept_reviewed(reviewed)
