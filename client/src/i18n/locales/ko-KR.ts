@@ -652,7 +652,7 @@ export default {
       "statusConnecting": "게임 창에 연결하는 중…",
       "statusSubmitting": "스타 코드 창을 열고 방문을 요청하는 중…",
       "statusStopping": "스타 코드 방문을 취소하는 중…",
-      "invalidCode": "유효한 8자리 스타 코드가 없는 항목입니다.",
+      "invalidCode": "유효한 스타 코드가 없는 항목입니다.",
       "unavailableDesktopOnly": "자동 방문은 데스크톱 클라이언트에서만 사용할 수 있습니다.",
       "unavailablePlatform": "현재 환경에서는 자동 방문을 지원하지 않습니다(Windows 데스크톱 전용).",
       "unavailableResources": "프로젝트 리소스 로드가 완료될 때까지 기다려 주세요.",
@@ -666,11 +666,7 @@ export default {
       "succeeded": "{{target}}의 행성에 도착했습니다. 게임에서 바로 진행할 수 있습니다.",
       "cancelled": "스타 코드 방문을 취소했습니다.",
       "timeout": "방문 결과 확인 시간이 초과되었습니다. 게임 내 안내를 확인해 주세요(중복 요청 없음).",
-      "failedFallback": "스타 코드 방문을 완료하지 못했습니다. 게임 내 안내를 확인한 후 다시 시도해 주세요.",
-      "copyConfirmTitle": "클립보드를 덮어씁니다",
-      "copyConfirmMessage": "원클릭 방문은 스타 코드 {{code}}를 클립보드에 복사합니다. 클립보드에 있던 내용(이미지와 파일 포함)은 바뀝니다.",
-      "copyConfirmSkipToday": "오늘은 다시 묻지 않기",
-      "copyFailed": "스타 코드를 클립보드에 복사하지 못했습니다. 방문은 그대로 시도합니다."
+      "failedFallback": "스타 코드 방문을 완료하지 못했습니다. 게임 내 안내를 확인한 후 다시 시도해 주세요."
     },
     "mine": "내 게시물",
     "search": "채널 검색",

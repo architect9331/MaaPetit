@@ -1,8 +1,8 @@
 //! Opt-in, desktop-only iLink verification. Only confirmed sessions enter the system credential store.
 mod delivery;
 mod vault;
-pub(super) use delivery::deliver;
 use base64::{engine::general_purpose::STANDARD, Engine};
+pub(super) use delivery::deliver;
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -140,6 +140,7 @@ impl Pending {
 }
 
 struct ActiveBinding {
+    recipient: String,
     automatic: bool,
     consent_revision: u64,
     // Prepared requests only borrow the current grant. Revocation, replacement
@@ -171,13 +172,30 @@ pub fn binding_epoch() -> u64 {
     BINDING_EPOCH.load(Ordering::Relaxed)
 }
 
+mod view;
+pub use view::{observe, snapshot};
+
 // Never block the UI or an async worker on a credential service or its session lock.
 async fn transaction<T: Send + 'static>(
     operation: impl FnOnce(&mut Sessions) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(move || {
         let mut state = STATE.lock().map_err(|_| CHANGED)?;
-        operation(&mut state)
+        let epoch = binding_epoch();
+        let grant = state.active.as_ref().map(|active| active.consent_revision);
+        let result = operation(&mut state);
+        let change = if epoch != binding_epoch()
+            || grant != state.active.as_ref().map(|active| active.consent_revision)
+        {
+            view::record(state.active.as_ref(), result.as_ref().err().copied())
+        } else {
+            None
+        };
+        drop(state);
+        if let Some(change) = change {
+            view::publish(change);
+        }
+        result
     })
     .await
     .map_err(|_| CHANGED)?
@@ -192,7 +210,11 @@ impl Sessions {
     }
 
     fn expire_pending(&mut self, now: Instant) {
-        if self.pending.as_ref().is_some_and(|p| p.session.expired(now)) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.session.expired(now))
+        {
             self.pending = None;
         }
     }
@@ -235,6 +257,7 @@ impl Sessions {
         self.pending = None;
         bump_binding_epoch();
         self.active = Some(ActiveBinding {
+            recipient: masked_owner(&binding.owner),
             automatic: binding.automatic,
             consent_revision: 0,
             consent: Arc::new(()),
@@ -242,6 +265,16 @@ impl Sessions {
             identity: binding.identity(),
         });
         json!({"id":id,"automatic":binding.automatic,"recipient":masked_owner(&binding.owner)})
+    }
+
+    // A failed write may have left the vault at PENDING_WRITE. Retire the
+    // old handle before the transaction publishes its next snapshot.
+    fn finish_write(&mut self, result: Result<()>) -> Result<()> {
+        if result.is_err() {
+            *self = Self::default();
+            bump_binding_epoch();
+        }
+        result
     }
 
     fn confirm(
@@ -262,7 +295,7 @@ impl Sessions {
             s.context.clone(),
             false,
         )?;
-        save(&binding)?;
+        self.finish_write(save(&binding))?;
         Ok(self.activate(id, &binding))
     }
 }
@@ -604,10 +637,11 @@ pub fn automatic_recipient() -> Option<String> {
 
 pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {
     transaction(move |state| {
-        state.with_binding(&id, |store, mut binding| {
+        let write = state.with_binding(&id, |store, mut binding| {
             binding.automatic = enabled;
-            store.save(&binding)
+            Ok(store.save(&binding))
         })?;
+        state.finish_write(write)?;
         state.active.as_mut().ok_or(CHANGED)?.set_consent(enabled);
         Ok(())
     })
@@ -690,11 +724,12 @@ fn classify(reply: Result<Value>) -> SendOutcome {
     match check_response(&value) {
         Err(REVOKED) => return SendOutcome::Revoked,
         // 实测 sendmessage 成功时只返回 {"message_id": ...}（没有 ret/errcode）
-        Ok(()) if value["ret"] == 0
-            || value["errcode"] == 0
-            || value["message_id"]
-                .as_str()
-                .is_some_and(|id| !id.trim().is_empty()) =>
+        Ok(())
+            if value["ret"] == 0
+                || value["errcode"] == 0
+                || value["message_id"]
+                    .as_str()
+                    .is_some_and(|id| !id.trim().is_empty()) =>
         {
             return SendOutcome::Candidate
         }
@@ -741,11 +776,12 @@ async fn suspend_active(id: &str) {
                 store.verified(&identity)?;
                 store.suspend()
             })?;
+            return Err(REVOKED);
         }
         Ok(())
     })
     .await;
-    if suspended.is_err() {
+    if suspended.is_err() && suspended != Err(REVOKED) {
         log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
     }
 }
@@ -834,7 +870,11 @@ pub async fn poll_commands(
     };
     let messages = command_messages(&batch, &owner, &bot);
     let next_cursor = next_cursor(cursor, &batch);
-    Ok(Some(CommandUpdate { messages, cursor: next_cursor, binding_id }))
+    Ok(Some(CommandUpdate {
+        messages,
+        cursor: next_cursor,
+        binding_id,
+    }))
 }
 
 /// 空游标可能是服务端未推进，不能覆盖本地已有游标，否则会重放历史消息。
@@ -1283,6 +1323,7 @@ mod tests {
             consent: Arc::new(()),
             automatic: true,
             id: "bound".into(),
+            recipient: String::new(),
             identity: [0; 32],
         };
         let first = binding.automatic_handle();
@@ -1310,6 +1351,7 @@ mod tests {
                 consent: Arc::new(()),
                 automatic: false,
                 id: "old".into(),
+                recipient: String::new(),
                 identity: [0; 32],
             }),
             pending: None,
@@ -1329,10 +1371,16 @@ mod tests {
         state.cancel("new");
         assert!(state.confirm("new".into(), |_| panic!()).is_err());
         state.check_target(Some("old")).unwrap();
-        state.pending = Some(Pending::new(next));
+        state.pending = Some(Pending::new(next.clone()));
         state.cancel("stale");
-        assert!(state.confirm("new".into(), |_| Err("failed")).is_err());
-        state.check_target(Some("old")).unwrap();
+        let before = binding_epoch();
+        assert_eq!(
+            state.confirm("new".into(), |_| Err("failed")),
+            Err("failed")
+        );
+        assert!(state.active.is_none() && state.pending.is_none());
+        assert_ne!(binding_epoch(), before);
+        state.pending = Some(Pending::new(next));
         let result = state.confirm("new".into(), |_| Ok(())).unwrap();
         assert_eq!(
             result,
@@ -1400,7 +1448,10 @@ mod tests {
 
     #[test]
     fn command_polling_keeps_cursor_and_filters_messages() {
-        assert_eq!(next_cursor("old", &json!({"get_updates_buf": "new"})), "new");
+        assert_eq!(
+            next_cursor("old", &json!({"get_updates_buf": "new"})),
+            "new"
+        );
         assert_eq!(next_cursor("old", &json!({"get_updates_buf": ""})), "old");
         assert_eq!(next_cursor("old", &json!({})), "old");
 
@@ -1454,16 +1505,24 @@ mod tests {
         assert_eq!(chunks.concat(), text);
         assert_eq!(reply_chunks("short"), vec!["short".to_string()]);
 
-        let lines = (0..300).map(|i| format!("line-{i:03}")).collect::<Vec<_>>().join("\n");
+        let lines = (0..300)
+            .map(|i| format!("line-{i:03}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let chunks = reply_chunks(&lines);
         assert!(chunks.len() > 1);
         assert_eq!(chunks.concat(), lines);
-        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= WEIXIN_REPLY_LIMIT));
+        assert!(chunks
+            .iter()
+            .all(|chunk| chunk.chars().count() <= WEIXIN_REPLY_LIMIT));
     }
 
     #[test]
     fn successful_send_with_only_message_id_is_accepted() {
-        assert_eq!(classify(Ok(json!({"message_id": "m"}))), SendOutcome::Candidate);
+        assert_eq!(
+            classify(Ok(json!({"message_id": "m"}))),
+            SendOutcome::Candidate
+        );
         assert!(matches!(
             classify(Ok(json!({"message_id": ""}))),
             SendOutcome::Unknown(_)

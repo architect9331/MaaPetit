@@ -221,6 +221,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::wx_poll,
         core_bridge::wx_confirm,
         core_bridge::wx_clear,
+        core_bridge::wx_snapshot,
         core_bridge::wx_restore,
         core_bridge::wx_set_automatic,
         core_bridge::wx_unlink,

@@ -652,7 +652,7 @@ export default {
       "statusConnecting": "ゲームウィンドウに接続中…",
       "statusSubmitting": "星空コード画面を開いて訪問を送信中…",
       "statusStopping": "星空コード訪問を中止しています…",
-      "invalidCode": "この項目には有効な8文字の星空コードがありません。",
+      "invalidCode": "この項目には有効な星空コードがありません。",
       "unavailableDesktopOnly": "自動訪問はデスクトップ版アプリでのみ利用できます。",
       "unavailablePlatform": "現在の環境では自動訪問を利用できません（Windows デスクトップ版のみ対応）。",
       "unavailableResources": "プロジェクトリソースの読み込み完了をお待ちください。",
@@ -666,11 +666,7 @@ export default {
       "succeeded": "{{target}} の星に到着しました。ゲーム内で操作を続けてください。",
       "cancelled": "星空コード訪問を中止しました。",
       "timeout": "訪問結果の確認がタイムアウトしました。ゲーム内の表示を確認してください（再送信していません）。",
-      "failedFallback": "星空コード訪問を完了できませんでした。ゲーム内の案内を確認して再試行してください。",
-      "copyConfirmTitle": "クリップボードを上書きします",
-      "copyConfirmMessage": "ワンクリック訪問は星空コード {{code}} をクリップボードにコピーします。クリップボードの既存の内容（画像やファイルを含む）は置き換えられます。",
-      "copyConfirmSkipToday": "今日はこれ以上表示しない",
-      "copyFailed": "星空コードをクリップボードにコピーできませんでした。訪問はそのまま試みます。"
+      "failedFallback": "星空コード訪問を完了できませんでした。ゲーム内の案内を確認して再試行してください。"
     },
     "mine": "自分の投稿",
     "search": "チャンネル内検索",
