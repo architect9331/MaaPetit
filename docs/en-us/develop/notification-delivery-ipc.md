@@ -102,7 +102,7 @@ The main window calls `subscription_notification_available` to check for eligibl
 | Fewer results than expected | `useNotificationHistory.ts` refreshes every 15 seconds while the page is visible. Only a missing command or HTTP 404 falls back to `LatestDelivery`, which excludes host reports. Check authorization on HTTP 401 or 403 |
 | Accepted but not visible | Check the channel, segment counts and recipient. A WeChat candidate still needs confirmation |
 
-See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/types/notificationDelivery.ts` for client types.
+See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
 
 ## Delivery evidence and diagnostics
 

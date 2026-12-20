@@ -18,7 +18,7 @@ import {
   saveAggregatorItemSubscriptions,
   toDateTimeLocalValue,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { getConfiguredExternalNotificationConfigs } from '../src/utils/notificationConfig';
+import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
 import { defaultExternalNotificationSettings } from '../src/types/config';
 import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 

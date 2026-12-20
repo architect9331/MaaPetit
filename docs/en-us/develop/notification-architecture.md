@@ -85,7 +85,7 @@ The host checks task state outside the configuration lock, then marks submission
 
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
-- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. `subscriptionNotification.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
 - **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel
@@ -94,7 +94,7 @@ The host checks task state outside the configuration lock, then marks submission
 
 1. Define where the event is confirmed, how to identify one execution and how to handle stops, restarts and late events. Use existing host state when it suffices. For Agent data, verify provenance and ownership. Avoid deriving counts from logs.
 2. Give each preference one editing location. Task intervals belong in task options. For global settings, check both `SWITCHES` and `preference` in `notification_revisions.rs`. The latter defaults to true for unrecognized keys. Handle new opt-in settings explicitly.
-3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `types/notificationDelivery.ts`, translations and sample reports.
+3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `notifications/delivery.ts`, translations and sample reports.
 
 ### Add a channel
 

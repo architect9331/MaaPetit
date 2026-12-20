@@ -1,4 +1,3 @@
-import { inspectChannel } from '@/notifications/channel';
 import type {
   AppSettings,
   ExternalNotificationConfig,
@@ -75,25 +74,6 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         userOpenid: asString(config.userOpenid),
       };
   }
-}
-
-export function duplicateChannelIds(configs: readonly { id: string }[]) {
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const { id } of configs) {
-    if (seen.has(id)) duplicates.add(id);
-    seen.add(id);
-  }
-  return duplicates;
-}
-
-/** Channels eligible for user initiated reminders and other direct notifications. */
-export function getConfiguredExternalNotificationConfigs(
-  settings: ExternalNotificationSettings,
-): ExternalNotificationConfig[] {
-  if (!settings.delivery.enable) return [];
-  const duplicates = duplicateChannelIds(settings.configs);
-  return settings.configs.filter(config => !duplicates.has(config.id) && config.enabled !== false && !inspectChannel(config).issue);
 }
 
 function normalizeSettings(
