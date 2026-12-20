@@ -37,12 +37,13 @@ def fake_clipboard():
     return cb
 
 
-def test_visit_and_restore():
+@pytest.mark.parametrize("skip", ["跳过", "Skip"])
+def test_visit_and_restore(skip):
     cb = fake_clipboard()
     rt = Mock(stopped=False)
     rt.capture.side_effect = [screen(), screen(8, True), screen(8, True), screen(8, True), np.zeros_like(screen())]
     rt.ocr.side_effect = [[OCRHit("请求已发出", (460, 165, 150, 25))],
-                          [OCRHit("Esc", (1100, 30, 34, 20)), OCRHit("跳过", (1150, 31, 48, 22))]]
+                          [OCRHit("Esc", (1100, 30, 34, 20)), OCRHit(skip, (1150, 31, 48, 22))]]
     with patch.object(star, "TextClipboard", return_value=cb):
         assert star.visit_by_star_code(rt, " abcd1234 ")
     rt.press_key.assert_called_once_with("Esc", post_delay=.65)
@@ -233,6 +234,7 @@ def test_star_visit_is_experimental_and_opt_in():
 
 
 @pytest.mark.parametrize("message", [
+    "Invalid Star Code region. Please check and try again.",
     "该星球正在建设中，暂时无法拜访。", "星空码已过期", "对方已关闭访问权限", "星球人数已满",
     "联机玩家客户端版本不一致，无法进行多人游戏",
     "主人正忙，没有回应拜访请求", "访问请求已被拒绝", "目标星球主人某位好友正忙，没有回应拜访请求。",

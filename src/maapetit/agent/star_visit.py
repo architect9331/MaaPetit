@@ -69,12 +69,25 @@ def match(gray: Frame, name: str, roi: tuple[int, int, int, int], *, invert: boo
     return point
 
 
+def _english_use_tab(gray: Frame) -> bool:
+    return (_read_label(gray[151:172, 511:591]).replace(" ", "") == "UseStar"
+            and _read_label(gray[168:192, 515:589]) == "Code")
+
+
 def panel(frame: Frame) -> tuple[Point, Point] | None:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     paste = match(gray, "star_code_paste", (745, 277, 207, 125))
+    if not paste:
+        return None
     visit = match(gray, "star_code_visit", (535, 427, 210, 115), invert=True)
-    if paste and visit and abs(visit[0] - 656) < 14 and match(gray, "star_code_use", (424, 115, 227, 126)):
+    if visit and abs(visit[0] - 656) < 14 and match(gray, "star_code_use", (424, 115, 227, 126)):
         return paste, (640, visit[1])
+    # English uses a two-line tab and a shorter Visit label. Only inspect
+    # these fixed controls after identifying the shared paste icon.
+    if (abs(paste[0] - 860) <= 5 and abs(paste[1] - 339) <= 5
+            and _read_label(gray[467:506, 620:697]) == "Visit"
+            and _english_use_tab(gray)):
+        return paste, (640, 487)
     return None
 
 
@@ -124,20 +137,25 @@ def _matches_target(cells: list[Frame], code: str) -> bool:
             return False
         glyph = cv2.resize(cell[y:y+h, x:x+w], (w, 18))
         glyphs.append(cv2.copyMakeBorder(glyph, 0, 0, 1, 1, cv2.BORDER_CONSTANT, value=(205,)))
+    line = cv2.copyMakeBorder(np.hstack(glyphs), 5, 5, 0, 0, cv2.BORDER_CONSTANT, value=(205,))
+    return normalize_code(_read_label(line)) == code
+
+
+def _read_label(line: Frame) -> str:
+    """Recognize a single grayscale line locally, without logging private text."""
     try:
         model, keys = _local_ocr()
         if model is None:
-            return False
-        line = cv2.copyMakeBorder(np.hstack(glyphs), 5, 5, 0, 0, cv2.BORDER_CONSTANT, value=(205,))
+            return ""
         width = round(line.shape[1] * 48 / line.shape[0])
         image = cv2.resize(line, (width, 48))
         blob = np.zeros((1, 3, 48, max(width, 320)), np.float32)
         blob[0, :, :, :width] = image.astype(np.float32) / 127.5 - 1
         scores = model.run(blob)[0]
     except (OSError, RuntimeError, ValueError):
-        return False
+        return ""
     if scores.ndim != 2 or scores.shape[1] != len(keys):
-        return False
+        return ""
     # CTC: collapse consecutive equal classes, then remove blank tokens.
     last = 0
     chars: list[str] = []
@@ -145,10 +163,10 @@ def _matches_target(cells: list[Frame], code: str) -> bool:
         k = int(row.argmax())
         if k and k != last:
             if not float(row[k]) >= .85:
-                return False
+                return ""
             chars.append(keys[k])
         last = k
-    return normalize_code("".join(chars)) == code
+    return "".join(chars)
 
 
 def _paste_ready(frame: Frame, controls: tuple[Point, Point], previous: list[Frame], *, verify: str = "") -> bool:
@@ -163,7 +181,9 @@ def _paste_ready(frame: Frame, controls: tuple[Point, Point], previous: list[Fra
     dy = round(15 * sy)
     label = cv2.resize(frame[y-dy:y+dy, left:right], (96, 30))
     gray = cv2.cvtColor(label, cv2.COLOR_BGR2GRAY)
-    if np.mean(cv2.absdiff(gray, _template("star_code_visit"))) <= 18:
+    disabled = _template("star_code_visit")
+    # The disabled English button shares the Chinese background but not the glyphs.
+    if abs(float(np.median(gray)) - float(np.median(disabled))) <= 6 or np.mean(cv2.absdiff(gray, disabled)) <= 18:
         return False
     # Re-pasting the same code has no visual delta. Verify rather than trusting a missed click.
     return not all(_filled(tile) for tile in previous) or any(
@@ -205,13 +225,15 @@ def open_panel(rt: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> Fr
             return frame
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         tab = match(gray, "star_code_use", (424, 115, 227, 126), invert=True)
+        if not tab and stage < 3 and _english_use_tab(gray):
+            tab = (552, 170)
         if tab and stage < 3:
             if expired() or not rt.click(*tab):
                 return None
             stage = 3
             continue
         if stage < 2:
-            entry = rt.find_text(("星空码", "星旅码"), roi=(0, 400, 490, 320), frame=frame, exact=True)
+            entry = rt.find_text(("星空码", "星旅码", "Star Code", "StarCode"), roi=(0, 400, 490, 320), frame=frame, exact=True)
             if entry and entry.score >= .80:
                 if expired() or not rt.click_box(entry.box):
                     return None
@@ -264,7 +286,7 @@ def _close_failed_panel(rt: Runtime, expired: Callable[[], bool]) -> None:
             return
         frame = rt.capture()
         if panel(frame) is None:
-            entry = rt.find_text(("星空码", "星旅码"), roi=(0, 400, 490, 320), frame=frame, exact=True)
+            entry = rt.find_text(("星空码", "星旅码", "Star Code", "StarCode"), roi=(0, 400, 490, 320), frame=frame, exact=True)
             if entry and entry.score >= .80 and not rt.stopped and not expired():
                 rt.press_key("Esc", post_delay=.45)
             return
@@ -458,7 +480,7 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
                 return True
             # Some visits may go straight to the destination without a visible cutscene.
             hx, hy, hw, hh = _home_roi(rt)
-            home = any(label == "回家" and hx <= hit.center[0] < hx + hw and hy <= hit.center[1] < hy + hh
+            home = any(label.casefold() in {"回家", "returnhome", "gohome"} and hx <= hit.center[0] < hx + hw and hy <= hit.center[1] < hy + hh
                        for label, hit in labels)
             home_frames = home_frames + 1 if home else 0
             if home_frames >= 2:
