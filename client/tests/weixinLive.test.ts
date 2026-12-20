@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bindingPollMessage, VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
-import { acceptWeixinView, handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
+import { subscribeWeixin, acceptWeixinView, handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
 await createInstance().use(initReactI18next).init({
   lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } },
@@ -273,11 +273,16 @@ it('keeps a newer host suspension when a local save finishes late', async () => 
   acceptWeixinView({ host: 'race', version: 1, binding, error: null }, true);
   let complete!: () => void;
   vi.mocked(invoke).mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
+  const broadcasts: (string | undefined)[] = [];
+  const unsubscribe = subscribeWeixin(() => broadcasts.push(automaticWeixin()?.id));
   const save = saveWeixinAutomatic(true);
   acceptWeixinView({ host: 'race', version: 3, binding: null, error: '微信会话已失效，请解除本地绑定后重新扫码。' });
   acceptWeixinView({ host: 'race', version: 2, binding: { ...binding, automatic: true }, error: null });
   complete();
-  await save;
+  const accepted = await save;
+  unsubscribe();
+  expect(accepted).toBe(false);
+  expect(broadcasts).toEqual([undefined, undefined]);
   expect(currentWeixin()).toBeNull();
   expect(automaticWeixin()).toBeNull();
   setWeixinSession('');

@@ -59,8 +59,9 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
   const active = enabled && canReceiveAutomatically;
   const status = problem ?? (!id ? 'unbound' : active ? 'active' : 'off');
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
+  useEffect(() => { setAction('view'); }, [id, error]);
   const removing = action === 'remove';
-  const rebinding = action === 'rebind';
+  const rebinding = !!id && !error && action === 'rebind';
   const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(testKey({ type: 'clawbotLive', id })));
   const testing = delivery?.result === null;
   const reportCandidate = useAppStore(state => {

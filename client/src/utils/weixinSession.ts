@@ -88,6 +88,15 @@ async function update(operation: () => Promise<Session | ExpiredCandidate | null
   try {
     const saved = await operation();
     if (state !== pending.snapshot) return false;
+    // A newer host event owns the outcome. Never publish the stale IPC reply.
+    if (pending.view) {
+      if (saved && 'code' in saved) {
+        onExpired?.();
+        return false;
+      }
+      const { binding, error } = pending.view;
+      return !error && binding?.id === saved?.id && binding?.automatic === saved?.automatic;
+    }
     if (saved && 'code' in saved) {
       publish(pending.invalidation ? { ...empty, error: pending.invalidation } : previous);
       onExpired?.();
@@ -100,7 +109,7 @@ async function update(operation: () => Promise<Session | ExpiredCandidate | null
     setWeixinSession(saved?.id ?? '', saved?.automatic, saved?.recipient);
     return true;
   } catch (error) {
-    if (state !== pending.snapshot) return false;
+    if (state !== pending.snapshot || pending.view) return false;
     publish({ ...empty, error: recoveryMessage(error) ?? 'recover' });
     return false;
   } finally {

@@ -1164,10 +1164,12 @@ pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'
 pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
     use tauri::{Emitter, Manager};
     check_weixin(&window)?;
-    let handle=window.app_handle().clone();
-    let label=window.label().to_owned();
-    maapetit_notification::weixin::observe(move |value| {
-        let _=handle.emit_to(label.as_str(), "wx-session", value);
+    maapetit_notification::weixin::observe(|| {
+        let handle = window.app_handle().clone();
+        let label = window.label().to_owned();
+        move |value| {
+            let _ = handle.emit_to(label.as_str(), "wx-session", value);
+        }
     });
     maapetit_notification::weixin::snapshot()
 }

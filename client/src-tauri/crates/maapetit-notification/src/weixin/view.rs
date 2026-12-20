@@ -20,8 +20,8 @@ impl View {
     }
 }
 
-pub fn observe(listener: impl Fn(Value) + Send + Sync + 'static) {
-    let _ = LISTENER.set(Box::new(listener));
+pub fn observe<F: Fn(Value) + Send + Sync + 'static>(make_listener: impl FnOnce() -> F) {
+    LISTENER.get_or_init(|| Box::new(make_listener()));
 }
 
 fn access(f: impl FnOnce(&mut View)) -> Result<Value> {
