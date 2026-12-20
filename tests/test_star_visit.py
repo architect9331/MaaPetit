@@ -74,7 +74,7 @@ def test_fishing_deadline_stops_visit_and_restores_clipboard(stage):
         assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
 
 
-@pytest.mark.parametrize("code", [None, "", "ABCD", "12345678", "ABC!1234", "ABCDEFGH5"])
+@pytest.mark.parametrize("code", [None, "", "ABCD", "12345678", "ABC!1234", "ABCDEFGH5", "USA-12345678", "BAD-ABCD1234", "EUR-ABCD12345"])
 def test_reject_before_input(code):
     rt = Mock(stopped=False)
     assert not star.visit_by_star_code(rt, code)
@@ -339,6 +339,36 @@ def test_same_clipboard_and_panel_reuse_requires_local_verification():
         assert star.visit_by_star_code(rt, "ABCD1234")
     assert check.call_count == 2
     assert rt.click.call_count == 2
+    cb.replace.assert_not_called()
+
+
+@pytest.mark.parametrize("region", ["ASIA", "USA", "EUR", "THM"])
+def test_prefixed_visit_pastes_full_code_and_checks_only_editable_cells(region):
+    code = f"{region}-ABCD1234"
+    cb = fake_clipboard()
+    cb.snapshot.side_effect = ["previous", code, code]
+    rt = Mock(stopped=False)
+    rt.capture.return_value = screen(8, True)
+    with (patch.object(star, "TextClipboard", return_value=cb),
+          patch.object(star, "_panel_region", return_value=region + "-"),
+          patch.object(star, "_matches_target", side_effect=lambda _, text: text == "ABCD1234"),
+          patch.object(star, "_wait_for_arrival", return_value=True)):
+        assert star.visit_by_star_code(rt, code.lower())
+    assert [c.args for c in cb.replace.call_args_list] == [(code,), ("previous",)]
+    assert [c.args for c in rt.click.call_args_list] == [(860, 339), (640, 487)]
+
+
+@pytest.mark.parametrize("regions", [["USA-"], [""], ["ASIA-", "USA-"]])
+def test_region_mismatch_never_submits_even_with_a_matching_old_row(regions):
+    cb = fake_clipboard()
+    cb.snapshot.side_effect = ["ASIA-ABCD1234"] * 2
+    rt = Mock(stopped=False)
+    rt.capture.return_value = screen(8, True)
+    with (patch.object(star, "TextClipboard", return_value=cb),
+          patch.object(star, "_panel_region", side_effect=regions),
+          patch.object(star, "_matches_target", return_value=True)):
+        assert not star.visit_by_star_code(rt, "ASIA-ABCD1234")
+    assert [c.args for c in rt.click.call_args_list] == ([(860, 339)] if len(regions) == 2 else [])
     cb.replace.assert_not_called()
 
 

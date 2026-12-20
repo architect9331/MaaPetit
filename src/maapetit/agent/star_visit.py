@@ -41,7 +41,9 @@ def normalize_code(value: object) -> str:
     if not isinstance(value, str):
         return ""
     code = unicodedata.normalize("NFKC", value).strip()
-    if not re.fullmatch(r"[a-zA-Z0-9]{8}", code) or code.isdigit():
+    if not re.fullmatch(r"(?:(?:ASIA|USA|EUR|THM)-)?[A-Z0-9]{8}", code, re.ASCII | re.I):
+        return ""
+    if code.rpartition("-")[2].isdigit():
         return ""
     return code.upper()
 
@@ -360,10 +362,19 @@ def _mac_keyboard(rt: Runtime, code: str, buttons: Controls, previous: list[Fram
     return None
 
 
+def _panel_region(frame: Frame, paste: Point, target: Point) -> str:
+    # The fixed server label is left of the eight editable cells. Never send
+    # the code row to framework OCR, including when the server cannot be read.
+    x, y = target[0], paste[1]
+    scale = (paste[0] - x) / 220
+    label = frame[y-18:y+18, x-round(255 * scale):x-round(164 * scale)]
+    return _read_label(cv2.cvtColor(label, cv2.COLOR_BGR2GRAY)).strip().upper()
+
+
 def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bool:
     code = normalize_code(value)
     if not code:
-        rt.log("请填写 8 位星空码（仅字母和数字，至少一个字母）。")
+        rt.log("请填写有效的星空码，国际服请保留区服前缀。")
         return False
     frame = open_panel(rt, expired=expired)
     if expired() or rt.stopped:
@@ -373,13 +384,18 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
         rt.log("未找到「使用星空码」，请打开该面板后重试。")
         return False
     paste, target = buttons
+    region, separator, body = code.rpartition("-")
+    # A rejected cross-region paste leaves the old code and Visit button active.
+    if region and _panel_region(frame, *buttons) != region + separator:
+        rt.log("无法确认星空码与游戏区服一致，已取消拜访。")
+        return False
     # The game replaces the whole row when its paste button is clicked.
     previous = _cell_ink(frame, paste, target)
     native_mac = isinstance(rt.controller, MacController)
     if native_mac:
         count = sum(_filled(tile) for tile in previous)
         rt.log(f"星空码：已识别面板，已填 {count}/8 格。")
-        if count == 0:
+        if count == 0 and not region:
             typed = _mac_keyboard(rt, code, buttons, previous, expired)
             if rt.stopped or expired():
                 return False
@@ -415,7 +431,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
                     return False
                 current = rt.capture()
                 controls = panel(current)
-                if controls and _paste_ready(current, controls, previous, verify=code if attempt >= 3 else ""):
+                if controls and _paste_ready(current, controls, previous, verify=body if attempt >= 3 else ""):
                     break
                 rt.sleep(.16)
             else:
@@ -442,7 +458,8 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
     final = rt.capture()
     latest = panel(final)
     if (controls is None or latest is None or not (_same_panel(latest, controls) if native_mac else latest == controls)
-            or not _paste_ready(final, latest, previous, verify=code) or rt.stopped):
+            or (region and _panel_region(final, *latest) != region + separator)
+            or not _paste_ready(final, latest, previous, verify=body) or rt.stopped):
         rt.log("拜访面板已变化，未发起拜访。")
         return False
     if expired() or rt.stopped or not rt.click(*latest[1], post_delay=0.0):
