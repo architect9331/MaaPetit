@@ -100,6 +100,7 @@
           "option": [
             "TreeChopping_OrchardCode",
             "TreeChopping_OrchardHeading",
+            "TreeChopping_OrchardFast",
             "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
@@ -523,6 +524,36 @@
           }
         }
       }
+    },
+    "TreeChopping_OrchardFast": {
+      "type": "switch",
+      "label": "$option.TreeChopping_Orchard.fast",
+      "description": "$option.TreeChopping_Orchard.fast_hint",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "orchard_fast": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "orchard_fast": false
+              }
+            }
+          }
+        }
+      ]
     },
     "TreeChopping_OrchardHeading": {
       "type": "select",

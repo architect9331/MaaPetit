@@ -46,6 +46,7 @@ from maapetit.agent.navigation.orchard_view import (
     reference_view,
 )
 from maapetit.agent.orchard import (
+    MotionHistory,
     OrchardError,
     Point,
     Pulse,
@@ -87,6 +88,7 @@ class Options:
     selection: Selection | None
     heading: int
     auto_eat: bool
+    fast: bool = False
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> Options:
@@ -97,7 +99,10 @@ class Options:
         if direction not in ("north", "south") or not isinstance(eat, bool):
             raise OrchardError("请核对镜头朝向和自动进食设置")
         code = str(params.get("orchard_code", "")).strip()
-        return cls(Selection.parse(code) if code else None, 1 if direction == "north" else -1, eat)
+        fast = params.get("orchard_fast", False)
+        if not isinstance(fast, bool):
+            raise OrchardError("请核对同列快速走位设置")
+        return cls(Selection.parse(code) if code else None, 1 if direction == "north" else -1, eat, fast)
 
 
 class CanopyBlocked(OrchardError):
@@ -109,6 +114,8 @@ class OrchardDepleted(Exception):
 
 
 class Controller:
+    motion: MotionHistory | None = None
+    lane_ready = False
     display: Callable[[str], None] | None = None
     goal = 0
     language_checked = False
@@ -407,7 +414,7 @@ class Controller:
         for i, pulse in enumerate(pulses):
             if i:
                 self.rt.sleep(.016)
-            self.pulse(pulse)
+            self.pulse(self.motion.orient(pulse) if self.motion is not None else pulse)
         if pulses:
             self.rt.sleep(.20)
 
@@ -697,6 +704,7 @@ class Controller:
         raise CanopyBlocked("两侧仍有遮挡，请调整镜头后继续，未挥斧")
 
     def harvest(self, visit: Approach, route: Route, travel: Travel) -> Point | None:
+        self.lane_ready = False
         tree = visit.tree
         self.ensure_stamina()
         self.collect(self.hud())  # 原有掉落只加入整场总量。
@@ -705,11 +713,20 @@ class Controller:
             self.status(f"{tree.name} · 正对树干")
             self.play(visit.facing)
             frame = self.hud()
-            if self.prompt(frame):
+            picked = self.prompt(frame)
+            if picked:
                 self.collect(frame)
                 frame = self.hud()
             if self.prompt(frame) or self.feed(frame):
                 raise OrchardError("仍有旧掉落或通知，请先清理")
+            if self.opts.fast and picked:
+                self.guard()
+                self.status(f"{tree.name} · 拾取后重新对齐")
+                visit = route.face_after_pickup(visit, travel)
+                self.play(visit.facing)
+                frame = self.hud()
+                if self.prompt(frame) or self.feed(frame):
+                    raise OrchardError("重新对齐后仍有旧掉落或通知，未挥斧")
             try:
                 with self.swing_view(tree, frame) as aimed:
                     attempt = self.book.begin(tree, visit.at)
@@ -720,9 +737,10 @@ class Controller:
                     raise
                 self.guard()
                 self.status(f"{tree.name} · 退回通道重新对齐")
-                visit = route.realign(visit, travel)
+                visit = route.realign(visit, travel, allow_diagonal=self.opts.fast)
                 realigned = True
-        frame = after if aimed is frame else self.hud()
+        fixed_view = aimed is frame
+        frame = after if fixed_view else self.hud()
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
@@ -741,6 +759,8 @@ class Controller:
                 measured = self.check_other_side(tree, at, route, travel, immediate=attempt)
             elif attempt.wood >= (attempt.observed_cost or 0) and not self.prompt(current):
                 self.ledger.checked(self.selection.version, tree)
+            self.lane_ready = (attempt.confirmed and not realigned and fixed_view
+                               and not self.prompt(current))
         self.save_progress()
         if not attempt.confirmed:
             reason = "未确认体力下降" if not attempt.hit else "未核实木材到账"
@@ -789,6 +809,7 @@ class Controller:
         attempted, credited = self.ledger.selection_status(selection.version, trees)
         navigator = Route(trees, attempted, heading=self.opts.heading, interval=160,
                           grid=grid, floor=floor, atlas=canvas)
+        self.motion = navigator.history if self.opts.fast else None
         self.goal = len(navigator.remaining)
         pending = self.ledger.returns(selection.version, trees, navigator.remaining)
         self.status("核对路线")
@@ -814,17 +835,37 @@ class Controller:
             return locator.position(self.map_frame(), goal)
 
         with self._on_exit(lambda: self.ledger.refresh_picker(selection.version)):
+            arrival = None
             for i in range(self.goal):
                 self.status(f"前往第 {i+1} 棵")
-                visit = navigator.approach(at, travel, prepare=self.view_steps)
+                visit = navigator.approach(at, travel, prepare=self.view_steps, arrival=arrival,
+                                           fast=self.opts.fast)
                 measured = self.harvest(visit, navigator, travel)
                 pending = self.ledger.returns(selection.version, trees, navigator.remaining)
-                if i + 1 < self.goal or pending:
+                arrival = None
+                step = navigator.lane_step() if self.opts.fast and self.lane_ready and measured is None else None
+                if step is not None:
+                    self.status(f"同列直行到 {step.tree.name} · {step.milliseconds} ms")
+                    self.guard()
+                    if not self.rt.hold_key(step.direction, step.milliseconds / 1000):
+                        raise OrchardError("同列直行未完成，未挥斧")
+                    self.rt.sleep(.20)
+                    self.guard()
+                    at = locator.position(self.map_frame(), step.goal)
+                    navigator.observe_lane(step, at)
+                    if at.distance(step.goal) <= 14:
+                        arrival = step.tree
+                    else:
+                        self.rt.log("同列直行偏离目标，已重新定位，恢复地图寻路")
+                elif i + 1 < self.goal or pending:
                     at = measured or travel((), visit.tree.foot())
-            for tree in pending:
-                self.guard()
-                at = self.check_other_side(tree, at, navigator, travel)
             if pending:
+                while pending:
+                    self.guard()
+                    if self.opts.fast:
+                        pending = navigator.pickup_order(at, pending)
+                    tree, pending = pending[0], pending[1:]
+                    at = self.check_other_side(tree, at, navigator, travel)
                 self.save_progress()
             return not self.ledger.has_deferred() and len(credited) + len(self.book.confirmed) == len(trees)
 

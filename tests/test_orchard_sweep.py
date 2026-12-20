@@ -18,7 +18,8 @@ from tests.test_orchard_map import scene
 
 
 def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, stops=None,
-              keep_rear_prompt=False, uid="123456789"):
+              keep_rear_prompt=False, uid="123456789", fast=False,
+              on_walk=None, landing=None):
     """模拟定位和屏幕观测。正式控制器规划、分配次数、决策及保存结果。"""
     monkeypatch.setattr(acct, "STATE_PATH", folder/"account.json")
     monkeypatch.setattr(action, "ensure_axe_equipped", lambda *a: True)
@@ -30,14 +31,16 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     points = [Point(650, 175+i*36) for i in range(len(observations))]
     at = Point(638, 190)
     c = fake_controller()
-    c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|")
+    c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|",
+                    orchard_fast=fast)
     c.folder = folder
     c.vision = MagicMock()
     c.rt.capture_vertical_scale = 1.
     c.rt.capture.return_value = frame
     c.rt.ocr.return_value = [SimpleNamespace(text=f"UID: {uid}", score=.99, box=(1125, 700, 130, 18))]
-    c.map_frame, c.hud = lambda: frame, lambda: frame
+    c.map_frame, c.hud = MagicMock(return_value=frame), lambda: frame
     c.ensure_stamina = c.play = c.probe_canopy = MagicMock()
+    c.rt.hold_key.side_effect = on_walk
     cuts = []
     behind = set(rear)
     stamina = start_energy
@@ -58,7 +61,7 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
         if stops:
             stops(len(cuts))
         if goal not in [p.tree_foot() for p in points]:
-            at = goal
+            at = goal if landing is None else landing(goal)
         for i in list(behind):
             if at.distance(Point(662, 190+i*36)) < 2:
                 visible = "热木"
