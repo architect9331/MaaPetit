@@ -11,6 +11,25 @@ from maapetit.agent.task_control import TaskStopped
 from tests.test_orchard import fake_controller
 from tests.test_orchard_sweep import run_field
 
+
+def test_no_reachable_pickup_step_outside_receipt_range_keeps_the_return_pending():
+    c = fake_controller()
+    c.hud, c.ledger = MagicMock(), MagicMock()
+    c.prompt = lambda f: False
+    tree = Tree("T01", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+360, OX+720, 3), (25, 135, 56), np.uint8),
+                   Selection("test", [tree.center], []))
+    _, y = cell(Point(662, 230))
+    f[y:, :] = g[y:, :] = 0
+    route = Route([tree], {"T01"}, heading=1, interval=160, grid=g, floor=f)
+    at = Point(666, 220)
+    travel = MagicMock(return_value=at)
+    assert c.check_other_side(tree, at, route, travel) == at
+    travel.assert_not_called()
+    c.ledger.defer.assert_called_once_with(tree)
+    c.ledger.checked.assert_not_called()
+
+
 def make_lane(x=650, y=211, heading=1, side=1):
     trees = [Tree("T01", Point(650, 175), side, 40.), Tree("T02", Point(x, y), side, 40.)]
     canvas = np.full((OY+360, OX+720, 3), (25, 135, 56), np.uint8)

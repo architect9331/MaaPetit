@@ -654,6 +654,35 @@ def test_map_wait_skips_the_notification_that_covers_the_player():
     c.rt.swipe.assert_not_called()
 
 
+def test_notice_after_a_survey_drag_is_never_stitched():
+    c = fake_controller()
+    c.drag = MagicMock()
+    covered = scene()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = covered
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "Atlas") as atlas:
+        with pytest.raises(OrchardError, match="通知"):
+            c.scan(scene())
+    c.drag.assert_called_once()
+    atlas.return_value.add.assert_not_called()
+
+
+def test_notice_on_a_recovered_view_waits_for_clear_map():
+    c = fake_controller()
+    hidden = scene()
+    hidden[118:130, 615:666] = 0
+    clear = scene()
+    covered = clear.copy()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = hidden
+    c.close_map, c.hud = MagicMock(), MagicMock()
+    c._wait_map = MagicMock(side_effect=[hidden, hidden, clear])
+    c._short_pan = MagicMock(return_value=None)
+    with patch.object(action, "map_open", return_value=True), patch.object(
+            action, "locate_player_on_map_4way", return_value={"found": True, "frame": covered}):
+        assert c.map_frame() is clear
+
+
 def test_persistent_notice_never_triggers_a_map_drag_or_toggle():
     c = fake_controller()
     covered = scene()

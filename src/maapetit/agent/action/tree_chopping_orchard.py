@@ -283,6 +283,10 @@ class Controller:
             raise OrchardError("地图通知持续遮挡，停止输入")
         raise OrchardError("地图切换超时，停止输入")
 
+    def _after_pan(self, raw: Frame) -> Frame:
+        frame = reference_view(raw, self.rt.viewport)
+        return self._wait_map(True) if map_notice_visible(frame) else frame
+
     def close_map(self) -> None:
         self.guard()
         if not map_open(self.capture(), self.rt.viewport):
@@ -382,7 +386,7 @@ class Controller:
                     found = locate_player_on_map_4way(self.rt, max_swipes=8)
                     if not found["found"] or found["frame"] is None:
                         raise OrchardError("当前视野找不到角色，请打开地图重新定位")
-                    frame = reference_view(found["frame"], self.rt.viewport)
+                    frame = self._after_pan(found["frame"])
                     player(frame)
             if scan:
                 self.scan(frame)
@@ -400,7 +404,7 @@ class Controller:
             raw = self.capture()
             if not map_open(raw, self.rt.viewport):
                 raise OrchardError("拖动后地图不可见")
-            atlas.add(reference_view(raw, self.rt.viewport))
+            atlas.add(self._after_pan(raw))
             self.status(f"扫描地图 {i}/{len(offsets)}")
             self.rt.log(f"地图扫描 {i}/{len(offsets)}，已拼接 {len(atlas.frames)} 个视野", detail=i % 4 != 0)
         publish(self.folder, atlas, start)
@@ -709,6 +713,7 @@ class Controller:
             self.rt.sleep(.16)
             frame = self.hud()
         position = rear.at
+        items = 0
         for step in range(2):
             if self.prompt(frame):
                 linked = immediate if route.near_target(rear.tree, position) else None
@@ -721,10 +726,6 @@ class Controller:
                 if items:
                     break
             if step:
-                if not route.near_target(rear.tree, position):
-                    self.ledger.defer(tree)
-                    self.rt.log(f"{tree.name} 树前距离偏远，未确认拾取，保留待捡记录")
-                    return position
                 break
             self.guard()
             try:
@@ -742,7 +743,10 @@ class Controller:
                 break
             position = front
             frame = self.hud()
-        if rear.tree.side == tree.side:
+        if not route.near_target(rear.tree, position) and not items:
+            self.ledger.defer(tree)
+            self.rt.log(f"{tree.name} 树前距离偏远，未确认拾取，保留待捡记录")
+        elif rear.tree.side == tree.side:
             self.ledger.defer(tree)
             self.rt.log(f"{tree.name} 仅复查了来路一侧，背面仍待核实")
         else:
