@@ -469,11 +469,14 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(tracker.known, ())
 
     def test_a_known_chart_places_a_banner_start_from_its_first_round(self) -> None:
-        # The whoosh was masked and the banner start is off, by up to more than half a
-        # sixteenth (60 ms here), where the notes' sixteenth phases alone would put the
-        # grid a whole sixteenth off. The known chart's notes place it from round 1.
+        # The whoosh was masked and the banner start is off, by more than half a sixteenth
+        # (60 ms here), where the notes' sixteenth phases alone would put the grid a whole
+        # sixteenth off, up to a banner seen 0.27 s late (2.2 sixteenths). The known chart's
+        # notes place it from round 1. Seen 0.4 s late, the start's window also holds the
+        # opening figure's repeat three sixteenths on, which round 1's notes alone favour
+        # (it is nearer the start); round 2's notes place the grid, and it moves.
         c = chart(21)
-        for error in (-0.10, -0.05, 0.0, 0.05):
+        for error in (-0.10, -0.05, 0.0, 0.05, 0.27, 0.40):
             with self.subTest(error=error):
                 song = play(c, rounds=5, seed=31)
                 tracker = ChartTracker(LIBRARY)
@@ -484,10 +487,152 @@ class TrackerTest(unittest.TestCase):
                     end = listen + c.bar + 0.1   # the LISTEN bar's evidence is complete
                     song.evidence.final = end
                     plan = tracker.evaluate(listen + error, song.evidence, [d for d in song.detections if d.t <= end])
-                    if plan is not None:
+                    if plan is not None and (n > 0 or error < 0.3):
                         planned.append(n)
                         self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
-                self.assertEqual(planned, list(range(len(song.listens))))
+                rounds = list(range(len(song.listens)))
+                self.assertEqual(planned, rounds if error < 0.3 else rounds[1:])
+
+    def test_whooshes_time_a_banner_start_seen_late(self) -> None:
+        # The first whoosh was masked and the banner seen late: the notes' phases put the
+        # grid a whole sixteenth or more off (2.4 sixteenths late on chart 12, 1.5 on chart
+        # 6), and rounds 1-2 are scored there. Once the whooshes of rounds 2 and 3 agree,
+        # they time it: only their tempo takes part, the rounds are scored again on the
+        # moved grid, and every round from round 3 is planned from the chart.
+        for number, error in ((12, 0.27), (12, 0.45), (6, 0.27), (6, -0.12)):
+            with self.subTest(chart=number, error=error):
+                c = chart(number)
+                song = play(c, rounds=7, seed=number)
+                whooshes = song.listens[1:]
+                tracker = ChartTracker(LIBRARY)
+                tracker.begin(song.listens[0] + error, approximate=True)
+                t = song.listens[0]
+                for n, listen in enumerate(song.listens):
+                    end = listen + c.bar + 0.1   # the LISTEN bar's evidence is complete
+                    while t < end:   # the session's phase polls
+                        t += 0.05
+                        song.evidence.final = t
+                        heard = [w for w in whooshes if w <= t]
+                        tracker.advance(song.evidence, heard, [d for d in song.detections if d.t <= t])
+                        if len(heard) == 1:
+                            self.assertEqual(tracker._whoosh_timing(heard), {})   # one times nothing
+                        elif len(heard) == 2 and tracker.locked is None:
+                            self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
+                    heard = [w for w in whooshes if w <= end]
+                    plan = tracker.evaluate(listen + error, song.evidence, [d for d in song.detections if d.t <= end], heard)
+                    if n >= 2:
+                        assert plan is not None, n + 1
+                        self.assertIs(plan.chart, c)
+                        self.assertEqual(plan.chart_round, n)
+                        self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+                grid = tracker.clock(whooshes, song.detections)
+                assert grid is not None
+                self.assertAlmostEqual(grid[0], song.listens[0], delta=0.003)
+
+    def test_whooshes_move_an_exact_start_a_count_off(self) -> None:
+        # No card: a slow song's first session started from the whoosh-shaped sound half a
+        # beat after its masked first whoosh (two sixteenths late), or a count-in read one
+        # count off (a beat on a fast song). Once the whooshes of rounds 2 and 3 agree on
+        # the true start, more of them than on the start, the grid moves there, and every
+        # round from round 3 is planned from the chart.
+        for number, k, cue in ((6, 2, True), (12, -4, False), (21, 4, False)):
+            with self.subTest(chart=number, sixteenths=k):
+                c = chart(number)
+                s16 = c.bar / 16
+                song = play(c, rounds=7, seed=number + 1)
+                start = song.listens[0] + k * s16
+                whooshes = ([start] if cue else []) + song.listens[1:]
+                tracker = ChartTracker(LIBRARY)
+                tracker.begin(start)
+                t = song.listens[0]
+                for n, listen in enumerate(song.listens):
+                    end = listen + c.bar + 0.1
+                    while t < end:
+                        t += 0.05
+                        song.evidence.final = t
+                        heard = [w for w in whooshes if w <= t]
+                        tracker.advance(song.evidence, heard, [d for d in song.detections if d.t <= t])
+                    heard = [w for w in whooshes if w <= end]
+                    plan = tracker.evaluate(listen + k * s16, song.evidence, [d for d in song.detections if d.t <= end], heard)
+                    if n >= 2:
+                        assert plan is not None, n + 1
+                        self.assertIs(plan.chart, c)
+                        self.assertEqual(plan.chart_round, n)
+                        self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+                grid = tracker.clock(whooshes, song.detections)
+                assert grid is not None
+                self.assertAlmostEqual(grid[0], song.listens[0], delta=0.003)
+
+    def test_an_exact_start_stays_where_its_whooshes_agree(self) -> None:
+        # A right whoosh start, one more whoosh on it, and two whoosh-shaped sounds that
+        # agree elsewhere in the window: no more of them than on the start, which keeps
+        # its place.
+        c = chart(21)
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(50.0)
+        group = tracker._group_of[LIBRARY.charts.index(c)]
+        whooshes = [50.0, 50.0 + 2 * c.bar + 0.004, 50.0 + 4 * c.bar - 0.3, 50.0 + 6 * c.bar - 0.29]
+        self.assertAlmostEqual(tracker._whoosh_timing(whooshes)[group], 0.002, delta=0.001)
+
+    def test_a_lone_whoosh_shaped_sound_does_not_time_a_banner_start(self) -> None:
+        # Half a beat after a slow song's masked first whoosh a sound passes for one: with
+        # a banner seen 0.27 s late it falls in the start's window. It agrees with no real
+        # whoosh of its tempo, so only the next two time the start, where the whooshes are.
+        # On another tempo it happens to agree with one of them (a pair as large as the
+        # real one): both tempos take part until a third whoosh agrees with the real pair.
+        c = chart(6)
+        origin = 50.0
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(origin + 0.27, approximate=True)
+        cue = origin + 2 * c.bar / 16
+        real = [origin + 2 * c.bar, origin + 4 * c.bar, origin + 6 * c.bar]
+        group = tracker._group_of[LIBRARY.charts.index(c)]
+        self.assertEqual(tracker._whoosh_timing([cue]), {})
+        self.assertEqual(tracker._whoosh_timing([cue, real[0]]), {})
+        timing = tracker._whoosh_timing([cue, *real[:2]])
+        self.assertIn(group, timing)
+        self.assertAlmostEqual(timing[group], -0.27, delta=0.005)
+        timing = tracker._whoosh_timing([cue, *real])
+        self.assertEqual(list(timing), [group])
+        self.assertAlmostEqual(timing[group], -0.27, delta=0.005)
+
+    def test_whooshes_that_time_a_locked_tempo_elsewhere_drop_the_lock(self) -> None:
+        # No card: a slow song's first session started from the whoosh-shaped sound half a
+        # beat after its masked first whoosh (two sixteenths late), and the music masks the
+        # whooshes up to round 5. On the late grid another chart's rounds fit the shifted
+        # notes, and one is locked and fitted there before the whooshes can time the start.
+        # Once those of rounds 5 and 6 agree on the true start, the lock is dropped, and
+        # every round from round 6 is planned from the chart on the true grid.
+        c = chart(6)
+        s16 = c.bar / 16
+        song = play(c, rounds=10, seed=106)
+        start = song.listens[0] + 2 * s16
+        whooshes = [start] + song.listens[4:]
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(start)
+        t = song.listens[0]
+        locked_late = False
+        for n, listen in enumerate(song.listens):
+            end = listen + c.bar + 0.1
+            while t < end:   # the session's phase polls
+                t += 0.05
+                song.evidence.final = t
+                heard = [w for w in whooshes if w <= t]
+                tracker.advance(song.evidence, heard, [d for d in song.detections if d.t <= t])
+            heard = [w for w in whooshes if w <= end]
+            plan = tracker.evaluate(listen + 2 * s16, song.evidence, [d for d in song.detections if d.t <= end], heard)
+            fit = tracker.grid()
+            if n < 5 and fit is not None:
+                locked_late = locked_late or abs(fit[0] - song.listens[0]) >= 0.5 * s16
+            if n >= 5:
+                assert plan is not None, n + 1
+                self.assertIs(plan.chart, c)
+                self.assertEqual(plan.chart_round, n)
+                self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+        self.assertTrue(locked_late)
+        grid = tracker.clock(whooshes, song.detections)
+        assert grid is not None
+        self.assertAlmostEqual(grid[0], song.listens[0], delta=0.003)
 
     def test_known_opening_notes_move_an_exact_start_a_count_off(self) -> None:
         # A whoosh or count-in start a whole count off: a cue-shaped sound half a beat

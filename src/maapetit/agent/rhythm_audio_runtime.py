@@ -29,10 +29,11 @@ session's first banner showed; how late the session saw that banner only goes to
 log (``banner_delay``). When the music masks that whoosh, the first session of a song
 the card named starts from the song's 3-2-1 count-in when it is heard
 (``count_in_start``); otherwise the banner itself starts the clock (corrected by
-``BANNER_LAG_SEC``) and the chart tracker places the round grid from the notes: on the
-charts the song card named, when it was read. A banner seen late can let a cue-shaped
-sound or the wrong count start the clock a whole step off; on the charts the card
-named, the opening notes then move the grid by whole sixteenths. Audio that the capture
+``BANNER_LAG_SEC``) and the chart tracker places the round grid from the next whooshes
+once two agree, and until then from the notes: on the charts the song card named, when
+it was read. A banner seen late can let a cue-shaped sound or the wrong count start the
+clock a whole step off; on the charts the card named, the opening notes then move the
+grid by whole sixteenths. Audio that the capture
 lost (a gap or blocks the cursor missed) is fed to the detector as silence, up to the
 2 s the detector looks back, so detections right after it still get the right times.
 
