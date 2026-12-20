@@ -19,8 +19,11 @@ function notifyToast(kind: 'success' | 'error', message: string): void {
   });
 }
 
-/** Which scan is running: the inventory (free cooking list) or the recipes (烹饪台菜谱). Only one runs at a time. */
-export type CuisineScanKind = 'inventory' | 'recipes';
+/**
+ * Which workbench run is going: the inventory scan (free cooking list), the recipe scan
+ * (烹饪台菜谱) or auto-cooking a workbench plan. Only one runs at a time.
+ */
+export type CuisineScanKind = 'inventory' | 'recipes' | 'autoCook';
 
 interface CuisineScanState {
   active: AbortController | null;
@@ -73,9 +76,16 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
     running: 'cookingWorkbench.syncStationRunning',
     done: 'cookingWorkbench.syncStationDone',
   },
+  autoCook: {
+    taskName: 'auto_cook_next',
+    entry: 'MaaPetit_AutoCookNext',
+    label: 'cookingWorkbench.autoCookStart',
+    running: 'cookingWorkbench.autoCookRunning',
+    done: 'cookingWorkbench.autoCookDone',
+  },
 };
 
-async function startScan(kind: CuisineScanKind): Promise<void> {
+async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
   if (useCuisineScan.getState().active || !cuisineScanAvailable()) return;
   const scan = SCANS[kind];
   const active = new AbortController();
@@ -98,7 +108,7 @@ async function startScan(kind: CuisineScanKind): Promise<void> {
       taskName: scan.taskName,
       label: i18n.t(scan.label),
       entry: scan.entry,
-      params: {},
+      params,
       signal: active.signal,
       onSuccess: async () => {
         await showCurrentAccount();
@@ -128,4 +138,9 @@ export function startInventoryScan(): Promise<void> {
 /** 同步烹饪台：读取菜谱列表四个分类里每道菜的解锁状态和熟练度 */
 export function startRecipeScan(): Promise<void> {
   return startScan('recipes');
+}
+
+/** 按工作台「自动做菜」页签的方案做菜；参数整份交给智能体，不读自动流里的选项 */
+export function startAutoCook(params: Record<string, unknown>): Promise<void> {
+  return startScan('autoCook', params);
 }
