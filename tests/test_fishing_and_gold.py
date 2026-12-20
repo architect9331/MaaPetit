@@ -2437,7 +2437,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         with patch.object(
             fv_mod,
             "score_catch_toast_frame",
-            side_effect=lambda _frame, *, horizontal_scale: 100.0 if adapter.now >= 1.5 else 0.0,
+            side_effect=lambda _frame, *, center_y: 100.0 if adapter.now >= 1.5 else 0.0,
         ):
             res = fv_mod.run_reel_loop(
                 adapter,
@@ -2469,10 +2469,10 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             detect_red_line=lambda _f, region=None: None,
         )
 
-        def _score(_frame: np.ndarray, *, horizontal_scale: float) -> float:
-            self.assertEqual(horizontal_scale, 0.75)
+        def _score(frame: np.ndarray, *, center_y: int) -> float:
+            self.assertEqual(frame.shape[1], round(1280 / 0.75))
             # Simulate the game showing the catch toast just after the idle HUD.
-            return 100.0 if adapter.now >= 3.10 else 0.0
+            return 100.0 if adapter.now >= 3.10 and center_y == fv_mod.CATCH_TOAST_UPPER_BADGE_CY else 0.0
 
         with patch.object(fv_mod, "score_catch_toast_frame", side_effect=_score):
             res = fv_mod.run_reel_loop(
@@ -2506,7 +2506,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             is_tool_visible=lambda _f: False,
             detect_red_line=lambda _f, region=None: None,
         )
-        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, horizontal_scale: 100.0 if adapter.now >= 1.0 else 0.0):
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, center_y: 100.0 if adapter.now >= 1.0 else 0.0):
             res = fv_mod.run_reel_loop(
                 adapter, vision,
                 capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
@@ -2532,7 +2532,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             is_tool_visible=lambda _f: False,
             detect_red_line=lambda _f, region=None: None,
         )
-        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, horizontal_scale: 100.0 if adapter.now >= 1.2 else 0.0):
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, center_y: 100.0 if adapter.now >= 1.2 else 0.0):
             res = fv_mod.run_reel_loop(
                 adapter, vision,
                 capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
@@ -2908,6 +2908,39 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(res2.outcome, "caught")
         downs2 = [ts for ts, kind in adapter2.events if kind == "down"]
         self.assertEqual(len(downs2), 1, f"must exit inside flush without re-holding on idle: {adapter2.events}")
+
+    def test_pond_idle_during_heartbeat_flush_waits_without_reholding_and_can_stop(self) -> None:
+        for stop, expected in ((False, "line_snapped"), (True, "stopped")):
+            with self.subTest(stop=stop):
+                adapter = self._FakeClockAdapter()
+                frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+                def sleep(sec: float) -> bool:
+                    adapter.now += sec
+                    return True
+
+                # Idle first becomes visible on the capture taken with LMB released.
+                vision = SimpleNamespace(
+                    tool_tab_ready=True,
+                    rod_action_ready=False,
+                    is_tool_visible=lambda _f: 0 not in adapter.buttons,
+                    detect_red_line=lambda _f, region=None: None,
+                )
+                result = fv_mod.run_reel_loop(
+                    adapter, vision,
+                    capture_frame=lambda: frame,
+                    sleep_fn=sleep,
+                    is_stopped=lambda: stop and adapter.now >= 1.5,
+                    now_fn=lambda: adapter.now,
+                    hdr_guard=True,
+                    require_catch_evidence=True,
+                )
+                self.assertEqual(result.outcome, expected)
+                self.assertEqual([kind for _, kind in adapter.events], ["down", "up"])
+                if stop:
+                    self.assertLess(adapter.now, 1.6)
+                else:
+                    self.assertGreaterEqual(adapter.now - adapter.events[1][0], fv_mod.CATCH_EVIDENCE_GRACE_S)
 
     def test_accidental_aim_reticle_aborts_reel_loop_immediately(self) -> None:
         """If a cast-aiming reticle appears while holding LMB in run_reel_loop, abort immediately."""
