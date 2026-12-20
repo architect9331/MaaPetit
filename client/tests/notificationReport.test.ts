@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { buildNotificationPreview, buildNotificationReport } from '@/utils/notificationReport';
 import { renderPlain, renderQqMarkdown } from '@/utils/notificationRenderers';
@@ -288,4 +288,59 @@ it('dates progress and stopped titles and keeps completeness warnings out of pro
   await i18n.changeLanguage('en-US');
   expect(renderPlain(progress).title).toBe('12-12: 主账号 · Coastal Patrol fishing in progress');
   expect(renderQqMarkdown(progress)).not.toContain('Overall task completion could not be verified.');
+});
+
+function renderScheduleFailure(details: { name: string; policy: string; time: string }) {
+  return renderPlain(buildNotificationReport({
+    kind: 'schedule_start_failed',
+    instanceName: details.name,
+    source: { kind: 'schedule', policyName: details.policy, slotLabel: details.time },
+  }));
+}
+
+const DETAILS = { name: '主账号', policy: '每日 08:00', time: '2026-12-10 08:00' };
+
+describe('scheduled failure report', () => {
+  beforeEach(async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 12));
+    await i18n.changeLanguage('zh-CN');
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('提交前失败与异步启动/部分提交后失败使用同一份保守文案', () => {
+    // The actual outcome value is 'failed' in both cases; the builder must not
+    // try to distinguish them or imply that no task was submitted.
+    const scenarios = [
+      { label: '提交前失败（没有任何任务提交）', details: DETAILS },
+      { label: '异步启动/部分提交后失败', details: { ...DETAILS, name: '小号' } },
+    ];
+
+    for (const scenario of scenarios) {
+      const notice = renderScheduleFailure(scenario.details);
+      expect(notice.title).toBe('12-12：' + scenario.details.name + '，定时启动未完成。');
+      expect(notice.content).toContain('定时启动未完成');
+      expect(notice.content).toContain('任务执行情况请在本地确认');
+      expect(notice.content).not.toMatch(/没有执行|未执行|未提交|零提交|没启动/);
+      expect(notice.content).toContain(`配置：${scenario.details.name}`);
+      expect(notice.content).toContain(`定时策略「${scenario.details.policy}」`);
+      expect(notice.content).toContain(`（${scenario.details.time}）`);
+    }
+  });
+
+  it('对实例名、策略名、时段做单行化与敏感信息清理', () => {
+    const notice = renderScheduleFailure({
+      name: '主账号\n伪造行 token=secret123456',
+      policy: 'Bearer abcdefgh12345678',
+      time: '每天\u202E 08:00',
+    });
+
+    expect(notice.content).not.toContain('secret123456');
+    expect(notice.content).not.toContain('abcdefgh12345678');
+    expect(notice.content).not.toContain('\u202E');
+    expect(notice.content).toContain('token=***');
+    expect(notice.content).toContain('主账号 伪造行 token=***');
+    expect(notice.content).toContain('任务执行情况请在本地确认');
+    // injection attempt stays on the existing line instead of forging a new one
+    expect(notice.content.split('\n')).toHaveLength(6);
+  });
 });

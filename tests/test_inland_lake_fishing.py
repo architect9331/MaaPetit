@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import inland_lake_fishing as ilf
@@ -1058,6 +1059,204 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.at_dead_end)
 
 
+def _run_world(
+    world: _VirtualTileWorld,
+    *,
+    params: dict[str, object],
+    fish_detector_fn,
+    aim_side_effect,
+    reel_side_effect=None,
+    on_camera: Callable[[int], None] | None = None,
+):
+    def _rot_cam(_ctrl, dx: int, dy: int = 0, **_kw):
+        del dy
+        if dx != 0:
+            if on_camera is not None:
+                on_camera(int(dx))
+            world.camera_yaw_deg += float(dx) / 17.2
+        return True
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tracker = FishingSessionTracker("inland_lake", record_harvest=True, root=Path(tmpdir), min_flush_interval_s=999.0)
+        stack = contextlib.ExitStack()
+        with stack:
+            stack.enter_context(patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam))
+            stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.relative_camera", side_effect=_rot_cam))
+            stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.ensure_fishing_rod_equipped", return_value=True))
+            stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.aim_and_cast_reticle", side_effect=aim_side_effect))
+            if reel_side_effect is not None:
+                stack.enter_context(
+                    patch("maapetit.agent.action.inland_lake_fishing.finish_cast_and_reel", side_effect=reel_side_effect)
+                )
+            return run_inland_lake_fishing(
+                world,
+                world,
+                dict(params),
+                fishing_vision=_DummyFishingVision(),
+                coastal_vision=_DummyCoastalVision(),
+                food_vision=_DummyFoodVision(),
+                dialogue_detector=_DummyDialogueDetector(),
+                network_guard=_DummyNetworkGuard(),
+                fish_detector_fn=fish_detector_fn,
+                stats_tracker=tracker,
+            )
+
+
+def _fish_on_short_route(
+    params: dict[str, object],
+    *outcomes: CastCaught,
+    controller=None,
+    stop_runtime_on_reel: bool = False,
+):
+    """Run a straight patrol with one visible school until the scripted catches run out."""
+    world = _VirtualTileWorld(
+        {(0, y): "path" for y in range(0, -5, -1)},
+        start_xy=(0.0, 0.0),
+        axe_equipped=True,
+        enable_camera_yaw=True,
+        camera_yaw_deg=0.0,
+        route_style="line",
+    )
+    if controller is not None:
+        world.controller = controller
+    aim_calls = []
+    reel_calls = []
+    pending = outcomes or (CastCaught(name="鲤鱼", rarity="blue"),)
+
+    def detect(_frame):
+        if len(reel_calls) >= len(pending) or not -2.5 <= world.wy <= -0.8:
+            return []
+        return [FishShadow(
+            cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
+            box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
+        )]
+
+    def aim(*_args, **kwargs):
+        aim_calls.append(kwargs)
+        target = kwargs["initial_target"]
+        return AimResult("hit_cast", world.capture(), drop_xy=(int(target.cx), int(target.cy)), released_at=123.5)
+
+    def reel(*_args, **kwargs):
+        reel_calls.append(kwargs)
+        if stop_runtime_on_reel:
+            world.stopped = True
+        return pending[len(reel_calls) - 1]
+
+    result = _run_world(
+        world,
+        params={
+            "route_end_mode": "stop",
+            "max_grid_steps": 40,
+            "no_catch_stop_minutes": 0,
+            "approach_shore": False,
+            **params,
+        },
+        fish_detector_fn=detect,
+        aim_side_effect=aim,
+        reel_side_effect=reel,
+    )
+    if not stop_runtime_on_reel and not any(c.stopped for c in pending):
+        assert result.succeeded
+        assert result.catches == len(pending)
+    return world.logs, aim_calls, reel_calls
+
+
+@pytest.mark.parametrize(("strategy", "direct", "label"), [
+    (None, True, "预判快瞄"),
+    ("predictive_flick", True, "预判快瞄"),
+    ("flick_cast", True, "直推快瞄"),
+    ("adaptive_flick", True, "甩狙 2.0"),
+    ("center_recheck", False, "落点复核微调"),
+])
+def test_cast_strategy_option_forwards_direct_first_move_and_logs(strategy, direct, label):
+    params = {"motion_lead": True}
+    if strategy is not None:
+        params["cast_strategy"] = strategy
+    logs, [aim], _ = _fish_on_short_route(params)
+    adaptive = strategy == "adaptive_flick"
+    assert aim["direct_first_move"] == direct
+    assert aim["motion_lead"] == adaptive
+    assert aim["adaptive_mode"] == ("pond" if adaptive else None)
+    assert aim["verify_fish_before_release"]
+    assert aim["predictive_lead"] == (not adaptive)
+    assert any(f"抛竿策略：{label}" in msg for msg in logs)
+
+
+class _BrokenController:
+    @property
+    def info(self):
+        raise TypeError("unexpected controller")
+
+
+@pytest.mark.parametrize(("controller", "source", "pid"), [
+    pytest.param(SimpleNamespace(info={"type": "win32", "hwnd": 4321}), "process", 9876, id="window"),
+    pytest.param(SimpleNamespace(info={}), "system", None, id="system-loopback"),
+    pytest.param(_BrokenController(), "process", None, id="broken-controller"),
+])
+def test_knock_gate_uses_audio_source_and_release_time(controller, source, pid):
+    # Only audio capture and OS lookup are simulated. Exercise the real gate
+    # with two knocks bracketing the landing delay after release at t=123.5.
+    with (
+        patch("maapetit.agent.game_audio.window_process_id", return_value=9876) as lookup,
+        patch.object(ilf, "KnockMonitor") as create_monitor,
+    ):
+        monitor = create_monitor.return_value
+        monitor.source = source
+        monitor.running = False
+        monitor.start.side_effect = lambda **kw: setattr(monitor, "running", True)
+        logs, _, [reel] = _fish_on_short_route(
+            {"knock_sound_gate": True, "knock_silence_seconds": 9}, controller=controller,
+        )
+    if pid is not None:
+        lookup.assert_called_once_with(4321)
+    create_monitor.assert_called_once_with(pid)
+    monitor.stop.assert_called()
+    gate = reel["knock_gate"]
+    assert isinstance(gate, ilf.KnockGate)
+    assert gate.silence_seconds == 9.0
+    landing = 123.5 + gate.landing_delay
+    monitor.events.return_value = [landing - 0.01, landing]
+    assert gate.knocks() == 1
+    assert any("碰钩声检测已启用" in msg for msg in logs)
+    if source == "process":
+        assert any("游戏进程音频" in msg for msg in logs)
+        assert not any("系统回环" in msg for msg in logs)
+    else:
+        assert any("系统回环音频" in msg for msg in logs)
+        assert any("可能干扰碰钩识别" in msg for msg in logs)
+
+
+@pytest.mark.parametrize(("error", "message", "reason"), [
+    (None, "回退为纯视觉", "no output device"),
+    (OSError("audio service down"), "初始化失败", "audio service down"),
+])
+def test_knock_capture_failure_keeps_fishing_without_gate(error, message, reason):
+    with patch.object(ilf, "KnockMonitor") as create_monitor, patch.object(ilf, "KnockGate") as gate:
+        monitor = create_monitor.return_value
+        monitor.running = False
+        monitor.failure_reason = "no output device"
+        monitor.start.side_effect = error
+        logs, _, [reel] = _fish_on_short_route({"knock_sound_gate": True})
+    gate.assert_not_called()
+    monitor.stop.assert_called()
+    assert reel["knock_gate"] is None
+    assert any(message in msg and reason in msg for msg in logs)
+
+
+def test_task_stopped_is_re_raised_and_monitor_stopped():
+    # The outer patrol converts exceptions to a task result. Check propagation
+    # here so a user stop can never silently switch to visual-only fishing.
+    logs = []
+    runtime = SimpleNamespace(stopped=False, controller=object(), log=lambda msg, **kw: logs.append(msg))
+    with patch.object(ilf, "KnockMonitor") as create_monitor:
+        monitor = create_monitor.return_value
+        monitor.start.side_effect = ilf.TaskStopped("用户停止")
+        with pytest.raises(ilf.TaskStopped):
+            ilf._setup_knock_gate(runtime, 9.0)
+    monitor.stop.assert_called()
+    assert not any("回退为纯视觉" in msg for msg in logs)
+
+
 class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_patrol_keeps_specific_food_stop_reason(self) -> None:
         from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
@@ -1101,49 +1300,6 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assertEqual(check.call_count, calls)
         self.assertEqual(counters.eats, 0)
 
-    def _run_world(
-        self,
-        world: _VirtualTileWorld,
-        *,
-        params: dict[str, object],
-        fish_detector_fn,
-        aim_side_effect,
-        reel_side_effect=None,
-        on_camera: Callable[[int], None] | None = None,
-    ):
-        def _rot_cam(_ctrl, dx: int, dy: int = 0, **_kw):
-            del dy
-            if dx != 0:
-                if on_camera is not None:
-                    on_camera(int(dx))
-                world.camera_yaw_deg += float(dx) / 17.2
-            return True
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tracker = FishingSessionTracker("inland_lake", record_harvest=True, root=Path(tmpdir), min_flush_interval_s=999.0)
-            stack = contextlib.ExitStack()
-            with stack:
-                stack.enter_context(patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam))
-                stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.relative_camera", side_effect=_rot_cam))
-                stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.ensure_fishing_rod_equipped", return_value=True))
-                stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.aim_and_cast_reticle", side_effect=aim_side_effect))
-                if reel_side_effect is not None:
-                    stack.enter_context(
-                        patch("maapetit.agent.action.inland_lake_fishing.finish_cast_and_reel", side_effect=reel_side_effect)
-                    )
-                return run_inland_lake_fishing(
-                    world,
-                    world,
-                    dict(params),
-                    fishing_vision=_DummyFishingVision(),
-                    coastal_vision=_DummyCoastalVision(),
-                    food_vision=_DummyFoodVision(),
-                    dialogue_detector=_DummyDialogueDetector(),
-                    network_guard=_DummyNetworkGuard(),
-                    fish_detector_fn=fish_detector_fn,
-                    stats_tracker=tracker,
-                )
-
     def test_independent_strategy_missing_cache_falls_back_without_stopping(self) -> None:
         cells = {(0, y): "path" for y in range(0, -4, -1)}
         world = _VirtualTileWorld(
@@ -1170,7 +1326,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 wraps=cast_aim_mapping._apply_builtin_cast_aim,
             ) as fallback_apply_aim,
         ):
-            res = self._run_world(
+            res = _run_world(
                 world,
                 params={
                     "route_end_mode": "stop",
@@ -1253,7 +1409,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            result = self._run_world(
+            result = _run_world(
                 world,
                 params={
                     "route_end_mode": "stop",
@@ -1325,7 +1481,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             caught_spots.add("leg2")
             return CastCaught(name="锦鲤", rarity="gold", is_new=True)
 
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0},
             fish_detector_fn=_detect_fish,
@@ -1356,7 +1512,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             route_style="line",
         )
         moves: list[tuple[float, float, int]] = []
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0},
             fish_detector_fn=lambda _frame: [],
@@ -1375,316 +1531,16 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertGreater(world.wx, 4.0)
         self.assertLessEqual(abs(world.wy + 5.0), 0.25)
 
-    def test_cast_strategy_option_forwards_direct_first_move_and_logs(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        for raw_strategy, expected_direct, expected_label in (
-            (None, True, "预判快瞄"),
-            ("predictive_flick", True, "预判快瞄"),
-            ("flick_cast", True, "直推快瞄"),
-            ("adaptive_flick", True, "甩狙 2.0"),
-            ("center_recheck", False, "落点复核微调"),
-        ):
-            with self.subTest(cast_strategy=raw_strategy):
-                world = _VirtualTileWorld(
-                    cells,
-                    start_xy=(0.0, 0.0),
-                    axe_equipped=True,
-                    enable_camera_yaw=True,
-                    camera_yaw_deg=0.0,
-                    route_style="line",
-                )
-                aim_calls: list[dict[str, object]] = []
-                caught = [False]
-
-                def _detect_fish(_frame) -> list[FishShadow]:
-                    if caught[0]:
-                        return []
-                    if -2.5 <= world.wy <= -0.8:
-                        return [
-                            FishShadow(
-                                cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                                box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                            )
-                        ]
-                    return []
-
-                def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
-                    aim_calls.append(kwargs)
-                    return AimResult(
-                        "hit_cast",
-                        world.capture(),
-                        drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
-                    )
-
-                def _fake_reel(*_args, **_kwargs):
-                    caught[0] = True
-                    return CastCaught(name="鲤鱼", rarity="blue")
-
-                params: dict[str, object] = {
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 40,
-                    "no_catch_stop_minutes": 0,
-                    "approach_shore": False,
-                }
-                params["motion_lead"] = True
-                if raw_strategy is not None:
-                    params["cast_strategy"] = raw_strategy
-
-                result = self._run_world(
-                    world,
-                    params=params,
-                    fish_detector_fn=_detect_fish,
-                    aim_side_effect=_fake_aim,
-                    reel_side_effect=_fake_reel,
-                )
-                self.assertTrue(result.succeeded)
-                self.assertEqual(len(aim_calls), 1)
-                self.assertEqual(aim_calls[0]["direct_first_move"], expected_direct)
-                self.assertEqual(aim_calls[0]["motion_lead"], raw_strategy == "adaptive_flick")
-                self.assertEqual(aim_calls[0]["adaptive_mode"], "pond" if raw_strategy == "adaptive_flick" else None)
-                self.assertTrue(aim_calls[0]["verify_fish_before_release"])
-                self.assertEqual(aim_calls[0]["predictive_lead"], raw_strategy != "adaptive_flick")
-                self.assertTrue(any(f"抛竿策略：{expected_label}" in msg for msg in world.logs))
-
-    def test_knock_sound_option_arms_gate_at_release_and_stops_monitor(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        caught = [False]
-        reel_calls: list[dict[str, object]] = []
-        events: list[str] = []
-
-        class _FakeMonitor:
-            failure_reason = None
-            available = True
-            running = True
-            source = "process"
-
-            def __init__(self, process_id=None) -> None:
-                self.process_id = process_id
-
-            def start(self, *, stopped=None) -> None:
-                events.append("start")
-
-            def stop(self) -> None:
-                events.append("stop")
-
-        class _FakeGate:
-            silence_seconds = 6.0
-
-            def __init__(self, monitor, *, silence_seconds=6.0) -> None:
-                self.monitor = monitor
-                self.silence_seconds = silence_seconds
-                events.append(f"gate:{silence_seconds}")
-
-            def arm(self, released_at=None) -> None:
-                events.append(f"arm:{released_at}")
-
-            @property
-            def available(self) -> bool:
-                return True
-
-            def knocks(self) -> int:
-                return 0
-
-            def silent_seconds(self) -> float:
-                return 0.0
-
-        def _detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
-            return AimResult(
-                "hit_cast",
-                world.capture(),
-                drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
-                released_at=123.5,
-            )
-
-        def _fake_reel(*_args, **kwargs):
-            reel_calls.append(kwargs)
-            caught[0] = True
-            return CastCaught(name="\u9cab\u9c7c", rarity="blue")
-
-        with (
-            patch.object(ilf, "KnockMonitor", _FakeMonitor),
-            patch.object(ilf, "KnockGate", _FakeGate),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 40,
-                    "no_catch_stop_minutes": 0,
-                    "approach_shore": False,
-                    "knock_sound_gate": True,
-                    "knock_silence_seconds": 9,
-                },
-                fish_detector_fn=_detect_fish,
-                aim_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertIn("start", events)
-        self.assertIn("arm:123.5", events)
-        self.assertIn("stop", events)
-        self.assertIn("gate:9.0", events)
-        self.assertIn("knock_gate", reel_calls[0])
-        self.assertIsInstance(reel_calls[0]["knock_gate"], _FakeGate)
-        self.assertTrue(any("\u78b0\u94a9\u58f0\u68c0\u6d4b\u5df2\u542f\u7528" in msg for msg in world.logs))
-
-    def test_knock_sound_unavailable_falls_back_to_vision_only(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        caught = [False]
-        reel_calls: list[dict[str, object]] = []
-
-        class _FailedMonitor:
-            failure_reason = "no output device"
-            available = False
-            running = False
-            source = None
-
-            def __init__(self, process_id=None) -> None:
-                self.process_id = process_id
-
-            def start(self, *, stopped=None) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-        class _NoGate:
-            def __init__(self, *_args, **_kwargs) -> None:
-                raise AssertionError("KnockGate must not be created when the monitor is unavailable")
-
-        def _detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
-            return AimResult(
-                "hit_cast",
-                world.capture(),
-                drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
-                released_at=123.5,
-            )
-
-        def _fake_reel(*_args, **kwargs):
-            reel_calls.append(kwargs)
-            caught[0] = True
-            return CastCaught(name="\u9cab\u9c7c", rarity="blue")
-
-        with (
-            patch.object(ilf, "KnockMonitor", _FailedMonitor),
-            patch.object(ilf, "KnockGate", _NoGate),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 40,
-                    "no_catch_stop_minutes": 0,
-                    "approach_shore": False,
-                    "knock_sound_gate": True,
-                },
-                fish_detector_fn=_detect_fish,
-                aim_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertIsNone(reel_calls[0]["knock_gate"])
-        self.assertTrue(any("\u56de\u9000\u4e3a\u7eaf\u89c6\u89c9" in msg for msg in world.logs))
-
     def test_auto_radiant_screenshot_option_forwards_directory_uid_mask_and_invalid_dir(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-
-        def _run_case(
-            extra_params: dict[str, object],
-            *,
-            bad_dir_error: bool = False,
-        ) -> tuple[list[dict[str, object]], list[str]]:
-            world = _VirtualTileWorld(
-                cells,
-                start_xy=(0.0, 0.0),
-                axe_equipped=True,
-                enable_camera_yaw=True,
-                camera_yaw_deg=0.0,
-                route_style="line",
-            )
-            reel_calls: list[dict[str, object]] = []
-            caught = [False]
-
-            def _detect_fish(_frame) -> list[FishShadow]:
-                if caught[0]:
-                    return []
-                if -2.5 <= world.wy <= -0.8:
-                    return [
-                        FishShadow(
-                            cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                            box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                        )
-                    ]
-                return []
-
-            def _fake_reel(*_args, **kwargs):
-                reel_calls.append(kwargs)
-                caught[0] = True
-                return CastCaught(name="鲤鱼" if kwargs["record_harvest"] else None, rarity="blue", is_radiant=True)
-
-            params: dict[str, object] = {
-                "route_end_mode": "stop",
-                "max_grid_steps": 40,
-                "no_catch_stop_minutes": 0,
-                "approach_shore": False,
-                **extra_params,
-            }
+        def _run_case(params, *, bad_dir_error=False):
             ctx = (
                 patch.object(ilf, "radiant_screenshot_dir", side_effect=ValueError("bad path"))
-                if bad_dir_error
-                else contextlib.nullcontext()
+                if bad_dir_error else contextlib.nullcontext()
             )
+            name = "鲤鱼" if params.get("record_harvest", True) else None
             with ctx:
-                res = self._run_world(
-                    world,
-                    params=params,
-                    fish_detector_fn=_detect_fish,
-                    aim_side_effect=lambda *_a, **_kw: AimResult("hit_cast", world.capture(), drop_xy=(360, 360)),
-                    reel_side_effect=_fake_reel,
-                )
-            self.assertTrue(res.succeeded)
-            self.assertEqual(res.catches, 1)
-            return reel_calls, world.logs
+                logs, _, calls = _fish_on_short_route(params, CastCaught(name=name, rarity="blue", is_radiant=True))
+            return calls, logs
 
         # 1. Disabled by default: screenshot_dir is None, UID mask defaults to True.
         calls, _ = _run_case({})
@@ -1716,58 +1572,13 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertTrue(any("焕彩截图目录无效，本次不保存截图" in msg for msg in logs))
 
     def test_radiant_catch_event_emitted_without_screenshot_or_harvest(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-
-        def _run_case(
-            outcomes: CastCaught | list[CastCaught],
-            *,
-            stop_runtime_on_reel: bool = False,
-        ):
-            world = _VirtualTileWorld(
-                cells,
-                start_xy=(0.0, 0.0),
-                axe_equipped=True,
-                enable_camera_yaw=True,
-                camera_yaw_deg=0.0,
-                route_style="line",
-            )
-            reel_calls: list[dict[str, object]] = []
-            pending = [outcomes] if isinstance(outcomes, CastCaught) else list(outcomes)
-
-            def _detect_fish(_frame) -> list[FishShadow]:
-                if len(reel_calls) >= len(pending) or not -2.5 <= world.wy <= -0.8:
-                    return []
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-
-            def _fake_reel(*_args, **kwargs):
-                reel_calls.append(kwargs)
-                outcome = pending[len(reel_calls) - 1]
-                if stop_runtime_on_reel:
-                    world.stopped = True
-                return outcome
-
+        def _run_case(outcomes, *, stop_runtime_on_reel=False):
+            pending = [outcomes] if isinstance(outcomes, CastCaught) else outcomes
             with patch.object(ilf, "emit_radiant_catch") as emit:
-                self._run_world(
-                    world,
-                    params={
-                        "route_end_mode": "stop",
-                        "max_grid_steps": 40,
-                        "no_catch_stop_minutes": 0,
-                        "approach_shore": False,
-                        "record_harvest": False,
-                    },
-                    fish_detector_fn=_detect_fish,
-                    aim_side_effect=lambda *_a, **_kw: AimResult(
-                        "hit_cast", world.capture(), drop_xy=(360, 360)
-                    ),
-                    reel_side_effect=_fake_reel,
+                _, _, calls = _fish_on_short_route(
+                    {"record_harvest": False}, *pending, stop_runtime_on_reel=stop_runtime_on_reel,
                 )
-            return reel_calls, emit
+            return calls, emit
 
         # Species-name tracking off returns CastCaught(name=None, is_radiant=True).
         calls, emit = _run_case(CastCaught(name=None, is_radiant=True))
@@ -1831,7 +1642,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         def _fake_reel(*_args, **_kwargs):
             return CastCaught(name="鲈鱼")
 
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "turnaround", "max_catches": 1, "max_grid_steps": 80, "no_catch_stop_minutes": 0},
             fish_detector_fn=_detect_fish,
@@ -1871,7 +1682,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                         return AimResult("hit_cast", world.capture(), drop_xy=(840, 320))
 
                     with patch.object(_DummyFishingVision, "tool_tab_ready", True):
-                        result = self._run_world(
+                        result = _run_world(
                             world, params={"route_end_mode": "stop", "max_catches": 1, "max_grid_steps": 50,
                                            "cast_strategy": strategy, "approach_shore": False, "enable_sprint": False},
                             fish_detector_fn=detect, aim_side_effect=aim,
@@ -1994,7 +1805,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             patch.object(ilf, "_approach_shore_airwall", side_effect=at_bank) as shore,
             patch.object(ilf, "_return_to_white_line") as back,
         ):
-            result = self._run_world(
+            result = _run_world(
                 world, params={"route_end_mode": "stop", "max_catches": 1, "max_grid_steps": 50},
                 fish_detector_fn=detect, aim_side_effect=aim,
                 reel_side_effect=lambda *_a, **_kw: CastCaught(name="鲤鱼"),
@@ -2037,7 +1848,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             patch.object(ilf, "_approach_shore_airwall", side_effect=at_bank),
             patch.object(ilf, "_return_to_white_line"),
         ):
-            result = self._run_world(
+            result = _run_world(
                 world, params={"route_end_mode": "stop", "max_catches": 1, "max_grid_steps": 50},
                 fish_detector_fn=detect, aim_side_effect=aim,
                 reel_side_effect=lambda *_a, **_kw: CastCaught(name="鲤鱼"),
@@ -2077,7 +1888,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     patch.object(ilf, "_guard_patrol_frame", side_effect=_spy_guard),
                     patch.object(ilf, "_approach_shore_airwall", side_effect=lambda _rt, _ad, t, f, **_kw: ilf._ShoreApproachResult(t, f, (), 0, 0, 0, False)),
                 ):
-                    self._run_world(
+                    _run_world(
                         world, params={"route_end_mode": "stop", "max_catches": 2, "max_grid_steps": 6},
                         fish_detector_fn=_detect, aim_side_effect=aim_fn, reel_side_effect=reel_fn,
                     )
@@ -2117,7 +1928,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             aim_count += 1
             return AimResult("cancelled", world.capture(), cancel_reason="on_target_miss")
 
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 50, "no_catch_stop_minutes": 0},
             fish_detector_fn=_detect_static_rock,
@@ -2155,7 +1966,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertGreater(first_plan.bearing_deg, 10.0)
         self.assertLess(first_plan.bearing_deg, 65.0)
 
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 60, "no_catch_stop_minutes": 0},
             fish_detector_fn=lambda _f: [],
@@ -2441,7 +2252,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             remaining_school.pop(0)
             return CastCaught(name="鲫鱼")
 
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop", "max_catches": 2, "max_grid_steps": 50,
                     "no_catch_stop_minutes": 0, "fast_bite": True},
@@ -3156,7 +2967,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             return CastCaught(name="青鱼", rarity="green")
 
         with patch("maapetit.agent.fishing_stats.try_upsert_fishing_session", return_value=True) as save:
-            res = self._run_world(
+            res = _run_world(
                 world,
                 params={"route_end_mode": "stop", "max_grid_steps": 50, "approach_shore": False},
                 fish_detector_fn=_detect,
@@ -3171,7 +2982,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
     def test_no_start_line_stops_cleanly(self) -> None:
         world = _VirtualTileWorld({}, start_xy=(0.0, 0.0), axe_equipped=True, route_style="line")
-        result = self._run_world(
+        result = _run_world(
             world,
             params={"route_end_mode": "stop"},
             fish_detector_fn=lambda _f: [],
@@ -5395,8 +5206,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             camera_yaw_deg=0.0,
             route_style="line",
         )
-        res = InlandLakeFishingLoopTests._run_world(
-            self,  # type: ignore[arg-type]
+        res = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 120, "no_catch_stop_minutes": 0},
             fish_detector_fn=lambda _f: [],
@@ -5563,8 +5373,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             route_style="line",
         )
         cam_moves: list[int] = []
-        res = InlandLakeFishingLoopTests._run_world(
-            self,  # type: ignore[arg-type]
+        res = _run_world(
             world,
             params={"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0},
             fish_detector_fn=lambda _f: [],
@@ -5606,8 +5415,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             return out
 
         with patch.object(ilf._ContinuousLinePatrol, "step", _calibrated_step):
-            res = InlandLakeFishingLoopTests._run_world(
-                self,  # type: ignore[arg-type]
+            res = _run_world(
                 world,
                 params={"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0},
                 fish_detector_fn=lambda _f: [],
@@ -5978,173 +5786,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         self.assertLess(abs(plan.line_heading_deg), 10.0)
 
 
-class KnockGateSetupTests(unittest.TestCase):
-    """Direct tests for `_setup_knock_gate`: PID lookup, fallback logs, stop guards."""
-
-    def _runtime(self, info):
-        logs: list[str] = []
-        runtime = SimpleNamespace(
-            stopped=False,
-            controller=SimpleNamespace(info=info),
-            log=lambda msg, **kw: logs.append(msg),
-            sleep=lambda _s: None,
-        )
-        return runtime, logs
-
-    def _run(self, runtime, *, monitor_cls):
-        with patch.object(ilf, "KnockMonitor", monitor_cls):
-            return ilf._setup_knock_gate(runtime, 9.0)
-
-    def test_passes_window_process_id_from_win32_controller_info(self) -> None:
-        runtime, logs = self._runtime({"type": "win32", "hwnd": 4321})
-        seen: list[int | None] = []
-
-        class _Monitor:
-            running = True
-            source = "process"
-            failure_reason = None
-
-            def __init__(self, process_id=None) -> None:
-                seen.append(process_id)
-                self.process_id = process_id
-
-            def start(self, *, stopped=None) -> None:
-                self.stopped = stopped
-
-            def stop(self) -> None:
-                pass
-
-        with patch("maapetit.agent.game_audio.window_process_id", return_value=9876) as lookup:
-            gate, monitor = self._run(runtime, monitor_cls=_Monitor)
-        lookup.assert_called_once_with(4321)
-        self.assertEqual(seen, [9876])
-        self.assertIsInstance(gate, ilf.KnockGate)
-        self.assertIsInstance(monitor, _Monitor)
-        self.assertTrue(any("游戏进程音频" in line for line in logs), logs)
-        self.assertFalse(any("系统回环" in line for line in logs), logs)
-
-    def test_no_win32_info_falls_back_to_system_capture_and_logs_it(self) -> None:
-        runtime, logs = self._runtime({})
-
-        class _Monitor:
-            running = True
-            source = "system"
-            failure_reason = None
-
-            def __init__(self, process_id=None) -> None:
-                self.process_id = process_id
-
-            def start(self, *, stopped=None) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-        gate, _ = self._run(runtime, monitor_cls=_Monitor)
-        self.assertIsNotNone(gate)
-        self.assertTrue(any("系统回环音频" in line for line in logs), logs)
-        self.assertTrue(any("可能干扰碰钩识别" in line for line in logs), logs)
-
-    def test_start_failure_returns_none_and_logs_fallback(self) -> None:
-        runtime, logs = self._runtime({})
-        stopped: list[bool] = []
-
-        class _Monitor:
-            running = False
-            source = None
-            failure_reason = "no output device"
-
-            def __init__(self, process_id=None) -> None:
-                pass
-
-            def start(self, *, stopped=None) -> None:
-                pass
-
-            def stop(self) -> None:
-                stopped.append(True)
-
-        gate, monitor = self._run(runtime, monitor_cls=_Monitor)
-        self.assertIsNone(gate)
-        self.assertIsNone(monitor)
-        self.assertTrue(stopped)
-        self.assertTrue(any("回退为纯视觉" in line and "no output device" in line for line in logs), logs)
-
-    def test_task_stopped_is_re_raised_and_monitor_stopped(self) -> None:
-        runtime, logs = self._runtime({})
-        stopped: list[bool] = []
-
-        class _Monitor:
-            running = False
-            source = None
-            failure_reason = None
-
-            def __init__(self, process_id=None) -> None:
-                pass
-
-            def start(self, *, stopped=None) -> None:
-                raise ilf.TaskStopped("用户停止")
-
-            def stop(self) -> None:
-                stopped.append(True)
-
-        with self.assertRaises(ilf.TaskStopped):
-            self._run(runtime, monitor_cls=_Monitor)
-        self.assertTrue(stopped)
-        self.assertFalse(any("回退为纯视觉" in line for line in logs), logs)
-
-    def test_unexpected_os_error_is_logged_as_fallback(self) -> None:
-        runtime, logs = self._runtime({})
-
-        class _Monitor:
-            running = False
-            source = None
-            failure_reason = None
-
-            def __init__(self, process_id=None) -> None:
-                pass
-
-            def start(self, *, stopped=None) -> None:
-                raise OSError("audio service down")
-
-            def stop(self) -> None:
-                pass
-
-        gate, monitor = self._run(runtime, monitor_cls=_Monitor)
-        self.assertIsNone(gate)
-        self.assertIsNone(monitor)
-        self.assertTrue(any("初始化失败" in line and "audio service down" in line for line in logs), logs)
-
-    def test_broken_controller_info_is_ignored(self) -> None:
-        class _BrokenController:
-            @property
-            def info(self):
-                raise TypeError("unexpected controller")
-
-        logs: list[str] = []
-        runtime = SimpleNamespace(
-            stopped=False,
-            controller=_BrokenController(),
-            log=lambda msg, **kw: logs.append(msg),
-            sleep=lambda _s: None,
-        )
-
-        class _Monitor:
-            running = True
-            source = "process"
-            failure_reason = None
-
-            def __init__(self, process_id=None) -> None:
-                self.process_id = process_id
-
-            def start(self, *, stopped=None) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-        gate, _ = self._run(runtime, monitor_cls=_Monitor)
-        self.assertIsNotNone(gate)
-
+class InlandPipelineTests(unittest.TestCase):
     def test_pipeline_optimizations_vitality_pitch_seed_confirm_post_ripple_and_telemetry(self) -> None:
         from collections import Counter
         from maapetit.agent import telemetry as telemetry_mod
@@ -6360,11 +6002,8 @@ class KnockGateSetupTests(unittest.TestCase):
             )
         self.assertEqual((out_esc.status, loose_calls[0], strict_calls[0] >= 1, (True, True) in ready_flags), ("miss", 0, True, True))
 
-        # 7. _emit_inland_telemetry respects the 32-key telemetry._sanitize_value cap without displacing upstream keys:
-        #    (a) normal flick_cast + white_line includes phase_detail within <=32 keys;
-        #    (b) exact 31-key upstream payload appends phase_detail as key #32 with zero loss;
-        #    (c) exact 32-key upstream boundary omits phase_detail so all 32 keys (incl. water_edge_fallback_ticks) survive;
-        #    (d) worst-case eat_metrics + independent_reticle + water_edge overflow also omits phase_detail (0 displacement).
+        # 7. _emit_inland_telemetry preserves both bite_perf and phase_detail under MAX_DICT_KEYS (64)
+        #    and stays well under MAX_EVENT_BYTES (4096) even on worst-case runs.
         budget = TimeBudget(clock=lambda: 0.0)
         for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06), ("guard", 0.3), ("patrol_scan", 0.9), ("confirm", 0.4), ("pitch", 0.2), ("retract", 0.6)):
             budget.add(k, v)
@@ -6376,43 +6015,53 @@ class KnockGateSetupTests(unittest.TestCase):
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
             )
         san_normal = telemetry_mod._sanitize_value(bag_normal)
-        self.assertTrue(isinstance(san_normal, dict) and len(bag_normal) <= 32 and set(san_normal) == set(bag_normal))
+        self.assertTrue(isinstance(san_normal, dict) and len(bag_normal) <= telemetry_mod.MAX_DICT_KEYS and set(san_normal) == set(bag_normal))
+        self.assertNotIn("bite_perf", san_normal)
         self.assertEqual(san_normal["phase_detail"], {"cast_s": 0.5, "bite_wait_s": 5.0, "reel_s": 8.5, "settle_s": 1.2, "seg_in_aim_s": 0.06, "guard_s": 0.3, "patrol_scan_s": 0.9, "confirm_s": 0.4, "pitch_s": 0.2, "retract_s": 0.6, "aim_ticks": 12})
 
-        budget_7 = TimeBudget(clock=lambda: 0.0)
-        for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5)):
-            budget_7.add(k, v)
-        for hud_n, exp_pd in ((0, True), (2, False)):
-            c_b = ilf._SessionCounters(hud_recheck_false_stops=hud_n, miss_causes=Counter({"escaped": 1}))
-            with telemetry_mod.telemetry_scope() as bag_b:
-                ilf._emit_inland_telemetry(
-                    c_b, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget_7,  # type: ignore[arg-type]
-                    target_quality="all", cast_strategy_key="flick_cast", route_end_mode="turnaround",
-                    enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
-                    knock_sound_requested=True, knock_sound_active=True,
-                    patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
-                )
-            san_b = telemetry_mod._sanitize_value(bag_b)
-            self.assertIsInstance(san_b, dict)
-            assert isinstance(san_b, dict)
-            self.assertEqual(len(bag_b), 32)
-            self.assertEqual(set(san_b), set(bag_b))
-            self.assertEqual("phase_detail" in bag_b, exp_pd)
-            for req_k in ("miss_causes", "knock_sound_active", "water_edge_fallback_ratio", "water_edge_fallback_ticks"):
-                self.assertIn(req_k, san_b)
+        from maapetit.agent.fishing_vision import ReelResult
 
-        c_over = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
-        c_over.eat_metrics.counts["ok"] = 2
-        with telemetry_mod.telemetry_scope() as bag_over:
+        c_full = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
+        c_full.eat_metrics.counts["ok"] = 2
+        probe_sample = ilf.BiteProbe(True, (500, 400), session=c_full.bite_stats)
+        probe_sample._intervals.append(0.033)
+        probe_sample._costs.append(0.008)
+        probe_sample._local = 1
+        probe_sample._hit_source = "局部"
+        probe_sample._hit_at = 1.000
+        c_full.bite_stats.record_cast(
+            probe_sample,
+            reel=ReelResult("caught", 0, True, first_hold_at=1.025),
+            reel_s=4.5,
+        )
+        with telemetry_mod.telemetry_scope() as bag_full:
             ilf._emit_inland_telemetry(
-                c_over, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
+                c_full, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
                 target_quality="all", cast_strategy_key="independent_reticle", route_end_mode="turnaround",
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
                 knock_sound_requested=True, knock_sound_active=True,
                 cast_aim_status={"source": "learned", "cal_s": 1.2},
                 patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
             )
-        self.assertNotIn("phase_detail", bag_over)
+        san_full = telemetry_mod._sanitize_value(bag_full)
+        self.assertIsInstance(san_full, dict)
+        assert isinstance(san_full, dict)
+        self.assertGreater(len(bag_full), 32)
+        self.assertLessEqual(len(bag_full), telemetry_mod.MAX_DICT_KEYS)
+        self.assertEqual(set(san_full), set(bag_full))
+        self.assertIn("phase_detail", san_full)
+        self.assertIn("bite_perf", san_full)
+        self.assertEqual(san_full["bite_perf"]["fast"], True)
+        self.assertEqual(san_full["bite_perf"]["casts"], 1)
+        self.assertEqual(san_full["bite_perf"]["hit_local"], 1)
+        self.assertEqual(san_full["bite_perf"]["reel_n"], 1)
+        self.assertEqual(san_full["bite_perf"]["reel_abn"], 0)
+        for req_k in ("miss_causes", "knock_sound_active", "water_edge_fallback_ratio", "water_edge_fallback_ticks"):
+            self.assertIn(req_k, san_full)
+        self.assertLess(
+            len(json.dumps(san_full, ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+            telemetry_mod.MAX_EVENT_BYTES,
+        )
 
 
 if __name__ == "__main__":

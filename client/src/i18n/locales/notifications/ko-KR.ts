@@ -226,6 +226,7 @@ export default {
     },
     channelWeixin: "위챗",
     channelQqBot: 'QQ 봇',
+    channelConfigured: "설정됨",
     channelServerChanMax: "ServerChan Max",
     serverChanSendKey: "SendKey",
     serverChanSendKeyHint: "ServerChan Max 콘솔에서 SendKey(형식 scx-<uid>-...)를 복사하세요. 전용 전송 주소는 UID에서 자동으로 결정되며, SendKey는 암호화되어 저장되므로 외부에 공유하지 마세요.",
