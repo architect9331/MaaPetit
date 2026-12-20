@@ -724,7 +724,7 @@ class HarvestSessionTracker:
         )
         self._account_resolver = ResidentAccountResolver(root=self.root)
         if self.account_key != "default":
-            self._account_resolver.confirmed_key = self.account_key
+            self._account_resolver.confirm_account(self.account_key)
         self.min_flush_interval_s = max(0.0, float(min_flush_interval_s))
         self._clock = clock if clock is not None else time.monotonic
         self._now_dt_fn = now_dt if now_dt is not None else server_now
@@ -818,7 +818,7 @@ class HarvestSessionTracker:
         if normalized == "default" or self.account_key != "default" or self._flushed_once:
             return False
         self.account_key = normalized
-        self._account_resolver.confirmed_key = normalized
+        self._account_resolver.confirm_account(normalized)
         try_migrate_legacy_default_harvest_ledger(normalized, root=self.root)
         return True
 

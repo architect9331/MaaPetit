@@ -246,9 +246,7 @@ class GlenSellPlanner:
         self.record = record
         self.config = config if config is not None else GlenSellConfig()
         self.initial_quota: dict[str, int] = {}
-        for raw_name, qty in record.non_radiant_fish.items():
-            if qty <= 0:
-                continue
+        for raw_name, qty in record.sellable_fish():
             canon = canonicalize_known_fish(raw_name) or raw_name.strip()
             if canon:
                 self.initial_quota[canon] = self.initial_quota.get(canon, 0) + int(qty)

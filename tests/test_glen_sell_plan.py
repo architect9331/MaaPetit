@@ -132,6 +132,12 @@ class GlenSellPlannerTests(unittest.TestCase):
             session_count=1,
         )
 
+    def test_sellable_fish_excludes_nonpositive_and_radiant_counts(self) -> None:
+        record = self._make_record({"花鮨": 5, "草鱼": 2}, {"花鮨": 1, "草鱼": 2})
+        record.non_radiant_fish.update({"a": 0, "b": -1})
+        self.assertEqual(dict(record.sellable_fish()), {"花鮨": 4})
+        self.assertEqual(GlenSellPlanner(record).initial_quota, {"花鮨": 4})
+
     def test_auto_confirm_sell_is_hard_locked_false(self) -> None:
         with self.assertRaises(ValueError):
             GlenSellConfig(auto_confirm_sell=True)

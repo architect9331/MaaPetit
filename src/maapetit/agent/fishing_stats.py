@@ -303,7 +303,11 @@ class ResidentAccountResolver:
 
     def reset(self) -> None:
         """Clear confirmed and pending UID state (e.g. when multi-account stats is disabled)."""
-        self.confirmed_key = None
+        self.confirm_account(None)
+
+    def confirm_account(self, key: str | None) -> None:
+        """An authoritative binding supersedes any partial OCR switch."""
+        self.confirmed_key = key
         self._pending_key = None
         self._pending_hits = 0
 
@@ -360,15 +364,11 @@ class ResidentAccountResolver:
                 self._pending_key = candidate_key
                 self._pending_hits = 1
             if self._pending_hits >= self.SWITCH_CONFIRM_COUNT:
-                self.confirmed_key = candidate_key
-                self._pending_key = None
-                self._pending_hits = 0
+                self.confirm_account(candidate_key)
             return self.confirmed_key
 
         if digits in known or not known:
-            self.confirmed_key = candidate_key
-            self._pending_key = None
-            self._pending_hits = 0
+            self.confirm_account(candidate_key)
             return self.confirmed_key
 
         # Known local 9-digit account(s) already exist: require consecutive identical hits
@@ -379,9 +379,7 @@ class ResidentAccountResolver:
             self._pending_key = candidate_key
             self._pending_hits = 1
         if self._pending_hits >= self.SWITCH_CONFIRM_COUNT:
-            self.confirmed_key = candidate_key
-            self._pending_key = None
-            self._pending_hits = 0
+            self.confirm_account(candidate_key)
             return self.confirmed_key
         return None
 
@@ -2319,6 +2317,10 @@ class TodayFishingRecord:
     non_radiant_fish: dict[str, int]
     unidentified_catches: int
     session_count: int
+
+    def sellable_fish(self) -> Iterable[tuple[str, int]]:
+        """Only positive ordinary catches can contribute to the sale quota."""
+        return ((name, count) for name, count in self.non_radiant_fish.items() if count > 0)
 
     @property
     def has_records(self) -> bool:
