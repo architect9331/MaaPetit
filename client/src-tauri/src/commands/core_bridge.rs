@@ -1116,6 +1116,9 @@ fn check_notification_window(
     window: &tauri::WebviewWindow,
     configs: &[NotificationConfig],
 ) -> Result<(), &'static str> {
+    if configs.iter().any(|c| c.kind == "systemNotification") {
+        return Err("Desktop command required");
+    }
     if configs.iter().any(|c| c.kind == "clawbotLive") {
         check_weixin(window)?;
     }
@@ -1238,6 +1241,40 @@ pub async fn test_external_notification_v2(
 ) -> Result<ChannelDeliveryResult, &'static str> {
     check_notification_window(&window, std::slice::from_ref(&config))?;
     Ok(maapetit_app::test_notification(&state, config, locale).await)
+}
+
+#[tauri::command]
+pub async fn desktop_notification(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    enabled: Option<bool>,
+    test: bool,
+    locale: Option<String>,
+) -> Result<
+    (
+        bool,
+        maapetit_notification::desktop::Capability,
+        Option<ChannelDeliveryResult>,
+    ),
+    &'static str,
+> {
+    use maapetit_notification::desktop;
+    if window.label() != "main" || (test && enabled.is_some()) {
+        return Err("Invalid desktop request");
+    }
+    let (active, capability) =
+        tokio::task::spawn_blocking(move || desktop::settings(enabled, test))
+            .await
+            .map_err(|_| "Desktop unavailable")??;
+    if !test {
+        return Ok((active, capability, None));
+    }
+    let receipt = maapetit_app::test_notification(&state, desktop::sample(), locale).await;
+    let (active, capability) = tokio::task::spawn_blocking(|| desktop::settings(None, false))
+        .await
+        .map_err(|_| "Desktop unavailable")?
+        .unwrap_or((active, capability));
+    Ok((active, capability, Some(receipt)))
 }
 
 #[tauri::command]
@@ -1440,23 +1477,34 @@ pub async fn qq_start_result(
 }
 
 #[tauri::command]
-pub fn subscription_notification_available(
+pub async fn subscription_notification_available(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<AppConfigState>>,
-) -> bool {
-    window.label() == "main" && maapetit_app::subscription_notification_available(&state)
+) -> Result<bool, &'static str> {
+    if window.label() != "main" {
+        return Ok(false);
+    }
+    let config = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || maapetit_app::subscription_notification_available(&config))
+        .await
+        .map_err(|_| "Subscription check failed")
 }
 
 #[tauri::command]
-pub fn begin_subscription_notification(
+pub async fn begin_subscription_notification(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<AppConfigState>>,
     kind: maapetit_app::SubscriptionKind,
-) -> Option<maapetit_app::SubscriptionNotification> {
+) -> Result<Option<maapetit_app::SubscriptionNotification>, &'static str> {
     if window.label() != "main" {
-        return None;
+        return Ok(None);
     }
-    maapetit_app::begin_subscription_notification(&state, kind)
+    let config = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || {
+        maapetit_app::begin_subscription_notification(&config, kind)
+    })
+    .await
+    .map_err(|_| "Subscription preparation failed")
 }
 
 #[tauri::command]

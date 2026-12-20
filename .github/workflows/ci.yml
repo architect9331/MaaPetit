@@ -47,14 +47,12 @@ jobs:
               - 'tasks/**'
               - 'options/**'
               - 'resource/**'
-              - 'ai/**'
+              - 'ai/mcp_server.py'
               - 'build/**'
-              - 'changelog.d/**'
               - 'interface.json'
               - '.python-version'
               - 'pyproject.toml'
               - 'uv.lock'
-              - 'CHANGELOG.md'
               - 'client/src/utils/cuisineRecipes.ts'
               - 'client/src/utils/cuisineRecipesEn.ts'
               - 'client/package.json'
@@ -188,13 +186,19 @@ jobs:
         include:
           - name: Rust Check & Unit Tests
             mode: test
+            os: windows-2022
             cache: v2-rust-ci
           - name: Rust Clippy
             mode: clippy
+            os: windows-2022
             cache: v2-rust-clippy
+          - name: Rust Check (Linux)
+            mode: linux-check
+            os: ubuntu-24.04
+            cache: v2-rust-linux-ci
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: windows-2022
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
       run:
@@ -208,7 +212,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Install Linux Tauri system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libsoup-3.0-dev \
+            build-essential \
+            pkg-config \
+            libgl1
       - name: Exclude Rust build dirs from Windows Defender
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           try {
@@ -241,6 +259,9 @@ jobs:
           workspaces: client/src-tauri
           prefix-key: ${{ matrix.cache }}
           cache-on-failure: false
+      - name: Check Rust workspace and all targets on Linux (locked)
+        if: matrix.mode == 'linux-check'
+        run: cargo check --workspace --all-targets --locked
       - name: Lint Rust workspace and all targets (locked)
         if: matrix.mode == 'clippy'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

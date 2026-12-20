@@ -785,6 +785,19 @@ mod tests {
     }
 
     #[test]
+    fn web_cannot_import_a_desktop_grant_or_channel() {
+        let saved = json!({"configs":[],"delivery":{}});
+        let forged = json!({"id":"desktop","type":"systemNotification","enabled":true});
+        assert!(notifications(&saved, &json!({"configs":[forged]})).is_err());
+        let edit = json!({"configs":[],"systemNotification":true,
+            "delivery":{"enable":true,"systemNotification":true,"desktop":true}});
+        let result = notifications(&saved, &edit).unwrap();
+        assert!(result.get("systemNotification").is_none());
+        assert!(result["delivery"].get("systemNotification").is_none());
+        assert!(result["delivery"].get("desktop").is_none());
+    }
+
+    #[test]
     fn web_delivery_rejects_non_boolean_bot_command_switches() {
         let saved = json!({"configs":[],"delivery":{}});
         for delivery in [
