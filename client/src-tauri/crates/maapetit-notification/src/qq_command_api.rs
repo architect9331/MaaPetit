@@ -3,7 +3,7 @@
 //! Token caching and response validation intentionally reuse the same pieces as
 //! automatic QQ notifications (`QqReceipt` and the shared access-token cache).
 
-use super::qq_receipt::{classify_response, ReceiptDecision};
+use super::qq::{classify_response, ReceiptDecision};
 use std::time::Duration;
 
 const QQ_API_BASE: &str = "https://api.sgroup.qq.com";
