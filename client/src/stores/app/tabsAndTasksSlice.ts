@@ -669,10 +669,14 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
         selectedTasks: sanitizedSource.selectedTasks.map((t) => ({
           ...t,
           id: generateId(),
+          runOnce: false,
           enabledByController: t.enabledByController ? { ...t.enabledByController } : undefined,
           optionValues: { ...t.optionValues },
         })),
         isRunning: false,
+        activeRunId: undefined,
+        activeRunStartedAt: undefined,
+        runFrameSize: undefined,
         preActions: sanitizedSource.preActions?.map((a) => ({ ...a, id: generateId() })),
       };
 

@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -472,6 +473,39 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(h.saved).toHaveLength(0);
     expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(false);
+  });
+
+  it('keeps one-shot tasks in the source queue only when duplicating a flow', () => {
+    const config = makeConfig();
+    config.instances[0].tasks.push(config.instances[1].tasks[0]);
+    config.instances.pop();
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', 'task-2', true);
+    const copyId = store.duplicateInstance('tab-1');
+
+    const [source, copy] = useAppStore.getState().instances;
+    expect(copy.id).toBe(copyId);
+    expect(copy.selectedTasks.map((task) => task.taskName)).toEqual(['daily_reward', 'fishing_coastal']);
+    expect(filterTasksForRun(copy.selectedTasks).map((task) => task.taskName)).toEqual(['daily_reward']);
+    expect(filterTasksForRun(source.selectedTasks)).toHaveLength(2);
+    store.clearAllTaskRunOnce('tab-1');
+    expect(filterTasksForRun(useAppStore.getState().instances[0].selectedTasks)).toHaveLength(1);
+  });
+
+  it('starts a duplicate of a running flow idle without inheriting the active run', () => {
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    const running = { isRunning: true, activeRunId: 'run-1', activeRunStartedAt: 42, runFrameSize: '1280×720' };
+    store.updateInstance('tab-1', running);
+    store.duplicateInstance('tab-1');
+
+    expect(useAppStore.getState().instances[0]).toMatchObject(running);
+    const copy = store.getActiveInstance()!;
+    expect(copy.isRunning).toBe(false);
+    expect(copy.activeRunId).toBeUndefined();
+    expect(copy.activeRunStartedAt).toBeUndefined();
+    expect(copy.runFrameSize).toBeUndefined();
   });
 
   it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
