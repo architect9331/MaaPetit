@@ -64,7 +64,7 @@ vi.mock('@/stores/appStore', async () => {
         scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
       }] : [],
       notificationDeliveryHistory: {
-        generation: 0, pendingTests: new Map(), channels: {},
+        generation: 0, manual: new Map(),
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {

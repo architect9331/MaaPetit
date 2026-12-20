@@ -1,5 +1,6 @@
 import { migrateSpotFlow } from '@/utils/spotFishingMigration';
-import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
+import { currentWeixin, subscribeWeixin } from '@/utils/weixinSession';
+import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -2735,9 +2736,9 @@ export const useAppStore = create<AppState>()(
         return { externalNotification: { ...state.externalNotification, configs: next } };
       });
     },
-    notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
-    beginNotificationDispatch: (ids, source) => {
-      const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
+    notificationDeliveryHistory: { generation: 0, manual: new Map(), latest: null },
+    beginNotificationDispatch: (targets, source) => {
+      const history = beginDelivery(get().notificationDeliveryHistory, targets, source);
       set({ notificationDeliveryHistory: history });
       return history.generation;
     },
@@ -3384,6 +3385,24 @@ function debouncedSaveConfig() {
     void persistConfigIfDirty(state, { immediate: true });
   }, 500);
 }
+
+// Observe every committed draft transition, including imports and legacy ID remaps.
+useAppStore.subscribe((state, previous) => {
+  if (state.externalNotification.configs === previous.externalNotification.configs
+    && state.lockedSecrets === previous.lockedSecrets) return;
+  const history = reconcileTests(state.notificationDeliveryHistory, previous, state);
+  if (history !== state.notificationDeliveryHistory) useAppStore.setState({ notificationDeliveryHistory: history });
+});
+
+let boundWeixin = currentWeixin();
+subscribeWeixin(() => {
+  const old = boundWeixin;
+  boundWeixin = currentWeixin();
+  if (!old || old.id === boundWeixin?.id) return;
+  const history = useAppStore.getState().notificationDeliveryHistory;
+  const manual = new Map(history.manual);
+  if (manual.delete(testKey(old))) useAppStore.setState({ notificationDeliveryHistory: { ...history, manual } });
+});
 
 useAppStore.subscribe(
   (state) => state.configPersistenceReady,
