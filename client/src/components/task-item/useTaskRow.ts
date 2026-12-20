@@ -26,6 +26,7 @@ import { useResolvedContent } from '@/services/contentResolver';
 import { generateTaskPipelineOverride } from '@/utils';
 import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
 import { movementStepsSummary } from '@/utils/movementSteps';
+import { cookingOptionKind, cookingOptionSummary, nestedCookingSummaries } from '@/utils/cookingPlanOption';
 import { useContextMenu } from '@/components/ContextMenu';
 import { buildListItemMenuItems } from '@/components/listItemShared';
 import { getTaskCheckboxState } from '@/components/ui/TriStateCheckbox';
@@ -466,7 +467,11 @@ export function useTaskRow({
         const firstInput = optionDef.inputs[0];
         if (firstInput) {
           const inputValue = inputValues[firstInput.name] || firstInput.default || '';
-          if (inputValue) {
+          if (cookingOptionKind(firstInput)) {
+            // 自动做菜的清单 / 保留数量是 JSON，只显示概述；保留数量为空时不显示
+            const summary = cookingOptionSummary(firstInput, inputValue, t);
+            if (summary) previews.push({ key: optionKey, label: optionLabel, value: summary, type: 'input' });
+          } else if (inputValue) {
             let previewValue = inputValue;
             if (firstInput.input_type === 'movement_steps') {
               const summary = movementStepsSummary(inputValue);
@@ -508,10 +513,14 @@ export function useTaskRow({
             ? t(selectedCase.label || selectedCase.name)
             : resolveI18nText(selectedCase.label, langKey) || selectedCase.name
           : caseName;
+        // 选中的 case 带出自动做菜的菜谱清单 / 保留数量时，接上它们的概述（「按菜谱清单 · 3 道菜 · 保留 2 种」）
+        const nestedSummaries = isMxuOption
+          ? []
+          : nestedCookingSummaries(selectedCase?.option ?? [], task.optionValues, projectInterface?.option, t);
         previews.push({
           key: optionKey,
           label: optionLabel,
-          value: caseLabel,
+          value: [caseLabel, ...nestedSummaries].join(' · '),
           type: 'select',
         });
       }

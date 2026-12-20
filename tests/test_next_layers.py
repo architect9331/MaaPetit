@@ -35,6 +35,7 @@ L1_BORROWED_ACTIONS = {
 WIRING_ALLOWED = {
     "maa.custom_action",
     "maapetit.agent.registration",
+    "maapetit.agent.client_config",
 }
 STDLIB = {"__future__", "dataclasses", "pathlib", "typing", "collections.abc"}
 
