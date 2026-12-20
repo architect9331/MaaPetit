@@ -413,7 +413,7 @@
   "option.AssistRhythm.label": "Tự động thử thách nhịp điệu",
   "option.AssistRhythm.description": "Nhận diện động tác của người dẫn trong Thử thách nhịp điệu tại Sân khấu Alai ở Chợ Ngân hà và lặp lại A/W/D đúng nhịp; mặc định dùng nhận diện âm thanh, có thể chuyển sang nhận diện hình ảnh.",
   "option.AssistRhythmAudio.label": "Nhận diện âm thanh",
-  "option.AssistRhythmAudio.description": "Nhận diện động tác của người dẫn từ âm thanh trò chơi trên thiết bị phát mặc định, vì vậy đừng tắt tiếng trò chơi; tắt mục này để dùng nhận diện hình ảnh, độ chính xác có thể thấp hơn.",
+  "option.AssistRhythmAudio.description": "Nhận diện động tác của người dẫn từ chính âm thanh của trò chơi (thu thiết bị phát mặc định nếu hệ thống không hỗ trợ), vì vậy đừng tắt tiếng trò chơi; lượt chơi không thu được âm thanh sẽ dùng nhận diện hình ảnh. Tắt mục này để luôn dùng nhận diện hình ảnh, độ chính xác có thể thấp hơn.",
   "option.AssistCooking.label": "Hỗ trợ nấu ăn",
   "option.AssistCooking.description": "Tự động nhấn Esc để bỏ qua đoạn cắt cảnh nấu ăn và đóng màn hình Nhận vật phẩm mà không di chuyển chuột.",
   "option.AssistCrafting.label": "Hỗ trợ chế tạo",
