@@ -540,7 +540,7 @@ export function ResidentAssistModal({
                             )}
                             {item.key === 'AssistRhythm' && (
                               <label
-                                className="mt-2 flex w-fit max-w-full cursor-pointer items-start gap-2"
+                                className="relative mt-2 flex w-fit max-w-full cursor-pointer items-start gap-2"
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 <input
