@@ -1,4 +1,4 @@
-//! Own the lifecycle of a single destination, including every QQ segment.
+//! Own the lifecycle of a single destination, including every segment.
 //! Adapters prepare a request and interpret its reply. Only submit() may
 //! transition a live request from not_started to in_flight.
 use super::{
@@ -199,7 +199,13 @@ impl DeliveryProgress {
             DeliveryStatus::Partial => {
                 let mut summary =
                     format!("部分受理（{} 段）。请先核对已收到的内容。", self.accepted);
-                if let Some((DeliveryCode::QqRejected, detail)) = &self.failure {
+                if let Some((
+                    DeliveryCode::QqRejected
+                    | DeliveryCode::ServerChanMaxRejected
+                    | DeliveryCode::ServerChanMaxRateLimited,
+                    detail,
+                )) = &self.failure
+                {
                     summary.push_str(detail);
                 }
                 Some(summary)
