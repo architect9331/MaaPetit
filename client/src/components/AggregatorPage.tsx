@@ -534,7 +534,7 @@ export default function AggregatorPage() {
     // 今日菜价上游在未填备注时会自动把 content 填成「星空码: XXX」或「UID: XXX」，与下方身份栏重复
     if (channel === 'vegetable_price' && /^(?:星空码|UID)\s*[:：]\s*[A-Za-z0-9]+$/i.test(raw)) return '';
     if (channel === 'vegetable_price') {
-      if (raw === '今日菜价') return '';
+      if (raw === '今日菜价' || /^星空码\s*[:：]\s*[A-Za-z0-9-]+\s*\|\s*UID\s*[:：]\s*\d+$/i.test(raw)) return '';
       // Ignore generated price summaries only when every pair is already visible.
       const summary = raw.split(/[,，、;；\n]+/).every(part => {
         const pair = /^(.+?)\s*[:：]\s*(\d+)\s*(?:碎钱)?$/.exec(part.trim());

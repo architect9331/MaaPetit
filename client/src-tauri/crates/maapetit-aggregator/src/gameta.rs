@@ -381,20 +381,20 @@ pub(super) fn extract_market_rows(
         }
 
         let mut best_coin = 0_i64;
-        let mut best_pct: Option<i64> = None;
         let mut best_name = String::new();
         let mut crops_json = Vec::with_capacity(filtered.len());
         let mut search_blob = format!("{code} {planet_name}");
         for (cname, coin, pct) in &filtered {
-            crops_json.push(json!({ "crop": cname, "price": coin }));
+            let mut crop = json!({ "crop": cname, "price": coin });
+            if let Some(pct) = pct {
+                crop["pct"] = json!(pct);
+            }
+            crops_json.push(crop);
             search_blob.push(' ');
             search_blob.push_str(cname);
             if *coin > best_coin {
                 best_coin = *coin;
                 best_name = cname.clone();
-            }
-            if let Some(p) = *pct {
-                best_pct = Some(best_pct.map_or(p, |cur| cur.max(p)));
             }
         }
 
@@ -403,12 +403,6 @@ pub(super) fn extract_market_rows(
         }
 
         let crops_data = serde_json::to_string(&crops_json).unwrap_or_else(|_| "[]".into());
-        let note = match best_pct {
-            Some(p) if p >= 0 => format!("+{p}%"),
-            Some(p) => format!("{p}%"),
-            None => String::new(),
-        };
-
         rows.push((
             best_coin,
             json!({
@@ -419,7 +413,6 @@ pub(super) fn extract_market_rows(
                 "related_value": best_coin,
                 "price": best_coin,
                 "crops_data": crops_data,
-                "notes": note,
                 "status": "active",
             }),
         ));

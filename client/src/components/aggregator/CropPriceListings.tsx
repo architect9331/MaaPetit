@@ -23,13 +23,14 @@ export function CropPriceListings({ listings, view, seller, note }: {
         className={card ? 'mp-card p-3 flex flex-col gap-2 min-w-0' : 'grid @[640px]:grid-cols-[minmax(0,1fr)_minmax(16rem,36%)] items-center gap-x-6 gap-y-2 px-3 py-2'}>
         <div className="min-w-0 space-y-1.5">
           <dl className={card ? 'space-y-1' : 'grid grid-cols-[repeat(auto-fit,minmax(min(120px,100%),1fr))] gap-2'}>
-            {crops?.map(({ crop, price }) => (
+            {crops?.map(({ crop, price, pct }) => (
               <div key={crop} className="flex items-center justify-between gap-2">
                 <dt className="flex items-center gap-2 min-w-0 font-semibold">
                   <AggregatorItemVisual language={i18n.language} variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
                   <span className="truncate">{marketItemName(crop, i18n.language)}</span>
                 </dt>
                 <dd className="flex items-baseline gap-1 tabular-nums shrink-0">
+                  {pct != null && <span className="text-caption text-text-secondary me-1">{pct > 0 ? '+' : ''}{pct}%</span>}
                   <strong className="text-title font-bold text-accent">{price}</strong>
                   <span className="text-caption text-text-muted">{t('aggregator.currency')}</span>
                 </dd>

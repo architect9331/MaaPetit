@@ -41,7 +41,7 @@ export function isValidCropPrice(crop: string, price: number) {
   return Number.isFinite(price) && price >= min && price <= max;
 }
 
-export interface CropPrice { crop: string; price: number }
+export interface CropPrice { crop: string; price: number; pct?: number }
 /** Accept the site's crop:price strings and JSON forms without evaluating content. */
 export function parseCropsData(value: unknown): CropPrice[] {
   if (typeof value === 'string') {
@@ -54,7 +54,11 @@ export function parseCropsData(value: unknown): CropPrice[] {
   if (Array.isArray(value)) return value.flatMap(parseCropsData);
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
-    if (typeof record.crop === 'string' && Number.isFinite(Number(record.price))) return [{ crop: record.crop, price: Number(record.price) }];
+    if (typeof record.crop === 'string' && Number.isFinite(Number(record.price))) {
+      const entry: CropPrice = { crop: record.crop, price: Number(record.price) };
+      if (typeof record.pct === 'number' && Number.isFinite(record.pct)) entry.pct = record.pct;
+      return [entry];
+    }
     return Object.entries(record).flatMap(([crop, price]) => Number.isFinite(Number(price)) && Number(price) >= 0 ? [{ crop, price: Number(price) }] : []);
   }
   return [];

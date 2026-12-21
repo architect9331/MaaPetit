@@ -1414,7 +1414,7 @@ fn gameta_extract_market_rows_filters_sorts_and_searches() {
     assert_eq!(desc_rows.len(), 2);
     assert_eq!(desc_rows[0]["star_code"], "AAAA1111");
     assert_eq!(desc_rows[0]["price"], 45);
-    assert_eq!(desc_rows[0]["notes"], "+180%");
+    assert!(desc_rows[0].get("notes").is_none());
     assert_eq!(desc_rows[1]["star_code"], "BBBB2222");
 
     let (_, asc_rows) = gameta::extract_market_rows(&market, "番茄", "", true);
@@ -1425,11 +1425,16 @@ fn gameta_extract_market_rows_filters_sorts_and_searches() {
     let (_, multi_search) = gameta::extract_market_rows(&market, "", "不存在|辣椒", false);
     assert_eq!(multi_search.len(), 1);
     assert_eq!(multi_search[0]["star_code"], "BBBB2222");
-    assert_eq!(multi_search[0]["notes"], "+130%");
+    let crops: Value = serde_json::from_str(multi_search[0]["crops_data"].as_str().unwrap()).unwrap();
+    assert_eq!(crops, json!([
+        { "crop": "番茄", "price": 32, "pct": 130 },
+        { "crop": "辣椒", "price": 22, "pct": -10 }
+    ]));
 
     let (_, pepper_only) = gameta::extract_market_rows(&market, "辣椒", "", false);
     assert_eq!(pepper_only.len(), 1);
-    assert_eq!(pepper_only[0]["notes"], "-10%");
+    let filtered: Value = serde_json::from_str(pepper_only[0]["crops_data"].as_str().unwrap()).unwrap();
+    assert_eq!(filtered, json!([crops[1]]));
 }
 
 #[test]

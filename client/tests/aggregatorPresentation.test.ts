@@ -134,10 +134,23 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(groups[1].items.map(i => i.id)).toEqual(['b', 'a']);
     expect(groups[1].crops.map(c => c.price)).toEqual([19, 24]);
   });
+  it('keeps each market percentage with its own price and omits absent percentages', () => {
+    fixture.channel = 'vegetable_price';
+    fixture.source = 'gameta_us';
+    fixture.response = response('vegetable_prices', [{
+      id: 'us', star_code: 'USA-ABCD1234', crops_data: JSON.stringify([
+        { crop: '土豆', price: 40, pct: 67 }, { crop: '辣椒', price: 6, pct: -50 }, { crop: '草莓', price: 31 },
+      ]),
+    }]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    const prices = Array.from(html.matchAll(/<dd[^>]*>(.*?)<\/dd>/g), match => match[1].replace(/<[^>]+>/g, ''));
+    expect(prices.map(text => text.match(/^([+-]?[0-9]+%)?([0-9]+)/)?.[0])).toEqual(['+67%40', '-50%6', '31']);
+  });
   it('pairs crop names with prices and hides redundant upstream star-code/UID content notes', () => {
     fixture.channel = 'vegetable_price';
     fixture.view = 'card';
     fixture.response = response('vegetable_prices', [
+      { id: 'v5', star_code: 'ABCD1235', crops_data: '土豆:42', content: '星空码: ABCD1235 | UID: 100123456' },
       { id: 'v3', star_code: 'ABCD1234', crops_data: '辣椒:35', content: '辣椒：35' },
       { id: 'v4', star_code: 'ABCD1235', crops_data: '辣椒:36', content: '今日菜价' },
       { id: 'v1', author_name: 'Millet', star_code: 'NQHY2P8G', crops_data: '辣椒:24', content: '星空码: NQHY2P8G' },
@@ -147,6 +160,7 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('辣椒', i18n.language)}</span>`));
     expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('番茄', i18n.language)}</span>`));
     expect(html).not.toContain('星空码: NQHY2P8G');
+    expect(html).not.toContain('星空码: ABCD1235 | UID: 100123456');
     expect(html).not.toContain('辣椒：35');
     expect(html).not.toContain('今日菜价');
     expect(html).toContain('开岛到晚市前');
