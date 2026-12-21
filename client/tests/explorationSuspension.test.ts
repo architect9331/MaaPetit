@@ -198,6 +198,12 @@ it('does not restart a running assist for power or UID mask changes, but still a
       mocks.globalOptionValues.TaskUidMask = { type: 'switch', value };
       await reconcile();
     }
+    for (const caseName of ['mosaic', 'custom']) {
+      mocks.globalOptionValues.TaskUidMaskStyle = { type: 'select', caseName };
+      await reconcile();
+    }
+    mocks.globalOptionValues.TaskUidMaskColor = { type: 'input', values: { color: '#336699' } };
+    await reconcile();
     expect(mocks.stopInstanceTasks).not.toHaveBeenCalled();
     expect(mocks.startTasks).toHaveBeenCalledTimes(1);
 

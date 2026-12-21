@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { subscribeDevicePixelRatioChange } from '@/utils/overlaySizing';
 import { AppWindow, Camera, Compass, Eye, Layers, Lock, Maximize2, MousePointerClick, Navigation, Shield, SquareDashed, SquareX, Trash2, X } from 'lucide-react';
 import { pickTreeAtScreen, renderMinimapCanvas, screenToWorld } from './minimapCanvas';
 import { formatMinimapPoseDisplay } from './minimapPoseFormat';
@@ -77,6 +78,7 @@ export const MinimapOverlay: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const requestDrawRef = useRef<(() => void) | null>(null);
   const vpRef = useRef<ViewportTransform>({ scale: 1, offsetX: 0, offsetY: 0, worldW: 1, worldH: 1 });
   const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const [panoImg, setPanoImg] = useState<HTMLImageElement | null>(null);
@@ -272,9 +274,13 @@ export const MinimapOverlay: React.FC = () => {
       }, 300);
     };
 
-    void Promise.all([win.onMoved(scheduleSave), win.onResized(scheduleSave)]).then(([u1, u2]) => {
-      if (alive) unsubs.push(u1, u2);
-      else { u1(); u2(); }
+    void Promise.all([
+      win.onMoved(scheduleSave),
+      win.onResized(scheduleSave),
+      win.onScaleChanged(() => requestDrawRef.current?.()),
+    ]).then((listeners) => {
+      if (alive) unsubs.push(...listeners);
+      else listeners.forEach((unsubscribe) => unsubscribe());
     });
     return () => {
       alive = false;
@@ -372,10 +378,19 @@ export const MinimapOverlay: React.FC = () => {
     return () => { alive = false; };
   }, [activeIslandId, snapshot?.overrides_revision, panoReloadTick]);
 
-  // 动画循环：对玩家位姿做指数平滑插值并按 DPR 重绘 Canvas。
+  // 空闲预览只在数据或尺寸变化时绘制；任务中的位姿插值和点选目标的脉冲仍需逐帧刷新。
   useEffect(() => {
-    let rafId = 0;
+    let rafId: number | null = null;
+    const cancel = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = null;
+    };
+    const requestDraw = () => {
+      if (document.hidden) return cancel();
+      if (rafId === null) rafId = window.requestAnimationFrame(draw);
+    };
     const draw = (ts: number) => {
+      rafId = null;
       const canvas = canvasRef.current;
       const box = containerRef.current;
       if (canvas && box) {
@@ -436,11 +451,40 @@ export const MinimapOverlay: React.FC = () => {
           });
         }
       }
-      rafId = window.requestAnimationFrame(draw);
+      if (snapshot?.active || pendingTarget) requestDraw();
     };
-    rafId = window.requestAnimationFrame(draw);
-    return () => window.cancelAnimationFrame(rafId);
+    requestDrawRef.current = requestDraw;
+    requestDraw();
+    return () => {
+      requestDrawRef.current = null;
+      cancel();
+    };
   }, [panoImg, snapshot, activeIslandId, activeIslandMeta, viewMode, zoom, trees, overrides, draftRect, pendingTarget]);
+
+  // 工具栏显隐也会改变画布的可用高度；避免在每次任务快照到达时重绑监听。
+  useEffect(() => {
+    const box = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!box || !canvas) return;
+    const redraw = () => requestDrawRef.current?.();
+    const observer = new ResizeObserver(redraw);
+    observer.observe(box);
+    const unsubscribeDpr = subscribeDevicePixelRatioChange(
+      () => window.devicePixelRatio,
+      typeof window.matchMedia === 'function' ? (query) => window.matchMedia(query) : undefined,
+      redraw,
+    );
+    canvas.addEventListener('contextrestored', redraw);
+    window.addEventListener('resize', redraw);
+    document.addEventListener('visibilitychange', redraw);
+    return () => {
+      observer.disconnect();
+      unsubscribeDpr();
+      canvas.removeEventListener('contextrestored', redraw);
+      window.removeEventListener('resize', redraw);
+      document.removeEventListener('visibilitychange', redraw);
+    };
+  }, []);
 
   const applyOverridesPatch = useCallback(
     async (patch: MinimapOverridesPatch) => {

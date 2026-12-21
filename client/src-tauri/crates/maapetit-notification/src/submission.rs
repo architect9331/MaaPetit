@@ -68,6 +68,9 @@ impl DeliveryProgress {
     /// replay that request. Preserve legacy webhook tests and direct callers.
     fn client_builder(&self, operation: NotificationOperation) -> reqwest::ClientBuilder {
         let builder = reqwest::Client::builder();
+        // Loopback fixtures need the original disconnects and partial replies.
+        #[cfg(test)]
+        let builder = builder.no_proxy();
         if self.guard.is_some()
             || matches!(
                 operation,
@@ -268,9 +271,15 @@ pub(super) async fn submit<F: std::future::Future>(
     send: impl FnOnce() -> F,
 ) -> Result<F::Output, Failure> {
     before_deadline(deadline, async {
-        progress.lock().unwrap().begin_send(deadline, current)?;
+        progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .begin_send(deadline, current)?;
         let reply = send().await;
-        progress.lock().unwrap().response_received();
+        progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .response_received();
         Ok(reply)
     })
     .await?
@@ -295,7 +304,10 @@ pub(super) fn delivery_client(
     progress: &Progress,
     operation: NotificationOperation,
 ) -> Result<reqwest::Client, Failure> {
-    let builder = progress.lock().unwrap().client_builder(operation);
+    let builder = progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .client_builder(operation);
     builder.build().map_err(|error| {
         (
             DeliveryCode::ClientInit,

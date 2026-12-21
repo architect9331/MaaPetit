@@ -1050,7 +1050,7 @@ class Exploration(Runtime):
             bg_note = "，支持后台收线" if not adapter.capture_requires_foreground else ""
             enabled_desc.append(f"自动提竿（咬钩自动收线 + 红线点按防断线{bg_note}）")
         if auto_eat_on:
-            enabled_desc.append("自动吃食物（饥饿值为 0 且已配置食物时按 Z）")
+            enabled_desc.append("自动吃食物（力气为 0 且已配置食物时按 Z）")
         if auto_jump_on:
             enabled_desc.append("自动跳跃（右侧黄色跳跃提示出现时自动按空格）")
         if auto_sprint_on:
@@ -1744,6 +1744,7 @@ class Exploration(Runtime):
                             caught_name = None
                             catch_rarity = None
                             caught_radiant = False
+                            caught_has_new_cue = False
                             if result.outcome in ("caught", "new_catch"):
                                 try:
                                     from maapetit.agent.fishing_vision import (
@@ -1775,12 +1776,19 @@ class Exploration(Runtime):
                                     )
                                     caught_name = catch_info.name
                                     caught_radiant = catch_info.is_radiant
+                                    caught_has_new_cue = bool(catch_info.has_new_cue)
                                 except Exception:
                                     caught_name = None
+                                    caught_radiant = False
+                                    caught_has_new_cue = False
                                 uid_probe_frame = (
                                     result.catch_toast_frames[0]
                                     if result.catch_toast_frames
                                     else (result.dialogue_frame if result.dialogue_frame is not None else frame)
+                                )
+                                caught_is_new = (
+                                    result.outcome == "new_catch"
+                                    and ((not caught_radiant) or caught_has_new_cue)
                                 )
                                 harvest_coord.record_assist_fishing_catch(
                                     self,
@@ -1788,7 +1796,7 @@ class Exploration(Runtime):
                                     caught_name=caught_name,
                                     rarity=catch_rarity,
                                     is_radiant=caught_radiant,
-                                    is_new=(result.outcome == "new_catch"),
+                                    is_new=caught_is_new,
                                     red_events=result.red_events,
                                     used_background=bool(result.used_background),
                                     now=wall_time.monotonic(),
@@ -2073,7 +2081,7 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("crafting", wall_time.monotonic(), acted=craft_acted)
 
-                # Share one orange gift-badge scan across Footprints & Encyclopedia (only when Tab HUD is hidden).
+                # Share one orange gift-badge scan across Footprints & Omnidex (only when Tab HUD is hidden).
                 ui_claim_due = (
                     self._collection_vision is not None
                     and claim_helpers is not None

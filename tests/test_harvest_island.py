@@ -116,3 +116,16 @@ def test_other_scene_account_switch_invalidates_cached_totals(tmp_path):
         assert current["sessionId"] != first["sessionId"]
         assert "CN:" not in str(current)
         coord.finish_all()
+
+
+def test_activity_binds_run_and_day_without_account_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("PI_MAAPETIT_RUN_PLAN", '{"schema_version":1,"id":"run-a"}')
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
+    with patch("maapetit.agent.debug_hud._send_packet") as send, patch(
+        "maapetit.agent.resident_harvest.server_day_key", return_value="2026-12-20"
+    ):
+        for scene in ("insect", "fish", "shore", "idle"):
+            coord.activity(scene)
+            packet = send.call_args.args[0]
+            assert packet["runId"] == "run-a" and packet["dayKey"] == "2026-12-20"
+            assert "account_key" not in packet

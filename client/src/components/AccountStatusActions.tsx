@@ -28,6 +28,7 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import { useOptionalShell } from './shell/ShellContext';
 import { workbenchDialogStackReducer } from '@/utils/workbenchDialogStack';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import type { CropWorkbenchTab } from './CropWorkbenchModal';
@@ -96,6 +97,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     });
   };
   const backWorkbench = useCallback(() => dispatchWorkbenchStack({ type: 'back' }), []);
+  const shell = useOptionalShell();
+  /** 花朵图鉴里格连商店的种子：关掉弹窗，去聚合站搜 */
+  const searchAggregator = (query: string) => {
+    dispatchWorkbenchStack({ type: 'close' });
+    shell?.openAggregatorSearch(query);
+  };
   const openTile = (type: Workbench['type']) => openWorkbench(type === 'crop' ? { type, tab: 'radiant' } : { type });
   const jumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) =>
     openWorkbench({ type: 'flower', target: { family, color, openDetail: true } });
@@ -151,7 +158,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <Suspense fallback={isActive ? loading : null}>
               {target.type === 'flower' && <FlowerWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTarget={target.target ?? null}
-                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea} />}
+                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'crop' && <CropWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTab={target.tab}
                 onJumpToFlower={jumpToFlower} onJumpToRecipe={jumpToRecipe} />}
@@ -274,7 +282,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
       </div>
 
-      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
+      {/* 顶部双状态条：日切倒计时 + 今日菜市 */}
       <div className="grid grid-cols-2 gap-2">
         <div
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"

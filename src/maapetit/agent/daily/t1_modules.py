@@ -1,8 +1,8 @@
 """T1 high-value effort-saving daily modules for 《星布谷地》(Petit Planet).
 
 Focuses on daily must-dos identified from beta feedback + ed.obb ground truth:
-  1. StarExpress (星订单) — local order acceptance & rating claim
-  2. GeLian Crop Market (格连菜市) — 14-crop price inspection & threshold selling
+  1. StarDash (星订单) — local order acceptance & rating claim
+  2. Today's Greenmarket (今日菜市) — 14-crop price inspection & threshold selling
   3. Scarecrow Delegation (守耕稻草人) — one-click YunGuo auto-watering & garden check
   4. Galactic Bazaar (星空街市每日交游) — arrival, solo daily tasks & free Fortune Wheel
   5. Footprints Mission Router (络米足迹智能路由) — classify today's 4 tasks (A/B/C/D) & auto-dispatch
@@ -140,7 +140,7 @@ def run_star_express(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
 
 
 def run_crop_market(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
-    """Inspect GeLian Crop Market prices (14 official crops) and sell only if ratio >= threshold."""
+    """Inspect Today's Greenmarket prices (14 official crops) and sell only if ratio >= threshold."""
     min_ratio = int(config.get("crop_market_min_ratio", 0))
     now_hour = server_now().hour
     window_label = (
@@ -149,21 +149,22 @@ def run_crop_market(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
         else "早市(06:00后)"
     )
     mode_text = "仅查价不卖出" if min_ratio <= 0 else f"涨价 ≥ {min_ratio}% 时出货"
-    runtime.log(f"【格连菜市】当前时段 {window_label}，策略：{mode_text}（每日上限 {CROP_MARKET_DAILY_LIMIT}）……")
+    runtime.log(f"【今日菜市】当前时段 {window_label}，策略：{mode_text}（每日上限 {CROP_MARKET_DAILY_LIMIT}）……")
 
-    # Try opening GeLian Market directly if already nearby, otherwise teleport via Map.
-    opened = runtime.click_text(("格连菜市", "今日菜市", "菜市"), post_delay=0.8) is not None
+    # Try opening Today's Greenmarket directly if already nearby, otherwise teleport via Map.
+    market_labels = ("今日菜市", "菜市")
+    opened = runtime.click_text(market_labels, post_delay=0.8) is not None
     if not opened:
-        if _try_map_teleport(runtime, ("格连商店", "格连菜市", "格连")):
+        if _try_map_teleport(runtime, ("格连商店", "今日菜市", "格连")):
             if runtime.find_text(("格连", "菜市", "交谈", "对话")) is not None:
                 runtime.press_key("interact", post_delay=0.9)
-            opened = runtime.click_text(("格连菜市", "今日菜市", "菜市"), post_delay=0.8) is not None
+            opened = runtime.click_text(market_labels, post_delay=0.8) is not None
 
     if not opened:
         return ModuleResult(
-            "格连菜市查价/出货",
+            "今日菜市查价/出货",
             "skipped",
-            "未能进入格连菜市界面（请先位于格连商店附近或开服后补充传送点模板）",
+            "未能进入今日菜市界面（请先位于格连商店附近或开服后补充传送点模板）",
         )
 
     observed_prices: list[str] = []
@@ -177,7 +178,7 @@ def run_crop_market(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
             or "收购次数已达上限" in normalize_zh_ocr(h.text)
             for h in hits
         ):
-            return ModuleResult("格连菜市查价/出货", "done", "今日格连菜市收购次数已达上限")
+            return ModuleResult("今日菜市查价/出货", "done", "今日菜市收购次数已达上限")
 
         for crop_name in CROP_MARKET_CROPS:
             ratio = _extract_ratio_near_crop(hits, crop_name)
@@ -201,9 +202,9 @@ def run_crop_market(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
         runtime.ui.ensure_main_hud(max_escapes=4)
 
     price_brief = "、".join(observed_prices[:6]) if observed_prices else "未识别到具体涨跌幅数字"
-    runtime.log(f"【格连菜市】价格采样：{price_brief}", detail=True)
+    runtime.log(f"【今日菜市】价格采样：{price_brief}", detail=True)
     summary = f"{window_label}识别 {len(observed_prices)} 种作物报价，阈值出货 {sold_count} 次"
-    return ModuleResult("格连菜市查价/出货", "done", summary)
+    return ModuleResult("今日菜市查价/出货", "done", summary)
 
 
 def run_scarecrow_delegation(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:

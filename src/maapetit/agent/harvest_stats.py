@@ -18,23 +18,29 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import json
 import os
 from pathlib import Path
 import time
 from typing import Any
 from uuid import uuid4
 
+from maapetit.agent import fishing_stats
 from maapetit.agent.creature_catalog import (
     HARVEST_KINDS,
     HarvestKind,
     resolve_creature_rarity,
 )
+from maapetit.agent.client_events import emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
 from maapetit.agent.fishing_stats import (
     ResidentAccountResolver,
     _UidOcrRuntime,
+    _next_revision,
+    _reconcile_running_sessions,
+    _run_plan_id,
     detect_account_key,
     is_multi_account_stats_enabled,
     normalize_account_key,
@@ -441,36 +447,6 @@ def _recompute_kind_totals(days: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return totals
 
 
-def _reconcile_running_sessions(
-    days: dict[str, dict[str, Any]],
-    *,
-    active_session_key: tuple[str, str] | None = None,
-) -> set[str]:
-    """Mark abandoned `running` sessions from prior runs as `interrupted`."""
-    touched: set[str] = set()
-    for day_key, day_doc in days.items():
-        if not isinstance(day_doc, dict):
-            continue
-        sessions = day_doc.get("sessions")
-        if not isinstance(sessions, list):
-            continue
-        for entry in sessions:
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("status") != "running":
-                continue
-            sid = str(entry.get("session_id") or "")
-            if active_session_key is not None and (day_key, sid) == active_session_key:
-                continue
-            entry["status"] = "interrupted"
-            if not entry.get("stop_reason"):
-                entry["stop_reason"] = "异常中断"
-            if not entry.get("ended_at"):
-                entry["ended_at"] = entry.get("updated_at") or entry.get("started_at")
-            touched.add(day_key)
-    return touched
-
-
 def _ensure_ledger_shape(doc: Any, account_key: str) -> dict[str, Any]:
     if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
         return _blank_ledger(account_key)
@@ -558,6 +534,11 @@ def _migrate_legacy_default_locked(
         if isinstance(src_k, dict):
             _merge_kind_ledgers(target_doc["kinds"][kind], src_k)
     target_doc["updated_at"] = now_iso
+    sources = target_doc.get("legacy_sources")
+    if not isinstance(sources, list):
+        sources = []
+    if "default" not in sources:
+        target_doc["legacy_sources"] = [*sources, "default"]
     write_json(target_path, target_doc)
     try:
         default_path.unlink()
@@ -602,6 +583,8 @@ def upsert_harvest_session(
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
+    _committed: dict[str, Any] | None = None,
+    _revision_floor: int = 0,
 ) -> bool:
     if kind not in VALID_KINDS:
         return False
@@ -663,10 +646,13 @@ def upsert_harvest_session(
         if not isinstance(day_doc, dict):
             day_doc = {"summary": {}, "species": {}, "sessions": []}
         sessions = list(day_doc.get("sessions") or [])
+        # A live tracker can outlast a cleared or deleted account journal.
+        entry["revision"] = _revision_floor + 1
         replaced = False
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
+                entry["revision"] = max(entry["revision"], _next_revision(existing))
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -675,7 +661,9 @@ def upsert_harvest_session(
         day_doc["sessions"] = sessions
         days[day_key] = day_doc
         active_key = (day_key, str(session_id)) if entry["status"] == "running" else None
-        touched_days = _reconcile_running_sessions(days, active_session_key=active_key)
+        touched_days = _reconcile_running_sessions(
+            days, active_session_key=active_key, interrupted_reason="异常中断",
+        )
         touched_days.add(day_key)
         for touched_day in touched_days:
             target_day_doc = days.get(touched_day)
@@ -687,6 +675,9 @@ def upsert_harvest_session(
         kind_doc["totals"] = _recompute_kind_totals(days)
         doc["updated_at"] = now_iso
         write_json(path, doc)
+    # Publish the normalized entry only after the atomic replacement succeeds.
+    if _committed is not None:
+        _committed.update(entry)
     return True
 
 
@@ -696,6 +687,94 @@ def try_upsert_harvest_session(**kwargs: Any) -> bool:
         return upsert_harvest_session(**kwargs)
     except Exception:
         return False
+
+
+def _closed_session(
+    path: Path, *, kind: str, day_key: str, session_id: str, name: str,
+) -> tuple[Path, dict[str, Any], dict[str, Any]] | None:
+    """Resolve the original session under the ledger lock, including default migration."""
+    def lookup(candidate: Path) -> tuple[Path, dict[str, Any], dict[str, Any]] | None:
+        # Unlike read_json, propagate transient read failures to the retry queue.
+        try:
+            doc = json.loads(candidate.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return None
+        except (ValueError, UnicodeError):
+            if candidate != path:
+                return None
+            raise
+        if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+            return None
+        if candidate != path and (
+            not fishing_stats._has_legacy_default_marker(doc)
+            or doc.get("account_key") != f"CN:{candidate.stem}"
+        ):
+            return None
+        ledger = doc if kind == "fish" else doc.get("kinds", {}).get(kind, {})
+        day = ledger.get("days", {}).get(day_key, {})
+        for entry in day.get("sessions", []):
+            if not isinstance(entry, dict) or entry.get("session_id") != session_id:
+                continue
+            if entry.get("status") == "completed" and name in entry.get("fish" if kind == "fish" else "species", {}):
+                return candidate, doc, entry
+        return None
+
+    match = lookup(path)
+    if match is not None or path.name != "default.json":
+        return match
+    # Fishing can migrate to the oldest account, not necessarily the current one.
+    for candidate in (path.parent / "CN").glob("*.json"):
+        if not fishing_stats.is_valid_game_uid(candidate.stem):
+            continue
+        migrated = lookup(candidate)
+        if migrated is not None:
+            if match is not None:
+                return None
+            match = migrated
+    return match
+
+
+def amend_closed_catch(
+    *, root: Path | None, kind: str, account_key: str, day_key: str, session_id: str,
+    name: str, is_new: bool, is_radiant: bool,
+) -> bool:
+    """Patch a matched, retired toast in place. Never upsert or reopen a cleared session."""
+    if not (is_new or is_radiant) or not account_key or not day_key:
+        return False
+    fish = kind == "fish"
+    lock = fishing_stats._stats_lock if fish else _harvest_stats_lock
+    path = (fishing_stats.stats_path if fish else harvest_stats_path)(root, account_key)
+    with lock(root):
+        match = _closed_session(path, kind=kind, day_key=day_key, session_id=session_id, name=name)
+        if match is None:
+            return False
+        path, doc, entry = match
+        ledger = doc if fish else doc["kinds"][kind]
+        days = ledger["days"]
+        day = days[day_key]
+        last = entry.get("last_catch") or {}
+        if is_radiant:
+            counts = entry.setdefault("radiant_fish" if fish else "radiant_species", {})
+            counts[name] = counts.get(name, 0) + 1
+            entry["radiant_catches"] = entry.get("radiant_catches", 0) + 1
+            if last.get("name") == name:
+                last["radiant"] = True
+        if is_new:
+            entry["new_catches"] = entry.get("new_catches", 0) + 1
+            if not fish and last.get("name") == name:
+                last["is_new"] = True
+        entry["revision"] = _next_revision(entry)
+        doc["updated_at"] = entry["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        days[day_key] = (fishing_stats._recompute_day if fish else _recompute_day)(day)
+        ledger["totals"] = (fishing_stats._recompute_totals if fish else _recompute_kind_totals)(days)
+        write_json(path, doc)
+    # A migrated default session now belongs to the destination account. Never
+    # hold the ledger lock during pipe I/O, or retry a committed correction.
+    emit_harvest_session_committed(
+        entry, account_key="default" if path.name == "default.json" else f"CN:{path.stem}",
+        day_key=day_key, correction=True,
+    )
+    return True
 
 
 class HarvestSessionTracker:
@@ -715,6 +794,7 @@ class HarvestSessionTracker:
         if kind not in VALID_KINDS:
             raise ValueError(f"Invalid harvest kind: {kind!r}")
         self.kind: HarvestKind = kind
+        self._run_id = _run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
         self.account_key = (
@@ -738,6 +818,7 @@ class HarvestSessionTracker:
         self._last_hourly_dt = cur_dt
         self._last_flush_mono = 0.0
         self._flushed_once = False
+        self.committed: dict[str, Any] | None = None
         self._finished = False
 
         self.catches = 0
@@ -922,7 +1003,12 @@ class HarvestSessionTracker:
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
             return False
         self._advance_hourly_time()
+        committed: dict[str, Any] = {}
+        details = _sanitize_meta(self.meta)
+        details.pop("maa_run_id", None)
         ok = try_upsert_harvest_session(
+            _committed=committed,
+            _revision_floor=self.committed["revision"] if self.committed else 0,
             kind=self.kind,
             session_id=self.session_id,
             started_at=self.started_at,
@@ -940,14 +1026,19 @@ class HarvestSessionTracker:
             radiant_species=self.radiant_species,
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
-            meta=self.meta,
+            meta={"maa_run_id": self._run_id, **details},
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,
         )
         if ok:
+            previous = self.committed
+            self.committed = committed
             self._last_flush_mono = now_m
             self._flushed_once = True
+            emit_harvest_session_committed(
+                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
+            )
         return ok
 
     def finish(
@@ -959,8 +1050,8 @@ class HarvestSessionTracker:
     ) -> bool:
         if self._finished:
             return False
-        self._finished = True
         if meta:
             self.meta.update(meta)
         ended_iso = datetime.now().astimezone().isoformat(timespec="seconds")
-        return self.flush(force=True, status=status, stop_reason=stop_reason, ended_at=ended_iso)
+        self._finished = self.flush(force=True, status=status, stop_reason=stop_reason, ended_at=ended_iso)
+        return self._finished

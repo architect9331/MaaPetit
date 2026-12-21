@@ -282,6 +282,17 @@ impl Lang {
         }
     }
 
+    pub fn instance_ambiguous(self) -> &'static str {
+        self.pick(
+            "匹配到多个自动流，请发送 /菜单 查看编号，再用编号重试。",
+            "找到多個相符的自動流，請傳送 /選單 查看編號，再用編號重試。",
+            "Multiple flows match. Send /menu to find the flow number, then retry using that number.",
+            "複数の自動フローが該当します。/メニュー で番号を確認し、番号を指定して再試行してください。",
+            "일치하는 자동 흐름이 여러 개입니다. /메뉴 명령으로 번호를 확인한 후 번호로 다시 시도하세요.",
+            "Có nhiều luồng phù hợp. Gửi /menu để xem số thứ tự rồi thử lại bằng số đó.",
+        )
+    }
+
     pub fn already_running(self, name: &str) -> String {
         match self {
             Self::ZhCn => format!("⚠️ {name} 已经在运行了"),
@@ -390,6 +401,16 @@ impl Lang {
             Self::Ja => "リモート開始/停止制御は無効です\nMaaPetit の設定 → 通知設定 で「Bot のリモート開始/停止を許可」を有効にしてから再試行してください。",
             Self::Ko => "원격 시작/중지 제어가 꺼져 있습니다\nMaaPetit 설정 → 알림 설정에서 「Bot 원격 시작/중지 허용」을 켠 후 다시 시도하세요.",
             Self::Vi => "Điều khiển bắt đầu/dừng từ xa đang tắt\nHãy bật \"Cho phép Bot bắt đầu/dừng từ xa\" trong MaaPetit Cài đặt → Thông báo rồi thử lại.",
+        }
+    }
+
+    pub fn authorization_changed(self) -> &'static str {
+        match self {
+            Self::ZhCn => "指令授权或绑定已变更，请确认设置后重新发送指令。",
+            Self::ZhTw => "指令授權或綁定已變更，請確認設定後重新傳送指令。",
+            Self::En | Self::Vi => "Command permissions or account binding changed. Check your settings and send the command again.",
+            Self::Ja => "コマンド権限または連携先が変更されました。設定を確認し、もう一度コマンドを送信してください。",
+            Self::Ko => "명령 권한 또는 계정 연결이 변경되었습니다. 설정을 확인한 후 명령을 다시 보내세요.",
         }
     }
 
@@ -704,7 +725,9 @@ mod tests {
     #[test]
     fn menu_parts_avoid_qq_markdown_problem_characters() {
         for lang in [Lang::ZhCn, Lang::ZhTw, Lang::En, Lang::Ja, Lang::Ko, Lang::Vi] {
+            assert!(lang.instance_ambiguous().contains(lang.cmd_menu()));
             for text in [
+                lang.instance_ambiguous(),
                 lang.cmd_menu(),
                 lang.cmd_status(),
                 lang.cmd_start_example(),

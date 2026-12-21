@@ -49,7 +49,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.claim_mail` | `agent/action/claim_tasks.py:309` | `False` | `MaaPetit_ClaimMail` | 打开手机飞件箱一键领取附件，可选清理已读飞件 |
 | `maapetit.claim_events` | `agent/action/claim_tasks.py:360` | `False` | `MaaPetit_ClaimEvents` | 巡检活动中心红点分页，执行每日签到与活动奖励领取 |
 | `maapetit.claim_bazaar_daily` | `agent/action/claim_tasks.py:478` | `False` | `MaaPetit_ClaimBazaarDaily` | 前往或打开星空街市活动页，领取每日交游进度奖励 |
-| `maapetit.claim_footprints` | `agent/action/claim_tasks.py:592` | `False` | `MaaPetit_ClaimFootprints` | 打开络米足迹手册，领取每日里程与阶段奖励 |
+| `maapetit.claim_footprints` | `agent/action/claim_tasks.py:592` | `False` | `MaaPetit_ClaimFootprints` | 打开络米足迹，领取每日里程与阶段奖励 |
 | `maapetit.redeem_codes` | `agent/action/claim_tasks.py:1073` | `False` | `MaaPetit_RedeemCodes` | 依次填入内置公测兑换码与用户自定义补充码并记录已兑换状态 |
 | `maapetit.claim_encyclopedia` | `agent/action/claim_tasks.py:1329` | `False` | `MaaPetit_ClaimEncyclopedia` | 巡检万象收藏各生物与图鉴分类，批量领取新解锁图鉴奖励 |
 | `maapetit.auto_navigate` | `agent/action/claim_tasks.py:1449` | `False` | `MaaPetit_AutoNavigate` | 基于地图信标追踪与 3D 视角伺服，自动跑向星空街市传送口或指定友邻 |

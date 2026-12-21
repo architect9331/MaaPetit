@@ -1,7 +1,7 @@
 import { uiLanguage } from '@/i18n';
-import type { AggregatorItem } from '@/market/contract';
+import type { AggregatorFetchRequest, AggregatorItem } from '@/market/contract';
 import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
-import { subscriptionSettlement } from './subscriptionSettlement';
+import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorVegetablePriceSubscription {
   id: string;
@@ -94,8 +94,9 @@ export const retryVegetablePriceSettlement = settlement.flush;
 export async function persistVegetablePriceDispatch(
   batch: readonly AggregatorVegetablePriceAlert[],
   requestId: string,
-  send: () => Promise<boolean | 'unconfirmed'>,
-): Promise<boolean> {
+  send: () => Promise<SubscriptionResult>,
+  currentBatch: () => boolean = () => true,
+): Promise<SubscriptionResult> {
   if (!settlement.flush()) return false;
   const current = loadAggregatorVegetablePriceSubscriptions();
   const pending = selectAggregatorVegetablePriceAlertBatch(batch, current, batch.length).batch;
@@ -106,26 +107,15 @@ export async function persistVegetablePriceDispatch(
     return alert ? { ...item, lastNotifiedWindow: alert.windowKey,
       lastNotifiedPrice: alert.price, pendingRequestId: requestId } : item;
   });
-  if (!saveAggregatorVegetablePriceSubscriptions(marked)) return false;
-
-  let result: boolean | 'unconfirmed';
-  try {
-    result = await send();
-  } catch {
-    result = 'unconfirmed';
-  }
-  if (result === 'unconfirmed') return true;
-
   const previous = new Map(current.map(item => [item.id, item]));
-  settlement.save(() => {
+  return settlement.dispatch(currentBatch, () => saveAggregatorVegetablePriceSubscriptions(marked), send, accepted => {
     const settled = loadAggregatorVegetablePriceSubscriptions().map(item => {
       if (item.pendingRequestId !== requestId) return item;
-      if (!result) return previous.get(item.id) ?? item;
+      if (!accepted) return previous.get(item.id) ?? item;
       return { ...item, pendingRequestId: undefined };
     });
     return saveAggregatorVegetablePriceSubscriptions(settled);
   });
-  return result;
 }
 
 export type AddVegetablePriceSubscriptionResult = {
@@ -181,8 +171,11 @@ export function findAggregatorVegetablePriceAlerts(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   items: readonly AggregatorItem[],
   now = Date.now(),
+  source: AggregatorFetchRequest['source'] = 'cn',
 ): AggregatorVegetablePriceAlert[] {
-  const windowKey = aggregatorWindowKey('vegetable_prices', now);
+  const key = aggregatorWindowKey('vegetable_prices', now);
+  // Existing records without a source suffix belong to the default market.
+  const windowKey = source === 'cn' ? key : `${key}:${source}`;
   const observations = getPriceObservations(items);
   const alerts: AggregatorVegetablePriceAlert[] = [];
   for (const subscription of sanitizeAggregatorVegetablePriceSubscriptions(subscriptions)) {
@@ -237,17 +230,19 @@ export interface DispatchVegetablePriceSubscriptionsResult {
   hadFailures: boolean;
   hasMore: boolean;
   sendFailed: boolean;
+  unconfirmed?: boolean;
 }
 
 export async function dispatchAggregatorVegetablePriceSubscriptions(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   checkedAt: number,
   fetchItems: (crop: string | null) => Promise<VegetablePriceFetchResult>,
-  sendAlert: (content: string, batch: readonly AggregatorVegetablePriceAlert[]) => Promise<boolean>,
+  sendAlert: (content: string, batch: readonly AggregatorVegetablePriceAlert[]) => Promise<SubscriptionResult>,
   formatAlerts: (alerts: readonly AggregatorVegetablePriceAlert[]) => string,
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
     isActive?: () => boolean;
+    source?: AggregatorFetchRequest['source'];
     onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
     limit?: number;
   } = {},
@@ -266,7 +261,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
         hadFailures = true;
         continue;
       }
-      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt));
+      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt, options.source));
     } catch (error) {
       hadFailures = true;
       options.onFetchError?.(subscription, error);
@@ -287,6 +282,9 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   const delivered = await sendAlert(formatAlerts(batch), batch);
   if (!delivered) {
     return { delivered: [], hadFailures, hasMore: true, sendFailed: true };
+  }
+  if (delivered === 'unconfirmed') {
+    return { delivered: [], hadFailures, hasMore, sendFailed: false, unconfirmed: true };
   }
   return { delivered: batch, hadFailures, hasMore, sendFailed: false };
 }
