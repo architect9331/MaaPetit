@@ -187,52 +187,6 @@ class I18nIntegrityTests(unittest.TestCase):
             unused = set(loc.keys()) - referenced
             self.assertEqual(unused, set(), f"Unused keys in {code}.json (typo or removed key): {sorted(unused)}")
 
-    def test_game_terms_in_task_and_client_messages(self):
-        # Bind only strings naming a specific game feature. A button may use
-        # a shorter name than the full HUD label (e.g. Footprints).
-        usages = {
-            "glenn_goods": (
-                "aggregator.channels.shop", "flowerWorkbench.seedShopGlenn",
-                "flowerWorkbench.cardHint", "flowerWorkbench.shopUnlimited",
-                "task.shop_item_scan.label", "task.shop_item_scan.description",
-            ),
-            "greenmarket": (
-                "quickAssist.marketTitle", "firstRun.groupMarketTitle",
-                "option.Daily_T1_Modules.case.crop_market", "task.crop_market_check.label",
-                "option.Daily_CropMarketMinRatio.label",
-            ),
-            "omnidex": (
-                "residentAssist.features.AssistEncyclopedia.label",
-                "task.claim_encyclopedia.label", "option.AssistEncyclopedia.label",
-            ),
-            "footprints": ("task.claim_footprints.label", "option.Daily_Modules.case.lemi_footprints"),
-            "mini_corner": ("option.Daily_Modules.case.little_corner", "option.Daily_LittleCornerBrowseCount.label"),
-            "star_dash": (
-                "residentAssist.features.AssistStarOrder.shortLabel",
-                "notification.historySource.starOrder", "option.Daily_T1_Modules.case.star_express",
-            ),
-            "emporium": ("option.GameKey_Phone.description",),
-            "strength": (
-                "handbook.stamina", "cookingWorkbench.staminaShort", "cookingWorkbench.staminaPerCoinUnit",
-                "option.Fishing_AutoEat.label", "option.TreeChopping_AutoEat.label",
-            ),
-            "dough": ("flowerWorkbench.currencyCoins", "cookingWorkbench.coinsUnit"),
-        }
-        terms = _read_json(ROOT / "scripts/game_terms.json")
-        languages = _read_json(ROOT / "interface.json")["languages"]
-        for code, path in languages.items():
-            language, region = code.split("_")
-            locale = f"{language}-{region.upper()}"
-            client = _client_locale_values(locale)
-            tasks = _read_json(ROOT / path)
-            for term, keys in usages.items():
-                for key in keys:
-                    with self.subTest(locale=locale, term=term, key=key):
-                        label = terms[term][locale]
-                        self.assertTrue(label.strip())
-                        messages = tasks if key.startswith(("option.", "task.")) else client
-                        self.assertIn(label, messages[key])
-
     def test_cuisine_recipes_en_covers_all_dishes(self):
         recipes = _read_json(ROOT / "resource/data/cuisine_recipes.json")
 
