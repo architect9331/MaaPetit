@@ -71,3 +71,18 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
             pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4], None)
     assert view.panel == "shop"
     assert view.click.call_args.args == (521, 544)
+
+def test_shop_switch_account_stops_before_any_game_input(tmp_path):
+    from maapetit.agent.action import glenn_food as action
+
+    with (
+        patch.object(action, "app_root", return_value=tmp_path),
+        patch.object(action, "shop_uid", return_value="100000002"),
+        patch.object(action, "read_json", side_effect=[
+            [{"name": "料理", "id": "料理"}], {"scan": "s", "uid": "100000001"},
+        ]),
+        patch.object(action, "filter_food") as start,
+    ):
+        with pytest.raises(Unreadable, match="账号"):
+            action.run_shop(Mock(), {"scan": "s", "sell": {"0": [0]}})
+        start.assert_not_called()

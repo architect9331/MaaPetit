@@ -27,6 +27,7 @@ from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
+from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts
 from maapetit.paths import app_root
 
 
@@ -56,6 +57,22 @@ def report(params: dict[str, Any], **details: object) -> None:
     write_json(path, {"request": params.get("request"), **details})
 
 
+def shop_uid(rt: ShopView) -> str:
+    # The larger HUD ROI also catches the sort selector here. Read only the
+    # labelled bottom strip, without repairing partial digits from local accounts.
+    previous = None
+    for _ in range(3):
+        frame = rt.capture()
+        hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
+        uid = extract_uid_from_texts(
+            h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
+        )
+        if uid and uid == previous:
+            return uid
+        previous = uid
+    raise Unreadable("未能确认当前游戏账号，请检查右下角 UID 是否可见")
+
+
 def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     rt = ShopView(runtime)
     root = app_root()
@@ -71,11 +88,13 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         if isinstance(label, str) and label
     }
     require(names, "未加载菜谱")
+    uid = shop_uid(rt)
     targets = {}
     selecting = "sell" in params
     if selecting:
         previous = read_json(path, {})
         require(previous.get("scan") == token, "扫描已过期")
+        require(previous.get("uid") == uid, "游戏账号已变化，请重新扫描")
         targets = selection([Dish(**row) for row in previous["dishes"]], params["sell"])
 
     filter_food(rt)
@@ -114,7 +133,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     else:
         write_json(
             path,
-            {"scan": token, "time": datetime.now(timezone.utc).isoformat(), "dishes": dishes, "skipped": skipped},
+            {"scan": token, "uid": uid, "time": datetime.now(timezone.utc).isoformat(), "dishes": dishes, "skipped": skipped},
         )
         runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
 
