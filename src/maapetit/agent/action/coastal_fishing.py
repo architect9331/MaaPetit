@@ -157,7 +157,6 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
-from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
 from maapetit.agent.protocols import (
     DialogueDetectorProtocol,
     FishingVisionProtocol,

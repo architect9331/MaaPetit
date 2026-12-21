@@ -140,6 +140,14 @@ class NavigationBaseTests(unittest.TestCase):
         self.assertAlmostEqual(vy, 0.0, delta=2.0)
         self.assertGreaterEqual(conf, 0.7)
 
+    def test_smooth_turn_compatibility_exports_use_single_implementation(self) -> None:
+        from maapetit.agent.navigation import avoidance, servos, smooth_turn
+
+        for module in (servos, avoidance):
+            for name in ("SmoothTurnConfig", "SmoothTurnServo", "SmoothTurnStep"):
+                self.assertIn(name, module.__all__)
+                self.assertIs(getattr(module, name), getattr(smooth_turn, name))
+
 
 if __name__ == "__main__":
     unittest.main()
