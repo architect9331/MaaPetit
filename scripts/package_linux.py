@@ -321,6 +321,9 @@ def package_linux(
     signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     if not executable.is_file():
         raise FileNotFoundError(f"Build the Linux desktop client first: {executable}")
+    strip = shutil.which("strip")
+    if strip is None:
+        raise FileNotFoundError("Linux packaging requires strip from GNU binutils")
     release.verify_source()
     version = release.read_json(ROOT / "interface.json")["version"]
     stage = ROOT / ".build/staging" / f"linux-{uuid.uuid4().hex}"
@@ -328,10 +331,13 @@ def package_linux(
         stage = prepare_linux_runtime(stage, python_home=python_home, verify=False)
 
         binary_dst = stage / "MaaPetit"
+        daemon_dst = stage / "maapetitd"
         shutil.copy2(executable, binary_dst)
         os.chmod(binary_dst, 0o755)
-        shutil.copy2(executable.with_name("maapetitd"), stage / "maapetitd")
-        os.chmod(stage / "maapetitd", 0o755)
+        shutil.copy2(executable.with_name("maapetitd"), daemon_dst)
+        os.chmod(daemon_dst, 0o755)
+        # Keep Cargo's debug info for diagnostics. Hash only the final packaged copies.
+        subprocess.run([strip, "--strip-debug", binary_dst, daemon_dst], check=True)
 
         daemon_launcher = stage / "maapetitd.sh"
         daemon_launcher.write_text(LAUNCHER_SCRIPT.replace('"$DIR/MaaPetit"', '"$DIR/maapetitd"'), encoding="utf-8", newline="\n")
