@@ -6,7 +6,7 @@ use maapetit_notification::NotificationConfig;
 use maapetit_notification::{qq_bot_markdown_chunks, qq_bot_text_chunks};
 use serde_json::Value;
 
-use super::auth::{Grant, Purpose};
+use super::auth::{Denial, Grant, Purpose};
 use super::note;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -42,18 +42,22 @@ impl ReplyTarget {
     }
 }
 
-fn resolve_qq(snapshot: &Snapshot, project: &str) -> Option<Target> {
-    let raw = snapshot.qq_command_channel()?;
-    let opened = maapetit_config::notification(project, raw).ok()?;
-    let channel: NotificationConfig = serde_json::from_value(opened).ok()?;
+fn resolve_qq(snapshot: &Snapshot, project: &str) -> Result<Target, &'static str> {
+    const INCOMPLETE: &str = "首个启用的 QQ 机器人配置不完整，请检查应用凭据和私聊收件人";
+    let raw = snapshot.qq_command_channel().ok_or(
+        "未找到具有唯一渠道 ID 的首选 QQ 机器人，请检查是否启用、ID 是否缺失或重复",
+    )?;
+    let opened = maapetit_config::notification(project, raw)
+        .map_err(|_| "无法读取首个启用的 QQ 机器人凭据，请检查凭据库")?;
+    let channel: NotificationConfig = serde_json::from_value(opened).map_err(|_| INCOMPLETE)?;
     if !channel.has_qq_credentials() {
-        return None;
+        return Err(INCOMPLETE);
     }
-    Some(Target {
+    Ok(Target {
         id: channel.id,
-        app_id: channel.app_id?,
-        app_secret: channel.app_secret?,
-        openid: channel.user_openid?,
+        app_id: channel.app_id.ok_or(INCOMPLETE)?,
+        app_secret: channel.app_secret.ok_or(INCOMPLETE)?,
+        openid: channel.user_openid.ok_or(INCOMPLETE)?,
         markdown: channel.format.as_deref() == Some("markdown"),
         grant: Grant::qq(snapshot),
     })
@@ -85,13 +89,16 @@ pub fn control_enabled(config: &AppConfigState) -> bool {
 
 /// Select the owner before opening its credentials. Check again after an OS
 /// store lookup, which may have blocked while another configuration was saved.
-pub fn first_qq_target(config: &AppConfigState) -> Option<Target> {
+pub(super) fn first_qq_target(config: &AppConfigState) -> Result<Target, &'static str> {
     let snapshot = config.snapshot();
     if !commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"]) {
-        return None;
+        return Err(Denial::QueryDisabled.reason());
     }
     let target = resolve_qq(&snapshot, config.loaded_project_name().unwrap_or_default())?;
-    target.grant.retained(Grant::qq(&config.snapshot()), Purpose::Query).then_some(target)
+    if !target.grant.retained(Grant::qq(&config.snapshot()), Purpose::Query) {
+        return Err(Denial::GrantChanged.reason());
+    }
+    Ok(target)
 }
 
 impl Target {
@@ -106,8 +113,16 @@ impl Target {
 
 /// Reuse the connection only for its owner. Capture the control grant anew for
 /// each incoming message so a later opt-in cannot authorize an older command.
-pub(super) fn current_qq(config: &AppConfigState, target: &Target) -> Option<Target> {
-    first_qq_target(config).filter(|now| target.matches(now, Purpose::Query))
+/// A disabled query switch is a clean pause, including during a keychain read.
+pub(super) fn current_qq(
+    config: &AppConfigState,
+    target: &Target,
+) -> Result<Option<Target>, &'static str> {
+    match first_qq_target(config) {
+        Ok(current) if target.matches(&current, Purpose::Query) => Ok(Some(current)),
+        _ if !commands_enabled(config) => Ok(None),
+        _ => Err("QQ 机器人配置或绑定已变更，重连"),
+    }
 }
 
 pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
@@ -118,39 +133,53 @@ pub fn target_valid_for_control(
     config: &AppConfigState,
     target: &ReplyTarget,
 ) -> Result<(), String> {
-    validate(config, target, Purpose::Control)
+    control_permission(config, target).map_err(|denial| denial.reason().into())
+}
+
+pub(super) fn control_permission(config: &AppConfigState, target: &ReplyTarget) -> Result<(), Denial> {
+    authorize(config, target, Purpose::Control, maapetit_notification::weixin::binding_valid)
 }
 
 fn validate(config: &AppConfigState, target: &ReplyTarget, purpose: Purpose) -> Result<(), String> {
+    authorize(config, target, purpose, maapetit_notification::weixin::binding_valid)
+        .map_err(|denial| denial.reason().into())
+}
+
+pub(super) fn authorize(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    purpose: Purpose,
+    binding_valid: impl FnOnce(&str) -> bool,
+) -> Result<(), Denial> {
     let snapshot = config.snapshot();
     let retained = |current: &Snapshot| match target {
         ReplyTarget::Qq { target, .. } => target.grant.retained(Grant::qq(current), purpose),
         ReplyTarget::Weixin { grant, .. } => grant.retained(Grant::weixin(current), purpose),
     };
     if !retained(&snapshot) {
-        return Err("Bot 指令授权已变更".into());
+        return Err(Denial::GrantChanged);
     }
     let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
     if purpose != Purpose::ClaimedReceipt && !commands_enabled_value(delivery) {
-        return Err("Bot 指令查询已关闭".into());
+        return Err(Denial::QueryDisabled);
     }
     if purpose == Purpose::Control && !control_enabled_value(delivery) {
-        return Err("Bot 远程启停控制已关闭".into());
+        return Err(Denial::ControlDisabled);
     }
     match target {
         ReplyTarget::Qq { target, .. } => {
             let current = resolve_qq(&snapshot, config.loaded_project_name().unwrap_or_default());
-            if !current.is_some_and(|now| target.matches(&now, purpose)) {
-                return Err("QQ 机器人绑定已变更".into());
+            if !current.is_ok_and(|now| target.matches(&now, purpose)) {
+                return Err(Denial::QqChanged);
             }
         }
         ReplyTarget::Weixin { binding_id, .. } => {
-            if !maapetit_notification::weixin::binding_valid(binding_id) {
-                return Err("微信绑定已变更".into());
+            if !binding_valid(binding_id) {
+                return Err(Denial::WeixinChanged);
             }
         }
     }
-    retained(&config.snapshot()).then_some(()).ok_or_else(|| "Bot 指令授权已变更".into())
+    retained(&config.snapshot()).then_some(()).ok_or(Denial::GrantChanged)
 }
 
 fn next_active_seq() -> u64 {
@@ -575,6 +604,18 @@ mod tests {
     }
 
     #[test]
+    fn pausing_queries_is_a_clean_disconnect_while_a_missing_owner_requires_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, revision) = config_with_switch(dir.path(), false);
+        let target = resolve_qq(&snapshot(vec![qq("owner", "local-fixture")]), "").unwrap();
+        assert!(matches!(current_qq(&store, &target), Ok(None)));
+        let mut config = (*store.snapshot().value).clone();
+        config["settings"]["externalNotification"]["delivery"]["botCommands"] = json!(true);
+        store.save_config(revision, config).unwrap();
+        assert!(current_qq(&store, &target).is_err());
+    }
+
+    #[test]
     fn reordering_qq_channels_invalidates_the_previous_connection() {
         let a = qq("first", "same");
         let b = qq("second", "same");
@@ -596,6 +637,23 @@ mod tests {
     }
 
     #[test]
+    fn invalid_owner_and_unreadable_credentials_have_safe_diagnostics() {
+        for (owner, expected) in [
+            (qq("", "private-fixture"), "唯一渠道 ID"),
+            (qq("repeated", "private-fixture"), "唯一渠道 ID"),
+            (qq("test-id", "enc:v1:private-fixture"), "凭据库"),
+            (qq("test-id", " "), "配置不完整"),
+        ] {
+            let state = snapshot(vec![owner, qq("repeated", "backup-secret")]);
+            let message = resolve_qq(&state, "").err().unwrap();
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("private-fixture"));
+            assert!(!message.contains("backup-secret"));
+            assert!(!message.contains("test-id"));
+        }
+    }
+
+    #[test]
     fn no_fallback_to_another_account_on_an_invalid_primary_binding() {
         for owner in [
             qq("primary", " "),
@@ -605,14 +663,14 @@ mod tests {
             json!({"type":"qqBot","appId":"a","appSecret":"s","userOpenid":"u"}),
         ] {
             let state = snapshot(vec![owner, qq("secondary", "valid")]);
-            assert!(resolve_qq(&state, "").is_none());
+            assert!(resolve_qq(&state, "").is_err());
         }
         let state = snapshot(vec![
             qq("primary", "valid"),
             json!({"type":"customWebhook","id":"primary","enabled":false}),
             qq("secondary", "valid"),
         ]);
-        assert!(resolve_qq(&state, "").is_none());
+        assert!(resolve_qq(&state, "").is_err());
     }
 
     #[test]

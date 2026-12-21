@@ -23,6 +23,27 @@ pub(super) enum Purpose {
     Control,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Denial {
+    ControlDisabled,
+    QueryDisabled,
+    GrantChanged,
+    QqChanged,
+    WeixinChanged,
+}
+
+impl Denial {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::ControlDisabled => "Bot 远程启停控制已关闭",
+            Self::QueryDisabled => "Bot 指令查询已关闭",
+            Self::GrantChanged => "Bot 指令授权已变更",
+            Self::QqChanged => "QQ 机器人绑定已变更",
+            Self::WeixinChanged => "微信绑定已变更",
+        }
+    }
+}
+
 impl Grant {
     fn capture(snapshot: &Snapshot, binding: Binding) -> Self {
         Self {

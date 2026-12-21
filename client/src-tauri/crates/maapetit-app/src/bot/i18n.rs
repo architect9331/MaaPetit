@@ -404,6 +404,16 @@ impl Lang {
         }
     }
 
+    pub fn authorization_changed(self) -> &'static str {
+        match self {
+            Self::ZhCn => "指令授权或绑定已变更，请确认设置后重新发送指令。",
+            Self::ZhTw => "指令授權或綁定已變更，請確認設定後重新傳送指令。",
+            Self::En | Self::Vi => "Command permissions or account binding changed. Check your settings and send the command again.",
+            Self::Ja => "コマンド権限または連携先が変更されました。設定を確認し、もう一度コマンドを送信してください。",
+            Self::Ko => "명령 권한 또는 계정 연결이 변경되었습니다. 설정을 확인한 후 명령을 다시 보내세요.",
+        }
+    }
+
     pub fn menu_control_disabled_note(self) -> &'static str {
         self.pick(
             "远程启停控制：未开启（可在设置 → 通知设置中开启）",
