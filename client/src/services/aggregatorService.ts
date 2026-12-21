@@ -53,11 +53,14 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   if (!(AGGREGATOR_SOURCES as readonly string[]).includes(source)) throw new Error('Invalid aggregator source');
   const e = r.endpoint;
   const page = clamp(r.page, 1, 1000);
-  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, e === 'shop_hot' || e === 'shop_item_catalog' ? 20 : 50);
+  const maxLimit = e === 'shop_hot' || e === 'shop_item_catalog' ? 20
+    : e === 'shop_items' && source !== 'cn' ? 1000
+    : r.shop?.kind === 'products' ? 100 : 50;
+  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, maxLimit);
   const habitat = e === 'shop_items' && r.habitat === true;
   const query: Record<string, string> = {};
   if (!['vegetable_preset', 'shop_hot', 'shop_item_catalog', 'vegetable_export', 'wanted_offers', 'my_posts'].includes(e)) {
-    query.page = String(habitat ? 1 : page); query.limit = String(habitat ? 50 : limit);
+    query.page = String(habitat ? 1 : page); query.limit = String(habitat ? maxLimit : limit);
   }
   if (!habitat && ['shop_items', 'wanted_items', 'consignment_items'].includes(e) && text(r.search, 64)) query.search = text(r.search, 64);
   if (e === 'shop_item_catalog') {

@@ -1910,9 +1910,11 @@ fn gameta_shop_item_catalog_searches_embedded_names_without_network() {
 fn shop_products_and_sellers_share_reset_and_invalidation_but_not_cached_pages() {
     let mut r = request(AggregatorEndpoint::ShopItems);
     let raw = normalize(&r).unwrap();
+    r.limit = Some(1000);
     r.shop = Some(ShopQuery::Products);
     let products = normalize(&r).unwrap();
     assert_eq!(products.query["groupBy"], "item");
+    assert_eq!(products.query["limit"], "100");
     assert_ne!(raw.key, products.key);
     r.shop = Some(ShopQuery::Sellers { name: "灌木围栏".into(), offset: 12 });
     r.limit = Some(20);

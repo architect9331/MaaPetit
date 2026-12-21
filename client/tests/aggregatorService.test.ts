@@ -335,6 +335,8 @@ describe('reset jitter uses one precise deadline', () => {
 it('keeps raw shop feeds separate from product pages and exact seller offsets', () => {
   const base = { endpoint: 'shop_items', limit: 20 } as const;
   const raw = normalizeAggregatorRequest(base);
+  expect(normalizeAggregatorRequest({ ...base, limit: 1000, shop: { kind: 'products' } }).limit).toBe(100);
+  expect(normalizeAggregatorRequest({ ...base, limit: 1000, source: 'gameta_us' }).limit).toBe(1000);
   const products = normalizeAggregatorRequest({ ...base, page: 2, search: '墙', shop: { kind: 'products' } });
   expect(products.query).toEqual({ page: '2', search: '墙', groupBy: 'item', limit: '20' });
   const sellers = normalizeAggregatorRequest({ ...base, shop: { kind: 'sellers', name: '灌木围栏', offset: 12 } });

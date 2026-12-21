@@ -312,6 +312,11 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 AggregatorEndpoint::ShopHot | AggregatorEndpoint::ShopItemCatalog
             ) {
                 20
+            } else if matches!(r.shop, Some(ShopQuery::Products)) {
+                100
+            } else if e == AggregatorEndpoint::ShopItems && source != AggregatorSource::Cn {
+                // GameTA returns an entire catalog or seller list in one response.
+                1000
             } else {
                 50
             },
@@ -338,7 +343,9 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         );
         q.insert(
             "limit".into(),
-            if habitat {
+            if habitat && matches!(r.shop, Some(ShopQuery::Products)) {
+                "100".into()
+            } else if habitat {
                 "50".into()
             } else {
                 limit.to_string()

@@ -9,7 +9,7 @@ export const LOCAL_SEARCH_MAX_PAGES = 20;
 export const SHOP_FILTER_MAX_PAGES = 6;
 
 export interface UseAggregatorFeedOptions {
-  /** Aggregate upstream pages (using cached page size 50) for client-side search/filtering & re-pagination. */
+  /** Aggregate upstream pages for client-side search/filtering & re-pagination. */
   aggregateAllPages?: boolean;
   /** Upper bound on upstream pages scanned when `aggregateAllPages` is enabled. */
   maxPages?: number;
@@ -31,10 +31,13 @@ export async function fetchAggregatedPages(
   const safeMaxPages = Math.max(1, Math.trunc(maxPages) || LOCAL_SEARCH_MAX_PAGES);
   const { page: _ignoredPage, limit: _ignoredLimit, search: requestSearch, ...rest } = request;
   const base = preserveSearch && requestSearch ? { ...rest, search: requestSearch } : rest;
+  const pageSize = request.shop?.kind === 'products' ? 100
+    : request.endpoint === 'shop_items' && request.source && isGametaSource(request.source) ? 1000
+    : LOCAL_SEARCH_PAGE_LIMIT;
   const first = await aggregatorFetch<AggregatorListData>({
     ...base,
     page: 1,
-    limit: LOCAL_SEARCH_PAGE_LIMIT,
+    limit: pageSize,
     forceRefresh,
   });
   if (isCancelled() || !responseBelongsToWindow(first, Date.now())) return null;
@@ -47,7 +50,7 @@ export async function fetchAggregatedPages(
     ? reportedLimit
     : firstItems.length > 0 && reportedTotal > firstItems.length
       ? firstItems.length
-      : LOCAL_SEARCH_PAGE_LIMIT;
+      : pageSize;
   const inferredPages = reportedPages > 0
     ? reportedPages
     : reportedTotal > 0
@@ -76,7 +79,7 @@ export async function fetchAggregatedPages(
     const next = await aggregatorFetch<AggregatorListData>({
       ...base,
       page: currentPage,
-      limit: LOCAL_SEARCH_PAGE_LIMIT,
+      limit: pageSize,
       forceRefresh,
     });
     if (isCancelled() || !responseBelongsToWindow(next, Date.now())) return null;
@@ -128,7 +131,7 @@ export async function fetchAggregatedPages(
       items,
       pagination: {
         page: 1,
-        limit: LOCAL_SEARCH_PAGE_LIMIT,
+        limit: pageSize,
         total: items.length,
         totalPages: 1,
         upstreamTotal: Number.isFinite(reportedTotal) ? Math.max(items.length, reportedTotal) : items.length,
