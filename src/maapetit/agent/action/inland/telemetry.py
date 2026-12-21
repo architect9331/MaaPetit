@@ -42,7 +42,7 @@ def _emit_inland_telemetry(
     knock_sound_active: bool = False,
     water_plan_state: Mapping[str, object] | None = None,
 ) -> None:
-    from maapetit.agent.telemetry import record_task_metrics
+    from maapetit.agent.telemetry import MAX_DICT_KEYS, record_task_metrics
 
     t_stop_reason = _inland_stop_code(counters, runtime.stopped)
     extra: dict[str, object] = {}
@@ -134,6 +134,7 @@ def _emit_inland_telemetry(
             extra["water_edge_fallback_ratio"] = round(fallback_ticks / plan_ticks, 3)
             extra["water_edge_fallback_ticks"] = fallback_ticks
     eat_summary = counters.eat_metrics.summary()
+    bite_perf = counters.bite_stats.to_telemetry()
     metrics_payload: dict[str, object] = {
         k: v
         for k, v in {
@@ -157,13 +158,14 @@ def _emit_inland_telemetry(
             "line_model": line_model,
             "seg_backend": seg_backend,
             "stop_reason": t_stop_reason,
+            "bite_perf": bite_perf,
             **eat_summary,
             **extra,
         }.items()
         if v is not None
     }
-    # Reserve top-level key budget (<=32 in telemetry._sanitize_value) for all upstream fields first.
-    if phase_detail and len(metrics_payload) < 32:
+    # Reserve top-level key budget (<=MAX_DICT_KEYS in telemetry._sanitize_value) for all upstream fields first.
+    if phase_detail and len(metrics_payload) < MAX_DICT_KEYS:
         metrics_payload["phase_detail"] = phase_detail
     record_task_metrics(**metrics_payload)
 
