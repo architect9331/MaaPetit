@@ -120,3 +120,17 @@ native 输出 profile.perfetto-trace、app.csv、intervals.csv 和 run.json。�
 chain-intervals.csv 分别列出各交换链相邻显示事件。dropped_between 只计同链两次提交之间被丢弃的 Present。max_present_gap_us 把这些提交也算进去，取最长的相邻提交间隔。同链可能暂时停用，不能把单链沉默时间直接当作用户看到的卡顿。丢弃和长提交间隔可能同时发生。
 
 gap-presents.csv 按显示间隔的结束时间 display_us 分组，列出超过 25 ms 且两端帧唯一的长间隔。previous 和 next 是两端真正显示的提交，dropped 仅列出同一交换链上二者之间被丢弃的提交。present_from_previous_display_us 以先前显示为零点，负值表示已经提前提交。用 present_us 和 gpu_ready_us 对齐同轮 Perfetto 时间轴。跨链时只列端点，不能推断中间没有丢帧。
+
+对混合栈录制执行 `trace_processor_shell query --format csv -f queries/resize-gaps.sql OUTPUT/profile.perfetto-trace`。按 display_us 对齐 gap-presents.csv。查询列出显示空档期间开始的主帧、浏览器合成和 Viz 事件。因显示滞后，真正需要分析的工作可能更早，进一步查看 previous 到 next 的 present_us 范围。事件条数不等于丢帧数。
+
+### 单独构建可录制的 Windows Release
+
+环境变量未传到 WebView2 时，可在 client 目录用 PowerShell 给本地测试构建传入窗口参数。保留当前主窗口配置及本机观察到的 WebView2 参数。仅在隔离的测试目录运行，调试端口仅用于本机采集，测完关闭。默认产物仍写在 target/release，不能发布这份测试包。采集后运行 `pnpm build:app` 恢复正常构建。
+
+```powershell
+$windows = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable).app.windows
+$main = $windows | Where-Object label -eq main
+$main.additionalBrowserArgs = '--remote-debugging-port=19349 --autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection'
+$config = @{ app = @{ windows = $windows } } | ConvertTo-Json -Depth 10 -Compress
+node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config $config '--' --locked
+```
