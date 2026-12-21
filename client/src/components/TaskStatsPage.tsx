@@ -397,12 +397,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
   useEffect(() => {
-    if (!liveActive) return;
+    if (!liveActive && reportKind !== 'shore') return;
     const timer = window.setInterval(() => {
-      void loadStats(true);
+      if (!document.hidden) void loadStats(true);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [liveActive, loadStats]);
+  }, [liveActive, reportKind, loadStats]);
 
   const totals = data?.stats?.totals;
   const totalCatches = totals?.total_catches ?? 0;

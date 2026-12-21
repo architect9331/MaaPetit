@@ -49,7 +49,12 @@ export function HarvestIsland({ activity, headerRef, onPointerDown, expanded, li
           <span className="min-w-0 flex-1 truncate font-semibold" aria-live="polite">
             {activity.caught ? displayName(activity.name) : t('harvestIsland.attempt')}
           </span>
-          {activity.caught && <span className={`rounded-full px-2 py-1 text-xs ${surface}`}>
+          {activity.caught && activity.hourly != null && (
+            <span className={`rounded-full px-2 py-1 text-xs tabular-nums ${surface}`}>
+              {activity.hourly.toFixed(1)} {t('stats.harvest.beach.perHour')}
+            </span>
+          )}
+          {activity.caught && activity.hourly === undefined && <span className={`rounded-full px-2 py-1 text-xs ${surface}`}>
             {t('stats.harvest.common.newCount', { n: activity.discoveries })}
           </span>}
           <button type="button" data-no-drag="true" onClick={onToggleLock}

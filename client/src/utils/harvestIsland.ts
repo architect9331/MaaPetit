@@ -7,6 +7,7 @@ export type HarvestActivity = {
   name: string;
   catches: number;
   species: number;
+  hourly?: number | null;
   gold: number;
   purple: number;
   radiant: number;

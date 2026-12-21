@@ -1,0 +1,34 @@
+import { useEffect, useState } from 'react';
+import { query } from '@/services/hostClient';
+import { buildHarvestStatsApiPath, type HarvestStatsResponse } from '@/utils/harvestStats';
+import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
+
+// The background runner can be in a different desktop session. It writes to
+// the same ledger, but never sets the local task runner's isRunning flag.
+export function useBeachcombingStats(enabled: boolean) {
+  const [snapshot, setSnapshot] = useState<{ data?: HarvestStatsResponse; now: number; error?: boolean }>();
+  useEffect(() => {
+    if (!enabled) return;
+    let closed = false;
+    let timer: number;
+    const update = async () => {
+      const accountKey = getSelectedFishingAccountKey();
+      try {
+        const data = await query<HarvestStatsResponse>(
+          'get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey, 'shore'), { accountKey },
+        );
+        if (!closed && accountKey === getSelectedFishingAccountKey()) setSnapshot({ data, now: Date.now() });
+      } catch {
+        if (!closed) setSnapshot({ error: true, now: Date.now() });
+      } finally {
+        if (!closed) timer = window.setTimeout(update, 5000);
+      }
+    };
+    void update();
+    return () => {
+      closed = true;
+      window.clearTimeout(timer);
+    };
+  }, [enabled]);
+  return enabled ? snapshot : undefined;
+}

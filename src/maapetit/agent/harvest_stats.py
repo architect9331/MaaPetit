@@ -585,6 +585,7 @@ def upsert_harvest_session(
     session_id: str,
     started_at: str,
     day_key: str,
+    mode: str = "assist",
     catches: int = 0,
     purple_catches: int = 0,
     gold_rarity_catches: int = 0,
@@ -624,7 +625,7 @@ def upsert_harvest_session(
         "id": session_id,
         "session_id": session_id,
         "kind": kind,
-        "mode": "assist",
+        "mode": str(mode or "assist")[:32],
         "started_at": started_at,
         "updated_at": now_iso,
         "ended_at": ended_at,
@@ -705,6 +706,7 @@ class HarvestSessionTracker:
         self,
         kind: HarvestKind,
         *,
+        mode: str = "assist",
         meta: Mapping[str, Any] | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
@@ -715,6 +717,7 @@ class HarvestSessionTracker:
         if kind not in VALID_KINDS:
             raise ValueError(f"Invalid harvest kind: {kind!r}")
         self.kind: HarvestKind = kind
+        self.mode: str = str(mode or "assist")[:32]
         self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
         self.account_key = (
@@ -916,7 +919,7 @@ class HarvestSessionTracker:
         stop_reason: str = "",
         ended_at: str | None = None,
     ) -> bool:
-        if self.catches <= 0 and not self._flushed_once:
+        if self.catches <= 0 and not self._flushed_once and self.mode != "beachcombing":
             return False
         now_m = time.monotonic()
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
@@ -927,6 +930,7 @@ class HarvestSessionTracker:
             session_id=self.session_id,
             started_at=self.started_at,
             day_key=self.day_key,
+            mode=self.mode,
             catches=self.catches,
             purple_catches=self.purple_catches,
             gold_rarity_catches=self.gold_rarity_catches,
