@@ -14,7 +14,6 @@ from maapetit.agent.coastal_vision import AimResult, FishShadow
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_shared import CastReelOutcome
 from maapetit.agent.task_control import task_time
-from .reach import _reach_filter_margin_px
 from .state import _SessionCounters
 
 
@@ -234,7 +233,6 @@ class _FishAudit:
                 "route": self.route,
                 "water_edge": int(self.water_edge),
                 "motion_lead": int(self.motion_lead),
-                "margin_px": _reach_filter_margin_px(self.motion_lead),
             }
             if reach_map is not None:
                 fields.update(self._map_payload(reach_map, include_endpoints=include_endpoints))

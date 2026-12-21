@@ -25,7 +25,6 @@ from maapetit.agent.cast_aim_calibration import (
 from maapetit.agent.cast_aim_defaults import (
     default_gain as builtin_default_gain,
 )
-from maapetit.agent.cast_aim_direction_reach import CARDINAL_DIRECTIONS
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
 from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
@@ -61,15 +60,6 @@ _CALIBRATION_VIEW_CONFIG = FishingModeConfig(mode_label="抛竿标定")
 @dataclass(frozen=True)
 class CastAimCalibrationRun:
     skipped: bool
-    succeeded: bool
-    result: MappingDiagnosticResult | None = None
-
-
-@dataclass(frozen=True)
-class CastAimDirectionCalibrationRun:
-    """Outcome of measuring one cardinal reach direction without persisting caches."""
-
-    direction: str
     succeeded: bool
     result: MappingDiagnosticResult | None = None
 
@@ -167,12 +157,6 @@ def _save_builtin_reach(
     *,
     audit: CalibrationAudit | None = None,
 ) -> CastAimReachMap | None:
-    """Return the built-in reach map as an in-memory fallback only.
-
-    Built-in endpoints are maintainer defaults, not this user's measured
-    calibration.  Writing them to the reach cache made a later cache load look
-    like a real measurement, so this helper never touches the cache file.
-    """
     reach = default_reach(mode, content_size, audit=audit)
     if reach is None:
         if audit is not None:
@@ -184,15 +168,16 @@ def _save_builtin_reach(
                 res=list(content_size),
             )
         return None
+    saved = CastAimReachStore(mode, content_size).save(reach, audit=audit)
     if audit is not None:
         audit.emit(
             "builtin_reach",
             ok=True,
-            reason="default",
+            reason="default" if saved else "save_failed",
             key=f"reach-{mode}-{content_size[0]}x{content_size[1]}.json",
             mode=mode,
             res=list(content_size),
-            saved=False,
+            saved=saved,
         )
     return reach
 
@@ -961,239 +946,3 @@ def run_cast_aim_calibration(
         stage="done",
     )
     return CastAimCalibrationRun(False, succeeded, result)
-
-
-def run_cast_aim_direction_calibration(
-    runtime: Runtime,
-    adapter: ForegroundInput,
-    fishing_vision: FishingVision,
-    coastal_vision: CoastalVision,
-    *,
-    mode: str,
-    direction: str,
-    ocean_side: str | None = None,
-    step_px: int = 80,
-    audit: CalibrationAudit | None = None,
-) -> CastAimDirectionCalibrationRun:
-    """Measure the measured reach boundary of one cardinal direction only.
-
-    This deliberately writes no gain table, no local table and no reach cache.
-    The caller stores the returned endpoint in its station-scoped directional
-    group only after checking that the run succeeded in a safe idle state.
-    ``prepare_view`` is intentionally not used here: the caller already picked
-    this station and any WASD turn would move the anchor away from the fish it
-    reacted to.  The existing held-button scan still uses its own cancel pull
-    before releasing the left button.
-    """
-    if mode not in ("coastal", "pond"):
-        raise ValueError(f"Unsupported calibration mode: {mode}")
-    if direction not in CARDINAL_DIRECTIONS:
-        raise ValueError(f"Unsupported reach direction: {direction!r}")
-    calibration_mode = normalize_cast_aim_mode(mode)
-    if audit is None:
-        audit = CalibrationAudit(runtime)
-    runtime.capture()
-    content_size_raw = getattr(getattr(runtime, "frame_viewport", None), "content_size", None)
-    if content_size_raw is None:
-        runtime.log("方向可达标定失败：无法读取游戏分辨率。", detail=True)
-        audit.emit(
-            "direction_calibration_finish",
-            ok=False,
-            direction=direction,
-            reason="resolution_unavailable",
-            stage="resolution",
-            mode=calibration_mode,
-            saved=False,
-        )
-        return CastAimDirectionCalibrationRun(direction, False)
-    content_size = (int(content_size_raw[0]), int(content_size_raw[1]))
-    if runtime.stopped:
-        audit.emit(
-            "direction_calibration_finish",
-            ok=False,
-            direction=direction,
-            reason="stopped",
-            stage="start",
-            mode=calibration_mode,
-            res=list(content_size),
-            saved=False,
-        )
-        return CastAimDirectionCalibrationRun(direction, False)
-    if mode == "coastal" and ocean_side in (None, "auto"):
-        side_frame = runtime.capture()
-        ocean_mask = segment_open_ocean(side_frame, tracker=CoastalAdaptiveTracker())
-        ocean_side = detect_ocean_side(side_frame, ocean_mask=ocean_mask) or "right"
-        runtime.log(
-            f"方向可达标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
-            detail=True,
-        )
-        audit.emit(
-            "ocean_side",
-            side=ocean_side,
-            auto=True,
-            mode=calibration_mode,
-            res=list(content_size),
-            src="detected",
-        )
-    if ocean_side is None:
-        ocean_side = "right"
-    if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
-        runtime.log("方向可达标定失败：未能切换到鱼竿。", detail=True)
-        audit.emit(
-            "direction_calibration_finish",
-            ok=False,
-            direction=direction,
-            reason="rod_unavailable",
-            stage="rod",
-            mode=calibration_mode,
-            res=list(content_size),
-            ocean_side=ocean_side,
-            saved=False,
-        )
-        return CastAimDirectionCalibrationRun(direction, False)
-    store = CastAimGainStore(calibration_mode, content_size)
-    seed = store.load_seed()
-    navigation_gain = (seed.x, seed.y) if seed is not None else None
-    runtime.log(
-        f"方向可达标定开始：{direction}（仅测量该方向边界，不写入倍率或可达图缓存）。",
-        detail=True,
-    )
-    audit.emit(
-        "direction_calibration_start",
-        direction=direction,
-        mode=calibration_mode,
-        res=list(content_size),
-        auto_range=True,
-        range_only=True,
-        ocean_side=ocean_side,
-        step_px=step_px,
-        navigation_gain=navigation_gain is not None,
-    )
-    # The production cast fits in the top-down camera.  Do not turn with WASD;
-    # the caller chose this station from a real fish detection.
-    pitch_to_top_down(runtime, adapter, _CALIBRATION_VIEW_CONFIG)
-    if runtime.stopped:
-        audit.emit(
-            "direction_calibration_finish",
-            ok=False,
-            direction=direction,
-            reason="stopped",
-            stage="pitch",
-            mode=calibration_mode,
-            res=list(content_size),
-            ocean_side=ocean_side,
-            saved=False,
-        )
-        return CastAimDirectionCalibrationRun(direction, False)
-    user_input_guard = CastAimUserInputGuard()
-
-    def _guarded_move(controller: object, dx: int, dy: int, *, humanize: bool | None = False) -> bool:
-        return guarded_relative_move(
-            user_input_guard, relative_camera, controller, dx, dy, humanize=humanize
-        )
-
-    try:
-        result = run_input_mapping_diagnostic(
-            runtime,
-            adapter,
-            coastal_vision,
-            fishing_vision=fishing_vision,
-            target_points=None,
-            auto_range=True,
-            range_directions=(direction,),
-            range_only=True,
-            ocean_side=ocean_side,
-            step_px=step_px,
-            calibration_mode=mode,
-            local_table_path=None,
-            navigation_gain=navigation_gain,
-            move_fn=_guarded_move,
-            interference_check=lambda: user_input_guard.interfered,
-            on_measurement_end=user_input_guard.close,
-            audit=audit,
-        )
-    except TaskStopped:
-        raise
-    except Exception as exc:  # noqa: BLE001 - calibration must not abort fishing
-        audit.emit(
-            "direction_calibration_finish",
-            ok=False,
-            direction=direction,
-            reason="exception",
-            stage="diagnostic",
-            exc=type(exc).__name__,
-            mode=calibration_mode,
-            res=list(content_size),
-            ocean_side=ocean_side,
-            saved=False,
-        )
-        runtime.log(
-            f"方向可达标定失败（{direction}）：执行异常 {type(exc).__name__}: {exc}",
-            detail=True,
-            after_stop=runtime.stopped,
-        )
-        return CastAimDirectionCalibrationRun(direction, False)
-    finally:
-        user_input_guard.close()
-    if user_input_guard.interfered:
-        audit.emit(
-            "input_interference",
-            reason="user_mouse",
-            previous_reason=result.reason,
-            previous_cancelled=result.cancelled,
-            samples_n=len(result.samples),
-            direction=direction,
-        )
-        result = replace(
-            result,
-            cancelled=True,
-            reason="user_mouse",
-            global_gain_x=None,
-            global_gain_y=None,
-        )
-    endpoint: tuple[float, float] | None = None
-    for name, ex, ey in result.range_endpoints:
-        if name == direction:
-            endpoint = (float(ex), float(ey))
-            break
-    succeeded = (
-        not result.cancelled
-        and not runtime.stopped
-        and result.range_anchor is not None
-        and endpoint is not None
-    )
-    if succeeded:
-        assert result.range_anchor is not None and endpoint is not None
-        runtime.log(
-            f"方向可达标定完成（{direction}）：锚点 "
-            f"({result.range_anchor[0]:.0f},{result.range_anchor[1]:.0f})，边界 "
-            f"({endpoint[0]:.0f},{endpoint[1]:.0f})。",
-            detail=True,
-        )
-    else:
-        reason = result.reason or ("endpoint_missing" if not result.cancelled else "cancelled")
-        message = _CALIBRATION_FAILURE_MESSAGES.get(reason)
-        outcome = "已取消" if result.cancelled else "失败"
-        runtime.log(
-            f"方向可达标定{outcome}（{direction}）：{message or reason}",
-            detail=True,
-            after_stop=result.reason == "stopped",
-        )
-    audit.emit(
-        "direction_calibration_finish",
-        ok=succeeded,
-        direction=direction,
-        cancelled=result.cancelled,
-        reason=result.reason or ("ok" if succeeded else "endpoint_missing"),
-        mode=calibration_mode,
-        res=list(content_size),
-        samples_n=len(result.samples),
-        observer_n=len(result.observer_samples),
-        range_anchor=result.range_anchor,
-        range_endpoints_n=len(result.range_endpoints),
-        endpoint=list(endpoint) if endpoint is not None else None,
-        ocean_side=ocean_side,
-        saved=False,
-        stage="done",
-    )
-    return CastAimDirectionCalibrationRun(direction, succeeded, result)

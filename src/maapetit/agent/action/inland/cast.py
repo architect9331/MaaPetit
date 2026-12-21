@@ -63,7 +63,6 @@ from .state import _AIM_WINDOW_DEFAULT_S, _SessionCounters, _FishAttemptOutcome
 from .shore import FishDetectorFn
 from .patrol import _timed_stop_label
 from .audit import _FishAudit
-from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 from .timing import _inland_aim_window_default_s
 
 
@@ -117,7 +116,6 @@ def _fish_confirmed_target(
     adaptive_predict: bool = False,
     at_shore: bool = False,
     bank_aware: bool = False,
-    reach_map: CastAimReachMap | None = None,
     planner_reach_map: CastAimReachMap | None = None,
     audit: _FishAudit | None = None,
 ) -> _FishAttemptOutcome:
@@ -127,9 +125,8 @@ def _fish_confirmed_target(
     exhausted_recoveries = 0
     cur_target = target
     cur_frame = target_frame
-    # Filtering may be disabled for the current view while the independent aim planner still
-    # uses the reach map oriented for the current water side.
-    aim_reach_map = planner_reach_map if planner_reach_map is not None else reach_map
+    # The legacy reach map is planner-only input for the independent aim engine.
+    aim_reach_map = planner_reach_map
     cur_water = target_water_mask
     cur_water_frame = target_water_frame if target_water_frame is not None else (
         target_frame if target_water_mask is not None else None
@@ -218,11 +215,6 @@ def _fish_confirmed_target(
         if exclude_near is not None:
             ex, ey = exclude_near
             ready = [f for f in ready if math.hypot(f.cx - ex, f.cy - ey) >= RECAST_SAME_SPOT_MIN_DIST_PX]
-        ready, reach_skipped = _filter_reach_inland_candidates(
-            ready, reach_map, motion_lead=motion_lead
-        )
-        if reach_map is not None:
-            _log_reach_filtered(runtime, ready, reach_skipped, reach_map, stage="补抛重确认")
         return ready
 
     gold_tag = "金边高品质" if cur_target.is_gold else ""
@@ -268,14 +260,6 @@ def _fish_confirmed_target(
             return _end(
                 _FishAttemptOutcome("stop"), cause="timed_stop_pending", early=True
             )
-
-        if reach_map is not None:
-            kept_targets, reach_skipped = _filter_reach_inland_candidates(
-                [cur_target], reach_map, motion_lead=motion_lead
-            )
-            if not kept_targets:
-                _log_reach_filtered(runtime, [], reach_skipped, reach_map, stage="瞄准前")
-                return _end(_FishAttemptOutcome("miss"), cause="reach_pre_aim", early=True)
 
         aim_engine = resolve_inland_cast_strategy(cast_strategy_key).aim_engine
         if direct_first_move and aim_engine != "independent" and cast_strategy_key != "adaptive_flick":

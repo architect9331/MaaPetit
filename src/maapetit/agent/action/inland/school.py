@@ -47,7 +47,6 @@ from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
 from .audit import _FishAudit
-from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 
 def _run_confirmed_school_session(
@@ -83,7 +82,6 @@ def _run_confirmed_school_session(
     verify_fish_before_release: bool,
     predictive_lead: bool,
     motion_lead: bool = False,
-    reach_map: CastAimReachMap | None = None,
     planner_reach_map: CastAimReachMap | None = None,
     direct_first_move: bool = False,
     fast_bite: bool = False,
@@ -141,8 +139,6 @@ def _run_confirmed_school_session(
                     bank_aware=bank_aware,
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
-                    reach_map=reach_map,
-                    motion_lead=motion_lead,
                 )
             else:
                 approach_res = action._approach_shore_airwall(
@@ -159,8 +155,6 @@ def _run_confirmed_school_session(
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,
-                    reach_map=reach_map,
-                    motion_lead=motion_lead,
                 )
         post_water = approach_res.water_mask
         land_barrier_abort = (
@@ -309,7 +303,6 @@ def _run_confirmed_school_session(
             knock_gate=knock_gate,
             at_shore=at_shore_now,
             bank_aware=bank_aware,
-            reach_map=reach_map,
             planner_reach_map=planner_reach_map,
             audit=audit,
         )
@@ -375,17 +368,6 @@ def _run_confirmed_school_session(
                             view_scale=capture_view_scale(runtime),
                         )
                     ]
-                    alt_ready, alt_reach_skipped = _filter_reach_inland_candidates(
-                        alt_ready, reach_map, motion_lead=motion_lead
-                    )
-                    if reach_map is not None:
-                        _log_reach_filtered(
-                            runtime,
-                            alt_ready,
-                            alt_reach_skipped,
-                            reach_map,
-                            stage="取消换目标",
-                        )
                     if alt_ready:
                         video_annotations.publish_fish(alt_ready, alt_ready[0])
                         with timed("confirm"):
@@ -401,8 +383,6 @@ def _run_confirmed_school_session(
                                 segment_frame=segment_frame,
                                 detect_fish_with_water=detect_fish_with_water,
                                 bank_aware=bank_aware,
-                                reach_map=reach_map,
-                                motion_lead=motion_lead,
                                 audit=audit,
                                 audit_stage="取消换目标",
                             )
@@ -451,17 +431,6 @@ def _run_confirmed_school_session(
             water_mask=after_water,
             bank_aware=bank_aware,
         )
-        after_castable, after_reach_skipped = _filter_reach_inland_candidates(
-            after_castable, reach_map, motion_lead=motion_lead
-        )
-        if reach_map is not None:
-            _log_reach_filtered(
-                runtime,
-                after_castable,
-                after_reach_skipped,
-                reach_map,
-                stage="连竿补抛",
-            )
         view_scale = capture_view_scale(runtime)
         if direct_cast:
             nearby_ready = [
@@ -496,7 +465,6 @@ def _run_confirmed_school_session(
                 len(after_fishes),
                 len(after_castable),
                 len(nearby_ready),
-                len(after_reach_skipped),
                 (chain_selected or {}).get("id"),
             )
             audit.note_scan(
@@ -510,7 +478,6 @@ def _run_confirmed_school_session(
                 castable_fish=[audit.fish_ref(f) for f in after_castable[:3]],
                 ready_fish=[audit.fish_ref(f) for f in nearby_ready[:3]],
                 selected=audit.fish_ref(nearby_ready[0]) if nearby_ready else None,
-                discard={"reach": len(after_reach_skipped)} if after_reach_skipped else None,
                 discard_scope="连竿补抛",
                 reason="chain_recheck" if nearby_ready else "no_ready",
                 scope="chain",
@@ -539,8 +506,6 @@ def _run_confirmed_school_session(
                 segment_frame=segment_frame,
                 detect_fish_with_water=detect_fish_with_water,
                 bank_aware=bank_aware,
-                reach_map=reach_map,
-                motion_lead=motion_lead,
                 audit=audit,
                 audit_stage="连竿补抛",
             )

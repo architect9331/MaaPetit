@@ -22,7 +22,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 import json
 import math
-import os
 from pathlib import Path
 import statistics
 import tempfile
@@ -45,18 +44,8 @@ from maapetit.agent.claim_assist import (
 )
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.client_events import emit_radiant_catch
-from maapetit.agent.cast_aim_reach import CastAimReachMap, CastAimReachStore, default_reach
-from maapetit.agent.cast_aim_direction_reach import (
-    DirectionReachStore,
-    parse_direction_names,
-    station_signature,
-)
-from maapetit.agent.inland_direction_reach_gate import (
-    InlandDirectionReachGate,
-    REACH_DIRECTION_LABELS as _REACH_DIRECTION_LABELS,
-    direction_calibration_safe_idle as _direction_calibration_safe_idle,
-    reach_direction_target as _direction_calibration_target,
-)
+from maapetit.agent.cast_aim_forward_calibration import run_forward_reach_calibration
+from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_ai import get_fish_detector
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
 from maapetit.agent.coastal_vision import (
@@ -73,6 +62,15 @@ from maapetit.agent.coastal_vision import (
     normalize_fish_target_quality,
     reacquire_nearby_fish,
     resolve_inland_cast_strategy,
+)
+from maapetit.agent.inland_turn_reach import (
+    InlandTurnReachGate,
+    PendingTurnTarget,
+    fresh_turn_scan,
+    make_forward_reach_store,
+    match_pending_target,
+    safe_idle_for_turn,
+    turn_to_forward_view,
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -421,24 +419,7 @@ from .inland.timing import (
     _inland_bite_timeout_s,
     _inland_empty_escape_check_after_s,
 )
-from .inland.reach import (
-    _REACH_FILTER_MARGIN_PX,
-    _REACH_MAP_REFERENCE_SIZE,
-    _REACH_MAP_SIDE_BIAS_MIN_FRACTION,
-    _REACH_MAP_SIDE_BIAS_MIN_PX,
-    _filter_out_of_reach_inland_fishes,
-    _filter_reach_inland_candidates,
-    _inland_reach_filter_map,
-    _inland_reach_map_bias,
-    _inland_reach_map_facing,
-    _inland_reach_map_side,
-    _load_inland_reach_map,
-    _log_reach_filtered,
-    _mirror_inland_reach_map,
-    _orient_inland_reach_map,
-    _reach_filter_disabled_by_env,
-    _reach_filter_margin_px,
-)
+from .inland.reach import _load_inland_reach_map
 from .inland.overlays import (
     _dismiss_stuck_map_overlay,
     _is_blurred_rod_occluded,
@@ -1282,97 +1263,6 @@ def _track_pond_scans(
     return scan, scan_water
 
 
-def _configured_reach_no_water_directions(params: Mapping[str, object]) -> tuple[str, ...]:
-    """Read explicit no-water directions from params, then the environment fallback.
-
-    A direction marked here is recorded as ``no_water`` in the directional group
-    instead of fabricating a boundary.  The option wins over the environment so
-    a task configuration can be explicit; the env var exists for quick field
-    overrides without editing task JSON.
-    """
-    raw = params.get("cast_aim_no_water_directions")
-    if raw is None or raw == "":
-        raw = os.environ.get("MAAPETIT_REACH_NO_WATER_DIRECTIONS", "")
-    if raw is None or raw == "":
-        return ()
-    return parse_direction_names(raw)
-
-def _direction_store_for_runtime(
-    runtime: Runtime, *, mode: str = "pond"
-) -> DirectionReachStore | None:
-    """Create the directional store for the current capture resolution."""
-    viewport = getattr(runtime, "frame_viewport", None)
-    content_size = getattr(viewport, "content_size", None)
-    if not isinstance(content_size, (tuple, list)) or len(content_size) != 2:
-        return None
-    try:
-        size = (int(content_size[0]), int(content_size[1]))
-    except (TypeError, ValueError):
-        return None
-    try:
-        return DirectionReachStore(mode, size)
-    except ValueError:
-        return None
-
-def _reset_direction_store_after_recalibration(
-    runtime: Runtime, store: DirectionReachStore
-) -> None:
-    if store.reset_group():
-        runtime.log(
-            "本次完整重新标定已成功：旧的四向实测组已清空，"
-            "新一组四向齐前继续只记录、不筛鱼。",
-            detail=True,
-        )
-        return
-    runtime.log(
-        "本次完整重新标定已成功，但旧四向实测组清理写入失败；"
-        "四向可达筛选保持关闭。",
-        detail=True,
-    )
-
-def _log_loaded_direction_store(runtime: Runtime, store: DirectionReachStore) -> None:
-    states = store.direction_states()
-    state_text = "，".join(
-        f"{_REACH_DIRECTION_LABELS[name]}={states[name]}" for name in states
-    )
-    runtime.log(
-        f"加载四向实测可达组：锚点={store.anchor}，{state_text}；"
-        "同一站位验证通过且四向齐并保存后才参与筛鱼。",
-        detail=True,
-    )
-
-def _initialize_direction_store(
-    runtime: Runtime,
-    params: Mapping[str, object],
-    cast_aim_status: Mapping[str, object],
-) -> tuple[DirectionReachStore | None, tuple[str, ...]]:
-    """Resolve startup no-water marks and load/reset the station group."""
-    no_water_directions: tuple[str, ...] = ()
-    try:
-        no_water_directions = _configured_reach_no_water_directions(params)
-    except ValueError as exc:
-        runtime.log(f"四向可达标定的“无水域方向”配置无效，已忽略：{exc}", detail=True)
-    store = _direction_store_for_runtime(runtime, mode="pond")
-    if store is None:
-        runtime.log(
-            "无法读取游戏分辨率，四向可达标定本次停用；筛鱼不启用可达图筛选。",
-            detail=True,
-        )
-        return None, no_water_directions
-    if cast_aim_status.get("source") == "calibrated":
-        _reset_direction_store_after_recalibration(runtime, store)
-    elif store.load():
-        _log_loaded_direction_store(runtime, store)
-    else:
-        reason = store.last_load_error or "missing"
-        runtime.log(
-            f"未加载匹配当前分辨率的四向实测组（{reason}）；"
-            "四向未齐时可达图只记录、不筛鱼。",
-            detail=True,
-        )
-    return store, no_water_directions
-
-
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1619,9 +1509,6 @@ def _run_inland_session(
         )
 
         reach_map: CastAimReachMap | None = None
-        reach_filter_disabled = _reach_filter_disabled_by_env()
-        direction_store: DirectionReachStore | None = None
-        no_water_directions: tuple[str, ...] = ()
         if independent_tracker is not None:
             from maapetit.agent.action.cast_aim_mapping import ensure_cast_aim_ready
 
@@ -1639,10 +1526,6 @@ def _run_inland_session(
                 ),
             )
 
-            direction_store, no_water_directions = _initialize_direction_store(
-                runtime, params, cast_aim_status
-            )
-
             # The reach map is only used by the independent aim engine. Legacy cast
             # strategies must not inherit the right-side default fan and drop left-side
             # fish just because a 1280x720 default exists.
@@ -1652,21 +1535,11 @@ def _run_inland_session(
                     "独立瞄准未找到有效可达图（无法识别画面分辨率或无内置默认标定），本轮跳过目标可达性筛选。",
                     detail=True,
                 )
-            elif reach_filter_disabled:
-                source_kind = "内置默认" if reach_map.source.startswith("builtin") else "标定缓存"
-                runtime.log(
-                    "A/B: 可达图筛除已禁用（MAAPETIT_DISABLE_REACH_FILTER=1），"
-                    f"仍加载可达图用于瞄准规划：测点={len(reach_map.endpoints)}，"
-                    f"来源={source_kind}（{reach_map.source}）。",
-                    detail=True,
-                )
             else:
                 source_kind = "内置默认" if reach_map.source.startswith("builtin") else "标定缓存"
                 runtime.log(
-                    "独立瞄准加载可达图，但只把旧可达图用于瞄准规划（不参与鱼影筛选）；"
-                    "筛鱼只使用四向实测组。旧图："
-                    f"外边界={reach_map.outer_model}，测点={len(reach_map.endpoints)}，"
-                    f"来源={source_kind}（{reach_map.source}）。",
+                    f"独立瞄准加载可达图（仅供瞄准规划器使用，不参与目标筛选）：外边界={reach_map.outer_model}，"
+                    f"测点={len(reach_map.endpoints)}，来源={source_kind}（{reach_map.source}）。",
                     detail=True,
                 )
         else:
@@ -1681,67 +1554,56 @@ def _run_inland_session(
             _init_water_edge_direction(runtime, start_frame, segment_frame, water_dir)
             audit.note_water_direction(stage="init", water_dir=water_dir, source="water_edge_detect")
 
-        base_reach_map = reach_map
-        reach_water_side = 0
-        reach_mirrored = False
-        reach_filter_map: CastAimReachMap | None = None
+        forward_store = make_forward_reach_store(runtime, audit=audit)
+        if forward_store is not None:
+            measured = forward_store.measured_directions()
+            failed = {
+                direction: count
+                for direction in ("up", "down", "left", "right")
+                if (count := forward_store.failure_count(direction)) > 0
+            }
+            runtime.log(
+                f"前向可达实测缓存已加载：已标定={list(measured) or '无'}，"
+                f"失败次数={failed or '无'}；只接受真实标定，缺失方向不筛选。",
+                detail=True,
+            )
+        else:
+            runtime.log("无法读取画面尺寸，前向可达实测本次不可用；缺失数据不参与筛选。", detail=True)
 
-        def _apply_reach_water_side(water_side: int) -> None:
-            nonlocal reach_map, reach_water_side, reach_mirrored
-            side = int(water_side or 0)
-            if base_reach_map is None or side == 0 or side == reach_water_side:
-                return
-            oriented, mirrored = _orient_inland_reach_map(base_reach_map, side)
-            reach_map = oriented
-            reach_water_side = side
-            if mirrored != reach_mirrored:
-                side_text = "左" if side < 0 else "右"
-                if mirrored:
-                    bias_side = _inland_reach_map_side(base_reach_map)
-                    bias_text = "左" if bias_side < 0 else "右"
-                    runtime.log(
-                        f"旧可达图测点偏向人物{bias_text}侧，当前水域在人物{side_text}侧；"
-                        "本次运行仅在瞄准规划中按人物中心水平镜像旧图（不修改标定缓存，不参与鱼影筛选）。",
-                        detail=True,
-                    )
-                else:
-                    runtime.log(
-                        f"当前水域回到旧可达图原始朝向一侧（{side_text}侧），"
-                        "瞄准规划恢复使用缓存的原始方向（不参与鱼影筛选）。",
-                        detail=True,
-                    )
-            reach_mirrored = mirrored
-            audit.note_reach_map(
-                stage="orient",
-                source=reach_map.source if reach_map is not None else base_reach_map.source,
-                cache="memory",
-                reason="water_side",
-                ok=bool(reach_map is not None and reach_map.valid),
-                reach_map=reach_map,
-                water_side=side,
-                mirrored=mirrored,
-                bias_side=_inland_reach_map_side(base_reach_map),
-                facing=_inland_reach_map_facing(base_reach_map),
-                include_endpoints=False,
+        pending_turn: PendingTurnTarget | None = None
+
+        def _scan_turn_view():
+            return fresh_turn_scan(
+                runtime,
+                segment_water_only=segment_water_only,
+                detect_patrol_fish=detect_patrol_fish,
             )
 
-        direction_gate = InlandDirectionReachGate(
-            runtime,
-            adapter,
-            f_vision,
-            c_vision,
-            store=direction_store,
-            no_water_directions=no_water_directions,
-            reach_filter_disabled=reach_filter_disabled,
-            audit=audit,
-            station_resolver=station_signature,
-            segment_water_only=segment_water_only,
-            safe_idle_check=_direction_calibration_safe_idle,
+        def _calibrate_forward_reach():
+            try:
+                return run_forward_reach_calibration(
+                    runtime,
+                    adapter,
+                    f_vision,
+                    c_vision,
+                    mode="pond",
+                    audit=audit,
+                )
+            finally:
+                if not runtime.stopped:
+                    patrol.restore_pitch_quick(runtime, adapter)
+
+        turn_gate = (
+            InlandTurnReachGate(
+                runtime,
+                f_vision,
+                forward_store,
+                audit=audit,
+                calibrate_fn=_calibrate_forward_reach,
+            )
+            if forward_store is not None
+            else None
         )
-
-        if water_edge_patrol:
-            _apply_reach_water_side(int(water_dir.get("side", 0) or 0))
-
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
         runtime.log(
@@ -1870,7 +1732,6 @@ def _run_inland_session(
             water_side = 0
             if water_edge_patrol:
                 water_side = int(water_dir.get("side", 0) or 0)
-                _apply_reach_water_side(water_side)
             elif water_mask is not None:
                 water_side = detect_water_side(
                     water_mask,
@@ -1878,9 +1739,6 @@ def _run_inland_session(
                     (0.0, -1.0),
                     standoff_px=WATER_EDGE_STANDOFF_PX,
                 )
-                _apply_reach_water_side(water_side)
-            direction_gate.observe_water_mask(water_mask)
-            reach_filter_map = direction_gate.update_filter_map(water_mask, water_side)
             if water_side != water_side_logged and (
                 water_side_logged is None or now_t - water_side_logged_at >= 1.0
             ):
@@ -1897,10 +1755,6 @@ def _run_inland_session(
                     detected=bool(water_side),
                     bank_side=int(bank.side) if bank is not None else None,
                     bank_plan_found=bool(bank_plan.found) if bank_plan is not None else None,
-                    reach_map_side=(
-                        int(_inland_reach_map_side(base_reach_map))
-                        if base_reach_map is not None else None
-                    ),
                     water_mask_px=int(getattr(seg_res, "water_px", 0) or 0) if water_mask is not None else 0,
                 )
             if bank is not None and bank.rejoin_dx:
@@ -1942,24 +1796,6 @@ def _run_inland_session(
                         discard_details=scan_discard_details,
                     )
 
-            # A newly seen direction is calibrated lazily, before any cast/aim
-            # work and only at a safe idle point (no bite, reel or stamina
-            # recovery in progress).  The fish shadow stays for a later loop.
-            calibration_direction = direction_gate.calibration_direction(
-                detected,
-                frame=frame,
-                guard_status=guard_status,
-                now=wall_time.time(),
-            )
-            if calibration_direction is not None:
-                video_annotations.publish("path", ())
-                patrol.stop_walk(adapter)
-                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                direction_gate.run_lazy_calibration(calibration_direction)
-                if runtime.stopped:
-                    break
-                continue
-
             retry = counters.range_retry
             switching_from_retry_target: FishShadow | None = None
             if isinstance(retry, RouteRecast):
@@ -1993,8 +1829,61 @@ def _run_inland_session(
                         else:
                             castable = []
             approaching_fish = counters.range_retry is not None
+            pending_ready_fish: FishShadow | None = None
+            if pending_turn is not None:
+                if turn_gate is None:
+                    pending_turn = None
+                elif not turn_gate.safe_idle(frame, guard_status):
+                    runtime.sleep(PATROL_TICK_S)
+                    continue
+                else:
+                    fresh_target, lost_reason = match_pending_target(
+                        pending_turn, castable, now=now_t,
+                    )
+                    if fresh_target is None:
+                        turn_gate.note_skip_lost(lost_reason)
+                        skip_zones.append(
+                            (
+                                pending_turn.target.cx,
+                                pending_turn.target.cy,
+                                now_t + SKIP_ZONE_TTL_S,
+                            )
+                        )
+                        pending_turn = None
+                        skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
+                        runtime.sleep(PATROL_TICK_S)
+                        continue
+                    action, _verdict = turn_gate.assess(
+                        pending_turn, fresh_target, motion_lead=motion_lead,
+                    )
+                    if action == "unreachable":
+                        skip_zones.append(
+                            (
+                                fresh_target.cx,
+                                fresh_target.cy,
+                                now_t + SKIP_ZONE_TTL_S,
+                            )
+                        )
+                        pending_turn = None
+                        skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
+                        runtime.sleep(PATROL_TICK_S)
+                        continue
+                    if action == "needs_calibration":
+                        turn_gate.attempt_calibration(pending_turn.direction)
+                        pending_turn = PendingTurnTarget(
+                            pending_turn.direction,
+                            fresh_target,
+                            task_time.monotonic(),
+                        )
+                        skip_fish_until = max(
+                            skip_fish_until, task_time.monotonic() + PATROL_TICK_S,
+                        )
+                        runtime.sleep(PATROL_TICK_S)
+                        continue
+                    pending_turn = None
+                    pending_ready_fish = fresh_target
             bank_ready: list[FishShadow] = []
-            if bank is not None and can_scan_fish and water_mask is not None:
+            if pending_ready_fish is None and bank is not None and can_scan_fish and water_mask is not None:
                 careful = bank.anticipate(detected, now_t)
                 if careful:
                     patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
@@ -2057,7 +1946,6 @@ def _run_inland_session(
                         tuple(ref.get("id") for ref in detected_refs),
                         tuple(ref.get("id") for ref in castable_refs),
                         tuple(ref.get("id") for ref in ready_refs),
-                        bool(reach_filter_map),
                         int(water_side),
                         bool(scan_discards),
                         tuple(sorted(scan_discards.items())),
@@ -2097,9 +1985,6 @@ def _run_inland_session(
                         has_water_mask=bool(water_mask is not None),
                         water_px=int(getattr(seg_res, "water_px", 0) or 0) if seg_res is not None else 0,
                         water_side=int(water_side),
-                        reach_on=bool(reach_filter_map is not None),
-                        reach_source=reach_filter_map.source if reach_filter_map is not None else None,
-                        reach_margin_px=_reach_filter_margin_px(motion_lead),
                         range_retry=retry_payload,
                     )
                 except Exception:
@@ -2111,12 +1996,10 @@ def _run_inland_session(
             if detected and not castable:
                 video_annotations.publish_fish(detected, eligible=())
             if castable:
-                unreachable_fishes: list[FishShadow] = []
-                if bank is not None:
-                    ready_fishes, bank_reach_skipped = _filter_reach_inland_candidates(
-                        bank_ready, reach_filter_map, motion_lead=motion_lead
-                    )
-                    unreachable_fishes.extend(bank_reach_skipped)
+                if pending_ready_fish is not None:
+                    ready_fishes = [pending_ready_fish]
+                elif bank is not None:
+                    ready_fishes = list(bank_ready)
                 else:
                     ready_fishes, plan = _select_ready_inland_fishes(
                         castable,
@@ -2129,24 +2012,15 @@ def _run_inland_session(
                         allow_corner_rescue=not patrol.legacy_white_line,
                         plan_frame=plan_frame,
                         view_scale=capture_view_scale(runtime),
-                        reach_map=reach_filter_map,
-                        motion_lead=motion_lead,
-                        reach_skipped_out=unreachable_fishes,
                     )
                 _audit_scan(
                     ready_fishes,
                     ready_fishes[0] if ready_fishes else None,
-                    unreachable_count=len(unreachable_fishes),
-                    selected_rule="bank_ready" if bank is not None else "pond_ready",
+                    selected_rule=(
+                        "turn_reach" if pending_ready_fish is not None
+                        else ("bank_ready" if bank is not None else "pond_ready")
+                    ),
                 )
-                if reach_filter_map is not None:
-                    _log_reach_filtered(
-                        runtime,
-                        ready_fishes,
-                        unreachable_fishes,
-                        reach_filter_map,
-                        stage="主循环选鱼",
-                    )
                 video_annotations.publish_fish(
                     detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
                 )
@@ -2161,6 +2035,41 @@ def _run_inland_session(
                     patrol.stop_walk(adapter)
                     stopped_walk_at = task_time.monotonic()
                     patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                    if pending_ready_fish is None and turn_gate is not None:
+                        if not turn_gate.safe_idle(frame, guard_status):
+                            runtime.sleep(PATROL_TICK_S)
+                            continue
+                        turn_result = turn_to_forward_view(
+                            runtime,
+                            f_vision,
+                            best_fish,
+                            frame,
+                            guard_status=guard_status,
+                            scan_view=_scan_turn_view,
+                        )
+                        turn_gate.note_turn(turn_result)
+                        if (
+                            turn_result.status == "aligned"
+                            and turn_result.target is not None
+                            and turn_result.frame is not None
+                        ):
+                            pending_turn = PendingTurnTarget(
+                                turn_result.direction,
+                                turn_result.target,
+                                task_time.monotonic(),
+                            )
+                        elif turn_result.status == "abandoned":
+                            lost = turn_result.target or best_fish
+                            skip_zones.append(
+                                (
+                                    lost.cx,
+                                    lost.cy,
+                                    task_time.monotonic() + SKIP_ZONE_TTL_S,
+                                )
+                            )
+                            skip_fish_until = task_time.monotonic() + PATROL_TICK_S
+                        runtime.sleep(PATROL_TICK_S)
+                        continue
                     # The patrol frame was captured while still moving. Measure the bank
                     # on the settled confirmation frame and share that mask with detection.
                     # _confirm_inland_fish segments that frame once, then invokes the detector,
@@ -2220,7 +2129,12 @@ def _run_inland_session(
                                 detect_fish,
                                 target_quality=target_quality,
                                 skip_zones=skip_zones,
-                                require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
+                                require_reach=(
+                                    pending_ready_fish is None
+                                    and cast_strategy.key == "predictive_flick"
+                                    and not approach_shore
+                                    and not water_edge_patrol
+                                ),
                                 direct_cast=cast_strategy.key == "predictive_flick",
                                 frame_at=patrol_frame_at,
                                 was_walking=was_walking,
@@ -2228,8 +2142,6 @@ def _run_inland_session(
                                 segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
                                 detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
                                 bank_aware=cast_strategy.key == "adaptive_flick",
-                                reach_map=reach_filter_map,
-                                motion_lead=motion_lead,
                                 audit=audit,
                                 audit_stage="主循环",
                             )
@@ -2265,23 +2177,6 @@ def _run_inland_session(
                         )
                         prev_cancels_for_vitality = counters.aim_cancels
                         prev_misses_for_vitality = counters.misses
-                        # 确认/连竿阶段可能沿岸走近鱼影。只要这一段可能改变站位，
-                        # 就把筛选图留到下一次主循环按当前站位重新校验后再用，
-                        # 避免拿上一站的四向边界筛选这一段的鱼影。
-                        session_may_move = (
-                            bank is not None
-                            or (approach_shore and not water_edge_patrol)
-                            or (
-                                water_edge_patrol
-                                and int(water_dir.get("side", 0)) != 0
-                            )
-                        )
-                        session_reach_map = reach_filter_map if not session_may_move else None
-                        if reach_filter_map is not None and session_reach_map is None:
-                            runtime.log(
-                                "本段靠近/沿岸可能改变站位，分段内暂不按旧站可达图筛选鱼影。",
-                                detail=True,
-                            )
                         school_status, new_skip_until = _run_confirmed_school_session(
                             runtime,
                             adapter,
@@ -2319,7 +2214,6 @@ def _run_inland_session(
                             verify_fish_before_release=cast_strategy.verify_fish_before_release,
                             predictive_lead=cast_strategy.predictive_lead,
                             motion_lead=motion_lead,
-                            reach_map=session_reach_map,
                             planner_reach_map=reach_map,
                             direct_first_move=cast_strategy.direct_first_move,
                             fast_bite=fast_bite_enabled,

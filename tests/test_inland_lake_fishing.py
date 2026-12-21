@@ -17,7 +17,7 @@ import pytest
 
 from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import inland_lake_fishing as ilf
-from maapetit.agent.cast_aim_reach import CastAimReachMap, default_reach
+from maapetit.agent.cast_aim_reach import default_reach
 from maapetit.agent.action.inland_lake_fishing import (
     InlandLakeFishingAction,
     run_inland_lake_fishing,
@@ -248,7 +248,31 @@ class _DummyNetworkGuard:
         return NetworkOk(frame=frame)
 
 
+_TURN_GATE_PATCHER = None
+
+
+def setUpModule() -> None:
+    """Keep legacy loop harnesses on the pre-turn-flow path.
+
+    These tests drive static screen-space fish through mock cameras and do not
+    simulate a camera turn; the turn-then-reach flow itself is covered by
+    tests/test_turn_then_forward_reach.py and
+    test_turn_flow_aligns_then_casts_with_forward_reach.
+    """
+    global _TURN_GATE_PATCHER
+    _TURN_GATE_PATCHER = patch.object(ilf, "make_forward_reach_store", return_value=None)
+    _TURN_GATE_PATCHER.start()
+
+
+def tearDownModule() -> None:
+    global _TURN_GATE_PATCHER
+    if _TURN_GATE_PATCHER is not None:
+        _TURN_GATE_PATCHER.stop()
+        _TURN_GATE_PATCHER = None
+
+
 class _FakeFishAI:
+
     def __init__(self, detections: list[FishDetection]) -> None:
         self.detections = detections
         self.calls: list[dict[str, object]] = []
@@ -1338,53 +1362,6 @@ class _LeftHalfWaterSegmenter:
         )
 
 
-def _measured_reach_map(*, facing: str) -> CastAimReachMap:
-    """Build a measured 1280x720 pond reach map with the given calibration facing."""
-    if facing == "left":
-        anchor = [451.0, 393.0]
-        endpoints = [
-            ["up", 547.0, 221.0],
-            ["up_right", 704.0, 180.0],
-            ["right", 640.0, 314.0],
-            ["down_right", 557.0, 672.0],
-            ["down", 443.0, 680.0],
-            ["down_left", 330.0, 564.0],
-            ["left", 307.0, 403.0],
-            ["up_left", 360.0, 315.0],
-        ]
-    elif facing == "up":
-        # A fan measured after facing water ahead (screen up). Its horizontal offset is
-        # symmetric around the player, so the old side heuristic reports 0 and never
-        # mirrors it while patrolling along a left/right bank.
-        anchor = [640.0, 500.0]
-        endpoints = [
-            ["up", 640.0, 180.0],
-            ["up_right", 820.0, 240.0],
-            ["right", 900.0, 360.0],
-            ["down_right", 820.0, 540.0],
-            ["down", 640.0, 600.0],
-            ["down_left", 460.0, 540.0],
-            ["left", 380.0, 360.0],
-            ["up_left", 460.0, 240.0],
-        ]
-    else:
-        raise AssertionError(f"unsupported facing {facing!r}")
-    reach = CastAimReachMap.from_dict(
-        {
-            "version": 1,
-            "kind": "reticle_reach_v1",
-            "mode": "pond",
-            "content_size": [1280, 720],
-            "player_center": [640.0, 420.0],
-            "anchor": anchor,
-            "endpoints": endpoints,
-            "source": "measured",
-        }
-    )
-    assert reach is not None
-    return reach
-
-
 class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_patrol_keeps_specific_food_stop_reason(self) -> None:
         from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
@@ -1613,6 +1590,129 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         independent_aim.assert_called_once()
         self.assertEqual(observe_window.call_args.args[1].status, "hit_cast")
         self.assertGreaterEqual(observe_window.call_args.args[2], 0.0)
+
+    def test_turn_flow_aligns_then_casts_with_forward_reach(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -5, -1)}
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+        calls: list[dict[str, object]] = []
+        turn_calls: list[object] = []
+        caught = [False]
+
+        def detect_fish(_frame) -> list[FishShadow]:
+            if caught[0]:
+                return []
+            if -2.5 <= world.wy <= -0.8:
+                return [
+                    FishShadow(
+                        cx=850.0, cy=450.0, area_px=950, peak_contrast=72.0,
+                        box=(825, 430, 60, 40), dist_to_player=200.0,
+                        is_gold=False, source="ai_fish",
+                    )
+                ]
+            return []
+
+        def fake_v2(*_args, **kwargs) -> AimResult:
+            calls.append(kwargs)
+            return AimResult("hit_cast", world.capture(), drop_xy=(850, 450))
+
+        def fake_reel(*_args, **_kwargs):
+            caught[0] = True
+            return CastCaught(name="鲤鱼", rarity="blue")
+
+        class FakeGate:
+            def __init__(self, *_args, **_kwargs) -> None:
+                self.assess_calls = 0
+
+            def safe_idle(self, _frame, _guard_status) -> bool:
+                return True
+
+            def assess(self, _pending, _fish, *, motion_lead=False):
+                self.assess_calls += 1
+                return ("reachable", {})
+
+            def note_turn(self, turn_result) -> None:
+                turn_calls.append(turn_result)
+
+            def note_skip_lost(self, _reason) -> None:
+                pass
+
+            def attempt_calibration(self, _direction) -> str:
+                return "measured"
+
+        class FakeStore:
+            def measured_directions(self):
+                return ()
+
+            def failure_count(self, _direction) -> int:
+                return 0
+
+        def fake_turn(_runtime, _fishing_vision, target, _frame, **_kwargs):
+            return SimpleNamespace(
+                status="aligned",
+                direction="up",
+                target=target,
+                frame=object(),
+            )
+
+        gate = FakeGate()
+        with (
+            tempfile.TemporaryDirectory() as cache_dir,
+            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
+            patch(
+                "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
+                side_effect=fake_v2,
+            ) as independent_aim,
+            patch.object(ilf._PondAimWindow, "timeout", return_value=3.25),
+            patch.object(ilf._PondAimWindow, "observe"),
+            patch.object(ilf, "make_forward_reach_store", return_value=FakeStore()),
+            patch.object(ilf, "InlandTurnReachGate", lambda *_a, **_kw: gate),
+            patch.object(ilf, "turn_to_forward_view", side_effect=fake_turn),
+        ):
+            root = Path(cache_dir) / "config" / "cast_aim_v2"
+            root.mkdir(parents=True)
+            (root / "pond-1280x720.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "observer": "cast_reticle_v1",
+                        "mode": "pond",
+                        "content_size": [1280, 720],
+                        "x": 4.0,
+                        "y": 4.0,
+                        "observed": [True, True],
+                        "needs_local": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = _run_world(
+                world,
+                params={
+                    "route_end_mode": "stop",
+                    "max_grid_steps": 40,
+                    "no_catch_stop_minutes": 0,
+                    "approach_shore": False,
+                    "cast_strategy": "independent_reticle",
+                },
+                fish_detector_fn=detect_fish,
+                aim_side_effect=lambda *_a, **_kw: self.fail(
+                    "legacy aim must not run for the independent strategy"
+                ),
+                reel_side_effect=fake_reel,
+            )
+        self.assertTrue(result.succeeded)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(turn_calls), 1)
+        self.assertEqual(gate.assess_calls, 1)
+        independent_aim.assert_called_once()
 
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
         cells = {
@@ -2755,37 +2855,6 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(window.timeout(fish), 4.5)
         self.assertEqual(window.timeout(fish, default_s=10.0), 10.0)
 
-    def test_reach_filter_drops_clearly_unreachable_fish_but_keeps_margin_candidates(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        self.assertTrue(reach.valid)
-        reachable = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        hole = FishShadow(640.0, 400.0, 900, 70.0, (615, 380, 50, 40), 20.0)
-        near_edge = FishShadow(1010.0, 396.0, 900, 70.0, (985, 376, 50, 40), 371.0)
-        clearly_outside = FishShadow(1015.0, 396.0, 900, 70.0, (990, 376, 50, 40), 376.0)
-        with_lead_water = FishShadow(
-            1015.0, 396.0, 900, 70.0, (990, 376, 50, 40), 376.0,
-            lead_water=np.zeros((1, 1, 3), dtype=np.uint8),
-        )
-        kept, skipped = ilf._filter_out_of_reach_inland_fishes(
-            [reachable, outside, hole, near_edge, clearly_outside, with_lead_water],
-            reach,
-        )
-        self.assertEqual([id(fish) for fish in kept], [id(reachable), id(near_edge)])
-        self.assertEqual(
-            [id(fish) for fish in skipped],
-            [id(outside), id(hole), id(clearly_outside), id(with_lead_water)],
-        )
-        kept_wide, skipped_wide = ilf._filter_out_of_reach_inland_fishes(
-            [clearly_outside, with_lead_water], reach, margin_px=32.0
-        )
-        self.assertEqual(
-            [id(fish) for fish in kept_wide],
-            [id(clearly_outside), id(with_lead_water)],
-        )
-        self.assertEqual(skipped_wide, [])
-
     def test_load_inland_reach_map_prefers_cache_and_falls_back_to_default(self) -> None:
         default_map = default_reach("pond", (1280, 720))
         self.assertIsNotNone(default_map)
@@ -2794,17 +2863,6 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             loaded = ilf._load_inland_reach_map(runtime)
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.to_dict(), default_map.to_dict())
-            reachable = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-            outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-            lead_water = FishShadow(
-                1015.0, 396.0, 900, 70.0, (990, 376, 50, 40), 376.0,
-                lead_water=np.zeros((1, 1, 3), dtype=np.uint8),
-            )
-            kept, skipped = ilf._filter_out_of_reach_inland_fishes(
-                [reachable, outside, lead_water], loaded
-            )
-            self.assertEqual([id(fish) for fish in kept], [id(reachable)])
-            self.assertEqual([id(fish) for fish in skipped], [id(outside), id(lead_water)])
             from maapetit.agent.cast_aim_reach import CastAimReachStore
 
             cached = replace(default_map, source="measured")
@@ -2816,1198 +2874,6 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             mismatched = SimpleNamespace(frame_viewport=SimpleNamespace(content_size=(1920, 1080)))
             self.assertIsNone(ilf._load_inland_reach_map(mismatched))
             self.assertIsNone(ilf._load_inland_reach_map(SimpleNamespace(frame_viewport=None)))
-
-    def test_orient_inland_reach_map_mirrors_left_measured_map_for_right_water(self) -> None:
-        from maapetit.agent.cast_aim_reach import CastAimReachMap
-
-        left_measured = CastAimReachMap.from_dict(
-            {
-                "version": 1,
-                "kind": "reticle_reach_v1",
-                "mode": "pond",
-                "content_size": [1280, 720],
-                "player_center": [640.0, 420.0],
-                "anchor": [451.0, 393.0],
-                "endpoints": [
-                    ["up", 547.0, 221.0],
-                    ["up_right", 704.0, 180.0],
-                    ["right", 640.0, 314.0],
-                    ["down_right", 557.0, 672.0],
-                    ["down", 443.0, 680.0],
-                    ["down_left", 330.0, 564.0],
-                    ["left", 307.0, 403.0],
-                    ["up_left", 360.0, 315.0],
-                ],
-                "source": "measured",
-            }
-        )
-        self.assertIsNotNone(left_measured)
-        assert left_measured is not None
-        self.assertEqual(ilf._inland_reach_map_side(left_measured), -1)
-
-        right_fish = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        left_fish = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        kept, skipped = ilf._filter_out_of_reach_inland_fishes([right_fish, left_fish], left_measured)
-        self.assertEqual([id(f) for f in kept], [id(left_fish)])
-        self.assertEqual([id(f) for f in skipped], [id(right_fish)])
-
-        oriented, changed = ilf._orient_inland_reach_map(left_measured, 1)
-        self.assertTrue(changed)
-        self.assertIsNotNone(oriented)
-        assert oriented is not None
-        self.assertEqual(oriented.source, "measured(mirrored)")
-        self.assertAlmostEqual(oriented.anchor[0], 829.0, places=3)
-        self.assertAlmostEqual(oriented.anchor[1], 393.0, places=3)
-        self.assertEqual(ilf._inland_reach_map_side(oriented), 1)
-        kept, skipped = ilf._filter_out_of_reach_inland_fishes([right_fish, left_fish], oriented)
-        self.assertEqual([id(f) for f in kept], [id(right_fish)])
-        self.assertEqual([id(f) for f in skipped], [id(left_fish)])
-
-        original, changed = ilf._orient_inland_reach_map(left_measured, -1)
-        self.assertFalse(changed)
-        self.assertIs(original, left_measured)
-        unknown, changed = ilf._orient_inland_reach_map(left_measured, 0)
-        self.assertFalse(changed)
-        self.assertIs(unknown, left_measured)
-        missing, changed = ilf._orient_inland_reach_map(None, 1)
-        self.assertFalse(changed)
-        self.assertIsNone(missing)
-
-        builtin = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(builtin)
-        assert builtin is not None
-        self.assertEqual(ilf._inland_reach_map_side(builtin), 1)
-        mirrored_builtin, changed = ilf._orient_inland_reach_map(builtin, -1)
-        self.assertTrue(changed)
-        assert mirrored_builtin is not None
-        self.assertEqual(mirrored_builtin.source, "builtin-maintainer-pond(mirrored)")
-        kept, skipped = ilf._filter_out_of_reach_inland_fishes([right_fish, left_fish], mirrored_builtin)
-        self.assertEqual([id(f) for f in kept], [id(left_fish)])
-        self.assertEqual([id(f) for f in skipped], [id(right_fish)])
-
-        centered = CastAimReachMap.from_dict(
-            {
-                "version": 1,
-                "kind": "reticle_reach_v1",
-                "mode": "pond",
-                "content_size": [1280, 720],
-                "player_center": [640.0, 420.0],
-                "anchor": [640.0, 393.0],
-                "endpoints": [
-                    ["left", 500.0, 400.0],
-                    ["right", 780.0, 400.0],
-                    ["up", 640.0, 300.0],
-                ],
-                "source": "measured",
-            }
-        )
-        self.assertIsNotNone(centered)
-        assert centered is not None
-        self.assertEqual(ilf._inland_reach_map_side(centered), 0)
-        unchanged, changed = ilf._orient_inland_reach_map(centered, 1)
-        self.assertFalse(changed)
-        self.assertIs(unchanged, centered)
-
-    def test_reach_map_side_uses_normalized_reference_width(self) -> None:
-        left = _measured_reach_map(facing="left")
-        # Measured reach coordinates stay in the 1280x720 reference space even when the
-        # cache was saved for a 2K/4K viewport; the 5% dead zone must not scale with 3840.
-        high_res = replace(left, content_size=(3840, 2160))
-        self.assertEqual(ilf._inland_reach_map_side(high_res), -1)
-        self.assertEqual(ilf._inland_reach_map_facing(high_res), "left")
-        oriented, changed = ilf._orient_inland_reach_map(high_res, 1)
-        self.assertTrue(changed)
-        assert oriented is not None
-        self.assertEqual(ilf._inland_reach_map_side(oriented), 1)
-
-    def test_reach_filter_map_requires_matching_water_geometry(self) -> None:
-        left = _measured_reach_map(facing="left")
-        self.assertIsNone(
-            ilf._inland_reach_filter_map(
-                left, water_side=1, water_ahead=False, has_water_mask=False
-            )
-        )
-        self.assertIsNone(
-            ilf._inland_reach_filter_map(
-                left, water_side=0, water_ahead=True, has_water_mask=True
-            )
-        )
-        same_side = ilf._inland_reach_filter_map(
-            left, water_side=-1, water_ahead=False, has_water_mask=True
-        )
-        self.assertIs(same_side, left)
-        mirrored = ilf._inland_reach_filter_map(
-            left, water_side=1, water_ahead=False, has_water_mask=True
-        )
-        self.assertIsNotNone(mirrored)
-        assert mirrored is not None
-        self.assertEqual(ilf._inland_reach_map_side(mirrored), 1)
-        self.assertEqual(mirrored.source, "measured(mirrored)")
-
-        up = _measured_reach_map(facing="up")
-        self.assertEqual(ilf._inland_reach_map_facing(up), "up")
-        self.assertIsNone(
-            ilf._inland_reach_filter_map(
-                up, water_side=1, water_ahead=False, has_water_mask=True
-            )
-        )
-        ahead = ilf._inland_reach_filter_map(
-            up, water_side=0, water_ahead=True, has_water_mask=True
-        )
-        self.assertIs(ahead, up)
-
-        down = replace(
-            up,
-            endpoints=tuple((name, x, 2.0 * 420.0 - y) for name, x, y in up.endpoints),
-            anchor=(640.0, 340.0),
-        )
-        self.assertEqual(ilf._inland_reach_map_facing(down), "down")
-        self.assertIsNone(
-            ilf._inland_reach_filter_map(
-                down, water_side=0, water_ahead=True, has_water_mask=True
-            )
-        )
-
-    def test_main_loop_enables_filter_only_with_saved_complete_four_direction_group(self) -> None:
-        from maapetit.agent.cast_aim_direction_reach import DirectionReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        station = tuple([50] * 48)
-        detected: list[FishShadow] = []
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if -2.5 <= world.wy <= -0.8:
-                fish = FishShadow(
-                    cx=1050.0, cy=650.0, area_px=950, peak_contrast=72.0,
-                    box=(1025, 630, 60, 40), dist_to_player=470.0, is_gold=False, source="ai_fish",
-                )
-                detected.append(fish)
-                return [fish]
-            return []
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-            patch(
-                "maapetit.agent.action.inland_lake_fishing.station_signature",
-                return_value=station,
-            ),
-        ):
-            store = DirectionReachStore("pond", (1280, 720))
-            store.observe_station(station)
-            anchor = (640.0, 360.0)
-            for name, endpoint in {
-                "up": (640.0, 120.0),
-                "down": (640.0, 600.0),
-                "left": (300.0, 360.0),
-                "right": (980.0, 360.0),
-            }.items():
-                self.assertTrue(
-                    store.mark_measured(
-                        name, endpoint=endpoint, anchor=anchor, station=station
-                    )
-                )
-            self.assertIsNotNone(store.filter_map())
-            with patch(
-                "maapetit.agent.action.inland_lake_fishing._direction_store_for_runtime",
-                return_value=store,
-            ):
-                result = self._run_world(
-                    world,
-                    params={
-                        "route_end_mode": "stop",
-                        "max_grid_steps": 80,
-                        "no_catch_stop_minutes": 0,
-                        "cast_strategy": "independent_reticle",
-                    },
-                    fish_detector_fn=detect_fish,
-                    aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must not use the legacy aim"),
-                    aim_v2_side_effect=lambda *_a, **_kw: self.fail("a filtered fish must not be aimed at"),
-                    reel_side_effect=lambda *_a, **_kw: self.fail("a filtered fish must not be cast"),
-                    inland_segmenter=_RightHalfWaterSegmenter(),
-                )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 0)
-        self.assertEqual(result.catches, 0)
-        self.assertTrue(detected)
-        self.assertTrue(any("加载四向实测可达组" in msg for msg in world.logs), world.logs)
-        self.assertTrue(
-            any(
-                "可达图筛除 1 个明显不可达鱼影，保留 0 个" in msg
-                and "(1050,650)" in msg
-                and "来源=measured" in msg
-                for msg in world.logs
-            ),
-            world.logs,
-        )
-
-    def test_main_loop_triggers_lazy_calibration_for_unmeasured_fish_direction_before_casting(self) -> None:
-        from maapetit.agent.cast_aim_direction_reach import DirectionReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        station = tuple([50] * 48)
-        started: list[str] = []
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if started:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=1050.0, cy=650.0, area_px=950, peak_contrast=72.0,
-                        box=(1025, 630, 60, 40), dist_to_player=470.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_calibrate(*_args, **kwargs):
-            started.append(str(kwargs.get("direction")))
-            return SimpleNamespace(succeeded=False, result=None, cancelled=False, reason="fake_calibration")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-            patch(
-                "maapetit.agent.action.inland_lake_fishing.station_signature",
-                return_value=station,
-            ),
-            patch(
-                "maapetit.agent.action.inland_lake_fishing._direction_calibration_safe_idle",
-                return_value=True,
-            ),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.run_cast_aim_direction_calibration",
-                side_effect=_fake_calibrate,
-            ),
-        ):
-            store = DirectionReachStore("pond", (1280, 720))
-            with patch(
-                "maapetit.agent.action.inland_lake_fishing._direction_store_for_runtime",
-                return_value=store,
-            ):
-                result = self._run_world(
-                    world,
-                    params={
-                        "route_end_mode": "stop",
-                        "max_grid_steps": 80,
-                        "no_catch_stop_minutes": 0,
-                        "cast_strategy": "independent_reticle",
-                    },
-                    fish_detector_fn=detect_fish,
-                    aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must not use the legacy aim"),
-                    aim_v2_side_effect=lambda *_a, **_kw: self.fail("calibration must happen before aiming"),
-                    reel_side_effect=lambda *_a, **_kw: self.fail("calibration must happen before casting"),
-                    inland_segmenter=_RightHalfWaterSegmenter(),
-                )
-        self.assertEqual(started, ["right"])
-        self.assertEqual(result.casts, 0)
-        self.assertEqual(result.catches, 0)
-        self.assertTrue(
-            any("首次遇到需要实测可达边界的鱼影方向（右）" in msg for msg in world.logs),
-            world.logs,
-        )
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-        self.assertFalse(store.is_complete)
-
-    def test_main_loop_triggers_lazy_calibration_for_detected_but_uncastable_fish(self) -> None:
-        from maapetit.agent.cast_aim_direction_reach import DirectionReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        station = tuple([50] * 48)
-        started: list[str] = []
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if started:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                # Above INLAND_FISH_MIN_Y, so the castable filter drops it;
-                # the first detection itself must still request calibration.
-                return [
-                    FishShadow(
-                        cx=640.0, cy=80.0, area_px=950, peak_contrast=72.0,
-                        box=(615, 60, 60, 40), dist_to_player=340.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_calibrate(*_args, **kwargs):
-            started.append(str(kwargs.get("direction")))
-            return SimpleNamespace(succeeded=False, result=None, cancelled=False, reason="fake_calibration")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-            patch(
-                "maapetit.agent.action.inland_lake_fishing.station_signature",
-                return_value=station,
-            ),
-            patch(
-                "maapetit.agent.action.inland_lake_fishing._direction_calibration_safe_idle",
-                return_value=True,
-            ),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.run_cast_aim_direction_calibration",
-                side_effect=_fake_calibrate,
-            ),
-        ):
-            store = DirectionReachStore("pond", (1280, 720))
-            with patch(
-                "maapetit.agent.action.inland_lake_fishing._direction_store_for_runtime",
-                return_value=store,
-            ):
-                result = self._run_world(
-                    world,
-                    params={
-                        "route_end_mode": "stop",
-                        "max_grid_steps": 80,
-                        "no_catch_stop_minutes": 0,
-                        "cast_strategy": "independent_reticle",
-                    },
-                    fish_detector_fn=detect_fish,
-                    aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must not use the legacy aim"),
-                    aim_v2_side_effect=lambda *_a, **_kw: self.fail("calibration must happen before aiming"),
-                    reel_side_effect=lambda *_a, **_kw: self.fail("calibration must happen before casting"),
-                    inland_segmenter=_RightHalfWaterSegmenter(),
-                )
-        self.assertEqual(started, ["up"])
-        self.assertEqual(result.casts, 0)
-        self.assertEqual(result.catches, 0)
-        self.assertTrue(
-            any("首次遇到需要实测可达边界的鱼影方向（上）" in msg for msg in world.logs),
-            world.logs,
-        )
-        self.assertFalse(store.is_complete)
-
-    def test_main_loop_skips_reach_filter_without_map_and_continues_casting(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        # 1280x720 is the only built-in reach resolution, so this resolution has no map.
-        world.frame_viewport = SimpleNamespace(content_size=(1920, 1080))
-        caught = [False]
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **_kwargs) -> AimResult:
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must use the v2 aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(any("本轮跳过目标可达性筛选" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("独立瞄准加载可达图" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-
-    def test_main_loop_keeps_legacy_builtin_fish_without_grounded_directions(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        detected: list[FishShadow] = []
-        caught = [False]
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                fish = FishShadow(
-                    cx=1050.0, cy=650.0, area_px=950, peak_contrast=72.0,
-                    box=(1025, 630, 60, 40), dist_to_player=470.0, is_gold=False, source="ai_fish",
-                )
-                detected.append(fish)
-                return [fish]
-            return []
-
-        def _fake_aim(*_args, **_kwargs) -> AimResult:
-            return AimResult("hit_cast", world.capture(), drop_xy=(1050, 650))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must not use the legacy aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-                inland_segmenter=_RightHalfWaterSegmenter(),
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(detected)
-        self.assertTrue(any("独立瞄准加载可达图" in msg for msg in world.logs), world.logs)
-        self.assertTrue(
-            any("只把旧可达图用于瞄准规划（不参与鱼影筛选）" in msg for msg in world.logs),
-            world.logs,
-        )
-        self.assertFalse(any("本轮跳过目标可达性筛选" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-
-    def test_main_loop_mirrors_left_measured_reach_map_for_right_water(self) -> None:
-        from maapetit.agent.cast_aim_reach import CastAimReachMap, CastAimReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        caught = [False]
-        segment_calls: list[int] = []
-        aim_calls: list[dict[str, object]] = []
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=850.0, cy=450.0, area_px=950, peak_contrast=72.0,
-                        box=(825, 430, 60, 40), dist_to_player=212.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **kwargs) -> AimResult:
-            aim_calls.append(kwargs)
-            return AimResult("hit_cast", world.capture(), drop_xy=(850, 450))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        left_measured = CastAimReachMap.from_dict(
-            {
-                "version": 1,
-                "kind": "reticle_reach_v1",
-                "mode": "pond",
-                "content_size": [1280, 720],
-                "player_center": [640.0, 420.0],
-                "anchor": [451.0, 393.0],
-                "endpoints": [
-                    ["up", 547.0, 221.0],
-                    ["up_right", 704.0, 180.0],
-                    ["right", 640.0, 314.0],
-                    ["down_right", 557.0, 672.0],
-                    ["down", 443.0, 680.0],
-                    ["down_left", 330.0, 564.0],
-                    ["left", 307.0, 403.0],
-                    ["up_left", 360.0, 315.0],
-                ],
-                "source": "measured",
-            }
-        )
-        self.assertIsNotNone(left_measured)
-        assert left_measured is not None
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            self.assertTrue(CastAimReachStore("pond", (1280, 720)).save(left_measured))
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "patrol_strategy": "white_line",
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must use the v2 aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-                inland_segmenter=_RightHalfWaterSegmenter(segment_calls),
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(segment_calls)
-        self.assertTrue(any("独立瞄准加载可达图" in msg and "measured" in msg for msg in world.logs), world.logs)
-        self.assertTrue(
-            any(
-                "测点偏向人物左侧" in msg
-                and "按人物中心水平镜像旧图（不修改标定缓存，不参与鱼影筛选）" in msg
-                for msg in world.logs
-            ),
-            world.logs,
-        )
-        self.assertFalse(any("本轮跳过目标可达性筛选" in msg for msg in world.logs), world.logs)
-        # The path planner inside aim_and_cast_reticle_v2 must receive the same
-        # oriented (mirrored) reach map as the fish filter, not the raw disk cache.
-        self.assertEqual(len(aim_calls), 1)
-        planner_reach = aim_calls[0].get("reach_map")
-        self.assertIsInstance(planner_reach, CastAimReachMap)
-        assert isinstance(planner_reach, CastAimReachMap)
-        self.assertEqual(ilf._inland_reach_map_side(planner_reach), 1)
-        self.assertEqual(planner_reach.source, "measured(mirrored)")
-
-    def test_default_strategy_does_not_load_or_apply_builtin_reach_map(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        caught = [False]
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **_kwargs) -> AimResult:
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=_fake_aim,
-                aim_v2_side_effect=lambda *_a, **_kw: self.fail("default strategy must not use v2 aim"),
-                reel_side_effect=_fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertFalse(any("独立瞄准加载可达图" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-
-    def test_independent_strategy_skips_reach_filter_without_water_mask(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        caught = [False]
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **_kwargs) -> AimResult:
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must use the v2 aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.stop_reason, "到达路线终点")
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(any("独立瞄准加载可达图" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("本轮跳过目标可达性筛选" in msg for msg in world.logs), world.logs)
-
-    def test_main_loop_keeps_left_fish_for_left_water_and_left_measured_map(self) -> None:
-        from maapetit.agent.cast_aim_reach import CastAimReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        caught = [False]
-        aim_calls: list[dict[str, object]] = []
-        left_measured = _measured_reach_map(facing="left")
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **kwargs) -> AimResult:
-            aim_calls.append(kwargs)
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            self.assertTrue(CastAimReachStore("pond", (1280, 720)).save(left_measured))
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "patrol_strategy": "white_line",
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must use the v2 aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-                inland_segmenter=_LeftHalfWaterSegmenter(),
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(any("独立瞄准加载可达图" in msg and "measured" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("水平镜像可达图" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-        self.assertEqual(len(aim_calls), 1)
-        planner_reach = aim_calls[0].get("reach_map")
-        self.assertIsInstance(planner_reach, CastAimReachMap)
-        assert isinstance(planner_reach, CastAimReachMap)
-        self.assertEqual(planner_reach.source, "measured")
-        self.assertEqual(ilf._inland_reach_map_side(planner_reach), -1)
-
-    def test_main_loop_skips_reach_filter_for_up_facing_map_with_side_water(self) -> None:
-        from maapetit.agent.cast_aim_reach import CastAimReachStore
-
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        caught = [False]
-        up_measured = _measured_reach_map(facing="up")
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def _fake_aim(*_args, **_kwargs) -> AimResult:
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def _fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.action.cast_aim_mapping.ensure_cast_aim_ready",
-                return_value=True,
-            ),
-        ):
-            self.assertTrue(CastAimReachStore("pond", (1280, 720)).save(up_measured))
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 80,
-                    "no_catch_stop_minutes": 0,
-                    "patrol_strategy": "white_line",
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail("independent strategy must use the v2 aim"),
-                aim_v2_side_effect=_fake_aim,
-                reel_side_effect=_fake_reel,
-                inland_segmenter=_RightWaterWithLeftFishPoolSegmenter(),
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(result.casts, 1)
-        self.assertEqual(result.catches, 1)
-        self.assertTrue(any("独立瞄准加载可达图" in msg and "measured" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("可达图筛除" in msg for msg in world.logs), world.logs)
-        self.assertFalse(any("水平镜像可达图" in msg for msg in world.logs), world.logs)
-
-    def test_select_ready_inland_fishes_filters_by_reach_and_motion_margin(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        assert reach is not None
-        reachable = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        near_edge = FishShadow(1010.0, 396.0, 900, 70.0, (985, 376, 50, 40), 371.0)
-        clearly_outside = FishShadow(1015.0, 396.0, 900, 70.0, (990, 376, 50, 40), 376.0)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        skipped: list[FishShadow] = []
-        with patch.object(ilf, "is_ready_to_cast_inland", return_value=True):
-            ready, plan = ilf._select_ready_inland_fishes(
-                [outside, reachable, near_edge, clearly_outside],
-                frame=frame, seg_res=None, water_mask=None, approach_shore=False,
-                plan_frame=lambda *_args: self.fail("no corner rescue expected"),
-                reach_map=reach, reach_skipped_out=skipped,
-            )
-            self.assertEqual([id(fish) for fish in ready], [id(reachable), id(near_edge)])
-            self.assertEqual([id(fish) for fish in skipped], [id(outside), id(clearly_outside)])
-            self.assertIsNone(plan)
-            moving_ready, moving_plan = ilf._select_ready_inland_fishes(
-                [clearly_outside], frame=frame, seg_res=None, water_mask=None, approach_shore=False,
-                plan_frame=lambda *_args: self.fail("no corner rescue expected"),
-                reach_map=reach, motion_lead=True,
-            )
-        self.assertEqual([id(fish) for fish in moving_ready], [id(clearly_outside)])
-        self.assertIsNone(moving_plan)
-
-    def test_confirm_inland_fish_filters_unreachable_detection_with_reach_map(self) -> None:
-        from ._fishing_fakes import FakeRuntime
-
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        assert reach is not None
-        reachable = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        runtime = FakeRuntime(frames=[frame, frame])
-        with patch("maapetit.agent.inland_fishing_vision.is_fish_separated_by_land_barrier", return_value=False):
-            rejected = ilf._confirm_inland_fish(
-                runtime, outside, lambda _frame: [outside], target_quality="all", skip_zones=[],
-                reach_map=reach,
-            )
-            accepted = ilf._confirm_inland_fish(
-                runtime, reachable, lambda _frame: [reachable], target_quality="all", skip_zones=[],
-                reach_map=reach,
-            )
-        self.assertIsNone(rejected)
-        self.assertIsNotNone(accepted)
-        assert accepted is not None
-        self.assertIs(accepted[0], reachable)
-        self.assertTrue(
-            any("阶段=停留确认" in msg and "(360,360)" in msg for msg in runtime.logs),
-            runtime.logs,
-        )
-
-    def test_confirmed_target_reach_gate_blocks_aim_and_respects_motion_margin(self) -> None:
-        from ._fishing_fakes import FakeRuntime
-
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        clearly_outside = FishShadow(1015.0, 396.0, 900, 70.0, (990, 376, 50, 40), 376.0)
-        stats = SimpleNamespace(
-            try_detect_account=lambda *a, **k: None,
-            sync=lambda *a, **k: None,
-            flush=lambda *a, **k: None,
-        )
-
-        def run(target: FishShadow, *, motion_lead: bool):
-            runtime = FakeRuntime(frames=[frame])
-            return ilf._fish_confirmed_target(
-                runtime, None, SimpleNamespace(reticle_ready=False), None, None, None,
-                SimpleNamespace(adaptive_profile=None),
-                SimpleNamespace(timed_stop=lambda: None, check=lambda _: None),
-                None, stats, ilf.Counter(), ilf._SessionCounters(), [],
-                target=target, target_frame=frame,
-                detect_fish=lambda _frame: [target],
-                target_quality="all", verify_fish_before_release=False,
-                predictive_lead=False, motion_lead=motion_lead,
-                bite_timeout=1.0, reel_timeout=1.0, auto_eat=False, record_harvest=False,
-                footprints_vision=None, footprints_state=None,
-                cast_strategy_key="adaptive_flick", reach_map=reach,
-            )
-
-        aimed: list[object] = []
-
-        def fail_aim(*args, **_kwargs):
-            aimed.append(args)
-            raise AssertionError("reached_aim")
-
-        with patch.object(ilf, "aim_and_cast_reticle", side_effect=fail_aim):
-            outside_result = run(outside, motion_lead=False)
-            near_result = run(clearly_outside, motion_lead=False)
-            self.assertEqual(outside_result.status, "miss")
-            self.assertEqual(near_result.status, "miss")
-            self.assertEqual(aimed, [])
-            with self.assertRaisesRegex(AssertionError, "reached_aim"):
-                run(clearly_outside, motion_lead=True)
-        self.assertEqual(len(aimed), 1)
-
-    def test_school_cancel_switch_filters_unreachable_alt_with_reach_map(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        water = np.full((720, 1280), 255, dtype=np.uint8)
-
-        def segment(_frame):
-            return InlandSegResult(
-                white_line_mask=water * 0, water_mask=water, white_line_px=0, water_px=water.size,
-            )
-
-        inside = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-
-        def run_case(alt: FishShadow):
-            world = _VirtualTileWorld(
-                {(0, y): "path" for y in range(0, -6, -1)}, start_xy=(0.0, -2.0),
-                axe_equipped=True, route_style="line",
-            )
-            confirmed: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-            def fake_confirm(*args, **kwargs):
-                confirmed.append((args, kwargs))
-                return (alt, frame)
-
-            with (
-                patch.object(
-                    ilf, "_fish_confirmed_target",
-                    side_effect=[
-                        ilf._FishAttemptOutcome("cancelled", cancel_reason="out_of_range"),
-                        ilf._FishAttemptOutcome("miss"),
-                    ],
-                ),
-                patch.object(ilf, "_confirm_inland_fish", side_effect=fake_confirm),
-                patch.object(ilf, "is_fish_separated_by_land_barrier", return_value=False),
-            ):
-                outcome = ilf._run_confirmed_school_session(
-                    world, world, SimpleNamespace(restore_pitch_quick=lambda *_: None),
-                    initial_target=inside, initial_frame=frame, water_mask=None,
-                    approach_shore=False, segment_frame=segment,
-                    plan_frame=plan_white_line_contour_2d,
-                    detect_fish=lambda _frame: [alt],
-                    detect_fish_with_water=lambda _frame, _mask: [alt],
-                    c_vision=None, f_vision=None, detector=None, fd_vision=None,
-                    adaptive_tracker=None,
-                    stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
-                    net_guard=None, tracker=None, harvest_counts=None,
-                    counters=ilf._SessionCounters(), skip_zones=[],
-                    target_quality="all", verify_fish_before_release=False,
-                    predictive_lead=False, direct_first_move=False,
-                    bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
-                    footprints_vision=None, footprints_state=None,
-                    cast_strategy_key="adaptive_flick", reach_map=reach,
-                )
-            return world, outcome, confirmed
-
-        world, outcome, confirmed = run_case(outside)
-        self.assertEqual(outcome[0], "continue")
-        self.assertEqual(confirmed, [])
-        self.assertTrue(
-            any("阶段=取消换目标" in msg and "(360,360)" in msg for msg in world.logs),
-            world.logs,
-        )
-        world2, outcome2, confirmed2 = run_case(inside)
-        self.assertEqual(outcome2[0], "continue")
-        self.assertEqual(len(confirmed2), 1)
-        confirm_args, confirm_kwargs = confirmed2[0]
-        self.assertIs(confirm_args[1], inside)
-        self.assertIs(confirm_kwargs["reach_map"], reach)
-        self.assertFalse(confirm_kwargs["motion_lead"])
-
-    def test_school_after_catch_chain_filters_unreachable_fish_before_recast(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        water = np.full((720, 1280), 255, dtype=np.uint8)
-
-        def segment(_frame):
-            return InlandSegResult(
-                white_line_mask=water * 0, water_mask=water, white_line_px=0, water_px=water.size,
-            )
-
-        inside = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        world = _VirtualTileWorld(
-            {(0, y): "path" for y in range(0, -6, -1)}, start_xy=(0.0, -2.0),
-            axe_equipped=True, route_style="line",
-        )
-        with (
-            patch.object(
-                ilf, "_fish_confirmed_target", return_value=ilf._FishAttemptOutcome("caught")
-            ) as cast,
-            patch.object(ilf, "_confirm_inland_fish") as confirm,
-            patch.object(ilf, "is_fish_separated_by_land_barrier", return_value=False),
-        ):
-            outcome = ilf._run_confirmed_school_session(
-                world, world, SimpleNamespace(restore_pitch_quick=lambda *_: None),
-                initial_target=inside, initial_frame=frame, water_mask=None,
-                approach_shore=False, segment_frame=segment,
-                plan_frame=plan_white_line_contour_2d,
-                detect_fish=lambda _frame: [outside],
-                detect_fish_with_water=lambda _frame, _mask: [outside],
-                c_vision=None, f_vision=None, detector=None, fd_vision=None,
-                adaptive_tracker=None,
-                stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
-                net_guard=None, tracker=None, harvest_counts=None,
-                counters=ilf._SessionCounters(), skip_zones=[],
-                target_quality="all", verify_fish_before_release=False,
-                predictive_lead=False, direct_first_move=False,
-                bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
-                footprints_vision=None, footprints_state=None,
-                cast_strategy_key="adaptive_flick", reach_map=reach,
-            )
-        self.assertEqual(outcome[0], "continue")
-        self.assertEqual(cast.call_count, 1)
-        confirm.assert_not_called()
-        self.assertTrue(
-            any("阶段=连竿补抛" in msg and "(360,360)" in msg for msg in world.logs),
-            world.logs,
-        )
-
-    def test_approach_shore_airwall_filters_unreachable_detection_with_reach_map(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        world = _VirtualTileWorld(
-            {(0, y): "path" for y in range(0, -6, -1)}, start_xy=(0.0, -2.0),
-            axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
-        )
-        static_frame = world.capture()
-        target = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        outside = FishShadow(360.0, 360.0, 900, 70.0, (335, 340, 50, 40), 286.0)
-        with patch.object(world, "capture", return_value=static_frame):
-            result = ilf._approach_shore_airwall(
-                world, world, target, static_frame,
-                detect_fish=lambda _frame: [outside],
-                plan_line_fn=plan_white_line_contour_2d,
-                target_quality="all", skip_zones=[], reach_map=reach,
-            )
-        self.assertIsNone(result.target)
-        self.assertTrue(
-            any("阶段=靠岸选鱼" in msg and "(360,360)" in msg for msg in world.logs),
-            world.logs,
-        )
-
-    def test_school_passes_reach_map_to_both_approach_flows(self) -> None:
-        reach = default_reach("pond", (1280, 720))
-        self.assertIsNotNone(reach)
-        fish = FishShadow(850.0, 450.0, 900, 70.0, (825, 430, 50, 40), 200.0)
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        for bank_side, approach_name in (
-            (0, "_approach_shore_airwall"),
-            (1, "_approach_water_bank_side"),
-        ):
-            with self.subTest(bank_side=bank_side):
-                world = _VirtualTileWorld(
-                    {(0, y): "path" for y in range(0, -6, -1)}, start_xy=(0.0, -2.0),
-                    axe_equipped=True, route_style="line",
-                )
-                approach = ilf._ShoreApproachResult(fish, frame, ("right",), 1, 40.0, 0.0, True)
-                patrol = ilf._ContinuousLinePatrol()
-                with (
-                    patch.object(ilf, approach_name, return_value=approach) as approach_fn,
-                    patch.object(ilf, "is_fish_separated_by_land_barrier", return_value=False),
-                    patch.object(
-                        ilf, "_fish_confirmed_target", return_value=ilf._FishAttemptOutcome("stop")
-                    ),
-                ):
-                    outcome = ilf._run_confirmed_school_session(
-                        world, world, patrol, initial_target=fish, initial_frame=frame, water_mask=None,
-                        approach_shore=bank_side == 0, water_bank_side=bank_side,
-                        segment_frame=lambda _: None, plan_frame=plan_white_line_contour_2d,
-                        detect_fish=lambda _: [], detect_fish_with_water=lambda *_: [],
-                        c_vision=None, f_vision=None, detector=None, fd_vision=None,
-                        adaptive_tracker=None, net_guard=None, tracker=None,
-                        stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
-                        harvest_counts=None, counters=ilf._SessionCounters(), skip_zones=[],
-                        target_quality="all", verify_fish_before_release=False,
-                        predictive_lead=False, direct_first_move=False,
-                        bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
-                        footprints_vision=None, footprints_state=None,
-                        cast_strategy_key="adaptive_flick", reach_map=reach,
-                    )
-                    patrol.close(world)
-                self.assertIs(approach_fn.call_args.kwargs["reach_map"], reach)
-                self.assertEqual(outcome[0], "stop")
 
     def test_flick_escape_counts_only_new_frames_and_rechecks_before_returning(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -7937,7 +6803,6 @@ class FishAuditLogTests(unittest.TestCase):
         self.assertEqual(payload["src"], "builtin")
         self.assertEqual(payload["water_side"], -1)
         self.assertEqual(payload["strategy"], "balanced")
-        self.assertEqual(payload["margin_px"], 32.0)
 
         fish = SimpleNamespace(
             cx=640.0,
@@ -8034,21 +6899,6 @@ class FishAuditLogTests(unittest.TestCase):
         self.assertEqual(summary["counters"]["miss_causes"], {"no_knock": 1})
         self.assertEqual(summary["audit"]["discards"], {"too_far": 1})
         self.assertEqual(summary["grid_steps"], 3)
-
-
-class ReachFilterEnvFlagTests(unittest.TestCase):
-    def test_env_flag_disables_reach_filter(self) -> None:
-        for raw in ("1", "true", "TRUE", "yes", "on", " on "):
-            with patch.dict(os.environ, {"MAAPETIT_DISABLE_REACH_FILTER": raw}, clear=False):
-                self.assertTrue(ilf._reach_filter_disabled_by_env())
-
-        for raw in ("0", "false", "no", "off", "", "2"):
-            with patch.dict(os.environ, {"MAAPETIT_DISABLE_REACH_FILTER": raw}, clear=False):
-                self.assertFalse(ilf._reach_filter_disabled_by_env())
-
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("MAAPETIT_DISABLE_REACH_FILTER", None)
-            self.assertFalse(ilf._reach_filter_disabled_by_env())
 
 
 if __name__ == "__main__":

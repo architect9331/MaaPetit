@@ -7,7 +7,6 @@ import numpy.typing as npt
 from collections.abc import Callable
 from typing import Literal
 from maapetit.agent import video_annotations
-from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_vision import FishShadow, match_fish_shadow
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_keys import Binding
@@ -47,7 +46,6 @@ from .settings import (
     _OPPOSITE_MOVE_KEY,
 )
 from .state import _ShoreApproachResult
-from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 
 def _measure_bank_motion(prev_frame: Frame, cur_frame: Frame) -> tuple[float, float] | None:
@@ -322,8 +320,6 @@ def _approach_water_bank_side(
     bank_aware: bool = False,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
-    reach_map: CastAimReachMap | None = None,
-    motion_lead: bool = False,
 ) -> _ShoreApproachResult:
     """Water-edge patrol: after choosing a fish, strafe D/A toward the pond side until the bank air-wall.
 
@@ -414,11 +410,6 @@ def _approach_water_bank_side(
         water_mask=cur_water_mask,
         bank_aware=bank_aware,
     )
-    fishes, reach_skipped = _filter_reach_inland_candidates(
-        fishes, reach_map, motion_lead=motion_lead
-    )
-    if reach_map is not None:
-        _log_reach_filtered(runtime, fishes, reach_skipped, reach_map, stage="靠岸选鱼")
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is None and fishes:
         ready = [f for f in fishes if action.is_ready_to_cast_inland(f)]
@@ -444,8 +435,6 @@ def _approach_shore_airwall(
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
-    reach_map: CastAimReachMap | None = None,
-    motion_lead: bool = False,
 ) -> _ShoreApproachResult:
     """Walk toward the fish/water until reaching the shoreline edge, avoiding unnecessary air-wall grinding."""
     from .. import inland_lake_fishing as action
@@ -488,11 +477,6 @@ def _approach_shore_airwall(
                     water_mask=water_mask,
                     bank_aware=bank_aware,
                 )
-                fishes, reach_skipped = _filter_reach_inland_candidates(
-                    fishes, reach_map, motion_lead=motion_lead
-                )
-                if reach_map is not None:
-                    _log_reach_filtered(runtime, fishes, reach_skipped, reach_map, stage="靠岸选鱼")
                 matched = match_fish_shadow(
                     fishes,
                     (float(target.cx) + dx, float(target.cy) + dy),
@@ -621,11 +605,6 @@ def _approach_shore_airwall(
         water_mask=cur_water_mask,
         bank_aware=bank_aware,
     )
-    fishes, reach_skipped = _filter_reach_inland_candidates(
-        fishes, reach_map, motion_lead=motion_lead
-    )
-    if reach_map is not None:
-        _log_reach_filtered(runtime, fishes, reach_skipped, reach_map, stage="靠岸选鱼")
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is not None and action.is_fish_separated_by_land_barrier(
         matched, cur_water_mask, bank_aware=bank_aware
