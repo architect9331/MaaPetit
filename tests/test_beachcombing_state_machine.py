@@ -602,11 +602,12 @@ def test_running_search_does_not_keep_going_into_a_blocked_lane(run, blank, obst
 
 
 @pytest.mark.parametrize("found_on", [5, 8, 12])
-def test_view_search_stops_on_relock(run, blank, yellow, camera, found_on):
-    shell = target(3, x=620, y=380)
-    run.detector.detect.side_effect = [[]] * (found_on - 1) + [[shell]]
+@pytest.mark.parametrize("kind", [3, 4])
+def test_view_search_stops_on_relock(run, blank, yellow, camera, found_on, kind):
+    stationary = target(kind, x=620, y=380)
+    run.detector.detect.side_effect = [[]] * (found_on - 1) + [[stationary]]
     run.rt.capture.side_effect = [blank] * (found_on - 1) + [yellow]
-    assert run._approach(shell, blank, prompt=False) is yellow
+    assert run._approach(stationary, blank, prompt=False) is yellow
     assert run.matched == 1 and run.missed == found_on - 1
     assert run.rt.capture.call_count == found_on
     run.rt.press_key.assert_called_once_with("primary_action", post_delay=0)
@@ -655,7 +656,7 @@ def test_lobster_warning_stops_until_safe_pose_even_with_yellow_button(run, yell
     assert_single_release(run)
 
 
-@pytest.mark.parametrize("kind", range(4))
+@pytest.mark.parametrize("kind", range(5))
 def test_direct_prompt_uses_one_click_and_unconfirmed_reward_does_not_count(run, yellow, kind):
     run._pursue(target(kind), yellow)
     run.rt.press_key.assert_called_once_with("primary_action", post_delay=0)
@@ -965,12 +966,12 @@ def test_target_scope_applies_to_saved_options_full_frame_and_crop(run, blank, m
     boxes = [target(i, x=100 + 65 * i) for i in range(15)]
     run.detector.detect.return_value = boxes
     run.detector.detect_crop.return_value = boxes
-    assert run._detect(blank) == boxes[:4] + boxes[5:11]
+    assert run._detect(blank) == boxes[:11]
     assert run.reefs == [boxes[14]]
-    assert run._detect_crop(blank, (640, 360), confidence=0.15, locked=boxes[1]) == boxes[:4] + boxes[5:11]
+    assert run._detect_crop(blank, (640, 360), confidence=0.15, locked=boxes[1]) == boxes[:11]
 
 
-@pytest.mark.parametrize("kind", [None, 4, 11, 12, 13, 14])
+@pytest.mark.parametrize("kind", [None, 11, 12, 13, 14])
 def test_yellow_prompt_alone_or_with_excluded_class_never_fires(run, yellow, kind):
     hit = target(kind) if kind is not None else None
     run.detector.detect.return_value = [hit] if hit else []
@@ -991,7 +992,7 @@ def test_options_parse_patrol_direction_and_ignore_fish_keep_spiny_lobster(run, 
     with pytest.raises(ValueError):
         beach._Options.parse({"patrol_direction": "invalid"})
     run.detector.detect.return_value = [target(i, x=100 + 65 * i) for i in range(15)]
-    assert [d.class_id for d in run._detect(blank)] == [0, 1, 2, 3, 5, 6, 7, 8, 9, 10]
+    assert [d.class_id for d in run._detect(blank)] == list(range(11))
 
 
 def test_patrol_only_ignores_crab_and_yellow_icon_and_keeps_reef_detection(run, yellow):
@@ -2235,7 +2236,7 @@ def test_fish_shadow_overlap_and_coastal_ocean_mask_filter_false_crabs(run, blan
     assert filtered == [real_crab_on_shoal]
 
 
-def test_acquisition_gate_uses_same_confidence_on_sand_and_water_and_excludes_shells(run, blank):
+def test_acquisition_gate_uses_same_confidence_on_sand_and_water_and_includes_shells(run, blank):
     seg_m = np.full((192, 320), SEG_SHALLOW_SHOAL, dtype=np.uint8)
     seg_m[:, 160:] = SEG_BEACH_SAND  # right half (x >= 640) is dry inland sand with zero water
     run.last_seg_mask = seg_m
@@ -2255,9 +2256,12 @@ def test_acquisition_gate_uses_same_confidence_on_sand_and_water_and_excludes_sh
         rare_langoustine,
         rare_clawed,
     ]
-    assert run._detect(blank) == [dry_shell_as_crab, low_water_crab, good_water_crab, rare_langoustine, rare_clawed]
+    assert run._detect(blank) == [
+        dry_shell_as_crab, dry_shell_cls4, low_water_crab, good_water_crab, rare_langoustine, rare_clawed,
+    ]
     seg_m[:, 160:] = SEG_OTHER
-    assert dry_shell_as_crab not in run._detect(blank)
+    inland = run._detect(blank)
+    assert dry_shell_as_crab not in inland and dry_shell_cls4 not in inland
 
 
 def _seagrass_seg():
@@ -2812,6 +2816,41 @@ def test_beachcombing_records_shore_harvest_stats_and_finishes_session(tmp_path,
     assert day_doc["sessions"][0]["status"] == "completed"
 
 
+def test_shell_patrol_waits_for_yellow_and_credits_actual_ocr_species(run, blank, yellow):
+    shell = target(4, 560, 404)
+    run.detector.detect.return_value = [shell]
+    run._harvest_stats = Mock(account_key="account")
+    run._ensure_tongs = Mock(return_value=True)
+    run._level = Mock()
+    def capture():
+        assert run.rt.capture.call_count <= 8
+        run.rt.sleep(.12)
+        if run.rt.capture.call_count == 1:
+            return blank
+        if run.rt.capture.call_count == 2:
+            run.rt.press_key.assert_not_called()
+            return yellow
+        return blank
+
+    run.rt.capture.side_effect = capture
+    run.rt.ocr.side_effect = lambda *, roi, frame: (
+        _toast("获得了心鸟蛤 ×1") if run.taps and frame is blank and roi == beach.CATCH_TOAST_STACK_ROI else []
+    )
+    assert run.run()
+    assert run.taps == run.catches == 1
+    run.rt.press_key.assert_called_once_with("primary_action", post_delay=0)
+    run._harvest_stats.record_catch.assert_called_once_with("心鸟蛤", is_radiant=False, is_new=False)
+
+
+def test_late_shell_reward_does_not_credit_a_more_recent_crab(run, blank):
+    _queue_clamp(run, blank, 4)
+    run.rt.sleep(.4)
+    _queue_clamp(run, blank, 1)
+    run.rt.sleep(.4)
+    run._credit_clamp("珠贝", blank, radiant=False, new=False, dialogue=False)
+    assert [p.kind for p in run._pending_clamps] == [1]
+
+
 def test_fishing_contour_is_the_default_route():
     assert beach._Options.parse({}).contour_patrol
     assert beach._Options().contour_patrol
@@ -3085,9 +3124,10 @@ def test_contour_clock_includes_inference_while_walking_only(run, blank, motion,
     assert not run.adapter.held
 
 
-def test_fish_shadow_cannot_start_a_survey_chase(run, blank):
+@pytest.mark.parametrize("kind", [1, 4])
+def test_fish_shadow_cannot_start_a_survey_chase(run, blank, kind):
     run._pursue = Mock()
-    run.detector.detect.return_value = [target(13, 865), target(1, 865)]
+    run.detector.detect.return_value = [target(13, 865), target(kind, 865)]
     assert not run._survey_shoal("right", None)
     run._pursue.assert_not_called()
 
@@ -3917,7 +3957,7 @@ def test_level_water_rejects_false_or_blocked_bearings(run, blank, monkeypatch, 
     assert not run.adapter.held and not run.adapter.buttons
 
 
-@pytest.mark.parametrize("kind", [0, 1, 2, 3])
+@pytest.mark.parametrize("kind", [0, 1, 2, 3, 4])
 @pytest.mark.parametrize("case", ["stable", "single", "different", "dry", "deep", "below", "configured"])
 def test_faint_single_frame_honors_terrain_and_user_threshold(run, blank, kind, case):
     run.options = replace(run.options, contour_patrol=True, continuous_patrol=True,
@@ -4313,7 +4353,7 @@ def test_navigation_checks_cropped_langoustine_before_leaving_view(run, blank, m
     assert run.detector.detect.call_count == run.detector.detect_crop.call_count == 1
 
 
-@pytest.mark.parametrize("kind", [0, 1, 2, 3, 5, 6, 7, 8, 9, 10])
+@pytest.mark.parametrize("kind", range(11))
 @pytest.mark.parametrize("level", [True, False])
 def test_one_eligible_detection_starts_pursuit_on_the_original_frame(run, blank, kind, level):
     run.options = replace(run.options, contour_patrol=True, continuous_patrol=True, confidence=0.30)

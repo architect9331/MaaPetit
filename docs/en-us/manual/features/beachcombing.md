@@ -1,6 +1,6 @@
 # Coastal Patrol Auto-Beachcombing
 
-The patrol catches shrimp, crabs (including hermit crabs), sea urchins, langoustines, spiny lobsters and clawed lobsters. It ignores shells and fish shadows. It follows the outer coastal fishing route and uses tongs throughout the task.
+The patrol catches shrimp, crabs (including hermit crabs), sea urchins, shells, langoustines, spiny lobsters and clawed lobsters. It ignores fish shadows. It follows the outer coastal fishing route and uses tongs throughout the task.
 
 ## Start a patrol
 
@@ -18,7 +18,7 @@ The screenshot shows several sessions combined and a custom catch limit. The hou
 The patrol equips tongs and follows the edge of deep water from above. On open stretches it pauses after about five seconds of travel and scans from straight ahead toward the shallows. It also checks for targets while finding the route again. For large crustaceans, the patrol holds the left mouse button to sneak, pauses for warning poses and waits for the yellow tongs icon before attempting a catch.
 
 - **Detection Confidence** defaults to 25% for new targets.
-- **Rechase confidence after a clamp** defaults to 18% for matching a nearby target of the same kind after an attempt. Shrimp, crabs and sea urchins allow up to two consecutive retries. Lobsters and langoustines use a separate stealth strategy. Both fields accept whole numbers from 1 to 100. Lower thresholds can reduce misses but also increase false matches.
+- **Rechase confidence after a clamp** defaults to 18% for matching a nearby target of the same kind after an attempt. Shrimp, crabs, sea urchins and shells allow up to two consecutive retries. Lobsters and langoustines use a separate stealth strategy. Both fields accept whole numbers from 1 to 100. Lower thresholds can reduce misses but also increase false matches.
 
 Detection continues immediately after each attempt. The count increases only when the reward notification or first-catch dialog confirms the catch. If the limit has not been reached, the patrol scans nearby for more targets before returning to the outer edge in the original direction.
 

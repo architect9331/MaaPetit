@@ -328,7 +328,7 @@ class TestBeachTracking(unittest.TestCase):
         for hit in ignored:
             self.assertIsNone(vision.match_target(hit, [hit]))
             self.assertFalse(vision.in_catch_zone(hit))
-        for c in range(4):
+        for c in range(5):
             near = _target(c, 660, 415, score=0.3)
             far = _target(1, 640, 360, score=0.99)
             self.assertIs(vision.select_target([*ignored, far, near]), near)
@@ -469,7 +469,7 @@ class TestBeachTracking(unittest.TestCase):
 
     def test_excluded_classes_cannot_be_selected_or_interrupt_a_chase(self) -> None:
         crab_near = _target(1, x=640, y=460, score=0.95)
-        for kind in (4, 11, 12, 13, 14):
+        for kind in (11, 12, 13, 14):
             other = _target(kind, x=640, y=415, score=0.99)
             self.assertIsNone(vision.select_target([other]))
             self.assertIs(vision.select_target([other, crab_near]), crab_near)

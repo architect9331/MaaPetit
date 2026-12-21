@@ -2683,6 +2683,7 @@ class _BeachRun:
         # visible immediately after a second tap normally belongs to the first.
         now = task_time.monotonic()
         kinds = (
+            {4} if name.endswith(("贝", "蛤", "螺", "鲍", "蛏")) else
             {3} if "海胆" in name else {2} if "寄居蟹" in name else {1} if "蟹" in name
             else LOBSTERS if "龙虾" in name or "螯虾" in name else {0} if "虾" in name else set()
         )

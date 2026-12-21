@@ -26,9 +26,9 @@ SMALL_SEAFOOD = frozenset((0, 1, 2, 3, 4))  # shrimp, crab, hermit crab, urchin,
 FLEEING_SMALL = frozenset((0, 1, 2))        # fast fleeing small seafood -> Lead Intercept
 CRABS = frozenset((1, 2))                  # crab and hermit crab
 
-# Shells, unknown objects, fish shadows and reefs cannot start or interrupt a chase.
-PATROL_TARGETS = FLEEING_SMALL | {3} | LOBSTERS
-_CATCHABLE = SMALL_SEAFOOD | LOBSTERS
+# Acquisition, tracking and capture share the same species filter. Shells
+# and urchins are stationary, so neither needs the fleeing-target lead.
+PATROL_TARGETS = SMALL_SEAFOOD | LOBSTERS
 _MIN_IOU = 0.25
 _MAX_PROJECTION = REFERENCE_SIZE[0] / 3 + 30.0
 _MAX_RESIDUAL = 125.0
@@ -301,7 +301,7 @@ def desired_overhead_pitch(
     target: BeachDetection, *, vertical_scale: float = 1.0, max_dy: int = 540, chase_dy: int = 0,
 ) -> int:
     """Progressive overhead camera lift (positive dy -> steeper top-down) only when target is close & centered."""
-    if target.class_id not in _CATCHABLE:
+    if not is_patrol_target(target.class_id):
         return 0
     cx, cy = target.center
     if cy > 560.0 or abs(cx - REFERENCE_SIZE[0] / 2) > (360.0 if target.class_id in CLAWED_LOBSTER else 250.0):
@@ -327,7 +327,7 @@ def is_near_level_target(target: BeachDetection, *, vertical_scale: float = 1.0)
     """Gate the first downward pitch by ground contact in the oblique view."""
     x, _ = target.center
     return (
-        target.class_id in _CATCHABLE
+        is_patrol_target(target.class_id)
         and abs(x - REFERENCE_SIZE[0] / 2) <= 240
         and target.box[3] >= REFERENCE_SIZE[1] / 2 + 90 * vertical_scale
     )
@@ -392,7 +392,7 @@ def match_target(
     expected_shift: tuple[float, float] = (0.0, 0.0),
 ) -> BeachDetection | None:
     """Track from the last hit using its expected screen motion in 1280×720 px (+right, +down)."""
-    if previous.class_id not in _CATCHABLE:
+    if not is_patrol_target(previous.class_id):
         return None
     species = _species(previous.class_id)
     x1, y1, x2, y2 = previous.box
@@ -510,7 +510,7 @@ def reacquire_fast_target(
     max_radius: float = 380.0,
 ) -> BeachDetection | None:
     """Re-lock a fast-scuttling same-species target that outran `match_target`'s tight gate."""
-    if previous.class_id not in _CATCHABLE:
+    if not is_patrol_target(previous.class_id):
         return None
     species = _species(previous.class_id)
     px, py = previous.center
@@ -535,7 +535,7 @@ def desired_pitch_up(target: BeachDetection, max_up_dy: int) -> int:
 
 def in_catch_zone(target: BeachDetection) -> bool:
     """Conservative near-feet fallback when no tongs prompt is visible."""
-    return target.class_id in _CATCHABLE and math.dist(target.center, PLAYER_SCREEN_CENTER) <= _CATCH_RADIUS
+    return is_patrol_target(target.class_id) and math.dist(target.center, PLAYER_SCREEN_CENTER) <= _CATCH_RADIUS
 
 
 class TargetKalman2D:
