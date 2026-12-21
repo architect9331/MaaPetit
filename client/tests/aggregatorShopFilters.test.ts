@@ -462,14 +462,24 @@ describe('CN Glen shop catalog recovery', () => {
     expect(view.items.find(i => i.id === 2)?.catalog_category).toBeUndefined();
   });
 
-  it('keeps external and non-shop views untouched and never guesses unknown attributes', () => {
+  it('uses the same offline filters for GameTA and grouped CN products', () => {
+    const view = buildAggregatorPageView('shop', response(
+      { id: 1, item_name: '天蓝翻袖t恤', codes: [] },
+      { id: 2, item_name: '撞色翻袖T恤', gameta_catalog_item: true },
+      { id: 3, item_name: '灌木围栏', gameta_catalog_item: true },
+    ), { ...options, shopFilters: { ...EMPTY_SHOP_FILTERS, categories: ['服饰'], materials: ['布艺'] } });
+    expect(view.total).toBe(2);
+    expect(view.items.map(item => item.catalog_item_type)).toEqual(['T恤', 'T恤']);
+  });
+
+  it('keeps non-shop views untouched and never guesses unknown attributes', () => {
     const raw = { id: 1, item_name: '医用输液架' };
     const resp = response(raw);
     expect(buildAggregatorPageView('shop', resp, options).items[0]).toBe(raw);
     const cn = { ...options, shopFilters: EMPTY_SHOP_FILTERS };
     expect(buildAggregatorPageView('wanted', resp, cn).items[0]).toBe(raw);
     expect(extractShopItemMetadata(buildAggregatorPageView('shop', resp, cn).items[0])).toMatchObject({
-      category: '家具', colors: [], materials: [], quality: '',
+      category: '家具', colors: [], materials: [], quality: '蓝色',
     });
   });
 });

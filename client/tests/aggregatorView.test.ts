@@ -287,17 +287,6 @@ describe('five language completeness', () => {
   });
 });
 
-it('groups matching shop records before counting and slicing the local page', () => {
-  const items = ['灯', '椅', '灯'].map((item_name, id) => ({ id, item_name, star_code: 'ABCD100' + id }));
-  const result = buildAggregatorPageView('shop', { data: { items, pagination: { page: 1, limit: 3, total: 3 } } } as AggregatorFetchResponse<{ items: typeof items; pagination: { page: number; limit: number; total: number } }>, {
-    page: 1, limit: 1, localOrder: 'recent', now, localSearchPaginated: true, groupShopSample: true,
-  });
-  expect(result.total).toBe(2);
-  expect(result.totalPages).toBe(2);
-  expect(result.items[0].codes?.map(row => row.id)).toEqual([0, 2]);
-  expect(result.items[0].seller_count).toBeUndefined();
-});
-
 it('pages within the first grouped batch without losing the upstream product count', () => {
   const items = Array.from({ length: 100 }, (_, i) => ({ id: i, item_name: String(i), seller_count: 100 - i }));
   const data = { items, grouped: true, pagination: { page: 1, limit: 100, total: 874 } };

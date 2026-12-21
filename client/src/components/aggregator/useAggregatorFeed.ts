@@ -6,7 +6,6 @@ import { scheduleResetReload } from './resetScheduler';
 
 export const LOCAL_SEARCH_PAGE_LIMIT = 50;
 export const LOCAL_SEARCH_MAX_PAGES = 20;
-export const SHOP_FILTER_MAX_PAGES = 6;
 
 export interface UseAggregatorFeedOptions {
   /** Aggregate upstream pages for client-side search/filtering & re-pagination. */

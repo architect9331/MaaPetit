@@ -23,7 +23,7 @@ import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_OWNER_ENDPOINT, FEAT
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
-import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, SHOP_FILTER_MAX_PAGES, useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
+import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import type { TabRailItem } from './ui/TabRail';
@@ -174,12 +174,8 @@ export default function AggregatorPage() {
       setPage(1);
     }
   }, [isExternalSource, channel]);
-  // Grouped products omit the colour, material and style fields used by the detailed filter.
-  const hasShopFilters = !isExternalSource && channel === 'shop' && hasActiveShopFilters(shopFilters);
-  const needsListingTags = shopFilters.itemTypes.length || shopFilters.colors.length
-    || shopFilters.styles.length || shopFilters.materials.length || shopFilters.qualities.length;
-  const shopAggregatedFilter = !isExternalSource && channel === 'shop' && (shopFilterOpen || Boolean(needsListingTags));
-  const useShopCatalog = channel === 'shop' && !shopAggregatedFilter;
+  const useShopCatalog = channel === 'shop';
+  const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
   const byName: SortField<LocalItemOrder> = {
     label: t('sorting.name'), value: 'name', direction: 'asc', reverse: 'nameDesc',
   };
@@ -224,9 +220,9 @@ export default function AggregatorPage() {
   const habitatLocalPinyin = !isExternalSource && channel === 'shop' && habitat && localPinyinSearch;
   // Browse the first CN batch immediately. Only request the remaining pages for
   // a global operation or when navigation goes beyond the cached batch.
-  const fullCatalog = useShopCatalog && (isExternalSource || hasShopFilters || localPinyinSearch
+  const fullCatalog = useShopCatalog && (isExternalSource || shopFilterOpen || hasShopFilters || localPinyinSearch
     || selectedOrder !== 'recent' || page * limit > 100);
-  const aggregateAllPages = localSearchActive || shopAggregatedFilter || fullCatalog;
+  const aggregateAllPages = localSearchActive || fullCatalog;
   const localSearchPaginated = aggregateAllPages || habitatLocalPinyin;
   const fetchPage = useShopCatalog || localSearchPaginated ? 1 : page;
   const fetchLimit = useShopCatalog ? (isExternalSource ? 1000 : 100)
@@ -248,7 +244,7 @@ export default function AggregatorPage() {
   }), [channel, fetchPage, fetchLimit, sendServerSearch, fetchSearch, habitat, crop, order, flower, isExternalSource, aggregatorSource, useShopCatalog]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: fullCatalog ? LOCAL_SEARCH_MAX_PAGES : externalLocalSearch ? 80 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
+    maxPages: externalLocalSearch && !useShopCatalog ? 80 : LOCAL_SEARCH_MAX_PAGES,
     preserveSearch: channel === 'shop' && sendServerSearch,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
@@ -274,16 +270,15 @@ export default function AggregatorPage() {
   const { baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
-      shopFilters: !isExternalSource && channel === 'shop' ? shopFilters : undefined,
+      shopFilters: useShopCatalog ? shopFilters : undefined,
       localOrder,
       page,
       limit,
       localSearchPaginated: effectiveLocalSearchPaginated,
-      groupShopSample: shopAggregatedFilter && effectiveLocalSearchPaginated,
       now: feed.now,
       language: i18n.language,
     }),
-    [channel, displayResponse, clientSearch, isExternalSource, shopFilters, localOrder, page, limit, shopAggregatedFilter, effectiveLocalSearchPaginated, feed.now, i18n.language],
+    [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, page, limit, effectiveLocalSearchPaginated, feed.now, i18n.language],
   );
   useEffect(() => {
     if (channel !== 'shop' || isExternalSource) {
@@ -300,19 +295,19 @@ export default function AggregatorPage() {
         : { scopeKey: shopScopeKey, response: null, items: [], aggregated: false }));
     }
   }, [channel, isExternalSource, shopScopeKey, response, baseItems, feed.aggregated]);
-  const facetSourceItems = !isExternalSource && channel === 'shop'
+  const facetSourceItems = useShopCatalog
     ? (response ? baseItems : shopSnapshot.scopeKey === shopScopeKey ? shopSnapshot.items : [])
     : [];
-  const pruneSourceItems = !isExternalSource && channel === 'shop' && response && (!shopAggregatedFilter || feed.aggregated)
+  const pruneSourceItems = useShopCatalog && response
     ? baseItems
     : [];
   const shopFacets = useMemo(
-    () => (!isExternalSource && channel === 'shop'
+    () => (useShopCatalog
       ? collectAggregatorShopFacets(facetSourceItems, shopFilters, {
         defaultCategories: !debounced && !habitat && !(response && feed.aggregated) ? CORE_SHOP_CATEGORIES : undefined,
       })
       : EMPTY_SHOP_FACETS),
-    [isExternalSource, channel, facetSourceItems, shopFilters, debounced, habitat, response, feed.aggregated],
+    [useShopCatalog, facetSourceItems, shopFilters, debounced, habitat, response, feed.aggregated],
   );
   const shopScannedCount = response?.data.items?.length ?? 0;
   const shopUpstreamTotal = Number(response?.data.pagination?.upstreamTotal ?? response?.data.pagination?.total ?? shopScannedCount);
@@ -952,13 +947,13 @@ export default function AggregatorPage() {
       </div>
       )}
 
-      {!isExternalSource && channel === 'shop' && (
+      {useShopCatalog && (
         <AggregatorShopFilterBar
           filters={shopFilters}
           facets={shopFacets}
           expanded={shopFilterOpen}
           isMobile={isMobile}
-          loading={(shopAggregatedFilter || fullCatalog) && (feed.loading || !feed.aggregated)}
+          loading={fullCatalog && (feed.loading || !feed.aggregated)}
           aggregated={Boolean(response && feed.aggregated)}
           scannedCount={shopScannedCount}
           upstreamTotal={shopUpstreamTotal}
