@@ -47,6 +47,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Galactic Bazaar · Daily Social",
     },
     BuiltinTask {
+        key: "open_meteors",
+        entry: "MaaPetit_OpenMeteors",
+        zh: "自动打开流星",
+        en: "Auto Open Meteors",
+    },
+    BuiltinTask {
         key: "auto_recovery",
         entry: "MaaPetit_AutoRecovery",
         zh: "自动复位",
@@ -81,6 +87,12 @@ const ORDINARY: &[BuiltinTask] = &[
         entry: "MaaPetit_CookingRecipeScanNext",
         zh: "扫描料理菜谱（重构版）",
         en: "Scan Cooking Recipes (Refactored)",
+    },
+    BuiltinTask {
+        key: "auto_cook_next",
+        entry: "MaaPetit_AutoCookNext",
+        zh: "自动做菜（重构版）",
+        en: "Auto-Cooking (Refactored)",
     },
     BuiltinTask {
         key: "shop_bulk_buy",

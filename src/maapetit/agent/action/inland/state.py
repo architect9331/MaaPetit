@@ -5,6 +5,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Literal
 from maapetit.agent.coastal_vision import AimResult, FishShadow, RouteRecast
+from maapetit.agent.fishing_bite import BiteSessionStats
 from maapetit.agent.fishing_shared import FishingEatMetrics
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_fishing_vision import INLAND_LOWER_READY_MIN_Y, INLAND_READY_MAX_DIST_PX
@@ -88,6 +89,7 @@ class _SessionCounters:
     stop_reason: str = ""
     telemetry_stop_reason: str = ""
     eat_metrics: FishingEatMetrics = field(default_factory=FishingEatMetrics)
+    bite_stats: BiteSessionStats = field(default_factory=BiteSessionStats)
     range_retry: RouteRecast | None = None
     flick_window: _PondAimWindow = field(default_factory=_PondAimWindow)
     hud_recheck_false_stops: int = 0
