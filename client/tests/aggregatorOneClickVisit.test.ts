@@ -1,4 +1,4 @@
-import { sampleCodes } from '../src/components/aggregator/SellerCodes';
+import { shuffleCodes } from '../src/components/aggregator/SellerCodes';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -289,12 +289,12 @@ describe('AggregatorPage one-click star visit button and status', () => {
   });
 });
 
-it('samples distinct codes without replacing the original seller order', () => {
+it('shuffles all distinct codes without changing the original seller order', () => {
   const items = ['ab12cd34', 'AB12CD34', '', 'EF56GH78', 'JKLM9012'].map((star_code, id) => ({ id, star_code }));
-  const random = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0);
   try {
-    expect(sampleCodes(items)).toEqual(['JKLM9012', 'EF56GH78']);
-    expect(sampleCodes(items.slice(0, 3))).toEqual(['AB12CD34']);
+    expect(shuffleCodes(items)).toEqual(['EF56GH78', 'JKLM9012', 'AB12CD34']);
+    expect(shuffleCodes(items.slice(0, 3))).toEqual(['AB12CD34']);
     expect(items[0].star_code).toBe('ab12cd34');
   } finally {
     random.mockRestore();

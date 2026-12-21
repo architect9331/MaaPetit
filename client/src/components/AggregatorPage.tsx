@@ -615,10 +615,8 @@ export default function AggregatorPage() {
       {note && <p className="text-xs leading-relaxed text-text-muted whitespace-pre-wrap break-words line-clamp-2 lg:line-clamp-3">{note}</p>}
     </>;
   };
-  const codeControl = (code: string, { targetLabel, active = true, preview = false }: { targetLabel?: string; active?: boolean; preview?: boolean } = {}) => (
-    <span className={preview
-      ? 'inline-flex items-center text-accent [&_button]:px-0 [&_button]:gap-0.5 [&_button]:rounded-md [&_button]:border-0 [&_button]:min-w-[22px] tracking-tight'
-      : 'inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden'}>
+  const codeControl = (code: string, { targetLabel, active = true }: { targetLabel?: string; active?: boolean } = {}) => (
+    <span className="inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden">
       <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
         data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
         <Copy className="size-3 shrink-0" /><span className="font-mono truncate">{code}</span>
@@ -627,7 +625,6 @@ export default function AggregatorPage() {
         starVisit={starVisit} availability={starVisitAvailability} />
     </span>
   );
-  const previewCode = (code: string) => codeControl(code, { preview: true });
   const copyUid = (uid: string) => (
     <button type="button" className="text-xs font-mono text-text-muted hover:text-accent transition-colors"
       data-mp-tooltip={t('aggregator.copyUid')} onClick={() => void copy(uid)}>UID {maskUid(uid)}</button>
@@ -849,7 +846,7 @@ export default function AggregatorPage() {
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
-          renderCode={previewCode} reminders={isDesktopRuntime ? subscriptions : []}
+          renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
           onSaveReminders={saveSubscriptions}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
@@ -1004,7 +1001,7 @@ export default function AggregatorPage() {
                 {itemActions(seller, false, update)}
               </>} source={aggregatorSource} view={view}
               nameOf={itemName} actions={itemActions}
-              renderCode={previewCode} />
+              renderCode={codeControl} />
           : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = !activeStatus(item);

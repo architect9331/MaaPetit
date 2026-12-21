@@ -11,17 +11,13 @@ import { appendSellers, fetchSellers, previewSellers, type Sellers } from './sho
 
 export type CodeRenderer = (code: string) => ReactNode;
 
-function sellerCodes(items: AggregatorItem[]) {
-  return [...new Set(items.map(row => getItemStarCode(row).toUpperCase()).filter(Boolean))];
-}
-
-export function sampleCodes(items: AggregatorItem[]) {
-  const codes = sellerCodes(items);
-  const sample: string[] = [];
-  while (codes.length && sample.length < 2) {
-    sample.push(...codes.splice(Math.floor(Math.random() * codes.length), 1));
+export function shuffleCodes(items: AggregatorItem[]) {
+  const codes = [...new Set(items.map(row => getItemStarCode(row).toUpperCase()).filter(Boolean))];
+  for (let i = codes.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [codes[i], codes[j]] = [codes[j], codes[i]];
   }
-  return sample;
+  return codes;
 }
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
@@ -40,7 +36,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   const activated = useRef(false);
   const pending = useRef<Promise<Sellers> | null>(null);
   const [sellers, setSellers] = useState(() => previewSellers(item));
-  const [sample, setSample] = useState(() => sampleCodes(sellers.rows));
+  const [codes, setCodes] = useState(() => shuffleCodes(sellers.rows));
   const [visible, setVisible] = useState(20);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -83,7 +79,8 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
       const page = await request;
       if (pending.current !== request) return;
       setSellers(current => ({ rows: appendSellers(current.rows, page.rows, name), nextOffset: page.nextOffset }));
-      if (!sample.length) setSample(sampleCodes(page.rows));
+      const incoming = shuffleCodes(page.rows);
+      setCodes(current => [...new Set([...current, ...incoming])]);
       if (rows.length) setVisible(count => count + 20);
     } catch (cause) {
       if (pending.current === request) setError(getAggregatorErrorKey(cause));
@@ -107,9 +104,10 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   return <>
     <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
       <div className="flex min-h-9 items-center">
-        {sample.length ? <>
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-            {sample.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
+        {codes.length ? <>
+          <div data-tab-wheel-scroll="true"
+            className="me-1 flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+            {codes.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
           </div>
           <button type="button" ref={anchor}
             className="ms-auto -me-1 h-8 inline-flex shrink-0 items-center gap-1 px-1.5 rounded-md text-caption text-text-secondary hover:text-text-primary hover:bg-bg-hover"
