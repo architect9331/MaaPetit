@@ -10,11 +10,12 @@ pub(super) struct Plan {
     enabled_at: u64,
     event_at: Option<u64>,
     channels: HashMap<String, (u64, String)>,
+    ordered: Vec<String>,
     desktop: Option<NotificationConfig>,
     weixin: Option<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(super) struct Recipient {
     id: String,
     #[serde(rename = "type")]
@@ -52,10 +53,12 @@ impl Plan {
             return None;
         }
         let weixin = weixin();
+        let mut ordered = Vec::new();
         let channels: HashMap<_, _> = notification_channels(notification)
             .filter_map(|(id, raw)| {
                 let target = channel(&id, raw, config.loaded_project_name())?;
                 let revision = snapshot.notification_channel_revision(&id);
+                ordered.push(id.clone());
                 Some((id, (revision, target.kind)))
             })
             .collect();
@@ -69,13 +72,15 @@ impl Plan {
             event_at: preference.map(|key| snapshot.notification_switch_revision(key)),
             desktop,
             channels,
+            ordered,
             weixin,
         })
     }
 
     pub(super) fn recipients(&self) -> Vec<Recipient> {
-        self.channels
+        self.ordered
             .iter()
+            .filter_map(|key| self.channels.get(key).map(|grant| (key, grant)))
             .map(|(key, (_, kind))| Recipient {
                 id: channel_id(key),
                 kind: kind.clone(),
@@ -172,11 +177,9 @@ impl Plan {
     }
 
     fn unchanged(&self, snapshot: &Snapshot, key: &str) -> bool {
-        self.channels.get(key).is_some_and(|(revision, _)| {
-            *revision == snapshot.notification_channel_revision(key)
-                && (*revision != 0
-                    || notification_channels(notification(snapshot)).any(|(id, _)| id == key))
-        })
+        self.channels
+            .get(key)
+            .is_some_and(|(revision, _)| snapshot.notification_channel_current(key, *revision))
     }
 }
 
@@ -546,4 +549,29 @@ mod tests {
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn history_limit_does_not_reduce_or_reorder_planned_channels() {
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(root.path(), root.path());
+        let configs: Vec<_> = (0..65).map(|i| json!({
+            "id":format!("slot-{i}"), "type":"customWebhook",
+            "url":"http://127.0.0.1:1", "body":"{}"
+        })).collect();
+        config.commit(0, json!({
+            "version":"1.0", "instances":[],
+            "settings":{"externalNotification":{"delivery":{"enable":true},"configs":configs}}
+        })).unwrap();
+        let snapshot = config.snapshot();
+        let mut plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
+        plan.desktop = None;
+        let recipients = plan.recipients();
+        let targets = plan.resolve_with_weixin(&config, &snapshot, || None, |_| true);
+        assert_eq!(recipients.len(), 65);
+        assert_eq!(targets.len(), 65);
+        for (index, (recipient, (target, _))) in recipients.iter().zip(targets).enumerate() {
+            assert_eq!(recipient.id, format!("slot-{index}"));
+            assert_eq!(target.id, recipient.id);
+        }
+    }
+
 }

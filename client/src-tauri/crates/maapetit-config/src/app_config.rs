@@ -72,6 +72,15 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    fn load_initial(&mut self, value: Value) {
+        self.notification = crate::notification_revisions::NotificationRevisions::initial(&value);
+        self.value = Arc::new(value);
+    }
+
+    pub fn notification_channel_current(&self, key: &str, revision: u64) -> bool {
+        self.notification.contains_channel(key) && self.notification.channel(key) == revision
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }
@@ -418,7 +427,7 @@ impl AppConfigState {
                                 self.config
                                     .lock()
                                     .unwrap_or_else(PoisonError::into_inner)
-                                    .value = Arc::new(config);
+                                    .load_initial(config);
                                 return;
                             }
                             Ok(_) => {
@@ -443,7 +452,7 @@ impl AppConfigState {
                 self.config
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .value = Arc::new(recovered);
+                    .load_initial(recovered);
                 return;
             }
         } else {
@@ -457,7 +466,7 @@ impl AppConfigState {
         self.config
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .value = Arc::new(default_config());
+            .load_initial(default_config());
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。

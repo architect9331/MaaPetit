@@ -17,19 +17,26 @@ pub fn preference(delivery: &Value, key: &str) -> bool {
 
 pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> {
     let configs = notification["configs"].as_array().into_iter().flatten();
-    configs
-        .clone()
+    // Index the physical slots once. Project from the borrowed snapshot in
+    // source order, retaining gaps for invalid and ambiguous channel IDs.
+    let mut counts = HashMap::new();
+    let slots: Vec<_> = configs.inspect(|channel| {
+        if let Some(id) = channel["id"].as_str().filter(|id| !id.is_empty()) {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
+    }).collect();
+    slots.into_iter()
         .enumerate()
         .filter_map(move |(index, channel)| {
             let id = channel["id"].as_str().filter(|id| !id.is_empty());
             let key = match id {
-                Some(id) if configs.clone().filter(|other| other["id"] == id).count() == 1 => {
+                Some(id) if counts.get(id) == Some(&1) => {
                     format!("id:{id}")
                 }
                 Some(_) => return None,
                 None => format!("legacy:{index}"),
             };
-            Some((key, channel))
+            channel.as_object().map(|_| (key, channel))
         })
 }
 
@@ -137,6 +144,19 @@ impl NotificationRevisions {
             .max(self.switch("enable"))
     }
 
+    pub(crate) fn initial(value: &Value) -> Self {
+        Self {
+            channels: channels(&value["settings"]["externalNotification"])
+                .map(|(key, _)| (key, 0))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn contains_channel(&self, key: &str) -> bool {
+        self.channels.contains_key(key)
+    }
+
     pub(crate) fn advance(
         &self,
         previous: &Value,
@@ -157,6 +177,13 @@ impl NotificationRevisions {
         // Compare the persisted configuration without keeping a second copy of credentials.
         let previous = &previous["settings"]["externalNotification"];
         let next = &next["settings"]["externalNotification"];
+        // Task revisions still advance on non-notification saves. Avoid
+        // reopening credentials or recomputing any unchanged grants.
+        if previous == next {
+            let mut retained = self.clone();
+            retained.tasks = tasks;
+            return retained;
+        }
         let before: HashMap<_, _> = channels(previous).collect();
         let same_fields = |a: &Value, b: &Value| {
             if let (Some(a), Some(b)) = (a.as_object(), b.as_object()) {
@@ -511,4 +538,32 @@ mod tests {
         let after_re_on = after_off.advance(&query_only, &with_control, "project", 13);
         assert_eq!(after_re_on.bot_authorization(), 13);
     }
+    #[test]
+    fn ordered_slots_drop_all_duplicates_and_preserve_legacy_positions() {
+        for count in [0, 1, 65] {
+            let configs: Vec<_> = (0..count).map(|i| json!({"id":i.to_string()})).collect();
+            let value = json!({"configs":configs});
+            let keys: Vec<_> = channels(&value).map(|(key, _)| key).collect();
+            assert_eq!(keys, (0..count).map(|i| format!("id:{i}")).collect::<Vec<_>>());
+        }
+        let value = json!({"configs":[{"id":"a"},{"id":"b"},{},{"id":"a"},{"id":"b"},{"id":"a"},{"id":"z"}]});
+        assert_eq!(channels(&value).map(|(key, _)| key).collect::<Vec<_>>(), ["legacy:2", "id:z"]);
+    }
+
+    #[test]
+    fn initial_zero_grants_are_revoked_by_removal_and_legacy_reordering() {
+        let a = json!({"url":"a"});
+        let b = json!({"url":"b"});
+        let old = config(json!({}), vec![a.clone(), b.clone(), json!({"id":"x"})]);
+        let new = config(json!({}), vec![b, a]);
+        let initial = NotificationRevisions::initial(&old);
+        let same = initial.advance(&old, &old, "", 1);
+        assert!(same.contains_channel("id:x"));
+        assert_eq!(same.channel("id:x"), 0);
+        let changed = same.advance(&old, &new, "", 2);
+        assert!(!changed.contains_channel("id:x"));
+        assert_eq!(changed.channel("legacy:0"), 2);
+        assert_eq!(changed.channel("legacy:1"), 2);
+    }
+
 }
