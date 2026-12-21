@@ -8,8 +8,8 @@ import {
   buildStartGameLaunchCommand,
   getStartGameTimeoutSeconds,
   isStartGameTaskName,
-  normalizeLegacyTaskName,
 } from '@/utils/startGameTask';
+import { migrateSavedTask, normalizeLegacyTaskName } from '@/utils/taskMigration';
 import {
   buildTabConfigExportText,
   importTabConfigFromText,
@@ -448,4 +448,16 @@ describe('startGameTask helpers & legacy migration', () => {
       { name: 'close_game', enabled: false },
     ]);
   });
+});
+
+it('preserves Glenn fish protections and existing canonical values on import', () => {
+  const task = migrateSavedTask({
+    id: 'fish', enabled: true, taskName: 'glen_auto_select_daily_fish',
+    optionValues: { GlenSell_ReserveCount: { type: 'input', values: { reserve_count: '3' } } },
+    collapsedOptions: { GlenSell_QuotaMode: true, GlennSell_QuotaMode: false },
+  });
+  expect(task.taskName).toBe('glenn_auto_select_daily_fish');
+  expect(task.optionValues).toEqual({ GlennSell_ReserveCount: { type: 'input', values: { reserve_count: '3' } } });
+  expect(task.collapsedOptions).toEqual({ GlennSell_QuotaMode: false });
+  expect(migrateSavedTask(task)).toEqual(task);
 });

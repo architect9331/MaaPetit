@@ -24,7 +24,7 @@ import {
   isPretaskName,
   resolveCompatTaskDef,
 } from '@/types/pretasks';
-import { normalizeLegacyTaskName } from '@/utils/startGameTask';
+import { migrateGlennOptions, normalizeLegacyTaskName } from '@/utils/taskMigration';
 import { loggers } from '@/utils/logger';
 import { patchWebUILayout } from '@/services/appearanceStorage';
 import { isTauri } from '@/utils/paths';
@@ -341,7 +341,8 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
 
         // 用预设值覆盖
         if (presetTask.option && pi.option) {
-          for (const [optionKey, presetValue] of Object.entries(presetTask.option)) {
+          for (const [optionKey, presetValue] of Object.entries(normalizedName === 'glenn_auto_select_daily_fish'
+            ? migrateGlennOptions(presetTask.option) : presetTask.option)) {
             const converted = convertPresetOptionValue(optionKey, presetValue, pi.option);
             if (converted) {
               optionValues[optionKey] = converted;

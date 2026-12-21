@@ -15,7 +15,7 @@ import { generateId, initializeAllOptionValues, sanitizeOptionValues } from '@/s
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
-import { normalizeLegacyTaskName } from '@/utils/startGameTask';
+import { migrateSavedTask } from '@/utils/taskMigration';
 import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 import { toast } from 'sonner';
 
@@ -153,16 +153,16 @@ function decodeOptionValue(w: WireOptionValue): OptionValue {
 }
 
 function decodeTask(w: WireTask): SavedTask {
-  return {
+  return migrateSavedTask({
     id: w.i,
-    taskName: normalizeLegacyTaskName(w.tn),
+    taskName: w.tn,
     customName: w.cn,
     enabled: w.e,
     enabledByController: w.ec,
     optionValues: Object.fromEntries(
       Object.entries(w.ov).map(([k, v]) => [k, decodeOptionValue(v)]),
     ),
-  };
+  });
 }
 
 function decodeAction(w: WireAction): ActionConfig {
@@ -477,8 +477,9 @@ export function materializeImportedTabTasks(
   };
 
   const materialized = tasks
+    .map(migrateSavedTask)
     .map((task) => {
-      const normalizedTaskName = normalizeLegacyTaskName(task.taskName);
+      const normalizedTaskName = task.taskName;
       const taskDef = mergedDefs.find((def) => def.name === normalizedTaskName);
       if (!taskDef) {
         loggers.config.warn(
