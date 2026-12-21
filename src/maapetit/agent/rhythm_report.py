@@ -27,7 +27,10 @@ Failure codes
   chart.
 - ``card_dropped``: the song card's charts kept misfitting and were dropped.
 - ``unplanned_after_lock``: a round after the chart locked had no chart plan.
-- ``early_end``: the session ended on silence while a chart was locked, before its end.
+- ``early_end``: the session ended on silence (no phase, no banner) while a chart was
+  locked, before the round that plays the locked chart's last round. Vision ends every
+  session that way (only audio ends one at the chart's end), so a session that got to that
+  round, planned or not, did not end early.
 - ``empty_rounds``: a round had nothing to press.
 - ``late_skips``: presses were skipped because their time had passed.
 - ``tap_failed``: key presses could not be sent.
@@ -78,6 +81,8 @@ class RhythmSessionReport:
     charts: bool = False                  # a chart library was there to align to
     locked_chart: int | None = None       # the library number of the chart that locked
     lock_round: int | None = None         # the session round it locked in
+    # The session round that plays the locked chart's last round, by its latest plan.
+    chart_end_round: int | None = None
     chart_rounds: int = 0                 # rounds pressed from a chart plan
     detected_rounds: int = 0              # rounds pressed from detected notes
     empty_rounds: int = 0                 # rounds with nothing to press
@@ -113,6 +118,7 @@ class RhythmSessionReport:
             if self.lock_round is None:
                 self.lock_round = round_no
                 self.locked_chart = plan.chart.number
+            self.chart_end_round = round_no + len(plan.chart.rounds) - 1 - plan.chart_round
             self.max_correction_ms = max(self.max_correction_ms, abs(plan.correction) * 1000.0)
         if plan.conflict:
             self.conflicts += 1
@@ -151,7 +157,10 @@ class RhythmSessionReport:
             out.append("card_dropped")
         if self.unplanned_after_lock:
             out.append("unplanned_after_lock")
-        if self.lock_round is not None and self.end in ("no_phase", "no_banner"):
+        if (
+            self.chart_end_round is not None and rounds < self.chart_end_round
+            and self.end in ("no_phase", "no_banner")
+        ):
             out.append("early_end")
         if self.empty_rounds:
             out.append("empty_rounds")

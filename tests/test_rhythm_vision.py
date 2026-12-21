@@ -2191,6 +2191,22 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
         first_round = len(c.rounds[0].notes)
         self.assert_pressed(presses, controller, range(first_round, len(presses)))
 
+    def test_a_whole_locked_session_reports_no_failure(self) -> None:
+        # Vision ends on the no-banner timeout after the last round: with the chart locked and
+        # every round pressed from it, the session played cleanly and sends nothing.
+        c = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
+        card = SongCard(numbers=(3,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, _logs, res = self._run(c, rounds=len(c.rounds), entry=0.40, card=card)
+
+        self.assert_pressed(presses, controller, range(len(presses)))
+        report = res.report
+        self.assertEqual((res.outcome, report.end, res.rounds), ("completed", "no_banner", len(c.rounds)))
+        self.assertIsNotNone(report.lock_round)
+        self.assertEqual(report.failures(res.outcome, res.rounds), [])
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=60.0))
+        self.assertEqual(report.chart_end_round, len(c.rounds))
+
 
 class TestAssistRhythmAudioCleanup(unittest.TestCase):
     def test_the_assist_releases_the_keys_when_stopping_the_audio_fails(self) -> None:

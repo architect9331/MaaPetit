@@ -16,13 +16,16 @@ from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent.rhythm_chart_tracker import PlanNote, Rejection, RoundPlan
 from tests.test_resident_auto_jump import START, _flat_frame, _make_exp, _run_case
 
-_CHART = rc.load_library().charts[2]   # 03 星空漫游指北·困难
+_LIBRARY = rc.load_library()
+_CHART = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
 
 
 def _plan(*, locked: bool = True, conflict: bool = False, correction: float = 0.0,
-          heard: tuple[bool, ...] = (True, True)) -> RoundPlan:
+          heard: tuple[bool, ...] = (True, True), chart: rc.Chart = _CHART, chart_round: int = 4,
+          first: int = 0) -> RoundPlan:
+    """A plan for ``chart_round`` of ``chart``, whose tracker round 0 played chart round ``first``."""
     return RoundPlan(
-        chart=_CHART, chart_round=4, tracker_round=4, listen=100.0, bar=1.6,
+        chart=chart, chart_round=chart_round, tracker_round=chart_round - first, listen=100.0, bar=1.6,
         notes=[PlanNote(slot, cls, 100.0 + (slot + rc.SLOT_OFFSET) * 0.1, key, heard=h)
                for slot, cls, key, h in zip((0, 4), "XY", "AW", heard)],
         locked=locked, provisional=False, lead=12.0, misses=0, extras=0, candidates=1,
@@ -105,6 +108,38 @@ class TestReportFailures(unittest.TestCase):
                 event = _event(report, outcome, rounds)
                 assert event is not None
                 self.assertEqual(event["failures"], [code])
+
+    def test_a_session_that_got_to_the_charts_last_round_did_not_end_early(self) -> None:
+        # Vision ends every session on the no-banner timeout: a session locked from round 1
+        # that played the chart's last round sends nothing, also when that round was pressed
+        # from its poses (its plan matched none of them: only that is reported).
+        rounds = len(_CHART.rounds)
+        for last_planned in (True, False):
+            with self.subTest(last_planned=last_planned):
+                report = rr.RhythmSessionReport(charts=True, card="chart", end="no_banner")
+                for round_no in range(1, rounds + 1):
+                    if round_no < rounds or last_planned:
+                        report.note_plan(round_no, _plan(chart_round=round_no - 1))
+                    else:
+                        report.note_detected(_rejection("unmatched"))
+                    report.note_press(0.002, 0.001)
+                if last_planned:
+                    self.assertIsNone(_event(report, rounds=rounds))
+                else:
+                    self.assertEqual(report.failures("completed", rounds), ["unplanned_after_lock"])
+                self.assertEqual(report.chart_end_round, rounds)
+
+    def test_a_session_that_ended_before_the_charts_last_round_ended_early(self) -> None:
+        # Locked from session round 3, which played R07 (round 1 played R05): R13, the chart's
+        # last round, comes in round 9.
+        for end in ("no_banner", "no_phase"):
+            with self.subTest(end=end):
+                report = rr.RhythmSessionReport(charts=True, end=end)
+                for round_no in range(3, 9):
+                    report.note_plan(round_no, _plan(chart_round=round_no + 3, first=4))
+                self.assertEqual(report.chart_end_round, 9)
+                self.assertEqual(report.failures("completed", 8), ["early_end"])
+                self.assertEqual(report.failures("completed", 9), [])
 
     def test_a_press_inside_the_lag_limit_is_no_failure(self) -> None:
         report = _clean_audio_report()
