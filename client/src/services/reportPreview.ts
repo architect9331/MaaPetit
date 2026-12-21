@@ -1,7 +1,6 @@
 import { detectSystemLanguage } from '@/i18n';
 import { reportPreview as render } from '@/notifications/reportPreview';
 
-export { reportMarkdownPreview } from '@/notifications/reportPreview';
 export { uiLanguage as catchPreviewLanguage } from '@/i18n';
 
 // Match the two template families in maapetit_app::report, independently of UI translations.

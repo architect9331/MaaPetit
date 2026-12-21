@@ -27,7 +27,7 @@ import { useDesktopNotification } from './notification/useDesktopNotification';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportMarkdownPreview, reportPreview } from '@/services/reportPreview';
+import { reportPreview } from '@/services/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
@@ -360,7 +360,7 @@ export function NotificationSection() {
               <figcaption className="sr-only">{label}</figcaption>
               <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
                 {previewFormat === 'markdown' ? (
-                  <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+                  <QqMarkdownPreview markdown={example.markdown} />
                 ) : (
                   <pre className="whitespace-pre-wrap break-words font-sans">
                     {previewFormat === 'json'

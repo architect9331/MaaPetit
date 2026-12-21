@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
+import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
@@ -410,7 +410,7 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
 it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports without leaking QQ markup', detail => {
   for (const include of [true, false]) {
     const failure = reportPreview('zh-CN', detail, include);
-    const md = reportMarkdownPreview(failure);
+    const md = failure.markdown;
     expect(md).toContain('❌');
     expect(md).toContain('：#2 领取飞件箱');
     expect(md).toContain('：#1 星空街市绕桥自动钓鱼');
@@ -418,27 +418,25 @@ it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports withou
     expect(failure.content).toContain('：#1 星空街市绕桥自动钓鱼');
     const english = reportPreview('en-US', detail, include);
     expect(english.content).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
-    expect(reportMarkdownPreview(english)).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(english.markdown).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
     expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
     expect(md.includes('进食 2 次')).toBe(include);
     expect(failure.content.includes('进食 2 次')).toBe(include);
   }
 });
 
-it('formats QQ Markdown previews with host layouts and line-start escaping', () => {
-  expect(reportMarkdownPreview({ title: '[Report] *today*', content: '# Heading\nJob #1\nMaaPetit 敬上' }))
-    .toBe('**\\[Report\\] \\*today\\***\n\n\\# Heading\nJob #1\nMaaPetit 敬上');
+it('uses host-rendered QQ Markdown for each report layout', () => {
   for (const event of ['progress', 'failure'] as const) {
     const detailed = reportPreview('zh-CN', 'detailed', true, event);
-    const md = reportMarkdownPreview(detailed);
+    const md = detailed.markdown;
     expect(md).toMatch(/^### /);
     expect(md).not.toContain('\\#');
     expect(md).toMatch(/\n\nMaaPetit 敬上$/);
     const compact = reportPreview('zh-CN', 'compact', true, event);
-    expect(reportMarkdownPreview(compact)).toMatch(/\n\nMaaPetit 敬上$/);
+    expect(compact.markdown).toMatch(/\n\nMaaPetit 敬上$/);
   }
   const rendered = renderToStaticMarkup(createElement(QqMarkdownPreview, {
-    markdown: reportMarkdownPreview(reportPreview('zh-CN', 'detailed', true, 'failure')),
+    markdown: reportPreview('zh-CN', 'detailed', true, 'failure').markdown,
   }));
   expect(rendered).toContain('<blockquote');
   expect(rendered).toContain('<hr');
