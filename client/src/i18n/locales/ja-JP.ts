@@ -1370,6 +1370,7 @@ export default {
     directmlSaved: '保存済みの GPU',
     directmlFailed: 'GPU 一覧を取得できません。更新してもう一度お試しください。',
     directmlAuto: '自動選択',
+    directmlIndirectDisplay: '仮想/間接ディスプレイ',
     directmlMissing: '指定した GPU が使用できないため CPU に切り替えます',
     directmlEmpty: 'ハードウェア GPU が見つかりません',
     directmlUnverified: 'デバイスを識別できないため自動選択のみ',

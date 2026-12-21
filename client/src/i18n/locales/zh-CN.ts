@@ -1361,6 +1361,7 @@ export default {
     directmlSaved: '已保存的显卡',
     directmlFailed: '无法获取显卡列表，请刷新重试',
     directmlAuto: '自动选择',
+    directmlIndirectDisplay: '虚拟/间接显示',
     directmlMissing: '指定设备不可用，将回退至 CPU',
     directmlEmpty: '未检测到硬件显卡',
     directmlUnverified: '无法确认设备身份，仅支持自动选择',

@@ -1368,6 +1368,7 @@ export default {
     directmlSaved: '저장된 GPU',
     directmlFailed: 'GPU 목록을 불러올 수 없습니다. 새로 고침 후 다시 시도하세요.',
     directmlAuto: '자동 선택',
+    directmlIndirectDisplay: '가상/간접 디스플레이',
     directmlMissing: '지정한 GPU를 사용할 수 없어 CPU로 전환합니다',
     directmlEmpty: '하드웨어 GPU를 찾을 수 없습니다',
     directmlUnverified: '장치를 식별할 수 없어 자동 선택만 지원합니다',

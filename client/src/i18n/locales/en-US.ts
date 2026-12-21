@@ -1374,6 +1374,7 @@ export default {
     directmlSaved: 'Saved GPU',
     directmlFailed: 'Could not load GPUs. Refresh to try again.',
     directmlAuto: 'Automatic',
+    directmlIndirectDisplay: 'Virtual/indirect display',
     directmlMissing: 'Selected GPU unavailable — CPU fallback',
     directmlEmpty: 'No hardware GPUs detected',
     directmlUnverified: 'Cannot verify device identity. Automatic selection only.',

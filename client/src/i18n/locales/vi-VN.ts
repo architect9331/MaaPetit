@@ -1376,6 +1376,7 @@ export default {
     directmlSaved: 'GPU đã lưu',
     directmlFailed: 'Không thể tải danh sách GPU. Hãy làm mới để thử lại.',
     directmlAuto: 'Tự động chọn',
+    directmlIndirectDisplay: 'Màn hình ảo/gián tiếp',
     directmlMissing: 'GPU đã chọn không khả dụng, sẽ dùng CPU',
     directmlEmpty: 'Không tìm thấy GPU phần cứng',
     directmlUnverified: 'Không thể xác minh thiết bị. Chỉ hỗ trợ chọn tự động.',

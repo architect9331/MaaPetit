@@ -1362,6 +1362,7 @@ export default {
     directmlSaved: '已儲存的顯示卡',
     directmlFailed: '無法取得顯示卡清單，請重新整理再試',
     directmlAuto: '自動選擇',
+    directmlIndirectDisplay: '虛擬/間接顯示',
     directmlMissing: '指定裝置無法使用，將回退至 CPU',
     directmlEmpty: '未偵測到硬體顯示卡',
     directmlUnverified: '無法確認裝置身分，僅支援自動選擇',
