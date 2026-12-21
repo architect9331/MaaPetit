@@ -27,7 +27,7 @@ import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, SHOP_FILTER_MAX_PAGES,
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import type { TabRailItem } from './ui/TabRail';
-import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName, resolveLocalizedMarketSearch, resolvePrimaryChineseSearch } from './aggregator/aggregatorLocale';
+import { catalogAttributeLabel, catalogTagLabel, marketItemName, resolvePrimaryChineseSearch } from './aggregator/aggregatorLocale';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import {
   clearShopFilterGroup,
@@ -176,16 +176,16 @@ export default function AggregatorPage() {
   }, [isExternalSource, channel]);
   // Grouped products omit the colour, material and style fields used by the detailed filter.
   const hasShopFilters = !isExternalSource && channel === 'shop' && hasActiveShopFilters(shopFilters);
-  const shopAggregatedFilter = !isExternalSource && channel === 'shop' && (hasShopFilters || shopFilterOpen);
+  const needsListingTags = shopFilters.itemTypes.length || shopFilters.colors.length
+    || shopFilters.styles.length || shopFilters.materials.length || shopFilters.qualities.length;
+  const shopAggregatedFilter = !isExternalSource && channel === 'shop' && (shopFilterOpen || Boolean(needsListingTags));
   const useShopCatalog = channel === 'shop' && !shopAggregatedFilter;
   const byName: SortField<LocalItemOrder> = {
     label: t('sorting.name'), value: 'name', direction: 'asc', reverse: 'nameDesc',
   };
   const fields: SortField<LocalItemOrder>[] = [];
   if (useShopCatalog) {
-    const label = t('aggregator.catalogPlanets');
-    if (!isExternalSource) fields.push({ label, value: 'planetsDesc', direction: 'desc', reverse: 'planetsAsc' });
-    else if (!debounced) fields.push({ label, value: 'planetsAsc', direction: 'asc', reverse: 'planetsDesc' });
+    fields.push({ label: t('aggregator.catalogPlanets'), value: 'planetsDesc', direction: 'desc', reverse: 'planetsAsc' });
     fields.push(byName, { label: t('aggregator.price'), value: 'priceAsc', direction: 'asc', reverse: 'priceDesc' });
   } else {
     fields.push({ label: t('sorting.published'), value: 'recent', direction: 'desc', reverse: 'oldest' }, byName);
@@ -217,33 +217,23 @@ export default function AggregatorPage() {
   }, [search, debounced]);
   const isZhLanguage = i18n.language.toLowerCase().startsWith('zh');
   const activeExactTarget = exactShopTarget && exactShopTarget.display === debounced ? exactShopTarget.canonical : null;
-  const localizedMatch = useMemo(
-    () => (debounced && isExternalSource && channel === 'shop' && !activeExactTarget
-      ? resolveLocalizedMarketSearch(debounced, i18n.language)
-      : { exact: [], partialCount: 0, uniquePartial: null }),
-    [debounced, isExternalSource, channel, activeExactTarget, i18n.language],
-  );
-  const isGametaShopSellerLookup = isExternalSource && channel === 'shop' && Boolean(debounced) && (
-    Boolean(activeExactTarget)
-    || /^#?\d+$/.test(debounced)
-    || (localizedMatch.exact.length > 0 && localizedMatch.partialCount === 0)
-    || (localizedMatch.exact.length === 0 && localizedMatch.partialCount === 0 && /[\u3400-\u9fff]/.test(debounced))
-  );
-  const externalLocalSearch = isExternalSource && Boolean(debounced) && !isGametaShopSellerLookup;
+  const externalLocalSearch = isExternalSource && Boolean(debounced);
   const localSearchActive = (!isExternalSource && isLocalSearchChannel(channel) && Boolean(debounced)) || externalLocalSearch;
   const localPinyinSearch = !isExternalSource && isZhLanguage && isPinyinSearchQuery(debounced) && !serverSearchFallback;
   const hasServerSearch = ['shop', 'consignment', 'wanted'].includes(channel) && !externalLocalSearch;
   const habitatLocalPinyin = !isExternalSource && channel === 'shop' && habitat && localPinyinSearch;
-  const aggregateAllPages = localSearchActive || shopAggregatedFilter;
-  const localSearchPaginated = localSearchActive || habitatLocalPinyin || shopAggregatedFilter;
-  const fetchPage = localSearchPaginated ? 1 : page;
-  const fetchLimit = aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : habitatLocalPinyin ? 50 : limit;
+  // Browse the first CN batch immediately. Only request the remaining pages for
+  // a global operation or when navigation goes beyond the cached batch.
+  const fullCatalog = useShopCatalog && (isExternalSource || hasShopFilters || localPinyinSearch
+    || selectedOrder !== 'recent' || page * limit > 100);
+  const aggregateAllPages = localSearchActive || shopAggregatedFilter || fullCatalog;
+  const localSearchPaginated = aggregateAllPages || habitatLocalPinyin;
+  const fetchPage = useShopCatalog || localSearchPaginated ? 1 : page;
+  const fetchLimit = useShopCatalog ? (isExternalSource ? 1000 : 100)
+    : aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : limit;
   const sendServerSearch = hasServerSearch && !localPinyinSearch && Boolean(debounced);
-  const cnResolvedSearch = !isExternalSource && sendServerSearch
-    ? (activeExactTarget || resolvePrimaryChineseSearch(debounced, i18n.language) || debounced)
-    : '';
   const fetchSearch = sendServerSearch
-    ? (isExternalSource ? (activeExactTarget || expandLocalizedMarketSearch(debounced, i18n.language)) : cnResolvedSearch)
+    ? (activeExactTarget || resolvePrimaryChineseSearch(debounced, i18n.language) || debounced)
     : '';
   const query = useMemo<AggregatorFetchRequest>(() => ({
     endpoint: CHANNEL_ENDPOINT_MAP[channel],
@@ -258,8 +248,8 @@ export default function AggregatorPage() {
   }), [channel, fetchPage, fetchLimit, sendServerSearch, fetchSearch, habitat, crop, order, flower, isExternalSource, aggregatorSource, useShopCatalog]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: externalLocalSearch ? 80 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
-    preserveSearch: shopAggregatedFilter && sendServerSearch,
+    maxPages: fullCatalog ? LOCAL_SEARCH_MAX_PAGES : externalLocalSearch ? 80 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
+    preserveSearch: channel === 'shop' && sendServerSearch,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
   const shopScopeKey = `${aggregatorSource}|${channel}|${debounced}|${habitat ? '1' : '0'}`;
@@ -280,7 +270,7 @@ export default function AggregatorPage() {
     && responseBelongsToWindow(shopSnapshot.response, feed.now);
   const displayResponse = response ?? (keepShopDisplayDuringScan ? shopSnapshot.response : null);
   const effectiveLocalSearchPaginated = keepShopDisplayDuringScan ? shopSnapshot.aggregated : localSearchPaginated;
-  const clientSearch = localSearchActive ? (search.trim() || debounced) : localPinyinSearch ? debounced : '';
+  const clientSearch = isExternalSource && useShopCatalog ? (activeExactTarget || debounced) : localSearchActive ? (search.trim() || debounced) : localPinyinSearch ? debounced : '';
   const { baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
@@ -329,9 +319,6 @@ export default function AggregatorPage() {
   const toggleShopFilter = (group: ShopFilterGroupKey, value: string) => {
     const normalized = value.trim();
     if (!normalized) return;
-    if (group === 'categories' && !shopFilters.categories.includes(normalized)) {
-      setShopFilterOpen(true);
-    }
     setShopFilters(current => toggleShopFilterValue(current, group, normalized, pruneSourceItems));
     setPage(1);
   };
@@ -745,7 +732,8 @@ export default function AggregatorPage() {
       onChange={next => { setOrder(next); setPage(1); }}
     />
   ) : (
-    <SortControl ariaLabel={t('aggregator.pageSort')} value={localOrder} options={fields} onChange={setLocalOrder} />
+    <SortControl ariaLabel={t(useShopCatalog ? 'aggregator.catalogSort' : 'aggregator.pageSort')} value={localOrder}
+      options={fields} onChange={next => { setLocalOrder(next); if (useShopCatalog) setPage(1); }} />
   );
   const marketFilters = (isCropChannel || channel === 'featured_flower') && (
     ['', ...(isCropChannel ? feed.crops : FEATURED_FLOWER_TYPES)].map(value => (
@@ -956,7 +944,7 @@ export default function AggregatorPage() {
           facets={shopFacets}
           expanded={shopFilterOpen}
           isMobile={isMobile}
-          loading={shopAggregatedFilter && (feed.loading || !feed.aggregated)}
+          loading={(shopAggregatedFilter || fullCatalog) && (feed.loading || !feed.aggregated)}
           aggregated={Boolean(response && feed.aggregated)}
           scannedCount={shopScannedCount}
           upstreamTotal={shopUpstreamTotal}

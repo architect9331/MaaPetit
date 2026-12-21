@@ -297,3 +297,19 @@ it('groups matching shop records before counting and slicing the local page', ()
   expect(result.items[0].codes?.map(row => row.id)).toEqual([0, 2]);
   expect(result.items[0].seller_count).toBeUndefined();
 });
+
+it('pages within the first grouped batch without losing the upstream product count', () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({ id: i, item_name: String(i), seller_count: 100 - i }));
+  const data = { items, grouped: true, pagination: { page: 1, limit: 100, total: 874 } };
+  const view = buildAggregatorPageView('shop', { data } as AggregatorFetchResponse<typeof data>, {
+    page: 3, limit: 24, localOrder: 'planetsDesc', now, localSearchPaginated: false,
+  });
+  expect(view.totalPages).toBe(37);
+  expect(view.items).toHaveLength(24);
+  expect(view.items[0].item_name).toBe('48');
+});
+
+it('finds a GameTA product by exact numeric ID while retaining the catalog row', () => {
+  const items = ['12', '123'].map(id => ({ id: 'glenn-cat-' + id, item_name: '灯', gameta_catalog_item: true }));
+  expect(filterClientItems('shop', items, { search: '#12', now })).toEqual([items[0]]);
+});

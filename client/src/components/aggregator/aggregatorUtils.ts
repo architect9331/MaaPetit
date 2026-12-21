@@ -374,6 +374,9 @@ export function filterClientItems(
   const usePinyin = !language || language.toLowerCase().startsWith('zh');
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
+      if (item.gameta_catalog_item && /^#?\d+$/.test(keyword)) {
+        return String(item.id) === 'glenn-cat-' + keyword.replace(/^#/, '');
+      }
       const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
       const parsedCrops = parsedCropList.map((entry) => `${entry.crop}:${entry.price}`).join(' ');
       const localizedCrops = language
@@ -523,10 +526,14 @@ export function buildAggregatorPageView(
   const total = Number(response?.data.pagination?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+  // A CN product batch can span several UI pages before the full scan is requested.
+  const start = (page - 1) * safeLimit;
+  const preview = channel === 'shop' && data?.grouped && Number(data.pagination?.limit) > safeLimit;
+  const visible = preview ? allListings.slice(start, start + safeLimit) : allListings;
   return {
     baseItems,
-    items: orderedItems,
-    listings: allListings,
+    items: preview ? visible.map(entry => entry.item) : orderedItems,
+    listings: visible,
     total,
     totalPages,
     page,
