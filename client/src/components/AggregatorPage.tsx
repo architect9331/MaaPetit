@@ -83,8 +83,6 @@ const EMPTY_OWNERS: Record<string, string> = {};
 export default function AggregatorPage() {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
-  const isBelowLg = useMediaQuery('(max-width: 1023px)');
-  const isCompactList = isMobile || isBelowLg;
   const isDesktopRuntime = isTauri();
   const externalNotification = useAppStore((state) => state.externalNotification);
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
@@ -250,6 +248,8 @@ export default function AggregatorPage() {
     }),
     [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
+  // Only the generic listing table switches to a compact view at this width.
+  const isCompactList = useMediaQuery(view === 'list' && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
   useEffect(() => {
     if (channel !== 'shop') {
       setShopSnapshot(prev => (prev.scopeKey === '' && prev.response === null && prev.items.length === 0
