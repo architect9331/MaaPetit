@@ -15,6 +15,7 @@ from maapetit.agent.img_types import Frame
 class ShopView:
     runtime: Runtime
     panel: Literal["shop", "picker", "filter"] = "shop"
+    picker_closed: bool = False
 
     @property
     def context(self):

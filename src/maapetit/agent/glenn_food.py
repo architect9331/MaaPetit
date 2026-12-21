@@ -478,6 +478,7 @@ def pick_servings(
             rt.panel = "shop"
             frame = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
             require(not picker_open(frame) and selected(frame, slot), "逐份选择未关闭")
+            rt.picker_closed = True
     return prices
 
 
@@ -492,6 +493,14 @@ def inspect(
     before = rt.capture()
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
+    if rt.picker_closed:
+        # The dialog disappears before inventory buttons accept input. The next
+        # icon starts enlarging as soon as the grid receives hover events.
+        rt.picker_closed = False
+        x, y = slot.cx, slot.cy
+        icon = before[y-25:y+25, x-25:x+25]
+        require(rt.move(x, y), "定位背包格子失败")
+        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y-25:y+25, x-25:x+25]).mean() > 1.5, 0.3)
     for _ in range(2):
         require(safe_click(rt, slot.cx, slot.cy, post_delay=0), "选中失败")
         frame = wait_frame(rt, lambda img: selected(img, slot), 0.32)
