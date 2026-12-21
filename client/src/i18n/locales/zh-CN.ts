@@ -2529,9 +2529,9 @@ export default {
         hint: '手工制作确认后自动按 Esc 跳过动画并点「继续制作」回到列表，不误伤其他过场',
       },
       AssistFootprints: {
-        label: '足迹手册自动领取',
+        label: '络米足迹自动领取',
         shortLabel: '足迹',
-        hint: '手动打开足迹手册时自动领取常驻卡片与每日绕圈奖励，领完不强制关闭页面',
+        hint: '手动打开络米足迹时自动领取常驻卡片与每日绕圈奖励，领完不强制关闭页面',
       },
       AssistStarOrder: {
         label: '星订单整点提醒',
@@ -2544,7 +2544,7 @@ export default {
       },
       AssistEncyclopedia: {
         label: '万象收藏自动领取',
-        shortLabel: '图鉴',
+        shortLabel: '万象收藏',
         hint: '手动打开万象收藏或分类子页时自动领取橙色礼物角标奖励，领完不强制关闭页面',
       },
     },

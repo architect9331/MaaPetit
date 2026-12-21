@@ -2528,9 +2528,9 @@ export default {
         hint: '手工製作確認後自動按 Esc 跳過動畫並點「繼續製作」回到列表，不誤傷其他過場',
       },
       AssistFootprints: {
-        label: '足跡手冊自動領取',
+        label: '絡米足跡自動領取',
         shortLabel: '足跡',
-        hint: '手動開啟足跡手冊時自動領取常駐卡片與每日繞圈獎勵，領完不強制關閉頁面',
+        hint: '手動開啟絡米足跡時自動領取常駐卡片與每日繞圈獎勵，領完不強制關閉頁面',
       },
       AssistStarOrder: {
         label: '星訂單整點提醒',
@@ -2543,7 +2543,7 @@ export default {
       },
       AssistEncyclopedia: {
         label: '萬象收藏自動領取',
-        shortLabel: '圖鑑',
+        shortLabel: '萬象收藏',
         hint: '手動開啟萬象收藏或分類子頁時自動領取橘色禮物角標獎勵，領完不強制關閉頁面',
       },
     },

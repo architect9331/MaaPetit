@@ -2578,23 +2578,23 @@ export default {
         hint: 'Nhấn Esc để bỏ qua cảnh chế tạo ở bàn chế tạo và nhấn Tiếp tục chế tạo mà không ảnh hưởng các đoạn cắt cảnh khác',
       },
       AssistFootprints: {
-        label: 'Tự nhận Dấu chân',
-        shortLabel: 'Dấu chân',
-        hint: 'Tự nhận mốc vĩnh viễn và phần thưởng vòng hằng ngày khi bạn mở Dấu chân Loomi',
+        label: 'Tự nhận thưởng Dấu Chân Loomix',
+        shortLabel: 'Dấu Chân',
+        hint: 'Tự nhận mốc vĩnh viễn và phần thưởng vòng hằng ngày khi bạn mở Dấu Chân Loomix',
       },
       AssistStarOrder: {
-        label: 'Nhắc đơn hàng sao mỗi giờ',
-        shortLabel: 'Đơn hàng sao',
+        label: 'Nhắc Đơn Hàng Sao mỗi giờ',
+        shortLabel: 'Đơn Hàng Sao',
         hint: 'Hiện chuông mỗi giờ và gửi qua các kênh đã bật. Tắt tiếng chỉ tắt chuông trên máy.',
         mute: 'Tắt tiếng',
         unmute: 'Bật tiếng',
-        title: 'Đơn hàng sao đã làm mới',
+        title: 'Đơn Hàng Sao đã làm mới',
         message: 'Mở trò chơi để xem đơn hàng mới.',
       },
       AssistEncyclopedia: {
-        label: 'Tự nhận Bách khoa',
-        shortLabel: 'Bách khoa',
-        hint: 'Tự nhận huy hiệu quà màu cam và phần thưởng mốc khi bạn mở Bách khoa',
+        label: 'Tự nhận Bộ Sưu Tập',
+        shortLabel: 'Bộ Sưu Tập',
+        hint: 'Tự nhận huy hiệu quà màu cam và phần thưởng mốc khi bạn mở Bộ Sưu Tập',
       },
     },
     manageSwitches: 'Quản lý',
@@ -2617,7 +2617,7 @@ export default {
       },
       claimAndRemind: {
         title: 'Nhận thưởng và nhắc giờ',
-        desc: 'Tự nhận thưởng khi mở sổ và nhắc đơn hàng mỗi giờ',
+        desc: 'Tự nhận thưởng khi mở sổ và nhắc Đơn Hàng Sao mỗi giờ',
       },
       claim: {
         title: 'Tự nhận trên giao diện',
@@ -2646,7 +2646,7 @@ export default {
       'Chọn những việc bạn muốn MaaPetit đảm nhận. Bạn có thể thêm, bớt hoặc điều chỉnh tác vụ bất cứ lúc nào.',
     groupDailyTitle: 'Hằng ngày trọn gói (T0 + T1)',
     groupDailyDetail:
-      'Làm mới lúc 06:00 mỗi ngày: Thẻ tháng, Điểm danh sự kiện, Vòng quay miễn phí, Bù nhìn nông trại, Chuyển phát sao, Chợ Xanh Hôm Nay, Chợ Ngân hà, Góc nhỏ, Hộp thư & Dấu chân Loomi',
+      'Làm mới lúc 06:00 mỗi ngày: Thẻ tháng, Điểm danh sự kiện, Vòng quay miễn phí, Bù nhìn nông trại, Đơn Hàng Sao, Chợ Xanh Hôm Nay, Chợ Ngân hà, Góc Phố Nhỏ, Hộp thư & Dấu Chân Loomix',
     groupMarketTitle: 'Kiểm tra giá Chợ Xanh Hôm Nay',
     groupMarketDetail:
       'Chạy riêng sau mỗi lần làm mới giá lúc 12:00 / 20:00 để tự bán khi vượt tỉ lệ mục tiêu của bạn',

@@ -31,7 +31,7 @@ const ORDINARY: &[BuiltinTask] = &[
     BuiltinTask {
         key: "claim_footprints",
         entry: "MaaPetit_ClaimFootprints",
-        zh: "领取足迹手册",
+        zh: "领取络米足迹",
         en: "Claim Loomix Footprints",
     },
     BuiltinTask {
