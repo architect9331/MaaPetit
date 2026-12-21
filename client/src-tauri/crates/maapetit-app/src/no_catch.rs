@@ -1,7 +1,7 @@
 use super::{
     automatic_targets::Plan,
-    delivery::dispatch,
-    delivery_history::{self, Source},
+    delivery::AutomaticDelivery,
+    delivery_history::Source,
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
@@ -130,21 +130,13 @@ fn prepare(
             && current()
     };
     Some(async move {
-        let recipients = plan.recipients();
         let latest = config.snapshot();
         if !permitted(&latest) {
             return;
         }
-        let targets = plan.resolve(&config, &latest, permitted);
-        delivery_history::track(
-            &config,
-            Uuid::new_v4(),
-            Source::FishingNoCatch,
-            Some(run),
-            recipients.iter().map(|r| r.identity()),
-            dispatch(targets, title, body.into(), None),
-        )
-        .await;
+        AutomaticDelivery::new(plan, Source::FishingNoCatch, Some(run))
+            .send_text(&config, permitted, title, body.into())
+            .await;
     })
 }
 
@@ -323,7 +315,7 @@ mod tests {
             assert!(rx.try_recv().is_err());
         }
         let history =
-            serde_json::to_value(delivery_history::notification_delivery_history(&config)).unwrap();
+            serde_json::to_value(crate::delivery_history::notification_delivery_history(&config)).unwrap();
         let entries = history["automatic"].as_array().unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0]["source"], "fishingNoCatch");

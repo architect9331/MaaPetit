@@ -17,7 +17,8 @@ mod config_secrets;
 mod credential;
 
 pub use app_config::{
-    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, Project, Snapshot,
+    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, NotificationHost, Project,
+    Snapshot,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,

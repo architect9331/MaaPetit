@@ -312,6 +312,8 @@ mod tests {
         history.finish(other, &older_id, 2, Some(&[]));
         assert!(history.snapshot(scope).automatic[1].finished_at.is_none());
         history.finish(scope, &older_id, 3, Some(&[]));
+        // A late interruption must not overwrite an already settled request.
+        history.finish(scope, &older_id, 4, None);
         let snapshot = history.snapshot(scope);
         assert_eq!(snapshot.automatic[0].request_id, newer_id);
         assert!(snapshot.automatic[0].finished_at.is_none());
