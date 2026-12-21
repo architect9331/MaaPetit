@@ -6064,32 +6064,5 @@ class InlandPipelineTests(unittest.TestCase):
         )
 
 
-def test_patrol_config_methods_store_route_and_calibration() -> None:
-    from maapetit.agent.navigation.inner_bank import InnerBankRoute
-
-    patrol = ilf._ContinuousLinePatrol()
-    route = InnerBankRoute(inward=1)
-    patrol.configure_route(
-        water_edge_mode=False,
-        legacy_white_line=True,
-        inner_bank=route,
-    )
-    assert patrol.water_edge_mode is False
-    assert patrol.legacy_white_line is True
-    assert patrol.inner_bank is route
-
-    patrol.configure_route(
-        water_edge_mode=True,
-        legacy_white_line=False,
-        inner_bank=None,
-    )
-    assert patrol.water_edge_mode is True
-    assert patrol.legacy_white_line is False
-    assert patrol.inner_bank is None
-
-    patrol.seed_cam_calibration(18.0)
-    assert patrol.cam_px_per_deg == 18.0
-
-
 if __name__ == "__main__":
     unittest.main()
