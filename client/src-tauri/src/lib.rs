@@ -571,7 +571,7 @@ pub fn run() {
                     window.show()?;
                 }
                 #[cfg(windows)]
-                resize::paint_exposed_area(&builder.build()?)?;
+                resize::install(&builder.build()?)?;
                 #[cfg(not(any(target_os = "linux", windows)))]
                 builder.build()?;
             }
