@@ -445,6 +445,8 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
       </div>
 
       <div className="mp-sidebar-toggle-zone">
+        {/* data-mp-no-press：接缝按钮自己跟随导轨宽度插值移动，不参与点击波纹与缩放回弹
+            （波纹按点击瞬间的位置挂在 body 上，导轨一滑就会留在原位）。 */}
         <button
           type="button"
           onClick={toggleCollapsed}
@@ -462,6 +464,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           }
           data-testid="sidebar-collapse-toggle"
           data-pinned={handlePinned || undefined}
+          data-mp-no-press
           className="mp-sidebar-toggle"
         >
           {/* 单个图标按状态直接切换：导轨插值期间不再交叉淡入，按钮只有位移没有自身动画。 */}

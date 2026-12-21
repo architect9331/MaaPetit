@@ -21,6 +21,10 @@ const connectPopover = readFileSync(
   new URL('../src/components/shell/ConnectPopover.tsx', import.meta.url),
   'utf8',
 );
+const controlMotion = readFileSync(
+  new URL('../src/utils/controlMotion.ts', import.meta.url),
+  'utf8',
+);
 
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
 
@@ -160,6 +164,16 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain('data-pinned={handlePinned || undefined}');
     expect(sidebar).toMatch(
       /pinTimerRef\.current = setTimeout\(\(\) => \{[\s\S]*?\}, railTransitionMs\(asideRef\.current\)\);/s,
+    );
+  });
+
+  it('opts the seam toggle out of the shared click ripple and press scale', () => {
+    // The ripple is a fixed-position snapshot taken at click time; the handle moves with the
+    // rail, so the wave would be left behind at the old seam position.
+    expect(sidebar).toContain('data-mp-no-press');
+    expect(controlMotion).toContain("el.closest('[data-mp-no-press]')");
+    expect(controlMotion).toMatch(
+      /if \(!el\.matches\('button'\) \|\| el\.closest\('\[data-mp-no-press\]'\) \|\|/,
     );
   });
 
