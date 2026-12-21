@@ -2073,7 +2073,7 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("crafting", wall_time.monotonic(), acted=craft_acted)
 
-                # Share one orange gift-badge scan across Footprints & Encyclopedia (only when Tab HUD is hidden).
+                # Share one orange gift-badge scan across Footprints & Omnidex (only when Tab HUD is hidden).
                 ui_claim_due = (
                     self._collection_vision is not None
                     and claim_helpers is not None

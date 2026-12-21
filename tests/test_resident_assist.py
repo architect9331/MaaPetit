@@ -1,4 +1,4 @@
-"""Offline unit tests for resident assist performance optimizations & Footprints/Encyclopedia auto-claim."""
+"""Offline unit tests for resident assist performance optimizations & Footprints/Omnidex auto-claim."""
 from __future__ import annotations
 
 from functools import partial
@@ -185,7 +185,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertTrue(len(fp_badges) >= 1)
         self.assertTrue(self.vision.has_footprints_cue(fp_frame, badges=fp_badges))
 
-        # Paste gift badge near Encyclopedia "植物" (584, 238) top-right corner.
+        # Paste gift badge near Omnidex "植物" (584, 238) top-right corner.
         enc_frame = blank.copy()
         ex, ey = 615, 200
         enc_frame[ey : ey + th, ex : ex + tw] = tpl
