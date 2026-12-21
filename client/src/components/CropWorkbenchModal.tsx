@@ -222,7 +222,7 @@ export function CropWorkbenchModal({
     { materialId: 'crop_fruit', rank: 0, count: 14 },
   ]);
 
-  // Tab 3：格连菜市行情与出货收益
+  // Tab 3：今日菜市行情与出货收益
   const marketCrops = useMemo(() => CROP_CATALOG.filter((c) => c.inCropMarket), []);
   const [marketSeedId, setMarketSeedId] = useState<number>(marketCrops[1]?.seedId ?? 30213);
   const [marketQty, setMarketQty] = useState<number>(60);
@@ -1725,7 +1725,7 @@ export function CropWorkbenchModal({
             </div>
           )}
 
-          {/* ── Tab 3: 格连菜市行情与出货收益助手 ── */}
+          {/* ── Tab 3: 今日菜市行情与出货收益助手 ── */}
           {tab === 'market' && (
             <div className="space-y-5">
               {/* 顶部实时窗口倒计时与官方限额说明 */}

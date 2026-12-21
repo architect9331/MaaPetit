@@ -253,7 +253,7 @@ def _load_t1_runners() -> dict[str, tuple[str, Callable[[Runtime, dict[str, Any]
     )
     return {
         "star_express": ("星订单接单", run_star_express),
-        "crop_market": ("格连菜市查价/出货", run_crop_market),
+        "crop_market": ("今日菜市查价/出货", run_crop_market),
         "scarecrow_farm": ("守耕稻草人委托浇水", run_scarecrow_delegation),
         "galactic_bazaar": ("星空街市每日交游", run_galactic_bazaar),
         "footprint_router": ("每日足迹智能路由", run_footprint_router),

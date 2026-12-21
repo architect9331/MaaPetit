@@ -274,7 +274,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
       </div>
 
-      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
+      {/* 顶部双状态条：日切倒计时 + 今日菜市 */}
       <div className="grid grid-cols-2 gap-2">
         <div
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"

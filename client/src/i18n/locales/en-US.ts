@@ -460,7 +460,7 @@ export default {
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",
     "channels": {
-        "shop": "Glen shop",
+        "shop": "Glenn's Goods",
         "vegetable_price": "Crop prices",
         "featured_flower": "Featured flowers",
         "consignment": "Consignments",
@@ -583,7 +583,7 @@ export default {
       "pressAnyKey": "Press a key (Esc to cancel)",
       "hotkeyOn": "Hotkey on",
       "hotkeyOff": "Hotkey off",
-      "hint": "Stand near a Glenn Shop item showing the Buy prompt and press {{hotkey}} to append it on a new line.",
+      "hint": "Stand near an item at Glenn's Goods with the Buy prompt visible and press {{hotkey}} to append it on a new line.",
       "captured": "Captured item: {{name}}",
       "duplicate": "\"{{name}}\" is already in the list",
       "noItemFound": "No shop item name detected on screen. Stand near an item showing the Buy prompt and try again.",
@@ -864,19 +864,19 @@ export default {
         },
         gameta_asia: {
           name: 'Asia Server',
-          desc: 'Live crop prices, Glenn shop items, listings, and requests for Asia from gameta.gg.',
+          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for Asia from gameta.gg.',
         },
         gameta_us: {
           name: 'America Server',
-          desc: 'Live crop prices, Glenn shop items, listings, and requests for America from gameta.gg.',
+          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for America from gameta.gg.',
         },
         gameta_eu: {
           name: 'Europe Server',
-          desc: 'Live crop prices, Glenn shop items, listings, and requests for Europe from gameta.gg.',
+          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for Europe from gameta.gg.',
         },
         gameta_cht: {
           name: 'TW / HK / MO Server',
-          desc: 'Live crop prices, Glenn shop items, listings, and requests for TW/HK/MO from gameta.gg.',
+          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for TW/HK/MO from gameta.gg.',
         },
       },
     },
@@ -2423,7 +2423,7 @@ export default {
     resetTooltip: 'Game day {{dayKey}} (resets at 06:00), next reset in {{countdown}}',
     countdownHM: '{{hours}}h {{minutes}}m',
     countdownM: '{{minutes}}m',
-    marketTitle: "Glenn's Market",
+    marketTitle: "Today's Greenmarket",
     marketMorning: 'Morning',
     marketMidday: 'Midday',
     marketEvening: 'Evening',
@@ -2432,7 +2432,7 @@ export default {
     marketNextEvening: '20:00 Evening',
     marketNextCountdown: '{{next}} in {{countdown}}',
     marketNextCountdownShort: '{{next}} in {{countdown}}',
-    cropMarketOpenTooltip: "Click to open Glenn's Crop Market profit & dispatch calculator",
+    cropMarketOpenTooltip: "Click to open Today's Greenmarket profit & dispatch calculator",
     flowerWorkbench: 'Flower Hybrid Workbench',
     flowerWorkbenchShort: 'Flowers',
     flowerWorkbenchMeta: 'Recipes · Solver · Tracker',
@@ -2642,8 +2642,8 @@ export default {
       'Choose what you want MaaPetit to handle. You can add, remove, or adjust tasks anytime later.',
     groupDailyTitle: 'All-in-One Daily Routine (T0 + T1)',
     groupDailyDetail:
-      "Resets daily at 06:00: Monthly Pass, Event Check-In, Free Wheel, Farm Scarecrow, Star Express, Glenn's Market, Galactic Bazaar, Little Corner, Mailbox & Loomi Footprints",
-    groupMarketTitle: "Glenn's Market Price Check",
+      "Resets daily at 06:00: Monthly Pass, Event Check-In, Free Wheel, Farm Scarecrow, Star Express, Today's Greenmarket, Galactic Bazaar, Little Corner, Mailbox & Loomi Footprints",
+    groupMarketTitle: "Today's Greenmarket Price Check",
     groupMarketDetail:
       'Run separately after 12:00 / 20:00 price refreshes to auto-sell above your target ratio',
     preparePrompt: 'Before starting, please verify:',
@@ -2654,7 +2654,7 @@ export default {
     prepareItem3:
       'Run MaaPetit as Administrator if the game runs elevated so screen capture and input work properly.',
     prepareItem4:
-      "Petit Planet resets dailies at 06:00 daily, and Glenn's Market refreshes prices at 12:00 / 20:00.",
+      "Petit Planet resets dailies at 06:00 daily, and Today's Greenmarket refreshes prices at 12:00 / 20:00.",
     prev: 'Back',
     next: 'Next',
     start: 'Get Started',
@@ -2838,7 +2838,7 @@ export default {
       daily_routine:
         'Daily routine interrupted: ensure the game window is recognizable (16:9 windowed/borderless recommended, HDR/filters off) and verify Phone keybind.',
       crop_market_check:
-        "Glenn's Market task incomplete: confirm Glenn's Market is unlocked and Map/Interact keybinds match the game.",
+        "Today's Greenmarket task incomplete: confirm Today's Greenmarket is unlocked and Map/Interact keybinds match the game.",
       galactic_bazaar_daily:
         'Galactic Bazaar daily incomplete: confirm Galactic Bazaar is unlocked and travelable on the map.',
     },
@@ -2993,7 +2993,7 @@ export default {
     listColFormulaSource: "Formula / Source",
     listColPrice: "Price",
     listColAction: "Action",
-    seedShopGlenn: "Glenn's Market",
+    seedShopGlenn: "Glenn's Goods",
     currencyCoins: "Dough",
     sourceNeighborEvent: "Complete a neighbor event",
     sourceHexiaBox: "May drop from Hexia Starsea Voyage surprise boxes",
@@ -3249,7 +3249,7 @@ export default {
     marketWindowLabel: 'Current Market Window',
     marketNextReset: '{{next}} in {{countdown}}',
     marketLimitsRule: 'Daily cap {{daily}} · Home crop cap {{own}} · Friend cap {{friend}} · Off-period 50% off',
-    marketSelectCrop: "Select from 14 Glenn's Market Crops",
+    marketSelectCrop: "Select one of the 14 crops bought at Today's Greenmarket",
     marketInventoryQty: 'Crops to Sell',
     marketDailyUsed: 'Sold Today (Cap 200)',
     ownPriceLabel: 'Home Planet Price Ratio',

@@ -139,7 +139,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `custom_movement` | 自定义移动 | `tasks/CustomMovement.json` | `experimental` | `false` | 否 | `MaaPetit_CustomMovement` | `CustomMovement_Movements` 保存按顺序排列的移动或等待步骤 |
 | `auto_cook_next` | 自动做菜（重构版） | `tasks/Cooking.json` | `experimental` | `false` | 否 | `MaaPetit_AutoCookNext` | `AutoCookNext_Scope`（选 `selected` 时显示 `AutoCookNext_SelectedPortions`，选 `plan` 时显示 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`）, `AutoCookNext_MaxQuality`, `AutoCookNext_MaxBatch`, `AutoCookNext_StopWhenFull`, `AutoCookNext_MiracleFeastScreenshot` |
 | `daily_routine` | 日常一条龙（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_DailyRoutine` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
-| `crop_market_check` | 格连菜市查价与出货（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_CropMarket` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
+| `crop_market_check` | 今日菜市查价与出货（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_CropMarket` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | 星空街市每日交游（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_GalacticBazaar` | `GameKey_Map`, `GameKey_Phone` |
 
 ## 内置预设全表
@@ -280,7 +280,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `Daily_T1_Modules` | T1 省精力进阶日常 | `checkbox` | `["scarecrow_farm", "star_express", "crop_market", "galactic_bazaar", "footprint_router"]` | 同默认值 5 项 |
 | `Daily_T2_Modules` | T2 可选定点扩展 | `checkbox` | `[]` | `rebel_stone`, `npc_social`, `luca_tree` |
 | `Daily_BuyStarAnchors` | 每日星锚阶梯限购 | `select` | `"0"` | `0`, `1`, `3` |
-| `Daily_CropMarketMinRatio` | 格连菜市出货涨价阈值 | `select` | `"0"` | `0`, `150`, `200` |
+| `Daily_CropMarketMinRatio` | 今日菜市出货涨价阈值 | `select` | `"0"` | `0`, `150`, `200` |
 | `Daily_StarExpressMaxOrders` | 星订单本星接单上限 | `select` | `"3"` | `1`, `2`, `3` |
 | `Daily_ReturnHome` | 执行前确认主界面 | `switch` | `"Yes"` | `Yes`, `No` |
 | `Daily_SkipCompletedToday` | 跳过今日已完成项 | `switch` | `"No"` | `Yes`, `No` |

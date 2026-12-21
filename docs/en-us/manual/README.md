@@ -12,7 +12,7 @@ MaaPetit is a desktop automation and planning assistant for the *Petit Planet* P
 Use the left navigation rail to switch pages. In the workflow view, select a tab or use `+` to create a blank workflow or start from a preset.
 
 - **Task queue**. Drag a handle to reorder tasks or expand a task to edit options. Use the bottom toolbar to select all, expand all, add or schedule tasks. Press `F10` to start and `F11` to stop by default.
-- **Quick Assist**. The dashboard shows the game date and countdowns to the daily reset at `06:00` and Glenn's Market price changes at `12:00` and `20:00` in server time. Toggle Resident Assist with `F9`. Enable [global hotkeys](settings.md) first for in-game use.
+- **Quick Assist**. The dashboard shows the game date and countdowns to the daily reset at `06:00` and Today's Greenmarket price changes at `12:00` and `20:00` in server time. Toggle Resident Assist with `F9`. Enable [global hotkeys](settings.md) first for in-game use.
 - **Sidebar**. Open the crop, flower breeding and recipe workbenches, statistics or settings.
 - **Connection and logs**. Bind the game window and check recognition resources in connection settings. Follow progress and errors in the live log.
 - **Tabs**. Focus a tab and use Left or Right to switch workflows, Home or End to jump to either end, and F2 to rename.
