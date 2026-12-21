@@ -9,10 +9,11 @@
 | `send_external_notifications_v2` | 传入 `configs`、`title`、`content`，按输入数组顺序返回 `ChannelDeliveryResult[]` | 直接投递指定渠道。调用本身不会创建自动通知计划或历史记录 |
 | `test_external_notification_v2` | 传入 `config` 和可选的 `locale`，返回一个 `ChannelDeliveryResult` | 宿主生成固定测试文本，缺省使用简体中文。通过宿主测试入口写入 `tests` 列表 |
 | `notification_delivery_history` | 无参数，返回 `NotificationHistorySnapshot` | 仅桌面主窗口可调用。查询当前数据目录的宿主记录 |
+| `desktop_notification` | 必填 `test`，可选 `enabled` 和 `locale`。返回 `[enabled, capability, receipt]` | 仅桌面主窗口。查询不传开关。`test=true` 与写入开关互斥，手测返回单独回执，其他请求的回执为 `null` |
 
 命令注册和窗口校验见 `client/src-tauri/src/commands/core_bridge.rs`。涉及 `clawbotLive` 的调用要求桌面主窗口且未启用 `VITE_CLAWBOT_LAB=1`。窗口检查失败时命令直接报错，调用方不会收到逐渠道结果。
 
-已授权的 Web 客户端可通过 `GET /api/notifications/history` 查询历史，通过 `POST /api/notifications/test` 测试请求中提供的完整配置。测试接口不会补入已保存的凭据，传入 `clawbotLive` 返回 HTTP 403。对应适配器位于 `maapetit-web/src/notifications.rs`。
+已授权的 Web 客户端可通过 `GET /api/notifications/history` 查询脱敏历史，通过 `POST /api/notifications/test` 测试请求中提供的完整配置。测试接口不补入已保存的凭据，传入 `clawbotLive` 或 `systemNotification` 返回 HTTP 403。见 `maapetit-web/src/notifications.rs`。
 
 旧批量命令 `send_external_notifications` 只返回 `id`、`type`、`success` 和 `error`。旧测试命令 `test_external_notification` 接受自定义标题和正文，返回成功或错误，拒绝 `clawbotLive`。微信测试应使用固定样例的 v2 命令。
 
@@ -20,15 +21,23 @@
 
 `NotificationConfig` 使用字符串 `id` 和 `type` 标识目标，其余字段按类型读取。包含尚未解密的密文字段时，投递层会在发送前拒绝请求。
 
+桌面能力状态为 `unsupported`、`unregistered`、`pending`、`denied`、`unavailable` 或 `ready`。申请开启时，系统可能返回 `[false, "denied", null]`，未执行写入。客户端应显示权限提示。关闭时先撤销进程内许可，再保存偏好，保存失败要保留重试入口。
+
 | `type` | 输入 | 判定 |
 | --- | --- | --- |
 | `customWebhook` | `url`、可选的 `headers` 和 `body` 模板 | POST 返回 HTTP 2xx 即视为接口受理，不推断下游处理结果 |
 | `qqBot` | `appId`、`appSecret`、`userOpenid`。`format` 为 `markdown` 时使用 `qqMarkdown` | 逐段检查 HTTP 状态和 JSON 回执，只在当前段确认后发送下一段 |
+| `serverChanMax` | `sendKey`，大小写敏感，格式为 `scx-<1 至 20 位数字 uid>-<24 位字母数字>` | 使用 Bearer 认证向 `https://<uid>.max.ft07.com/v1/send` 逐段 POST。仅在 HTTP 200 的 JSON 对象中收到相同的非空十进制字符串 `pushid` 和 `message_id`，且无重复回执字段或矛盾的错误信息时，确认当前段受理 |
 | `clawbotLive` | 自动投递使用宿主捕获的绑定与授权代次，测试使用当前绑定 ID。令牌保存在本机凭据库 | 候选成功仍需用户确认。超时、响应中断或无法解析时保留未知状态 |
+| `systemNotification` | 宿主生成的桌面许可，标识为 `desktop`，无法通过 JSON 构造 | 由 Windows 接受显示请求后记录受理。无法确认时保留未知，横幅可见性另验 |
 
 QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空字符串，`timestamp` 必须是非空字符串或有符号 64 位整数。`code`、`retcode`、`errcode`、`errno` 可省略，存在时必须是整数 `0` 或字符串 `"0"`。回执关键字段重复会导致结果无法确认。
 
 没有有效消息 ID 且错误码明确、一致并属于实现识别的拒收码时，QQ 才能判为明确拒收。失效令牌从缓存移除，下次发送重新获取。微信的候选响应、授权撤销和绑定变更分别处理，失效回执只能暂停与该请求匹配的绑定。
+
+ServerChan Max 使用[新版推送接口](https://doc.max.ft07.com/api/send/)。密钥格式无效或标题为空时，返回 `invalid_config`。每段标题最多 100 字，正文 `desp` 最多 32 KiB，按 UTF-8 字节计算。段号占用标题空间，放不下的完整标题保留在正文。每段最多等待 15 秒，同时受整批截止时间限制。回执读取上限为 16 KiB。每段提交前重新核验原授权，当前段受理后才继续。若首段已受理，随后撤权或明确拒收，保留已受理段数并报告 `partial`。后续段发出后失联则为 `unknown`，不要重发整条。
+
+HTTP 400、401、403 表示明确拒绝。429 按 `Retry-After` 整数秒提示等待。401 和 429 根据状态与响应头判定，400 和 403 即使读响应体失败也保留拒绝。5xx 无法证明上游未受理，直接记为 `unknown`（`server_chan_max_unavailable`）。发出后超时、响应丢失、回执过大或无法验证时停止后续段。缺少有效受理证据的成功响应使用 `server_chan_max_unconfirmed`。不自动重试或跟随重定向。日志和网络诊断只保留脱敏状态、阶段、等待时间或安全错误码。
 
 ## 单渠道返回结构
 
@@ -69,6 +78,7 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 配置与初始化 | `invalid_config`、`invalid_url`、`client_init`、`token_failed` |
 | 网络与生命周期 | `deadline`、`request_failed`、`response_read_failed`、`interrupted` |
 | Webhook 和 QQ | `webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed` |
+| ServerChan Max | `server_chan_max_rejected` 表示明确拒绝，`server_chan_max_rate_limited` 表示 HTTP 429 限流，`server_chan_max_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`server_chan_max_unconfirmed` 表示响应缺少可用受理凭据 |
 | 微信待核对 | `weixin_candidate` 表示候选成功，`weixin_unconfirmed` 表示无法确认响应，两者均为 `unknown` |
 | 微信授权或拒收 | `weixin_changed` 表示绑定或授权变化，`weixin_revoked` 表示授权失效，`weixin_rejected` 表示明确拒收 |
 
@@ -102,7 +112,7 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 当前客户端显示的信息少于预期 | `useNotificationHistory.ts` 在页面可见时每 15 秒刷新。主机缺少命令或返回 404 时才回退到 `LatestDelivery`，旧视图不含宿主自动报告。401 或 403 时检查授权 |
 | 提示已受理，设备未显示 | 核对渠道、分段计数和接收端。微信若返回候选成功，仍按待确认处理 |
 
-实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
+实现见 `maapetit-notification/src/lib.rs`、`executor.rs`、`submission.rs`、`serverchan_max.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
 
 ## 投递证据和诊断
 

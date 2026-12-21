@@ -9,10 +9,11 @@ The delivery API returns one result per channel. Use `status` to determine accep
 | `send_external_notifications_v2` | Pass `configs`, `title` and `content`. Returns `ChannelDeliveryResult[]` in input order | Sends directly to the supplied targets. The call itself does not create an automatic plan or history entry |
 | `test_external_notification_v2` | Pass `config` and an optional `locale`. Returns one `ChannelDeliveryResult` | The host generates a fixed sample, defaulting to Simplified Chinese. The host test entry point records it in `tests` |
 | `notification_delivery_history` | No arguments. Returns `NotificationHistorySnapshot` | Only the main desktop window can call this command. Results are scoped to the current data directory |
+| `desktop_notification` | Required `test`, optional `enabled` and `locale`. Returns `[enabled, capability, receipt]` | Main desktop window only. Omit the switch when querying. A request with `test=true` cannot also change the switch. Only a test returns a receipt, otherwise it is `null` |
 
 The command handlers and window checks are in `client/src-tauri/src/commands/core_bridge.rs`. Calls involving `clawbotLive` require the main desktop window and a build without `VITE_CLAWBOT_LAB=1`. A failed window check rejects the command before any per-channel result is returned.
 
-Authorized web clients can query `GET /api/notifications/history` and test a complete configuration supplied to `POST /api/notifications/test`. The test endpoint does not fill in saved credentials. It returns HTTP 403 for `clawbotLive`. See `maapetit-web/src/notifications.rs`.
+Authorized web clients can read sanitized history with `GET /api/notifications/history` and test a complete configuration using `POST /api/notifications/test`. The test endpoint never fills in saved secrets. It returns HTTP 403 for `clawbotLive` and `systemNotification`. See `maapetit-web/src/notifications.rs`.
 
 The legacy batch command `send_external_notifications` returns only `id`, `type`, `success` and `error`. The legacy test command `test_external_notification` accepts custom titles and bodies, returns success or an error and rejects `clawbotLive`. Use the fixed v2 sample for WeChat tests.
 
@@ -20,15 +21,23 @@ The legacy batch command `send_external_notifications` returns only `id`, `type`
 
 `NotificationConfig` identifies the target with string fields `id` and `type`. The remaining fields depend on the type. The transport rejects requests that still contain sealed credentials before sending.
 
+Desktop capability is `unsupported`, `unregistered`, `pending`, `denied`, `unavailable` or `ready`. An enable request can return `[false, "denied", null]` without a preference write. Show the permission notice in this case. Disabling revokes the in-process grant before persistence. Keep a retry action if saving fails.
+
 | `type` | Input | Acceptance rule |
 | --- | --- | --- |
 | `customWebhook` | `url` and optional `headers` and `body` template | HTTP 2xx for the POST confirms acceptance by the endpoint. Downstream processing is unknown |
 | `qqBot` | `appId`, `appSecret` and `userOpenid`. Use `qqMarkdown` when `format` is `markdown` | Check HTTP status and JSON evidence for each segment. Send the next segment only after acceptance |
+| `serverChanMax` | Case-sensitive `sendKey` in the form `scx-<uid of 1 to 20 digits>-<24 letters or digits>` | POST each segment to `https://<uid>.max.ft07.com/v1/send` with Bearer authentication. Acceptance requires an HTTP 200 JSON object with identical nonempty decimal strings in `pushid` and `message_id`, no duplicate receipt fields and no conflicting error evidence |
 | `clawbotLive` | Automatic delivery uses the binding and consent generation captured by the host. Tests use the current binding ID. Tokens remain in the local credential store | A candidate response still requires user confirmation. Timeouts, interrupted responses and parsing errors leave the result unknown |
+| `systemNotification` | A host-issued desktop permit with ID `desktop`. JSON input cannot grant this permit | Acceptance means Windows accepted the display request. Keep an unconfirmed outcome unknown and check banner visibility separately |
 
 QQ requires HTTP 2xx and a valid UTF-8 JSON object. `id` must be a nonempty string. `timestamp` must be a nonempty string or a signed 64-bit integer. `code`, `retcode`, `errcode` and `errno` are optional. Each supplied code must be the integer `0` or the string `"0"`. Duplicate receipt fields prevent confirmation.
 
 An explicit QQ rejection requires no valid message ID and consistent error codes that identify a recognized rejection. Invalidated tokens are removed from the cache for the next send. WeChat distinguishes candidate responses, revocation and binding changes. A revocation can suspend only a binding that matches the request.
+
+ServerChan Max uses the [send API](https://doc.max.ft07.com/api/send/). An invalid key or empty title returns `invalid_config`. Each title fits 100 characters including the segment number. Each `desp` body fits 32 KiB of UTF-8. If the full title cannot fit, the body retains it. Recheck the original grant before each submission. Continue only after the current segment is accepted. Revocation or explicit rejection after a confirmed segment yields `partial`. Losing the response to a later submission yields `unknown`. Keep the confirmed count in both cases. Each segment has at most 15 seconds within the batch deadline. Receipt reads are capped at 16 KiB.
+
+HTTP 400, 401 and 403 indicate explicit rejection. HTTP 429 uses integer `Retry-After` seconds. Classify 401 and 429 from the status and headers. A read failure after 400 or 403 preserves the rejection. A 5xx response leaves acceptance `unknown` (`server_chan_max_unavailable`). Stop on a lost response, a timeout after submission or an oversized or unverifiable receipt. Success responses without usable evidence yield `server_chan_max_unconfirmed`. Do not retry automatically or follow redirects. Log only sanitized status, phase, wait time or safe error codes.
 
 ## Channel result
 
@@ -69,6 +78,7 @@ If QQ accepted the first segment but the second response was lost, the result in
 | Configuration and initialization | `invalid_config`, `invalid_url`, `client_init`, `token_failed` |
 | Network and lifecycle | `deadline`, `request_failed`, `response_read_failed`, `interrupted` |
 | Webhook and QQ | `webhook_http_error`, `qq_rejected`, `qq_response_unconfirmed` |
+| ServerChan Max | `server_chan_max_rejected` for explicit rejection, `server_chan_max_rate_limited` for HTTP 429 throttling, `server_chan_max_unavailable` for HTTP 5xx (no retry, still unknown), and `server_chan_max_unconfirmed` when the response lacks a usable receipt |
 | WeChat confirmation | `weixin_candidate` indicates possible acceptance. `weixin_unconfirmed` indicates an inconclusive response. Both return `unknown` |
 | WeChat authorization or rejection | `weixin_changed` indicates a binding or consent change, `weixin_revoked` indicates revoked authorization and `weixin_rejected` indicates explicit rejection |
 
@@ -102,7 +112,7 @@ The main window calls `subscription_notification_available` to check for eligibl
 | Fewer results than expected | `useNotificationHistory.ts` refreshes every 15 seconds while the page is visible. Only a missing command or HTTP 404 falls back to `LatestDelivery`, which excludes host reports. Check authorization on HTTP 401 or 403 |
 | Accepted but not visible | Check the channel, segment counts and recipient. A WeChat candidate still needs confirmation |
 
-See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
+See `maapetit-notification/src/lib.rs`, `executor.rs`, `submission.rs`, `serverchan_max.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
 
 ## Delivery evidence and diagnostics
 

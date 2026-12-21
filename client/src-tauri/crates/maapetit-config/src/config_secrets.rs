@@ -39,6 +39,8 @@ const PREFIX: &str = "enc:v2:";
 pub const LEGACY_PREACTION_KEY: &str = "__legacy_preaction__";
 pub const LEGACY_PREACTION_INDEX_PREFIX: &str = "__legacy_preaction_idx_";
 const LEGACY_CHANNEL_INDEX_PREFIX: &str = "__legacy_channel_idx_";
+const EXTERNAL_NOTIFICATION_SECRET_FIELDS: [&str; 5] =
+    ["url", "headers", "body", "appSecret", "sendKey"];
 
 fn parse_legacy_channel_index(id: &str) -> Option<usize> {
     id.strip_prefix(LEGACY_CHANNEL_INDEX_PREFIX)?
@@ -455,7 +457,7 @@ impl<'a> ConfigCipher<'a> {
                 {
                     for (idx, channel) in channels.iter_mut().enumerate() {
                         let id = channel["id"].as_str().unwrap_or_default().to_owned();
-                        for field in ["url", "headers", "body", "appSecret"] {
+                        for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                             let field_path =
                                 format!("{path}/externalNotification/configs/{idx}/{field}");
                             if let Some(secret) = channel.get_mut(field) {
@@ -734,7 +736,7 @@ fn scan_locked_snapshot_with_slot(
         for (idx, channel) in channels.iter().enumerate() {
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
-            for field in ["url", "headers", "body", "appSecret"] {
+            for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                 if let Some(raw) = channel.get(field).and_then(Value::as_str) {
                     let key = ExternalNotificationKey {
                         channel_id: channel_id.clone(),
@@ -949,7 +951,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
         for (idx, channel) in channels.iter_mut().enumerate() {
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
-            for field in ["url", "headers", "body", "appSecret"] {
+            for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                 let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
@@ -1224,7 +1226,7 @@ fn apply_reset_locked_with_snapshot(
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             let mut cleared_critical = false;
-            for field in ["url", "headers", "body", "appSecret"] {
+            for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                 let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
@@ -1234,7 +1236,7 @@ fn apply_reset_locked_with_snapshot(
                     if let Some(slot) = channel.get_mut(field) {
                         *slot = JsonString(String::new());
                     }
-                    if matches!(field, "url" | "appSecret") {
+                    if matches!(field, "url" | "appSecret" | "sendKey") {
                         cleared_critical = true;
                     }
                 }
@@ -1506,7 +1508,7 @@ fn seal_preserving_locked_with_store_and_view(
                 let empty_idx = raw_channel_id.is_empty().then_some(idx);
                 (raw_channel_id, empty_idx)
             };
-            for field in ["url", "headers", "body", "appSecret"] {
+            for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                 let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
@@ -1988,6 +1990,27 @@ mod tests {
             notification("MaaPetit", target).unwrap()["url"],
             "https://example.invalid"
         );
+    }
+
+    #[test]
+    fn serverchan_max_send_key_is_sealed_and_only_decrypted_for_delivery() {
+        let pin = ProjectKey::default();
+        let key = "scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3";
+        let config = json!({"settings":{"externalNotification":{"delivery":{"enable":true},"configs":[{
+            "id":"scm","type":"serverChanMax","sendKey":key
+        }]}}});
+        let saved = pin
+            .prepare("serverchan-max-secret-isolated", None, &json!({}), Replace(config))
+            .unwrap();
+        let stored = &saved.config["settings"]["externalNotification"]["configs"][0];
+        let sealed = stored["sendKey"].as_str().unwrap();
+        assert!(sealed.starts_with(PREFIX));
+        assert!(!sealed.contains(key));
+        assert_eq!(
+            notification("serverchan-max-secret-isolated", stored).unwrap()["sendKey"],
+            key
+        );
+        assert!(notification("another-project", stored).is_err());
     }
 }
 

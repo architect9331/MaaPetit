@@ -1,6 +1,7 @@
 """Offline regression tests for AI fish detector, coastal ocean/pier segmentation, and pier bypass."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sys
 import threading
@@ -61,6 +62,88 @@ class TestReticleThreads(unittest.TestCase):
             dml.return_value = False
             cpus.return_value = None
             self.assertEqual(ai_mod._cpu_threads_for_model("coastal/reticle_cls"), 0)
+
+
+@contextmanager
+def _aim_scene(moves, clock, ocean, shadows):
+    from maapetit.agent import fishing_vision as fv_mod
+
+    def move(_controller, dx, dy, **kwargs):
+        moves.append((dx, dy))
+        return True
+
+    with (
+        patch.object(nav_ctrl, "relative_camera", new=move),
+        patch.object(cf_mod.task_time, "monotonic", new=lambda: clock[0]),
+        patch.object(fv_mod, "set_left_hold", return_value=True),
+        patch.object(cv_mod, "segment_open_ocean", return_value=ocean),
+        patch.object(cv_mod, "detect_fish_shadows", return_value=shadows),
+    ):
+        yield
+
+
+class _PierRun:
+    """Observe input at capture, sleep and timed holds during a pier detour."""
+
+    stopped = False
+
+    def __init__(self):
+        self.action = cf_mod.CoastalFishingAction()
+        self.controller = SimpleNamespace()
+        # Like GameKeys, expose get() only, no indexing or iteration.
+        keys = ("forward", "backward", "left", "right")
+        self.bindings = SimpleNamespace(get={key: key for key in keys}.get)
+        self.active: set[str] = set()
+        self.snapshots: list[frozenset[str]] = []
+        self.holds: list[frozenset[str]] = []
+        self.events: list[str] = []
+        self.forward_ticks = 0
+
+    def capture(self):
+        if "forward" in self.active:
+            self.forward_ticks += 1
+        return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    def sleep(self, _s):
+        self.snapshots.append(frozenset(self.active))
+
+    def log(self, _m, **kw):
+        pass
+
+    def release(self):
+        self.active.clear()
+
+    def _down(self, key):
+        self.active.add(key)
+        self.events.append(f"down:{key}")
+
+    def _up(self, key):
+        self.active.discard(key)
+        self.events.append(f"up:{key}")
+
+    def wait(self, duration_s, *, restore):
+        self.holds.append(frozenset(self.active))
+
+    @staticmethod
+    def clock(step):
+        now = 0.0
+
+        def tick():
+            nonlocal now
+            now += step
+            return now
+
+        return patch.object(cf_mod.task_time, "monotonic", new=tick)
+
+    def bypass(self, side, *, desired_offset_px, near_feet_px=0):
+        return self.action._bypass_pier_obstacle(
+            self, self, side,
+            desired_offset_px=desired_offset_px,
+            near_feet_px=near_feet_px,
+            tracker=cf_mod.CoastalAdaptiveTracker(),
+            init_frame=self.capture(),
+            init_ocean=np.zeros((720, 1280), dtype=np.uint8),
+        )
 
 
 class TestCoastalAIHelpers(unittest.TestCase):
@@ -306,45 +389,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 clf_cv.close()
 
     def test_pier_bypass_detours_inland_and_reacquires_same_ocean_side(self) -> None:
-        action = cf_mod.CoastalFishingAction()
+        run = _PierRun()
         yaws: list[int] = []
-        held_keys: list[str] = []
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                pass
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                pass
-
-            def _down(self, key):
-                held_keys.append(f"down:{key}")
-
-            def _up(self, key):
-                held_keys.append(f"up:{key}")
 
         # Realistic closed-loop pier-watching glide relative to player (640, 420):
         # 1) Pier ahead overlapping player (x=0..760, y=40..220) -> glide diagonally forward+right
@@ -377,149 +423,44 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (ocean_shore, p5),
         ])
 
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.30
-            return t_now[0]
-
         with (
             patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, _dy, **_kw: yaws.append(dx)),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (ocean_shore, p5))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
-            patch.object(action, "_hold_keys_timed", side_effect=lambda _a, keys, _s: held_keys.append(f"timed:{keys}")),
+            run.clock(step=0.30),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "left",
-                desired_offset_px=150.0,
-                near_feet_px=3000,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("left", desired_offset_px=150.0, near_feet_px=3000)
 
         self.assertTrue(ok)
         # Closed-loop pier-watching glide uses ZERO camera yaw and glides forward+right -> forward -> forward+left!
         self.assertEqual(yaws, [])
-        self.assertIn("timed:('backward', 'right')", held_keys)
-        downs = [k for k in held_keys if k.startswith("down:")]
+        self.assertIn({"backward", "right"}, run.holds)
+        downs = [k for k in run.events if k.startswith("down:")]
         self.assertIn("down:forward", downs)
         self.assertIn("down:right", downs)
         self.assertIn("down:left", downs)
 
     def test_pier_bypass_still_walks_forward_when_pier_exits_side_edge_in_phase1(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-        fwd_ticks = {"n": 0}
-        holding_fwd = {"on": False}
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                if holding_fwd["on"]:
-                    fwd_ticks["n"] += 1
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                pass
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                pass
-
-            def _down(self, key):
-                if key == "forward":
-                    holding_fwd["on"] = True
-
-            def _up(self, key):
-                if key == "forward":
-                    holding_fwd["on"] = False
+        run = _PierRun()
 
         # Wide ramp exits side edge after Phase 1 -> empty pier mask when Phase 2 begins.
         # Phase 2 must NOT exit on tick 1; it must walk forward for the fallback pass duration.
         empty_pier = np.zeros((720, 1280), dtype=np.uint8)
         ocean_right = np.zeros((720, 1280), dtype=np.uint8)
         ocean_right[:, 820:] = 255
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.35
-            return t_now[0]
-
         with (
             patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean_right, empty_pier)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            run.clock(step=0.35),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(), _FakeAdapter(), "right", desired_offset_px=150.0, near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("right", desired_offset_px=150.0)
 
         self.assertTrue(ok)
         # Must walk forward >= 6 ticks (~2.1s), never breaking on tick 1!
-        self.assertGreaterEqual(fwd_ticks["n"], 6)
+        self.assertGreaterEqual(run.forward_ticks, 6)
 
     def test_pier_bypass_returns_false_when_inland_route_stalls(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                pass
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                pass
-
-            def _down(self, _key):
-                pass
-
-            def _up(self, _key):
-                pass
+        run = _PierRun()
 
         blocked_pier = np.zeros((720, 1280), dtype=np.uint8)
         blocked_pier[140:380, 480:780] = 255
@@ -530,58 +471,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, blocked_pier)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=0.2),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "left",
-                desired_offset_px=150.0,
-                near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("left", desired_offset_px=150.0)
 
         self.assertFalse(ok)
 
     def test_pier_bypass_returns_seaward_before_failing_after_inland_detour(self) -> None:
-        action = cf_mod.CoastalFishingAction()
+        run = _PierRun()
         walk_calls: list[tuple[tuple[str, ...], bool, bool]] = []
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                pass
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                pass
-
-            def _down(self, _key):
-                pass
-
-            def _up(self, _key):
-                pass
 
         # Pier ramp extending all the way left (ocean_side="right"): Phase 1 walks diagonally inland
         # with zero ocean visible until lateral abort budget triggers -> aborts early and retraces
@@ -590,12 +486,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
         wide_pier = np.zeros((720, 1280), dtype=np.uint8)
         wide_pier[120:320, :780] = 255
         empty_oc = np.zeros((720, 1280), dtype=np.uint8)
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.45
-            return t_now[0]
-
         def _fake_walk(_rt, _ad, keys, _dur, **kw):
             walk_calls.append((tuple(keys), bool(kw.get("stop_on_shore_lane")), bool(kw.get("stop_on_pier"))))
             return "ocean"
@@ -604,62 +494,16 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, wide_pier)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
-            patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+            run.clock(step=0.45),
+            patch.object(run.action, "_walk_guarded", side_effect=_fake_walk),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "right",
-                desired_offset_px=140.0,
-                near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("right", desired_offset_px=140.0)
 
         self.assertFalse(ok)
         self.assertEqual(walk_calls, [(("backward", "right"), True, True)])
 
     def test_pier_bypass_backs_straight_down_ramp_when_already_on_pier_deck(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-        key_events: list[str] = []
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                pass
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                pass
-
-            def _down(self, key):
-                key_events.append(f"down:{key}")
-
-            def _up(self, key):
-                key_events.append(f"up:{key}")
+        run = _PierRun()
 
         on_deck_pier = np.zeros((720, 1280), dtype=np.uint8)
         on_deck_pier[220:660, 200:860] = 255
@@ -678,12 +522,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (left_ocean, passed_pier),
             (left_ocean, np.zeros((720, 1280), dtype=np.uint8)),
         ])
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.25
-            return t_now[0]
-
         with (
             patch.object(nav_ctrl, "relative_camera"),
             patch.object(
@@ -692,63 +530,17 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 side_effect=lambda *_a, **_kw: next(seq, (left_ocean, np.zeros((720, 1280), dtype=np.uint8))),
             ),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            run.clock(step=0.25),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "left",
-                desired_offset_px=55.0,
-                near_feet_px=30000,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("left", desired_offset_px=55.0, near_feet_px=30000)
 
         self.assertTrue(ok)
         # First action must be straight backward (NOT sideways into bridge drop-off)!
-        self.assertEqual(key_events[:2], ["down:backward", "up:backward"])
+        self.assertEqual(run.events[:2], ["down:backward", "up:backward"])
 
     def test_pier_bypass_phase2_keeps_forward_and_waits_for_side_front_clearance(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-        snapshots: list[frozenset[str]] = []
-        active: set[str] = set()
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                snapshots.append(frozenset(active))
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                active.clear()
-
-            def _down(self, key):
-                active.add(key)
-
-            def _up(self, key):
-                active.discard(key)
+        run = _PierRun()
+        snapshots = run.snapshots
 
         # Phase 1 close overlapping pier (pier_bottom_y >= 265 & blocking_center) must STILL hold
         # `forward + inland` (never pure sideways `right`), and Phase 2 with tiny top-left ocean
@@ -774,28 +566,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (tiny_ocean, p_behind),         # Phase 2 tick 2: pier cleared behind feet & ocean < 5% -> MUST hold {"forward", "left"}
             (full_ocean, p_empty),          # Phase 2 tick 3: reacquired shoreline -> done
         ])
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.50
-            return t_now[0]
-
         with (
             patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=10.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            run.clock(step=0.50),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "left",
-                desired_offset_px=55.0,
-                near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("left", desired_offset_px=55.0)
 
         self.assertTrue(ok)
         # Never dropped forward into pure sideways strafe in EITHER Phase 1 or Phase 2!
@@ -806,45 +583,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertIn(frozenset({"forward", "left"}), snapshots)
 
     def test_pier_bypass_finishes_wide_ramp_without_premature_abort_onto_deck(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-        snapshots: list[frozenset[str]] = []
-        active: set[str] = set()
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                snapshots.append(frozenset(active))
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                active.clear()
-
-            def _down(self, key):
-                active.add(key)
-
-            def _up(self, key):
-                active.discard(key)
+        run = _PierRun()
+        snapshots = run.snapshots
 
         # Reproduce exact wide-ramp right-ocean geometry: 3.5s of diagonal forward+left with
         # ocean ratio ~2.3% (< 4%) must NOT trigger premature inland_moved_s >= 3.0 abort into
@@ -876,28 +616,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (tiny_right_oc, p_behind),     # Phase 2 tick 1 -> forward+right!
             (shore_right_oc, p_empty),     # Phase 2 tick 2 -> reacquired!
         ])
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.50
-            return t_now[0]
-
         with (
             patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (shore_right_oc, p_empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            run.clock(step=0.50),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "right",
-                desired_offset_px=55.0,
-                near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("right", desired_offset_px=55.0)
 
         self.assertTrue(ok)
         self.assertNotIn(frozenset({"right"}), snapshots)
@@ -977,45 +702,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
     def test_pier_bypass_with_3dof_pose_tracks_waypoints_and_hands_off_on_exit(self) -> None:
         from maapetit.agent import coastal_pier_pose as pp
 
-        action = cf_mod.CoastalFishingAction()
-        snapshots: list[frozenset[str]] = []
-        active: set[str] = set()
-
-        class _FakeRuntime:
-            stopped = False
-            controller = SimpleNamespace()
-
-            def capture(self):
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
-
-            def sleep(self, _s):
-                snapshots.append(frozenset(active))
-
-            def log(self, _m, **kw):
-                pass
-
-        class _GetOnlyBindings:
-            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
-
-            def __init__(self, mapping):
-                self._m = mapping
-
-            def get(self, name, default=None):
-                return self._m.get(name, default)
-
-        class _FakeAdapter:
-            bindings = _GetOnlyBindings(
-                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
-            )
-
-            def release(self):
-                active.clear()
-
-            def _down(self, key):
-                active.add(key)
-
-            def _up(self, key):
-                active.discard(key)
+        run = _PierRun()
+        snapshots = run.snapshots
 
         pose_seq = iter([
             pp.PierPose(x=250.0, y=-380.0, yaw_deg=0.0, inliers=26, keyframe="v1_0185"),  # entry -> WP1 (fwd+left)
@@ -1042,30 +730,15 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (tiny_oc, empty_pr),
             (shore_oc, empty_pr),
         ])
-        t_now = [0.0]
-
-        def _fake_mono():
-            t_now[0] += 0.15
-            return t_now[0]
-
         cam_moves: list[tuple[int, int]] = []
         with (
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
             patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_moves.append((dx, dy)), True)[1]),
-            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            run.clock(step=0.15),
         ):
-            ok = action._bypass_pier_obstacle(
-                _FakeRuntime(),
-                _FakeAdapter(),
-                "right",
-                desired_offset_px=55.0,
-                near_feet_px=0,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
-            )
+            ok = run.bypass("right", desired_offset_px=55.0)
 
         self.assertTrue(ok)
         self.assertEqual(cam_moves, [])
@@ -1456,7 +1129,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         from maapetit.agent import coastal_vision as cv_mod
-        from maapetit.agent import fishing_vision as fv_mod
 
         oc = np.full((720, 1280), 255, dtype=np.uint8)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1490,13 +1162,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_1, None)
         ai_fish_1 = cv_mod.FishShadow(480.0, 340.0, 400, 80.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
 
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves_1.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
-        ):
+        with _aim_scene(moves_1, fake_clock, oc, [ai_fish_1]):
             res1 = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
             )
@@ -1513,13 +1179,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             cv_mod.CastReticle("hit", 492, 340, 0.95, 0.97, 0, 198),
         ])
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_2, None)
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves_2.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
-        ):
+        with _aim_scene(moves_2, fake_clock, oc, [ai_fish_1]):
             res2 = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
             )
@@ -1536,13 +1196,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             cv_mod.CastReticle("hit", 484, 340, 0.95, 0.97, 0, 198),
         ])
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_3, None)
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves_3.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
-        ):
+        with _aim_scene(moves_3, fake_clock, oc, [ai_fish_1]):
             res3 = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
             )
@@ -1553,7 +1207,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_aim_reticle_coarse_to_fine_and_cross_cast_gain_memory(self) -> None:
         from maapetit.agent import coastal_vision as cv_mod
-        from maapetit.agent import fishing_vision as fv_mod
 
         oc = np.full((720, 1280), 255, dtype=np.uint8)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1588,13 +1241,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal = cv_mod.CoastalVision()
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_1, None)
 
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves_1.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
-        ):
+        with _aim_scene(moves_1, fake_clock, oc, [ai_fish]):
             res1 = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="right", tracker=tracker
             )
@@ -1615,13 +1262,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             cv_mod.CastReticle("hit", 755, 340, 0.96, 0.97, 0, 198),
         ])
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_2, None)
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves_2.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
-        ):
+        with _aim_scene(moves_2, fake_clock, oc, [ai_fish]):
             res2 = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="right", tracker=tracker
             )
@@ -1633,7 +1274,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
         from maapetit.agent import coastal_vision as cv_mod
-        from maapetit.agent import fishing_vision as fv_mod
 
         oc = np.full((720, 1280), 255, dtype=np.uint8)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1668,13 +1308,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq, None)
         ai_fish = cv_mod.FishShadow(480.0, 340.0, 400, 82.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
 
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
-        ):
+        with _aim_scene(moves, fake_clock, oc, [ai_fish]):
             res = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="left"
             )
@@ -1687,7 +1321,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_aim_reticle_never_nudges_toward_stale_pre_aim_coordinates_on_frame1_hit(self) -> None:
         from maapetit.agent import coastal_vision as cv_mod
-        from maapetit.agent import fishing_vision as fv_mod
 
         oc = np.full((720, 1280), 255, dtype=np.uint8)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1716,13 +1349,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal.detect_cast_reticle = lambda _f, **kw: cv_mod.CastReticle("hit", 342, 330, 0.96, 0.97, 0, 195)
         pre_aim_fish = cv_mod.FishShadow(293.0, 322.0, 3390, 88.0, (265, 300, 56, 44), 350.0, False, "ai_fish")
 
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[]),
-        ):
+        with _aim_scene(moves, fake_clock, oc, []):
             res = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=pre_aim_fish, ocean_side="left"
             )
@@ -1831,7 +1458,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_aim_reticle_center_nudge_skips_distant_target_beyond_single_fish_lock_radius(self) -> None:
         from maapetit.agent import coastal_vision as cv_mod
-        from maapetit.agent import fishing_vision as fv_mod
 
         oc = np.full((720, 1280), 255, dtype=np.uint8)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1863,13 +1489,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq, None)
         ai_fish = cv_mod.FishShadow(480.0, 340.0, 400, 82.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
 
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
-        ):
+        with _aim_scene(moves, fake_clock, oc, [ai_fish]):
             res = cv_mod.aim_and_cast_reticle(
                 rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="left"
             )

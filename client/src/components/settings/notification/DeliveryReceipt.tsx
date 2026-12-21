@@ -89,6 +89,8 @@ export function LatestDelivery({ latest }: Pick<DeliveryHistory, 'latest'>) {
 const historyChannelLabels = {
   customWebhook: 'notification.channelCustomWebhook',
   qqBot: 'notification.channelQqBot',
+  systemNotification: 'notification.desktop.name',
+  serverChanMax: 'notification.channelServerChanMax',
   clawbotLive: 'notification.channelWeixin',
   other: 'notification.historyOtherChannel',
 } as const;

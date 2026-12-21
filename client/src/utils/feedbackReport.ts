@@ -26,7 +26,7 @@ function cleanFeedbackLine(text: string, maxLength: number, secrets?: string[]) 
   const plain = text.replace(/data:image\/[\w.+-]+;base64,[a-z0-9+/=]+/gi, '***');
   const cleaned = sanitizeNotificationText(plain, maxLength, secrets);
   return redactSensitiveText(cleaned).replace(
-    /\b(?:uid|account|user[_-]?name|open[_-]?id|app[_-]?(?:id|secret)|auth|session|token|password|secret|api[_-]?key|cookie|authorization)["']\s*[:=：]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^,;}\]]+)/gi,
+    /\b(?:uid|account|user[_-]?name|open[_-]?id|app[_-]?(?:id|secret)|auth|session|token|password|secret|send[_-]?key|api[_-]?key|cookie|authorization)["']\s*[:=：]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^,;}\]]+)/gi,
     '***',
   );
 }

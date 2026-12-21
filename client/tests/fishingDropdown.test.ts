@@ -1,3 +1,4 @@
+import { normalizeLayout, sections } from '@/utils/fishingLayout';
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -83,3 +84,12 @@ it.each([['account-b', day], ['account-a', '2026-12-02']])(
     expect(button('全部')!.getAttribute('class')).toContain('active');
   },
 );
+
+it('shows details directly after the calendar by default', () => {
+  expect(normalizeLayout().order.slice(0, 2)).toEqual(['charts', 'detail']);
+});
+it('repairs stale layouts and appends new modules once', () => {
+  expect(normalizeLayout({ order: ['profit', 'profit', 'old'], hidden: ['charts', 'old'] }))
+    .toEqual({ order: ['profit', 'charts', 'detail', 'ranking', 'comparison'], hidden: ['charts'] });
+  expect(normalizeLayout({ hidden: sections }).hidden).toEqual([]);
+});

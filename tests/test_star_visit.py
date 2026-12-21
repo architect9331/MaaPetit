@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from maapetit.agent import star_visit as star
-from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.daily.runtime import OCRHit, Runtime
+from maapetit.agent.navigation.controller import Win32ForegroundInput
 from maapetit.agent.game_view import GameViewport
-from maapetit.agent.star_clipboard import TextClipboard
 from maapetit.agent.task_control import TaskStopped
 
 
@@ -26,90 +26,143 @@ def screen(n=0, enabled=False):
 
 
 def fake_clipboard():
-    cb = TextClipboard.__new__(TextClipboard)
-    cb.user = Mock()
-    cb.window = 1
-    cb.user.GetClipboardOwner.return_value = cb.window
-    cb.opened = nullcontext
-    cb.user.GetClipboardSequenceNumber.return_value = 42
-    cb.snapshot = Mock(side_effect=["previous", "ABCD1234", "ABCD1234"])
-    cb.replace = Mock()
+    cb = Mock()
+    cb.borrow.return_value = nullcontext()
+    cb.opened.return_value = nullcontext()
+    cb.snapshot.return_value = "ABCD1234"
     return cb
 
 
-def test_visit_and_restore():
-    cb = fake_clipboard()
+def keyboard_frames():
+    return [screen()] + [screen(i) for i in range(8)] + [screen(8, True)]
+
+
+@pytest.mark.parametrize("skip", ["跳过", "Skip"])
+def test_visit_by_keyboard(skip):
     rt = Mock(stopped=False)
-    rt.capture.side_effect = [screen(), screen(8, True), screen(8, True), screen(8, True), np.zeros_like(screen())]
+    rt.capture.side_effect = keyboard_frames() + [screen(8, True), np.zeros_like(screen())]
     rt.ocr.side_effect = [[OCRHit("请求已发出", (460, 165, 150, 25))],
-                          [OCRHit("Esc", (1100, 30, 34, 20)), OCRHit("跳过", (1150, 31, 48, 22))]]
-    with patch.object(star, "TextClipboard", return_value=cb):
+                          [OCRHit("Esc", (1100, 30, 34, 20)), OCRHit(skip, (1150, 31, 48, 22))]]
+    with patch.object(star, "_matches_target", return_value=True):
         assert star.visit_by_star_code(rt, " abcd1234 ")
     rt.press_key.assert_called_once_with("Esc", post_delay=.65)
     assert not rt.ocr.call_args_list[0].kwargs["frame"][315:360, 485:790].any()
-    assert [c.args for c in rt.click.call_args_list] == [(860, 339), (640, 487)]
-    assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
+    assert [c.args for c in rt.click.call_args_list] == [(505, 339), (640, 487)]
+    assert "".join(c.args[0] for c in rt.input_character.call_args_list) == "ABCD1234"
     assert "ABCD1234" not in str(rt.log.call_args_list)
 
 
-@pytest.mark.parametrize("stage", ["before_open", "after_paste", "waiting"])
-def test_fishing_deadline_stops_visit_and_restores_clipboard(stage):
-    cb = fake_clipboard()
+@pytest.mark.parametrize("stage", ["before_open", "after_focus", "waiting"])
+def test_fishing_deadline_stops_visit(stage):
     rt = Mock(stopped=False, allow_background=True)
-    rt.capture.side_effect = [screen(), screen(8, True), screen(8, True), screen(8, True)]
+    rt.capture.side_effect = keyboard_frames() + [screen(8, True)]
     rt.ocr.return_value = []
 
     def expired():
-        return {"before_open": True, "after_paste": rt.click.called, "waiting": rt.ocr.called}[stage]
+        return {"before_open": True, "after_focus": rt.click.called, "waiting": rt.ocr.called}[stage]
 
-    with patch.object(star, "TextClipboard", return_value=cb):
+    with patch.object(star, "_matches_target", return_value=True):
         assert not star.visit_by_star_code(rt, "ABCD1234", expired=expired)
     assert rt.allow_background
-    assert rt.click.call_count == {"before_open": 0, "after_paste": 1, "waiting": 2}[stage]
+    assert rt.click.call_count == {"before_open": 0, "after_focus": 1, "waiting": 2}[stage]
     if stage == "before_open":
         rt.capture.assert_not_called()
-        cb.replace.assert_not_called()
-    else:
-        assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
+    if stage != "waiting":
+        rt.input_character.assert_not_called()
 
 
-@pytest.mark.parametrize("code", [None, "", "ABCD", "12345678", "ABC!1234", "ABCDEFGH5"])
+@pytest.mark.parametrize("code", [None, "", "ABCD", "12345678", "ABC!1234", "ABCDEFGH5", "USA-12345678", "BAD-ABCD1234", "EUR-ABCD12345"])
 def test_reject_before_input(code):
     rt = Mock(stopped=False)
     assert not star.visit_by_star_code(rt, code)
     rt.capture.assert_not_called()
 
 
-@pytest.mark.parametrize("count,enabled", [(7, True), (8, False)])
-def test_incomplete_or_disabled(count, enabled):
+@pytest.mark.parametrize("count,enabled,verified", [(7, True, True), (8, False, True), (8, True, False)])
+def test_incomplete_disabled_or_wrong_input(count, enabled, verified):
     rt = Mock(stopped=False)
-    rt.capture.side_effect = [screen()] + [screen(count, enabled)] * 7
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()):
+    rt.capture.side_effect = keyboard_frames()[:-1] + [screen(count, enabled)] * 3
+    with patch.object(star, "_matches_target", return_value=verified), patch.object(star, "MacTextClipboard") as clipboard:
         assert not star.visit_by_star_code(rt, "ABCD1234")
-    assert rt.click.call_count == 1
+    clipboard.assert_not_called()
+    rt.click.assert_called_once_with(505, 339, post_delay=.22)
 
 
-@pytest.mark.parametrize("prefill", ["cursor", "partial", "full"])
-def test_paste_replaces_input_even_if_button_already_enabled(prefill):
-    initial = screen(8 if prefill == "full" else 2 if prefill == "partial" else 0, prefill == "full")
-    if prefill == "cursor":
-        initial[328:351, 504:507] = 75
-        assert star.filled_cells(initial, *star.panel(initial)) == 0
-    if prefill == "full":
-        initial[328:347, 495:502] = 50
+@pytest.mark.parametrize("region", ["ASIA", "USA", "EUR", "THM"])
+def test_prefixed_visit_clears_old_row_and_types_body_only(region):
     rt = Mock(stopped=False)
-    rt.capture.side_effect = [initial, screen(8, True), screen(8, True)]
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()), patch.object(star, "_wait_for_arrival", return_value=True):
-        assert star.visit_by_star_code(rt, "ABCD1234")
-    assert [c.args for c in rt.click.call_args_list] == [(860, 339), (640, 487)]
+    rt.capture.side_effect = [screen(i, i == 8) for i in range(8, 0, -1)] + keyboard_frames()
+    with (
+        patch.object(star, "_panel_region", return_value=region + "-"),
+        patch.object(star, "_matches_target", return_value=True) as verify,
+        patch.object(star, "_wait_for_arrival", return_value=True),
+        patch.object(star, "MacTextClipboard") as clipboard,
+    ):
+        assert star.visit_by_star_code(rt, region.lower() + "-abcd1234")
+    clipboard.assert_not_called()
+    assert [c.args for c in rt.press_key.call_args_list] == [(8,)] * 8
+    assert "".join(c.args[0] for c in rt.input_character.call_args_list) == "ABCD1234"
+    assert verify.call_args.args[1] == "ABCD1234"
+    assert rt.click.call_args.args == (640, 487)
 
 
-def test_missed_paste_must_not_submit_old_code():
+@pytest.mark.parametrize("regions", [["USA-"], [""], ["ASIA-"] + ["USA-"] * 3])
+def test_region_change_or_mismatch_never_submits(regions):
     rt = Mock(stopped=False)
-    rt.capture.return_value = screen(8, True)
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()):
+    rt.capture.side_effect = keyboard_frames() + [screen(8, True)] * 2
+    with patch.object(star, "_panel_region", side_effect=regions), patch.object(star, "_matches_target", return_value=True):
+        assert not star.visit_by_star_code(rt, "ASIA-ABCD1234")
+    assert rt.click.call_count == int(len(regions) > 1)
+
+
+@pytest.mark.parametrize("count", [0, 3, 8])
+def test_unresponsive_input_never_submits_or_pastes(count):
+    rt = Mock(stopped=False)
+    rt.capture.return_value = screen(count, count == 8)
+    with patch.object(star, "MacTextClipboard") as clipboard:
         assert not star.visit_by_star_code(rt, "ABCD1234")
-    assert rt.click.call_count == 1
+    clipboard.assert_not_called()
+    assert rt.input_character.call_count == int(count == 0)
+    rt.click.assert_called_once_with(505, 339, post_delay=.22)
+
+
+def test_clear_row_tolerates_two_missed_backspaces():
+    rt = Mock(stopped=False)
+    rt.capture.side_effect = [screen(n) for n in (8, 7, 6, 5, 4, 4, 3, 2, 1, 0)]
+    assert star._clear_row(rt, ((860, 339), (640, 487)), 8, lambda: False)
+    assert rt.press_key.call_count == 10
+
+
+@pytest.mark.parametrize("char,foreground,stopped", [
+    ("", True, False), ("AB", True, False), ("中", True, False), ("-", True, False),
+    ("A", False, False), ("3", True, True), ("B", True, False), ("7", True, False),
+])
+def test_runtime_sends_only_literal_game_characters(char, foreground, stopped):
+    adapter = object.__new__(Win32ForegroundInput)
+    adapter.hwnd = 123
+    adapter.user32 = Mock()
+    adapter.user32.GetForegroundWindow.return_value = 123 if foreground else 456
+    adapter.stopped = lambda: stopped
+    rt = Mock()
+    rt._foreground_input.return_value = adapter
+    sent = Runtime.input_character(rt, char)
+    rt._foreground_guard.assert_called_once_with(require_foreground=True)
+    if char in ("B", "7"):
+        assert sent
+        adapter.user32.PostMessageW.assert_called_once_with(123, 0x0102, ord(char), 1)
+    else:
+        assert not sent
+        adapter.user32.PostMessageW.assert_not_called()
+
+
+def test_visit_focus_event_carries_kind_separately_from_display_text():
+    rt = Mock(stopped=False)
+    with patch("maapetit.agent.daily.runtime.write_message", return_value=True):
+        Runtime.log(rt, "arbitrary localized message", kind="failure")
+    override = rt.context.run_task.call_args.args[1]
+    assert override["MaaPetit_Daily_Message"]["focus"]["Node.Action.Starting"] == {
+        "content": "arbitrary localized message", "kind": "failure",
+    }
 
 
 def test_bad_star_code_message_stops_without_resending():
@@ -122,23 +175,34 @@ def test_bad_star_code_message_stops_without_resending():
     rt.sleep.assert_not_called()
 
 
-def test_no_overwrite_concurrent_copy():
-    rt = Mock(stopped=False)
-    cb = fake_clipboard()
-    cb.user.GetClipboardSequenceNumber.side_effect = [42, 43]
-    cb.snapshot.side_effect = ["previous", "OTHER123"]
-    rt.capture.side_effect = [screen(), screen(8, True)]
-    with patch.object(star, "TextClipboard", return_value=cb):
-        assert not star.visit_by_star_code(rt, "ABCD1234")
-    assert rt.click.call_count == 1
-    cb.replace.assert_called_once_with("ABCD1234")
+@pytest.mark.parametrize("width,height,paste,visit_y", [
+    (1280, 720, (860, 339), 487),
+    (1280, 800, (860, 341), 474),
+    (1920, 1200, (860, 341), 474),
+    (2560, 1080, (805, 339), 487),
+    (3440, 1440, (803, 339), 487),
+])
+def test_english_panel_geometry(width, height, paste, visit_y):
+    view = GameViewport((width, height), 0, height)
+    frame = np.zeros_like(screen())
+    # Position a real icon and mark the centres of the three English labels.
+    icon = cv2.resize(star._template("star_code_paste"), None, fx=view.horizontal_scale, fy=view.vertical_scale)
+    h, w = icon.shape
+    left, top = paste[0] - w // 2, paste[1] - h // 2
+    frame[top:top+h, left:left+w] = icon[:, :, None]
+    for x, y, value in ((658, 487, 1), (551, 162, 2), (552, 180, 3)):
+        frame[round(360 + (y - 360) * view.vertical_scale), view.panel_x(x)] = value
+    with patch.object(star, "_read_label", side_effect=lambda crop: {1: "Visit", 2: "Use Star", 3: "Code"}.get(int(crop.max()), "")):
+        detected, visit = star.panel(frame, view)
+        assert detected == pytest.approx(paste, abs=1)
+        assert visit == (640, visit_y)
+        frame[visit_y, :] = 0
+        assert star.panel(frame, view) is None
 
 
-def test_cancellation_restores_clipboard():
-    cb = fake_clipboard()
-    with pytest.raises(TaskStopped), cb.borrow("ABCD1234"):
-        raise TaskStopped("stop")
-    cb.replace.assert_called_with("previous")
+def test_region_allows_spacing_but_preserves_separator():
+    with patch.object(star, "_read_label", return_value=" USA - "):
+        assert star._panel_region(screen(), (860, 339), (640, 487)) == "USA-"
 
 
 def test_main_menu_to_multiplayer_to_use_tab():
@@ -233,6 +297,7 @@ def test_star_visit_is_experimental_and_opt_in():
 
 
 @pytest.mark.parametrize("message", [
+    "Invalid Star Code region. Please check and try again.",
     "该星球正在建设中，暂时无法拜访。", "星空码已过期", "对方已关闭访问权限", "星球人数已满",
     "联机玩家客户端版本不一致，无法进行多人游戏",
     "主人正忙，没有回应拜访请求", "访问请求已被拒绝", "目标星球主人某位好友正忙，没有回应拜访请求。",
@@ -262,91 +327,15 @@ def test_star_visit_unknown_prompt_times_out_without_input():
     rt.press_key.assert_not_called()
 
 
-def test_star_visit_home_requires_two_consecutive_frames():
+@pytest.mark.parametrize("label", ["回家", "Return Home", "Go Home"])
+def test_star_visit_home_requires_two_consecutive_frames(label):
     rt = Mock(stopped=False)
     rt.capture.return_value = np.zeros_like(screen())
-    home = [OCRHit("回家", (770, 55, 55, 24))]
+    home = [OCRHit(label, (770, 55, 55, 24))]
     rt.ocr.side_effect = [home, [], home, home]
     assert star._wait_for_arrival(rt)
     assert rt.capture.call_count == 4
     rt.press_key.assert_not_called()
-
-
-def test_same_text_with_new_clipboard_sequence_can_visit_without_overwriting_copy():
-    cb = fake_clipboard()
-    cb.user.GetClipboardSequenceNumber.side_effect = [42, 43]
-    rt = Mock(stopped=False)
-    rt.capture.side_effect = [screen(), screen(8, True), screen(8, True)]
-    with patch.object(star, "TextClipboard", return_value=cb), patch.object(star, "_wait_for_arrival", return_value=True):
-        assert star.visit_by_star_code(rt, "ABCD1234")
-    assert [c.args for c in rt.click.call_args_list] == [(860, 339), (640, 487)]
-    cb.replace.assert_called_once_with("ABCD1234")
-
-
-def test_clipboard_owner_changed_before_sequence_sample_does_not_restore():
-    cb = fake_clipboard()
-    cb.user.GetClipboardOwner.return_value = 99
-    with cb.borrow("ABCD1234"):
-        pass
-    cb.replace.assert_called_once_with("ABCD1234")
-
-
-@pytest.mark.parametrize(("formats", "hint"), [
-    ([2], "图片"), ([8, 17], "图片"), ([13, 8], "图片"),
-    ([15, 8], "文件"), ([49160], "非纯文本"),
-])
-def test_clipboard_notice_preserves_nontext_and_hides_code(formats, hint):
-    cb = fake_clipboard()
-    cb.snapshot = TextClipboard.snapshot.__get__(cb)
-    cb.user.EnumClipboardFormats.side_effect = [*formats, 0]
-    rt = Mock(stopped=False)
-    rt.capture.return_value = screen()
-    with (patch.object(star, "TextClipboard", return_value=cb),
-          patch("maapetit.agent.star_clipboard.ct.set_last_error", create=True),
-          patch("maapetit.agent.star_clipboard.ct.get_last_error", return_value=0, create=True)):
-        assert not star.visit_by_star_code(rt, "ABCD1234")
-    message = rt.log.call_args.args[0]
-    assert hint in message and "纯文本" in message and "ABCD1234" not in message
-    assert "复制目标星空码" in message and "一键前往" in message
-    cb.user.GetClipboardData.assert_not_called()
-    cb.replace.assert_not_called()
-    rt.click.assert_not_called()
-
-
-def test_busy_clipboard_has_its_own_hint():
-    cb = fake_clipboard()
-    cb.opened = TextClipboard.opened.__get__(cb)
-    cb.user.OpenClipboard.return_value = False
-    rt = Mock(stopped=False)
-    rt.capture.return_value = screen()
-    with patch.object(star, "TextClipboard", return_value=cb):
-        assert not star.visit_by_star_code(rt, "ABCD1234")
-    assert "占用" in rt.log.call_args.args[0]
-    cb.replace.assert_not_called()
-    rt.click.assert_not_called()
-
-
-def test_same_clipboard_and_panel_reuse_requires_local_verification():
-    cb = fake_clipboard()
-    cb.snapshot.side_effect = ["ABCD1234", "ABCD1234"]
-    rt = Mock(stopped=False)
-    rt.capture.return_value = screen(8, True)
-    with (patch.object(star, "TextClipboard", return_value=cb),
-          patch.object(star, "_matches_target", return_value=True) as check,
-          patch.object(star, "_wait_for_arrival", return_value=True)):
-        assert star.visit_by_star_code(rt, "ABCD1234")
-    assert check.call_count == 2
-    assert rt.click.call_count == 2
-    cb.replace.assert_not_called()
-
-
-def test_identical_clipboard_not_modified_even_on_stop():
-    cb = fake_clipboard()
-    cb.snapshot.side_effect = ["ABCD1234"]
-    with pytest.raises(TaskStopped), cb.borrow("ABCD1234"):
-        raise TaskStopped("stop")
-    cb.replace.assert_not_called()
-    cb.user.DestroyWindow.assert_called_once()
 
 
 def test_local_code_check_rejects_wrong_or_uncertain_characters():
@@ -362,72 +351,6 @@ def test_local_code_check_rejects_wrong_or_uncertain_characters():
         assert not star._matches_target(cells, "ABCD1234")
 
 
-@pytest.mark.parametrize("value", ["ABCD1234", "OTHER123"])
-def test_formatted_clipboard_can_only_be_reused_in_place(value):
-    cb = fake_clipboard()
-    cb.snapshot = TextClipboard.snapshot.__get__(cb)
-    cb.user.EnumClipboardFormats.side_effect = [13, 49160, 0]
-    cb.kernel = Mock()
-    cb.kernel.GlobalSize.return_value = 18
-    with (patch("maapetit.agent.star_clipboard.ct.set_last_error", create=True),
-          patch("maapetit.agent.star_clipboard.ct.get_last_error", return_value=0, create=True),
-          patch("maapetit.agent.star_clipboard.ct.wstring_at", return_value=value)):
-        if value == "ABCD1234":
-            with cb.borrow("ABCD1234"):
-                pass
-        else:
-            with pytest.raises(star.ClipboardNotice), cb.borrow("ABCD1234"):
-                pytest.fail("Must not replace formatted clipboard data")
-    cb.replace.assert_not_called()
-
-
-def test_cancellation_not_swallowed_when_restore_clipboard_busy():
-    cb = fake_clipboard()
-    cb.opened = TextClipboard.opened.__get__(cb)
-    cb.user.OpenClipboard.side_effect = [True, False, False, False, False, False]
-    with (patch("maapetit.agent.star_clipboard.time.sleep"),
-          pytest.raises(TaskStopped),
-          cb.borrow("ABCD1234")):
-        raise TaskStopped("stop")
-    cb.replace.assert_called_once_with("ABCD1234")
-    cb.user.DestroyWindow.assert_called_once()
-
-
-def test_open_clipboard_retries_transient_busy():
-    cb = fake_clipboard()
-    cb.opened = TextClipboard.opened.__get__(cb)
-    cb.user.OpenClipboard.side_effect = [False, False, True]
-    with patch("maapetit.agent.star_clipboard.time.sleep") as sleep:
-        with cb.opened():
-            pass
-    assert cb.user.OpenClipboard.call_count == 3
-    assert sleep.call_count == 2
-    cb.user.CloseClipboard.assert_called_once()
-
-
-def test_history_exclusion_formats_written_and_allowed_on_restore():
-    cb = fake_clipboard()
-    cb._history_formats = (49200, 49201)
-    cb.kernel = Mock()
-    cb.kernel.GlobalAlloc.side_effect = [101, 102]
-    cb.kernel.GlobalLock.return_value = 201
-    cb.kernel.GlobalSize.return_value = 18
-    cb.user.SetClipboardData.return_value = 1
-    cb.snapshot = TextClipboard.snapshot.__get__(cb)
-    cb.user.EnumClipboardFormats.side_effect = [
-        13, 0,
-        13, 49200, 49201, 0,
-    ]
-    with (patch("maapetit.agent.star_clipboard.ct.set_last_error", create=True),
-          patch("maapetit.agent.star_clipboard.ct.get_last_error", return_value=0, create=True),
-          patch("maapetit.agent.star_clipboard.ct.wstring_at", side_effect=["previous", "ABCD1234"]),
-          patch("maapetit.agent.star_clipboard.ct.memmove")):
-        with cb.borrow("ABCD1234"):
-            pass
-    assert [c.args for c in cb.user.SetClipboardData.call_args_list] == [(49200, 101), (49201, 102)]
-    assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
-
-
 def test_star_visit_home_adapts_to_ultrawide_viewport():
     rt = Mock(stopped=False, frame_viewport=GameViewport((2560, 1080), 0, 1080))
     rt.capture.return_value = np.zeros_like(screen())
@@ -441,13 +364,13 @@ def test_star_visit_home_adapts_to_ultrawide_viewport():
 def test_macos_visit_restores_private_pasteboard_before_submit():
     from maapetit.agent.mac.star_clipboard import AppKit, MacTextClipboard
 
-    if AppKit is None or star.TextClipboard is not MacTextClipboard:
+    if AppKit is None or star.MacTextClipboard is not MacTextClipboard:
         pytest.skip("requires macOS PyObjC")
     board = AppKit.NSPasteboard.pasteboardWithUniqueName()
     try:
         board.setString_forType_("previous", AppKit.NSPasteboardTypeString)
-        rt = Mock(stopped=False)
-        rt.capture.side_effect = [screen(), screen(8, True), screen(8, True)]
+        rt = mac_input_runtime()
+        rt.capture.side_effect = [screen(2)] * 2 + [screen(8, True)] * 2
         observed = []
 
         def click(*args, **kwargs):
@@ -456,7 +379,7 @@ def test_macos_visit_restores_private_pasteboard_before_submit():
 
         rt.click.side_effect = click
         with (
-            patch.object(star, "TextClipboard", return_value=MacTextClipboard(board)),
+            patch.object(star, "MacTextClipboard", return_value=MacTextClipboard(board)),
             patch.object(star, "_wait_for_arrival", return_value=True),
         ):
             assert star.visit_by_star_code(rt, "abcd1234")
@@ -479,13 +402,13 @@ def test_mac_types_first_and_verifies_before_visit(verified):
     rt.capture.side_effect = [empty] + [np.roll(screen(i), i % 3, axis=0) for i in range(8)] + [full] * 5 + [empty * 0]
     cb = fake_clipboard()
     with (
-        patch.object(star, "TextClipboard", return_value=cb),
+        patch.object(star, "MacTextClipboard", return_value=cb),
         patch.object(star, "_matches_target", return_value=verified) as verify,
         patch.object(star, "_wait_for_arrival", return_value=True) as arrival,
     ):
         assert star.visit_by_star_code(rt, "abcd1234") is verified
     assert verify.called
-    cb.replace.assert_not_called()
+    cb.borrow.assert_not_called()
     assert [c.args[0] for c in rt.press_key.call_args_list] == [ord(c) for c in "ABCD1234"] + ([] if verified else ["Esc"])
     assert [c.args for c in rt.click.call_args_list] == [(505, 339)] + ([(640, 487)] if verified else [])
     assert arrival.call_count == int(verified)
@@ -496,7 +419,7 @@ def test_mac_partial_paste_never_appends_and_closes_known_panels():
     rt = mac_input_runtime()
     rt.capture.side_effect = [screen(3)] * 10 + [screen() * 0]
     rt.find_text.return_value = Mock(score=.95)
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()):
+    with patch.object(star, "MacTextClipboard", return_value=fake_clipboard()):
         assert not star.visit_by_star_code(rt, "abcd1234")
     assert [c.args for c in rt.click.call_args_list] == [(860, 339)]
     assert [c.args for c in rt.press_key.call_args_list] == [("Esc",), ("Esc",)]
@@ -514,7 +437,7 @@ def test_mac_cancel_during_paste_delay_sends_no_input():
     rt = mac_input_runtime()
     rt.capture.return_value = screen(2)
     rt.sleep.side_effect = TaskStopped("cancel")
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()), pytest.raises(TaskStopped):
+    with patch.object(star, "MacTextClipboard", return_value=fake_clipboard()), pytest.raises(TaskStopped):
         star.visit_by_star_code(rt, "abcd1234")
     rt.press_key.assert_not_called()
     rt.click.assert_not_called()
@@ -523,7 +446,7 @@ def test_mac_cancel_during_paste_delay_sends_no_input():
 def test_mac_zero_response_uses_paste_only_after_empty_recheck():
     rt = mac_input_runtime()
     rt.capture.side_effect = [screen()] * 11 + [screen(8, True)] * 2
-    with patch.object(star, "TextClipboard", return_value=fake_clipboard()), patch.object(star, "_wait_for_arrival", return_value=True):
+    with patch.object(star, "MacTextClipboard", return_value=fake_clipboard()), patch.object(star, "_wait_for_arrival", return_value=True):
         assert star.visit_by_star_code(rt, "abcd1234")
     assert [c.args for c in rt.press_key.call_args_list] == [(ord("A"),)]
     assert [c.args for c in rt.click.call_args_list] == [(505, 339), (860, 339), (640, 487)]

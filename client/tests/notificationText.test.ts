@@ -141,3 +141,16 @@ describe('sanitizeNotificationText', () => {
     expect(Array.from(sanitized)).toEqual([...Array.from('🐟'.repeat(9)), '…']);
   });
 });
+
+describe('ServerChan Max SendKey redaction', () => {
+  it('collects the configured SendKey and removes scx tokens from text', () => {
+    const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
+    const secrets = notificationSecrets([{ id: 'scm', type: 'serverChanMax', sendKey: key }]);
+    expect(secrets).toContain(key);
+    expect(sanitizeNotificationText('错误_scx-475415-AbCdEfGhIjKlMnOpQrStUvWx_来自日志 client_475415.max.ft07.com_1')).not.toMatch(/475415|scx-|AbCdEfGh/);
+    expect(sanitizeNotificationText('475415.max.ft07.com doc.max.ft07.com 475415')).toBe('*** doc.max.ft07.com 475415');
+    expect(sanitizeNotificationText(`key ${key}`)).toBe('key ***');
+    expect(sanitizeNotificationText(`SendKey=${key}`)).toBe('SendKey=***');
+    expect(sanitizeNotificationText(`SendKey=${key}`, undefined, secrets)).toBe('SendKey=***');
+  });
+});

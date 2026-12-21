@@ -7,7 +7,7 @@ import { getFlowerDetails } from '@/utils/handbookFlowers';
 import {
   canToggleMultiRecipe,
   getFamilyColorTiers,
-  getFamilyRecipes,
+  getFamilyRecipes, flowerRoutes, trialRecipe,
   type FlowerColorId,
   type FlowerFamilyId,
   type FlowerRecipe,
@@ -59,8 +59,8 @@ export type ChartEdge = {
 type Size = { w: number; h: number };
 
 /** 培育路线结构：父本在左、子代在右；同一朵花的来源只展开一次 */
-export function buildFamilyTree(family: FlowerFamilyId): { nodes: ChartNode[]; edges: ChartEdge[] } {
-  const recipes = getFamilyRecipes(family);
+export function buildFamilyTree(family: FlowerFamilyId, trialRoute?: string): { nodes: ChartNode[]; edges: ChartEdge[] } {
+  const recipes = trialRecipe(trialRoute) ? flowerRoutes(family, trialRoute) : getFamilyRecipes(family);
   // 无配方花系（如矮牵牛）即使有色阶，也不应画出孤立节点，交给空态文案
   if (recipes.length === 0) return { nodes: [], edges: [] };
 
@@ -249,7 +249,8 @@ export function FlowerBreedingChart({
   className,
 }: FlowerBreedingChartProps) {
   const { t, i18n } = useTranslation();
-  const tree = useMemo(() => buildFamilyTree(family), [family]);
+  const route = activeRecipes[0]?.id;
+  const tree = useMemo(() => buildFamilyTree(family, route), [family, route]);
   const activeIds = useMemo(() => new Set(activeRecipes.map((r) => r.id)), [activeRecipes]);
   const isMultiRecipe = activeRecipes.length > 1;
 

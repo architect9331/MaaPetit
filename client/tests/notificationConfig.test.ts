@@ -247,6 +247,28 @@ describe('external notification config migration and normalization', () => {
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
+  it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
+    const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
+    const project = 'project';
+    const encoded = 'enc:v1:' + encryptSecret(key, `MXU-NOTIFICATION-${project}`);
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+        configs: [
+          { id: 'scm', type: 'serverChanMax', sendKey: encoded },
+          { id: 'bad', type: 'serverChanMax', sendKey: 123 },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    }, project);
+    expect(runtime.configs).toHaveLength(2);
+    expect(runtime.configs[0]).toMatchObject({ type: 'serverChanMax', sendKey: key });
+    expect(runtime.configs[1]).toMatchObject({ type: 'serverChanMax', sendKey: '' });
+
+    const saved = serializeExternalNotificationSettings(runtime);
+    expect(saved.configs[0]).toMatchObject({ type: 'serverChanMax', sendKey: key });
+    expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(runtime);
+  });
+
   it('fills missing defaults and isolates fields with invalid runtime types', () => {
     const missing = loadExternalNotificationSettings({
       externalNotification: {

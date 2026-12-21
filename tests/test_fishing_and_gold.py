@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pytest
 
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_vision as cv_mod
@@ -442,6 +443,8 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent" / "action"
         for rel in ("inland_lake_fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
             src = (root / rel).read_text(encoding="utf-8")
+            if rel == "inland_lake_fishing.py":
+                src += "\n" + (root / "inland" / "overlays.py").read_text(encoding="utf-8")
             matches = re.findall(r"find_text\(\s*MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS[^)]*\)", src)
             self.assertTrue(matches, f"{rel} missing MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS find_text call")
             for call in matches:
@@ -2384,38 +2387,37 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             self.buttons.discard(btn)
             self.events.append((self.now, "up"))
 
+    def _reel_until_visible(self, adapter, visible_at, detect_red, *, hdr_guard=False):
+        def sleep(seconds):
+            adapter.now += seconds
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: adapter.now >= visible_at,
+            detect_red_line=detect_red,
+        )
+        return fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=hdr_guard,
+        )
+
     def test_sdr_high_duty_red_pulse_flushes_promptly_and_resumes_immediately(self) -> None:
         adapter = self._FakeClockAdapter()
         # Red segment active during t in [1.40, 2.40); catch completes at t >= 3.00.
         seg = (500, 300, 620, 420)
 
-        def _sleep(sec: float) -> bool:
-            adapter.now += sec
-            return True
-
         def _detect_red(_frame, region=None):
             return seg if 1.40 <= adapter.now < 2.40 else None
 
-        def _tool_vis(_frame) -> bool:
-            return adapter.now >= 3.00
-
-        vision = SimpleNamespace(
-            tool_tab_ready=True,
-            rod_action_ready=False,
-            is_tool_visible=_tool_vis,
-            detect_red_line=_detect_red,
-        )
-
-        res = fv_mod.run_reel_loop(
-            adapter,
-            vision,
-            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
-            now_fn=lambda: adapter.now,
-            reel_timeout=10.0,
-            hdr_guard=False,
-        )
+        res = self._reel_until_visible(adapter, 3.00, _detect_red)
 
         self.assertEqual(res.outcome, "caught")
         self.assertEqual(res.red_events, 1)
@@ -2455,27 +2457,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
     def test_hdr_guard_caps_continuous_hold_when_red_detection_is_blind(self) -> None:
         adapter = self._FakeClockAdapter()
 
-        def _sleep(sec: float) -> bool:
-            adapter.now += sec
-            return True
-
-        vision = SimpleNamespace(
-            tool_tab_ready=True,
-            rod_action_ready=False,
-            is_tool_visible=lambda _f: adapter.now >= 3.20,
-            detect_red_line=lambda _f, region=None: None,  # HDR completely blinds red detection
-        )
-
-        res = fv_mod.run_reel_loop(
-            adapter,
-            vision,
-            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
-            now_fn=lambda: adapter.now,
-            reel_timeout=10.0,
-            hdr_guard=True,
-        )
+        res = self._reel_until_visible(adapter, 3.20, lambda _f, region=None: None, hdr_guard=True)
 
         self.assertEqual(res.outcome, "caught")
         self.assertEqual(res.red_events, 0)
@@ -2509,36 +2491,16 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         seg = (500, 300, 620, 420)
         frame_idx = 0
 
-        def _sleep(sec: float) -> bool:
-            adapter.now += sec
-            return True
-
         def _detect_red(_frame, region=None):
             nonlocal frame_idx
-            frame_idx += 1
             if 1.40 <= adapter.now < 2.00:
+                frame_idx += 1
                 # Drop 1 frame right after entry to simulate brief splash/flicker.
                 return None if frame_idx == 2 else seg
             return None
 
-        vision = SimpleNamespace(
-            tool_tab_ready=True,
-            rod_action_ready=False,
-            is_tool_visible=lambda _f: adapter.now >= 2.30,
-            detect_red_line=_detect_red,
-        )
-
-        res = fv_mod.run_reel_loop(
-            adapter,
-            vision,
-            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
-            now_fn=lambda: adapter.now,
-            reel_timeout=10.0,
-            hdr_guard=False,
-        )
-
+        res = self._reel_until_visible(adapter, 2.30, _detect_red)
+        self.assertGreaterEqual(frame_idx, 3)
         self.assertEqual(res.outcome, "caught")
         self.assertEqual(res.red_events, 1)
         self.assertNotIn(0, adapter.buttons)
@@ -2980,6 +2942,85 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(next(frames, "exhausted"), "exhausted")
 
 
+@pytest.mark.parametrize(("steps", "yaws"), [
+    pytest.param(["done", "done", "ocean_lost"], [-55, 55], id="lost-ocean"),
+    pytest.param(["done", "done", "stalled"] * 3, [-55, -55, 110], id="three-stalled-stages"),
+])
+def test_inland_edge_nudge_unwinds_yaw_and_returns_to_shore_on_forward_failure(steps, yaws):
+    action = cf_mod.CoastalFishingAction()
+    runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
+    adapter = SimpleNamespace(release=lambda: None)
+    with (
+        patch.object(action, "_walk_guarded", side_effect=[*steps, "ocean"]) as walk,
+        patch.object(nav_ctrl, "relative_camera") as camera,
+    ):
+        stage = action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker())
+    assert stage == 0
+    assert [call.args[1:3] for call in camera.call_args_list] == [(yaw, 0) for yaw in yaws]
+    # A low ocean ratio must not abort recovery before the shore lane.
+    assert walk.call_args.args[2] == ("right",)
+    assert not walk.call_args.kwargs.get("stop_on_ocean")
+    assert walk.call_args.kwargs["stop_on_shore_lane"]
+
+
+@pytest.mark.parametrize(("shape", "regions", "duration", "step", "flags", "expected"), [
+    pytest.param(
+        (100, 200), [None], 0.8, 0.10,
+        dict(stop_on_front_ocean=True, stop_if_ocean_lost=True, min_ocean_ratio=0.035),
+        "ocean_lost", id="lost-despite-front-probe",
+    ),
+    pytest.param(
+        (100, 200), [np.s_[58:, :50], np.s_[:50, 130:]], 1.0, 0.12,
+        dict(stop_on_ocean=True), "ocean", id="ignore-opposite-sand-then-stop-at-right-water",
+    ),
+    pytest.param(
+        (100, 200), [np.s_[65:, 155:], np.s_[:45, 50:150]], 1.35, 0.12,
+        dict(stop_on_front_ocean=True), "ocean", id="ignore-far-side-then-stop-at-front-rim",
+    ),
+    pytest.param(
+        (720, 1280), [np.s_[:, 760:]] * 3, 0.30, 0.10,
+        dict(stop_on_front_ocean=True), "done", id="side-shore-leaves-front-clear",
+    ),
+])
+def test_walk_guarded_ocean_boundaries(shape, regions, duration, step, flags, expected):
+    masks = []
+    for region in regions:
+        ocean = np.zeros(shape, dtype=np.uint8)
+        if region is not None:
+            ocean[region] = 255
+        masks.append((ocean, np.zeros_like(ocean)))
+
+    captured = 0
+
+    def capture():
+        nonlocal captured
+        captured += 1
+        return np.full((*shape, 3), captured * 25, dtype=np.uint8)
+
+    forward = Binding("key", ord("W"))
+    pressed = set()
+    held_during_steps = []
+
+    def sleep(_s):
+        held_during_steps.append(pressed.copy())
+        return True
+
+    runtime = SimpleNamespace(stopped=False, capture=capture, sleep=sleep)
+    adapter = SimpleNamespace(bindings={"forward": forward}, _down=pressed.add, _up=pressed.remove)
+    with (
+        patch.object(cf_mod, "segment_coastal_scene", side_effect=masks),
+        patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+    ):
+        result = cf_mod.CoastalFishingAction._walk_guarded(
+            runtime, adapter, ("forward",), duration, ocean_side="right",
+            step_s=step, tracker=cf_mod.CoastalAdaptiveTracker(), **flags,
+        )
+    assert result == expected
+    assert captured == 1 + len(regions)  # initial frame + one per step
+    assert held_during_steps == [{forward}] * len(regions)
+    assert not pressed
+
+
 class TestCoastalInlandEdgeNudge(unittest.TestCase):
     def test_inland_edge_nudge_succeeds_for_both_ocean_sides(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -3056,54 +3097,6 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 self.assertEqual(calls[-1], (("left",), True))
             else:
                 self.assertEqual(len(calls), fail_step + 1)
-
-    def test_inland_edge_nudge_returns_false_when_forward_step_stalls_at_dead_end(self) -> None:
-        action = cf_mod.CoastalFishingAction()
-        # Case A: ocean_lost on Stage-1 forward aborts, unwinds inland yaw, and returns seaward.
-        calls_lost: list[tuple[str, ...]] = []
-        results_lost = iter(["done", "done", "ocean_lost", "ocean"])
-        yaws_lost: list[tuple[int, int]] = []
-        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
-        adapter = SimpleNamespace(release=lambda: None)
-
-        def _fake_walk_lost(_rt, _ad, keys, _dur, **kw):
-            del _rt, _ad, _dur
-            calls_lost.append((tuple(keys), bool(kw.get("stop_on_ocean")), bool(kw.get("stop_on_shore_lane"))))
-            return next(results_lost)
-
-        with (
-            patch.object(action, "_walk_guarded", side_effect=_fake_walk_lost),
-            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: yaws_lost.append((dx, dy))),
-        ):
-            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker()), 0)
-        # Unwinds the Stage-1 inland yaw (-55 -> +55) and steps seaward ("right") back onto the shore lane
-        # without premature stop_on_ocean=True (which exits on tick 0 when ocean_ratio ~ 0.075).
-        self.assertEqual(yaws_lost, [(-55, 0), (55, 0)])
-        self.assertEqual(calls_lost[-1], (("right",), False, True))
-
-        # Case B: flat boundary AirWall stalls forward on all 3 stages -> unwinds full yaw & returns seaward.
-        calls_wall: list[tuple[str, ...]] = []
-        results_wall = iter([
-            "done", "done", "stalled",        # stage 0: back+in, in, fwd(stalled)
-            "done", "done", "stalled",        # stage 1: back+in, in, fwd(stalled)
-            "done", "done", "stalled",        # stage 2: back+in, in, fwd(stalled)
-            "ocean",                          # abort recovery step back seaward
-        ])
-        yaws_wall: list[tuple[int, int]] = []
-
-        def _fake_walk_wall(_rt, _ad, keys, _dur, **kw):
-            del _rt, _ad, _dur, kw
-            calls_wall.append(tuple(keys))
-            return next(results_wall)
-
-        with (
-            patch.object(action, "_walk_guarded", side_effect=_fake_walk_wall),
-            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: yaws_wall.append((dx, dy))),
-        ):
-            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker()), 0)
-        # Yaw is capped at 2 inland nudges (-55, -55) and unwound (+110) before seaward return.
-        self.assertEqual(yaws_wall, [(-55, 0), (-55, 0), (110, 0)])
-        self.assertEqual(calls_wall[-1], ("right",))
 
     def test_inland_edge_nudge_escalates_around_deep_concave_cove_and_returns_seaward(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -3248,121 +3241,6 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             cf_mod.CoastalFishingAction._unwind_yaw(runtime, 620)
         self.assertEqual(sum(steps), -620)
         self.assertTrue(all(abs(s) <= 240 for s in steps))
-
-    def test_walk_guarded_enforces_ocean_lost_even_with_stop_on_front_ocean_enabled(self) -> None:
-        h, w = 100, 200
-        empty_oc = np.zeros((h, w), dtype=np.uint8)
-        empty_pr = np.zeros((h, w), dtype=np.uint8)
-        frame = np.zeros((h, w, 3), dtype=np.uint8)
-        runtime = SimpleNamespace(stopped=False, capture=lambda: frame, sleep=lambda _s: True)
-        adapter = SimpleNamespace(bindings={"forward": "w"}, _down=lambda _b: None, _up=lambda _b: None)
-        with (
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=10.0),
-        ):
-            res = cf_mod.CoastalFishingAction._walk_guarded(
-                runtime,
-                adapter,
-                ("forward",),
-                0.8,
-                ocean_side="right",
-                stop_on_front_ocean=True,
-                stop_if_ocean_lost=True,
-                min_ocean_ratio=0.035,
-                step_s=0.10,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-            )
-        self.assertEqual(res, "ocean_lost")
-
-    def test_walk_guarded_side_aware_ocean_probe_ignores_opposite_sand_hallucination(self) -> None:
-        """Seaward shoal probe must ignore opposite-side shaded-sand false positives and stop on real seaward/ahead ocean."""
-        h, w = 100, 200
-        # Frame 0 (initial): empty; Frame 1: opposite-side (lower-left) false positive; Frame 2: real right-side ocean
-        false_left = np.zeros((h, w), dtype=np.uint8)
-        false_left[58:, :50] = 255  # 21% of left half, 0% of right half and 0% of front corridor
-        real_right = np.zeros((h, w), dtype=np.uint8)
-        real_right[:50, 130:] = 255  # 35% of right half
-
-        masks = iter([false_left, real_right])
-        captured = [0]
-
-        def _capture():
-            captured[0] += 1
-            return np.full((h, w, 3), captured[0] * 30, dtype=np.uint8)
-
-        runtime = SimpleNamespace(stopped=False, capture=_capture, sleep=lambda _s: True)
-        adapter = SimpleNamespace(
-            bindings={"forward": Binding("key", ord("W"))},
-            _down=lambda _b: None,
-            _up=lambda _b: None,
-        )
-
-        with (
-            patch.object(
-                cf_mod,
-                "segment_coastal_scene",
-                side_effect=lambda _f, tracker=None: (next(masks), np.zeros((h, w), dtype=np.uint8)),
-            ),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-        ):
-            res = cf_mod.CoastalFishingAction._walk_guarded(
-                runtime,
-                adapter,
-                ("forward",),
-                1.0,
-                ocean_side="right",
-                stop_on_ocean=True,
-                step_s=0.12,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-            )
-
-        self.assertEqual(res, "ocean")
-        # 1 initial capture + 2 step captures (skipped false_left on step 1, stopped on real_right on step 2)
-        self.assertEqual(captured[0], 3)
-
-    def test_walk_guarded_stop_on_front_ocean_halts_at_outer_waterline(self) -> None:
-        """Wide-shoal seaward steps stop early once deep water enters the front-center corridor."""
-        h, w = 100, 200
-        far_side_only = np.zeros((h, w), dtype=np.uint8)
-        far_side_only[65:, 155:] = 255  # Only bottom-right corner visible; front corridor empty
-        front_rim = np.zeros((h, w), dtype=np.uint8)
-        front_rim[:45, 50:150] = 255  # Deep ocean reached ahead in front corridor
-
-        masks = iter([far_side_only, front_rim])
-        captured = [0]
-
-        def _capture():
-            captured[0] += 1
-            return np.full((h, w, 3), captured[0] * 25, dtype=np.uint8)
-
-        runtime = SimpleNamespace(stopped=False, capture=_capture, sleep=lambda _s: True)
-        adapter = SimpleNamespace(
-            bindings={"forward": Binding("key", ord("W"))},
-            _down=lambda _b: None,
-            _up=lambda _b: None,
-        )
-
-        with (
-            patch.object(
-                cf_mod,
-                "segment_coastal_scene",
-                side_effect=lambda _f, tracker=None: (next(masks), np.zeros((h, w), dtype=np.uint8)),
-            ),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-        ):
-            res = cf_mod.CoastalFishingAction._walk_guarded(
-                runtime,
-                adapter,
-                ("forward",),
-                1.35,
-                ocean_side="right",
-                stop_on_front_ocean=True,
-                step_s=0.12,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-            )
-
-        self.assertEqual(res, "ocean")
-        self.assertEqual(captured[0], 3)
 
     def test_coastal_patrol_only_skips_rod_fish_scan_and_stats(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -3642,34 +3520,6 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertAlmostEqual(cf_mod._curved_forward_progress_px(5.0, 140.0, 0.0), 5.0, places=3)
         # Rotating in place with zero ground translation: stays near 0px (stalled!).
         self.assertLess(abs(cf_mod._curved_forward_progress_px(1.0, -1.0, 60.0)), 2.0)
-
-    def test_walk_guarded_stop_on_front_ocean_ignores_normal_side_ocean(self) -> None:
-        h, w = 720, 1280
-        # Normal right-side shoreline (ocean starts at x=760..1279; center walking lane x=540..740 is clear grass).
-        side_shore = np.zeros((h, w), dtype=np.uint8)
-        side_shore[:, 760:] = 255
-        frame = np.zeros((h, w, 3), dtype=np.uint8)
-        runtime = SimpleNamespace(stopped=False, capture=lambda: frame, sleep=lambda _s: True)
-        adapter = SimpleNamespace(
-            bindings={"forward": Binding("key", ord("W"))},
-            _down=lambda _b: None,
-            _up=lambda _b: None,
-        )
-        with (
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(side_shore, np.zeros((h, w), dtype=np.uint8))),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-        ):
-            res = cf_mod.CoastalFishingAction._walk_guarded(
-                runtime,
-                adapter,
-                ("forward",),
-                0.30,
-                ocean_side="right",
-                stop_on_front_ocean=True,
-                step_s=0.10,
-                tracker=cf_mod.CoastalAdaptiveTracker(),
-            )
-        self.assertEqual(res, "done")
 
     def test_patrol_steer_step_pivots_early_on_seaward_bend_and_boosts_sustained_curve_gain(self) -> None:
         # Seaward bend > 165px pivots in place instead of charging off the beach.

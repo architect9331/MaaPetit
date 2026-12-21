@@ -1,0 +1,339 @@
+# Rhythm Challenge Audio Recognition
+
+Auto-Rhythm Challenge reads the host's demonstration from the game audio by default. With audio on, pose recognition does not run and no round falls back to a vision chart: each round's key positions come from a chart aligned to the pre-encoded chart library, and the keys (A/W/D) are heard in the audio; a round that fits no chart replays the detected notes. Before the song, Resident Assist reads the song card ("本场曲目") once in its capture loop, and the sessions of that song align only to the charts it names. One banner is read from the screen to enter the challenge; after that the session captures no frames, and LISTEN/PLAY are driven by the whoosh cue, the beat clock and the grid of the locked chart. Turning the Audio recognition switch off restores the original vision recognition.
+
+## Scope
+
+- A session starts when Resident Assist sees the rhythm challenge banner at the Alai Stage in the Galactic Bazaar.
+- With audio recognition on, template matching against the host's demonstration sounds gives what each LISTEN bar sounds like. The chart tracker aligns it to a round of a chart in the library: positions come from the chart, and each note's key is chosen from the A/W/D scores at its position under the same-key pattern (see Chart Lock below).
+- Before the song, a song card ("本场曲目") with the title and level shows in the middle of the screen. With audio recognition on, Resident Assist reads the title when it sees the card's header or hears the card's sound, and the sessions of that song align only to its charts; without a card the whole library is used (see Song Card below).
+- A round that fits no chart replays the round's detected notes, with the reason in the log; a round without detected notes presses nothing and does not fall back to pose parsing, and late notes keep being added during PLAY. If the audio session cannot start, or recorded no game sound before the challenge (a muted game), that session uses vision.
+- PLAY only replays the chart; its audio is not used.
+
+## Modules
+
+| File | Responsibility |
+| --- | --- |
+| `src/maapetit/agent/rhythm_dsp.py` | Signal processing for the detector, in NumPy without scipy: Butterworth filters, overlap-save streaming filters, block frequency-domain correlation, polyphase resampling, HPSS, peak finding and WAV reading |
+| `src/maapetit/agent/rhythm_audio.py` | Template loading, streaming detector, offline analysis, bar and round assembly |
+| `src/maapetit/agent/game_audio.py` | The shared game audio capture `GameAudioCapture` (see [Game Audio Capture](game-audio.md)): process or system loopback, 20 ms mono blocks at 48 kHz and the last 6 s of history |
+| `src/maapetit/agent/rhythm_audio_runtime.py` | Reads the game audio, pre-roll, detector thread, beat clock, chart tracking and LISTEN/PLAY phase |
+| `src/maapetit/agent/rhythm_charts.py` | The pre-encoded chart library: reads `charts.json`, same-key patterns, key assignment (shared with the debug UI) |
+| `src/maapetit/agent/rhythm_chart_tracker.py` | Live chart alignment: scoring chart hypotheses, planning and locking, each tempo's round grid and the grid fit |
+| `src/maapetit/agent/rhythm_song_card.py` | Song card recognition: template match of the "本场曲目" header, the card's sound `SongCardCue`, OCR of the title and level and their match in the library |
+| `src/maapetit/agent/rhythm_vision.py` | `run_rhythm_session` phase machine and key scheduler, the `RhythmAudioSource` interface, chart replay and per-press keys |
+| `src/maapetit/agent/daily/exploration.py` | Reads `MaaPetit_Assist_Rhythm_Audio`, starts and stops capture for the process that owns the game window, reads the song card in the capture loop and hands it to the session, logs fallbacks |
+| `resource/audio/rhythm/` | `a.npy`, `w.npy`, `d.npy`, `whoosh.npy`, `countdown_beep.npy`, the song card's sound `song_card.npy`, and the 24 pre-encoded charts in `charts.json` |
+| `resource/image/rhythm/song_card_header.png` | Template of the song card's "本场曲目" header |
+| `tests/rhythm_audio_debug/` | Recording-based debug UI: aligns the pre-encoded chart library to a recording, checks each round's key choice and edits the charts |
+| `client/src/components/ResidentAssistModal.tsx` | The Audio recognition switch in the Auto-Rhythm Challenge card |
+
+## Runtime Pipeline
+
+```text
+GameAudioCapture: process loopback of the game (system loopback of the default playback device where that is not supported)
+  -> 20 ms mono blocks at 48 kHz, the last 6 s kept (capture thread)
+  -> begin_session() opens a cursor that replays the last 2.6 s (pre-roll; on a PLAY banner, back past the whoosh of its LISTEN bar, about 4.4 s), then follows new blocks; given the song card read before the song, the tracker aligns only to the charts it names
+  -> detector thread: 300-6000 Hz band-pass -> A/W/D and whoosh template NCC -> HPSS review for weak notes
+  -> the 3-2-1 count-in beeps give the initial beat_period and beat_zero (beat clock)
+  -> the whoosh marks the LISTEN bar start; each new valid whoosh blends into the tempo with a decaying weight (0.3 to 0.01)
+  -> banner_phase() gives LISTEN/PLAY from the whoosh of the first banner's bar (when that whoosh is masked, from the song's 3-2-1 in the first session after a song card, else from the banner); each valid whoosh re-anchors the phase within 0.3 s
+  -> the chart tracker scores each heard round on every tempo's own grid; once one tempo is left the phase follows its grid, and the fitted grid once a chart is locked
+  -> at each PLAY start, ask the tracker for the round's chart: positions from the grid, each key chosen again from the A/W/D scores heard so far before its press
+  -> for a round that fits no chart, read the LISTEN notes from the beat clock's LISTEN start with the whoosh-derived bar, snap them to the beat grid (4 slots per beat) and schedule them against the whoosh-fitted canonical bar
+  -> reuse the existing t_play + offset + replay_bias scheduling and key presses
+```
+
+The capture thread only converts formats and cuts blocks; the detector thread reads them through its own cursor, so HPSS review never blocks the capture. The detector thread and the session share the detector: the thread takes the lock once per block fed (released between the silence blocks of a gap), runs the HPSS review outside it and takes it again to add the notes that pass, so a read of the key scores waits at most one block. Audio the capture lost (a `gap`, or blocks overwritten before the cursor read them) is fed to the detector as silence according to `position`, up to the 2 s the detector looks back (the HPSS review window), so detections right after it keep the right times; the 3-2-1 is searched on the same gap-filled timeline. Notes are written to the detector list as soon as they are detected, and `run_rhythm_session` keeps reading during PLAY, so the last LISTEN note is not lost even when it resolves after PLAY starts.
+
+## Templates and Detection
+
+The host's demonstration sounds are fixed samples. `resource/audio/rhythm/` stores 48 kHz mono templates:
+
+- `a.npy`, `w.npy`, `d.npy`: 0.40 s windows of the A/W/D demonstration sounds.
+- `whoosh.npy`: the 0.35 s bar-start cue.
+- `countdown_beep.npy`: the 0.35 s 3-2-1 count-in beep, used for the beat clock and for song segmentation in offline analysis.
+
+Detection runs normalized cross-correlation (NCC) on a 300-6000 Hz band-pass signal. Strong hits are accepted directly; a weak hit waits until `VERIFY_DELAY = 0.30 s` of audio follows it, and is re-scored within 12 ms of where its template should be after harmonic/percussive separation (HPSS) of the raw audio of the 2 s up to the newest block, resampled to 22.05 kHz, with only the percussive part band-passed, once (as offline `key_curves` does), so the music bed does not bury it. Detections of one key less than `NOTE_MIN_GAP = 0.12 s` apart are one note: a sound's correlation can peak twice, and the review can find a note that was already accepted again; the charts keep same-key notes at least 227 ms apart, and the offline peak search uses the same gap.
+
+| Threshold | Value | Purpose |
+| --- | --- | --- |
+| `RAW_ACCEPT` | A 0.55 / W 0.45 / D 0.55 | Accept the band-pass NCC directly |
+| `RAW_FLOOR` | 0.40 | Below this, skip HPSS review |
+| `HPSS_THR` | A 0.55 / W 0.50 / D 0.55 | Accept after HPSS review |
+| `WHOOSH_THR` | 0.50 | Bar-start cue threshold |
+| `COUNTDOWN_THR` | 0.60 | Count-in beep threshold |
+
+The A template reference sits one sixteenth later than the real sound, so `KEY_TIME_OFFSET["A"] = -0.1363`; W and D need no offset.
+
+![A/W/D templates in time and frequency](../../images/rhythm-audio/audio-templates.png)
+
+*A/W/D templates with a 0.40 s window and a 300-6000 Hz band.*
+
+![Sample-by-sample NCC curves](../../images/rhythm-audio/ncc-curves.png)
+
+*Per-sample NCC for one bar; dotted lines are video pose labels.*
+
+![Note and background score distributions](../../images/rhythm-audio/score-distribution.png)
+
+*Scores at note times and in the background; background p99.9 is about 0.36.*
+
+![HPSS review for a weak note](../../images/rhythm-audio/hpss-vs-raw.png)
+
+*A weak W scores 0.44 on the band-pass signal and 0.86 after HPSS.*
+
+![Rejection of other players' presses](../../images/rhythm-audio/interference-rejection.png)
+
+*Other players' presses use a different sound set and score 0.12 to 0.17.*
+
+## Signal Processing and Performance
+
+All signal processing for the detector is implemented with NumPy in `rhythm_dsp.py`; the project does not depend on scipy. Each function matches a scipy function, and `tests/test_rhythm_dsp.py` compares them against reference data generated by scipy, within 1e-12 of the input scale:
+
+| `rhythm_dsp.py` | scipy counterpart | Approach |
+| --- | --- | --- |
+| `butter_zpk`, `butter_impulse_response` | `signal.butter`, `signal.sosfilt` | The impulse response is computed from the zeros and poles and truncated once it decays below 1e-13; filtering becomes FIR convolution |
+| `FirStream`, `fir_filter` | `signal.sosfilt` (with `zi`) | Overlap-save FFT convolution; streaming and whole-signal results match |
+| `BlockCorrelator`, `correlate_valid` | `signal.fftconvolve` | Uniformly partitioned frequency-domain convolution (UPOLS); the four templates share one block FFT |
+| `Resampler` | `signal.resample_poly` | Polyphase FIR resampling with partial streaming output |
+| `hpss_percussive`, `hpss_percussive_range` | `signal.stft`, `ndimage.median_filter`, `signal.istft` | Medians use a fixed comparator network over blocks of frames, and only the frames a review needs are computed |
+| `find_peaks` | `signal.find_peaks` | Supports `height` and `distance` |
+| `read_wav` | `io.wavfile.read` | PCM and IEEE float WAV, with PCM scaled to [-1, 1] |
+
+The reference data `tests/fixtures/rhythm_dsp/reference.npz` is generated by `make_reference.py` in the same folder. scipy is only pulled in temporarily to regenerate it and is not a project dependency:
+
+```bash
+uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtures/rhythm_dsp/make_reference.py
+```
+
+Each 20 ms block of streaming detection does one band-pass, one correlation against all four templates and one energy normalization. The NCC at each template position is computed once and kept, so peak decisions do not depend on block boundaries and a whoosh is reported at the true peak of the scanned window. Replaying a 198 s game recording block by block, a block takes under 0.5 ms on average and under 1 ms at p99 on both a laptop and a desktop. One HPSS review takes about 9–12 ms on an idle laptop, longer on a busy machine; it runs only for weak candidates, on the detector thread outside the detector lock, so it blocks neither the capture thread nor the session thread reading the chart. On that desktop, loopback capture uses about 2% of one core outside the challenge, and capture plus detection about 4–5% during it; the timing error of key waits is the same as with audio off.
+
+## Chart and Replay Timing
+
+- The whoosh marks the LISTEN bar start, and the PLAY bar starts at `whoosh + bar`; bars only split rounds and do not decide the slots.
+- The three 3-2-1 beeps are evenly spaced. Their gap is the initial `beat_period` and the first beep is `beat_zero`; the grid is laid out per beat with `BEAT_SUBDIVISIONS = 4` slots.
+- The count-in gives only two gaps, so running freely from it drifts (two runs of the same song gave 699–709 ms, while the recording's true value is about 705.5–706.6 ms). The beat period is therefore refined with each new valid whoosh:
+  - The whoosh sounds once every 2 bars. Each new valid whoosh gives a beat-period observation from its gap to the previous valid whoosh; after a miss, the current period estimates how many 2-bar gaps were skipped and the gap is divided accordingly.
+  - The observation is blended in with weight `w`: `beat_period += w * (obs - beat_period)`.
+  - The weight curve is `w = 0.01 + 0.29 * (1 - s^3)` with `s = min(1, bars / 34)`: 0.3 at the start, about 0.264 at bar 17, about 0.10 at bar 30, and 0.01 from bar 34 (about round 17) on.
+  - Each whoosh is used once. The 3-2-1 only provides the beat count and the initial phase.
+- The synthetic phase starts at the whoosh of the first banner's bar itself: a whoosh from 0.5 s before to 0.15 s after the bar start the banner implies counts even before a note of its bar is heard; for a masked whoosh see Chart Lock below. On a PLAY banner, its LISTEN bar began one bar earlier: on a known tempo (from the song card, or a count-in that fits one tempo only) the whoosh is looked for there in the same window, else anywhere 1.5–4.0 s before the banner. The two slow songs that count half beats show their first session's first banner half a beat into its bar: the last beep masks the whoosh, and a cue-shaped sound follows half a beat later (the banner came 389 ms after the bar start in one live session). The first session after a song card moves the start the banner implies half a beat earlier (`opening_banner_beat`); otherwise the window holds only that later sound, and the whole session runs two sixteenths late. The banner frame at the session entry only enters the challenge: Resident Assist polls every 0.1 s, so it sees the banner a little late, while the game's sound reaches the loopback about 0.1 s after the matching frame. On the audio clock the first banner frame is therefore tens of milliseconds off the start of its bar, differently in every session (-57 to +24 ms in four live sessions). Timing the phase from the banner frame would add that offset to every press of the session, so it only goes to the log.
+- Each valid whoosh re-anchors the synthetic phase to the LISTEN start it predicts. It is accepted only within `PHASE_ANCHOR_TOL = 0.3 s` of the beat clock's prediction, which rejects whoosh-like false hits. Between anchors, missed whooshes leave the phase running on the refined beat period.
+- The slots per round come from `beats = round(bar / beat_period)`: 4/4 and 4/2 both have 4 beats and 16 slots, 2/4 has 8 slots and 3/4 has 12. The 4/2 song only has shorter bars; its beat structure is the same.
+- The default `bar` is 2.181 s; after two whooshes the detector updates it from the median gap.
+- At each PLAY start, the LISTEN notes are read. The window starts at the beat clock's LISTEN start nearest `t_listen`: `t_listen` is when the session noticed the change (the banner frame in round 1, a phase poll later), always a little after the true start, and without the snap a note on the first beat would fall out of the window. The window length is the whoosh-derived bar, since the synthetic phase interval jitters; `_refresh_beat()` anchors `beat_zero` to the valid whoosh nearest the window start, so a missed current whoosh falls back to the previous grid line and a newer whoosh is never used by mistake.
+- Clicks are scheduled against the whoosh-fitted canonical bar. `t_play - t_listen` is the synthetic phase interval, which changes when the phase re-anchors mid-bar or the polling jitters (2.75–2.88 s measured, 2.82 s true). Using it as the PLAY bar length would shift every note of the bar together. The session uses `bar_period` (the bar from the beat clock) instead and adds `bar_period - bar_dur` to each chart offset; late notes during PLAY get the same correction: the round's LISTEN start and correction are set when PLAY starts, even before any of its notes is detected. A note (chart or detected) already more than `CHART_LATE_SKIP_SEC = 0.05 s` late is skipped, so it does not land in the next note's window.
+- Filtered notes snap to the beat grid (`beat_zero + k * beat_period / 4`) and clicks use the grid times; only a mid-song entry without a 3-2-1 falls back to the `bar / 4` grid. Snapping removes detection jitter and does not shift timing globally.
+- Only whooshes with LISTEN notes re-anchor the synthetic phase, and the banner time bounds the whoosh that starts it, so whoosh-like false hits in the music never create rounds. Once anchored, the phase follows the refined beat clock, and consecutive missed whooshes do not end the session.
+- The session ends with the last PLAY bar of the locked chart (see Chart Lock below), or earlier after `LOCKED_UNHEARD_ROUNDS = 2` of its rounds in a row with none of their notes heard. Without a locked chart it ends on audio activity: after 3 bars without any detected note (celebration or the lobby), counted from the phase clock's start before the first note; this rule ends no session in its first 20 s. It ends at once when the capture fails or the detector thread ends. To end, `banner_phase()` returns `None`, and the session exits after 4.2 s without a phase.
+- A single failed bar interval (2–3 bars after a missed transition) is replaced: by `bar_period` in audio mode, or in vision mode by the median of the last 5 measured intervals, checked only once 3 are in. `t_listen` is corrected before the chart is read. The reference takes the intervals as measured, never the replacements, so one short first bar (its banner seen late) cannot skew every later round. The two slow songs count their 3-2-1 in half beats: with the chart library, a count-in spacing that fits only as half beats makes a bar of 8 beeps, so `bar_period` stays the whole bar instead of half of it.
+- For a round with no notes at PLAY start, `round_notes()` looks for the nearest whoosh; when the whoosh is missed, it extrapolates from the last anchor plus the bar.
+- The session clock (frame times, phases and key scheduling) is `time.perf_counter()`, the same clock as the audio blocks' `t`, so `clock_offset` is always 0. On Windows, Python 3.12's `time.monotonic()` only advances every 15.6 ms, which makes key press times jitter by as much.
+- Chart offsets are taken from `t_listen` and scheduled from `t_play` with the `bar_period - bar_dur` correction, so the two polling times cancel out: a key is pressed at `note.t + bar_period + AUDIO_REPLAY_BIAS`, one canonical bar after the demonstration sound plus the bias, whatever the banner delay and the phase polling. Note times come from the audio blocks' `t`, whose differences within continuous audio are sample-accurate.
+- For a session entered on a LISTEN banner, the detail log records how long after the first whoosh the banner was recognized (or, when the whoosh was masked, whether the clock started from the 3-2-1 count-in or from the banner). Each round gets one line: the chart round, its keys and pattern and how many undetected notes were pressed when the chart was used (before a lock, also the grid correction when the grid is 30 ms or more off the LISTEN start the session gave: the first round's start comes from the banner, and the opening notes can move a start by whole sixteenths), the reason when it was not, then the mean and latest offset of the actual key-downs from their planned times, with the time to deliver the key, to check that keys land as planned.
+- Replay biases set where keys land: `DEFAULT_REPLAY_BIAS = -0.055 s` for vision and `AUDIO_REPLAY_BIAS = -0.13 s` for audio. The game's sound reaches the process loopback about 0.1 s after the matching frame: in a live recording the banner leads the whoosh, the host's move leads its sound, and the key icon at the bottom of the screen lights up before the player's PERFECT sound, each by about 0.1 s. The old -0.0175 s (the vision bias plus the pose classifier's lag of about 37.5 ms) assumed the captured sound is on the beat, so keys registered about 113 ms after the host's beat: the PERFECT sound came 103–120 ms after the host's sound, and the key icon lit about 112 ms after the host started moving, two measurements that agree. The new value covers that output latency plus key input.
+- Notes detected during PLAY are inserted by offset into the pending list, never before the cursor of notes already clicked.
+
+## Chart Lock
+
+Every song has a pre-encoded chart for each of its three levels (`resource/audio/rhythm/charts.json`, 24 charts). A chart fixes the rhythm of each round and which notes share a key; the game draws the keys anew every round of every play, so the library stores slots and same-key patterns, never keys. `rhythm_charts.py` reads the library, and the debug UI uses it too.
+
+The session hears every LISTEN bar before it replays it, so the tracker (`rhythm_chart_tracker.py`) never predicts; it only aligns what it heard to the charts:
+
+- Hypotheses: a chart plus the chart round of the session's first round. Every round of every chart can be the first, so a session that joins mid-song is covered. A 3-2-1 heard before the first round favours starting at round one, with a tempo the count-in spacing fits (the slow songs count 8 half beats); a spacing that fits one tempo alone gives the session's bar until the rounds decide, and no longer once all of that tempo's charts are dropped.
+- Scoring: each round reads the A/W/D scores of 24 half-sixteenth columns on every tempo's grid (pooled template NCC, ±0.35 sixteenth per column). Each predicted note that is heard (at least 0.40) adds 1; each predicted note that is clearly silent (below 0.30) and each loud unpredicted sixteenth (at least 0.50) subtracts 2; so does every point the keys chosen under the same-key pattern lose to free per-note keys. Hypotheses more than 8 behind the best are dropped, within the tempos that were scored: a tempo whose grid is not placed yet holds only its priors, and a wrong tempo that happens to fit first does not drop it.
+- Plans: a round is replayed from the chart when the best hypothesis' slots lead every other slot set by at least 2 and the round has at most one silent predicted note and at most one extra sound; otherwise it replays the detected notes, and the log says why (lead too small, notes not heard, extra sounds, nothing heard).
+- Lock: a hypothesis that leads all others by 6 after at least 2 rounds is locked. From then on the matched detections of the planned rounds (minus their key's `DELTA`) and the whooshes fit the grid's origin and bar by least squares with the chart's bar as a prior, dropping points more than 25 ms off, so a single late host sound or a missed whoosh does not move the presses. Only rounds planned on the grid of the newest plan (within half a sixteenth) take part: a round planned before the notes moved the grid by whole sixteenths had its notes matched to the wrong slots. Silent predicted notes no longer reject a round once the chart is locked: the host's demonstration sounds were measured up to 46–52 ms late, and the replay should stay on the grid.
+- Grids: each tempo keeps its own round grid, laid out from the session's first LISTEN start at the library bar (exact to 0.02%) and moved by the median offset of the whooshes within ±60 ms of its lines. A LISTEN start the session gives only picks the round on that grid, so a drifting session phase does not move the columns. `advance` scores the rounds whose evidence is complete on every tempo's own grid without waiting for the session to ask; once one tempo is left, it is the session's bar (a whoosh-spacing estimate within ±2.5% of a library tempo is also put on it), the phase clock follows its grid, and the fitted grid once a chart is locked.
+- Keys: each note reads the A/W/D scores within ±0.5 sixteenth of its grid time (at most half the gap to its nearest neighbour), and every one-to-one map of the pattern's X/Y/Z to A/W/D is scored by the sum; the best map wins. Before every press the keys are chosen again from all evidence heard so far; notes already pressed keep theirs. A note scoring at least 0.55 and leading its second key by 0.15 is confident; confident notes that contradict the pattern win for that round, with a log line.
+- A plan made while some of its evidence was incomplete is provisional: the tracker is asked again before its first press, and if the round no longer fits, the detected notes are replayed instead. Chart notes more than 50 ms late are skipped, never pressed late.
+- End: 0.1 s after the last PLAY bar of the locked chart, `banner_phase()` returns `"END"` and the session ends. The host sounds every note of a LISTEN bar, so 2 rounds in a row of the locked chart with none of their predicted notes heard (every key below 0.40) mean the player left the challenge or the game's sound is gone: `banner_phase()` returns `None`, and the session does not press the locked chart through to the song's end. The tracker notes whether a round was heard as `advance` scores the locked chart's rounds (`unheard_rounds()`), and forgets it when the lock changes.
+
+The music can mask the whoosh at the start. When the whoosh of the banner's bar does not come, the first session after a song card starts from the song's 3-2-1 (see Song Card below), and the phase clock starts from the banner when no count-in is heard: the first banner frame minus `BANNER_LAG_SEC = -0.02 s` (20 ms after the frame) is taken as the start of its bar (in four live sessions the first banner frame came 57 and 41 ms before the bar start and 7 and 24 ms after it). The old 0.10 s carried over an earlier banner delay of about 130 ms; it put the start 76–157 ms early, more than half a sixteenth, and the note-phase fit then placed the grid a whole sixteenth early. Such a start can be tens of milliseconds off, so each tempo's grid is first placed by the sixteenth phase of the detected notes: the circular mean of where the notes detected in its LISTEN bars sit between its sixteenths, accepted from 6 notes with a resultant length of at least 0.75 (wrong tempos reached 0.63–0.65 on six notes live). With a song card, the host's notes place the known chart's grid directly; see Song Card below. Thirty-second notes sit half a sixteenth off; they only weaken the agreement and do not bias its direction. Until its grid is placed, a tempo's rounds are not scored and take no part in the comparison; the notes of a wrong tempo drift off its sixteenths within a round, so they rarely agree. Until a chart is locked, bars without detected notes end no session in its first 20 s: some songs open with rounds of two notes each, and the music can mask them all, also once the grid is placed.
+
+## Song Card
+
+Half a minute to a minute before the song, the song card ("本场曲目") shows in the middle of the screen for about 2.7 s with the title and level (such as "困难节奏"), and it has a sound of its own: a few knocks, then a record spinning up. Every song shows it; in the reference recordings the first whoosh comes 28–62 s after the card, depending on the song and the same every time it plays. With audio recognition on, Resident Assist checks every frame it captures for the card (`rhythm_song_card.py`), and either the picture or the sound starts a read:
+
+- Picture: the header area (x 540–740, y 118–170 at 1280×720) is matched against `song_card_header.png` (`TM_CCOEFF_NORMED`); a score of at least `HEADER_THRESHOLD = 0.75` means the card is up. Five live cards scored 0.98–1.00 after their first frame, and the other 5558 frames at most 0.38; a frame takes a median 0.23 ms. On a 16:10 frame the area is searched both top-anchored and centre-anchored, as for the banner.
+- Sound: `SongCardCue` listens to the game audio block by block. Between sessions Resident Assist calls `song_card_cue()`, which reads through a cursor of its own and never waits. Each 20 ms block takes the last 2048 samples (Hann window) and computes the energy of 32 log-spaced bands from 200 Hz to 12 kHz in dB; the last 60 frames (1.2 s) are correlated with the template `song_card.npy` after each band's mean is taken out of both, and at least `CUE_THRESHOLD = 0.7` means the card was heard. A window that varies by less than 2 dB (near silence) never matches. Five live cards scored 0.90–0.94 and 23 reference recordings 0.81–0.94 (the remaining recording starts after its card), nothing else scored above 0.46, and no cue was false; a block takes about 0.2 ms. The sound is heard about 1.1 s after the card shows, and for `CUE_WINDOW_SEC = 3 s` after that the card is read whatever the header scores.
+
+A read runs OCR on the title and level area (x 400–880, y 445–520), at most every 0.3 s. The title is fuzzy-matched to the library's titles and counts when its similarity is at least 0.6 and leads the next title by 0.15; the level comes from 简单 / 中等 / 普通 / 困难, and a card without a readable level names the song's three charts. The level line shows about 0.3 s after the title: a card read without its level is read again for 5 s and completed once the level is read, still dated from its first read; a card with its level is not read again for 5 s. A card serves every session that starts within `SONG_START_SEC = 75 s`, plus the song's longest chart, plus 15 s.
+
+At session start the card goes to `begin_session(song=...)`, and the tracker's `know()` scores only the charts it names, whose tempo is the session's bar from the start. The first session after the card, begun within 75 s of it, enters in the song's first round, and the tracker then favours each chart's first round. So does one that enters on a PLAY banner (its LISTEN banner missed): from a whoosh start, tracker round 0 is that round; from a banner start, tracker round 0 is the next one, and the prior moves one round on (as does the prior of a count-in heard before the song). Starting from the count-in and the first banner's half-beat lag apply only to a first session entered on LISTEN.
+
+On a start from the banner, the known chart's grid does not wait for the notes' sixteenth phases to agree: the host's notes place it. For each living hypothesis the notes of its next 4 chart rounds are laid out, and within 1.5 sixteenths of the start the offset that puts the most detected notes (minus their key's `DELTA`) within 0.2 sixteenth of a chart note wins; 2 notes are enough. It matches the chart's rhythm, not a periodic sixteenth grid, so it is never a whole sixteenth off; each sixteenth away from the start costs half a note, so of offsets that match as many notes the nearest wins. The first round's notes are enough, so the first round is usually replayed from the chart.
+
+When the whoosh is masked, the first session after the card starts from the song's 3-2-1 count-in, and from the banner only when no count-in is heard. The library records the beats each song counts in on (most songs 3, 2 and 1 beats before the whoosh; the two slow songs count half beats, 1 beat and half a beat before the whoosh and on it; `count_in_beats`), and the card gives the tempo, so the beeps are detected from `COUNT_IN_THR = 0.35` instead of `COUNTDOWN_THR = 0.60`: in the live recordings where the music masked the whoosh they scored only 0.32–0.51. Once the 0.6 s wait for the whoosh is over, beep candidates are searched in the audio from one beat before the first count up to now. Each candidate on each count proposes a start, kept only inside the whoosh window (0.5 s before to 0.15 s after the start the banner implies): the banner can be seen late, and the window only picks the count. At least 2 candidates must lie within 30 ms of that start's counts, the set with the most of them (then the highest scores, then the start nearer the banner's) wins, and the start is the mean of theirs. A beep is detected about 14 ms after its count (`COUNT_IN_LAG_SEC`), which is taken off first. Such a start is exact: the tracker places the grid there directly instead of fitting it to the notes. Offline, 38 of the 40 song openings in the reference recordings start from the count-in, -9.0 to +11.5 ms from the truth, and the other 2 have no audible beeps; all 13 live openings do, -3.8 to +13.5 ms off; the same search at the LISTEN starts of rounds 2–7 of every song finds no count-in, so it never starts a clock there.
+
+A start from a whoosh or the count-in is exact to a few milliseconds, but a banner seen late can let a cue-shaped sound or a count-in read one count off put it half a beat or a beat off. In the first session after the card (also one entered on a PLAY banner), the known chart's opening notes check it: each whole sixteenth within `START_CHECK_SLOTS = 4` of the start counts how many of the chart's notes of the next 4 rounds have a detection (minus its key's `DELTA`) within 0.3 sixteenths. When the best shift has at least `START_CHECK_MARGIN = 2` more than the start itself, at least 2, and no other shift as many, the grid moves there. It moves by whole sixteenths only, so the start keeps its millisecond accuracy; the host's notes can come late, so they do not fine-tune it. On a figure that repeats every beat, the first note or two fit two shifts alike, and the check waits for more. Rounds scored before the start moved are scored again on the moved grid while their evidence is kept (the last 7 s), and the hypotheses those scores dropped come back; the check goes by the first-round prior alone, whether or not the wrong grid dropped that hypothesis. Simulated on the 24 charts with starts 2 and 4 sixteenths off either way, 66 of the 96 cases are corrected before the end of round 1 and the rest before the end of round 2, never through a wrong position; a right start with one stray note is never moved.
+
+A card can be misread. Before a chart is locked, when the known charts misfit `KNOWN_MISFIT_ROUNDS = 3` rounds in a row (notes not heard, extra sounds, nothing heard, a grid the notes cannot place, or no clear leader while the best misses more than one note), the tracker drops the card and scores the whole library, and the log says the title may have been misread. Of the rounds heard before, only those whose key evidence is still kept (the last 7 s) are scored again. A title not in the library, a failed initialization, a missing header template or a recognition error is logged, and the whole library is used; without the sound template the card is read from frames only.
+
+## Switch and Fallbacks
+
+The Auto-Rhythm Challenge card on the Resident Assist page has an Audio recognition switch:
+
+- It is on by default. It is the global option `AssistRhythmAudio` in `tasks/Exploration.json`, like the pickup action mode, and can also be changed in the Auto-Rhythm Challenge group under Settings → Runtime & Hotkeys.
+- It does not count toward the "at least one assist feature" check, so turning on only this switch never starts an empty task.
+- When it is off, audio capture does not start and the rhythm challenge uses the original vision recognition.
+
+On the task side, `AssistRhythmAudio` writes `Yes` / `No` into `custom_action_param.value` of `MaaPetit_Assist_Rhythm_Audio`. That node defaults to `true` in `resource/pipeline/exploration.json`, and the agent reads it with `_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)`.
+
+Fallback order:
+
+1. Capture initialization fails or the audio source cannot be opened: the failure is logged, and every rhythm challenge in this Resident Assist run uses vision.
+2. The audio session fails to start when a challenge begins: that session uses vision, and the next one tries audio again. It also fails to start when the capture history before the challenge holds at least `SILENT_CHECK_MIN_SEC = 2 s` of audio and none of it reaches `SILENT_PEAK = 1e-5` (a muted game: process loopback hands out zeros for a process that makes no sound), with a log line that the game may be muted. When the capture fails midway (the device was removed, for example) or the detector thread ends on an error, `banner_phase()` gives no phase from then on and that session ends after 4.2 s without a phase; after a failed capture every later session uses vision, with the reason in the log.
+3. A round fits no chart (or the library cannot be read, or the song is not in it): that round replays the detected notes; a round without detected notes presses nothing and does not switch to vision, and late notes are still awaited during PLAY.
+4. No usable song card (missed, misread, not in the library, or a recognition error): the whole library is used; see Song Card.
+
+## Key Parameters
+
+| Parameter | Value | Location | Notes |
+| --- | --- | --- | --- |
+| `SR` | 48000 | `rhythm_audio.py` | Detection sample rate |
+| `BAND` | 300-6000 Hz | `rhythm_audio.py` | Detection band-pass |
+| `HOP` | 960 samples (20 ms) | `rhythm_audio.py` | Streaming block size |
+| `DEFAULT_BAR` | 2.181 s | `rhythm_audio.py` | First-round bar, then updated from whoosh gaps |
+| `BEAT_SUBDIVISIONS` | 4 | `rhythm_audio.py` | Slots per beat; 16 per bar for 4/4 and 4/2 |
+| `COUNTDOWN_MIN_GAP` / `COUNTDOWN_MAX_GAP` | 0.30 / 1.00 s | `rhythm_audio.py` | 3-2-1 beep gap range across tempos |
+| `GRID_PHASE_SEC` | 0.0 s | `rhythm_audio.py` | Phase calibration of the bar grid without a 3-2-1 |
+| `WHOOSH_MIN_GAP` | 3.0 s | `rhythm_audio.py` | Minimum gap between two whooshes |
+| `HPSS_WIN` / `VERIFY_DELAY` | 2.0 / 0.30 s | `rhythm_audio.py` | HPSS review window, and how much audio must follow a weak hit before its review |
+| `NOTE_MIN_GAP` | 0.12 s | `rhythm_audio.py` | Detections of one key closer than this are one note |
+| `PREROLL_SEC` | 2.6 s | `rhythm_audio_runtime.py` | History replayed at session start; on a PLAY banner it reaches `PLAY_WHOOSH_MAX_BAR = 4.0 s` and a scan window before the banner instead, for the whoosh of its LISTEN bar (the slow songs' bars are 2.82–3.2 s) |
+| `COUNTDOWN_WINDOW_SEC` | 6.0 s | `rhythm_audio_runtime.py` | History searched for the 3-2-1 at session start; the capture keeps 6 s by default |
+| `PHASE_END_SILENCE_BARS` | 3.0 | `rhythm_audio_runtime.py` | Bars without notes before the session ends |
+| `WHOOSH_TEMPO_MIN_GAP` / `WHOOSH_TEMPO_MAX_GAP` | 3.0 / 6.5 s | `rhythm_audio_runtime.py` | Base range of valid whoosh gaps; the upper bound scales with the inferred number of 2-bar gaps after a miss |
+| `PHASE_ANCHOR_TOL` | 0.3 s | `rhythm_audio_runtime.py` | Allowed prediction error when a valid whoosh re-anchors the phase |
+| `TEMPO_WEIGHT_START` / `TEMPO_WEIGHT_MIN` | 0.3 / 0.01 | `rhythm_audio_runtime.py` | Initial and minimum weight of a new whoosh observation |
+| `TEMPO_WEIGHT_DECAY_BARS` | 34.0 | `rhythm_audio_runtime.py` | Bars over which the weight decays from 0.3 to 0.01 (about 17 rounds) |
+| `DEFAULT_REPLAY_BIAS` | -0.055 s | `rhythm_vision.py` | Key lead for the vision path |
+| `AUDIO_REPLAY_BIAS` | -0.13 s | `rhythm_vision.py` | Key lead for the audio path (game audio output latency plus key input, measured) |
+| `CHART_LATE_SKIP_SEC` | 0.05 s | `rhythm_vision.py` | Chart and detected notes later than this are skipped |
+| `CHART_GRID_LOG_SEC` | 0.03 s | `rhythm_vision.py` | Before a lock, the log gives the grid correction when the grid is this far off the LISTEN start the session gave |
+| `BANNER_LAG_SEC` | -0.02 s | `rhythm_audio_runtime.py` | How long after its bar start the first banner frame is seen on the audio clock (negative: before); with the whoosh masked, the phase clock starts at the banner frame minus this; half a beat more in a slow song's first session (`opening_banner_beat`) |
+| `BANNER_WHOOSH_EARLY` / `BANNER_WHOOSH_LATE` | 0.5 / 0.15 s | `rhythm_audio_runtime.py` | A whoosh this far before / after the bar start the banner implies starts the phase clock; the start a count-in gives must lie in the same window |
+| `BANNER_START_WAIT_SEC` | 0.6 s | `rhythm_audio_runtime.py` | How long that whoosh is awaited before the 3-2-1 or the banner starts the clock |
+| `COUNT_IN_THR` | 0.35 | `rhythm_audio_runtime.py` | Detection threshold of the 3-2-1 beeps searched on the song's count-in beats, in the first session after a song card |
+| `COUNT_IN_MIN_BEEPS` / `COUNT_IN_TOL` | 2 / 0.03 s | `rhythm_audio_runtime.py` | Beeps a count-in start needs, and how far each may be from its beat |
+| `COUNT_IN_LAG_SEC` | 0.014 s | `rhythm_audio_runtime.py` | How long after its beat a count-in beep is detected |
+| `START_SILENCE_GRACE_SEC` | 20 s | `rhythm_audio_runtime.py` | Until a chart is locked, note silence ends no session younger than this |
+| `SONG_END_GRACE_SEC` | 0.1 s | `rhythm_audio_runtime.py` | How long after the locked chart's last PLAY bar the session ends |
+| `LOCKED_UNHEARD_ROUNDS` | 2 | `rhythm_audio_runtime.py` | Rounds in a row of the locked chart with no note heard that end the session |
+| `SILENT_CHECK_MIN_SEC` / `SILENT_PEAK` | 2.0 s / 1e-5 | `rhythm_audio_runtime.py` | At least this much capture history before the challenge, all of it below this peak: the game is muted and the session uses vision |
+| `DECIDE_LEAD` / `LOCK_LEAD` | 2 / 6 | `rhythm_chart_tracker.py` | Lead a round needs to be replayed from the chart, and a chart to be locked |
+| `LIBRARY_TEMPO_TOL` | 2.5% | `rhythm_chart_tracker.py` | Range in which a whoosh-spacing estimate is put on a library tempo |
+| `PHASE_FIT_MIN_NOTES` / `PHASE_FIT_MIN_R` | 6 / 0.75 | `rhythm_chart_tracker.py` | Detected notes and phase agreement that place a tempo's grid on a start from the banner |
+| `CHART_SHIFT_SLOTS` / `CHART_SHIFT_MIN_NOTES` | 1.5 sixteenths / 2 | `rhythm_chart_tracker.py` | Search range around a start from the banner, and the notes that place a known chart's grid |
+| `START_CHECK_SLOTS` / `START_CHECK_TOL_SLOTS` / `START_CHECK_MARGIN` | 4 sixteenths / 0.3 sixteenths / 2 | `rhythm_chart_tracker.py` | The exact start's check in the first session after a card: the range of whole-sixteenth shifts, the tolerance between a detection and a chart note, and how many more notes move the start |
+| `KNOWN_MISFIT_ROUNDS` | 3 | `rhythm_chart_tracker.py` | Rounds in a row the known charts misfit before the whole library is used |
+| `HEADER_THRESHOLD` | 0.75 | `rhythm_song_card.py` | Template match of the song card's header |
+| `CUE_THRESHOLD` | 0.7 | `rhythm_song_card.py` | Correlation of the song card's sound |
+| `CUE_WINDOW_SEC` | 3.0 s | `rhythm_song_card.py` | After the card's sound, frames are read for this long whatever the header scores |
+| `SONG_START_SEC` | 75 s | `rhythm_song_card.py` | The card's first session, begun this soon after the card (on LISTEN or PLAY), starts at the chart's first round |
+
+## Debug UI
+
+`tests/rhythm_audio_debug/` checks the pre-encoded chart library against a recording: it aligns the charts in `charts.json` to the recording, shows for each round which key every note gets and what the detector heard, and lets you edit the charts on the timeline. Each chart fixes the rhythm and, for every round, which notes share a key (notes with the same letter in `pattern` take the same key); the keys themselves change at random every round, so each round only has to decide which of A/W/D each of X/Y/Z is.
+
+Run it from the repository root; without arguments the video area is a "click to choose a recording" button:
+
+```bash
+uv run python -m tests.rhythm_audio_debug --video "path/to/recording.mp4" --charts "path/to/charts.json"
+```
+
+Without ffmpeg on the machine, use `uv run --with imageio-ffmpeg` to bring in `imageio-ffmpeg` for that run.
+
+| Argument | Default | Notes |
+| --- | --- | --- |
+| `--video` | None | Load this recording at startup; a recording without an audio track uses a same-name `.m4a` or other audio file next to it |
+| `--audio` | Auto | Use this audio: WAV as is, other formats through ffmpeg |
+| `--charts` | Auto | Chart library; looks for `resource/audio/rhythm/charts.json`, then `.build/rhythm-charts/charts.json` in the repository or up to three folders above it |
+| `--ffmpeg` | Auto | Explicit ffmpeg; the lookup order is PATH, `imageio-ffmpeg`, then the portable build under `3rd/` |
+| `--bar` | Auto | Force the detector's bar duration |
+| `--start` | 0.5 s before round 1 | Seek here after loading |
+| `--check` | Off | Print the chart match, per-round keys and the review list without a window; requires `--video` |
+| `--snapshot` | None | Load, save the window as a PNG and exit, with the game frame blurred |
+
+The first load creates `<video name>_rhythm_debug/` next to the video, with a 48 kHz mono WAV and a 960-wide 30 fps preview proxy.
+
+![Debug UI screenshot](../../images/rhythm-audio/debug-ui.png)
+
+*A game recording at R08 of the hard chart of 星空漫游指北 (same-key pattern XYZZ), with the note at slot 6 selected; the game frame is blurred.*
+
+Identification and key choice take four steps:
+
+1. The detector computes the A/W/D template match curves (`key_curves`) and the whoosh curve over the whole audio, then picks notes, with the same templates and parameters as at run time.
+2. Each chart's notes, LISTEN windows and round starts are cross-correlated with the detections on a 5 ms grid; the best-scoring charts that do not overlap win, if they hit at least max(6, half the expected notes) with an F1 of at least 0.5. The chart box can also force one chart.
+3. A least-squares fit on the matched notes and whoosh peaks gives the start and the bar duration; points with residuals above 25 ms are left out.
+4. Each note scores every key by the curve's maximum within ±0.35 of a sixteenth around its grid time; every one-to-one assignment of X/Y/Z to A/W/D is tried and the highest total wins. The margin is the gap between the best and the second-best assignment.
+
+The timeline has three rows:
+
+- Chart: notes in the key chosen for the round (A red, W green, D blue). Filled means detected with that key, a yellow corner means the detector heard another key, pale means not detected but that key scores at least 0.40, and hollow means no evidence. An orange dashed frame with "?", "½" and "•" mark notes to check, half slots and unsaved edits; the dashed boxes in PLAY are where the player presses.
+- Detected: the notes the detector picked; a yellow foot marks one that is not on the chart.
+- Evidence: the A/W/D match curves and the grey whoosh curve.
+
+The review list on the right shows, in time order, the places that need a human check; N and P step through it:
+
+| Kind | Meaning |
+| --- | --- |
+| 待核对 (to check) | A note marked `unsure` in the chart |
+| 半拍 (half) | A note on a half slot (a thirty-second) |
+| 听不到 (inaudible) | Not detected, and all three keys score below 0.30 |
+| 方向 (key) | The detector heard a different key from the one the same-key pattern chose |
+| 多出 (extra) | A detection scoring at least 0.50 in a LISTEN window is not on the chart |
+| 分配 (assignment) | The round's margin is below 0.15 |
+
+Playback follows the sound card's play position. It can play from 0.5× to 2× (the pitch follows the speed) and loop the current round, and it can mix in hit sounds, one pitch per key, at the chart notes and where the player presses. With edit mode on (E), notes can be added, regrouped, marked to check and deleted, and the round's keys are recomputed at once. Ctrl+S saves; the first save keeps the original as `charts.json.bak`, and every save replaces the whole file atomically. The library format, the full interface and the shortcuts are in `tests/rhythm_audio_debug/README.md`.
+
+## Tests and Validation
+
+```bash
+uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests/test_rhythm_charts.py tests/test_rhythm_chart_tracker.py tests/test_rhythm_audio_runtime.py tests/test_rhythm_vision.py tests/test_rhythm_song_card.py
+```
+
+- `test_rhythm_dsp.py`: compares `rhythm_dsp.py` with the scipy reference data, including streaming against whole-signal results, the HPSS median network against `np.median`, and several WAV formats.
+- `test_rhythm_audio.py`: templates, HPSS, NCC, the peak position and reuse of the whole-signal match curves (`key_curves`), determinism and reset of streaming detection, a whoosh held back by the gap not replaced by its tail once it leaves the scan window (a whoosh recorded at its own peak), round strings, song segmentation, the 3-2-1 beat clock and dynamic slot counts, count-in beep candidates the music keeps faint, a weak note under the music found by the HPSS review, the review scoring its window as `key_curves` does (the raw audio separated, then band-passed once), the review left to the caller outside its lock, no queue without HPSS, and one note for same-key detections of one sound.
+- `test_rhythm_charts.py`: the library's songs and levels, the slot and pattern format, libraries outside the model refused on load (no chart or round, a bar that is not positive, a round without notes, a slot off the half-sixteenth grid or past the bar, a pattern that does not fit its slots or has more than three keys), one model shared by the runtime and the debug UI, key assignment under same-key patterns, each song's count-in beats, the first banner one count after the last beep, the debug UI keeping unsaved charts when saving them fails, and the debug UI's audio cache reused only while its sources are unchanged.
+- `test_rhythm_chart_tracker.py`: on simulated LISTEN bars, locking every chart from its start, no wrong slots when joining mid-song, silent notes still replayed, same-tempo songs told apart, a late host round not moving the grid, confident notes overruling the pattern, no plan for an unknown song, provisional plans, the tempo from a count-in and from the rounds, whether a count-in spacing makes 4 or 8 counts a bar, a drifting session phase not moving the columns, rejection reasons, grids placed from the notes on a start from the banner or a PLAY bar, the first-round prior moved one round on by a PLAY banner start, a tempo placed late skipping rounds whose evidence is gone, the locked chart's rounds in a row with no note heard, pruning only within the tempos scored, no tempo from a countdown once all its charts are dropped, and, with a song card, the known chart followed from its first round, only charts of one tempo, a known chart's grid placed by the host's notes on a start from the banner, an exact start one count off moved by the opening notes (a right start kept, no check when joining mid-song), rounds planned before the grid moved left out of the lock fit, rounds scored before it moved scored again, and a misread card giving way to the library (never locked on rounds its notes reject, a round asked again counting once against it).
+- `test_rhythm_audio_runtime.py`: on a fake capture, the cursor's pre-roll (back past the LISTEN whoosh on a PLAY banner) and live reading, the detector thread ending with the session or a failed capture, silence for lost audio, the HPSS review outside the lock and the lock taken per detector block, the 3-2-1 timeline, chart windows and the nearest-whoosh anchor, chart windows snapped to the LISTEN start, re-anchoring within 0.3 s, weighted whoosh tempo, the frame-free phase clock (started by the whoosh of the banner's bar or by the banner; on a PLAY banner, by the whoosh of its LISTEN bar, looked for one bar earlier in the same window on a known tempo), the start a count-in gives (beeps needed, tolerance, the whoosh window, all three beeps when the banner is seen late, the start nearer the banner on a tie, the slow songs' half beats), library tempos, `bar_period` staying the whole bar after a half-beat count-in, the tracker's grid driving the phase and the end, the start grace for note silence, a session on vision when no sound was recorded before it, no phase once the capture fails or the detector thread ends, note silence counted from the phase clock's start before the first note, the end after two locked rounds with no note heard, the detector's notes and whooshes read under the lock, no PLAY before the first LISTEN start of a session that began on LISTEN, the song card naming the session's charts, only the card's first session as the first round (entered on PLAY, without the count-in start), no chart known without a card, listening for the card's sound between sessions, and, with the whoosh masked, the card's first session started from the count-in, the whoosh still first, and a slow song's first banner half a beat late.
+- `test_rhythm_vision.py`: vision parsing and scheduling, the audio chart and late notes, audio-only mode, failed-bar replacement (a reference of measured intervals only, checked once 3 are in, and the whole bar for a half-beat count-in), exit when the phase clock stops or fails, canonical-bar scheduling, the banner-delay and per-round logs, the grid correction before a lock, the log of a start from the banner or the count-in, chart replay and re-checking provisional plans, per-press keys (from the plan `chart_keys` gives), skipping late chart and detected notes, notes found after PLAY starts keeping the round's LISTEN start and bar correction, the end and the start wait, a simulated clock that never spins at the bar end, audio LISTEN polls that sleep on the real clock, a whole session on vision when audio is unavailable, the audio session ended when a session raises (the game window closed, a stop), the keys released when the resident assist fails to stop the audio, the song card handed to the audio source, a card without its level aligning to the song's charts, and one log line each for a card the charts cannot use and for card charts dropped.
+- `test_rhythm_song_card.py`: matching the title and level (OCR slips and punctuation, an unread level, no title), the header score, a card read once and kept for its song, a level shown after the title completing the card, the opening card only for the first session, the placeholder card read again, no OCR without the card, reading on the card's sound without the header, 16:10 frames; and `SongCardCue` on a synthetic sound: heard over music (within ±0.04 s), music or silence alone never matching, a gap restarting the window, one cue per card, the shipped template loading and bad templates refused.
+
+Offline validation on a hard-mode game recording (13 rounds) matched the hand-made chart slot by slot: 13 of 13 rounds and 47 notes.
+
+The pre-encoded charts come from reference recordings of the 8 songs at 3 levels each. On those 24 recordings the debug UI identifies 24 of 24 charts without using the file names, and its per-round keys match the keys noted when the charts were extracted (1153 notes). On another game recording with an easy and a hard run, the keys of all 26 rounds match the hand-made chart.
+
+End-to-end replay: the real `run_rhythm_session` and audio runtime replay 40 sessions on a simulated clock (16 from game recordings, 24 reference recordings), and every press is checked against the chart's ground truth, a hit being within ±60 ms with the right key; as measured live, the two slow songs show their first session's first banner half a beat late. Replayed with the right song card, 1994 of 2011 notes hit (99.2%), the same with the first banner frame -0.06, -0.02 and +0.03 s from the bar start. In 14 sessions the opening whoosh was masked: 13 start from the 3-2-1 count-in, and the one whose count-in is inaudible from the banner; only the 4 first-round notes of that session are missed (masked by the music), besides the last rounds of one session that are missed without the card too. The start check catches two cases: with the banner 0.25 s late, the window of 3 slow-song sessions holds only the cue-shaped sound half a beat in, they start two sixteenths late, and the opening notes move the start back, missing at most the first note each, 1988 notes in all; if the slow songs' first banner were not late, the count-in is read one count early and moved back the same way, 1972 notes. In both cases the session started from the banner is more than a sixteenth off, and placing its grid by the notes picks the wrong position: 5 and 21 more notes are missed. Without a song card 1777–1785 notes hit (about 88%): the slow songs' first sessions start from the late banner or the sound half a beat in and hit only 162–164 of their 327 notes (see Limitations); elsewhere most missed notes are in the first three rounds, before a chart leads far enough to be planned. Thirteen live sessions, replayed with the banner times from their logs, hit 646 of 706 notes without the card and all of them with it (also when only the title is read); the 7 whose opening whoosh was masked start from the count-in with the card. With all 40 sessions joined at their first PLAY banner (a missed LISTEN banner), 1882 notes hit with the song card: the 112 first-round notes are past when the session joins, and the rest are as with a LISTEN start; with the banner 0.25 s late 1736 hit, the misses mostly in 5 fast-song sessions started from the banner; without the card 1780 and 1539 hit.
+
+## Limitations and Troubleshooting
+
+- Only the game process is recorded where possible. Without process loopback (builds before 20348) or a game process, the whole default playback device is recorded: the game must then play on the default device, and other programs are recorded too. A muted game records no sound, and the session uses vision.
+- `AUDIO_REPLAY_BIAS` was measured on one machine in one easy-song session. Process loopback stamps run 9–19 ms behind system loopback, differently for each stream, and key input latency depends on the frame rate, so another machine may be off by about ±10 ms. Calibrating each session from the round trip of a key press to the player's PERFECT sound would remove that; it is not done yet.
+- The A offset of -136.3 ms was calibrated on the current sound set and one hard song; if the game changes its sounds, regenerate the templates and re-check that offset.
+- The templates come from the current game version. If an update changes the sounds, rebuild them as described in `resource/audio/rhythm/README.md`; the same goes for the song card's sound `song_card.npy` and header `song_card_header.png`, and with a stale sound template the card is still read from its header.
+- The 3-2-1 must fall inside the capture history (6 s); without it, a mid-song entry still aligns the rounds of a song in the library, while a song outside it falls back to the `bar / 4` grid with lower precision.
+- The library holds the current 8 songs at 3 levels each. A new song or a changed chart needs `charts.json` encoded again with the debug UI; until then that song replays the detected notes.
+- Without a song card the first round usually replays the detected notes: a chart must lead for a few rounds before it is planned, and on a start from the banner the grid must be placed first. With the card the first round is usually replayed from the chart, unless the music masks the notes of the opening rounds.
+- Without a song card, the first session of the two slow songs starts half a beat late: its first banner shows half a beat into its bar and the last beep masks the whoosh, so the start can only come from the banner or the cue-shaped sound half a beat in. Without the card neither the song nor its first session is known, and the opening notes only place the grid's sixteenth phase, which cannot see whole sixteenths; such a session often aligns to the wrong rounds (about half its notes missed in the replays). With the card, or the title alone, this does not happen.
+- The song card is read only if Resident Assist is running and can capture the game when the card shows; when Resident Assist starts mid-song or misses the card, that song uses the whole library.
+- The 4/2 song only has shorter bars; `beats = round(bar / beat_period)` yields fewer beats without a time-signature table.
+- 6/8 is not supported yet: its beat is a dotted quarter with 3 slots, which needs `BEAT_SUBDIVISIONS = 3` and a different beat phase.
+- Entering a challenge still needs one vision banner (and the capture loop reads the song card before that); after that no frames are captured, LISTEN/PLAY and the end come from the whoosh, the beat clock and the locked chart, and the main loop resumes the other assists afterwards.
+- If the log says audio capture is unavailable or that vision is used, read the reason in the log, then check whether the game is muted and whether the Audio recognition switch is on; when the default playback device is recorded, also check that the game plays on it.
+
+## Source Index
+
+- `src/maapetit/agent/rhythm_dsp.py`: `BlockCorrelator`, `FirStream`, `Resampler`, `hpss_percussive_range`.
+- `src/maapetit/agent/rhythm_audio.py`: `RhythmAudioDetector`, `analyze`, `key_curves`, `notes_from_curves`, `build_rounds`.
+- `src/maapetit/agent/rhythm_audio_runtime.py`: `RhythmAudioRuntime` (`banner_phase`, `chart_round`, `chart_keys`, `song_card_cue`).
+- `src/maapetit/agent/rhythm_charts.py`: `load_library`, `ChartLibrary`, `Chart`, `assign`, `DELTA`.
+- `src/maapetit/agent/rhythm_chart_tracker.py`: `ChartTracker` (`know`), `RoundPlan`, `Rejection`.
+- `src/maapetit/agent/rhythm_song_card.py`: `SongCardReader`, `SongCardCue`, `SongCard`, `match_card`.
+- `src/maapetit/agent/rhythm_vision.py`: `run_rhythm_session`, `RhythmAudioSource`, `sanitize_bar_duration`, `parse_listen_notes`.
+- `src/maapetit/agent/daily/exploration.py`: `_open_rhythm_audio`, `_open_rhythm_song_card`, `_read_rhythm_song_card`, `_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)`.
+- `tasks/Exploration.json`: the `AssistRhythmAudio` option and the `rhythm_assist` settings group.
+- `tests/rhythm_audio_debug/charts.py`: saving the library, chart identification and alignment over a whole recording, per-round key choice, review rules.
+- `tests/rhythm_audio_debug/README.md`: full debug UI notes.

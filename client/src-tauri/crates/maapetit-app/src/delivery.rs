@@ -833,7 +833,7 @@ mod tests {
         for detail in ["compact", "detailed"] {
             config.commit(config.snapshot().revision,json!({"version":"1.0","instances":[],"settings":{
                 "language":"zh-CN","externalNotification":{"delivery":{"enable":true,"sendWhenError":true,"detailLevel":detail},
-                "configs":[{"type":"customWebhook","id":"local","url":url,"body":r#"{"text":"{content}"}"#}]}
+                "configs":[42,"bad",[],null,{"type":"customWebhook","id":"local","url":url,"body":r#"{"text":"{content}"}"#}]}
             }})).unwrap();
             let summary = Summary::summarize(&record, lookup);
             let plan = summary.plan(&config).unwrap();

@@ -42,6 +42,31 @@ pub struct RadiantCatchData {
     pub cast_index: Option<u64>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HarvestSessionData {
+    pub account_ref: String,
+    pub day_key: String,
+    pub session_id: String,
+    pub revision: u64,
+    pub scene: String,
+    pub reason: String,
+    pub status: String,
+    pub stats: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct HarvestSessionEvent {
+    pub run_id: String,
+    pub gap: bool,
+    pub v: u8,
+    pub event_id: String,
+    pub kind: String,
+    pub occurred_at: String,
+    pub instance_id: String,
+    pub data: HarvestSessionData,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct AgentEventPayload {
     pub v: u8,
@@ -75,6 +100,9 @@ pub enum WsEvent {
     /// Structured business event emitted by the Python agent.
     #[serde(rename = "maa-agent-event")]
     AgentEvent(AgentEventPayload),
+
+    #[serde(rename = "harvest-session-committed")]
+    HarvestSessionCommitted(Box<HarvestSessionEvent>),
 
     /// Account journals are re-read by subscribers with their own account filters.
     #[serde(rename = "fishing-stats-changed")]
@@ -117,6 +145,8 @@ pub enum CoreEvent {
     },
     /// Structured business event emitted by the Python agent.
     AgentEvent(AgentEventPayload),
+    /// A versioned resident harvest snapshot written successfully by the Agent.
+    HarvestSessionCommitted(Box<HarvestSessionEvent>),
     /// 用户配置发生变更。
     ConfigChanged {
         revision: u64,
@@ -128,6 +158,8 @@ pub enum CoreEvent {
     ExitAfterRun { instance_id: String },
     /// 钓鱼统计文件更新。
     FishingStatsChanged,
+    /// The overlay can coalesce commits from one scope without invalidating slow reads.
+    FishingCommitHint { scope: String },
     /// 常驻收获统计文件更新。
     HarvestStatsChanged,
     /// 兑换码状态更新。
@@ -155,6 +187,9 @@ impl CoreEvent {
                 line: line.clone(),
             }),
             Self::AgentEvent(payload) => Some(WsEvent::AgentEvent(payload.clone())),
+            Self::HarvestSessionCommitted(payload) => {
+                Some(WsEvent::HarvestSessionCommitted(payload.clone()))
+            }
             Self::ConfigChanged { revision, change } => Some(WsEvent::ConfigChanged {
                 revision: *revision,
                 change: change.clone(),
@@ -163,7 +198,7 @@ impl CoreEvent {
                 instance_id: instance_id.clone(),
                 kind: kind.clone(),
             }),
-            Self::FishingStatsChanged => Some(WsEvent::FishingStatsChanged),
+            Self::FishingStatsChanged | Self::FishingCommitHint { .. } => Some(WsEvent::FishingStatsChanged),
             Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
             Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
@@ -245,10 +280,13 @@ mod tests {
                 CoreEvent::AgentEvent(payload) => {
                     format!("agent-event:{}:{}", payload.instance_id, payload.event_id)
                 }
+                CoreEvent::HarvestSessionCommitted(payload) => {
+                    format!("harvest:{}:{}", payload.instance_id, payload.event_id)
+                }
                 CoreEvent::ConfigChanged { .. } => "config".to_string(),
                 CoreEvent::StateChanged { kind, .. } => format!("state:{kind}"),
                 CoreEvent::ExitAfterRun { instance_id } => format!("self-stop:{instance_id}"),
-                CoreEvent::FishingStatsChanged => "fishing".to_string(),
+                CoreEvent::FishingStatsChanged | CoreEvent::FishingCommitHint { .. } => "fishing".to_string(),
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
                 CoreEvent::CuisineRecordChanged => "cuisine".to_string(),

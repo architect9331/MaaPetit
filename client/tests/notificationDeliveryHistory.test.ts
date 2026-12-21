@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelDeliveryResult, DeliveryHistory } from '@/stores/types';
 import { normalizeDeliveryResult } from '@/notifications/receipts';
-import { beginDelivery, finishDelivery, testKey } from '@/utils/notificationDeliveryHistory';
+import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 
 const initial: DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
 
@@ -63,4 +63,32 @@ it('normalizes v2 flags from evidence and removes free-form text', () => {
     expect(result.success).toBe(status === 'accepted');
     expect(result.error).toBeNull();
   }
+});
+
+it('revokes a ServerChan Max manual receipt when its SendKey changes', () => {
+  const keyA = `scx-475415-${'Ab3'.repeat(8)}`;
+  const keyB = `scx-475415-${'Cd4'.repeat(8)}`;
+  const makeSettings = (sendKey: string) => ({
+    externalNotification: {
+      delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+      configs: [{ id: 'scm', type: 'serverChanMax' as const, sendKey }],
+    },
+    lockedSecrets: [],
+  });
+  const scm = { ...accepted('scm'), type: 'serverChanMax' };
+  const started = beginDelivery(initial, [scm], 'test');
+  const finished = finishDelivery(started, 1, [scm], 'test', 10);
+  expect(finished.manual.has(testKey(scm))).toBe(true);
+  // Changing only non-secret metadata preserves the slot.
+  expect(reconcileTests(finished, makeSettings(keyA), makeSettings(keyA)).manual.has(testKey(scm))).toBe(true);
+  // Editing sendKey revokes it immediately, even if reverted later (A -> B -> A).
+  const afterEdit = reconcileTests(finished, makeSettings(keyA), makeSettings(keyB));
+  expect(afterEdit.manual.has(testKey(scm))).toBe(false);
+  const afterRevert = reconcileTests(afterEdit, makeSettings(keyB), makeSettings(keyA));
+  expect(afterRevert.manual.has(testKey(scm))).toBe(false);
+  // A late response to A cannot revalidate a reverted draft either.
+  const editedWhileSending = reconcileTests(started, makeSettings(keyA), makeSettings(keyB));
+  const revertedWhileSending = reconcileTests(editedWhileSending, makeSettings(keyB), makeSettings(keyA));
+  const late = finishDelivery(revertedWhileSending, 1, [scm], 'test', 10);
+  expect(late.manual.has(testKey(scm))).toBe(false);
 });

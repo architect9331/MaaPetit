@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bindingPollMessage, VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
-import { handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
+import { subscribeWeixin, acceptWeixinView, handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
 await createInstance().use(initReactI18next).init({
   lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } },
@@ -82,7 +82,7 @@ it('keeps one channel switch before manual testing and collapses binding details
   vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('fixture');
   const manual = renderPanel();
-  expect(manual).toContain('微信单聊 · 本机直连');
+  expect(manual).toContain('将任务通知发送到已绑定的微信单聊。');
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
   expect(manual).toContain('自动发送');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
@@ -204,8 +204,8 @@ it('publishes the confirmed replacement even if the old delivery is revoked duri
   finish();
   expect(await saving).toBe(true);
   expect(currentWeixin()?.id).toBe('new');
-  expect(renderPanel()).toContain('预览任务报告');
-  expect(renderPanel()).toContain('启用后向已绑定的微信发送任务报告');
+  expect(renderPanel()).not.toContain('预览任务报告');
+  expect(renderPanel()).not.toContain('启用后向已绑定的微信发送任务报告');
 });
 
 it('keeps the previous session only when confirmation expired before writing', async () => {
@@ -252,3 +252,38 @@ it.each(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
     expect(fields.binding.details).not.toContain('定时策略名');
   },
 );
+
+it('rejects delayed binding events and resets the revision only on a new host read', () => {
+  const binding = { id: 'first', automatic: true, recipient: 'masked' };
+  const first = { host: 'one', version: 4, binding, error: null };
+  acceptWeixinView(first, true);
+  expect(automaticWeixin()?.id).toBe('first');
+  acceptWeixinView({ ...first, version: 6, binding: null, error: '微信会话已失效，请解除本地绑定后重新扫码。' });
+  acceptWeixinView({ ...first, version: 5 }, true);
+  expect(currentWeixin()).toBeNull();
+  acceptWeixinView({ ...first, host: 'two', version: 1, binding: { ...binding, id: 'next', automatic: false } }, true);
+  acceptWeixinView({ ...first, version: 9 });
+  expect(currentWeixin()?.id).toBe('next');
+  expect(automaticWeixin()).toBeNull();
+  setWeixinSession('');
+});
+
+it('keeps a newer host suspension when a local save finishes late', async () => {
+  const binding = { id: 'live', recipient: 'masked', automatic: false };
+  acceptWeixinView({ host: 'race', version: 1, binding, error: null }, true);
+  let complete!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
+  const broadcasts: (string | undefined)[] = [];
+  const unsubscribe = subscribeWeixin(() => broadcasts.push(automaticWeixin()?.id));
+  const save = saveWeixinAutomatic(true);
+  acceptWeixinView({ host: 'race', version: 3, binding: null, error: '微信会话已失效，请解除本地绑定后重新扫码。' });
+  acceptWeixinView({ host: 'race', version: 2, binding: { ...binding, automatic: true }, error: null });
+  complete();
+  const accepted = await save;
+  unsubscribe();
+  expect(accepted).toBe(false);
+  expect(broadcasts).toEqual([undefined, undefined]);
+  expect(currentWeixin()).toBeNull();
+  expect(automaticWeixin()).toBeNull();
+  setWeixinSession('');
+});

@@ -43,7 +43,7 @@ Use maapetit to help me set up MaaPetit for Petit Planet dailies and enable Resi
 
 ## Permission Modes & Safety Guards
 
-`src/maapetit/mcp.py` (`python -m maapetit.mcp`) speaks MCP JSON-RPC 2.0 (`2025-06-18`) over stdio using only the Python standard library and exposes **12 tools** (no `resources/*` endpoints and zero network calls).
+`src/maapetit/mcp/` (`python -m maapetit.mcp`) speaks MCP JSON-RPC 2.0 (`2025-06-18`) over stdio using only the Python standard library and exposes **12 tools** (no `resources/*` endpoints and zero network calls).
 
 | Mode | Launch Flag | Allowed Operations |
 | --- | --- | --- |

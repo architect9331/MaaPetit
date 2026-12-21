@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import re
 import time as _wall_time
-from typing import TYPE_CHECKING, Callable, Generator, Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Callable, Generator, Iterable, Iterator, Literal, Sequence
 
 import cv2
 
@@ -24,7 +24,7 @@ from maapetit.agent.game_view import (
 )
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
-from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
+from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
@@ -247,7 +247,10 @@ class Runtime:
             self._sync_session_background()
             task_time.sleep(seconds)
 
-    def log(self, text: str, *, detail: bool = False, after_stop: bool = False) -> None:
+    def log(
+        self, text: str, *, detail: bool = False, after_stop: bool = False,
+        kind: Literal["progress", "waiting_response", "success", "failure"] | None = None,
+    ) -> None:
         stopped = self.stopped
         display = None if detail or (stopped and not after_stop) else text
         saved = write_message(text, display)
@@ -256,9 +259,11 @@ class Runtime:
             if display:
                 print(display, flush=True)
         elif display or not saved:
+            content = display if saved else text
+            focus = {"content": content, "kind": kind} if kind else content
             self.context.run_task(
                 "MaaPetit_Daily_Message",
-                {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": display if saved else text}}},
+                {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": focus}}},
             )
 
     def capture(self, *, stop_on_bad_frame: bool = True) -> Frame:
@@ -645,6 +650,11 @@ class Runtime:
             return self._foreground_input().click_window_key(code, seconds=_FOOD_TAP_S)
         # 两次异步提交之间的延时不等于实际按键时长。让控制器在同一操作内完成短按。
         return bool(self.controller.post_click_key(code).wait().succeeded)
+
+    def input_character(self, char: str) -> bool:
+        self._foreground_guard(require_foreground=True)
+        adapter = self._foreground_input()
+        return isinstance(adapter, Win32ForegroundInput) and adapter.input_character(char)
 
     def press_key(
         self,

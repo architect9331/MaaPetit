@@ -4,15 +4,27 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 
 ## Send yourself a test
 
-1. Choose a channel below. Adding a QQ Bot or Custom Webhook turns on **Enable external notifications**, which is off by default. Existing channels may resume sending.
+1. Choose a channel below. Adding a QQ Bot, ServerChan Max or Custom Webhook turns on **Enable external notifications**, which is off by default. Existing channels may resume sending.
 2. Click **Send test** and check the recipient app. You can test a usable channel with the master switch or its **Automatic** switch off. The report preview only shows samples.
 3. Enable both switches and check the automatic recipient list, even for a linked WeChat account. This list checks local configuration only. It cannot verify connectivity.
 
 | Channel | Setup and checks |
 | --- | --- |
-| QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Experimental Markdown tests use a fixed sample. Try plain text first. |
+| QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
+| ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
+| Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
+
+## System notifications
+
+In the Windows desktop app, open external notification settings and select “System notifications · This desktop”. It starts off. Older settings and imported channels cannot grant access. Enabling or testing registers MaaPetit for the current Windows user. A fixed test works with automatic delivery off. If blocked, review Windows notification settings and select “Check permission”. Web clients can view receipts only. Headless hosts cannot send desktop messages.
+
+Enable automatic delivery and select events. Use this target alone or alongside network channels. Notification Center may retain task details. Accepted means Windows took the request. Check Do Not Disturb, banner preferences and tray behavior separately. For unknown results, check Notification Center before retrying. Queue notifications and Webhook GET actions still execute independently at their queue positions. Turning this target off stops future automatic desktop delivery.
+
+Consent belongs to the Windows user and data directory. Enable it again after moving the app or changing users. If the app identity is pending, send a test and check permission again. Task details may appear on the lock screen.
+
+Expand the card to check permission, send a test or delete the card. Check Windows permissions if enabling is denied. If saving fails, retry and check the switch again. Deleting first turns off automatic delivery. The card disappears only after the host confirms it is off. Add the channel again from the channel menu. Existing delivery history is retained.
 
 ## Choose when to receive alerts
 

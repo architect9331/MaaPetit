@@ -1,4 +1,4 @@
-//! Own the lifecycle of a single destination, including every QQ segment.
+//! Own the lifecycle of a single destination, including every segment.
 //! Adapters prepare a request and interpret its reply. Only submit() may
 //! transition a live request from not_started to in_flight.
 use super::{
@@ -68,7 +68,12 @@ impl DeliveryProgress {
     /// replay that request. Preserve legacy webhook tests and direct callers.
     fn client_builder(&self, operation: NotificationOperation) -> reqwest::ClientBuilder {
         let builder = reqwest::Client::builder();
-        if self.guard.is_some() || operation == NotificationOperation::QqSend {
+        if self.guard.is_some()
+            || matches!(
+                operation,
+                NotificationOperation::QqSend | NotificationOperation::ServerChanMax
+            )
+        {
             builder
                 .retry(reqwest::retry::never())
                 .redirect(reqwest::redirect::Policy::none())
@@ -123,20 +128,26 @@ impl DeliveryProgress {
         self.phase = DeliveryPhase::Connect;
     }
 
+    pub(super) fn record_failure(&mut self, code: DeliveryCode, message: String) {
+        // Only explicit rejections resolve an in-flight segment. A lost
+        // response must remain unknown to prevent unsafe automatic retries.
+        if matches!(
+            code,
+            DeliveryCode::QqRejected
+                | DeliveryCode::WebhookHttpError
+                | DeliveryCode::ServerChanMaxRejected
+                | DeliveryCode::ServerChanMaxRateLimited
+                | DeliveryCode::WeixinRevoked
+                | DeliveryCode::WeixinRejected
+        ) {
+            self.segment.state = SegmentState::Rejected;
+        }
+        self.failure = Some((code, message));
+    }
+
     pub(super) fn finish(&mut self, result: Result<(), Failure>) {
         if let Err((code, message)) = result {
-            // Only explicit rejections resolve an in-flight segment. A lost
-            // response must remain unknown to prevent unsafe automatic retries.
-            if matches!(
-                code,
-                DeliveryCode::QqRejected
-                    | DeliveryCode::WebhookHttpError
-                    | DeliveryCode::WeixinRevoked
-                    | DeliveryCode::WeixinRejected
-            ) {
-                self.segment.state = SegmentState::Rejected;
-            }
-            self.failure = Some((code, message));
+            self.record_failure(code, message);
         }
     }
 
@@ -173,7 +184,12 @@ impl DeliveryProgress {
             DeliveryStatus::Accepted => None,
             DeliveryStatus::Unknown => {
                 let detail = match &self.failure {
-                    Some((DeliveryCode::WeixinUnconfirmed, detail)) => detail.as_str(),
+                    Some((
+                        DeliveryCode::WeixinUnconfirmed
+                        | DeliveryCode::ServerChanMaxUnavailable
+                        | DeliveryCode::ServerChanMaxUnconfirmed,
+                        detail,
+                    )) => detail.as_str(),
                     _ => "",
                 };
                 Some(format!(
@@ -183,7 +199,13 @@ impl DeliveryProgress {
             DeliveryStatus::Partial => {
                 let mut summary =
                     format!("部分受理（{} 段）。请先核对已收到的内容。", self.accepted);
-                if let Some((DeliveryCode::QqRejected, detail)) = &self.failure {
+                if let Some((
+                    DeliveryCode::QqRejected
+                    | DeliveryCode::ServerChanMaxRejected
+                    | DeliveryCode::ServerChanMaxRateLimited,
+                    detail,
+                )) = &self.failure
+                {
                     summary.push_str(detail);
                 }
                 Some(summary)
@@ -246,9 +268,15 @@ pub(super) async fn submit<F: std::future::Future>(
     send: impl FnOnce() -> F,
 ) -> Result<F::Output, Failure> {
     before_deadline(deadline, async {
-        progress.lock().unwrap().begin_send(deadline, current)?;
+        progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .begin_send(deadline, current)?;
         let reply = send().await;
-        progress.lock().unwrap().response_received();
+        progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .response_received();
         Ok(reply)
     })
     .await?
@@ -273,7 +301,10 @@ pub(super) fn delivery_client(
     progress: &Progress,
     operation: NotificationOperation,
 ) -> Result<reqwest::Client, Failure> {
-    let builder = progress.lock().unwrap().client_builder(operation);
+    let builder = progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .client_builder(operation);
     builder.build().map_err(|error| {
         (
             DeliveryCode::ClientInit,

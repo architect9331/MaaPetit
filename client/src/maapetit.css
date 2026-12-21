@@ -1998,6 +1998,77 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   margin-inline: auto;
 }
 
+/* 自动流页宽屏限宽：任务详情与添加任务的内容列最多 1280px，窄屏/手机不足 1280px 时仍占满整行。 */
+.mp-flow-content {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+}
+
+/* 宽屏下队列栏与内容列作为一个整体居中：内容组上限固定为 1280px 内容列 +
+   320px 默认队列宽度 + 详情两侧内边距（md 20px / lg 32px），不随队列拖拽变化，
+   避免页头标签栏随拖拽或空实例（hasQueue=false）横跳。
+   桌面分栏（md 起）下详情内边距为 20px，lg 起为 32px，与详情滚动区 md:px-5 / lg:px-8 一致。 */
+.mp-flow-layout {
+  --mp-flow-pane-pad: 20px;
+  --mp-flow-group-width: calc(1280px + 320px + 2 * var(--mp-flow-pane-pad));
+}
+@media (min-width: 1024px) {
+  .mp-flow-layout {
+    --mp-flow-pane-pad: 32px;
+  }
+}
+.mp-flow-layout > .mp-page-panes {
+  width: 100%;
+  max-width: var(--mp-flow-group-width);
+  margin-inline: auto;
+}
+/* 页头本身保持整行、毛玻璃背景仍是全宽；桌面端用左右内边距把标签栏与操作区
+   推到内容组两侧，沿用页头原来的左右内缩（左 gutter、右 16px）。右侧再与
+   窗口按钮避让留白取较大值，窄窗口下按钮不会盖住页头操作。
+   这条必须写在 @layer components 里：平台规则与横幅规则是同层的 !important，
+   而未分层的 !important 优先级低于任何分层的 !important（CSS 级联层反向排序），
+   放在层外会被它们盖掉，Tauri 下页头右侧就会掉回屏幕边缘。
+   Windows/Linux 的 caption 留白大于内容组对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容组对齐。 */
+@layer components {
+  @media (min-width: 768px) {
+    .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
+      padding-left: max(
+        var(--mp-page-gutter),
+        calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-page-gutter))
+      ) !important;
+      padding-right: max(
+        16px,
+        var(--mp-caption-space, 0px),
+        calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
+      ) !important;
+    }
+  }
+  /* 顶部有横幅时页头已经下移到窗口按钮下方，不再需要为窗口按钮留出 caption 空间，
+     只做内容组对齐（沿用平台横幅规则的 16px 右内缩），否则右侧操作区会白缩进 176px。 */
+  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
+    padding-right: max(
+      16px,
+      calc((100% - var(--mp-flow-group-width)) / 2 + 16px)
+    ) !important;
+  }
+}
+/* 日志抽屉对齐整个内容组：外层背景与滚动条保持全宽，只把头部与正文的内容区
+   用内边距收进内容组——左边缘对齐页头页签（组左 + gutter），右边缘对齐详情
+   内容列（组右 - 详情内边距）；页面不足内容组宽度时回到整行，1280/1600 不退化。
+   不缩放 .mp-flow-logs-body 本身，避免底部色块割裂与滚动条内缩。 */
+.mp-flow-split-group #logs-panel > :is(.mp-flow-logs-head, .mp-flow-logs-body) {
+  padding-left: max(
+    var(--mp-page-gutter),
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-page-gutter))
+  );
+  padding-right: max(
+    16px,
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-flow-pane-pad))
+  );
+}
+
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：
    首尾保留 8px 圆角，中间无缝共享边框，悬停/聚焦项抬高层级避免边框被邻项遮挡。 */
 .mp-btn-group {

@@ -1,0 +1,190 @@
+from datetime import datetime
+import errno
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+from maapetit import mcp
+from . import ToolError, read_json
+
+
+LINUX_APP_NAMES = {"maapetit", "mxu"}
+def _linux_running(proc_root=Path("/proc")):
+    """Inspect /proc on Linux for MaaPetit/mxu processes. Fail-closed on error."""
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return True
+    self_pid = str(os.getpid())
+    for entry in entries:
+        if not entry.name.isdigit() or entry.name == self_pid:
+            continue
+        identified = False
+        exited = False
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            identified = True
+            if comm in LINUX_APP_NAMES:
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            exited = True
+        except OSError as err:
+            if err.errno in (errno.ENOENT, errno.ESRCH):
+                exited = True
+        if not exited:
+            try:
+                raw_cmd = (entry / "cmdline").read_bytes()
+                identified = True
+                if raw_cmd:
+                    argv0 = raw_cmd.split(b"\0", 1)[0].decode("utf-8", errors="ignore")
+                    if Path(argv0).name.lower() in LINUX_APP_NAMES:
+                        return True
+            except (FileNotFoundError, ProcessLookupError):
+                exited = True
+            except OSError as err:
+                if err.errno in (errno.ENOENT, errno.ESRCH):
+                    exited = True
+        if not identified and not exited:
+            return True
+    return False
+
+
+def _macos_running():
+    """Detect whether the MaaPetit desktop client is running on macOS."""
+    try:
+        res = subprocess.run(
+            ["/bin/ps", "-axo", "comm="],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if res.returncode != 0:
+        return True
+    for line in res.stdout.splitlines():
+        name = Path(line.strip()).name.lower()
+        if name in LINUX_APP_NAMES:
+            return True
+    return False
+
+
+def running():
+    """Whether the app holds the config. Unknown counts as running, so writes stay safe."""
+    if os.name == "nt":
+        try:
+            # tasklist can use the Windows code page even in Python's UTF-8 mode.
+            # Only the ASCII image name is needed, so keep the output as bytes.
+            res = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq MaaPetit.exe", "/NH"],
+                capture_output=True, timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if res.returncode != 0 or not res.stdout:
+            return True
+        return b"maapetit.exe" in res.stdout.lower()
+    if sys.platform.startswith("linux"):
+        return mcp._linux_running()
+    if sys.platform == "darwin":
+        return mcp._macos_running()
+    return True
+
+
+def load_config():
+    if not mcp.CONFIG.is_file():
+        return None
+    return read_json(mcp.CONFIG)
+
+
+_BACKUP_SECRETS = {"cdk", "cdkEncrypted", "githubPat", "githubPatEncrypted"}
+_BACKUP_METADATA = {"cdkLast4", "cdkConfigured", "githubPatLast4", "githubPatConfigured"}
+
+
+def _remove_legacy_webhooks(config):
+    settings = config.get("settings")
+    if not isinstance(settings, dict):
+        return
+    had_url = "runResultWebhook" in settings
+    settings.pop("runResultWebhook", None)
+    notification = settings.get("externalNotification")
+    if not isinstance(notification, dict) or not isinstance(notification.get("configs"), list):
+        return
+    channels = notification["configs"]
+    kept = [c for c in channels if not isinstance(c, dict) or c.get("type") != "legacyWebhook"]
+    notification["configs"] = kept
+    if not kept and (channels or had_url) and isinstance(notification.get("delivery"), dict):
+        notification["delivery"]["enable"] = False
+
+
+def _prepare_backup(value, parent=""):
+    """Keep local v2 envelopes for rollback, never copy legacy secrets."""
+    if isinstance(value, list):
+        for item in value:
+            _prepare_backup(item, parent)
+    elif isinstance(value, dict):
+        for key, child in list(value.items()):
+            sensitive = (
+                parent == "encryptedValues"
+                or key in {"runResultWebhook", "appSecret", "headers", "body", "args"}
+                or (key == "sendKey" and parent == "configs")
+                or (key == "url" and (parent != "proxy" or "@" in str(child)))
+            )
+            sealed = isinstance(child, str) and child.startswith("enc:v2:")
+            secret = key in _BACKUP_SECRETS
+            if child and (secret or (sensitive and not sealed)):
+                raise ToolError("旧配置含无法完整备份的敏感字段，请先在桌面端保存配置并关闭软件，再重试。")
+            if secret or key in _BACKUP_METADATA:
+                del value[key]
+            else:
+                _prepare_backup(child, key)
+
+
+def _display_backup_path(backup: Path) -> str:
+    """Format backup path safely even when DATA_DIR lives outside ROOT (e.g. MAAPETIT_DATA_DIR / macOS .app)."""
+    for base in (mcp.ROOT, mcp.DATA_DIR):
+        try:
+            return str(backup.relative_to(base))
+        except ValueError:
+            pass
+        try:
+            return str(backup.resolve().relative_to(base.resolve()))
+        except (OSError, ValueError):
+            continue
+    return str(backup)
+
+
+def save_config(config):
+    """Back up, then replace in one step, so a failure leaves the old file intact."""
+    mcp.BACKUPS.mkdir(parents=True, exist_ok=True)
+    backup = mcp.BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
+    previous = read_json(mcp.CONFIG)
+    _remove_legacy_webhooks(previous)
+    _prepare_backup(previous)
+    backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
+    for old in sorted(mcp.BACKUPS.glob("mxu-MaaPetit-*.json"))[:-mcp.MAX_BACKUPS]:
+        old.unlink(missing_ok=True)
+    handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            _remove_legacy_webhooks(config)
+            json.dump(config, stream, ensure_ascii=False, indent=2)
+        os.replace(temp, mcp.CONFIG)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+    return _display_backup_path(backup)
+
+
+def writable_config():
+    if not mcp.ALLOW_WRITE:
+        raise ToolError("当前是只读模式。请让用户在「设置 → 远程与外部接入 → AI 助手」开启写入，并用新命令重新添加 MCP。")
+    if mcp.running():
+        raise ToolError("MaaPetit 正在运行，它保存时会覆盖修改。请让用户先关闭软件，然后重试。")
+    config = mcp.load_config()
+    if config is None:
+        raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
+    return config

@@ -11,7 +11,7 @@ pub(super) struct Test {
 
 /// Test only a newly supplied complete channel, never substitute stored secrets.
 pub(super) async fn test(State(state): State<WebState>, Json(request): Json<Test>) -> impl IntoResponse {
-    if request.config.kind == "clawbotLive" {
+    if matches!(request.config.kind.as_str(), "clawbotLive" | "systemNotification") {
         return StatusCode::FORBIDDEN.into_response();
     }
     Json(maapetit_app::test_notification(&state.app_config, request.config, request.locale).await).into_response()

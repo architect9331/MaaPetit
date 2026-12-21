@@ -9,9 +9,10 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from maapetit.agent import fish_rarity as fr_mod
 from maapetit.agent import fishing_stats as fs_mod
@@ -215,6 +216,48 @@ class CatchDialogueTests(unittest.TestCase):
         self.assertIsNone(hit2)
 
 
+class _CaptureController:
+    def __init__(self, resolution, cached_image=None, *, supported=True, succeeded=True, error=None):
+        self.resolution = resolution
+        self.cached_image = cached_image
+        self.supported = supported
+        self.succeeded = succeeded
+        self.error = error
+        self.events: list[str] = []
+
+    def set_screenshot_use_raw_size(self, raw):
+        self.events.append("raw" if raw else "restore")
+        return self.supported
+
+    def post_screencap(self):
+        self.events.append("capture")
+        if self.error:
+            raise self.error
+        return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=self.succeeded))
+
+
+def _recognize_radiant_dialogue(controller, evidence, directory):
+    rt = _FakeRuntime({
+        fv_mod.DIALOGUE_TEXT_ROI: [_FakeHit("更好的生态让生物焕发了新光彩！", (400, 560, 360, 26), 0.96)],
+    })
+    rt.controller = controller
+    rt.log = lambda _message: None
+    info = fv_mod.recognize_catch_info(rt, dialogue_frame=evidence, screenshot_dir=directory, live_fallback=False)
+    assert info.is_radiant
+
+
+@pytest.mark.parametrize("stop_at", ["foreground", "capture"])
+def test_original_capture_propagates_stop_without_leaving_raw_mode_on(stop_at, tmp_path) -> None:
+    controller = _CaptureController((1920, 1080), error=tc_mod.TaskStopped())
+    with patch("maapetit.agent.daily.runtime.active_session") as active:
+        if stop_at == "foreground":
+            active.return_value.wait.side_effect = tc_mod.TaskStopped()
+        with pytest.raises(tc_mod.TaskStopped):
+            _recognize_radiant_dialogue(controller, np.zeros((720, 1280, 3), np.uint8), tmp_path)
+    assert controller.events == ([] if stop_at == "foreground" else ["raw", "capture", "restore"])
+    assert not list(tmp_path.glob("*.png"))
+
+
 class CatchOcrFilteringTests(unittest.TestCase):
     def test_extract_catch_name_rejects_single_char_water_noise(self) -> None:
         for noisy in ("一", "二", "心", "福", "中", "1K", "CH", "00"):
@@ -396,57 +439,31 @@ class CatchOcrFilteringTests(unittest.TestCase):
             with self.subTest(height=height), tempfile.TemporaryDirectory() as tmp:
                 raw = np.full((height, 1920, 3), 127, dtype=np.uint8)
                 raw[1, 1] = (5, 17, 33)
-                controller = Mock(resolution=(1920, height), cached_image=raw)
-                controller.post_screencap.return_value.wait.return_value.succeeded = True
-                rt = SimpleNamespace(controller=controller, log=Mock())
-                fv_mod._save_radiant_screenshot(rt, evidence, Path(tmp))
+                controller = _CaptureController((1920, height), raw)
+                _recognize_radiant_dialogue(controller, evidence, Path(tmp))
                 path, = Path(tmp).glob("*.png")
                 saved = fv_mod.cv2.imdecode(np.fromfile(path, dtype=np.uint8), fv_mod.cv2.IMREAD_COLOR)
                 self.assertEqual(saved.shape, raw.shape)
                 np.testing.assert_array_equal(saved[:-60], raw[:-60])
                 self.assertFalse(saved[-1, -1].any())
                 self.assertTrue(raw[-1, -1].all())
-                self.assertEqual(controller.method_calls, [
-                    call.set_screenshot_use_raw_size(True), call.post_screencap(), call.set_screenshot_use_raw_size(False),
-                ])
+                self.assertEqual(controller.events, ["raw", "capture", "restore"])
 
     def test_original_capture_falls_back_without_leaving_raw_mode_on(self) -> None:
         evidence = np.zeros((720, 1280, 3), dtype=np.uint8)
         for case in ("same_size", "unavailable", "unsupported", "failed", "mismatch", "exception"):
             with self.subTest(case=case), patch.object(fv_mod, "save_image") as save:
                 resolution = {"same_size": (1280, 720), "unavailable": (0, 0)}.get(case, (1920, 1080))
-                controller = Mock(resolution=resolution, cached_image=evidence.copy())
-                controller.set_screenshot_use_raw_size.return_value = case != "unsupported"
-                controller.post_screencap.return_value.wait.return_value.succeeded = case != "failed"
-                if case == "exception":
-                    controller.post_screencap.side_effect = RuntimeError("capture failed")
-                rt = SimpleNamespace(controller=controller, log=Mock())
-                fv_mod._save_radiant_screenshot(rt, evidence, Path("unused"))
+                controller = _CaptureController(
+                    resolution, evidence.copy(),
+                    supported=case != "unsupported",
+                    succeeded=case != "failed",
+                    error=RuntimeError("capture failed") if case == "exception" else None,
+                )
+                _recognize_radiant_dialogue(controller, evidence, Path("unused"))
                 self.assertIs(save.call_args.args[1], evidence)
-                toggles = controller.set_screenshot_use_raw_size.call_args_list
-                if case in ("same_size", "unavailable", "unsupported"):
-                    controller.post_screencap.assert_not_called()
-                    self.assertEqual(toggles, [call(True)] if case == "unsupported" else [])
-                else:
-                    self.assertEqual(toggles, [call(True), call(False)])
-
-    def test_original_capture_checks_foreground_before_switching_scale(self) -> None:
-        controller = Mock(resolution=(1920, 1080))
-        rt = SimpleNamespace(controller=controller, log=Mock())
-        with patch("maapetit.agent.daily.runtime.active_session") as active, patch.object(fv_mod, "save_image"):
-            active.return_value.wait.side_effect = tc_mod.TaskStopped()
-            with self.assertRaises(tc_mod.TaskStopped):
-                fv_mod._save_radiant_screenshot(rt, np.zeros((720, 1280, 3), np.uint8), Path("unused"))
-        controller.set_screenshot_use_raw_size.assert_not_called()
-        controller.post_screencap.assert_not_called()
-
-    def test_original_capture_restores_scale_and_propagates_stop(self) -> None:
-        controller = Mock(resolution=(1920, 1080))
-        controller.post_screencap.side_effect = tc_mod.TaskStopped()
-        rt = SimpleNamespace(controller=controller, log=Mock())
-        with self.assertRaises(tc_mod.TaskStopped):
-            fv_mod._save_radiant_screenshot(rt, np.zeros((720, 1280, 3), np.uint8), Path("unused"))
-        self.assertEqual(controller.set_screenshot_use_raw_size.call_args_list, [call(True), call(False)])
+                expected = {"same_size": [], "unavailable": [], "unsupported": ["raw"]}
+                self.assertEqual(controller.events, expected.get(case, ["raw", "capture", "restore"]))
 
     def test_radiant_toast_uses_original_only_while_visible(self) -> None:
         evidence = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -455,11 +472,10 @@ class CatchOcrFilteringTests(unittest.TestCase):
         for visible in (True, False):
             with self.subTest(visible=visible), patch.object(fv_mod, "save_image") as save:
                 raw = fv_mod.cv2.resize(evidence, (2560, 1440)) if visible else np.zeros((1440, 2560, 3), np.uint8)
-                controller = Mock(resolution=(2560, 1440), cached_image=raw)
-                controller.post_screencap.return_value.wait.return_value.succeeded = True
+                controller = _CaptureController((2560, 1440), raw)
                 rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [_FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99)]})
                 rt.controller = controller
-                rt.log = Mock()
+                rt.log = lambda _message: None
                 fv_mod.recognize_catch_info(rt, toast_frames=(evidence,), screenshot_dir=Path("unused"), mask_screenshot_uid=False)
                 save.assert_called_once()
                 self.assertIs(save.call_args.args[1], raw if visible else evidence)
@@ -474,11 +490,13 @@ class CatchOcrFilteringTests(unittest.TestCase):
         fv_mod.cv2.circle(content, (86, 822), 30, (255, 255, 255), -1)
         content[-40:, -280:] = 240
         evidence = fv_mod.cv2.resize(content, (1280, 720), interpolation=fv_mod.cv2.INTER_AREA)
-        controller = Mock(resolution=(2560, 1600), cached_image=raw)
-        controller.post_screencap.return_value.wait.return_value.succeeded = True
-        rt = SimpleNamespace(controller=controller, log=Mock())
+        controller = _CaptureController((2560, 1600), raw)
+        rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [_FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99)]})
+        rt.controller = controller
+        rt.log = lambda _message: None
         with tempfile.TemporaryDirectory() as tmp:
-            fv_mod._save_radiant_screenshot(rt, evidence, Path(tmp), toast=True)
+            info = fv_mod.recognize_catch_info(rt, toast_frames=(evidence,), screenshot_dir=Path(tmp))
+            self.assertTrue(info.is_radiant)
             path, = Path(tmp).glob("*.png")
             saved = fv_mod.cv2.imdecode(np.fromfile(path, np.uint8), fv_mod.cv2.IMREAD_COLOR)
         expected = content.copy()
@@ -529,7 +547,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
         rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
             _FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99),
         ]})
-        with patch.object(fv_mod, "_save_radiant_screenshot") as save:
+        with patch.object(fv_mod, "save_image") as save:
             info = fv_mod.recognize_catch_info(rt, toast_frames=(frame,))
         self.assertTrue(info.is_radiant)
         save.assert_not_called()
@@ -1823,6 +1841,59 @@ class FishingStatsLegacyMigrationTests(unittest.TestCase):
             self.assertFalse(fs_mod.stats_path(root3, "CN:100000001").exists())
 
 
+@pytest.mark.parametrize(
+    ("previous_day", "previous_mode", "status"),
+    [
+        pytest.param("2026-04-17", "coastal", "running", id="same-day"),
+        pytest.param("2026-04-16", "spot", "running", id="cross-day"),
+        pytest.param("2026-04-17", "coastal", "completed", id="already-completed"),
+    ],
+)
+def test_new_session_interrupts_stale_run(tmp_path, previous_day, previous_mode, status) -> None:
+    path = fs_mod.stats_path(tmp_path)
+    fs_mod.upsert_fishing_session(
+        session_id="crash-1",
+        mode=previous_mode,
+        started_at=f"{previous_day}T10:00:00+08:00",
+        day_key=previous_day,
+        casts=12,
+        catches=10,
+        duration_secs=300,
+        status="running",
+        fish={"沙丁鱼": 10},
+        root=tmp_path,
+    )
+    before = json.loads(path.read_text(encoding="utf-8"))
+    last_update = before["days"][previous_day]["sessions"][0]["updated_at"]
+    assert last_update
+    ended_at = "2026-04-17T12:30:00+08:00" if status == "completed" else None
+    fs_mod.upsert_fishing_session(
+        session_id="new-2",
+        mode="coastal",
+        started_at="2026-04-17T12:00:00+08:00",
+        ended_at=ended_at,
+        day_key="2026-04-17",
+        casts=5,
+        catches=5,
+        duration_secs=1800 if ended_at else 120,
+        status=status,
+        fish={"红衫鱼": 5},
+        root=tmp_path,
+    )
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    old = doc["days"][previous_day]["sessions"][0]
+    new = doc["days"]["2026-04-17"]["sessions"][-1]
+    assert old["session_id"] == "crash-1"
+    assert old["status"] == "interrupted"
+    assert old["ended_at"] == last_update
+    assert new["session_id"] == "new-2"
+    assert new["status"] == status
+    assert new["ended_at"] == ended_at
+    assert sum(len(day["sessions"]) for day in doc["days"].values()) == 2
+    assert doc["totals"]["total_sessions"] == 2
+    assert doc["totals"]["completed_sessions"] == int(status == "completed")
+
+
 class StaleRunningSessionReconciliationTests(unittest.TestCase):
     def test_new_host_session_interrupts_stale_unowned_assist(self) -> None:
         stale = {"mode": "assist", "status": "running", "started_at": "2026-12-16T09:00:00+08:00"}
@@ -1854,123 +1925,6 @@ class StaleRunningSessionReconciliationTests(unittest.TestCase):
                 "run-a": "running",
                 "run-b": "running",
             })
-
-    def test_new_running_session_marks_same_day_stale_running_interrupted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fs_mod.upsert_fishing_session(
-                session_id="crash-1",
-                mode="coastal",
-                started_at="2026-04-17T10:00:00+08:00",
-                day_key="2026-04-17",
-                casts=12,
-                catches=10,
-                duration_secs=300,
-                status="running",
-                fish={"沙丁鱼": 10},
-                root=root,
-            )
-            before_doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
-            crash_updated_at = before_doc["days"]["2026-04-17"]["sessions"][0]["updated_at"]
-
-            fs_mod.upsert_fishing_session(
-                session_id="live-2",
-                mode="coastal",
-                started_at="2026-04-17T12:00:00+08:00",
-                day_key="2026-04-17",
-                casts=5,
-                catches=5,
-                duration_secs=120,
-                status="running",
-                fish={"红衫鱼": 5},
-                root=root,
-            )
-
-            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
-            sessions = doc["days"]["2026-04-17"]["sessions"]
-            self.assertEqual(len(sessions), 2)
-            self.assertEqual(sessions[0]["session_id"], "crash-1")
-            self.assertEqual(sessions[0]["status"], "interrupted")
-            self.assertEqual(sessions[0]["ended_at"], crash_updated_at)
-            self.assertEqual(sessions[1]["session_id"], "live-2")
-            self.assertEqual(sessions[1]["status"], "running")
-            self.assertIsNone(sessions[1]["ended_at"])
-            self.assertEqual(
-                sum(1 for s in sessions if s["status"] == "running"),
-                1,
-            )
-
-    def test_cross_day_stale_running_session_marked_interrupted_on_next_day_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fs_mod.upsert_fishing_session(
-                session_id="power-loss-yesterday",
-                mode="spot",
-                started_at="2026-04-16T22:00:00+08:00",
-                day_key="2026-04-16",
-                casts=20,
-                catches=18,
-                duration_secs=600,
-                status="running",
-                fish={"沙丁鱼": 18},
-                root=root,
-            )
-            fs_mod.upsert_fishing_session(
-                session_id="today-live",
-                mode="coastal",
-                started_at="2026-04-17T08:00:00+08:00",
-                day_key="2026-04-17",
-                casts=8,
-                catches=7,
-                duration_secs=240,
-                status="running",
-                fish={"红衫鱼": 7},
-                root=root,
-            )
-
-            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
-            old_session = doc["days"]["2026-04-16"]["sessions"][0]
-            new_session = doc["days"]["2026-04-17"]["sessions"][0]
-            self.assertEqual(old_session["status"], "interrupted")
-            self.assertIsNotNone(old_session["ended_at"])
-            self.assertEqual(new_session["status"], "running")
-            self.assertIsNone(new_session["ended_at"])
-            self.assertEqual(doc["totals"]["total_sessions"], 2)
-            self.assertEqual(doc["totals"]["completed_sessions"], 0)
-
-    def test_newer_completed_session_marks_older_running_interrupted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fs_mod.upsert_fishing_session(
-                session_id="stale-run",
-                mode="coastal",
-                started_at="2026-04-17T09:00:00+08:00",
-                day_key="2026-04-17",
-                casts=6,
-                catches=5,
-                duration_secs=180,
-                status="running",
-                root=root,
-            )
-            fs_mod.upsert_fishing_session(
-                session_id="done-later",
-                mode="coastal",
-                started_at="2026-04-17T10:00:00+08:00",
-                ended_at="2026-04-17T10:30:00+08:00",
-                day_key="2026-04-17",
-                casts=30,
-                catches=28,
-                duration_secs=1800,
-                status="completed",
-                root=root,
-            )
-
-            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
-            sessions = doc["days"]["2026-04-17"]["sessions"]
-            self.assertEqual(sessions[0]["status"], "interrupted")
-            self.assertIsNotNone(sessions[0]["ended_at"])
-            self.assertEqual(sessions[1]["status"], "completed")
-            self.assertEqual(doc["totals"]["completed_sessions"], 1)
 
     def test_repeated_flushes_keep_single_active_session_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

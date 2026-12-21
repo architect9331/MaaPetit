@@ -40,6 +40,9 @@ function sameDraft(a: ExternalNotificationConfig, b: ExternalNotificationConfig)
   if (a.type === 'customWebhook' && b.type === 'customWebhook') {
     return a.url === b.url && a.headers === b.headers && a.body === b.body;
   }
+  if (a.type === 'serverChanMax' && b.type === 'serverChanMax') {
+    return a.sendKey === b.sendKey;
+  }
   return a.type === 'qqBot' && b.type === 'qqBot'
     && a.appId === b.appId && a.appSecret === b.appSecret && a.userOpenid === b.userOpenid
     && (a.format ?? 'plain') === (b.format ?? 'plain');

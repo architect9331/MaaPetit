@@ -20,6 +20,8 @@ import {
   ChevronRight,
   Clock3,
   Download,
+  Eye,
+  EyeOff,
   Fish,
   Gauge,
   RefreshCw,
@@ -153,6 +155,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<FishingStatsResponse | null>(null);
   const [harvestData, setHarvestData] = useState<HarvestStatsResponse | null>(null);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
+  const [revealUid, setRevealUid] = useState(false);
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
   const requestSeqRef = useRef(0);
@@ -195,9 +198,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   }, []);
 
   const foregroundLoadSeqRef = useRef(0);
-
+  // Background notifications never supersede a read, account switch or mutation.
+  // Only the latest explicit operation may drain the single pending refresh.
+  const background = useRef({ busy: false, pending: false });
   const loadStats = useCallback(
-    async (silent = false, targetAccountKey?: string | null) => {
+    async function load(silent = false, targetAccountKey?: string | null): Promise<void> {
+      const queue = background.current;
+      if (silent && targetAccountKey === undefined && queue.busy) {
+        queue.pending = true;
+        return;
+      }
+      queue.busy = true;
+      queue.pending = false;
       const seq = ++requestSeqRef.current;
       const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
@@ -257,6 +269,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
           setLoading(false);
         }
+        if (seq === requestSeqRef.current) {
+          queue.busy = false;
+          if (queue.pending) void load(true);
+        }
       }
     },
     [fetchHarvestStatsByKey, fetchStatsByKey],
@@ -275,9 +291,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [loadStats],
   );
 
+  const finishMutation = useCallback((seq: number) => {
+    if (seq !== requestSeqRef.current) return;
+    setLoading(false);
+    background.current.busy = false;
+    if (background.current.pending) void loadStats(true);
+  }, [loadStats]);
+
   const handleRemoveUid = useCallback(
     async (target: RemovableUidTarget) => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setRemovingUid(true);
       try {
         const res = await command<{
@@ -315,18 +339,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.removeUidFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setRemovingUid(false);
       }
     },
-    [loadStats, t],
+    [finishMutation, loadStats, t],
   );
 
   const handleClear = useCallback(
     async (target: FishingClearTarget, targetReportKind: StatsReportKind = 'fish') => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setClearing(true);
       try {
         if (targetReportKind === 'fish') {
@@ -365,21 +388,26 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.clearFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setClearing(false);
       }
     },
-    [t],
+    [finishMutation, t],
   );
 
   useEffect(() => {
+    let disposed = false;
     void loadStats();
-    const refresh = () => void loadStats(true);
+    const refresh = () => { if (!disposed) void loadStats(true); };
     const fishing = watchJournal('fishing-stats-changed', refresh);
     const harvest = watchJournal('harvest-stats-changed', refresh);
-    return () => { fishing(); harvest(); };
+    return () => {
+      disposed = true;
+      requestSeqRef.current++;
+      background.current = { busy: false, pending: false };
+      fishing();
+      harvest();
+    };
   }, [loadStats]);
 
   useEffect(() => {
@@ -596,14 +624,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   const clearTarget = useMemo(() => {
     if (reportKind === 'fish') {
-      return resolveClearAccountTarget(data, activeAccountKey);
+      return resolveClearAccountTarget(data, activeAccountKey, revealUid);
     }
-    return resolveClearAccountTarget(harvestData, activeAccountKey);
-  }, [activeAccountKey, data, harvestData, reportKind]);
+    return resolveClearAccountTarget(harvestData, activeAccountKey, revealUid);
+  }, [activeAccountKey, data, harvestData, reportKind, revealUid]);
 
   const removeUidTarget = useMemo(
-    () => resolveRemovableUidTarget(data, harvestData, activeAccountKey),
-    [activeAccountKey, data, harvestData],
+    () => resolveRemovableUidTarget(data, harvestData, activeAccountKey, revealUid),
+    [activeAccountKey, data, harvestData, revealUid],
   );
 
   // 主应用内的统计页直接以 useAppStore 中的开关为准，避免切换后在异步落盘窗口内被旧磁盘快照卡回单账号模式。
@@ -699,6 +727,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     },
   ];
 
+  // 眼睛按钮只在确实渲染了 UID 账号标签时出现：多账号看下拉选项，单账号看当前徽标。
+  const showUidToggle =
+    sortedAccounts.length > 1
+      ? sortedAccounts.some((acc) => acc.uid)
+      : Boolean(activeAccount?.uid);
+
   const reportToolbar = (
     <>
       {/* 报告类型切换条：渔获报告 / 赶海报告 / 捕虫报告 */}
@@ -714,22 +748,33 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 onChange={handleAccountChange}
                 align="start"
                 minMenuWidth={220}
-                title={activeAccount ? formatFishingAccountOption(activeAccount) : undefined}
+                title={activeAccount ? formatFishingAccountOption(activeAccount, revealUid) : undefined}
                 className="@container w-[176px] max-w-full sm:w-[208px] xl:w-[248px]"
                 triggerClassName="!h-8 !rounded-md !border-border-strong !bg-bg-elevated !px-2.5 !text-xs !font-semibold !text-text-primary"
                 triggerLeading={<User className="h-3.5 w-3.5 shrink-0 text-accent" />}
                 options={sortedAccounts.map((acc) => ({
                   value: acc.key,
-                  label: formatFishingAccountOption(acc),
+                  label: formatFishingAccountOption(acc, revealUid),
                 }))}
               />
             ) : (
               activeAccount?.uid && (
                 <span className="inline-flex min-w-0 h-8 items-center gap-1.5 rounded-md border border-border bg-bg-elevated px-2.5 text-xs font-medium text-text-secondary tabular-nums">
                   <User className="h-3.5 w-3.5 text-accent" />
-                  <span className="truncate">{localizeFishingAccountLabel(activeAccount.key, activeAccount.label)}</span>
+                  <span className="truncate">{localizeFishingAccountLabel(activeAccount.key, activeAccount.label, revealUid)}</span>
                 </span>
               )
+            )}
+            {showUidToggle && (
+              <Button
+                variant="quiet"
+                size="sm"
+                iconOnly
+                icon={revealUid ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                ariaLabel={revealUid ? t('stats.page.header.hideUid') : t('stats.page.header.showUid')}
+                tooltip={revealUid ? t('stats.page.header.hideUid') : t('stats.page.header.showUid')}
+                onClick={() => setRevealUid((prev) => !prev)}
+              />
             )}
             {!effectiveMultiAccount && (
               <StatusBadge tone="neutral" className="hidden lg:inline-flex">{t('stats.page.header.singleAccountMode')}</StatusBadge>

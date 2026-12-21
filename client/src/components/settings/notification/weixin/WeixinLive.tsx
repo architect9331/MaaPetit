@@ -59,8 +59,9 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
   const active = enabled && canReceiveAutomatically;
   const status = problem ?? (!id ? 'unbound' : active ? 'active' : 'off');
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
+  useEffect(() => { setAction('view'); }, [id, error]);
   const removing = action === 'remove';
-  const rebinding = action === 'rebind';
+  const rebinding = !!id && !error && action === 'rebind';
   const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(testKey({ type: 'clawbotLive', id })));
   const testing = delivery?.result === null;
   const reportCandidate = useAppStore(state => {
@@ -86,20 +87,9 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
                 {t(`notification.${status}`)}
               </span>
             </div>
-            <span className="truncate text-xs text-text-muted">
-              {id && t('notification.bound') + ' · '}{t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
+            <span className="text-xs text-text-muted">
+              {t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
             </span>
-            {id && <span className="text-xs text-text-muted">
-              {t('notification.wxHint')}{' '}
-              <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
-                const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
-                if (!preview) return;
-                preview.open = true;
-                preview.scrollIntoView({ block: 'nearest' });
-              }}>
-                {t('notificationReport.previewTitle')}
-              </button>
-            </span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -125,6 +115,17 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       {expanded && <div className="space-y-3 border-t border-border bg-bg-canvas p-4 text-sm text-text-primary">
+        {id && <span className="block text-xs text-text-secondary">
+          {t('notification.wxHint')}{' '}
+          <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
+            const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
+            if (!preview) return;
+            preview.open = true;
+            preview.scrollIntoView({ block: 'nearest' });
+          }}>
+            {t('notificationReport.previewTitle')}
+          </button>
+        </span>}
         {error && <div className="space-y-2">
           <p role="alert">{t(`notification.binding.${error}`)}</p>
           <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>{t('notification.binding.reload')}</button>
@@ -167,6 +168,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
       )}
       {id && (testing || feedback || result) && (
         <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
+          <span className="font-medium">{t('notification.lastSendTest')} · </span>
           {testing ? t('notification.testSending') : result && (
             <DeliveryReceipt result={result} feedback={feedback} />
           )}

@@ -1,5 +1,7 @@
 mod commands;
 mod debug_export;
+#[cfg(windows)]
+mod desktop_notification;
 mod debug_trace;
 mod debug_incidents;
 #[cfg(target_os = "linux")]
@@ -81,6 +83,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
+            maapetit_maa::CoreEvent::HarvestSessionCommitted(payload) => (
+                "harvest-session-committed",
+                self.0.emit("harvest-session-committed", payload.clone()),
+            ),
             maapetit_maa::CoreEvent::ConfigChanged { revision, change } => (
                 "config-changed-external",
                 self.0.emit(
@@ -103,6 +109,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 self.0.exit(0);
                 return true;
             }
+            maapetit_maa::CoreEvent::FishingCommitHint { scope } => (
+                "fishing-stats-changed",
+                self.0.emit("fishing-stats-changed", serde_json::json!({"commitScope": scope})),
+            ),
             maapetit_maa::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
@@ -236,6 +246,8 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(windows)]
+            desktop_notification::install();
             if let Some(guard) = instance_guard {
                 guard.flush_startup_warnings();
                 app.manage(guard);

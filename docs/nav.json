@@ -206,8 +206,8 @@
           "file": "protocol/mcp-protocol.md",
           "title": { "zh-cn": "MCP 工具协议", "en-us": "MCP Tool Protocol" },
           "description": {
-            "zh-cn": "src/maapetit/mcp.py 的 JSON-RPC 2.0 通信、12 个工具参数与写入保护约束。",
-            "en-us": "JSON-RPC 2.0 stdio transport, all 12 tool schemas, and write-safety rules for src/maapetit/mcp.py."
+            "zh-cn": "src/maapetit/mcp/ 的 JSON-RPC 2.0 通信、12 个工具参数与写入保护约束。",
+            "en-us": "JSON-RPC 2.0 stdio transport, all 12 tool schemas, and write-safety rules for src/maapetit/mcp/."
           }
         }
       ]
@@ -232,6 +232,15 @@
           "description": {
             "zh-cn": "桌面端 Tauri/React/Rust、HDR CustomController、Python Agent、Web 服务与遥测边界。",
             "en-us": "Tauri/React/Rust client, HDR CustomController, Python Agent, web server, and telemetry boundaries."
+          }
+        },
+        {
+          "slug": "develop/rhythm-audio",
+          "file": "develop/rhythm-audio.md",
+          "title": { "zh-cn": "节奏挑战音频识别", "en-us": "Rhythm Challenge Audio Recognition" },
+          "description": {
+            "zh-cn": "接入游戏音频采集、A/W/D 音效流式检测、谱面与拍子时钟、NumPy 信号处理与录屏调试 UI。",
+            "en-us": "Reading the game audio capture, streaming A/W/D sound detection, chart and beat clock, NumPy signal processing, and the recording debug UI."
           }
         },
         {
@@ -284,8 +293,8 @@
           "file": "develop/cooking-framework.md",
           "title": { "zh-cn": "料理功能统一框架", "en-us": "Cooking Framework" },
           "description": {
-            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）。",
-            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned)."
+            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）；附采用重构版后可以删除的旧代码清单。",
+            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned), with a list of the old code that can go once it is adopted."
           }
         },
         {

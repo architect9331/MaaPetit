@@ -44,7 +44,7 @@ The loop condition must check `running` as well. Capture errors (the device was 
 
 | Member | Description |
 | --- | --- |
-| `start(timeout=4.0, *, stopped=...)` | Opens the source and starts the capture thread. `True` means the capture is running; `False` means the source could not be opened, see `error`. If the audio service does not answer, it gives up after about `timeout` seconds; meanwhile it calls `stopped` every 50 ms and gives up as soon as that returns true. Calling it again while running returns `True`, and it can be called again after an error. |
+| `start(timeout=4.0, *, stopped=...)` | Opens the source and starts the capture thread. `True` means the capture is running; `False` means the source could not be opened, see `error`. If the audio service does not answer, it gives up after about `timeout` seconds; meanwhile it calls `stopped` every 50 ms and gives up as soon as that returns true. If `stopped` raises (`TaskStopped`, for example), it gives up the same way and lets the exception through. Calling it again while running returns `True`, and it can be called again after an error. |
 | `stop()` | Stops capturing and releases the audio device; captured blocks stay readable. A `with` statement stops it automatically. |
 | `reader(since=None)` | Creates an independent cursor (`AudioReader`). It starts at the next block, or at the first block in the history with `t >= since` when `since` is given. |
 | `blocks_since(t_min)` | Returns the blocks in the history with `t >= t_min` at once. |

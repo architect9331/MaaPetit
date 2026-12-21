@@ -34,7 +34,7 @@ MaaPetit runs as a single desktop process (`MaaPetit.exe`, built from the Tauri 
 |  - navigation/ (6 modules), fishing/cooking/daily/resident-assist loops |
 +-------------------------------------------------------------------------+
 
-External setup sidecar (src/maapetit/mcp.py):
+External setup sidecar (src/maapetit/mcp/):
   AI Client  <-- stdio JSON-RPC 2.0 -->  python -m maapetit.mcp
   Read-only by default. Writes require --allow-write and the app closed.
 ```

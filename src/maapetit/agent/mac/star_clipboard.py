@@ -6,11 +6,14 @@ from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from maapetit.agent.mac.window import AppKit
-from maapetit.agent.star_clipboard import ClipboardNotice
 
 _TEXT = "public.utf8-plain-text"
 _PLAIN = {_TEXT, "public.utf16-external-plain-text", "com.apple.traditional-mac-plain-text", "NSStringPboardType"}
 _TRANSIENT = "org.nspasteboard.TransientType"
+
+
+class ClipboardNotice(OSError):
+    """A pasteboard error with a user-facing explanation."""
 
 
 class MacTextClipboard:

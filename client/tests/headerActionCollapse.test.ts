@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const css = read('../src/maapetit.css');
 const button = read('../src/components/ui/Button.tsx');
-const toolbar = read('../src/components/Toolbar.tsx');
+const toolbar = read('../src/components/toolbar/StartStopButton.tsx');
 const workspace = read('../src/components/shell/DesktopMainWorkspace.tsx');
 const aggregator = read('../src/components/AggregatorPage.tsx');
 const stats = read('../src/components/TaskStatsPage.tsx');
