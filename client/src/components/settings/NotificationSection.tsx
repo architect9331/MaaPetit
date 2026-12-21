@@ -6,7 +6,6 @@ import { defaultWebhookBody } from '@/notifications/webhook';
 import { NotificationPreview } from './notification/NotificationPreview';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
@@ -54,7 +53,7 @@ const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold tex
 
 export function NotificationSection() {
   const show = useSettingMatch();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const {
     language,
     externalNotification,
@@ -498,7 +497,7 @@ export function NotificationSection() {
                   <button
                     hidden={!expanded}
                     type="button"
-                    onClick={() => void testExternalNotification(config, uiLanguage(i18n.resolvedLanguage))}
+                    onClick={() => void testExternalNotification(config, language)}
                     disabled={testing || channelLocked}
                     className="mp-btn mp-btn-sm disabled:opacity-60 [&[hidden]]:!hidden"
                   >

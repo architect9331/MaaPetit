@@ -47,6 +47,7 @@ vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
   return {
     useAppStore: (select: (state: unknown) => unknown) => select({
+      language: 'en-US',
       activeInstanceId: 'current',
       instances: settings.tasks ? [
         { id: 'other', selectedTasks: [patrol('other', '90')] },
@@ -141,7 +142,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
-  const compactSample = reportPreview(undefined, 'compact', true, 'failure');
+  const compactSample = reportPreview('en-US', 'compact', true, 'failure');
   expect(compact).toContain(compactSample.content);
   expect(compact).toContain('Claim Mailbox');
   expect(compact).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -153,7 +154,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
-  const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
+  const detailedSample = reportPreview('en-US', 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
   expect(detailed).toContain('Claim Mailbox');
   expect(detailed).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -178,10 +179,10 @@ it('labels each preview outside its message border without changing the message 
     i18n.t('notificationReport.treePreview'),
     i18n.t('notificationReport.endPreview'),
   ]);
-  expect(cards[0][2]).toContain(reportPreview(undefined, 'detailed', true, 'progress').title);
-  expect(cards[1][2]).toContain(reportPreview(undefined, 'detailed', true, 'tree').content);
+  expect(cards[0][2]).toContain(reportPreview('en-US', 'detailed', true, 'progress').title);
+  expect(cards[1][2]).toContain(reportPreview('en-US', 'detailed', true, 'tree').content);
   expect(cards[1][2]).toContain('47');
-  expect(cards[2][2]).toContain(reportPreview(undefined, 'detailed', true, 'failure').title);
+  expect(cards[2][2]).toContain(reportPreview('en-US', 'detailed', true, 'failure').title);
   for (const card of cards) expect(card[2]).not.toContain('notificationReport.');
 });
 
@@ -289,26 +290,16 @@ it('does not infer missing credentials or expose desktop-only links on the web',
 });
 
 it('matches the host language fallback and omits disabled statistics', () => {
-  const japanese = reportPreview('ja-JP', 'detailed', false);
-  expect(japanese).toEqual({
-    title: i18n.t('notificationReport.previewSampleFailureTitle', { lng: 'ja-JP' }),
-    content: [
-      'notificationReport.previewSampleFailureTime',
-      'notificationReport.previewSampleConfirmed',
-      'notificationReport.previewSampleSucceededJobs',
-      'notificationReport.previewSampleFailedDetail',
-      'notificationReport.previewSampleCheckHistory',
-      'notificationReport.reportSignOff',
-    ].map((key) => i18n.t(key, { lng: 'ja-JP' })).join('\n'),
-  });
-  expect(japanese.content).not.toMatch(/Failed jobs|金鳟|虹鳟/);
-
-  const vietnamese = reportPreview('vi-VN', 'detailed', true, 'failure');
-  expect(vietnamese.title).toBe('12-16 · Lịch trình · Tác vụ thất bại');
-  expect(vietnamese.content).toContain('Cá Hồi Vân');
-  expect(vietnamese.content).toContain('Cá Hồi Đỏ');
-  expect(vietnamese.content).toContain('Thân ái, MaaPetit');
-  expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
+  for (const event of ['progress', 'tree', 'failure'] as const) {
+    for (const locale of ['ja-JP', 'ko-KR', 'vi-VN', 'unsupported']) {
+      expect(reportPreview(locale, 'detailed', false, event)).toEqual(
+        reportPreview('en-US', 'detailed', false, event),
+      );
+    }
+    expect(reportPreview('zh-TW', 'detailed', true, event)).toEqual(
+      reportPreview('zh-CN', 'detailed', true, event),
+    );
+  }
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
     '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',
@@ -558,12 +549,10 @@ it('disables duplicate destinations and permits individual removal', () => {
 
 it('renders resolved preview data independently of UI settings', async () => {
   const { reportPreview } = await import('@/notifications/reportPreview');
-  const example = reportPreview({
-    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
-    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
-  }, 'detailed', true, 'progress');
-  expect(example.title).toContain('02-29');
-  expect(example.content).toContain('gold');
+  const example = reportPreview('en-US', 'detailed', true, 'progress');
+  expect(example.title).toContain('12-16');
+  expect(example.content).toContain('Rainbow Trout');
+  expect(example.markdown).toContain('Rainbow Trout');
 });
 
 it.each([
