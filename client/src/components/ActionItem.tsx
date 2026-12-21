@@ -1,6 +1,6 @@
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { isTauri } from '@/utils/paths';
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   hasLegacyUnidentifiedLockedPreAction,
@@ -95,14 +95,18 @@ export function ActionItem({
     : navigator.userAgent.toLowerCase().includes('win');
 
   const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+  const enabledId = useId();
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { state: menuState, show: showMenu, hide: hideMenu } = useContextMenu();
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const sortable = canReorder && !disabled && !hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId);
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: action.id,
-    disabled: !canReorder,
+    disabled: !sortable,
   });
 
   const constrainedTransform = transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null;
@@ -116,6 +120,7 @@ export function ActionItem({
 
   const defaultTitle = t('action.preAction');
   const displayName = currentAction.customName || defaultTitle;
+  const actionName = total > 1 ? `${displayName} ${index + 1}` : displayName;
   const hasConfig = currentAction.program.trim().length > 0;
 
   const handleRemove = () => {
@@ -131,11 +136,11 @@ export function ActionItem({
     updatePreAction(instanceId, action.id, updates);
   };
 
-  const handleToggleEnabled = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (disabled) return;
-    updateAction({ enabled: !currentAction.enabled });
-  };
+  const toggleExpanded = useCallback(() => {
+    // The context menu can also collapse the panel while a field has focus.
+    if (expanded) expandButtonRef.current?.focus({ preventScroll: true });
+    setExpanded(!expanded);
+  }, [expanded]);
 
   const handleSaveEdit = () => {
     renamePreAction(instanceId, action.id, editName.trim());
@@ -178,7 +183,7 @@ export function ActionItem({
           setIsEditing(true);
         },
         onToggle: () => updateAction({ enabled: !currentAction.enabled }),
-        onExpand: () => setExpanded(!expanded),
+        onExpand: toggleExpanded,
         onMoveUp: () => {
           if (!hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId)) {
             reorderPreActions(instanceId, index, index - 1);
@@ -212,6 +217,7 @@ export function ActionItem({
       total,
       disabled,
       expanded,
+      toggleExpanded,
       currentAction.enabled,
       currentAction.customName,
       duplicatePreAction,
@@ -240,35 +246,36 @@ export function ActionItem({
       {/* 头部 */}
       <div className="flex items-center gap-2 p-3">
         {/* 拖拽手柄 */}
-        <div
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
+          disabled={!sortable}
+          aria-label={`${t('taskList.dragToReorder')} · ${actionName}`}
           className={clsx(
             'p-1 rounded-lg',
-            canReorder
+            sortable
               ? 'cursor-grab active:cursor-grabbing hover:bg-bg-hover'
               : 'opacity-30 cursor-not-allowed',
           )}
         >
           <GripVertical className="w-4 h-4 text-text-muted" />
-        </div>
+        </button>
 
         {/* 启用复选框 */}
-        <label
+        <input
+          id={enabledId}
+          type="checkbox"
+          aria-label={`${t('contextMenu.enableAction')} · ${actionName}`}
+          checked={currentAction.enabled}
+          onChange={event => updateAction({ enabled: event.currentTarget.checked })}
+          disabled={disabled}
           className={clsx(
-            'flex items-center',
+            'w-4 h-4 shrink-0 rounded-lg border-border-strong',
             disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
           )}
-          onClick={handleToggleEnabled}
-        >
-          <input
-            type="checkbox"
-            checked={currentAction.enabled}
-            onChange={() => {}}
-            disabled={disabled}
-            className="w-4 h-4 rounded-lg border-border-strong disabled:cursor-not-allowed"
-          />
-        </label>
+        />
 
         {/* 名称 + 展开区域 */}
         <div className="flex-1 flex items-center min-w-0">
@@ -283,12 +290,12 @@ export function ActionItem({
           ) : (
             <>
               {/* 名称：点击切换启用 */}
-              <div
+              <label
+                htmlFor={enabledId}
                 className={clsx(
                   'flex items-center gap-1 min-w-0 overflow-hidden',
                   disabled ? 'cursor-not-allowed' : 'cursor-pointer',
                 )}
-                onClick={handleToggleEnabled}
               >
                 <span
                   className={clsx(
@@ -301,36 +308,37 @@ export function ActionItem({
                 {currentAction.customName && (
                   <span className="min-w-0 truncate text-xs text-text-muted">({defaultTitle})</span>
                 )}
-              </div>
+              </label>
 
               {/* 展开/折叠点击区域（含参数预览） */}
-              <div
-                onClick={() => setExpanded(!expanded)}
-                className="flex-1 min-w-0 flex items-center self-stretch min-h-[28px] cursor-pointer"
+              <button
+                ref={expandButtonRef}
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                aria-label={`${t(expanded ? 'contextMenu.collapseAction' : 'contextMenu.expandAction')} · ${actionName}`}
+                onClick={toggleExpanded}
+                className="ml-1.5 flex-1 min-w-6 flex items-center self-stretch min-h-[28px] cursor-pointer rounded-lg"
               >
-                {!expanded && (
-                  <div className="flex-1 flex items-center gap-1.5 mx-2 overflow-hidden">
-                    {hasConfig ? (
-                      <>
-                        <span className="inline-flex items-center px-1.5 py-0.5 text-xs rounded-lg text-text-tertiary max-w-[180px] truncate">
-                          {currentAction.program.split(/[/\\]/).pop()}
-                        </span>
-                        <ActionPreviewTag
-                          label={t('action.waitForExit')}
-                          on={currentAction.waitForExit}
-                        />
-                        <ActionPreviewTag
-                          label={t('action.skipIfRunning')}
-                          on={currentAction.skipIfRunning}
-                        />
-                      </>
-                    ) : null}
-                  </div>
+                {!expanded && hasConfig && (
+                  <span className="flex-1 flex items-center gap-1.5 overflow-hidden">
+                    <span className="inline-flex items-center px-1.5 py-0.5 text-xs rounded-lg text-text-tertiary max-w-[180px] truncate">
+                      {currentAction.program.split(/[/\\]/).pop()}
+                    </span>
+                    <ActionPreviewTag
+                      label={t('action.waitForExit')}
+                      on={currentAction.waitForExit}
+                    />
+                    <ActionPreviewTag
+                      label={t('action.skipIfRunning')}
+                      on={currentAction.skipIfRunning}
+                    />
+                  </span>
                 )}
-                <div className="flex shrink-0 items-center justify-end pl-2 ml-auto">
+                <span className="flex shrink-0 items-center justify-end pl-2 ml-auto">
                   <DisclosureChevron expanded={expanded} />
-                </div>
-              </div>
+                </span>
+              </button>
             </>
           )}
         </div>
@@ -338,15 +346,17 @@ export function ActionItem({
         {/* 删除按钮 */}
         {!disabled && !isEditing && (
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               handleRemove();
             }}
             className={clsx(
-              'p-1 rounded-lg opacity-0 group-hover:opacity-100 transition-all',
+              'p-1 rounded-lg opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+              '[@media(hover:none)]:opacity-100 any-pointer-coarse:opacity-100 transition-colors',
               'text-text-muted hover:bg-error/10 hover:text-error',
             )}
-            data-mp-tooltip="" aria-label={t('common.delete')}
+            data-mp-tooltip="" aria-label={`${t('common.delete')} · ${actionName}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -355,6 +365,8 @@ export function ActionItem({
 
       {/* 展开面板 */}
       <div
+        id={panelId}
+        inert={!expanded}
         className="grid transition-[grid-template-rows] duration-150 ease-out"
         style={{ gridTemplateRows: expanded ? '1fr' : '0fr' }}
       >
