@@ -21,7 +21,7 @@ def test_picker_anchors_partial_last_page_by_quantity():
             ],
         ),
         patch("maapetit.agent.glenn_food.picker_open", return_value=True),
-        patch("maapetit.agent.glenn_food.wait_frame", return_value=MagicMock()),
+        patch("maapetit.agent.glenn_food.next_picker_page", return_value=MagicMock()),
     ):
         view = ShopView(Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1), panel="picker")
         assert servings(view, MagicMock(), 29, 897) == [31] * 28 + [29]
@@ -62,8 +62,12 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
     from maapetit.agent.glenn_food import pick_servings
 
     view = Mock(stopped=False, panel="shop")
+    popup = MagicMock()
+    popup.__getitem__.return_value = 228
     with (
-        patch("maapetit.agent.glenn_food.wait_frame", side_effect=["open", "closed"]),
+        patch("maapetit.agent.glenn_food.wait_frame", side_effect=[popup, "closed"]),
+        patch("maapetit.agent.glenn_food.price_coins", return_value=[(301, 350)] * 3),
+        patch("maapetit.agent.glenn_food.selected", return_value=True),
         patch("maapetit.agent.glenn_food.picker_open", side_effect=[True, True, False]),
         patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
     ):
@@ -86,3 +90,33 @@ def test_shop_switch_account_stops_before_any_game_input(tmp_path):
         with pytest.raises(Unreadable, match="账号"):
             action.run_shop(Mock(), {"scan": "s", "sell": {"0": [0]}})
         start.assert_not_called()
+
+
+def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
+    from maapetit.agent import glenn_food as food
+
+    # The real second page contains fourteen 32s. Reading the first page
+    # twice also totals 896, but gives the wrong keep/sell split.
+    cells = [[Cell(i, y, price) for i in range(7)] for y, price in [(294, 31), (399, 33)]]
+    stale = [(cell.y, cell.x) for row in cells for cell in row]
+    with (
+        patch.object(food, "price_rows", return_value=cells),
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", return_value=stale),
+        patch.object(food, "wait_frame", return_value=MagicMock()),
+    ):
+        with pytest.raises(Unreadable, match="翻页"):
+            servings(MagicMock(), MagicMock(), 28, 896)
+
+
+@pytest.mark.parametrize(("remaining", "before", "after"), [(15, 294, 296), (14, 294, 330), (1, 308, 330)])
+def test_picker_uses_row_motion_even_when_prices_are_identical(remaining, before, after):
+    from maapetit.agent import glenn_food as food
+
+    frames = iter([before, after])
+    view = Mock(stopped=False, capture=lambda: next(frames))
+    with (
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", side_effect=lambda y: [(y, 350)] * 7 + [(y + 105, 350)] * 7),
+    ):
+        assert food.next_picker_page(view, before, remaining) == after

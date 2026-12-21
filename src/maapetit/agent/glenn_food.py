@@ -87,20 +87,40 @@ class PriceCache:
         return value
 
 
-def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]]:
-    require(picker_open(frame), "未检测到逐份选择窗口")
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    gold = cv2.inRange(hsv, np.array([12, 110, 165], dtype=np.uint8), np.array([32, 255, 255], dtype=np.uint8))
-    coins = sorted(
-        (int(y + h // 2), int(x + w))
+def price_coins(frame: Frame) -> list[tuple[int, int]]:
+    hsv = cv2.cvtColor(frame[250:476, 300:975], cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (12, 110, 165), (32, 255, 255))
+    return sorted(
+        (int(y + 250 + h // 2), int(x + 300 + w))
         for x, y, w, h, area in cv2.connectedComponentsWithStats(gold)[2]
-        if 313 < x < 944
-        and 264 <= y <= 442
+        if 13 < x < 644
+        and 14 <= y <= 192
         and 14 <= w <= 21
         and 14 <= h <= 21
         and area >= 115
-        and abs((x + w - 361 + 46) % 91.5 - 46) < 14
+        and abs((x + w - 61 + 46) % 91.5 - 46) < 14
     )
+
+
+def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
+    # A wheel step is 70 px, a row is ~106 px. Even identical pages
+    # shift by 2-3 px. At the end Unity clamps the last row to y=435.
+    def arrived(img: Frame) -> bool:
+        if not picker_open(img):
+            return False
+        coins = price_coins(img)
+        if remaining <= 14:
+            return len(coins) >= remaining and 433 <= coins[-1][0] <= 437
+        return len(coins) == 14 and 1 <= coins[0][0] - previous_y <= 4
+
+    frame = wait_frame(rt, arrived)
+    require(arrived(frame), "逐份列表未能确认翻页")
+    return frame
+
+
+def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]]:
+    require(picker_open(frame), "未检测到逐份选择窗口")
+    coins = price_coins(frame)
     rows: list[list[Cell]] = []
     for y, right in coins:
         # The coin and the number are centered together, so the offset depends on digit count.
@@ -187,16 +207,9 @@ def servings(
         match_checks(rt, checks)
         if len(prices) >= count or remaining <= 14:
             break
-        if advance:
-            # Even two identical pages shift the coin rows by 2–3 pixels.
-            last = frame[277:315, 330:377]
-            frame = wait_frame(rt, lambda img: cv2.absdiff(last, img[277:315, 330:377]).mean() > 2, 0.25)
-        else:
-            frame = wheel(rt, 641, 329, -3)
-            if count - len(prices) <= 14:
-                # The final wheel event overshoots and springs back before the last tap.
-                rt.sleep(0.45)
-                frame = rt.capture()
+        if not advance:
+            wheel(rt, 641, 329, -3)
+        frame = next_picker_page(rt, min(c.y for c in rows[0]), count - len(prices))
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
 
@@ -390,26 +403,38 @@ def pick_servings(
         )
         reduced = rt.capture()
         require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
-    require(safe_click(rt, 829, 531, post_delay=0.39 if keep else 0.32), "打开逐份选择失败")
+    require(safe_click(rt, 829, 531, post_delay=0), "打开逐份选择失败")
     rt.panel = "picker"
-    popup = wait_frame(rt, lambda img: picker_open(img) and img[220, 315, 1] > 205)
-    require(picker_open(popup), "未打开逐份选择")
+
+    def ready(img: Frame) -> bool:
+        if not picker_open(img) or img[220, 315, 1] < 225:
+            return False
+        coins = price_coins(img)
+        if reduced_to_one and count > 14:
+            return bool(coins)
+        # The non-scrollable layout centers its first row seven pixels lower.
+        first_y = 301 if count <= 14 else 294
+        return len(coins) >= min(count, 14) and abs(coins[0][0] - first_y) <= 1
+
+    popup = wait_frame(rt, ready)
     confirm = False
     try:
+        require(ready(popup), "未打开逐份选择")
         if reduced_to_one and count > 14:
             # The picker opens at the first checked serving, now the last row.
             wheel(rt, 641, 329, 3 * ((count + 13) // 14))
-            rt.sleep(0.46)
-            popup = rt.capture()
+            popup = wait_frame(rt, lambda img: bool(rows := price_coins(img)) and 293 <= rows[0][0] <= 295)
+            coins = price_coins(popup)
+            require(len(coins) == 14 and 293 <= coins[0][0] <= 295, "逐份列表未回到顶部")
         prices = servings(rt, popup, count, total, keep, expected, cache)
         confirm = bool(keep)
     finally:
         if not rt.stopped:
             if picker_open(rt.capture()):
-                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0.21), "关闭逐份选择失败")
-            frame = wait_frame(rt, lambda img: not picker_open(img))
-            require(not picker_open(frame), "逐份选择未关闭")
+                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
             rt.panel = "shop"
+            frame = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
+            require(not picker_open(frame) and selected(frame, slot), "逐份选择未关闭")
     return prices
 
 
