@@ -248,7 +248,7 @@ export const FISH_TRAD_TO_SIMP: Readonly<Record<string, string>> = {
   釘: '钉',
 };
 
-const OCR_FISH_ALIASES: Record<string, string> = {
+export const OCR_FISH_ALIASES: Record<string, string> = {
   赤红: '赤魟',
   赤钉: '赤魟',
   赤杠: '赤魟',

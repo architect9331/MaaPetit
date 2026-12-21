@@ -15,11 +15,8 @@ Design highlights (aligned with MaaNikki's adventure report architecture):
 """
 from __future__ import annotations
 
-from maapetit.agent.runtime_paths import data_directory
-
 from collections import Counter
-from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
@@ -28,7 +25,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from maapetit.agent.client_events import emit_harvest_session_committed
+from maapetit.agent.client_events import CatchTiming
 from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_day_start, server_now
 from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
@@ -36,19 +33,21 @@ from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
 from maapetit.agent.fishing_record import TodayFishingRecord as TodayFishingRecord, sanitize_fish_map
 from maapetit.agent.fishing_stop import settled_reason
 from maapetit.agent.img_types import Frame
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
-    UID_EXACT_LENGTH,
-    UID_OCR_MIN_SCORE,
-    _UidOcrRuntime,
-    compute_uid_ocr_roi,
+    UID_EXACT_LENGTH as UID_EXACT_LENGTH,
+    UID_OCR_MIN_SCORE as UID_OCR_MIN_SCORE,
+    UidOcrRuntime,
+    compute_uid_ocr_roi as compute_uid_ocr_roi,
     detect_account_key,
-    extract_uid_from_texts,
+    extract_uid_from_texts as extract_uid_from_texts,
     is_multi_account_stats_enabled,
-    is_valid_game_uid,
-    list_known_account_uids,
+    is_valid_game_uid as is_valid_game_uid,
+    list_known_account_uids as list_known_account_uids,
     normalize_account_key,
 )
+from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path
 from maapetit.agent.stats_sessions import (
     SessionProgress,
     next_revision,
@@ -82,39 +81,7 @@ def stats_dir(root: Path | None = None) -> Path:
 
 
 def stats_path(root: Path | None = None, account_key: str = "default") -> Path:
-    base = stats_dir(root)
-    normalized = normalize_account_key(account_key)
-    if normalized.startswith("CN:"):
-        return base / "CN" / f"{normalized[3:]}.json"
-    return base / "default.json"
-
-
-@contextmanager
-def _stats_lock(root: Path | None = None):
-    lock_path = stats_dir(root) / "store.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
-        handle.seek(0, 2)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return ledger_path(stats_dir(root), account_key)
 
 
 def _blank_ledger(account_key: str = "default") -> dict[str, Any]:
@@ -640,11 +607,14 @@ def _ledger_earliest_timestamp(doc: dict[str, object]) -> tuple[int, float, str]
     return timestamp_sort_key(doc.get("updated_at"))
 
 
-def _has_legacy_default_marker(doc: object) -> bool:
-    if not isinstance(doc, dict):
-        return False
-    sources = doc.get("legacy_sources")
-    return isinstance(sources, list) and "default" in sources
+def rebuild_fishing_days(doc: dict[str, Any], changed: Iterable[str]) -> None:
+    """Refresh the affected day summaries and their lifetime totals together."""
+    days = doc["days"]
+    for day_key in changed:
+        day = days.get(day_key)
+        if isinstance(day, dict):
+            days[day_key] = _recompute_day(day)
+    doc["totals"] = _recompute_totals(days)
 
 
 def _has_migration_marker(doc: object, migration_id: str) -> bool:
@@ -786,9 +756,7 @@ def _clean_polluted_new_catches_in_doc(doc: dict[str, Any]) -> int:
             dirty_days.append(day_key)
 
     if cleaned > 0:
-        for day_key in dirty_days:
-            days[day_key] = _recompute_day(days[day_key])
-        doc["totals"] = _recompute_totals(days)
+        rebuild_fishing_days(doc, dirty_days)
         _add_migration_marker(doc, POLLUTED_NEW_CATCHES_MIGRATION_ID)
     return cleaned
 
@@ -800,7 +768,7 @@ def _cleanup_polluted_new_catches_file_locked(
 ) -> int:
     """Backup and clean #268-polluted `new_catches` in one ledger file once.
 
-    Caller MUST hold `_stats_lock(root)`.
+    Caller MUST hold `ledger_lock(stats_dir(root))`.
     """
     if not path.is_file():
         return 0
@@ -829,7 +797,7 @@ def cleanup_polluted_new_catches_ledger(
     path = stats_path(root, account_key)
     if not path.is_file():
         return 0
-    with _stats_lock(root):
+    with ledger_lock(stats_dir(root)):
         return _cleanup_polluted_new_catches_file_locked(path)
 
 
@@ -839,7 +807,7 @@ def cleanup_all_polluted_new_catches_ledgers(*, root: Path | None = None) -> dic
         return {}
     base = stats_dir(root)
     results: dict[str, int] = {}
-    with _stats_lock(root):
+    with ledger_lock(stats_dir(root)):
         default_path = base / "default.json"
         if default_path.is_file():
             cleaned = _cleanup_polluted_new_catches_file_locked(default_path)
@@ -928,15 +896,12 @@ def _merge_ledger_docs(
             rebuilt_days[day_key] = {"sessions": day_sessions}
 
     reconcile_running_sessions(rebuilt_days)
-    for day_key in list(rebuilt_days.keys()):
-        rebuilt_days[day_key] = _recompute_day(rebuilt_days[day_key])
-
     if len(rebuilt_days) > MAX_DAYS:
         for old_day in sorted(rebuilt_days.keys())[:-MAX_DAYS]:
             del rebuilt_days[old_day]
 
     merged_doc["days"] = rebuilt_days
-    merged_doc["totals"] = _recompute_totals(rebuilt_days)
+    rebuild_fishing_days(merged_doc, rebuilt_days)
 
     raw_sources = merged_doc.get("legacy_sources")
     legacy_sources = [str(s) for s in raw_sources if isinstance(s, str) and s.strip()] if isinstance(raw_sources, list) else []
@@ -965,7 +930,7 @@ def _migrate_legacy_default_locked(
 ) -> bool:
     """Auto-merge legacy `default.json` once into the first recognized UID ledger.
 
-    Caller MUST hold `_stats_lock(root)`.
+    Caller MUST hold `ledger_lock(stats_dir(root))`.
     """
     target_key = normalize_account_key(account_key)
     if not target_key.startswith("CN:"):
@@ -993,7 +958,7 @@ def _migrate_legacy_default_locked(
             if not cn_key.startswith("CN:"):
                 continue
             cn_doc = read_json(cn_path, default=None)
-            if _has_legacy_default_marker(cn_doc):
+            if has_legacy_default_marker(cn_doc):
                 return False
             if _ledger_session_count(cn_doc) > 0 and isinstance(cn_doc, dict):
                 try:
@@ -1037,7 +1002,7 @@ def migrate_legacy_default_ledger(account_key: str, *, root: Path | None = None)
     if not (stats_dir(root) / "default.json").is_file():
         return False
     now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
-    with _stats_lock(root):
+    with ledger_lock(stats_dir(root)):
         return _migrate_legacy_default_locked(root, normalized, now_iso)
 
 
@@ -1137,7 +1102,7 @@ def upsert_fishing_session(
     if clean_app_version is not None:
         entry["app_version"] = clean_app_version
 
-    with _stats_lock(root):
+    with ledger_lock(stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
             _migrate_legacy_default_locked(root, normalized_account_key, now_iso)
         _cleanup_polluted_new_catches_file_locked(path)
@@ -1175,14 +1140,10 @@ def upsert_fishing_session(
         active_key = (day_key, str(session_id)) if entry["status"] == "running" else None
         touched_days = reconcile_running_sessions(days, active_session_key=active_key)
         touched_days.add(day_key)
-        for touched_day in touched_days:
-            target_day_doc = days.get(touched_day)
-            if isinstance(target_day_doc, dict):
-                days[touched_day] = _recompute_day(target_day_doc)
         if len(days) > MAX_DAYS:
             for old_day in sorted(days.keys())[:-MAX_DAYS]:
                 del days[old_day]
-        doc["totals"] = _recompute_totals(days)
+        rebuild_fishing_days(doc, touched_days)
         doc["updated_at"] = now_iso
         write_json(path, doc)
     # Publish the normalized entry only after the atomic replacement succeeds.
@@ -1488,7 +1449,7 @@ class FishingSessionTracker(SessionProgress):
 
     def try_detect_account(
         self,
-        runtime: _UidOcrRuntime,
+        runtime: UidOcrRuntime,
         frame: Frame | None = None,
     ) -> str:
         """Best-effort UID detection from bottom-right HUD before the first flush."""
@@ -1586,6 +1547,7 @@ class FishingSessionTracker(SessionProgress):
         fish: Counter[str] | dict[str, int] | None = None,
         meta: Mapping[str, Any] | None = None,
         now_dt: datetime | None = None,
+        timing: CatchTiming | None = None,
     ) -> None:
         if casts is not None:
             self.casts = max(0, int(casts) - self._offset_casts)
@@ -1594,6 +1556,7 @@ class FishingSessionTracker(SessionProgress):
             delta_catches = updated_catches - self.catches
             self.catches = updated_catches
             if delta_catches > 0:
+                self._note_catch(timing)
                 cur_dt = self._advance_hourly_time(now_dt)
                 self._hourly_catches[f"{cur_dt.hour:02d}"] += delta_catches
         if gold_catches is not None:
@@ -1620,6 +1583,7 @@ class FishingSessionTracker(SessionProgress):
     def sync(
         self,
         *,
+        timing: CatchTiming | None = None,
         casts: int | None = None,
         catches: int | None = None,
         gold_catches: int | None = None,
@@ -1632,6 +1596,7 @@ class FishingSessionTracker(SessionProgress):
     ) -> None:
         cur_dt = self._rollover_if_needed()
         self._apply_sync(
+            timing=timing,
             casts=casts,
             catches=catches,
             gold_catches=gold_catches,
@@ -1657,10 +1622,12 @@ class FishingSessionTracker(SessionProgress):
         eats: int | None = None,
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
+        timing: CatchTiming | None = None,
     ) -> tuple[str, str]:
         # Choose the game day once so a reset mid-catch cannot split the ledger entry.
         cur_dt = self._rollover_if_needed()
         cur_dt = self._advance_hourly_time(cur_dt)
+        self._note_catch(timing)
         self.catches += 1
         self._hourly_catches[f"{cur_dt.hour:02d}"] += 1
         if is_gold:
@@ -1692,6 +1659,8 @@ class FishingSessionTracker(SessionProgress):
         if not is_radiant and not is_new:
             return False
         clean_name = str(fish_name or "").strip()[:24]
+        if not self.accepts_upgrade(None) or clean_name not in self.fish:
+            return False
         changed = False
         if is_radiant:
             self.radiant_catches += 1
@@ -1772,10 +1741,7 @@ class FishingSessionTracker(SessionProgress):
             account_key=self.account_key,
         )
         if ok:
-            previous = self._record_commit(committed, now_m)
-            emit_harvest_session_committed(
-                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
-            )
+            self._record_commit(committed, now_m, account_key=self.account_key, day_key=self.day_key)
         return ok
 
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:

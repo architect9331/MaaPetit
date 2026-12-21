@@ -3133,6 +3133,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "indexmap 2.13.0",
  "log",
  "maapetit-credentials",
  "maapetit-storage",
@@ -3207,6 +3208,16 @@ dependencies = [
  "libloading 0.8.9",
  "log",
  "maa-framework",
+ "serde",
+ "serde_json",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "maapetit-island"
+version = "2.7.1-maapetit.34"
+dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "windows 0.61.3",
@@ -3543,6 +3554,7 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",
  "maapetit-platform",

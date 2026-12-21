@@ -512,6 +512,7 @@ export function loadFishingProfitSettings(): FishingProfitSettings {
 export function saveFishingProfitSettings(settings: FishingProfitSettings): void {
   try {
     localStorage.setItem(FISHING_PROFIT_STORAGE_KEY, JSON.stringify(settings));
+    window.dispatchEvent(new Event(FISHING_PROFIT_STORAGE_KEY));
   } catch {
     // Ignore unavailable storage (private mode / quota exceeded)
   }

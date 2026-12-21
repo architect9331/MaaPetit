@@ -16,7 +16,7 @@ from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 
 
-class _UidOcrRuntime(Protocol):
+class UidOcrRuntime(Protocol):
     def ocr(
         self,
         *,
@@ -165,7 +165,7 @@ def extract_uid_from_texts(
 
 
 def detect_account_key(
-    runtime: _UidOcrRuntime,
+    runtime: UidOcrRuntime,
     frame: Frame | None = None,
     *,
     min_score: float = UID_OCR_MIN_SCORE,

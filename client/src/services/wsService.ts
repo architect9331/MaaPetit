@@ -1,4 +1,3 @@
-import type { ConfigEvent } from './configService';
 /**
  * WebSocket 服务
  *
@@ -7,6 +6,7 @@ import type { ConfigEvent } from './configService';
  * 通过订阅 API 将事件分发给各消费者。
  */
 
+import type { ConfigEvent } from '@/types/configEvent';
 import { createLogger } from '@/utils/logger';
 
 const log = createLogger('wsService');

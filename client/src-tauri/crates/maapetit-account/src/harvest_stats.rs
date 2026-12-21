@@ -188,6 +188,23 @@ pub fn build_harvest_stats_response_in(
     }))
 }
 
+/// A cached key is a hint only. Never accept a different run or session.
+pub fn island_harvest_session(preferred: Option<&str>, scene:&str, day:&str, run:&str, id:&str) -> Result<Option<(String,Value)>,String>{
+    let root=get_app_data_dir()?;
+    let multi=multi_account_stats_enabled_in(&root);
+    let locate=|key:&str|->Option<Value>{
+        let path=stats_file_path(&root,key).ok()?;
+        let doc=read_stats_file(&path,key).ok()?;
+        doc["kinds"][scene]["days"][day]["sessions"].as_array()?.iter().rev()
+            .find(|r|r["meta"]["maa_run_id"]==run && r["session_id"]==id).cloned()
+    };
+    if let Some(key)=preferred.filter(|k|multi||*k=="default"){
+        if let Some(row)=locate(key){return Ok(Some((key.into(),row)));}
+    }
+    let keys=if multi{collect_stats_keys(&root)}else{vec!["default".into()]};
+    Ok(keys.into_iter().filter(|key|Some(key.as_str())!=preferred).find_map(|key|locate(&key).map(|row|(key,row))))
+}
+
 pub fn build_harvest_stats_response(account_key: Option<String>) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     build_harvest_stats_response_in(&root, account_key)

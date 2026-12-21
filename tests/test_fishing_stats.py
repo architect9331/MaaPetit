@@ -1003,7 +1003,7 @@ class FishingStatsMultiAccountUidTests(unittest.TestCase):
             self.assertEqual(tracker.try_detect_account(rt, frame=frame), "default")
             self.assertEqual(ocr_calls, 1)
 
-            # Empty casts (catches=0, casts=3) must bind UID BEFORE first flush locks `_flushed_once`.
+            # Empty casts (catches=0, casts=3) must bind UID before the first successful write.
             self.assertEqual(tracker.try_detect_account(rt), "CN:123456789")
             self.assertEqual(ocr_calls, 2)
             tracker.sync(casts=3, catches=0, escaped=3)

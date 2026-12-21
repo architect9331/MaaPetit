@@ -8,6 +8,8 @@ import os
 from typing import Any
 from uuid import uuid4
 
+from maapetit.agent.client_events import CatchTiming, confirmed, emit_harvest_session_committed
+
 
 class SessionProgress:
     """A live session and its most recent successful write, across flush retries."""
@@ -20,6 +22,7 @@ class SessionProgress:
         self.catches = 0
         self.committed: dict[str, Any] | None = None
         self._last_flush_mono = 0.0
+        self._pending_timing: CatchTiming | None = None
         self._finished = False
 
     @property
@@ -35,11 +38,22 @@ class SessionProgress:
             return False
         return not self._finished and (session_id is None or self.session_id == session_id)
 
-    def _record_commit(self, entry: dict[str, Any], now: float) -> dict[str, Any] | None:
+    def _note_catch(self, timing: CatchTiming | None) -> None:
+        """Retain the earliest pending catch across throttling and failed writes."""
+        if self._pending_timing is None:
+            self._pending_timing = timing or confirmed()
+
+    def _record_commit(
+        self, entry: dict[str, Any], now: float, *, account_key: str, day_key: str,
+    ) -> None:
+        """Advance the durable revision and notify the host only after a successful write."""
         previous = self.committed
         self.committed = entry
         self._last_flush_mono = now
-        return previous
+        timing, self._pending_timing = self._pending_timing, None
+        emit_harvest_session_committed(
+            entry, previous=previous, account_key=account_key, day_key=day_key, timing=timing,
+        )
 
 
 def run_plan_id() -> str | None:

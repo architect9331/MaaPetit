@@ -661,6 +661,36 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
              mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
             self.assertTrue(mcp_server.running())
 
+    def test_backup_rotation_keeps_the_current_snapshot_and_newest_history(self):
+        import os
+        from datetime import datetime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "mxu-MaaPetit.json"
+            path.write_text('{"revision": "before"}', encoding="utf-8")
+            backups = root / "ai-backups"
+            backups.mkdir()
+            # Same-second names sort backwards. Simulate a clock rollback as well.
+            future = path.stat().st_mtime + 3600
+            history = []
+            for i in range(mcp_server.MAX_BACKUPS):
+                item = backups / f"mxu-MaaPetit-20260101-120000-{255 - i:06x}.json"
+                item.write_text(json.dumps({"revision": i}), encoding="utf-8")
+                stamp = future + i * 2
+                os.utime(item, (stamp, stamp))
+                history.append(item)
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=path, BACKUPS=backups), \
+                 mock.patch("maapetit.mcp.config_store.datetime") as clock, \
+                 mock.patch("maapetit.mcp.config_store.uuid4") as uid:
+                clock.now.return_value = datetime(2026, 1, 1, 12)
+                uid.return_value.hex = "000000"
+                current = root / mcp_server.save_config({"revision": "after"})
+            self.assertTrue(current.is_file())
+            self.assertEqual(mcp_server.read_json(current), {"revision": "before"})
+            self.assertEqual(mcp_server.read_json(path), {"revision": "after"})
+            self.assertEqual(set(backups.iterdir()), {current, *history[1:]})
+
     def test_backup_refuses_lossy_rollback_and_keeps_sealed_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

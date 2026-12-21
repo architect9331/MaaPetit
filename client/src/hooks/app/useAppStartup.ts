@@ -605,6 +605,7 @@ export function useAppStartup(
           language: localAppearance.language,
           backgroundImage: localAppearance.backgroundImage,
           backgroundOpacity: localAppearance.backgroundOpacity,
+          winterSnowEnabled: localAppearance.winterSnowEnabled ?? true,
           backgroundBlur: localAppearance.backgroundBlur,
           customAccents: localAppearance.customAccents || [],
         });

@@ -201,6 +201,7 @@ export interface AppState {
   language: Language;
   backgroundImage?: string;
   backgroundOpacity: number;
+  winterSnowEnabled: boolean;
   backgroundBlur: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
@@ -231,6 +232,7 @@ export interface AppState {
   setLanguage: (lang: Language) => void;
   setBackgroundImage: (path?: string) => void;
   setBackgroundEffects: (opacity: number, blur: number) => void;
+  setWinterSnowEnabled: (enabled: boolean) => void;
   setConfirmBeforeDelete: (enabled: boolean) => void;
   setMaxLogsPerInstance: (value: number) => void;
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;

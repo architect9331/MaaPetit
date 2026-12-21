@@ -928,3 +928,98 @@ html.debug-overlay-page #root {
   background: transparent !important;
   overflow: hidden !important;
 }
+
+/* Only the built-in sky needs less tint than a user wallpaper. */
+.winter-sky {
+  background:
+    radial-gradient(ellipse 235% 105% at 85% 114%, #f6fdff 21%, transparent 21.2%),
+    radial-gradient(ellipse 225% 112% at 3% 111%, #e2f6ff 25%, transparent 25.2%),
+    linear-gradient(155deg, #77baec, #b5e2ff 52%, #87cce8);
+}
+.dark .winter-sky {
+  background:
+    radial-gradient(ellipse 235% 105% at 85% 114%, #224a68 21%, transparent 21.2%),
+    radial-gradient(ellipse 225% 112% at 3% 111%, #1b405e 25%, transparent 25.2%),
+    linear-gradient(150deg, #081b37, #174064 58%, #347a98);
+}
+.has-background-image[data-winter-sky] .mp-nav-shell {
+  --mp-wallpaper-tint: 32%;
+}
+html.dark .has-background-image[data-winter-sky] .mp-nav-shell {
+  --mp-wallpaper-tint: 31%;
+}
+[data-winter-sky] .mp-nav-shell > .mp-nav-rail {
+  background-image: linear-gradient(#b3e2ff26, #e4f8ff38);
+}
+.dark [data-winter-sky] .mp-nav-shell > .mp-nav-rail {
+  background-image: linear-gradient(#539de81a, #93d5ff14);
+}
+
+/* Consume only spare rail height. Cancel the nav gap even if no room remains. */
+.winter-drift, .winter-friends { display: none; }
+[data-winter-sky] [data-collapsed="false"] .winter-drift {
+  display: block;
+  container-type: size;
+  flex: 1 0 0;
+  margin-top: -1rem;
+  width: calc(100cqw - 1.5rem);
+  pointer-events: none;
+}
+@container (min-height: 90px) and (min-width: 132px) {
+  .winter-friends {
+    position: absolute;
+    inset: auto 0 8px;
+    display: flex;
+    align-items: end;
+    justify-content: center;
+    gap: 3px;
+    height: 72px;
+    background: radial-gradient(ellipse 40% 10% at 50% 87%, #e8f8ff 60%, transparent 100%);
+    opacity: .88;
+  }
+}
+.winter-snowman {
+  --knit: #468ac1;
+  position: relative;
+  width: 42px;
+  height: 36px;
+  margin-bottom: 6px;
+  border-radius: 52% 52% 46% 46%;
+  background: radial-gradient(circle at 50% 40%, #557998 2px, transparent 2.5px),
+    radial-gradient(circle at 50% 64%, #557998 2px, transparent 2.5px),
+    radial-gradient(circle at 38% 30%, white 40%, #c4e5f6);
+  box-shadow: 0 2px 3px #27649538;
+}
+.winter-snowman + .winter-snowman {
+  --knit: #da8580;
+  transform: scale(-.76, .76);
+  transform-origin: bottom;
+}
+.winter-snowman::before, .winter-snowman::after, .winter-snowman > span {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+}
+.winter-snowman::before {
+  inset: -23px 5px auto;
+  height: 28px;
+  background: radial-gradient(circle at 45% 52%, #344e6b 1.5px, transparent 2px),
+    radial-gradient(circle at 76% 52%, #344e6b 1.5px, transparent 2px),
+    radial-gradient(ellipse 4px 2px at 64% 67%, #f6a159 90%, transparent),
+    radial-gradient(circle at 40% 35%, white 45%, #cce9fa);
+}
+.winter-snowman::after {
+  inset: -31px 6px auto;
+  height: 12px;
+  border-radius: 16px 16px 4px 4px;
+  background: radial-gradient(circle at 50% 3px, #fff5 1px, transparent 1.5px) 0 0 / 6px 6px, var(--knit);
+  border-bottom: 3px solid #ffffff80;
+  transform: rotate(-9deg);
+}
+.winter-snowman > span {
+  inset: 0 4px auto;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--knit);
+  transform: rotate(6deg);
+}

@@ -12,9 +12,9 @@ from pathlib import Path
 import time
 from typing import Any, Protocol
 
+from maapetit.agent.client_events import CatchTiming, confirmed, trace_now
 from maapetit.agent.debug_hud import emit_harvest, resend_harvest
 from maapetit.agent.daily.clock import server_day_key
-from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.fishing_stats import FishingSessionTracker
 from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
@@ -23,7 +23,7 @@ from maapetit.agent.stats_accounts import (
 )
 from maapetit.agent.harvest_stats import HarvestSessionTracker, amend_closed_catch
 from maapetit.agent.harvest_vision import CreatureCatchObservation, ResidentHarvestWatcher
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, OCRHit
 from maapetit.agent.stats_sessions import run_plan_id
 from maapetit.agent.task_control import TaskStopped
 
@@ -264,6 +264,7 @@ class ResidentHarvestCoordinator:
         red_events: int,
         used_background: bool,
         now: float,
+        timing: CatchTiming | None = None,
     ) -> None:
         detected_key = self.resolve_account_key(runtime, probe_frame)
         tracker = self._ensure_fishing_tracker(
@@ -273,6 +274,7 @@ class ResidentHarvestCoordinator:
         )
         tracker.record_catch(
             caught_name,
+            timing=timing,
             rarity=rarity,
             is_radiant=is_radiant,
             is_new=is_new,
@@ -411,8 +413,7 @@ class ResidentHarvestCoordinator:
             if len(self._pending_upgrades) == 1:
                 self._retry_upgrade(self._clock())
             return
-        names = tracker.fish if isinstance(tracker, FishingSessionTracker) else tracker.species
-        if obs.name not in names or not tracker.upgrade_recent_catch(
+        if not tracker.upgrade_recent_catch(
             obs.name, is_radiant=obs.is_radiant, is_new=obs.is_new,
         ):
             return
@@ -428,6 +429,7 @@ class ResidentHarvestCoordinator:
         probe_frame: Frame | None,
         *,
         mode: str = "record",
+        timing: CatchTiming | None = None,
     ) -> None:
         detected_key = self.resolve_account_key(runtime, probe_frame)
         if mode == "upgrade":
@@ -439,16 +441,15 @@ class ResidentHarvestCoordinator:
             tracker = self._ensure_fishing_tracker(detected_key)
             owner = tracker.record_catch(
                 obs.name, rarity=obs.rarity, is_radiant=obs.is_radiant, is_new=obs.is_new,
-                casts=self.session_reels, timeouts=self.fishing_timeouts,
+                timing=timing, casts=self.session_reels, timeouts=self.fishing_timeouts,
                 meta={"background_reels": self.bg_reels},
             )
             kind_label = "渔获"
         else:
             tracker = self._ensure_harvest_tracker(obs.kind, detected_key)
-            tracker.record_catch(
-                obs.name, rarity=obs.rarity, is_radiant=obs.is_radiant, is_new=obs.is_new,
+            owner = tracker.record_catch(
+                obs.name, timing=timing, rarity=obs.rarity, is_radiant=obs.is_radiant, is_new=obs.is_new,
             )
-            owner = tracker.day_key, tracker.session_id
             if obs.kind == "shore":
                 self.shore_catches += 1
             else:
@@ -471,8 +472,11 @@ class ResidentHarvestCoordinator:
             return False
         acted = False
         try:
-            for obs in self.watcher.observe_toast(runtime, frame, now):
-                self._apply_observation(runtime, obs, frame, mode="record")
+            started = trace_now()
+            observations = self.watcher.observe_toast(runtime, frame, now)
+            timing = confirmed(started) if observations else None
+            for obs in observations:
+                self._apply_observation(runtime, obs, frame, mode="record", timing=timing)
                 acted = True
         except TaskStopped:
             raise
@@ -492,6 +496,7 @@ class ResidentHarvestCoordinator:
         if self.watcher is None:
             return
         try:
+            started = trace_now()
             event = self.watcher.observe_dialogue(
                 runtime,
                 probe_frame,
@@ -500,7 +505,7 @@ class ResidentHarvestCoordinator:
                 sig_changed=sig_changed,
             )
             if event is not None:
-                self._apply_observation(runtime, event.observation, probe_frame, mode=event.mode)
+                self._apply_observation(runtime, event.observation, probe_frame, mode=event.mode, timing=confirmed(started))
         except TaskStopped:
             raise
         except Exception:

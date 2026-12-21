@@ -307,6 +307,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
 
+        <span aria-hidden="true" className="winter-drift">
+          <span className="winter-friends">
+            <span className="winter-snowman"><span /></span>
+            <span className="winter-snowman"><span /></span>
+          </span>
+        </span>
       </FloatingScroll>
 
       {/* Keep the footer out of its own stacking context so the selection highlight can sweep

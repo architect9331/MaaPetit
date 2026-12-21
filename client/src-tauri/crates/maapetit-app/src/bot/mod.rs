@@ -15,6 +15,7 @@ pub mod auth;
 pub mod channel;
 pub mod command;
 pub mod i18n;
+mod pending;
 pub mod start;
 pub mod stats;
 pub mod qq;
