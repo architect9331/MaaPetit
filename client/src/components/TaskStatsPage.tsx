@@ -1,7 +1,7 @@
 import { mark, tracing, useIslandTrace } from '@/utils/islandTrace';
 import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
 import { SearchInput } from '@/components/ui/SearchInput';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
@@ -156,6 +156,19 @@ function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
   return Math.max(1, activeDaysCount, diffDays);
 }
 
+// 切号时清空报表，但为选择器保留各账本最近一次返回的账号列表。
+// 有新响应就替换该列表（包括空列表），清空、移除及导出仍只使用实际加载的报表。
+function useStatsLedger<T extends FishingStatsResponse | HarvestStatsResponse>() {
+  return useReducer(
+    (prev: { data: T | null; accounts?: T['accounts'] }, update: SetStateAction<T | null>) => {
+      const data = typeof update === 'function' ? update(prev.data) : update;
+      if (data === prev.data) return prev;
+      return { data, accounts: data ? data.accounts : prev.accounts };
+    },
+    { data: null },
+  );
+}
+
 export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const shell = useOptionalShell();
   const isDesktopShell = Boolean(shell);
@@ -179,8 +192,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     (FishingClearTarget & { reportKind: StatsReportKind }) | null
   >(null);
   const [pendingRemoveUidTarget, setPendingRemoveUidTarget] = useState<RemovableUidTarget | null>(null);
-  const [data, setData] = useState<FishingStatsResponse | null>(null);
-  const [harvestData, setHarvestData] = useState<HarvestStatsResponse | null>(null);
+  const [{ data, accounts: fishingAccounts }, setData] = useStatsLedger<FishingStatsResponse>();
+  const [{ data: harvestData, accounts: harvestAccounts }, setHarvestData] = useStatsLedger<HarvestStatsResponse>();
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
   const [revealUid, setRevealUid] = useState(false);
   const selectedAccountKeyRef = useRef<string | null>(null);
@@ -554,8 +567,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     }
     if (previous.active !== liveActive || previous.run !== liveRun) refresh();
     const cancel = stopped ? scheduleSettlement(() => { mark('stats', 'recovery'); refresh(); }) : undefined;
-    const timer = liveActive ? window.setInterval(() => {
-      if (!background.current.busy) { mark('stats', 'recovery'); refresh(); }
+    // A separate desktop can update the shore journal without a local task.
+    const timer = liveActive || reportKind === 'shore' ? window.setInterval(() => {
+      if (!background.current.busy && (liveActive || !document.hidden)) {
+        mark('stats', 'recovery');
+        refresh();
+      }
     }, 5000) : undefined;
     // Last retry at 1500 ms, plus the bounded read and any queued read.
     const expire = tracing && stopped ? setTimeout(() => { settling.current = null; }, 8000) : undefined;
@@ -565,7 +582,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       cancel?.();
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [liveActive, liveRun, loadStats]);
+  }, [liveActive, liveRun, reportKind, loadStats]);
 
   const reportRun = manualAccountRef.current ? undefined : taskRun ?? (
     residentRun && runSession(data?.stats.days[todayKey]?.sessions, residentRun) ? residentRun : undefined
@@ -763,8 +780,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   }, [modeRarityTotals, totals?.by_mode]);
 
   const sortedAccounts = useMemo(
-    () => sortFishingAccounts(mergeStatsAccounts(data?.accounts, harvestData?.accounts)),
-    [data?.accounts, harvestData?.accounts],
+    () => sortFishingAccounts(mergeStatsAccounts(fishingAccounts, harvestAccounts)),
+    [fishingAccounts, harvestAccounts],
   );
   const activeAccountKey =
     selectedAccountKey ?? data?.selected_key ?? harvestData?.selected_key ?? 'default';

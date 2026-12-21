@@ -112,6 +112,43 @@ it.each([
   expect(ipc).toHaveBeenCalledTimes(2);
 });
 
+it.each([false, true])('keeps a missing reply unconfirmed when another target repeats (reverse %s)', async reverse => {
+  const repeated = { id: 'same', type: 'qqBot' };
+  const missing = { id: 'missing', type: 'customWebhook' };
+  const accepted = { id: 'same', type: 'customWebhook' };
+  const reply = { ...repeated, success: true };
+  const results = [reply, reply, { ...accepted, success: true }];
+  const ipc = vi.fn()
+    .mockResolvedValueOnce({ token: 'plan', recipients: [missing, repeated, accepted] })
+    .mockResolvedValueOnce(reverse ? [...results].reverse() : results);
+  const plan = await createSubscriptionService(ipc)('shopping');
+  const result = await plan?.submit('title', 'body');
+  expect(result).toMatchObject({
+    outcome: 'accepted',
+    receipts: [
+      { ...missing, status: 'unknown', success: false },
+      { ...repeated, status: 'unknown', success: false },
+      { ...accepted, status: 'accepted', success: true },
+    ],
+  });
+  expect(finish).toHaveBeenCalledWith(expect.any(Number), result?.receipts, 'run');
+  expect(ipc).toHaveBeenCalledTimes(2);
+});
+
+it('keeps both targets unconfirmed when conflicting replies omit one target', async () => {
+  const a = { id: 'a', type: 'qqBot' };
+  const b = { id: 'b', type: 'customWebhook' };
+  const ipc = vi.fn()
+    .mockResolvedValueOnce({ token: 'plan', requestId: 'batch', recipients: [a, b] })
+    .mockResolvedValueOnce([{ ...a, success: false, status: 'failed' }, { ...a, success: true }]);
+  const plan = await createSubscriptionService(ipc)('vegetablePrice');
+  expect(await plan?.submit('title', 'body')).toMatchObject({
+    requestId: 'batch', outcome: 'unconfirmed',
+    receipts: [{ ...a, status: 'unknown' }, { ...b, status: 'unknown' }],
+  });
+  expect(ipc).toHaveBeenCalledTimes(2);
+});
+
 it('keeps accepted evidence in a damaged reply and distinguishes a valid empty result', async () => {
   const a = { id: 'a', type: 'qqBot' };
   const b = { id: 'b', type: 'customWebhook' };

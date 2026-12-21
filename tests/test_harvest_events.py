@@ -65,22 +65,59 @@ def test_commit_after_failure_and_terminal_status(tmp_path, lines, mode):
     assert data[-1]['stats']['new_catches'] == 1 and data[-1]['status'] == 'stopped'
 
 
-def test_sync_progress_actual_catch_and_rollover(tmp_path, lines):
+@pytest.mark.parametrize('mode', ['coastal', 'shore', 'insect'])
+def test_correction_requires_a_matching_catch_in_a_live_session(tmp_path, lines, mode):
+    if mode == 'coastal':
+        tracker = fishing_stats.FishingSessionTracker(mode, root=tmp_path)
+    else:
+        tracker = harvest_stats.HarvestSessionTracker(mode, root=tmp_path)
+    owner = tracker.record_catch('first')
+    assert owner == (lines[0]['data']['day_key'], lines[0]['data']['session_id'])
+    assert not tracker.upgrade_recent_catch('other', is_radiant=True)
+    assert tracker.finish()
+    assert not tracker.upgrade_recent_catch('first', is_radiant=True)
+    assert [event['data']['reason'] for event in lines] == ['catch', 'finish']
+    assert lines[-1]['data']['stats']['radiant_catches'] == 0
+
+
+@pytest.mark.parametrize('mode', ['coastal', 'shore', 'insect'])
+def test_first_pending_timing_survives_write_retry_and_is_consumed_once(tmp_path, lines, mode):
+    if mode == 'coastal':
+        tracker = fishing_stats.FishingSessionTracker(mode, root=tmp_path)
+        module = fishing_stats
+    else:
+        tracker = harvest_stats.HarvestSessionTracker(mode, root=tmp_path)
+        module = harvest_stats
+    with patch.object(events, 'trace_now', return_value=600):
+        with patch.object(module, 'write_json', side_effect=OSError):
+            tracker.record_catch('first', timing=(100, 200))
+            tracker.record_catch('second', timing=(300, 400))
+        assert not lines
+        assert tracker.flush(force=True)
+        assert tracker.finish()
+    assert [event['data']['stats']['catches'] for event in lines] == [2, 2]
+    assert [(t['recognition_us'], t['confirmed_us']) for t in
+            (event['timing'] for event in lines)] == [(100, 200), (None, None)]
+
+
+def test_sync_progress_actual_catch_and_rollover(tmp_path, lines, monkeypatch):
+    monkeypatch.setattr(events, 'trace_now', lambda: 500)
     before = datetime(2026, 12, 20, 5, 59, 59, tzinfo=SERVER_TIMEZONE)
     with patch.object(fishing_stats.FishingSessionTracker, '_now_dt', return_value=before) as clock:
         tracker = fishing_stats.FishingSessionTracker('coastal', root=tmp_path)
         tracker.sync(casts=1)
         assert tracker.flush(force=True)
-        tracker.sync(casts=2, catches=1)
+        tracker.sync(casts=2, catches=1, timing=(100, 200))
         assert tracker.flush(force=True)
         clock.return_value = before + timedelta(seconds=2)
-        tracker.sync(casts=3, catches=2)
+        tracker.sync(casts=3, catches=2, timing=(300, 400))
         assert tracker.flush(force=True)
     data = [msg['data'] for msg in lines]
     assert [item['reason'] for item in data] == ['progress', 'catch', 'rollover', 'catch']
     assert data[2]['session_id'] == data[1]['session_id'] != data[3]['session_id']
     assert (data[2]['day_key'], data[3]['day_key']) == ('2026-12-19', '2026-12-20')
     assert data[3]['revision'] == 1
+    assert [event['timing']['confirmed_us'] for event in lines] == [None, 200, None, 400]
 
 
 @pytest.mark.parametrize('scene', ['fish', 'shore'])

@@ -1,6 +1,7 @@
 //! Read-only fishing evidence for one host submission, across local journals.
-use crate::fishing_stats::{collect_stats_keys, fishing_run_active, stats_file_path};
+use crate::ledger::Ledger::Fishing;
 use crate::report_stats::{FishingReportStats, SessionStats};
+use crate::sessions::fishing_run_active;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,12 +44,15 @@ fn read_stats(
     tasks: &BTreeSet<i64>,
     mode: Option<&str>,
 ) -> Option<FishingReportStats> {
-    let lock = std::fs::File::open(root.join("config/fishing_stats/store.lock")).ok()?;
+    let lock = std::fs::File::open(Fishing.dir(root).join("store.lock")).ok()?;
     lock.try_lock_shared().ok()?;
     let mut journals = Vec::new();
-    for key in collect_stats_keys(root) {
-        let path = stats_file_path(root, &key).ok()?;
+    for key in Fishing.keys(root) {
+        let path = Fishing.path(root, &key).ok()?;
         if let Some(doc) = maapetit_storage::read_json(&path).ok()? {
+            if !Fishing.matches(&key, &doc["account_key"], &doc["scope"]) {
+                continue;
+            }
             journals.push(doc);
         }
     }
@@ -181,6 +185,38 @@ mod tests {
 
     fn journal(sessions: Vec<Value>) -> Value {
         json!({"schema_version":1,"days":{"today":{"sessions":sessions}}})
+    }
+
+    #[test]
+    fn report_evidence_needs_a_compatible_ledger_and_a_live_run_for_progress() {
+        let root = crate::make_temp_root("report_identity");
+        let tasks = BTreeSet::from([3]);
+        let id = "report-owner";
+        let dir = Fishing.dir(&root);
+        let path = Fishing.path(&root, "CN:2").unwrap();
+        std::fs::create_dir_all(dir.join("CN")).unwrap();
+        std::fs::write(dir.join("store.lock"), []).unwrap();
+        let active = crate::track_fishing_run(id);
+        let progress = || read_stats(&root, id, &tasks, Some("coastal")).map(|s| s.counts());
+        assert_eq!(progress(), None);
+        let mut doc = journal(vec![row(id, 3, "own", "running", 5)]);
+        for (owner, version) in [("CN:1", 1), ("CN:2", 2)] {
+            doc["account_key"] = json!(owner);
+            doc["schema_version"] = json!(version);
+            std::fs::write(&path, doc.to_string()).unwrap();
+            assert_eq!(progress(), None);
+        }
+        // An unrelated, misplaced copy must not hide the valid ledger either.
+        let mut foreign = journal(vec![row(id, 3, "foreign", "running", 77)]);
+        foreign["account_key"] = json!("CN:1");
+        std::fs::write(Fishing.path(&root, "CN:3").unwrap(), foreign.to_string()).unwrap();
+        doc["schema_version"] = json!(1);
+        std::fs::write(&path, doc.to_string()).unwrap();
+        assert_eq!(progress(), Some((5, 1)));
+        drop(active);
+        assert_eq!(progress(), None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), doc.to_string());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

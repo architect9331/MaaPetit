@@ -67,7 +67,13 @@ function matchReplies(recipients: readonly DeliveryTarget[], results: readonly C
         incomplete = true;
         continue;
       }
-      replies.set(key, replies.get(key) === undefined ? reply : null);
+      if (replies.get(key) !== undefined) {
+        // A duplicate can occupy a missing target's slot in the batch.
+        incomplete = true;
+        replies.set(key, null);
+        continue;
+      }
+      replies.set(key, reply);
     }
   }
   return recipients.map((target, index) => {

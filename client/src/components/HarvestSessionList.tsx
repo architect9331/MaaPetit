@@ -4,6 +4,7 @@ import i18n from '@/i18n';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { Clock, Sparkles } from 'lucide-react';
 import { formatDuration } from './FishingReportPanel';
+import { beachSummary } from '@/utils/beachcombingStats';
 import { type FishRarity } from '@/utils/fishRarity';
 import {
   getHarvestSpeciesRarity,
@@ -51,6 +52,8 @@ export function HarvestSessionList({
       </div>
       <div className="divide-y divide-border">
         {sessions.map((sess) => {
+          const auto = kind === 'shore' && sess.mode === 'beachcombing';
+          const hourly = auto ? beachSummary([sess], Date.now()).rate : null;
           const statusLabel =
             sess.status === 'running'
               ? t('stats.harvest.sessions.running')
@@ -71,7 +74,7 @@ export function HarvestSessionList({
             <div key={sess.session_id} className="px-4 py-3 text-xs space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="mp-pill mp-pill-accent">{t('stats.harvest.sessions.tag')}</span>
+                  <span className="mp-pill mp-pill-accent">{t(auto ? 'stats.harvest.beach.title' : 'stats.harvest.sessions.tag')}</span>
                   <span className={clsx('mp-pill', statusClass)}>{statusLabel}</span>
                   <span className="inline-flex items-center gap-1 font-mono text-text-muted tabular-nums">
                     <Clock className="h-3 w-3" />
@@ -85,6 +88,7 @@ export function HarvestSessionList({
                   <span className="font-semibold text-text-primary">
                     {sess.catches} {meta.unit}
                   </span>
+                  {hourly !== null && <span>{hourly.toFixed(1)} {t('stats.harvest.beach.perHour')}</span>}
                   {(sess.gold_rarity_catches ?? 0) > 0 && (
                     <span className="font-semibold mp-rarity-gold">
                       {t('stats.harvest.common.goldShort', { n: sess.gold_rarity_catches })}
