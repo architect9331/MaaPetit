@@ -3,7 +3,6 @@ import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateSt
 import { useAppStore } from '@/stores/appStore';
 import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { loggers } from '@/utils/logger';
-import { escapeQqLine } from '@/utils/notificationRenderers';
 import i18n from '@/i18n';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 import {
@@ -221,6 +220,11 @@ async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessi
     ),
     scope,
   };
+}
+
+// Escape ASCII punctuation after report privacy filtering, before adding markup.
+function escapeQqLine(value: string): string {
+  return value.replace(/[!-/:-@\x5b-\x60{-~]/g, '\\$&');
 }
 
 /**

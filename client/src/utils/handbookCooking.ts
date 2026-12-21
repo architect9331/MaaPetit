@@ -5,6 +5,7 @@ import {
   type CookingApplianceId, type CuisineRecipe, type IngredientId,
 } from './cuisineRecipes';
 import { creatureById } from './handbookCreatures';
+import { getMaterialById, isMaterialAllowedForAppliance } from './materialPrices';
 import type { HandbookNames } from './handbook';
 
 interface RecipeDetails {
@@ -49,7 +50,8 @@ function pantryForItem(itemId: string, name: string, appliance?: CookingApplianc
 
 export function recipeUsesItem(recipe: CuisineRecipe, itemId: string) {
   if (!Object.prototype.hasOwnProperty.call(cookingItems, itemId)) return false;
-  if (recipe.appliance === 'juicer' && creatureById.get(itemId)?.kind === 'fish') return false;
+  const material = getMaterialById(Number(itemId));
+  if (material && !isMaterialAllowedForAppliance(material, recipe.appliance)) return false;
 
   const detail = cookingDetails[recipe.name];
   if (detail) return detail.slotItems.some((slot) => slot.includes(itemId));

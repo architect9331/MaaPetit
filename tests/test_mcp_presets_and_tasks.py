@@ -733,6 +733,16 @@ class McpApplyPresetTests(unittest.TestCase):
                     mcp_server.apply_preset({"page": "不存在的页", "preset": "DailyClaims"})
                 with self.assertRaisesRegex(mcp_server.ToolError, "mode"):
                     mcp_server.apply_preset({"page": "默认配置", "preset": "DailyClaims", "mode": "merge"})
+                for value in ("append", None):
+                    with self.subTest(mod=value):
+                        result = mcp_server.handle({
+                            "method": "tools/call",
+                            "params": {"name": "apply_preset", "arguments": {
+                                "page": "默认配置", "preset": "DailyClaims", "mod": value,
+                            }},
+                        })
+                        self.assertTrue(result["isError"], result)
+                        self.assertIn("mod", result["content"][0]["text"])
 
             self.assertEqual(cfg_path.read_bytes(), original_bytes)
             self.assertFalse(backups.exists())

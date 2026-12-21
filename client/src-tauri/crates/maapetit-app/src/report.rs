@@ -526,11 +526,10 @@ impl Text {
     fn efficiency(self, stats: &FishingReportStats) -> Option<String> {
         let (_, catches) = stats.counts();
         let (duration_secs, recorded) = stats.metric(Metric::Duration)?;
-        if catches == 0 || recorded != stats.sessions() || duration_secs < 30 {
+        if recorded != stats.sessions() {
             return None;
         }
-        let tenths =
-            ((catches as u128 * 36_000) + (duration_secs as u128 / 2)) / duration_secs as u128;
+        let tenths = hourly_tenths(catches, duration_secs);
         if tenths == 0 {
             return None;
         }
@@ -692,6 +691,8 @@ impl Text {
         self.recognition(stats, &mut details);
         if let Some(reason) = stats.stop().filter(|_| !progress) {
             let reason = match reason {
+                FishingStop::CatchLimit { count } if self.zh => format!("已钓够 {count} 条"),
+                FishingStop::CatchLimit { count } => format!("Catch target reached ({count})"),
                 FishingStop::Manual => self.get("手动停止", "Manually stopped").into(),
                 FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted").into(),
                 FishingStop::CoopEnergy => {
@@ -790,11 +791,38 @@ impl Text {
     }
 }
 
+fn hourly_tenths(catches: u64, seconds: u64) -> u128 {
+    if seconds < 30 {
+        return 0;
+    }
+    (u128::from(catches) * 36_000 + u128::from(seconds / 2)) / u128::from(seconds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Utc;
     use serde_json::{json, Value};
+
+    #[test]
+    fn hourly_rates_match_client() {
+        let cases: Vec<(u64, Option<u64>, u64)> = serde_json::from_str(include_str!(
+            "../../../../tests/fishingRates.json"
+        ))
+        .unwrap();
+        for (count, seconds, expected) in cases {
+            assert_eq!(
+                hourly_tenths(count, seconds.unwrap_or_default()),
+                u128::from(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn hourly_rate_handles_the_largest_ledger_count_without_wrapping() {
+        assert_eq!(hourly_tenths(u64::MAX, 30), u128::from(u64::MAX) * 1200);
+        assert_eq!(hourly_tenths(1, u64::MAX), 0);
+    }
 
     #[test]
     fn report_preference_precedes_system_and_falls_back_to_english() {
@@ -955,6 +983,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_last_settled_code_reaches_detailed_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("store.lock"), "").unwrap();
+        let report = RunReport::new(ReportOutcome::Completed, Trigger::Manual, 0, 180_000);
+        for code in ["catch_limit", "unknown"] {
+            let row = |id, end, label| json!({
+                "session_id": id, "mode": "coastal", "status": "completed",
+                "casts": 3, "catches": 3, "ended_at": end, "stop_reason": label,
+                "meta": {"maa_run_id": "target", "maa_task_id": 31}
+            });
+            let first = row("a", "2026-12-16T10:40:33Z", "体力耗尽");
+            let mut last = row("b", "2026-12-16T10:43:30Z", "local private diagnostic");
+            last["reason_code"] = json!(code);
+            last["reason_value"] = json!(3);
+            std::fs::write(
+                ledger.join("default.json"),
+                json!({"schema_version":1,"days":{"today":{"sessions":[last, first]}}}).to_string(),
+            )
+            .unwrap();
+            let stats = maapetit_account::fishing_report_stats(dir.path(), "target", &[31], None)
+                .await
+                .unwrap();
+            for (lang, expected) in [("zh-CN", "已钓够 3 条"), ("en-US", "Catch target reached (3)")] {
+                let (_, plain, markdown) =
+                    report.render_delivery(&Utc, Some(lang), true, true, Some(&stats), true);
+                for text in [plain, markdown.unwrap()] {
+                    assert_eq!(text.contains(expected), code == "catch_limit", "{text}");
+                    assert!(!text.contains("local private") && !text.contains("体力耗尽"));
+                    assert!(!text.contains("Stamina depleted"));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn timed_fishing_stop_appears_only_in_detailed_final_reports() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let ledger = root.join("config/fishing_stats");
@@ -1092,6 +1157,69 @@ mod tests {
                 let (_, body) =
                     report.render(&Utc, Some(language), detailed, include, Some(&stats));
                 assert!(!body.lines().any(|line| line == reason));
+            }
+        }
+    }
+
+    #[test]
+    fn scheduled_failure_never_promotes_unknown_labels_or_changes_plain_for_qq() {
+        let start = Utc
+            .with_ymd_and_hms(2026, 12, 31, 23, 59, 0)
+            .unwrap()
+            .timestamp_millis();
+        let unknown = BuiltinTask::named(
+            "claim_mail\ntoken=secret123456 https://example.invalid C:\\Private",
+        );
+        assert!(unknown.is_none());
+        let report = RunReport::new(
+            ReportOutcome::Failed,
+            Trigger::Schedule,
+            start,
+            start + 120_000,
+        )
+        .with_jobs(1, vec![], vec![ReportJob::new(1, unknown)]);
+        for (language, expected) in [
+            ("zh-CN", "【任务失败】定时 · 12-31"),
+            ("en-US", "Failed · Scheduled · 12-31"),
+        ] {
+            let render = |qq| report.render_delivery(&Utc, Some(language), true, true, None, qq);
+            let (title, plain, extra) = render(false);
+            assert!(extra.is_none());
+            assert_eq!(title, expected);
+            let (heading, body, markdown) = render(true);
+            assert_eq!((&heading, &body), (&title, &plain));
+            let markdown = markdown.unwrap();
+            assert!(markdown.starts_with("### "));
+            assert!(!plain.contains("**"));
+            for text in [&plain, &markdown] {
+                assert!(text.contains("01-01"));
+                assert!(text.contains("#1"));
+                for secret in ["claim_mail", "secret123456", "example.invalid", "Private"] {
+                    assert!(!text.contains(secret));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn failure_and_success_lists_have_independent_limits_in_both_formats() {
+        let jobs = |positions: std::ops::RangeInclusive<usize>| {
+            positions.map(|i| ReportJob::new(i, None)).collect()
+        };
+        let report = RunReport::new(ReportOutcome::Failed, Trigger::Manual, 0, 1000).with_jobs(
+            18,
+            jobs(7..=18),
+            jobs(1..=6),
+        );
+        for detailed in [true, false] {
+            let (_, plain, markdown) =
+                report.render_delivery(&Utc, Some("zh-CN"), detailed, false, None, true);
+            for text in [plain, markdown.unwrap()] {
+                let (failed, passed) = text.split_once("#7").unwrap();
+                assert!(failed.contains("#5（另 1 项）"));
+                assert!(!text.contains("#6"));
+                assert!(passed.contains("#16（另 2 项）"));
+                assert!(!text.contains("#17"));
             }
         }
     }

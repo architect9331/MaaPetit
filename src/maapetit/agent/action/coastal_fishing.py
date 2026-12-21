@@ -96,7 +96,7 @@ from maapetit.agent.coastal_vision import (
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import debug_hud, video_annotations
+from maapetit.agent import debug_hud, star_orders, video_annotations
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -249,6 +249,7 @@ class CoastalFishingAction(CustomAction):
         self._last_pier_bypass_mode: str = "2d_fallback"
         self._last_smooth_turn_net_yaw_dx: int = 0
 
+    @star_orders.patrol
     def run(self, context, argv):
         runtime = Runtime(context)
         fishing_vision = FishingVision(
@@ -275,6 +276,8 @@ class CoastalFishingAction(CustomAction):
             pier_bypass_mode = "contour_2d"
         always_sprint = bool(params.get("always_sprint", False))
         patrol_only = pier_shuttle_test or bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
+        if patrol_only:
+            star_orders.skip_patrol_test()
         shuttle_post_pass_s = max(0.8, min(12.0, float(params.get("shuttle_post_pass_s", 2.5))))
         if pier_shuttle_test:
             sampler = _NoopSampleCollector()
@@ -1241,6 +1244,21 @@ class CoastalFishingAction(CustomAction):
                         last_pitch_keep_at = last_loop_at
                         stall_grace_until = last_loop_at + 2.5
                         continue
+
+                if (not patrol_only and not contour_pier_active and not pier_seen_ticks
+                        and star_orders.pending() and is_idle_hud(fishing_vision, frame)):
+                    _sync_sprint(frame, now, want=False)
+                    _stop_walking()
+                    adapter.release()
+                    if star_orders.check(runtime, lambda img: is_idle_hud(fishing_vision, img), _footprints_account_key()):
+                        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        last_loop_at = task_time.monotonic()
+                        last_pitch_keep_at = last_loop_at
+                        stall_grace_until = last_loop_at + 2.5
+                    continue
 
                 # 5. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
                 if now - last_pitch_keep_at >= 6.0:

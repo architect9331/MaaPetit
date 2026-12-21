@@ -448,6 +448,7 @@ export default function AggregatorPage() {
     applySearchImmediate(search, preserved);
   };
   const published = (matches: AggregatorItem[]) => { setOverlay(matches.length ? { type: 'matches', items: matches } : null); void feed.load(true); };
+  const markingSoldOut = overlay?.type === 'confirm' && overlay.action.action === 'mark_consignment_sold_out';
   const compactBtn = `${buttonClass} mp-btn-sm`;
   const itemActions = (item: AggregatorItem, showCompletedInline = true, updateSeller?: (delta: number) => void) => {
     const id = String(item.id), ownerToken = owners[id], isBusy = busyKeys.some(key => key.endsWith(`:${id}`));
@@ -495,8 +496,19 @@ export default function AggregatorPage() {
       );
     }
     if (writable && channel === 'consignment' && activeStatus(item)) {
+      const ruleId = `consignment-sold-out-${id}`;
       actions.push(
-        <button key="sold-out" type="button" disabled={isBusy} className={compactBtn} onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}>{t('aggregator.soldOut')}</button>,
+        <button
+          key="sold-out"
+          type="button"
+          disabled={isBusy}
+          className={compactBtn}
+          aria-describedby={ruleId}
+          onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}
+        >{t('aggregator.soldOut')}</button>,
+        <p key="sold-out-rule" id={ruleId} className="order-last basis-full min-w-0 whitespace-normal text-xs leading-5 text-text-secondary">
+          {t('aggregator.soldOutRule')}
+        </p>,
       );
     }
     if (writable && channel === 'wanted') {
@@ -1120,7 +1132,28 @@ export default function AggregatorPage() {
         </div>
       </AggregatorDialog>
     )}
-    {overlay?.type === 'confirm' && <AggregatorDialog title={t('aggregator.confirmTitle')} busy={busyKeys.length > 0} onClose={() => setOverlay(null)} footer={<><button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => { const id = String(overlay.item.id); if (await run(`confirm:${id}`, overlay.action)) { if (overlay.action.action !== 'mark_consignment_sold_out') setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null); setOverlay(null); } }}>{t('common.confirm')}</button></>}><p className="text-sm text-text-secondary">{t('aggregator.confirmMessage', { name: itemName(overlay.item) })}</p></AggregatorDialog>}
+    {overlay?.type === 'confirm' && (
+      <AggregatorDialog
+        title={markingSoldOut ? t('aggregator.soldOut') : t('aggregator.confirmTitle')}
+        busy={busyKeys.length > 0}
+        onClose={() => setOverlay(null)}
+        footer={<>
+          <button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button>
+          <button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => {
+            const id = String(overlay.item.id);
+            if (await run(`confirm:${id}`, overlay.action)) {
+              if (!markingSoldOut) setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null);
+              setOverlay(null);
+            }
+          }}>{t('common.confirm')}</button>
+        </>}
+      >
+        <p className="text-sm text-text-secondary break-words">
+          {t(markingSoldOut ? 'aggregator.confirmSoldOut' : 'aggregator.confirmMessage', { name: itemName(overlay.item) })}
+        </p>
+        {markingSoldOut && <p className="text-sm text-text-secondary">{t('aggregator.soldOutRule')}</p>}
+      </AggregatorDialog>
+    )}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), { targetLabel: getItemAuthorName(item) || itemName(item), active: activeStatus(item) }) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}

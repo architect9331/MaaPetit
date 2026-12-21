@@ -1050,7 +1050,7 @@ class Exploration(Runtime):
             bg_note = "，支持后台收线" if not adapter.capture_requires_foreground else ""
             enabled_desc.append(f"自动提竿（咬钩自动收线 + 红线点按防断线{bg_note}）")
         if auto_eat_on:
-            enabled_desc.append("自动吃食物（饥饿值为 0 且已配置食物时按 Z）")
+            enabled_desc.append("自动吃食物（力气为 0 且已配置食物时按 Z）")
         if auto_jump_on:
             enabled_desc.append("自动跳跃（右侧黄色跳跃提示出现时自动按空格）")
         if auto_sprint_on:
@@ -2081,7 +2081,7 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("crafting", wall_time.monotonic(), acted=craft_acted)
 
-                # Share one orange gift-badge scan across Footprints & Encyclopedia (only when Tab HUD is hidden).
+                # Share one orange gift-badge scan across Footprints & Omnidex (only when Tab HUD is hidden).
                 ui_claim_due = (
                     self._collection_vision is not None
                     and claim_helpers is not None

@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
-import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
+import { inspectChannel } from '@/notifications/channel';
 import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
@@ -333,12 +333,11 @@ it('validates and summarizes ServerChan Max without exposing the SendKey', () =>
   const token = 'AbCdEfGhIjKlMnOpQrStUvWx';
   const key = `scx-475415-${token}`;
   expect(token).toHaveLength(24);
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: key })).toBe(true);
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: 'bad-key' })).toBe(false);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: key })).toEqual({ summary: undefined });
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: 'bad-key' })).toEqual({ issue: 'badSendKey' });
   expect(inspectChannel({ type: 'serverChanMax', sendKey: ` ${key} ` }))
     .toEqual({ summary: undefined });
   expect(inspectChannel({ type: 'serverChanMax', sendKey: '' })).toEqual({ issue: 'missing' });
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` })).toBe(true);
   expect(inspectChannel({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` }))
     .toEqual({ summary: undefined });
   for (const sendKey of [
@@ -352,7 +351,6 @@ it('validates and summarizes ServerChan Max without exposing the SendKey', () =>
     `scx-475415-${token.slice(0, 23)}`,
     `scx-475415-${token.slice(0, 23)}_`,
   ]) {
-    expect(isChannelConfigured({ type: 'serverChanMax', sendKey })).toBe(false);
     expect(inspectChannel({ type: 'serverChanMax', sendKey })).toEqual({ issue: 'badSendKey' });
   }
 });

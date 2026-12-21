@@ -63,9 +63,9 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
       }
     }
 
-    expect(cookingDetails['家常什锦饮'].slotItems.map((s) => s.length)).toEqual([270, 270]);
-    expect(cookingDetails['珍稀什锦饮'].slotItems.map((s) => s.length)).toEqual([88, 270]);
-    expect(cookingDetails['梦幻什锦饮'].slotItems.map((s) => s.length)).toEqual([40, 270]);
+    expect(cookingDetails['家常什锦饮'].slotItems.map((s) => s.length)).toEqual([202, 202]);
+    expect(cookingDetails['珍稀什锦饮'].slotItems.map((s) => s.length)).toEqual([55, 202]);
+    expect(cookingDetails['梦幻什锦饮'].slotItems.map((s) => s.length)).toEqual([21, 202]);
     // Coastal/shellfish & crops remain present in juicer mixed drinks
     expect(cookingDetails['家常什锦饮'].slotItems[0]).toContain('43029'); // 珠贝
     expect(cookingDetails['梦幻什锦饮'].slotItems[0][0]).not.toBe('41262'); // 非红鲑
@@ -287,5 +287,55 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
 
     const fishAndApple = findCraftableRecipes(['any_fish', 'apple'], 'ignore');
     expect(fishAndApple.craftable.some((r) => r.name === '梦幻什锦饮')).toBe(true);
+  });
+
+  it('takes only shellfish, eggs and milk among meat ingredients in the juicer', () => {
+    const meatDish = MATERIAL_PRICES.filter((m) => m.cookingTags?.includes('meat_dish'));
+    const allowed = meatDish.filter((m) => isMaterialAllowedForAppliance(m, 'juicer'));
+    const banned = meatDish.filter((m) => !isMaterialAllowedForAppliance(m, 'juicer'));
+    expect(allowed.every((m) => m.cookingTags!.some((tag) => ['shellfish', 'egg', 'milk'].includes(tag)))).toBe(true);
+    expect(allowed.length).toBe(14); // 贝类 12 种，加蛋、奶
+    for (const name of ['草鱼', '梭子蟹', '虎纹对虾', '波纹龙虾', '海胆', '海燕海星', '肉']) {
+      expect(banned.map((m) => m.name), name).toContain(name);
+    }
+    expect(banned.every((m) => isMaterialAllowedForAppliance(m, 'pot') && isMaterialAllowedForAppliance(m, 'oven'))).toBe(true);
+
+    const bannedIds = new Set(banned.map((m) => m.id));
+    for (const name of ['家常什锦饮', '珍稀什锦饮', '梦幻什锦饮'] as const) {
+      const recipe = findRecipe(name);
+      for (const slot of recipe.ingredients) {
+        const offered = [
+          ...getSlotCandidateMaterials(slot, recipe.appliance),
+          ...getSlotPricingMaterials(slot, recipe.appliance),
+        ];
+        expect(offered.filter((m) => bannedIds.has(m.id)).map((m) => m.name), name).toEqual([]);
+      }
+      const listed = cookingDetails[name].slotItems.flat();
+      expect(listed.filter((id) => bannedIds.has(Number(id))), name).toEqual([]);
+      expect(banned.filter((m) => recipeUsesItem(recipe, String(m.id))).map((m) => m.name), name).toEqual([]);
+    }
+    for (const name of ['珠贝', '蛋', '奶']) {
+      expect(cookingDetails['家常什锦饮'].slotItems[0], name).toContain(String(getMaterialByName(name)!.id));
+    }
+
+    // A juicer recipe without a cookingDetails entry falls back to tags
+    const synthetic: CuisineRecipe = { ...findRecipe('家常什锦饮'), id: '测试荤饮', name: '测试荤饮' };
+    expect(banned.filter((m) => recipeUsesItem(synthetic, String(m.id))).map((m) => m.name)).toEqual([]);
+  });
+
+  it('does not match juicer drinks from pantry picks the juicer rejects', () => {
+    const drinks = (picks: IngredientId[]) => {
+      const { craftable, almostReady } = findCraftableRecipes(picks, 'ignore');
+      return [...craftable, ...almostReady.map((item) => item.recipe)].filter((r) => r.appliance === 'juicer');
+    };
+    for (const pick of ['crab', 'shrimp', 'lobster', 'sea_urchin', 'any_seafood', 'meat'] as const) {
+      expect(isIngredientAllowedForAppliance(pick, 'juicer'), pick).toBe(false);
+      expect(isIngredientAllowedForAppliance(pick, 'pot'), pick).toBe(true);
+      expect(drinks([pick]), pick).toEqual([]);
+      expect(findCraftableRecipes([pick], 'ignore').craftable.some((r) => r.name === '家常什锦砂锅'), pick).toBe(true);
+    }
+    for (const pick of ['shellfish', 'egg'] as const) {
+      expect(drinks([pick]).some((r) => r.name === '家常什锦饮'), pick).toBe(true);
+    }
   });
 });

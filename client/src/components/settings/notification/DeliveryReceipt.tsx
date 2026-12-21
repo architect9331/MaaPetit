@@ -4,9 +4,8 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import type { ChannelDeliveryResult, DeliveryHistory, DeliveryStatus } from '@/stores/types';
 import { HelpTip } from '@/components/ui/HelpTip';
-import type { NotificationHistorySnapshot, NotificationRequest } from '@/notifications/delivery';
+import { deliveryStatuses, type NotificationHistorySnapshot, type NotificationRequest } from '@/notifications/delivery';
 
-const deliveryStatuses: DeliveryStatus[] = ['accepted', 'failed', 'partial', 'unknown', 'not_attempted'];
 const deliveryStatusPill: Record<DeliveryStatus, string> = {
   accepted: 'mp-pill-ok',
   failed: 'mp-pill-danger',

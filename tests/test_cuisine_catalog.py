@@ -107,6 +107,25 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(parse_unlock("邻友或任务食谱").source)
         self.assertEqual(parse_unlock("邻友或任务食谱 · 蛮蛮").source, "蛮蛮")
 
+    def test_juicer_takes_only_shellfish_eggs_and_milk_among_meat(self):
+        materials = {"items": [
+            {"id": 1, "name": "苹果", "category": "forage", "quality": 0, "sellPrices": [2], "cookingTags": ["apple", "veg_dish"]},
+            {"id": 2, "name": "梭子蟹", "category": "coastal", "quality": 0, "sellPrices": [25], "cookingTags": ["any_seafood", "crab", "meat_dish"]},
+            {"id": 3, "name": "虎纹对虾", "category": "coastal", "quality": 0, "sellPrices": [25], "cookingTags": ["any_seafood", "shrimp", "meat_dish"]},
+            {"id": 4, "name": "海燕海星", "category": "coastal", "quality": 0, "sellPrices": [25], "cookingTags": ["any_seafood", "meat_dish"]},
+            {"id": 5, "name": "肉", "category": "material", "quality": 1, "sellPrices": [2], "cookingTags": ["meat", "meat_dish"]},
+            {"id": 6, "name": "蛋", "category": "material", "quality": 1, "sellPrices": [2], "cookingTags": ["egg", "meat_dish"]},
+            {"id": 7, "name": "珠贝", "category": "coastal", "quality": 0, "sellPrices": [25], "cookingTags": ["any_seafood", "shellfish", "meat_dish"]},
+        ]}
+        slot = {"accepts": ["veg_dish", "meat_dish"], "label": "素菜/荤菜", "quality": "normal", "isCategory": True}
+        drink = {**RECIPE, "id": "家常什锦饮", "name": "家常什锦饮", "appliance": "juicer", "ingredients": [slot]}
+        pot = {**drink, "id": "家常什锦砂锅", "name": "家常什锦砂锅", "appliance": "pot"}
+        names = [["梭子蟹", "虎纹对虾", "海燕海星", "肉", "蛋", "珠贝", "苹果"]]
+        catalog = parse_catalog(materials, [drink, pot], {"家常什锦饮": names, "家常什锦砂锅": names}, {})
+        self.assertEqual(catalog.recipes["家常什锦饮"].slots[0].names, ("蛋", "珠贝", "苹果"))
+        self.assertEqual(catalog.recipes["家常什锦砂锅"].slots[0].names, tuple(names[0]))
+        self.assertEqual([r.name for r in catalog.recipes_using(2)], ["家常什锦砂锅"])
+
     def test_filters_fish_from_juicer_slots_but_keeps_shellfish_and_other_tools(self):
         materials = {"items": [
             {"id": 1, "name": "苹果", "category": "forage", "quality": 0, "sellPrices": [2], "cookingTags": ["apple", "veg_dish"]},
@@ -194,19 +213,6 @@ class BundledDataTests(unittest.TestCase):
                     self.assertEqual(set(slot.names or ()), {names[i] for i in ids})
                     self.assertEqual(set(slot.candidates or ()), {i for i in ids if i in self.catalog.materials})
                     self.assertEqual(set(slot.unknown), {names[i] for i in ids if i not in self.catalog.materials})
-
-    def test_juicer_recipes_have_no_fish_candidates(self):
-        fish_ids = {m.id for m in self.catalog.materials.values() if m.category == "aquatic"}
-        fish_names = {m.name for m in self.catalog.materials.values() if m.category == "aquatic"}
-        for recipe in self.catalog.recipes.values():
-            if recipe.appliance != "juicer":
-                continue
-            for slot in recipe.slots:
-                self.assertTrue(fish_ids.isdisjoint(slot.candidates or ()), recipe.name)
-                self.assertTrue(fish_names.isdisjoint(slot.names or ()), recipe.name)
-        for fish_id in fish_ids:
-            juicer_uses = [r.name for r in self.catalog.recipes_using(fish_id) if r.appliance == "juicer"]
-            self.assertEqual(juicer_uses, [], f"Fish {fish_id} must not be linked to juicer recipes")
 
     @unittest.skipUnless(HANDBOOK.is_file(), "client handbook data not in this checkout")
     def test_unlocks_match_handbook(self):

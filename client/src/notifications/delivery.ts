@@ -1,4 +1,5 @@
-export type DeliveryStatus = 'accepted' | 'failed' | 'partial' | 'unknown' | 'not_attempted';
+export const deliveryStatuses = ['accepted', 'failed', 'partial', 'unknown', 'not_attempted'] as const;
+export type DeliveryStatus = typeof deliveryStatuses[number];
 export type DeliveryPhase = 'validation' | 'token' | 'connect' | 'send' | 'response' | 'finished';
 export type SegmentState = 'not_started' | 'in_flight' | 'accepted' | 'rejected' | 'unknown';
 
@@ -13,6 +14,12 @@ export interface ChannelDeliveryResult {
   totalSegments: number | null;
   currentSegment: { index: number | null; state: SegmentState };
   safeErrorCode: string | null;
+}
+
+export type DeliveryTarget = Pick<ChannelDeliveryResult, 'type' | 'id'>;
+
+export function channelKey({ type, id }: DeliveryTarget) {
+  return JSON.stringify([type, id]);
 }
 
 export type HistorySource = 'completed' | 'failed' | 'stopped' | 'startFailed'

@@ -153,16 +153,23 @@ const COOKING_SLOT_MATERIALS = new Map<IngredientId, readonly MaterialPriceEntry
   }),
 );
 
-const FISH_INGREDIENT_TAGS: ReadonlySet<IngredientId> = new Set([
+/** 不能放进榨汁机的食材标签（游戏内实测；荤菜里贝类、蛋能放，奶本来就有榨汁机菜谱在用） */
+export const JUICER_BANNED_TAGS: ReadonlySet<IngredientId> = new Set([
   'any_fish',
   'freshwater_fish',
   'sea_fish',
+  'any_seafood',
+  'crab',
+  'shrimp',
+  'lobster',
+  'sea_urchin',
+  'meat',
 ]);
 
 /**
  * 判断材料是否允许放入指定厨具：
- * 游戏内鱼类（水生生物 `aquatic` 或鱼类标签 `any_fish` / `freshwater_fish` / `sea_fish`）不可放入榨汁机；
- * 贝类/海岸生物（如潮汐优格所需 `shellfish`）及其他厨具不受此限制。
+ * 榨汁机不收鱼类（水生生物 `aquatic`）、肉，以及贝类以外的海鲜；贝类带 `any_seafood` 标签，单独放行。
+ * 其他厨具不受限。
  */
 export function isMaterialAllowedForAppliance(
   entry: MaterialPriceEntry,
@@ -170,7 +177,8 @@ export function isMaterialAllowedForAppliance(
 ): boolean {
   if (appliance === 'juicer') {
     if (entry.category === 'aquatic') return false;
-    if (entry.cookingTags?.some((tag) => FISH_INGREDIENT_TAGS.has(tag))) return false;
+    if (entry.cookingTags?.includes('shellfish')) return true;
+    if (entry.cookingTags?.some((tag) => JUICER_BANNED_TAGS.has(tag))) return false;
   }
   return true;
 }

@@ -26,6 +26,8 @@
 
 顶层 `params` 应为对象，省略或传入 `null` 时按空对象处理。传入其他类型时，服务返回带有原请求 `id` 的 JSON-RPC 错误 `-32602`，并继续处理后续请求。
 
+`params.arguments` 的顶层参数名必须在该工具的 `inputSchema.properties` 中声明。即使值为 `null`，未知参数也会使调用在执行前返回 `isError: true`，不会写入配置或生成备份。例如，追加预设应传 `mode: "append"`，误写成 `mod` 会被拒绝。已声明的可选参数仍可传 `null` 以使用默认值。
+
 `tools/call` 内部发生的参数缺失、校验失败、软件正在运行或未知工具名，均通过 MCP 工具结果层的 `"isError": true` 返回可读中文提示，而不抛出 JSON-RPC 协议层 `error`。外部 AI 可直接将 `content[0].text` 转述给用户或据此修正调用参数。
 
 ```json
