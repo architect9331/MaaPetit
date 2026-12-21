@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Map, Value};
 
-use super::account_rules::valid_account_key;
-use super::redeem_codes::normalize_account_key;
+use super::account_rules::{normalize_account_key, valid_account_key};
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const SCHEMA_VERSION: u64 = 1;

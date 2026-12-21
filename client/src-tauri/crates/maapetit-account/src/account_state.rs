@@ -247,7 +247,7 @@ pub async fn read_album_sync(session: String) -> Result<Option<Value>, AlbumSync
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{account_rules::multi_account_stats_enabled_in,stats_query::delete_stats_account_in};
+    use crate::make_temp_root;
 
     #[test]
     fn album_sync_session_validation_requires_32_lowercase_hex_chars() {
@@ -315,107 +315,5 @@ mod tests {
         assert!(matches!(err, AlbumSyncError::InvalidData(_)));
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    use crate::make_temp_root;
-
-    #[test]
-    fn multi_account_stats_enabled_defaults_true_and_honors_false() {
-        let root = make_temp_root("toggle");
-        assert!(multi_account_stats_enabled_in(&root));
-
-        let cfg_dir = root.join("config");
-        std::fs::create_dir_all(&cfg_dir).unwrap();
-        let cfg_path = cfg_dir.join("mxu-MaaPetit.json");
-
-        std::fs::write(&cfg_path, r#"{"settings":{}}"#).unwrap();
-        assert!(multi_account_stats_enabled_in(&root));
-
-        std::fs::write(&cfg_path, r#"{"settings":{"multiAccountStats":true}}"#).unwrap();
-        assert!(multi_account_stats_enabled_in(&root));
-
-        std::fs::write(&cfg_path, r#"{"settings":{"multiAccountStats":false}}"#).unwrap();
-        assert!(!multi_account_stats_enabled_in(&root));
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn delete_stats_account_removes_ledgers_resets_current_uid_and_keeps_unrelated_state() {
-        let root = make_temp_root("delete_uid");
-        let fish_cn = root.join("config/fishing_stats/CN");
-        let harvest_cn = root.join("config/harvest_stats/CN");
-        std::fs::create_dir_all(&fish_cn).unwrap();
-        std::fs::create_dir_all(&harvest_cn).unwrap();
-
-        // Seed a bogus 6-digit OCR UID and a valid 9-digit sibling UID.
-        std::fs::write(fish_cn.join("102337.json"), r#"{"schema_version":1,"days":{}}"#).unwrap();
-        std::fs::write(fish_cn.join("102337275.json"), r#"{"schema_version":1,"days":{}}"#).unwrap();
-        std::fs::write(
-            harvest_cn.join("102337.json"),
-            r#"{"schema_version":1,"kinds":{"shore":{"days":{}},"insect":{"days":{}}}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            harvest_cn.join("102337275.json"),
-            r#"{"schema_version":1,"kinds":{"shore":{"days":{}},"insect":{"days":{}}}}"#,
-        )
-        .unwrap();
-
-        let state_path = root.join("config/account_state.json");
-        std::fs::write(
-            &state_path,
-            serde_json::to_vec_pretty(&json!({
-                "current_uid": "CN:102337",
-                "accounts": {
-                    "CN:102337": {
-                        "last_seen_at": "2026-12-16T08:00:00+08:00",
-                        "fishing_footprints_scheduled_claim": {"2026-12-16": true}
-                    },
-                    "CN:102337275": {
-                        "last_seen_at": "2026-12-16T09:00:00+08:00",
-                        "redeemed_codes": ["CODE_A"],
-                        "fishing_footprints_scheduled_claim": {"2026-12-16": true}
-                    }
-                }
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
-        // Reject default and invalid keys.
-        assert!(delete_stats_account_in(&root, "default").is_err());
-        assert!(delete_stats_account_in(&root, "CN:../etc").is_err());
-        assert!(delete_stats_account_in(&root, "").is_err());
-
-        // Delete bogus 6-digit UID.
-        let res = delete_stats_account_in(&root, "CN:102337").unwrap();
-        assert!(!fish_cn.join("102337.json").exists());
-        assert!(!harvest_cn.join("102337.json").exists());
-        assert!(fish_cn.join("102337275.json").is_file());
-        assert!(harvest_cn.join("102337275.json").is_file());
-        assert_eq!(res["fishing"]["selected_key"], "CN:102337275");
-        assert_eq!(res["harvest"]["selected_key"], "CN:102337275");
-
-        let state = read_json(&state_path).unwrap().unwrap();
-        assert!(state["current_uid"].is_null());
-        assert!(state["accounts"].get("CN:102337").is_none());
-        assert_eq!(state["accounts"]["CN:102337275"]["redeemed_codes"][0], "CODE_A");
-
-        // Deleting sibling UID removes its fishing/harvest files and fishing-only field,
-        // while preserving its redeemed_codes bucket.
-        let res2 = delete_stats_account_in(&root, "CN:102337275").unwrap();
-        assert!(!fish_cn.join("102337275.json").exists());
-        assert!(!harvest_cn.join("102337275.json").exists());
-        assert_eq!(res2["fishing"]["selected_key"], "default");
-        assert_eq!(res2["harvest"]["selected_key"], "default");
-
-        let state2 = read_json(&state_path).unwrap().unwrap();
-        assert_eq!(state2["accounts"]["CN:102337275"]["redeemed_codes"][0], "CODE_A");
-        assert!(state2["accounts"]["CN:102337275"]
-            .get("fishing_footprints_scheduled_claim")
-            .is_none());
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

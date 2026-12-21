@@ -7,9 +7,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::account_rules::valid_account_key;
-use maapetit_storage::read_json;
-use maapetit_storage::{get_app_data_dir, get_exe_directory, write_atomic};
+use super::account_rules::{normalize_account_key, valid_account_key};
+use maapetit_storage::{get_app_data_dir, get_exe_directory, read_json, write_atomic};
 
 pub const REDEEM_CODES_API_URL: &str = "https://petiti-planet.holyfox.net/api/codes";
 const CACHE_TTL_SECS: i64 = 10 * 60;
@@ -66,20 +65,6 @@ fn now_server_rfc3339() -> String {
         .with_timezone(&server_offset())
         .format("%Y-%m-%dT%H:%M:%S%:z")
         .to_string()
-}
-
-pub(crate) fn normalize_account_key(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "default" {
-        return "default".to_string();
-    }
-    if valid_account_key(trimmed) {
-        return trimmed.to_string();
-    }
-    if (6..=32).contains(&trimmed.len()) && trimmed.bytes().all(|c| c.is_ascii_digit()) {
-        return format!("CN:{trimmed}");
-    }
-    "default".to_string()
 }
 
 fn parse_rfc3339_ts(raw: Option<&str>) -> Option<i64> {
@@ -879,7 +864,6 @@ pub async fn set_redeem_code_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     use crate::make_temp_root;
 
     #[test]
