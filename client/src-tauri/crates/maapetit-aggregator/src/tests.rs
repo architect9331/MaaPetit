@@ -1537,6 +1537,13 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
                 m.calls.lock().unwrap().push(full.clone());
                 let path = uri.path();
                 let query = uri.query().unwrap_or("");
+                if path == "/api/shop/shop/items" {
+                    return Json(json!({
+                        "items": [{"item_name": "小麦种子", "codes": []}],
+                        "grouped": true,
+                        "pagination": {"total": 1, "page": 1, "limit": 100}
+                    })).into_response();
+                }
                 if path == "/petit-planet/api/planets/glenn" {
                     return Json(json!({
                         "items": [
@@ -1593,6 +1600,7 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
         axum::serve(listener, app).await.unwrap();
     });
     let mut s = AggregatorState::new(None).unwrap();
+    s.origin = origin.clone();
     s.gameta_origin = origin;
     s.client = reqwest::Client::builder()
         .no_proxy()
@@ -1605,6 +1613,36 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
         Ordering::Relaxed,
     );
     (Arc::new(s), mock)
+}
+
+#[test]
+fn switching_shop_regions_reuses_each_regions_cache() {
+    use AggregatorSource::{Cn, GametaAsia, GametaUs};
+    runtime(async {
+        let (s, mock) = gameta_mock_fixture().await;
+        for (source, expected) in [
+            (Cn, "network_fresh"),
+            (GametaUs, "network_fresh"),
+            (Cn, "memory_cache"),
+            (GametaAsia, "network_fresh"),
+            (GametaUs, "memory_cache"),
+            (GametaAsia, "memory_cache"),
+        ] {
+            let response = s
+                .fetch(AggregatorFetchRequest {
+                    endpoint: AggregatorEndpoint::ShopItems,
+                    source: Some(source),
+                    shop: (source == Cn).then_some(ShopQuery::Products),
+                    limit: Some(if source == Cn { 100 } else { 1000 }),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(response.source, expected, "{source:?}");
+            advance(&s, 10_000);
+        }
+        assert_eq!(mock.calls.lock().unwrap().len(), 3);
+    });
 }
 
 #[test]

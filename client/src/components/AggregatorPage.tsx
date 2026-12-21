@@ -1,3 +1,4 @@
+import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings } from './aggregator/CropPriceListings';
@@ -90,11 +91,6 @@ export default function AggregatorPage() {
   const market = marketFor(aggregatorSource);
   const visibleChannels = market.channels;
   const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
-  const openSourceSettings = () => {
-    const store = useAppStore.getState();
-    store.setSettingsTargetSection('aggregator');
-    store.setCurrentPage('settings');
-  };
   const { canReceiveAutomatically } = useWeixinSession();
   const [notificationConfigured, setNotificationConfigured] = useState<boolean | null>(null);
   const backendOS = useAppStore((state) => state.backendOS);
@@ -157,9 +153,8 @@ export default function AggregatorPage() {
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
-  useEffect(() => {
-    if (prevSourceRef.current === aggregatorSource) return;
-    prevSourceRef.current = aggregatorSource;
+  const resetForSource = useCallback((source: AggregatorSource) => {
+    prevSourceRef.current = source;
     setPage(1);
     setCrop('');
     setFlower('');
@@ -169,14 +164,16 @@ export default function AggregatorPage() {
     setExactShopTarget(null);
     setServerSearchFallback(false);
     setOverlay(null);
-  }, [aggregatorSource]);
+    setChannel(current => marketFor(source).channels.includes(current) ? current : 'shop');
+  }, []);
   useEffect(() => {
-    if (!visibleChannels.includes(channel)) {
-      setChannel('shop');
-      setFlower('');
-      setPage(1);
-    }
-  }, [visibleChannels, channel]);
+    if (prevSourceRef.current !== aggregatorSource) resetForSource(aggregatorSource);
+  }, [aggregatorSource, resetForSource]);
+  const switchSource = (source: AggregatorSource) => {
+    if (source === aggregatorSource) return;
+    resetForSource(source);
+    useAppStore.getState().setAggregatorSource(source);
+  };
   const useShopCatalog = channel === 'shop';
   const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
   const byName: SortField<LocalItemOrder> = {
@@ -808,12 +805,13 @@ export default function AggregatorPage() {
           icon={<Globe className="size-4 text-accent" />}
           showLabel
           collapseLabel
-          items={[
-            {
-              label: t('settings.aggregatorSource.switchTooltip'),
-              onSelect: openSourceSettings,
-            },
-          ]}
+          tooltip={t('settings.aggregatorSource.switchTooltip')}
+          items={AGGREGATOR_SOURCES.map(source => ({
+            id: source,
+            label: t(`settings.aggregatorSource.short.${source}`),
+            checked: source === aggregatorSource,
+            onSelect: () => switchSource(source),
+          }))}
         />
       }
       actions={
