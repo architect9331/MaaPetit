@@ -93,6 +93,34 @@ fn unique<T>(mut candidates: impl Iterator<Item = T>) -> Option<T> {
     let first = candidates.next()?;
     candidates.next().is_none().then_some(first)
 }
+/// Swap chains may change during resize. Compare display times across chains.
+pub fn cadence(dir: &Path, run: &Run) -> Result<()> {
+    let start = run.inputs.first().context("missing resize inputs")?.0;
+    let end = run.inputs.last().unwrap().0;
+    let presents = load(&dir.join("app.csv"))?;
+    ensure!(
+        presents.iter().any(|p| p.display() >= end),
+        "capture ended before resize"
+    );
+    let mut times: Vec<_> = presents
+        .iter()
+        .map(Present::display)
+        .filter(|t| (start..=end).contains(t))
+        .collect();
+    times.sort_unstable();
+    times.dedup();
+    ensure!(times.len() >= 2, "insufficient display events");
+    let gaps = times.windows(2).map(|w| w[1] - w[0]);
+    let fps = (times.len() - 1) as f64 * 1e6 / (times.last().unwrap() - times[0]) as f64;
+    let slow = gaps.clone().filter(|&gap| gap > 25_000).count();
+    let worst = gaps.max().unwrap() as f64 / 1000.;
+    println!(
+        "{} ms, {fps:.2} FPS, {slow} gaps >25 ms, worst {worst:.2} ms",
+        (end - start) / 1000
+    );
+    Ok(())
+}
+
 fn load(path: &Path) -> Result<Vec<Present>> {
     let mut reader = csv::Reader::from_path(path)?;
     let rows: Vec<Present> = reader.deserialize().collect::<csv::Result<_>>()?;

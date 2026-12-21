@@ -228,22 +228,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
             page.eval::<()>(r#"(async()=>{for(let i=0;i<8;i++){document.querySelector('button[aria-label$="侧边栏"]').click();await new Promise(r=>setTimeout(r,440))}})()"#)?;
         }
         _ => {
-            let isolated = scenario == "step";
-            let (count, period, lo, span) = if isolated {
-                (40, 93000, 1110., 130.)
-            } else {
-                (160, 16667, 950., 530.)
-            };
-            window.set((lo * scale).round() as i32)?;
-            sleep(Duration::from_millis(550));
-            let timer = Instant::now();
-            for i in 1..=count {
-                let width = ((lo + span * (1. - ((i % 80) as f64 / 40. - 1.).abs())) * scale)
-                    .round() as i32;
-                inputs.push((now(), width));
-                window.set(width)?;
-                sleep(Duration::from_micros(i * period).saturating_sub(timer.elapsed()));
-            }
+            inputs = resize(&window, scale, scenario == "step", 1)?;
         }
     }
     sleep(Duration::from_millis(250));
@@ -266,4 +251,54 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
         "PresentMon failed"
     );
     Ok(())
+}
+
+fn resize(window: &Window, scale: f64, isolated: bool, rate: u64) -> Result<Vec<(i64, i32)>> {
+    let mut inputs = Vec::new();
+    let (count, period, lo, span) = if isolated {
+        (40, 93000, 1110., 130.)
+    } else {
+        (160, 16667, 950., 530.)
+    };
+    window.set((lo * scale).round() as i32)?;
+    sleep(Duration::from_millis(550));
+    let timer = Instant::now();
+    for i in 1..=count * rate {
+        let width = ((lo + span * (1. - ((i % (80 * rate)) as f64 / rate as f64 / 40. - 1.).abs()))
+            * scale)
+            .round() as i32;
+        inputs.push((now(), width));
+        window.set(width)?;
+        sleep(Duration::from_micros(i * period / rate).saturating_sub(timer.elapsed()));
+    }
+    Ok(inputs)
+}
+
+/// Measure display cadence without opening a WebView debugging port.
+pub fn cadence(dir: &Path, rate: u64) -> Result<()> {
+    let target = Target::find()?;
+    let window = Window::open(&target)?;
+    // SAFETY: Window::open checked the process and window handle.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(window.0) };
+    ensure!(dpi != 0, "cannot determine window DPI");
+    fs::create_dir(dir)?;
+    let mut gpu = present(dir, "app", target.gpu, 8)?;
+    sleep(Duration::from_millis(850));
+    let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
+    let start = now();
+    let inputs = resize(&window, f64::from(dpi) / 96., false, rate)?;
+    let run = Run {
+        timing_only: true,
+        stall_ms: None,
+        target,
+        epoch_us,
+        start,
+        end: now(),
+        scenario: format!("cadence{}", rate * 60),
+        inputs,
+    };
+    drop(window);
+    ensure!(gpu.wait()?.success(), "PresentMon failed");
+    fs::write(dir.join("run.json"), serde_json::to_vec_pretty(&run)?)?;
+    crate::frames::cadence(dir, &run)
 }

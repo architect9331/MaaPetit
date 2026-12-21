@@ -82,3 +82,14 @@ cargo run --locked -- results/nav sidebar
 ## 区分提前确认与快速绘制
 
 运行 `trace_processor_shell query --format csv -f queries/ack.sql OUTPUT/profile.perfetto-trace`。在 Compositor 轨道按顺序配对提交与确认，借助 Surface 帧 ID 查 Viz 收到内容和首次聚合的时间。receive_to_ack_us 短也可能是因为 Viz 很快画完。ack_minus_first_use_us 为负才表示在聚合记录开始前收到 ACK，留出时间误差后再判断，未找到聚合时保持空值。ACK 没有帧 ID，要求轨道在录制开始时无在途帧、事件完整；查询排除观测到的重叠和多重 ACK，不能证明 Chromium 内部选择了哪个分支。
+
+## 只测窗口缩放的呈现节奏
+
+主桌面保持唯一的 mxu 开发窗口可见、非最大化，打开待测页面，按上文设置 PRESENTMON。无需调试端口或符号。用有 PresentMon 采集权限的终端在本目录运行。
+
+```powershell
+cargo run --locked -- results/normal cadence60
+cargo run --locked -- results/pressure cadence
+```
+
+两者都在 950–1480 DIP 间往返两次，目标分别为每秒 60 / 240 次同步 SetWindowPos。调用阻塞会延长总时长，故同时报告首末调用间隔。按输入时间窗内该 WebView2 GPU 进程的 PresentMon 显示时间排序，排除丢弃、合并相同时间戳，输出平均 FPS、超过 25 ms 的间隔次数和最长间隔。25 ms 是针对 60 Hz 的观察阈值。关闭其他浮窗以免混入别的交换链。显示事件不能证明每帧都采用了最新尺寸。原始数据在 app.csv 和 run.json。

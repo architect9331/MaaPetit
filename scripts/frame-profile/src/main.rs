@@ -15,6 +15,9 @@ fn main() -> Result<()> {
             .context("usage: frame-profile OUTPUT SCENARIO [PORT]")?,
     );
     let action = args.next().context("missing scenario")?;
+    if matches!(action.as_str(), "cadence" | "cadence60") {
+        return capture::cadence(&dir, if action == "cadence60" { 1 } else { 4 });
+    }
     if !matches!(action.as_str(), "symbols" | "export" | "timings") {
         capture::record(
             &dir,
