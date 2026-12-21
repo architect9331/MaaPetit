@@ -4,6 +4,7 @@ mod cdp;
 mod etw;
 mod frames;
 mod js;
+mod symbols;
 mod trace;
 use anyhow::{Context, Result};
 use std::{env, path::PathBuf};
@@ -14,22 +15,35 @@ fn main() -> Result<()> {
             .context("usage: frame-profile OUTPUT SCENARIO [PORT]")?,
     );
     let action = args.next().context("missing scenario")?;
-    if action == "export" {
-        let run: capture::Run = serde_json::from_slice(&std::fs::read(dir.join("run.json"))?)?;
-        let mut tl = trace::Timeline::default();
-        let pdb = PathBuf::from(args.next().context("missing Edge PDB path")?);
-        etw::cpu(&run, &dir, &pdb, &mut tl)?;
-        etw::graphics(&run, &dir, &mut tl)?;
-        let tid = frames::join(&run, &dir, &mut tl)?;
-        js::attach(&run, &dir, tid, &mut tl)?;
-        for (t, w) in &run.inputs {
-            tl.span("Input / SetWindowPos", *t, *t, format!("{w} px"));
+    if !matches!(action.as_str(), "symbols" | "export") {
+        capture::record(
+            &dir,
+            action.clone(),
+            args.next().unwrap_or_else(|| "19347".to_owned()).parse()?,
+        )?;
+        if env::var_os("PROFILE_SYMBOLS").is_none() {
+            return Ok(());
         }
-        return tl.write(&dir, run.start);
     }
-    capture::record(
-        &dir,
-        action,
-        args.next().unwrap_or_else(|| "19347".to_owned()).parse()?,
-    )
+    let run: capture::Run = serde_json::from_slice(&std::fs::read(dir.join("run.json"))?)?;
+    let mut tl = trace::Timeline::default();
+    if action == "symbols" {
+        return symbols::prepare(
+            &run,
+            &PathBuf::from(args.next().context("missing symbol cache directory")?),
+        );
+    }
+    let pdb = if action == "export" {
+        PathBuf::from(args.next().context("missing Edge PDB path")?)
+    } else {
+        PathBuf::from(env::var_os("PROFILE_SYMBOLS").unwrap()).join("msedge.dll.pdb")
+    };
+    etw::cpu(&run, &dir, &pdb, &mut tl)?;
+    etw::graphics(&run, &dir, &mut tl)?;
+    let tid = frames::join(&run, &dir, &mut tl)?;
+    js::attach(&run, &dir, tid, &mut tl)?;
+    for (t, w) in &run.inputs {
+        tl.span("Input / SetWindowPos", *t, *t, format!("{w} px"));
+    }
+    tl.write(&dir, run.start)
 }

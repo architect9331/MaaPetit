@@ -1,0 +1,55 @@
+# WebView2 帧分析
+
+Windows x64 下用 Rust 录制 MaaPetit 开发窗口。输出原生 Perfetto trace，沿用 Shapez Profiler 的 PerfSample 和调用栈表。各进程、线程和帧之间使用 QPC 时间轴。不依赖 Python，也不需要启动另一套前端。
+
+## 录制
+
+依赖 Rust、PowerShell 7、Windows Performance Toolkit 的 xperf、PresentMon 2.5.1 Console、LLVM 的 llvm-readobj、llvm-pdbutil 和 llvm-symbolizer，以及 Perfetto v59.1 trace_processor_shell。使用能运行 Windows sudo 的终端。xperf 需要内核录制权限。先结束自己正在跑的其他内核采集，工具在无法创建会话时会报错。
+
+在仓库根目录开一个终端，只对开发进程启用本机 WebView2 调试。调试端口允许本机调用页面能力，测完退出开发进程。
+
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19347'
+pnpm --dir client dev:app
+```
+
+打开要测的页面，保持开发窗口在前台、非最大化，关闭多余的开发窗口、浮窗和 DevTools。采集器选本会话中唯一的 mxu 主窗口、其 WebView2 子进程里工作集最大的 renderer，以及本会话工作集最大的 DWM。多 WebView 时检查 run.json 的进程号和页面。热更新后先完整重载并确认测试界面。
+
+第二个终端执行下面的命令。调整工具路径。每次录制使用新目录。
+
+```powershell
+Set-Location scripts/frame-profile
+$env:PRESENTMON = 'C:\Program Files\Intel\PresentMon\PresentMonConsoleApplication\PresentMon-2.5.1-x64.exe'
+$env:TRACE_PROCESSOR = (Get-ChildItem "$HOME/.local/share/perfetto/prebuilts/trace_processor_shell-*.exe" | Select-Object -First 1).FullName
+New-Item -ItemType Directory -Force results | Out-Null
+cargo run --locked -- results/first step
+cargo run --locked -- results/first symbols results/symbols
+$env:PROFILE_SYMBOLS = (Resolve-Path results/symbols).Path
+cargo run --locked -- results/first export "$env:PROFILE_SYMBOLS/msedge.dll.pdb"
+cargo run --locked -- results/drag resize
+cargo run --locked -- results/nav sidebar
+```
+
+首次 symbols 按本机 PE 的 CodeView 标识从微软公共符号服务器下载 PDB，Edge 文件可达数百 MB。导出时核对 GUID。运行时升级后换新缓存目录。如果已经有同版 PDB，直接设 PROFILE_SYMBOLS 指向缓存，录制会自动导出。缺失的系统符号保留模块和地址。导出历史录制需要保留对应版本的运行时二进制与符号。
+
+| 场景 | 操作 |
+|---|---|
+| step | 每隔 93 ms 改宽一次，共 40 次，用于隔离输入 |
+| resize | 以 60 次/秒为目标在 950–1480 逻辑像素之间往返，共 160 次，结束后恢复原始尺寸 |
+| sidebar | 在简体中文界面点击侧栏开关 8 次，间隔 440 ms |
+| manual | 保持原始窗口，记录约 4 秒手动交互 |
+
+## 阅读
+
+将 `profile.perfetto-trace` 拖进 Perfetto UI 或 Shapez Profiler 的原生查看器。搜索 `Frame path`、`CrRendererMain`、`Compositor`、`CrGpuMain`、`GPU /`、`V8 /`。点击 CPU 样本查看原生栈，V8 关联样本的标记带时间差。在 SQL 查询页用 queries 下的查询，或执行以下命令。
+
+```powershell
+& $env:TRACE_PROCESSOR query --format csv -f queries/phases.sql results/drag/profile.perfetto-trace
+```
+
+- `frames.csv` 的时间单位为微秒。seq 连接 renderer 的 Commit 与同进程 PipelineReporter。按 Swap 与 DXGI QPC 在 1.5 ms 内唯一匹配，再用同次显示时间在 250 µs 内唯一匹配 DWM。过滤未显示、次序异常和歧义记录。保留原有 Chromium 轨道，能复查未匹配帧。匹配率不能当成帧率。
+- `summary.csv` 为已匹配样本各列独立统计，P50、P95 使用排序后从零起的 floor(n × p) 元素。各阶段分位数不能相加。输入只在 step 的 90 ms 窗内有唯一请求时归因。连续缩放可能合帧，从 BeginMainFrame 起报，保留全部原始输入标记。
+- DWM GPU 完成作为排除显示尾段的近似终点。尾段仍可能有扫描输出准备等工作，无法保证全部是垂直同步等待。输入前的硬件时间和屏幕像素响应未测。这里测的是带追踪开销的开发版。
+- 主线程子阶段是 BeginMainFrame 内同名事件去重后的包含时间，可能相互重叠。零值不排除窗口消息处理时提前布局。GPU active 可跨 Present，不能与墙钟时间相加。
+- `js.cpuprofile` 是独立 V8 采样，JS 行号为开发服务器产物。CPU 栈中仅对含 V8 边界的主线程 ETW 样本追加 ±400 µs 内的最近 JS 样本，保留时间差。它是统计关联。D3D11、驱动栈为 CPU 侧调用，DMA 包为按队列上下文与提交号关联的调度区间，不代表每个着色器的独占执行时长。无法由 DMA 包反推某个像素或控件。
+- `cpu.etl` 和 `gpu.etl` 是全系统采样，可能含其他进程活动。浏览器 trace 也可能含页面数据和本机路径。结果和符号保存在忽略目录，勿上传原始采集物。异常强制终止后用 `xperf -loggers` 检查自己启动的 NT Kernel Logger 和 MaaDx。

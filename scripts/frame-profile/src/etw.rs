@@ -198,6 +198,7 @@ pub fn cpu(run: &Run, dir: &Path, pdb: &Path, out: &mut Timeline) -> Result<()> 
         if !image.is_file() {
             continue;
         }
+        crate::symbols::check(&image, &symbols_path)?;
         let table = symbols(&image, &symbols_path, addresses.into_keys().collect())?;
         eprintln!("{module}: {} resolved addresses", table.len());
         names.insert(module, table);
