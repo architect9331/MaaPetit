@@ -314,27 +314,14 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(cardHtml).toContain('data-vegetable-record="veg-2"');
     expect(cardHtml).toContain(i18n.t('aggregator.reportRiskAction'));
 
-    // Mobile (<768px) list view renders stacked rows without table overflow
+    // The crop list adapts to its container at every viewport size.
     fixture.view = 'list';
-    fixture.isMobile = true;
-    fixture.isBelowLg = true;
-    const mobileListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(mobileListHtml).toContain('data-aggregator-compact-list="true"');
-    expect(mobileListHtml).not.toContain('<table');
-
-    // Narrow desktop / tablet (768-1023px: isMobile=false, isBelowLg=true) also uses stacked rows instead of squeezing 4 table columns
-    fixture.isMobile = false;
-    fixture.isBelowLg = true;
-    const tabletListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(tabletListHtml).toContain('data-aggregator-compact-list="true"');
-    expect(tabletListHtml).not.toContain('<table');
-
-    // Desktop lg+ (>=1024px) preserves the full desktop table with min-w-[720px]
-    fixture.isMobile = false;
-    fixture.isBelowLg = false;
-    const desktopListHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(desktopListHtml).toContain('<table');
-    expect(desktopListHtml).toContain('min-w-[720px]');
+    const listHtml = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(listHtml).toContain('data-aggregator-list-row="vegetable_price"');
+    expect(listHtml).toContain('data-vegetable-record="veg-1"');
+    expect(listHtml).toContain('data-vegetable-record="veg-2"');
+    expect(listHtml).toContain(i18n.t('aggregator.reportRiskAction'));
+    expect(listHtml).not.toContain('<table');
   });
 
   it('keeps mobile search bar full-width on row 1 and aligns 768px wrapped toolbar to top', () => {

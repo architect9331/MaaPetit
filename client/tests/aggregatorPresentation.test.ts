@@ -105,7 +105,7 @@ describe('F-03 player grouping retains all original interactions', () => {
   it.each(['card', 'list'])('merges the same player in %s and keeps both per-item likes and own deletes', view => {
     fixture.channel = 'vegetable_price'; fixture.view = view; fixture.owners = { a: 'fixture-a', b: 'fixture-b' }; fixture.response = response('vegetable_prices', rows);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html.match(view === 'card' ? /<article/g : /<tr class=/g)).toHaveLength(2);
+    expect(html.match(/<article/g)).toHaveLength(2);
     expect(html).toContain(marketItemName('小麦', i18n.language));
     expect(html).toContain(marketItemName('辣椒', i18n.language));
     expect(html).toContain(marketItemName('水稻', i18n.language));
@@ -115,6 +115,18 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html.match(new RegExp(deleteLabel, 'g'))).toHaveLength(2);
     expect(html.match(new RegExp(`aria-label="${likeLabel}`, 'g'))).toHaveLength(3);
     expect(html).not.toContain('fixture-a'); expect(html).not.toContain('fixture-b');
+  });
+  it.each(['card', 'list'])('keeps the same crop price layout for both sources in %s', view => {
+    fixture.channel = 'vegetable_price';
+    fixture.view = view;
+    fixture.response = response('vegetable_prices', rows);
+    const domestic = renderToStaticMarkup(createElement(AggregatorPage));
+    fixture.source = 'gameta_asia';
+    const international = renderToStaticMarkup(createElement(AggregatorPage));
+    const prices = /<article[^>]*>.*?<\/dl>/g;
+    expect(international.match(prices)).toHaveLength(2);
+    expect(international.match(prices)).toEqual(domestic.match(prices));
+    expect(international).not.toContain('data-vegetable-record=');
   });
   it('preserves server order and all original record IDs after filtering/grouping', () => {
     const groups = mergeVegetablePlayers([...rows].reverse());

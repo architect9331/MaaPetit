@@ -19,7 +19,8 @@ export function CropPriceListings({ listings, view, seller, note }: {
       const { key, item, crops } = listing;
       const message = note(item, crops);
       return <article key={key} data-aggregator-card={card ? 'vegetable_price' : undefined}
-        className={card ? 'mp-card p-3 flex flex-col gap-2 min-w-0' : 'grid @[640px]:grid-cols-[1fr_16rem] items-center gap-4 px-3 py-2'}>
+        data-aggregator-list-row={!card ? 'vegetable_price' : undefined}
+        className={card ? 'mp-card p-3 flex flex-col gap-2 min-w-0' : 'grid @[640px]:grid-cols-[minmax(0,1fr)_minmax(16rem,36%)] items-center gap-x-6 gap-y-2 px-3 py-2'}>
         <div className="min-w-0 space-y-1.5">
           <dl className={card ? 'space-y-1' : 'grid grid-cols-[repeat(auto-fit,minmax(min(120px,100%),1fr))] gap-2'}>
             {crops?.map(({ crop, price }) => (

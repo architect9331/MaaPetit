@@ -577,9 +577,9 @@ export default function AggregatorPage() {
     }
     return localName(raw);
   };
-  const details = (item: AggregatorItem, crops: CropPrice[] | null, mode: AggregatorViewMode = view) => {
-    const note = meaningfulNote(item, crops);
-    const displayPrice = channel !== 'vegetable_price' ? getItemDisplayPrice(item) : null;
+  const details = (item: AggregatorItem, mode: AggregatorViewMode = view) => {
+    const note = meaningfulNote(item, null);
+    const displayPrice = getItemDisplayPrice(item);
     const shopTags = channel === 'shop' ? [item.catalog_category, item.catalog_quality].filter(Boolean) : [];
     const shopMeta = channel === 'shop' ? extractShopItemMetadata(item) : null;
     const classificationParts = shopMeta ? formatShopClassificationBadge(shopMeta) : [];
@@ -592,18 +592,14 @@ export default function AggregatorPage() {
       shopMeta && (shopMeta.colors.length > 0 || shopMeta.materials.length > 0 || shopMeta.styles.length > 0),
     );
     return <>
-      {crops && <div className="flex flex-wrap items-center gap-[5px] min-w-0">{crops.map(price => {
-        const singleCard = mode === 'card' && crops.length === 1;
-        return <span key={price.crop} className={`inline-flex items-center gap-1 h-6 px-2 rounded-xs border tabular-nums ${singleCard ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)]' : 'border-border bg-bg-canvas text-caption text-text-primary'}`}>{(mode === 'list' || crops.length > 1) && <span className="text-text-secondary">{localName(price.crop)}</span>}<strong className={singleCard ? 'text-reading font-bold text-accent leading-none' : 'text-body font-semibold text-accent leading-none'}>{price.price}</strong><span className="text-caption text-text-muted">{t('aggregator.currency')}</span></span>;
-      })}</div>}
-      {channel !== 'vegetable_price' && <div className="flex flex-wrap items-baseline gap-[5px] min-w-0">
+      <div className="flex flex-wrap items-baseline gap-[5px] min-w-0">
         {displayPrice !== null && <span className="inline-flex items-baseline gap-1 mr-2 text-body tabular-nums"><span className="text-text-secondary">{t('aggregator.price')}</span><strong className={mode === 'card' ? 'text-title font-bold text-accent' : 'text-reading font-bold text-accent'}>{displayPrice}</strong><span className="text-caption text-text-muted">{t('aggregator.currency')}</span></span>}
         <span className="inline-flex items-baseline gap-1 text-body text-text-secondary tabular-nums">{t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
         {(shopTags.length > 0 || classificationText) && <div className="flex flex-wrap gap-1 basis-full">
           {shopTags.map((tag, index) => <span key={index} className="mp-badge mp-badge-neutral">{catalogTagLabel(String(tag), t)}</span>)}
           {classificationText && <span className="mp-badge mp-badge-neutral">{classificationText}</span>}
         </div>}
-      </div>}
+      </div>
       {hasShopAttrs && shopMeta && (
         <div data-shop-item-attrs="true" className="flex flex-wrap items-center gap-1 min-w-0">
           {shopMeta.colors.map(color => {
@@ -672,8 +668,8 @@ export default function AggregatorPage() {
   const identity = (item: AggregatorItem, timestamp?: string, canVisit = activeStatus(item), cardActions?: ReactNode) => {
     const code = getItemStarCode(item), uid = getItemAuthorUid(item);
     const author = getItemAuthorName(item);
-    const showAuthor = author ? author !== code && author !== uid : !isExternalSource;
-    const stacked = view === 'card' && channel !== 'shop';
+    const showAuthor = author ? author !== code && author !== uid : !code && !uid;
+    const stacked = channel === 'vegetable_price' || (view === 'card' && channel !== 'shop');
     return <div className={stacked ? 'w-full min-w-0 space-y-2' : 'flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0'}>
       {(showAuthor || timestamp || (stacked && code && uid)) && (
         <div className="flex items-center gap-2 min-w-0 text-body text-text-secondary">
@@ -690,10 +686,24 @@ export default function AggregatorPage() {
       </div>
     </div>;
   };
-  const showActionColumn = channel !== 'consignment' || !isExternalSource || listings.some(({ item }) => !activeStatus(item));
-  const listingActions = (records: AggregatorItem[], showCompletedInline = true) => channel === 'vegetable_price'
-    ? <div className="space-y-1.5">{records.map((record, index) => <div key={String(record.id)} data-vegetable-record={String(record.id)} className={`flex flex-wrap items-center justify-between gap-1.5 ${index > 0 ? 'pt-1.5 border-t border-dashed border-border/70' : ''}`}>{records.length > 1 && <span className="text-xs font-medium text-text-secondary truncate max-w-[140px]">{parseCropsData(record.crops_data).map(price => localName(price.crop)).join(' / ') || localName(String(record.related_name ?? record.title ?? ''))}</span>}{itemActions(record, showCompletedInline)}</div>)}</div>
-    : itemActions(records[0], showCompletedInline);
+  const listingActions = (records: AggregatorItem[], showCompletedInline = true) => {
+    if (channel !== 'vegetable_price') return itemActions(records[0], showCompletedInline);
+    const rows = records.map(record => {
+      const actions = itemActions(record, showCompletedInline);
+      if (!actions) return null;
+      return <div key={String(record.id)} data-vegetable-record={String(record.id)}
+        className="flex flex-wrap items-center justify-between gap-1.5">
+        {records.length > 1 && <span className="text-xs font-medium text-text-secondary truncate max-w-[140px]">
+          {parseCropsData(record.crops_data).map(price => localName(price.crop)).join(' / ') || localName(String(record.related_name ?? record.title ?? ''))}
+        </span>}
+        {actions}
+      </div>;
+    });
+    return rows.some(Boolean) ? <div className="space-y-1.5">{rows}</div> : null;
+  };
+  const tableActions = view === 'list' && !isCompactList && channel !== 'vegetable_price'
+    ? listings.map(({ records }) => listingActions(records)) : [];
+  const showActionColumn = tableActions.some(Boolean);
   const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); };
   const hasActiveFilters = Boolean(search.trim() || debounced.trim() || crop || flower || habitat || hasShopFilters);
 
@@ -1011,13 +1021,13 @@ export default function AggregatorPage() {
             </section>
           )
         )
-          : isCropChannel && (view === 'card' || isExternalSource) ? (
+          : isCropChannel ? (
             <CropPriceListings listings={listings} view={view} note={meaningfulNote}
               seller={({ item, records }) => identity(item, formatItemTimestamp(item.published_at ?? item.created_at, feed.now),
-                records.some(activeStatus), isExternalSource ? undefined : listingActions(records, false))}
+                records.some(activeStatus), listingActions(records, false))}
             />
           )
-          : channel === 'shop' && (isExternalSource || displayResponse?.data.grouped || items[0]?.codes) ? <GlennShop items={items}
+          : channel === 'shop' && (displayResponse?.data.grouped || items[0]?.codes || items[0]?.gameta_catalog_item) ? <GlennShop items={items}
               key={`${aggregatorSource}:${displayResponse?.fetchedAt}`} renderSeller={(seller, update) => <>
                 <div className="min-w-0">
                   {identity(seller)}
@@ -1027,21 +1037,21 @@ export default function AggregatorPage() {
               </>} source={aggregatorSource} view={view}
               nameOf={itemName} actions={itemActions}
               renderCode={codeControl} />
-          : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records, crops }) => {
+          : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
-            const isSingleClosed = channel !== 'vegetable_price' && !activeStatus(item);
+            const isSingleClosed = !activeStatus(item);
             const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
             const actionsNode = listingActions(records, false);
             return <article key={key} data-aggregator-card={channel} className="mp-card @container mp-card-panel flex flex-col min-w-0 hover:border-border-strong transition-colors">
               <div className="flex-1 min-w-0 p-3 flex flex-col gap-2">
                 <div className="flex items-start gap-3 min-w-0">
-                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} language={i18n.language} />
+                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} />
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-start justify-between gap-1.5 min-w-0">
-                      <h3 className="font-semibold break-words line-clamp-2 lg:line-clamp-3 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
+                      <h3 className="font-semibold break-words line-clamp-2 lg:line-clamp-3 min-w-0 flex-1">{itemName(item)}</h3>
                       {(isMine || isSingleClosed) && <div className="flex items-center gap-1 shrink-0">{isMine && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}{isSingleClosed && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}</div>}
                     </div>
-                    {details(item, crops, 'card')}
+                    {details(item, 'card')}
                   </div>
                 </div>
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-1.5 min-w-0">
@@ -1050,20 +1060,20 @@ export default function AggregatorPage() {
               </div>
             </article>;
           })}</div>
-            : isCompactList ? <div data-aggregator-mobile-list="true" data-aggregator-compact-list="true" className="mp-card mp-card-panel w-full min-w-0 shrink-0 divide-y divide-border overflow-hidden">{listings.map(({ key, item, records, crops }) => {
+            : isCompactList ? <div data-aggregator-mobile-list="true" data-aggregator-compact-list="true" className="mp-card mp-card-panel w-full min-w-0 shrink-0 divide-y divide-border overflow-hidden">{listings.map(({ key, item, records }) => {
               const isMine = records.some(record => owners[String(record.id)]);
-              const isSingleClosed = channel !== 'vegetable_price' && !activeStatus(item);
+              const isSingleClosed = !activeStatus(item);
               const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
               const actionsNode = listingActions(records, false);
               return <div key={key} data-aggregator-list-row={channel} className="py-2 px-3 flex flex-col gap-1.5 min-w-0">
                 <div className="flex items-start gap-3 min-w-0">
-                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} language={i18n.language} />
+                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} />
                   <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                     <div className="flex items-start justify-between gap-1.5 min-w-0">
-                      <h3 className="font-bold text-heading leading-5 text-text-primary break-words line-clamp-2 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
+                      <h3 className="font-bold text-heading leading-5 text-text-primary break-words line-clamp-2 min-w-0 flex-1">{itemName(item)}</h3>
                       {(isMine || isSingleClosed) && <div className="flex items-center gap-1 shrink-0">{isMine && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}{isSingleClosed && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}</div>}
                     </div>
-                    {details(item, crops, 'list')}
+                    {details(item, 'list')}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1072,7 +1082,7 @@ export default function AggregatorPage() {
                 </div>
               </div>;
             })}</div>
-              : <div className="mp-card mp-card-panel w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col />{showActionColumn && <col className="w-[22%]" />}</colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th>{showActionColumn && <th className="r !pr-4">{t('aggregator.actions')}</th>}</tr></thead><tbody>{listings.map(({ key, item, records, crops }) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4 !py-1.5"><div className="flex items-start gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} language={i18n.language} /><div className="min-w-0 break-words pt-0.5"><div className="text-heading font-bold leading-5 text-text-primary">{crops ? crops.map(price => localName(price.crop)).join(' / ') : itemName(item)}</div><time className="block text-xs font-normal text-text-muted mt-1 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td className="!py-1.5">{identity(item, undefined, records.some(activeStatus))}</td><td className="space-y-1 !py-1.5">{details(item, crops, 'list')}</td>{showActionColumn && <td className="!pr-4 !py-1.5"><div className="flex justify-end">{listingActions(records)}</div></td>}</tr>)}</tbody></table></div>}
+              : <div className="mp-card mp-card-panel w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col />{showActionColumn && <col className="w-[22%]" />}</colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th>{showActionColumn && <th className="r !pr-4">{t('aggregator.actions')}</th>}</tr></thead><tbody>{listings.map(({ key, item, records }, index) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4 !py-1.5"><div className="flex items-start gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} /><div className="min-w-0 break-words pt-0.5"><div className="text-heading font-bold leading-5 text-text-primary">{itemName(item)}</div><time className="block text-xs font-normal text-text-muted mt-1 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td className="!py-1.5">{identity(item, undefined, records.some(activeStatus))}</td><td className="space-y-1 !py-1.5">{details(item, 'list')}</td>{showActionColumn && <td className="!pr-4 !py-1.5"><div className="flex justify-end">{tableActions[index]}</div></td>}</tr>)}</tbody></table></div>}
       </>
       )}
     </div>
