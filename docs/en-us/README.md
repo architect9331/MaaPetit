@@ -14,7 +14,7 @@ Practical setup and feature guides for *Petit Planet* PC players.
 - [Quick Start & Install](manual/quick-start.md): System requirements, full archive extraction, Visual C++ runtime setup, and first-launch checklist.
 - [Connection, Display & HDR](manual/connection.md): Window binding, 16:9 and 16:10 display profiles, Windows HDR FP16 tone mapping, focus-lost rules, and Administrator permissions.
 - [Features & Task Queue](manual/features/README.md): Built-in presets, single-task and queue controls, special actions, auto launch/close, schedules, and webhooks.
-  - [Daily Claims & Auto-Navigation](manual/features/daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar daily social rewards, gift codes, and 3D beacon navigation.
+  - [Daily Claims & Auto-Navigation](manual/features/daily.md): Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar daily social rewards, gift codes, and 3D beacon navigation.
   - [Auto-Fishing](manual/features/fishing.md): Coastal patrol, pond routes, and Galactic Bazaar arch bridge fishing modes, including golden-rim filters, radiant catch tracking, and auto-eat protection.
   - [Auto-Cooking](manual/features/cooking.md): Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling.
   - [Auto Tree Chopping](manual/features/tree-chopping.md): Chops trees along a white-line route; route layout and options.
@@ -33,7 +33,7 @@ Reference schemas for configuration files, pipeline nodes, and local AI tool int
 - [Protocol Overview](protocol/README.md): Scope and source locations of MaaPetit configuration and RPC contracts.
 - [Interface & Task Schema](protocol/interface-schema.md): Structure and full key reference for `interface.json`, `tasks/*.json`, and `options/*.json`.
 - [Pipeline & Model Spec](protocol/pipeline-schema.md): Node conventions under `resource/pipeline/`, registered custom actions/recognitions, and ONNX models.
-- [MCP Tool Protocol](protocol/mcp-protocol.md): JSON-RPC 2.0 stdio transport, all 12 tools, and write-safety rules for `src/maapetit/mcp.py`.
+- [MCP Tool Protocol](protocol/mcp-protocol.md): JSON-RPC 2.0 stdio transport, all 12 tools, and write-safety rules for `src/maapetit/mcp/`.
 
 ## Development
 
@@ -41,6 +41,7 @@ Architecture, build scripts, custom agent APIs, and pull request rules for contr
 
 - [Developer Overview](develop/README.md): Repository directory layout, pinned toolchain versions, and contributor reading order.
 - [Architecture](develop/architecture.md): Tauri/React/Rust desktop client, HDR CustomController, Python Agent, local web server, and telemetry privacy boundaries.
+- [Rhythm Challenge Audio Recognition](develop/rhythm-audio.md): reading the game audio capture, streaming A/W/D sound detection, chart and beat clock, vision chart alignment, NumPy signal processing, and the recording debug UI.
 - [Build & Packaging](develop/build.md): Windows x64 toolchain setup, `scripts/build.ps1` actions, locked runtimes, and local client sync.
 - [Custom Agent Guide](develop/custom-agent.md): Writing custom Actions and Recognitions, cooperative pause/timeout control, 3D navigation, and `ort_ctypes` inference.
 - [Game Audio Capture](develop/game-audio.md): The shared `GameAudioCapture`, process and system loopback, 20 ms audio blocks, and timestamp semantics.

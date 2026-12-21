@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 const TTL: Duration = Duration::from_secs(300);
 const LIMIT: usize = 256;
@@ -18,13 +19,13 @@ struct Seen {
 }
 
 impl Seen {
-    fn prune(&mut self, now: Instant, ttl: Duration) {
+    fn prune(&mut self, now: Instant) {
         while let Some(key) = self.order.front() {
             let Some(seen_at) = self.entries.get(key).copied() else {
                 self.order.pop_front();
                 continue;
             };
-            if now.saturating_duration_since(seen_at) < ttl {
+            if now.saturating_duration_since(seen_at) < TTL {
                 break;
             }
             let key = self.order.pop_front().unwrap_or_default();
@@ -32,14 +33,15 @@ impl Seen {
         }
     }
 
-    fn claim_at(&mut self, key: &str, now: Instant, ttl: Duration, limit: usize) -> bool {
-        self.prune(now, ttl);
+    fn claim(&mut self, key: &str) -> bool {
+        let now = Instant::now();
+        self.prune(now);
         if self.entries.contains_key(key) {
             return false;
         }
         self.entries.insert(key.to_string(), now);
         self.order.push_back(key.to_string());
-        while self.entries.len() > limit {
+        while self.entries.len() > LIMIT {
             if let Some(oldest) = self.order.pop_front() {
                 self.entries.remove(&oldest);
             } else {
@@ -60,44 +62,35 @@ pub fn claim_inbound(channel: &str, id: &str) -> bool {
         return true;
     }
     let key = format!("{channel}:{id}");
-    SEEN.lock()
-        .ok()
-        .is_none_or(|mut seen| seen.claim_at(&key, Instant::now(), TTL, LIMIT))
+    SEEN.lock().ok().is_none_or(|mut seen| seen.claim(&key))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn duplicate_inbound_message_is_rejected_until_ttl() {
-        let started = Instant::now();
+    #[tokio::test(start_paused = true)]
+    async fn duplicate_inbound_message_is_rejected_until_ttl() {
         let mut seen = Seen::default();
-        assert!(seen.claim_at("qq:m1", started, TTL, LIMIT));
-        assert!(!seen.claim_at("qq:m1", started + Duration::from_secs(1), TTL, LIMIT));
-        assert!(seen.claim_at(
-            "wechat:m1",
-            started + Duration::from_secs(1),
-            TTL,
-            LIMIT
-        ));
-        assert!(seen.claim_at("qq:m1", started + TTL, TTL, LIMIT));
+        assert!(seen.claim("qq:m1"));
+        tokio::time::advance(Duration::from_millis(299_999)).await;
+        assert!(!seen.claim("qq:m1"));
+        assert!(seen.claim("wechat:m1"));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(seen.claim("qq:m1"));
+        assert!(!seen.claim("wechat:m1"));
     }
 
-    #[test]
-    fn dedupe_keeps_a_bounded_window() {
-        let started = Instant::now();
+    #[tokio::test(start_paused = true)]
+    async fn dedupe_keeps_a_bounded_window() {
         let mut seen = Seen::default();
-        for index in 0..4 {
-            assert!(seen.claim_at(
-                &format!("qq:{index}"),
-                started + Duration::from_millis(index),
-                TTL,
-                2
-            ));
+        for index in 0..256 {
+            assert!(seen.claim(&format!("qq:{index}")));
         }
-        assert_eq!(seen.entries.len(), 2);
-        assert!(seen.claim_at("qq:0", started + Duration::from_secs(2), TTL, 2));
+        assert!(!seen.claim("qq:0"));
+        assert!(seen.claim("qq:256"));
+        assert!(!seen.claim("qq:1"));
+        assert!(seen.claim("qq:0"));
     }
 
     #[test]

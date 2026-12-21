@@ -2,15 +2,17 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileSheet } from '@/components/shell/MobileSheet';
-import { useDropdownPosition } from '@/components/ui/SelectDropdown';
+import { SelectDropdown, useDropdownPosition } from '@/components/ui/SelectDropdown';
 import { SwitchButton } from '@/components/FormControls';
 import { ScheduleButton } from '@/components/toolbar/ScheduleButton';
+import { SchedulePanel } from '@/components/SchedulePanel';
+import { useAppStore } from '@/stores/appStore';
 import cn from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import en from '@/i18n/locales/en-US';
 import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
-import { makeWorkbenchDom } from './stubs/workbenchDom';
+import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
 
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -39,6 +41,60 @@ async function render(element: React.ReactElement) {
   await React.act(async () => root.render(element));
   dom.flushFrames();
 }
+
+it('keeps local schedule edits without undoing other fields synced while the editor is open', async () => {
+  const { instances, activeInstanceId } = useAppStore.getState();
+  const policy = { id: 'p', name: 'Morning', enabled: false, weekdays: [1], times: ['06:45'] };
+  const flow = { id: 'a', name: 'A', selectedTasks: [], isRunning: false, schedulePolicies: [policy] };
+  useAppStore.setState({ instances: [flow], activeInstanceId: flow.id });
+  try {
+    await render(React.createElement(SchedulePanel, {
+      target: { instanceId: flow.id, editingPolicyId: policy.id }, onClose: vi.fn(),
+    }));
+    const buttons = () => dom.document.body.elements('button');
+    const byLabel = (label: string) => buttons().find(b => b.getAttribute('aria-label') === label)!;
+    await React.act(async () => { byLabel(`${en.common.delete} 06:45`).click(); });
+    const latest = { ...policy, name: 'Weekend', enabled: true, weekdays: [6] };
+    await React.act(async () => {
+      useAppStore.getState().updateInstance(flow.id, { schedulePolicies: [latest] });
+    });
+    expect(byLabel(en.schedule.weekdays[6]).getAttribute('aria-pressed')).toBe('true');
+    await React.act(async () => { buttons().find(b => b.textContent === en.schedule.savePolicyBtn)!.click(); });
+    expect(useAppStore.getState().getActiveInstance()?.schedulePolicies).toEqual([{ ...latest, times: [] }]);
+  } finally {
+    await React.act(async () => { useAppStore.setState({ instances, activeInstanceId }); });
+  }
+});
+
+it('keeps keyboard selection when the dropdown opens under a stationary mouse', async () => {
+  const onChange = vi.fn();
+  Object.assign(dom.document.defaultView, { innerWidth: 800, innerHeight: 600 });
+  // No scrolling or layout engine in the workbench DOM.
+  const createElement = dom.document.createElement.bind(dom.document);
+  dom.document.createElement = tag => Object.assign(createElement(tag), { querySelector: () => null });
+  await render(React.createElement(SelectDropdown, {
+    value: 'b',
+    options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C', disabled: true }],
+    onChange,
+  }));
+  const trigger = dom.document.body.elements('button')[0];
+  Object.assign(trigger, {
+    getBoundingClientRect: () => ({ top: 100, bottom: 132, left: 20, right: 160, width: 140 }),
+  });
+  const enter = () => React.act(async () => { trigger.dispatchEvent(new WorkbenchEvent('keydown', 'Enter')); });
+  const options = () => dom.document.body.elements('button').filter(b => b.getAttribute('role') === 'option');
+  await enter();
+  await React.act(async () => { options()[0].dispatchEvent(new WorkbenchEvent('mouseover')); });
+  expect(trigger.getAttribute('aria-activedescendant')).toBe(options()[1].getAttribute('id'));
+  await enter();
+  expect(onChange).not.toHaveBeenCalled();
+
+  await enter();
+  await React.act(async () => { options()[0].dispatchEvent(new WorkbenchEvent('mousemove')); });
+  await React.act(async () => { options()[2].dispatchEvent(new WorkbenchEvent('mousemove')); });
+  await enter();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('a');
+});
 
 describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
   it('uses aria-labelledby for JSX titles instead of falling back to common.close', async () => {

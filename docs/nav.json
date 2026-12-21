@@ -72,8 +72,8 @@
               "file": "manual/features/daily.md",
               "title": { "zh-cn": "日常领奖与自动寻路", "en-us": "Daily Claims & Auto-Navigation" },
               "description": {
-                "zh-cn": "飞件箱、活动中心、足迹手册、万象收藏、星空街市交游、兑换码与 3D 自动寻路。",
-                "en-us": "Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar, gift codes, and 3D navigation."
+                "zh-cn": "飞件箱、活动中心、络米足迹、万象收藏、星空街市交游、兑换码与 3D 自动寻路。",
+                "en-us": "Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar, gift codes, and 3D navigation."
               }
             },
             {
@@ -83,6 +83,15 @@
               "description": {
                 "zh-cn": "海岸巡逻、鱼塘沿线、星空街市绕桥三种模式，以及鱼影筛选、焕彩鱼获与自动进食。",
                 "en-us": "Coastal patrol, pond line-route, and Bazaar bridge fishing modes, plus target filters, radiant catches, and auto-eat."
+              }
+            },
+            {
+              "slug": "manual/features/beachcombing",
+              "file": "manual/features/beachcombing.md",
+              "title": { "zh-cn": "海岸巡逻自动赶海", "en-us": "Coastal Patrol Auto-Beachcombing" },
+              "description": {
+                "zh-cn": "沿浅滩外沿巡逻，捕捉虾、蟹、海胆、贝壳和龙虾，查看收获与停止原因。",
+                "en-us": "Patrol the outer edge of the shallows for shrimp, crabs, sea urchins, shells and lobsters. Review catches and stop reasons."
               }
             },
             {
@@ -206,8 +215,8 @@
           "file": "protocol/mcp-protocol.md",
           "title": { "zh-cn": "MCP 工具协议", "en-us": "MCP Tool Protocol" },
           "description": {
-            "zh-cn": "src/maapetit/mcp.py 的 JSON-RPC 2.0 通信、12 个工具参数与写入保护约束。",
-            "en-us": "JSON-RPC 2.0 stdio transport, all 12 tool schemas, and write-safety rules for src/maapetit/mcp.py."
+            "zh-cn": "src/maapetit/mcp/ 的 JSON-RPC 2.0 通信、12 个工具参数与写入保护约束。",
+            "en-us": "JSON-RPC 2.0 stdio transport, all 12 tool schemas, and write-safety rules for src/maapetit/mcp/."
           }
         }
       ]
@@ -232,6 +241,15 @@
           "description": {
             "zh-cn": "桌面端 Tauri/React/Rust、HDR CustomController、Python Agent、Web 服务与遥测边界。",
             "en-us": "Tauri/React/Rust client, HDR CustomController, Python Agent, web server, and telemetry boundaries."
+          }
+        },
+        {
+          "slug": "develop/rhythm-audio",
+          "file": "develop/rhythm-audio.md",
+          "title": { "zh-cn": "节奏挑战音频识别", "en-us": "Rhythm Challenge Audio Recognition" },
+          "description": {
+            "zh-cn": "接入游戏音频采集、A/W/D 音效流式检测、谱面与拍子时钟、NumPy 信号处理与录屏调试 UI。",
+            "en-us": "Reading the game audio capture, streaming A/W/D sound detection, chart and beat clock, NumPy signal processing, and the recording debug UI."
           }
         },
         {
@@ -284,8 +302,8 @@
           "file": "develop/cooking-framework.md",
           "title": { "zh-cn": "料理功能统一框架", "en-us": "Cooking Framework" },
           "description": {
-            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）。",
-            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned)."
+            "zh-cn": "料理功能共用的账号记录、工作台，以及在 Agent 分层框架上实现的扫描和做菜（部分仍是计划）；附采用重构版后可以删除的旧代码清单。",
+            "en-us": "The account record and workbench the cooking features share, and scanning and cooking on the Agent layered framework (partly still planned), with a list of the old code that can go once it is adopted."
           }
         },
         {
@@ -339,6 +357,7 @@
       "日常领奖与福利": "manual/features/daily",
       "3d-自动寻路": "manual/features/daily",
       "自动钓鱼": "manual/features/fishing",
+      "自动赶海": "manual/features/beachcombing",
       "三种模式如何选择": "manual/features/fishing",
       "通用钓鱼保护与选项": "manual/features/fishing",
       "自动做菜": "manual/features/cooking",
@@ -361,6 +380,7 @@
       "daily-claims--rewards": "manual/features/daily",
       "3d-auto-navigation": "manual/features/daily",
       "auto-fishing": "manual/features/fishing",
+      "auto-beachcombing": "manual/features/beachcombing",
       "auto-cooking": "manual/features/cooking",
       "safe-auto-cooking": "manual/features/cooking",
       "resident-assist": "manual/features/resident-assist",

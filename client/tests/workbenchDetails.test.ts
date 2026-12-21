@@ -8,8 +8,11 @@ import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
 import { islets } from '@/utils/handbookStarsea';
+import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { giftReactions } from '@/utils/cookingNeighborGifts';
+import { creatureById } from '@/utils/handbookCreatures';
 import i18n, { setLanguage } from '@/i18n';
-import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
+import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
@@ -144,6 +147,111 @@ describe('workbench detail navigation', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }), ['grid', 'list', 'creatureAlbum']],
+    ['starsea', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }), ['map', 'grid', 'list']],
+  ] as const)('shows the %s view switch as icons only, like the other handbooks', async (_name, element, views) => {
+    await render(element());
+    for (const view of views) {
+      const label = i18n.t(`handbook.${view}`);
+      const entry = buttons().find((b) => b.getAttribute('aria-label') === label);
+      expect(entry, label).toBeDefined();
+      expect(text(entry!), label).toBe('');
+      expect(entry!.getAttribute('data-mp-tooltip')).toBe(label);
+    }
+  });
+
+  it('offers to clear the stock only when it holds a flower the shop does not sell', async () => {
+    let saved = JSON.stringify({ 'moon_rose:pink': 3 });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === 'maapetit-flower-inventory-v1' ? saved : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    const clear = () => buttons().some((entry) => entry.getAttribute('data-flower-stock-clear') !== null);
+    await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose }));
+    expect(clear()).toBe(false);
+    await React.act(async () => root.unmount());
+    const { createRoot } = await import('react-dom/client');
+    root = createRoot(dom.document.body.appendChild(dom.document.createElement('div')) as unknown as HTMLElement);
+    saved = JSON.stringify({ 'moon_rose:pink': 3, 'moon_rose:mauve': 2 });
+    await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose }));
+    expect(clear()).toBe(true);
+  });
+
+  it('fills a flower\'s stock on its card and counts it as collected', async () => {
+    await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose }));
+    const card = () => dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'mauve')!;
+    const toggle = () => card().elements('button').find((entry) => entry.getAttribute('data-flower-collected') !== null)!;
+    const chip = () => card().elements('button').find((entry) => entry.getAttribute('data-flower-stock') !== null)!;
+    expect([toggle().getAttribute('aria-pressed'), chip().getAttribute('data-flower-stock')]).toEqual(['false', '0']);
+    await click(chip());
+    const input = card().elements('input').find((entry) => entry.getAttribute('data-flower-stock-input') !== null)!;
+    expect(input).toBeDefined();
+    await React.act(async () => {
+      input.input('3');
+      input.dispatchEvent(new WorkbenchEvent('keydown', 'Enter'));
+    });
+    dom.flushFrames();
+    expect([toggle().getAttribute('aria-pressed'), text(chip())]).toEqual(['true', '×3']);
+    // The icon toggles the collection on its own; the stock stays.
+    await click(toggle());
+    expect([toggle().getAttribute('aria-pressed'), text(chip())]).toEqual(['false', '×3']);
+    // Three mauve make a self cross: it is listed under what the stock can pair now.
+    const stockToggle = buttons().find((entry) => entry.getAttribute('data-flower-stock-toggle') !== null)!;
+    expect(text(stockToggle)).toMatch(/手头能配 [1-9]/);
+    await click(stockToggle);
+    const list = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-flower-stock-list') !== null);
+    expect(list?.textContent).toContain('×2');
+  });
+
+  it('marks shop flowers unlimited and searches their seed in the aggregator', async () => {
+    const onSearchAggregator = vi.fn();
+    await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose, onSearchAggregator }));
+    // 粉月季 is sold at Glenn's Goods: its corner shows ∞ and has no stock to fill in.
+    const card = dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'pink')!;
+    const badge = card.elements('span').find((entry) => entry.getAttribute('data-flower-stock') === 'unlimited');
+    expect(text(badge!)).toBe('∞');
+    expect(card.elements('button').some((entry) => entry.getAttribute('data-flower-stock') !== null)).toBe(false);
+    // The search button sits right of the 「格连商店」 caption on the card itself; flowers not sold there have none.
+    const mauve = dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'mauve')!;
+    expect(mauve.elements('button').some((entry) => entry.getAttribute('data-flower-shop-search') !== null)).toBe(false);
+    const search = card.elements('button').find((entry) => entry.getAttribute('data-flower-shop-search') !== null)!;
+    expect(search.getAttribute('data-flower-shop-search')).toBe('粉月季种子');
+    await click(search);
+    expect(onSearchAggregator).toHaveBeenCalledWith('粉月季种子');
+    // The button replaces the 「格连商店」 caption on the card.
+    expect(card.textContent).not.toContain('格连商店');
+  });
+
+  it.each([
+    ['crop', () => React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }), 'markPlanted', null],
+    ['neighbor', () => React.createElement(NeighborWorkbenchModal, { open: true, onClose }), 'markMet', null],
+    ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose }), 'markOwned', null],
+    ['creature page', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markOwned', null],
+    ['starsea', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'grid'],
+    ['starsea list', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'list'],
+    ['starsea page', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markVisited', 'grid'],
+  ] as const)('marks a %s card by clicking its icon, with no corner checkmark', async (_name, element, mark, view) => {
+    await render(element());
+    if (view) await click(buttons().find((entry) => entry.getAttribute('aria-label') === i18n.t(`handbook.${view}`))!);
+    const prefix = `${i18n.t(`handbook.${mark}`)} · `;
+    const label = buttons().find((entry) => entry.getAttribute('aria-label')?.startsWith(prefix))!.getAttribute('aria-label');
+    const icon = () => buttons().find((entry) => entry.getAttribute('aria-label') === label)!;
+    expect([icon().getAttribute('aria-pressed'), icon().getAttribute('data-collect-icon')]).toEqual(['false', 'no']);
+    await click(icon());
+    expect([icon().getAttribute('aria-pressed'), icon().getAttribute('data-collect-icon')]).toEqual(['true', 'yes']);
+    // The icon is the only toggle on the card, and a line above the cards says how it works.
+    expect(buttons().filter((entry) => entry.getAttribute('aria-label') === icon().getAttribute('aria-label'))).toHaveLength(1);
+    const hint = dom.document.body.elements('p').find((entry) => entry.getAttribute('data-collect-icon-hint') !== null);
+    expect(hint).toBeDefined();
+    // The line sits above the cards, not in the first cell of their grid: what holds the card
+    // next to it holds every card.
+    let holder: WorkbenchElement = icon();
+    while (holder.parentNode !== hint!.parentNode) holder = holder.parentNode as WorkbenchElement;
+    expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
+  });
+
   it('mounts and removes the crop detail back button on repeated opens', async () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     expectBackCount(0);
@@ -233,9 +341,72 @@ describe('cooking ingredient card reverse lookup', () => {
   });
 });
 
+describe('cooking handbook filter by neighbor', () => {
+  it('shows the dishes a neighbor reacts to, split by reaction, and clears back to all recipes', { timeout: 20_000 }, async () => {
+    await render(React.createElement(CookingWorkbenchModal, { open: true, onClose }));
+    const cards = () => dom.document.body.elements('article');
+    const toggle = dom.document.body.elements('button').find((entry) => entry.getAttribute('data-cooking-filters-toggle') !== null)!;
+    await click(toggle);
+    const option = dom.document.body.elements('button').find((entry) => entry.getAttribute('data-neighbor-option') === 'harpeno')!;
+    const any = CUISINE_RECIPES.filter((recipe) => giftReactions(recipe, 'harpeno').length > 0).length;
+    expect(text(option)).toContain(String(any));
+    await click(option);
+    expect(cards()).toHaveLength(any);
+    await click(button(new RegExp(`^${i18n.t('handbook.love')}\\s*1$`)));
+    expect(cards().map(text)).toEqual([expect.stringContaining('卡拉红汁炖肉')]);
+    await click(option);
+    expect(cards()).toHaveLength(165);
+  });
+});
+
 describe('starsea creature references', () => {
   const creatureSection = () => dom.document.body.elements('section').find((section) =>
     section.elements('h3').some((heading) => text(heading) === i18n.t('handbook.isletCreatures')))!;
+
+  it('shows which creatures on an islet are caught, from the creature record', async () => {
+    const islet = islets.find((entry) => entry.creatures.fish.length > 1)!;
+    const [first] = islet.creatures.fish.map(String);
+    const stored = new Map([['maapetit-creature-owned-v1', JSON.stringify([first])]]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    });
+    await render(React.createElement(StarseaWorkbenchModal, { open: true, onClose, initialIsletId: islet.id }));
+    const cards = creatureSection().elements('article');
+    expect(cards.find((entry) => entry.getAttribute('data-creature-id') === first)?.getAttribute('data-creature-caught')).toBe('yes');
+    expect(cards.filter((entry) => entry.getAttribute('data-creature-caught') === 'yes').length).toBeGreaterThan(0);
+    expect(cards.some((entry) => entry.getAttribute('data-creature-caught') === 'no')).toBe(true);
+    await click(button(BACK));
+    const gridCard = dom.document.body.elements('article').find((entry) =>
+      entry.elements('span').some((span) => text(span) === islet.names['zh-CN']));
+    const uniqueCount = new Set(Object.values(islet.creatures).flat().map(String)).size;
+    expect(gridCard && text(gridCard)).toContain(`生物收集 1 / ${uniqueCount}`);
+
+    // The Starsea page only reads the creature record; it never writes it.
+    expect(stored.get('maapetit-creature-owned-v1')).toBe(JSON.stringify([first]));
+  });
+
+  it('keeps the list\'s creatures column to the numbers, with the wording as its tooltip', async () => {
+    const islet = islets.find((entry) => entry.creatures.fish.length > 1)!;
+    const [first] = islet.creatures.fish.map(String);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === 'maapetit-creature-owned-v1' ? JSON.stringify([first]) : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    await render(React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page', initialIsletId: islet.id }));
+    await click(buttons().find((entry) => entry.getAttribute('aria-label') === i18n.t('handbook.list'))!);
+    const cells = () => dom.document.body.elements('div').filter((entry) => entry.getAttribute('data-islet-caught') !== null);
+    const known = new Set(Object.values(islet.creatures).flat().map(String).filter((id) => creatureById.has(id))).size;
+    const cell = cells().find((entry) => entry.getAttribute('data-islet-caught') === islet.id)!;
+    expect([text(cell), cell.getAttribute('data-mp-tooltip')]).toEqual([`1 / ${known}`, `生物收集 1 / ${known}`]);
+    // An islet with nothing the creature handbook can register shows a dash.
+    for (const entry of cells()) {
+      const target = islets.find(({ id }) => id === entry.getAttribute('data-islet-caught'))!;
+      if (!Object.values(target.creatures).flat().some((id) => creatureById.has(String(id)))) expect(text(entry)).toBe('—');
+    }
+  });
 
   it.each(islets)('renders every source reference under its group on $id', async (islet) => {
     const onJumpToCreature = vi.fn();
@@ -246,12 +417,18 @@ describe('starsea creature references', () => {
     const sourceCount = Object.values(islet.creatures).flat().length;
     const section = creatureSection();
     const cards = section.elements('article');
-    expect.soft(text(button(/^生物条目/))).toBe(`生物条目 ${sourceCount} ↓`);
+    // The summary button jumps to the creatures with their collection progress.
+    const registered = new Set(Object.values(islet.creatures).flat().map(String).filter((id) => creatureById.has(id))).size;
+    expect.soft(text(button(/^生物收集/))).toBe(`${registered ? `生物收集 0 / ${registered}` : i18n.t('handbook.isletCaughtNone')} ↓`);
     expect.soft(cards).toHaveLength(sourceCount);
     for (const [group, label] of groups) {
       const ids = islet.creatures[group].map(String);
       if (!ids.length) continue;
-      const heading = section.elements('h4').find((entry) => text(entry) === `${i18n.t(`handbook.labels.${label}`)} (${ids.length})`);
+      // Nothing is caught in a fresh record, so every group reads 0 of what the creature
+      // handbook can register (once each); a group with none of those shows no count.
+      const known = new Set(ids.filter((id) => creatureById.has(id))).size;
+      const title = i18n.t(`handbook.labels.${label}`) + (known ? ` (0/${known})` : '');
+      const heading = section.elements('h4').find((entry) => text(entry) === title);
       expect.soft(heading, group).toBeDefined();
       if (!heading) continue;
       const entries = (heading.parentNode as WorkbenchElement).elements('article');
@@ -262,7 +439,8 @@ describe('starsea creature references', () => {
     await click(button(BACK));
     const gridCard = dom.document.body.elements('article').find((entry) =>
       entry.elements('span').some((span) => text(span) === islet.names['zh-CN']));
-    expect.soft(gridCard && text(gridCard)).toContain(`生物条目 ${sourceCount}`);
+    const knownCount = new Set(Object.values(islet.creatures).flat().map(String).filter((id) => creatureById.has(id))).size;
+    expect.soft(gridCard && text(gridCard)).toContain(knownCount ? `生物收集 0 / ${knownCount}` : i18n.t('handbook.isletCaughtNone'));
   });
 
   it.each([
@@ -277,6 +455,8 @@ describe('starsea creature references', () => {
     expect(section.elements('article')).toHaveLength(knownCount + 1);
     const card = section.elements('article').find((entry) => entry.getAttribute('data-creature-id') === id)!;
     expect(text(card)).toContain('贝壳');
+    // The creature handbook cannot register it, so it is never shown as not yet caught.
+    expect(card.className).not.toContain('grayscale');
     expect(text(card)).toContain(`未收录于生物图鉴 · 原始 ID #${id}`);
     expect(card.elements('button')).toHaveLength(0);
     expect(card.elements('a')).toHaveLength(0);
@@ -347,7 +527,7 @@ describe('creature planner workbench navigation', () => {
 describe('creature album layout', () => {
   it('switches layouts, marks collection progress and opens details from a game slot', async () => {
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
-    await click(button(i18n.t('handbook.creatureAlbum')));
+    await click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t('handbook.creatureAlbum'))!);
     expect(dom.document.body.elements('details')).toHaveLength(27);
     expect(dom.document.body.elements('nav')).toHaveLength(0);
     expect(button(i18n.t('handbook.albumDetailed')).getAttribute('aria-pressed')).toBe('true');
@@ -378,5 +558,50 @@ describe('creature album layout', () => {
     await click(buttons().find((b) => b.getAttribute('aria-label') === i18n.t('handbook.grid'))!);
     expect(dom.document.body.elements('details')).toHaveLength(0);
     expect(dom.document.body.elements('article')).toHaveLength(36);
+  });
+});
+
+describe('starsea creature progress', () => {
+  it('counts only what the creature handbook can register, so every islet can be completed', async () => {
+    const { caughtProgress } = await import('@/components/StarseaWorkbenchModal');
+    const { getIsletCreatureIds } = await import('@/utils/handbookStarsea');
+    const all = new Set([...creatureById.keys(), '42015', '42016']);
+    for (const islet of islets) {
+      const progress = caughtProgress(getIsletCreatureIds(islet), all);
+      expect(progress.caught, islet.id).toBe(progress.count);
+    }
+    const byId = (id: string) => caughtProgress(getIsletCreatureIds(islets.find((islet) => islet.id === id)!), all);
+    expect(byId('bluehole-cliffs')).toEqual({ caught: 10, count: 10 });
+    expect(byId('duskshore')).toEqual({ caught: 0, count: 0 });
+  });
+});
+
+describe('neighbor gift tags', () => {
+  it('opens the full item list from a tag card and keeps plain cards for tags without a list', async () => {
+    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
+    const tagButtons = buttons().filter((entry) => entry.getAttribute('data-gift-tag'));
+    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '拖鞋']);
+
+    await click(tagButtons[2]);
+    const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋');
+    expect(peek).toBeDefined();
+    expect(text(peek!)).toContain('简单人字拖');
+    const source = peek!.elements('p').find((entry) => entry.getAttribute('data-gift-tag-source'));
+    expect(source?.getAttribute('data-gift-tag-source')).toBe('wiki');
+    expect(text(source!)).toContain('15');
+
+    await escape();
+    expect(dom.document.body.elements('div').some((entry) => entry.getAttribute('data-gift-tag-peek'))).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('names every item in the current language, falling back to the market names', async () => {
+    setLanguage('en-US');
+    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
+    await click(buttons().find((entry) => entry.getAttribute('data-gift-tag') === '拖鞋')!);
+    const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋')!;
+    const names = peek.elements('li').map(text);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((name) => /\p{Script=Han}/u.test(name))).toEqual([]);
   });
 });

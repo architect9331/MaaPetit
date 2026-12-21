@@ -21,6 +21,7 @@ import { ModalPortal } from './ui/Modal';
 import { SwitchButton } from './FormControls';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ScheduleReset } from './ScheduleReset';
+import { resolveSchedulePanel, type SchedulePanelTarget } from './toolbar/schedule';
 import { SelectDropdown, isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
 import { MobileSheet } from './shell/MobileSheet';
 
@@ -331,61 +332,55 @@ export function ScheduleQuickPopover({
 }
 
 interface SchedulePanelProps {
-  instanceId: string;
+  target: SchedulePanelTarget;
   onClose: () => void;
-  /** When set (desktop 02e flow), opens Artideck hairline single-policy editor modal. */
-  editingPolicyId?: string | 'new' | null;
 }
 
 /** Artideck 02e single-policy hairline edit modal */
-function SinglePolicyEditorModal({
-  instanceId,
-  editingPolicyId,
-  onClose,
-}: {
-  instanceId: string;
-  editingPolicyId: string | 'new';
-  onClose: () => void;
-}) {
+function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
   const { t } = useTranslation();
-  const { instances, updateInstance, confirmBeforeDelete } = useAppStore();
-  const instance = instances.find((i) => i.id === instanceId);
-  const policies = instance?.schedulePolicies || [];
-  const existing =
-    editingPolicyId === 'new' ? null : policies.find((p) => p.id === editingPolicyId) ?? null;
+  const { getActiveInstance, updateInstance, confirmBeforeDelete } = useAppStore();
+  const instance = getActiveInstance();
+  const panel = resolveSchedulePanel(instance, target);
+  const existing = panel?.existing;
 
-  const [name, setName] = useState(
-    existing ? existing.name : `${t('schedule.defaultPolicyName')} ${policies.length + 1}`,
-  );
-  const [weekdays, setWeekdays] = useState<number[]>(
-    existing ? [...existing.weekdays] : [1, 2, 3, 4, 5],
-  );
-  const [times, setTimes] = useState<string[]>(existing ? [...existing.times] : ['06:15']);
+  const [defaults] = useState(() => ({
+    name: `${t('schedule.defaultPolicyName')} ${(panel?.policies.length ?? 0) + 1}`,
+    weekdays: [1, 2, 3, 4, 5],
+    times: ['06:15'],
+  }));
+  // Only locally edited fields override updates synced while the dialog is open.
+  const [edits, setEdits] = useState<Partial<typeof defaults>>({});
+  const edit = (patch: Partial<typeof defaults>) => setEdits(prev => ({ ...prev, ...patch }));
+  const { name, weekdays, times } = { ...(existing ?? defaults), ...edits };
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  if (!panel) return null;
 
   const handleSave = () => {
-    const cleanName = name.trim() || t('schedule.defaultPolicyName');
+    // A sync can remove the target while the editor or its confirmation is open.
+    const current = resolveSchedulePanel(getActiveInstance(), target);
+    if (!current) return onClose();
+    const { policies, existing } = current;
+    const latest = existing ?? defaults;
     const nextPolicy: SchedulePolicy = {
       id: existing ? existing.id : generateId(),
-      name: cleanName,
+      name: edits.name === undefined ? latest.name : edits.name.trim() || t('schedule.defaultPolicyName'),
       enabled: existing?.enabled ?? true,
-      weekdays,
-      times: [...times].sort(),
+      weekdays: edits.weekdays ?? latest.weekdays,
+      times: edits.times ? [...edits.times].sort() : latest.times,
     };
     const nextList = existing
       ? policies.map((p) => (p.id === existing.id ? nextPolicy : p))
       : [...policies, nextPolicy];
-    updateInstance(instanceId, { schedulePolicies: nextList });
+    updateInstance(target.instanceId, { schedulePolicies: nextList });
     onClose();
   };
 
   const performDelete = () => {
-    if (!existing) {
-      onClose();
-      return;
-    }
-    updateInstance(instanceId, {
-      schedulePolicies: policies.filter((p) => p.id !== existing.id),
+    const current = resolveSchedulePanel(getActiveInstance(), target);
+    if (!current?.existing) return onClose();
+    updateInstance(target.instanceId, {
+      schedulePolicies: current.policies.filter((p) => p.id !== target.editingPolicyId),
     });
     onClose();
   };
@@ -439,7 +434,7 @@ function SinglePolicyEditorModal({
                 id="schedule-policy-name"
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => edit({ name: e.target.value })}
                 className="mp-input mp-control-sm w-full"
               />
             </div>
@@ -448,10 +443,10 @@ function SinglePolicyEditorModal({
           {/* 重复日期 */}
           <div className="mp-s-row">
             <div className="mp-s-label">{t('schedule.repeatDays')}</div>
-            <WeekdayPicker value={weekdays} onChange={setWeekdays} />
+            <WeekdayPicker value={weekdays} onChange={(weekdays) => edit({ weekdays })} />
           </div>
 
-          <ScheduleTimes times={times} onChange={setTimes} />
+          <ScheduleTimes times={times} onChange={(times) => edit({ times })} />
         </div>
       </DialogFrame>
 
@@ -698,15 +693,9 @@ function SchedulePolicyListModal({
   );
 }
 
-export function SchedulePanel({ instanceId, onClose, editingPolicyId }: SchedulePanelProps) {
-  if (editingPolicyId) {
-    return (
-      <SinglePolicyEditorModal
-        instanceId={instanceId}
-        editingPolicyId={editingPolicyId}
-        onClose={onClose}
-      />
-    );
+export function SchedulePanel({ target, onClose }: SchedulePanelProps) {
+  if (target.editingPolicyId !== undefined) {
+    return <SinglePolicyEditorModal target={target} onClose={onClose} />;
   }
-  return <SchedulePolicyListModal instanceId={instanceId} onClose={onClose} />;
+  return <SchedulePolicyListModal instanceId={target.instanceId} onClose={onClose} />;
 }

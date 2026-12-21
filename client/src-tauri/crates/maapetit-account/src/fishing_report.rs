@@ -1,6 +1,7 @@
 //! Read-only fishing evidence for one host submission, across local journals.
-use crate::fishing_stats::{collect_stats_keys, fishing_run_active, stats_file_path};
+use crate::ledger::Ledger::Fishing;
 use crate::report_stats::{FishingReportStats, SessionStats};
+use crate::sessions::fishing_run_active;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,12 +44,15 @@ fn read_stats(
     tasks: &BTreeSet<i64>,
     mode: Option<&str>,
 ) -> Option<FishingReportStats> {
-    let lock = std::fs::File::open(root.join("config/fishing_stats/store.lock")).ok()?;
+    let lock = std::fs::File::open(Fishing.dir(root).join("store.lock")).ok()?;
     lock.try_lock_shared().ok()?;
     let mut journals = Vec::new();
-    for key in collect_stats_keys(root) {
-        let path = stats_file_path(root, &key).ok()?;
+    for key in Fishing.keys(root) {
+        let path = Fishing.path(root, &key).ok()?;
         if let Some(doc) = maapetit_storage::read_json(&path).ok()? {
+            if !Fishing.matches(&key, &doc["account_key"], &doc["scope"]) {
+                continue;
+            }
             journals.push(doc);
         }
     }
@@ -94,7 +98,8 @@ fn report_stats(
     mode: Option<&str>,
 ) -> Option<FishingReportStats> {
     let mut sessions = BTreeMap::new();
-    for doc in journals {
+    let mut matching_journals = BTreeSet::new();
+    for (journal, doc) in journals.iter().enumerate() {
         if doc["schema_version"] != 1 {
             continue;
         }
@@ -112,6 +117,7 @@ fn report_stats(
                 if meta["maa_run_id"] != run || !tasks.contains(&task) {
                     continue;
                 }
+                matching_journals.insert(journal);
                 let session = Session {
                     task,
                     mode: entry["mode"].as_str()?,
@@ -155,7 +161,13 @@ fn report_stats(
     {
         return None;
     }
-    FishingReportStats::aggregate(sessions.values().map(|s| (s.counts, &s.stats)))
+    let mut result = FishingReportStats::aggregate(sessions.values().map(|s| (s.counts, &s.stats)))?;
+    // Migrated copies can substantiate counts, but a reason belongs to one final
+    // session in one account. Never pick an owner by file order or wall time.
+    if matching_journals.len() == 1 {
+        result.set_final_reason(sessions.values().map(|s| &s.stats));
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -173,6 +185,38 @@ mod tests {
 
     fn journal(sessions: Vec<Value>) -> Value {
         json!({"schema_version":1,"days":{"today":{"sessions":sessions}}})
+    }
+
+    #[test]
+    fn report_evidence_needs_a_compatible_ledger_and_a_live_run_for_progress() {
+        let root = crate::make_temp_root("report_identity");
+        let tasks = BTreeSet::from([3]);
+        let id = "report-owner";
+        let dir = Fishing.dir(&root);
+        let path = Fishing.path(&root, "CN:2").unwrap();
+        std::fs::create_dir_all(dir.join("CN")).unwrap();
+        std::fs::write(dir.join("store.lock"), []).unwrap();
+        let active = crate::track_fishing_run(id);
+        let progress = || read_stats(&root, id, &tasks, Some("coastal")).map(|s| s.counts());
+        assert_eq!(progress(), None);
+        let mut doc = journal(vec![row(id, 3, "own", "running", 5)]);
+        for (owner, version) in [("CN:1", 1), ("CN:2", 2)] {
+            doc["account_key"] = json!(owner);
+            doc["schema_version"] = json!(version);
+            std::fs::write(&path, doc.to_string()).unwrap();
+            assert_eq!(progress(), None);
+        }
+        // An unrelated, misplaced copy must not hide the valid ledger either.
+        let mut foreign = journal(vec![row(id, 3, "foreign", "running", 77)]);
+        foreign["account_key"] = json!("CN:1");
+        std::fs::write(Fishing.path(&root, "CN:3").unwrap(), foreign.to_string()).unwrap();
+        doc["schema_version"] = json!(1);
+        std::fs::write(&path, doc.to_string()).unwrap();
+        assert_eq!(progress(), Some((5, 1)));
+        drop(active);
+        assert_eq!(progress(), None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), doc.to_string());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -259,6 +303,39 @@ mod tests {
         assert_eq!(stats.sessions(), 2);
         assert_eq!(stats.metric(FishingMetric::Escaped), Some((0, 1)));
         assert_eq!(stats.metric(FishingMetric::Timeouts), Some((2, 1)));
+    }
+
+    #[test]
+    fn only_a_settled_session_in_one_matching_journal_supplies_the_final_reason() {
+        use crate::FishingStop;
+        let mut early = row("run", 7, "a", "completed", 3);
+        early["ended_at"] = json!("2026-12-15T02:03:00Z");
+        early["stop_reason"] = json!("体力耗尽");
+        let mut late = row("run", 7, "b", "completed", 4);
+        late["ended_at"] = json!("2026-12-15T02:05:00Z");
+        late["reason_code"] = json!("catch_limit");
+        late["reason_value"] = json!(1);
+        late["stop_reason"] = json!("private local diagnostic");
+        let read = |journals: &[Value]| {
+            report_stats(journals, "run", &BTreeSet::from([7]), None).unwrap()
+        };
+        let mut unrelated = early.clone();
+        unrelated["meta"]["maa_run_id"] = json!("other-run");
+        unrelated["ended_at"] = json!("2026-12-15T02:06:00Z");
+        let owned = read(&[
+            journal(vec![late.clone(), early.clone()]),
+            journal(vec![unrelated]),
+        ]);
+        assert!(matches!(owned.stop(), Some(FishingStop::CatchLimit { count }) if count.get() == 1));
+        let split = read(&[journal(vec![early.clone()]), journal(vec![late.clone()])]);
+        assert_eq!(split.counts(), (7, 2));
+        assert!(split.stop().is_none());
+        late["status"] = json!("interrupted");
+        assert!(read(&[journal(vec![early.clone(), late.clone()])]).stop().is_none());
+        late["status"] = json!("completed");
+        late.as_object_mut().unwrap().remove("reason_code");
+        late["stop_reason"] = json!("手动停止");
+        assert!(read(&[journal(vec![early, late])]).stop().is_none());
     }
 
     #[test]

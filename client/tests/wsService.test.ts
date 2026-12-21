@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigEvent } from '@/types/configEvent';
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -109,6 +110,75 @@ describe('wsService (Issue #208)', () => {
     // Delayed close from stale first socket must not tear down second socket
     first.emit('close', { code: 1006 });
     expect(wsService.isConnected()).toBe(true);
+  });
+
+  it('preserves config revisions and nullable writer IDs across a new subscription', async () => {
+    const service = await import('@/services/wsService');
+    const received: ConfigEvent[] = [];
+    const off = service.onConfigChanged(event => received.push(event));
+    const emit = (socket: MockWebSocket, payload: ConfigEvent) =>
+      socket.emit('message', { data: JSON.stringify({ type: 'config-changed', payload }) });
+    const own = { revision: 4, change: 'writer:1' };
+    const external = { revision: 5, change: null };
+    service.connect();
+    const first = MockWebSocket.instances[0];
+    first.emit('open');
+    emit(first, own);
+    service.disconnect();
+    service.connect();
+    const current = MockWebSocket.instances[1];
+    current.emit('open');
+    emit(first, external);
+    emit(current, external);
+    off();
+    emit(current, { revision: 6, change: 'writer:2' });
+    expect(received).toEqual([own, external]);
+  });
+
+  it('returns to authentication when a dropped connection loses its session', async () => {
+    const service = await import('@/services/wsService');
+    const heartbeat = Promise.resolve(new Response(null, { status: 401 }));
+    const fetch = vi.fn(() => heartbeat);
+    vi.stubGlobal('fetch', fetch);
+    service.connect();
+    const socket = MockWebSocket.instances[0];
+    socket.emit('open');
+    socket.emit('close', { code: 1006 });
+    expect(fetch).toHaveBeenCalledWith('/api/heartbeat', { cache: 'no-store' });
+    await heartbeat;
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+    expect(service.isConnected()).toBe(false);
+  });
+
+  it('separates committed snapshots from legacy journal and radiant notifications', async () => {
+    const service = await import('@/services/wsService');
+    const snapshot = vi.fn();
+    const journal = vi.fn();
+    const radiant = vi.fn();
+    const off = service.onHarvestSessionCommitted(snapshot);
+    service.onJournalChanged('fishing-stats-changed', journal);
+    service.onAgentEvent(radiant);
+    service.connect();
+    const sock = MockWebSocket.instances[0];
+    const payload = {
+      v: 1, event_id: 'coastal-0123456789:104', kind: 'harvest.session_committed',
+      instance_id: 'i', run_id: 'r', occurred_at: '2026-12-20T16:08:01+08:00', gap: true,
+      data: {
+        scene: 'fish', session_id: 'coastal-0123456789', revision: 104,
+        day_key: '2026-12-20', account_ref: 'acct-0123456789abcdef',
+        reason: 'finish', status: 'stopped', stats: { catches: 3 },
+      },
+    };
+    const data = JSON.stringify({ type: 'harvest-session-committed', payload });
+    sock.emit('message', { data });
+    expect(snapshot).toHaveBeenCalledWith(payload);
+    expect(journal).not.toHaveBeenCalled();
+    off();
+    sock.emit('message', { data });
+    sock.emit('message', { data: JSON.stringify({ type: 'fishing-stats-changed' }) });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(journal).toHaveBeenCalledTimes(1);
+    expect(radiant).not.toHaveBeenCalled();
   });
 
   it('forwards structured agent events to every subscriber', async () => {

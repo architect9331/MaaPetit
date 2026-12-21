@@ -4,7 +4,7 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 
 ## Send yourself a test
 
-1. Choose a channel below. Adding a QQ Bot or Custom Webhook turns on **Enable external notifications**, which is off by default. Existing channels may resume sending.
+1. Choose a channel below. Adding a QQ Bot, ServerChan Max or Custom Webhook turns on **Enable external notifications**, which is off by default. Existing channels may resume sending.
 2. Click **Send test** and check the recipient app. You can test a usable channel with the master switch or its **Automatic** switch off. The report preview only shows samples.
 3. Enable both switches and check the automatic recipient list, even for a linked WeChat account. This list checks local configuration only. It cannot verify connectivity.
 
@@ -12,8 +12,11 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 | --- | --- |
 | QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
+| ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
+
+A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}` and `{time}` in string values expand, each exactly once. Keys cannot contain these placeholders. Ordinary keys such as `__MXU_PH_TITLE__` are valid. Quotes, line breaks and placeholder-like text in the message remain intact. Use printable ASCII or tabs for header values. Header names must be unique regardless of case.
 
 ## System notifications
 
@@ -23,9 +26,11 @@ Enable automatic delivery and select events. Use this target alone or alongside 
 
 Consent belongs to the Windows user and data directory. Enable it again after moving the app or changing users. If the app identity is pending, send a test and check permission again. Task details may appear on the lock screen.
 
+Expand the card to check permission, send a test or delete the card. Check Windows permissions if enabling is denied. If saving fails, retry and check the switch again. Deleting first turns off automatic delivery. The card disappears only after the host confirms it is off. Add the channel again from the channel menu. Existing delivery history is retained.
+
 ## Choose when to receive alerts
 
-- **Run reports**. Choose completion with no recorded failures, a failed task or scheduled start, and manual stop separately. If an earlier task failed, check the failure option. Resident Assist itself sends no run report. Windows users can enable hourly Star Orders reminders separately.
+- **Run reports**. Choose completion with no recorded failures, a failed task or scheduled start, and manual stop separately. If an earlier task failed, check the failure option. Resident Assist itself sends no run report. Windows users can enable hourly StarDash reminders separately.
 - **Interval notifications**. Under Fishing, use the task number to open the advanced options for the matching Coastal Patrol, Pond or Galactic Bazaar Bridge task. Only time running that task counts. A shorter run produces no progress alert. Progress covers the current session. Run totals include only sessions linked to that run. Turning off fishing statistics keeps the main report.
 - **[Auto Tree Chopping](features/tree-chopping.md)**. Enable interval notifications in each task's advanced options (off by default, 30 minutes when enabled, range 1–9999). Changing the interval restarts the timer but keeps cumulative counts. Time includes waiting. Blind chopping counts action points, so it cannot tell you how much wood you earned. Fishing statistics do not affect these alerts.
 - **Special catch alerts**. Coastal Patrol and Pond send an immediate alert for a confirmed Radiant catch by default. Disabling this leaves screenshots, window effects and interval timing unchanged. See [Fishing](features/fishing.md).
@@ -50,9 +55,11 @@ Open **Settings → Notifications & Connections → Remote Access**. Both permis
 
 1. **Check status.** Enable **Bot command queries** and message the bound QQ Bot or WeChat ClawBot privately. Send `/menu` for the command list or `/status` for the current state. The bot ignores ordinary chat. It replies in the app language and accepts command aliases in other supported languages.
 2. **Check fishing statistics.** `/fish` covers the current run of the active auto-flow. `/summary` uses the game day starting at 06:00 server time. Both use the notification detail setting. A query captures the account, running auto-flow and game day when sent. If live detection fails, the bot uses a non-default account explicitly selected on the statistics page. If neither is available, it asks for clarification.
-3. **Start and stop remotely.** Keep queries enabled and turn on **Allow Bot remote start/stop**. Use `/start [number]` and `/stop`. Remote start uses the same preflight and administrator checks as the desktop **Start** button. After the acknowledgement, wait for the start, failure or timeout message.
+3. **Start and stop remotely.** Keep queries enabled and turn on **Allow Bot remote start/stop**. Use `/start` or `/stop` for the current flow. To select another flow, append its number or full name. The bot treats digits as a flow number. If the name matches multiple flows, the bot takes no action. Send `/menu` to check the numbers, then retry with a command such as `/start 2` or `/stop 2`. Remote start uses the same preflight and administrator checks as the desktop **Start** button. After the acknowledgement, wait for the start, failure or timeout message.
 
-If several QQ Bots are enabled, only the first handles commands. Turning off queries disconnects the QQ gateway and pauses WeChat polling. Changing permissions or bindings invalidates pending starts and unsent replies, even if you restore the previous settings.
+Only the first enabled QQ Bot handles commands. If its channel ID is missing or duplicated, or its credentials are incomplete or locked, QQ commands pause. Check the channel and bind it again, or disable it explicitly to select a different account. Other valid channels can still receive automatic notifications.
+
+Turning off queries disconnects the QQ gateway and pauses WeChat polling. Revoking queries or replacing the active binding invalidates its pending requests and unsent replies, even if you restore the previous settings. Turning off remote control cancels pending control requests only. Changes to a secondary QQ account leave replies to the current account and WeChat unaffected.
 
 ## Report examples
 

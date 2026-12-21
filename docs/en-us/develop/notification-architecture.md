@@ -7,7 +7,7 @@ To change when a reminder fires, start with the event source. To add a channel, 
 ## Entry points
 
 ```text
-Run results, fishing events, tree progress, desktop subscriptions, Star Order
+Run results, fishing events, tree progress, desktop subscriptions, StarDash
   └─ Capture plan → Recheck recipients and event → Send → Channel results and history
 Single-channel test
   └─ Selected target and fixed sample → Send → Channel results and history
@@ -16,7 +16,7 @@ Queue action → System notification or webhook GET
 Bot command → Reply to the originating private chat
 ```
 
-"Settings > Notifications & Connections > Notifications" manages automatic delivery and channel tests. The master switch `settings.externalNotification.delivery.enable` defaults to off. Each eligible automatic channel receives the same business information for an event. QQ can use Markdown, WeChat uses plain text and a custom webhook builds a POST request from its configured template.
+"Settings > Notifications & Connections > Notifications" manages automatic delivery and channel tests. The master switch `settings.externalNotification.delivery.enable` defaults to off. Each eligible automatic channel receives the same business information for an event. QQ can use Markdown, WeChat and ServerChan Max use plain text, and a custom webhook builds a POST request from its configured template.
 
 | Entry point | Trigger | History `source` |
 | --- | --- | --- |
@@ -26,11 +26,13 @@ Bot command → Reply to the originating private chat
 | Radiant catch | `sendOnRadiantCatch` defaults to on. The host accepts `fishing.radiant_catch` events in `coastal` and `inland_lake` modes | `radiantCatch` |
 | No catch | `SharedFishing_NoCatchNotify` defaults to off for each of the three tasks. Check after five minutes without a catch. Pauses do not count and recovery defers the check | `fishingNoCatch` |
 | Shopping and vegetable prices | The running desktop client checks subscriptions and submits a reminder to the host | `shopping`, `vegetablePrice` |
-| Star Order | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
+| StarDash | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
 | Channel test | The user selects one usable target. The test sends a fixed sample even when automatic delivery is off | `test` |
 
 > [!NOTE]
-> The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives Star Order reminders. Muting the chime affects only local sound.
+> The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives StarDash reminders. Muting the chime affects only local sound.
+
+Optional automatic checks open the order list only between casts on inland and coastal fishing patrols. They reuse the controller capture and read Simplified or Traditional Chinese game text. Manual play keeps the hourly reminder. The filter compares base pay without express fees and requires an Accept button. Missing stock and hidden dishes do not exclude an order. The assistant never accepts orders. Results must return within 53 seconds of the hour. Delivery still uses the existing single-use 60-second grant. Up to four quiet periods use local device time. The bell lasts 60 seconds from display and returns as a static badge when the game regains focus.
 
 Two other entry points have their own delivery rules.
 
@@ -48,6 +50,8 @@ Rust crate paths below are relative to `client/src-tauri/crates/`. Frontend path
 3. **Read session data.** In `delivery.rs`, `Summary::send_using` reads statistics asynchronously inside `delivery_history::track`. `maapetit_account::fishing_report_stats` checks the run ID, native jobs and mode. Bazaar bridge progress requires a native job ID. If `includeFishingStats` is off or the evidence is insufficient, keep the report and omit unverifiable counts.
 4. **Revalidate.** After statistics return and before each submission, `ProgressInterval` checks the instance, selected task, mode, period and revision. In `maapetit-maa/src/commands/run.rs`, `TaskGroup::progress_guard` verifies the run, stop signal, single running selection and current queue mapping. It checks ownership on both sides of a single native query for status and entry. Skip conflicting or incomplete mappings. Only coastal and pond fishing may send a report without counts when both the native queue and mapping are empty and exactly one selection is running. Bazaar bridge fishing always requires a native job ID.
 5. **Render and deliver.** In `report.rs`, `RunReport::render_delivery` uses the current language, detail level and statistics preference to generate the title, body and optional QQ Markdown. `delivery::dispatch` sends through `maapetit-notification` concurrently. `track` associates results with the original request.
+
+A mixed batch shares the same business facts and records a separate outcome for each recipient. For example, capture all five targets, then change the QQ credentials and turn off desktop notifications while loading statistics. Neither original target may submit. An unchanged custom webhook, WeChat binding and ServerChan Max channel remain eligible. Look up the original request ID and check the phase and accepted segment count per recipient. Channel tests have separate records.
 
 Changing the fishing interval, toggling reminders off and on, or removing and restoring the task restarts the timer. The fishing ledger remains intact. Queue checkboxes and the no-catch preference do not reset the interval.
 
@@ -69,8 +73,9 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 | Recipient | At capture | Before dispatch |
 | --- | --- | --- |
-| QQ and custom webhooks | Unique channel ID, type and revision from `settings.externalNotification.configs`. Legacy entries without IDs use their original indices. Duplicate IDs are excluded | `maapetit-config/src/notification_revisions.rs` tracks switch and target revisions. Recheck after opening credentials. Drop locked or disabled targets |
+| QQ, ServerChan Max and custom webhooks | Unique channel ID, type and revision from `settings.externalNotification.configs`. Legacy entries without IDs use their original indices. Duplicate IDs are excluded | `maapetit-config/src/notification_revisions.rs` tracks switch and target revisions. Recheck after opening credentials. Drop locked or disabled targets |
 | WeChat ClawBot | The active binding and consent generation from `weixin::automatic_recipient` | `weixin::prepare` verifies the binding and consent. A manual test still requires a valid binding. Automatic delivery defaults to off for new and replacement bindings |
+| Windows desktop | `desktop::automatic` captures the grant generation only for an enabled and ready desktop. Preferences belong to the Windows user and data directory | `desktop::current` checks the original grant. Check again before showing the notification and honor the deadline. Enabling it again cannot revive an old request. Web clients and the daemon cannot mint a permit |
 
 Suppose a progress event captures only QQ and WeChat. While the host reads statistics, the user switches QQ off and on, rebinds WeChat from A to B and adds a webhook. Both original authorizations changed and the webhook was absent at capture. None of these targets qualifies for the old event. The next event captures a fresh plan. Renaming a channel or re-encrypting unchanged values should preserve the revision.
 
@@ -85,8 +90,9 @@ The host checks task state outside the configuration lock, then marks submission
 
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
-- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
-- **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
+- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. StarDash uses the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **ServerChan Max.** `maapetit-notification/src/serverchan_max.rs` splits text by its UTF-8 size and checks the grant before every submission. Each segment needs HTTP 200 and matching decimal strings in `pushid` and `message_id` before the next can start. Keep the accepted count on revocation or rejection. A lost response leaves the result unknown. See the [delivery IPC](notification-delivery-ipc.md).
+- **StarDash.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel
 
@@ -112,7 +118,7 @@ The host checks task state outside the configuration lock, then marks submission
 | Settings migration and consent | New recipients inherit old events | Toggle off and on, rebind and revert, rename, re-encrypt and lock one channel |
 | Report and preview | A label disappears or escaping changes the content | Compare tasks, time, counts and missing fields across plain text, QQ Markdown and decoded default webhook JSON |
 | Subscriptions and history | Uncertain results cause duplicates or late results overwrite new requests | Finish two requests out of order. Cover mixed acceptance, unknown results only and explicit failures only |
-| Resident assist and Star Order | Suppressing run reports also disables the hourly reminder | Check assist shutdown, the hour boundary, waking more than a minute late and muting the chime separately |
+| Resident assist and StarDash | Suppressing run reports also disables the hourly reminder | Check assist shutdown, the hour boundary, waking more than a minute late and muting the chime separately |
 
 Run the applicable checks from the repository root. Use local mock endpoints. Wait for a receipt or task state instead of guessing how long an asynchronous operation takes.
 

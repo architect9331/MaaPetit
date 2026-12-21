@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -743,6 +743,173 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertEqual(rt_slider.swipes, 1)
         self.assertEqual(rt_slider.buy_clicks, 0)
         self.assertEqual(rt_slider.cancel_clicks, 1)
+
+    def test_inventory_recovery_never_resubmits_a_missing_reward(self) -> None:
+        grid = _build_shop_grid(self.item_templates)
+        reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
+        modals = {
+            ("meat", mx): _build_purchase_modal(self.item_templates["meat"], at_max=mx)
+            for mx in (False, True)
+        }
+        for readings, expected in (
+            ([110, 110], True),
+            ([105, 110, 110], True),
+            ([100, 100], False),
+            ([110, 100], False),
+            ([120], False),
+        ):
+            with self.subTest(readings=readings):
+                rt = self._make_runtime(grid, reward, modals, vanish_without_reward=True)
+                clock = iter(i * 0.25 for i in range(200))
+                samples = iter(readings)
+                original_ocr = rt.ocr
+
+                def read_stock(*, roi, frame):
+                    hits = original_ocr(roi=roi, frame=frame)
+                    if rt.state == "modal_min" and roi[0] == 290:
+                        value = 100 if not rt.buy_clicks else next(samples, 100)
+                        return [OCRHit(str(value), (606, 212, 34, 22)) if hit.text == "10" else hit for hit in hits]
+                    return hits
+
+                with (
+                    patch.object(shop_bulk_buy_mod.task_time, "monotonic", side_effect=clock),
+                    patch.object(rt, "ocr", side_effect=read_stock),
+                    patch.object(shop_bulk_buy_mod, "_stock_crop", side_effect=AssertionError("redundant OCR")),
+                ):
+                    result = run_shop_bulk_buy(
+                        rt, {"items": ["meat"], "loops": 1},
+                        vision=self.vision, cooking_vision=self.cooking_vision,
+                    )
+                self.assertEqual(result.succeeded, expected)
+                self.assertEqual(result.total_deals, int(expected))
+                self.assertEqual(rt.buy_clicks, 1)
+                self.assertEqual(rt.dismiss_clicks, 0)
+
+                self.assertEqual(rt.cancel_clicks, 1)
+                self.assertEqual(rt.state, "grid")
+
+    def test_dim_meat_skipped_but_egg_bought_without_reporting_completion(self):
+        grid = _build_shop_grid(self.item_templates, sold_out_items={"meat"})
+        reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
+        modals = {("egg", mx): _build_purchase_modal(self.item_templates["egg"], at_max=mx)
+                  for mx in (False, True)}
+        rt = self._make_runtime(grid, reward, modals)
+        result = run_shop_bulk_buy(rt, {"items": ["meat", "egg"], "loops": 1},
+                                   vision=self.vision, cooking_vision=self.cooking_vision)
+        self.assertFalse(result.succeeded)
+        self.assertEqual(result.counts, {"meat": 0, "egg": 1})
+        self.assertEqual(result.stop_reason, "card_dim")
+        self.assertEqual(rt.buy_clicks, 1)
+
+    def test_ocr_only_reward_survives_first_click_then_final_card_is_dim(self):
+        dim = _build_shop_grid(self.item_templates, sold_out_items={"egg"})
+        overlay = np.zeros_like(dim)
+        rt = Mock(stopped=False)
+        rt.capture.side_effect = [overlay, overlay, dim, dim]
+        rt.find_text.side_effect = lambda patterns, **kw: (
+            OCRHit("获得物品", (600, 145, 110, 30)) if kw["frame"] is overlay else
+            OCRHit("杂货小物", (450, 50, 110, 32)) if patterns == shop_bulk_buy_mod.GROCERY_TAB_KEYWORDS else None)
+        self.assertTrue(shop_bulk_buy_mod._wait_shop_return(
+            rt, self.vision, SimpleNamespace(reward_ready=False), "egg", final=True))
+        self.assertEqual(rt.click.call_count, 2)
+
+    def test_delayed_reward_does_not_reopen_or_submit(self):
+        rt = Mock(stopped=False)
+        vision = Mock()
+        vision.is_reward_overlay.return_value = True
+        for before in (None, 79):
+            self.assertTrue(shop_bulk_buy_mod._verify_missing_reward(rt, vision, None, "egg", before))
+        rt.click.assert_not_called()
+
+    def test_recheck_wrong_item_cancels_but_stop_never_clicks(self):
+        grid = _build_shop_grid(self.item_templates)
+        wrong = _build_purchase_modal(self.item_templates["milk"], at_max=False)
+        rt = Mock(stopped=False)
+        rt.capture.side_effect = [grid, grid, wrong, wrong]
+        rt.find_text.return_value = None
+        rt.ocr.return_value = _modal_ocr_hits("奶")
+        self.assertFalse(shop_bulk_buy_mod._verify_missing_reward(
+            rt, self.vision, self.cooking_vision, "egg", 79))
+        self.assertEqual(rt.click.call_count, 2)
+        modal = self.vision.detect_purchase_modal(wrong)
+        assert modal is not None
+        self.assertEqual(rt.click.call_args.args, modal.cancel_xy)
+        rt.stopped = True
+        rt.click.reset_mock()
+        self.assertFalse(shop_bulk_buy_mod._cancel_if_safe(rt, self.vision, wrong))
+        rt.click.assert_not_called()
+
+    def test_stock_crop_uses_absolute_bag_coordinates(self):
+        modal_frame = _build_purchase_modal(self.item_templates["egg"], at_max=False)
+        modal = self.vision.detect_purchase_modal(modal_frame)
+        assert modal is not None
+        rt = Mock()
+        rt.ocr.return_value = [OCRHit("89", (606, 212, 34, 22)), OCRHit("10", (775, 430, 28, 18))]
+        self.assertEqual(shop_bulk_buy_mod._stock_crop(rt, modal_frame, modal), 89)
+        self.assertIs(rt.ocr.call_args.kwargs["frame"], modal_frame)
+        x, y, w, h = rt.ocr.call_args.kwargs["roi"]
+        self.assertTrue(x <= 623 < x + w and y <= 223 < y + h)
+        self.assertLess(y + h, 430)
+
+    def test_card_recheck_cache_and_accumulated_scroll(self):
+        grid = _build_shop_grid(self.item_templates)
+        card = self.vision.find_item_card(grid, "egg")
+        assert card is not None
+        rt = Mock(stopped=False)
+        rt.capture.return_value = grid
+        vision = Mock()
+        vision.find_item_card.side_effect = [None, card]
+        self.assertEqual(shop_bulk_buy_mod._recheck_card(rt, vision, grid, "egg")[1], card)
+        cache = shop_bulk_buy_mod._CardCache()
+        with patch.object(shop_bulk_buy_mod.task_time, "monotonic", return_value=1):
+            cache.remember(grid, card)
+            self.assertEqual(cache.take(grid, "egg"), card)
+            self.assertIsNone(cache.take(grid, "egg"))
+            cache.remember(grid, card)
+            self.assertIsNone(cache.take(np.zeros_like(grid), "egg"))
+            cache.remember(grid, card)
+            self.assertIsNone(cache.take(grid, "milk"))
+            cache.remember(grid, card)
+        with patch.object(shop_bulk_buy_mod.task_time, "monotonic", return_value=1.4):
+            self.assertIsNone(cache.take(grid, "egg"))
+        with patch.object(shop_bulk_buy_mod, "_recheck_card", side_effect=[
+            (grid, None), (grid, None), (grid, card),
+        ]):
+            self.assertEqual(shop_bulk_buy_mod._locate_card(rt, vision, grid, "egg", cache, 2), (card, 0))
+        self.assertEqual([c.kwargs["dy"] for c in rt.scroll.call_args_list], [-240, 720])
+
+    def test_open_retries_only_visible_same_card_and_cancels_two_button_dialog(self):
+        grid = _build_shop_grid(self.item_templates)
+        card = self.vision.find_item_card(grid, "egg")
+        assert card is not None
+        order = shop_bulk_buy_mod._Round("egg", 1, 1)
+        rt = Mock(stopped=False)
+        rt.find_text.return_value = None
+        network = Mock(return_value=(True, grid, ""))
+        vision = Mock()
+        vision.detect_purchase_modal.return_value = None
+        vision.is_reward_overlay.return_value = False
+        vision.find_item_card.return_value = card
+        for cancel, expected in [(None, 2), ((400, 500), 2), ((-1, -1), 1)]:
+            rt.click.reset_mock()
+            vision.detect_unexpected_dialog_cancel.return_value = cancel
+            with patch.object(shop_bulk_buy_mod.task_time, "monotonic", side_effect=[0, .5, 1.3, 2, 3]):
+                with self.assertRaisesRegex(shop_bulk_buy_mod._ShopStop,
+                                            "forbidden_modal" if cancel else "modal_open_timeout"):
+                    shop_bulk_buy_mod._open_item(rt, vision, network, order, card)
+            self.assertEqual(rt.click.call_count, expected)
+            if expected == 2:
+                self.assertEqual(rt.click.call_args.args, cancel or card.center_xy)
+
+    def test_stock_reading_rejects_price_low_confidence_and_ambiguity(self) -> None:
+        modal = SimpleNamespace(bbox=(300, 200, 600, 350))
+        read = shop_bulk_buy_mod._stock_from_hits
+        stock = OCRHit("2000", (600, 255, 40, 20))
+        price = OCRHit("10", (820, 430, 30, 20))
+        self.assertEqual(read([stock, price], modal), 2000)
+        self.assertIsNone(read([price], modal))
+        self.assertIsNone(read([stock, stock], modal))
+        self.assertIsNone(read([OCRHit("2000", stock.box, score=0.5)], modal))
 
     def test_single_cooking_vision_reuse_and_action_foreground_wiring(self) -> None:
         grid = _build_shop_grid(self.item_templates)

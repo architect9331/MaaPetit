@@ -1,4 +1,5 @@
 mod commands;
+mod island_trace;
 mod debug_export;
 #[cfg(windows)]
 mod desktop_notification;
@@ -28,6 +29,17 @@ struct TauriEventSink(tauri::AppHandle);
 
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
+        #[cfg(windows)]
+        if let maapetit_maa::CoreEvent::HarvestSessionCommitted(payload) = event {
+            commands::overlay::island::resident::commit(payload);
+        }
+        #[cfg(windows)]
+        if matches!(event, maapetit_maa::CoreEvent::FishingCommitHint { .. }
+            | maapetit_maa::CoreEvent::FishingStatsChanged
+            | maapetit_maa::CoreEvent::HarvestSessionCommitted(_))
+        {
+            commands::overlay::island::feed::REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         if let maapetit_maa::CoreEvent::StateChanged { instance_id, kind } = event {
             if let (Some(video), Some(maa)) = (
                 self.0.try_state::<commands::task_video::VideoHub>(),
@@ -83,6 +95,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
+            maapetit_maa::CoreEvent::HarvestSessionCommitted(payload) => (
+                "harvest-session-committed",
+                self.0.emit("harvest-session-committed", payload.clone()),
+            ),
             maapetit_maa::CoreEvent::ConfigChanged { revision, change } => (
                 "config-changed-external",
                 self.0.emit(
@@ -105,6 +121,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 self.0.exit(0);
                 return true;
             }
+            maapetit_maa::CoreEvent::FishingCommitHint { scope } => (
+                "fishing-stats-changed",
+                self.0.emit("fishing-stats-changed", serde_json::json!({"commitScope": scope})),
+            ),
             maapetit_maa::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
@@ -254,6 +274,9 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
+            if maapetit_maa::island_trace::start(&maapetit_storage::get_logs_dir()).is_err() {
+                log::warn!("Could not start island diagnostics");
+            }
             debug_incidents::start(data_dir.join("debug-island-errors"));
             commands::overlay::diagnostics(app.handle(), true);
             // Elevation launches before shutdown (UAC can fail). Tauri relaunches
@@ -261,7 +284,9 @@ pub fn run() {
             let timeout = if init_cli().wait_for_host {
                 std::time::Duration::from_secs(20)
             } else {
-                std::time::Duration::from_secs(1)
+                // The previous desktop releases its wake listener before telemetry,
+                // but retains the configuration writer until process exit.
+                maapetit_telemetry::TELEMETRY_EXIT_TIMEOUT + std::time::Duration::from_secs(1)
             };
             let app_config = match AppConfigState::acquire_with_timeout(&base, &data_dir, timeout) {
                 Ok(config) => Arc::new(config),
@@ -388,24 +413,23 @@ pub fn run() {
             // Install the clock before constructing any WebView. A reload never relaunches work.
             let autostart = runtime::is_autostart();
             let requested = autostart.then(runtime::get_start_instance).flatten();
-            let startup = maapetit_app::schedule::startup(
-                &app_config.snapshot().value,
+            let snapshot = app_config.snapshot();
+            let mut startup = maapetit_app::schedule::startup(
+                &snapshot.value,
                 autostart,
                 requested.as_deref(),
             );
             app.manage(startup.clone());
-            let quit = runtime::has_quit_after_run_flag();
+            app.manage(commands::system::DesktopStartup::split(&mut startup, |id| {
+                maapetit_app::prepare::desktop_startup_queue(&app_config, &snapshot, id)
+            }));
             let app_handle = app.handle().clone();
             let clock = tauri::async_runtime::spawn(maapetit_app::unattended(
                 app_config.clone(),
                 maa_state.clone(),
                 events.clone(),
                 startup,
-                move || {
-                    if quit {
-                        app_handle.exit(0);
-                    }
-                },
+                move || commands::system::startup_finished(&app_handle),
             ));
             app.manage(std::sync::OnceLock::from(clock));
             // QQ 指令网关：有已配置的 QQ 机器人渠道时自动连 QQ 网关收私聊指令
@@ -497,6 +521,9 @@ pub fn run() {
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
 
+                if maapetit_maa::island_trace::enabled() {
+                    builder = builder.initialization_script(island_trace::INIT);
+                }
                 // 把会话类型（X11 / Wayland）在页面脚本执行前注入前端。
                 // 前端据此判断全局快捷键等 X11-only 能力是否可靠 —— 这类信息不能靠 UA 推断。
                 if let Some(session_json) = session_marker_json() {
@@ -601,6 +628,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 commands::overlay::diagnostics(app_handle, false);
                 commands::system::cleanup_before_exit(app_handle);
+                maapetit_maa::island_trace::shutdown();
             }
         });
 }

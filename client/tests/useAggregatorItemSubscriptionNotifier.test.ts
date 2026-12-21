@@ -55,7 +55,7 @@ const bridge = vi.hoisted(() => ({
   finishNotificationDispatch: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge } }));
+vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge, subscribe: () => () => {} } }));
 
 describe('subscription receipts', () => {
   async function start() {
@@ -68,8 +68,12 @@ describe('subscription receipts', () => {
 
   it.each(['unknown', 'partial'] as const)('does not retry a %s submission or report success', async (status) => {
     const plan = await start();
-    const receipt = { id: 'wx', type: 'clawbotLive', status, success: false, safeErrorCode: 'weixin_candidate' };
-    bridge.invoke.mockResolvedValueOnce([receipt]);
+    const receipt = {
+      id: 'wx', type: 'clawbotLive', status, success: false, safeErrorCode: 'weixin_candidate',
+      phase: 'response', acceptedSegments: status === 'partial' ? 1 : 0, totalSegments: 2,
+      currentSegment: { index: status === 'partial' ? 2 : 1, state: 'unknown' }, error: null,
+    };
+    bridge.invoke.mockResolvedValueOnce([{ ...receipt, error: 'private host detail' }]);
     expect(await plan.submit('title', 'body')).toMatchObject({ outcome: 'unconfirmed' });
     expect(bridge.finishNotificationDispatch).toHaveBeenCalledWith(7, [receipt], 'run');
   });

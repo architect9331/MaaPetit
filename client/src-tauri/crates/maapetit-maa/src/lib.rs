@@ -3,6 +3,10 @@
 mod submitted;
 pub use submitted::{BuiltinTask, SubmittedJobs};
 mod agent;
+mod harvest_events;
+pub mod island_trace;
+#[cfg(feature = "island-replay")]
+pub use harvest_events::Replay;
 mod no_catch;
 mod tree_count;
 pub use tree_count::TreeCount;
@@ -68,7 +72,8 @@ pub use commands::types::{
 };
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use events::{
-    AgentEventPayload, AgentOutputEvent, RadiantCatchData, CoreEvent, EventBus, EventSink, MaaCallbackEvent, StateChangedEvent,
+    AgentEventPayload, AgentOutputEvent, HarvestSessionData, HarvestSessionEvent, RadiantCatchData,
+    CoreEvent, EventBus, EventSink, MaaCallbackEvent, StateChangedEvent,
 };
 
 pub use commands::{maa_core::capture_frame_size, shop_ocr};

@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Any, assert_never
+from typing import Any, Protocol, assert_never
 
 import cv2
 import numpy as np
@@ -13,7 +13,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent import video_annotations
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingVision
-from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.img_types import F32Array, Frame
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -754,6 +754,7 @@ class ShopBulkBuyVision:
         modal: PurchaseModal,
         item_key: str,
         runtime=None,
+        stock_out: list[int | None] | None = None,
     ) -> tuple[bool, str]:
         """Validate preview icon, modal header, exact item name, Buy label, and absence of forbidden terms."""
         if not self.match_modal_preview(frame, modal, item_key):
@@ -778,6 +779,8 @@ class ShopBulkBuyVision:
             if not hits:
                 return (False, "modal_ocr_empty")
 
+            if stock_out is not None:
+                stock_out.append(_stock_from_hits(hits, modal))
             for hit in hits:
                 lowered = normalize_zh_ocr(str(hit.text)).casefold()
                 if any(kw in lowered for kw in MODAL_FORBIDDEN_KEYWORDS):
@@ -953,17 +956,439 @@ def _ensure_grocery_tab_active(
 
 def _cancel_if_safe(runtime: Runtime, vision: ShopBulkBuyVision, frame: Frame | None) -> bool:
     """Close only verified 2-button dialogs via their left Cancel button; never click single-button alerts."""
-    if frame is None:
+    if frame is None or runtime.stopped:
         return False
     modal = vision.detect_purchase_modal(frame)
-    if modal is not None:
+    if modal is not None and not runtime.stopped:
         runtime.click(modal.cancel_xy[0], modal.cancel_xy[1], post_delay=0.35)
         return True
     cancel_xy = vision.detect_unexpected_dialog_cancel(frame)
-    if cancel_xy is not None and cancel_xy[0] >= 0:
+    if cancel_xy is not None and cancel_xy[0] >= 0 and not runtime.stopped:
         runtime.click(cancel_xy[0], cancel_xy[1], post_delay=0.35)
         return True
     return False
+
+
+
+def _same_position(first: tuple[int, int], second: tuple[int, int]) -> bool:
+    return max(abs(a - b) for a, b in zip(first, second)) <= 12
+
+
+def _stock_from_hits(hits: list[OCRHit], modal: PurchaseModal) -> int | None:
+    """Only accept one high-confidence number next to the bag icon."""
+    x, y, w, h = modal.bbox
+    values = []
+    for hit in hits:
+        cx, cy = hit.center
+        if not (0.43 <= (cx-x)/w <= 0.61 and 0.145 <= (cy-y)/h <= 0.228):
+            continue
+        text = str(hit.text).strip()
+        if hit.score >= 0.90 and re.fullmatch(r"[0-9]{1,7}", text):
+            values.append(int(text))
+    return values[0] if len(values) == 1 else None
+
+
+def _stock_crop(runtime: Runtime, frame: Frame, modal: PurchaseModal) -> int | None:
+    x, y, w, h = modal.bbox
+    roi = (x+round(.432*w), y+round(.145*h), round(.202*w), round(.091*h))
+    return _stock_from_hits(runtime.ocr(roi=roi, frame=frame), modal)
+
+
+def _verify_missing_reward(
+    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    key: str, before: int | None,
+) -> bool:
+    # Reopen once for inspection only. Never click Buy here.
+    if runtime.stopped:
+        return False
+    deadline = task_time.monotonic() + 6
+    opened = False
+    previous = None
+    matches = 0
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        runtime.sleep(.16)
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+        if frame is None:
+            previous = None
+            matches = 0
+            continue
+        if vision.is_reward_overlay(frame, cooking_vision=cooking_vision, runtime=runtime):
+            # Inspection never submits a purchase, so this can only be the original reward.
+            runtime.log("检测到延迟的获得物品画面，按正常结算处理。")
+            return True
+        modal = vision.detect_purchase_modal(frame)
+        if not opened:
+            if modal or vision.detect_unexpected_dialog_cancel(frame) is not None:
+                _cancel_if_safe(runtime, vision, frame)
+                return False
+            if before is None:
+                continue  # Only a delayed reward can confirm this transaction.
+            card = vision.find_item_card(frame, key)
+            if card is None or card.sold_out:
+                previous = None
+                continue
+            if previous is not None and _same_position(previous, card.center_xy) and not runtime.stopped:
+                runtime.click(*card.center_xy, post_delay=.32)
+                opened = True
+            previous = card.center_xy
+            continue
+        if modal is None:
+            matches = 0
+            if vision.detect_unexpected_dialog_cancel(frame) is not None:
+                break
+            continue
+        stock: list[int | None] = []
+        valid, reason = vision.validate_modal_for_item(frame, modal, key, runtime=runtime, stock_out=stock)
+        if runtime.stopped:
+            return False
+        if not valid or before is None:
+            runtime.log(f"库存复核弹窗校验失败（{reason}）。")
+            break
+        after = stock[0] if stock else None
+        if after is None:
+            after = _stock_crop(runtime, frame, modal)
+        if runtime.stopped:
+            return False
+        matches = matches + 1 if after == before + 10 else 0
+        if matches >= 2:
+            runtime.click(*modal.cancel_xy, post_delay=.18)
+            runtime.log(f"库存复核通过：{before} → {after}，计入 1 次，不重复购买。")
+            return True
+        if after is not None and not before <= after <= before + 10:
+            runtime.log(f"库存变化异常：{before} → {after}，预期增加 10 份。")
+            break
+    if opened and not runtime.stopped:
+        # Never act on a stale modal after a timeout.
+        _cancel_if_safe(runtime, vision, runtime.capture())
+    return False
+
+
+def _wait_shop_return(
+    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    item_key: str, cache: _CardCache | None = None, *, final: bool = False,
+) -> bool:
+    # Never retry purchase. Only dismiss a currently visible reward.
+    deadline = task_time.monotonic() + 6.0
+    stable = clicks = shop_frames = 0
+    previous = None
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        frame = runtime.capture()
+        if runtime.stopped:
+            return False
+        if frame is None:
+            stable = shop_frames = 0
+        elif vision.is_reward_overlay(frame, cooking_vision=cooking_vision, runtime=runtime):
+            stable = shop_frames = 0
+            if clicks >= 5 or runtime.stopped:
+                return False
+            clicks += 1
+            runtime.click(*SAFE_DISMISS_XY, post_delay=0.16 if clicks == 1 else 0.32)
+            continue
+        elif (vision.detect_purchase_modal(frame) is None
+              and vision.detect_unexpected_dialog_cancel(frame) is None):
+            card = vision.find_item_card(frame, item_key)
+            if card is None or card.sold_out:
+                stable = 0
+                # A sold-out item can disappear. Require independent evidence of the shop.
+                in_shop, _, _ = _ensure_grocery_tab_active(runtime, vision, frame, allow_switch=False)
+                shop_frames = shop_frames + 1 if in_shop else 0
+                if shop_frames >= (2 if final else 4):
+                    return True  # Next round will re-locate, never cache a dim card.
+            else:
+                shop_frames = 0
+                xy = card.center_xy
+                if previous is None or not _same_position(previous, xy):
+                    stable = 0
+                previous = xy
+                stable += 1
+                if stable >= (2 if clicks else 3):
+                    if cache is not None:
+                        cache.remember(frame, card)
+                    return True
+        else:
+            stable = shop_frames = 0
+        runtime.sleep(0.055)
+    return False
+
+
+def _recheck_card(
+    runtime: Runtime, vision: ShopBulkBuyVision, frame: Frame, item_key: str,
+) -> tuple[Frame, CardMatch | None]:
+    card = vision.find_item_card(frame, item_key) if frame is not None else None
+    if card is not None and not card.sold_out:
+        return frame, card
+    for _ in range(4):
+        if runtime.stopped:
+            return frame, None
+        runtime.sleep(0.22)
+        if runtime.stopped:
+            return frame, None
+        frame = runtime.capture()
+        card = vision.find_item_card(frame, item_key) if frame is not None else None
+        if card is not None and not card.sold_out:
+            break
+    return frame, card
+
+
+
+@dataclass
+class _CardCache:
+    """Single-use hint. Reuse only if fresh pixels still match the verified card."""
+    card: CardMatch | None = None
+    patch: Frame | None = None
+    timestamp: float = 0.0
+
+    @staticmethod
+    def crop(frame: Frame, card: CardMatch) -> Frame:
+        x, y = card.center_xy
+        return frame[max(0,y-50):y+74, max(0,x-55):x+55, :3]
+
+    def remember(self, frame: Frame, card: CardMatch) -> None:
+        self.card = card
+        self.patch = self.crop(frame, card).copy()
+        self.timestamp = task_time.monotonic()
+
+    def take(self, frame: Frame, key: str) -> CardMatch | None:
+        card, self.card = self.card, None
+        if card is None or frame is None or card.item_key != key or self.patch is None:
+            return None
+        if task_time.monotonic() - self.timestamp > 0.35:
+            return None
+        patch = self.crop(frame, card)
+        if patch.size and patch.shape == self.patch.shape and cv2.absdiff(patch, self.patch).mean() < 2:
+            return card
+        return None
+
+
+class _ShopStop(Exception):
+    """Expected stop reason, reported together with already confirmed deals."""
+
+
+@dataclass(frozen=True)
+class _Round:
+    key: str
+    index: int
+    total: int
+
+    @property
+    def label(self) -> str:
+        return f"「{ITEM_CN_NAME[self.key]}」第 {self.index}/{self.total} 轮"
+
+
+class _NetworkCheck(Protocol):
+    def __call__(self, curr_frame: Frame, *, recover_to_shop: bool = False) -> tuple[bool, Frame, str]: ...
+
+
+class _Unavailable(_ShopStop):
+    def __init__(self, reason: str, offset: int):
+        super().__init__(reason)
+        self.offset = offset
+
+
+def _locate_card(
+    runtime: Runtime, vision: ShopBulkBuyVision, frame: Frame, key: str, cache: _CardCache, offset: int,
+) -> tuple[CardMatch, int]:
+    cached = cache.take(frame, key)
+    if cached is not None:
+        return cached, offset
+    for move in (0, -1, max(2, offset + 1)):
+        if runtime.stopped:
+            raise _ShopStop("manual_stop")
+        if move:
+            runtime.scroll(640, 380, dy=240*move, steps=3*abs(move), post_delay=0.45)
+            offset = offset+1 if move < 0 else 0
+            frame = runtime.capture()
+        frame, card = _recheck_card(runtime, vision, frame, key)
+        if runtime.stopped:
+            raise _ShopStop("manual_stop")
+        if card is not None:
+            if card.sold_out:
+                runtime.log(f"「{ITEM_CN_NAME[key]}」复查后仍偏暗，不能据此确认售罄。")
+                raise _Unavailable("card_dim", offset)
+            return card, offset
+    runtime.log(f"未找到「{ITEM_CN_NAME[key]}」商品卡片。")
+    raise _Unavailable("card_missing", offset)
+
+
+def _open_item(
+    runtime: Runtime, vision: ShopBulkBuyVision, check_network: _NetworkCheck, order: _Round, card: CardMatch,
+) -> tuple[PurchaseModal, Frame, int | None]:
+    if runtime.stopped:
+        raise _ShopStop("manual_stop")
+    runtime.click(*card.center_xy, post_delay=0.30)
+    started = task_time.monotonic()
+    deadline = started + 2.8
+    retried = False
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        ok, frame, reason = check_network(runtime.capture(), recover_to_shop=False)
+        if not ok:
+            raise _ShopStop(reason)
+        modal = vision.detect_purchase_modal(frame)
+        if modal is not None:
+            stock: list[int | None] = []
+            valid, reason = vision.validate_modal_for_item(
+                frame, modal, order.key, runtime=runtime, stock_out=stock)
+            if runtime.stopped:
+                raise _ShopStop("manual_stop")
+            if not valid:
+                runtime.click(*modal.cancel_xy, post_delay=0.4)
+                runtime.log(f"{order.label}商品校验失败（{reason}）。")
+                raise _ShopStop("forbidden_modal" if reason == "forbidden_modal_keyword" else "modal_verify_failed")
+            return modal, frame, stock[0] if stock else None
+        if vision.detect_unexpected_dialog_cancel(frame) is not None or _frame_has_forbidden_text(runtime, frame):
+            _cancel_if_safe(runtime, vision, frame)
+            raise _ShopStop("forbidden_modal")
+        if not retried and task_time.monotonic() - started >= 1.2:
+            current = vision.find_item_card(frame, order.key)
+            if (current and not current.sold_out and _same_position(card.center_xy, current.center_xy)
+                    and not vision.is_reward_overlay(frame, runtime=runtime)
+                    and _ensure_grocery_tab_active(runtime, vision, frame, allow_switch=False)[0]
+                    and not runtime.stopped):
+                retried = True
+                runtime.click(*current.center_xy, post_delay=0.30)
+                continue
+        runtime.sleep(0.12)
+    raise _ShopStop("manual_stop" if runtime.stopped else "modal_open_timeout")
+
+
+def _prepare_quantity(
+    runtime: Runtime, vision: ShopBulkBuyVision, order: _Round, modal: PurchaseModal, modal_frame: Frame,
+) -> tuple[PurchaseModal, Frame]:
+    item_key = order.key
+    # Drag only once. The track and disabled [+] may settle on different
+    # frames; do not drag back across a slider that is already full.
+    runtime.swipe(
+        *modal.slider_left_xy, *modal.slider_right_xy,
+        duration_ms=160, end_hold_ms=120, post_delay=0.15,
+    )
+    slider_frame = modal_frame
+    post_modal = None
+    slider_ok = False
+    for attempt in range(3):
+        if runtime.stopped:
+            break
+        if attempt:
+            # Only correct a slider on a still-visible, matching item.
+            if post_modal is None or not vision.match_modal_preview(slider_frame, post_modal, item_key):
+                break
+            target = post_modal.slider_right_xy if attempt == 1 else post_modal.plus_btn_xy
+            runtime.click(*target, post_delay=0.15)
+        for poll in range(4):
+            if poll:
+                runtime.sleep(0.10)
+            if runtime.stopped:
+                break
+            slider_frame = runtime.capture()
+            post_modal = vision.detect_purchase_modal(slider_frame)
+            if post_modal is not None and vision.is_slider_at_max(slider_frame, post_modal):
+                slider_ok = True
+                break
+        if slider_ok:
+            break
+
+    if runtime.stopped:
+        raise _ShopStop("manual_stop")
+    if not slider_ok or post_modal is None:
+        _cancel_if_safe(runtime, vision, slider_frame)
+        raise _ShopStop("slider_not_max")
+    if not vision.match_modal_preview(slider_frame, post_modal, item_key):
+        runtime.click(*post_modal.cancel_xy, post_delay=0.40)
+        raise _ShopStop("modal_verify_failed")
+    return post_modal, slider_frame
+
+
+def _submit_once(
+    runtime: Runtime, vision: ShopBulkBuyVision, cooking_vision: CookingVision | None,
+    _check_network: _NetworkCheck, order: _Round, post_modal: PurchaseModal, before: int | None,
+) -> None:
+    """One submission. Neither the wait nor recovery can resubmit."""
+    if runtime.stopped:
+        raise _ShopStop("manual_stop")
+    abort_reason = ""
+    runtime.click(post_modal.buy_xy[0], post_modal.buy_xy[1], post_delay=0.25)
+    buy_deadline = task_time.monotonic() + BUY_SETTLE_TIMEOUT_SEC
+    modal_closed_at: float | None = None
+    saw_reward = False
+    while not runtime.stopped:
+        chk = runtime.capture()
+        net_ok, chk, net_reason = _check_network(chk, recover_to_shop=False)
+        if not net_ok:
+            abort_reason = net_reason
+            break
+
+        if vision.is_reward_overlay(chk, cooking_vision=cooking_vision, runtime=runtime):
+            saw_reward = True
+            break
+
+        still_modal = vision.detect_purchase_modal(chk)
+        now_b = task_time.monotonic()
+        if still_modal is not None:
+            modal_closed_at = None
+            if _frame_has_forbidden_text(runtime, chk):
+                runtime.click(still_modal.cancel_xy[0], still_modal.cancel_xy[1], post_delay=0.35)
+                abort_reason = "insufficient_or_rejected"
+                break
+            if now_b >= buy_deadline:
+                runtime.click(still_modal.cancel_xy[0], still_modal.cancel_xy[1], post_delay=0.35)
+                abort_reason = "insufficient_or_rejected"
+                break
+        else:
+            unexpected_cancel = vision.detect_unexpected_dialog_cancel(chk)
+            if unexpected_cancel is not None or _frame_has_forbidden_text(runtime, chk):
+                if unexpected_cancel is not None and unexpected_cancel[0] >= 0:
+                    runtime.click(unexpected_cancel[0], unexpected_cancel[1], post_delay=0.35)
+                abort_reason = "insufficient_or_rejected"
+                break
+            if modal_closed_at is None:
+                modal_closed_at = now_b
+            if now_b >= buy_deadline or (now_b - modal_closed_at) >= REWARD_CONFIRM_GRACE_AFTER_CLOSE_SEC:
+                abort_reason = "reward_not_confirmed"
+                break
+
+        runtime.sleep(0.18)
+
+    if runtime.stopped:
+        raise _ShopStop("manual_stop")
+    if saw_reward:
+        return
+    if abort_reason != "reward_not_confirmed":
+        raise _ShopStop(abort_reason or "reward_not_confirmed")
+    if before is None:
+        runtime.log(f"{order.label}未读到购买前库存，仅等待延迟结算，不补买。")
+    else:
+        runtime.log(f"{order.label}未见结算，核对购买前库存 {before}。")
+    if not _verify_missing_reward(runtime, vision, cooking_vision, order.key, before):
+        runtime.log("未能确认增加 10 份，本轮未计入，停止且不补买。")
+        raise _ShopStop("manual_stop" if runtime.stopped else "reward_not_confirmed")
+
+
+def _purchase_item(
+    runtime: Runtime, vision: ShopBulkBuyVision, cooking: CookingVision | None, check_network: _NetworkCheck,
+    key: str, loops: int, counts: dict[str, int],
+) -> int:
+    cache = _CardCache()
+    offset = 0
+    for index in range(1, loops + 1):
+        if runtime.stopped:
+            raise _ShopStop("manual_stop")
+        order = _Round(key, index, loops)
+        ok, frame, reason = check_network(runtime.capture(), recover_to_shop=True)
+        if not ok:
+            raise _ShopStop(reason)
+        card, offset = _locate_card(runtime, vision, frame, key, cache, offset)
+        modal, frame, before = _open_item(runtime, vision, check_network, order, card)
+        modal, frame = _prepare_quantity(runtime, vision, order, modal, frame)
+        if before is None and callable(getattr(runtime, "ocr", None)):
+            before = _stock_crop(runtime, frame, modal)
+        _submit_once(runtime, vision, cooking, check_network, order, modal, before)
+        counts[key] += 1
+        if not _wait_shop_return(runtime, vision, cooking, key, cache, final=index == loops):
+            raise _ShopStop("manual_stop" if runtime.stopped else "shop_return_timeout")
+        if index % 5 == 0 or index == loops:
+            runtime.log(f"【{ITEM_CN_NAME[key]}】已购买 {index}/{loops} 次。")
+    return offset
 
 
 def run_shop_bulk_buy(
@@ -1050,241 +1475,52 @@ def run_shop_bulk_buy(
     abort_reason = ""
     scroll_offset = 0
 
-    for item_key in selected_items:
-        if runtime.stopped or abort_reason:
-            break
-        item_name = ITEM_CN_NAME[item_key]
-
-        # Reset list scroll back to top before searching for the next item so top items are never missed
-        if scroll_offset > 0:
-            runtime.log(f"切换目标【{item_name}】前先将商品列表滚回顶部。", detail=True)
-            runtime.scroll(640, 380, dy=240 * scroll_offset, steps=3 * scroll_offset, post_delay=0.45)
-            scroll_offset = 0
-
-        scrolled_down_once = False
-        scrolled_top_once = False
-
-        for round_idx in range(1, loops + 1):
-            if runtime.stopped or abort_reason:
-                break
-
-            frame = runtime.capture()
-            net_ok, frame, net_reason = _check_network(frame, recover_to_shop=True)
-            if not net_ok:
-                abort_reason = net_reason
-                break
-
-            card = vision.find_item_card(frame, item_key)
-            if card is None and not scrolled_down_once:
-                scrolled_down_once = True
-                runtime.log(f"当前视野未找到「{item_name}」商品卡片，向下滚动一次查找。", detail=True)
-                runtime.scroll(640, 380, dy=-240, steps=3, post_delay=0.45)
-                scroll_offset += 1
-                frame = runtime.capture()
-                card = vision.find_item_card(frame, item_key)
-
-            if card is None and not scrolled_top_once:
-                scrolled_top_once = True
-                up_steps = max(2, scroll_offset or 2)
-                runtime.log(f"向下未找到「{item_name}」，尝试滚回列表顶部复查。", detail=True)
-                runtime.scroll(640, 380, dy=240 * up_steps, steps=3 * up_steps, post_delay=0.45)
-                scroll_offset = 0
-                frame = runtime.capture()
-                card = vision.find_item_card(frame, item_key)
-
-            if card is None:
-                runtime.log(f"未在商店页面识别到「{item_name}」商品卡片，跳过该项。")
-                break
-            if card.sold_out:
-                runtime.log(f"检测到「{item_name}」已售罄，跳过该项。")
-                break
-
-            # Open purchase modal
-            runtime.click(card.center_xy[0], card.center_xy[1], post_delay=0.35)
-            modal: PurchaseModal | None = None
-            modal_frame = None
-            modal_deadline = task_time.monotonic() + 2.8
-            retried_open = False
-            while not runtime.stopped:
-                chk = runtime.capture()
-                net_ok, chk, net_reason = _check_network(chk, recover_to_shop=False)
-                if not net_ok:
-                    abort_reason = net_reason
-                    break
-                m = vision.detect_purchase_modal(chk)
-                if m is not None:
-                    modal = m
-                    modal_frame = chk
-                    break
-                unexpected_cancel = vision.detect_unexpected_dialog_cancel(chk)
-                if unexpected_cancel is not None or _frame_has_forbidden_text(runtime, chk):
-                    if unexpected_cancel is not None and unexpected_cancel[0] >= 0:
-                        runtime.click(unexpected_cancel[0], unexpected_cancel[1], post_delay=0.35)
-                    abort_reason = "forbidden_modal"
-                    runtime.log(f"点击「{item_name}」后出现非预期的兑换/充值或提醒弹窗，已中止购买。")
-                    break
-                now_m = task_time.monotonic()
-                if not retried_open and (modal_deadline - now_m) <= 1.6:
-                    retried_open = True
-                    runtime.click(card.center_xy[0], card.center_xy[1], post_delay=0.30)
-                if now_m >= modal_deadline:
-                    break
-                runtime.sleep(0.20)
-
-            if abort_reason:
-                break
-            if modal is None or modal_frame is None:
-                abort_reason = "modal_open_timeout"
-                runtime.log(f"点击「{item_name}」后未弹出有效的购买窗口（第 {round_idx}/{loops} 次），安全停止。")
-                break
-
-            # Mandatory per-round check: icon preview + header title + exact item name + Buy label + no forbidden terms
-            valid_ok, valid_reason = vision.validate_modal_for_item(modal_frame, modal, item_key, runtime=runtime)
-            if not valid_ok:
-                runtime.click(modal.cancel_xy[0], modal.cancel_xy[1], post_delay=0.40)
-                abort_reason = "forbidden_modal" if valid_reason == "forbidden_modal_keyword" else "modal_verify_failed"
-                runtime.log(
-                    f"第 {round_idx}/{loops} 轮弹窗安全校验未通过（{valid_reason}，目标「{item_name}」），"
-                    "为防误买已取消弹窗并中止任务。"
-                )
-                break
-
-            # Drag only once. The track and disabled [+] may settle on different
-            # frames; do not drag back across a slider that is already full.
-            runtime.swipe(
-                *modal.slider_left_xy, *modal.slider_right_xy,
-                duration_ms=160, end_hold_ms=120, post_delay=0.15,
-            )
-            slider_frame = modal_frame
-            post_modal = None
-            slider_ok = False
-            for attempt in range(3):
-                if runtime.stopped:
-                    break
-                if attempt:
-                    # Only correct a slider on a still-visible, matching item.
-                    if post_modal is None or not vision.match_modal_preview(slider_frame, post_modal, item_key):
-                        break
-                    target = post_modal.slider_right_xy if attempt == 1 else post_modal.plus_btn_xy
-                    runtime.click(*target, post_delay=0.15)
-                for poll in range(4):
-                    if poll:
-                        runtime.sleep(0.10)
-                    if runtime.stopped:
-                        break
-                    slider_frame = runtime.capture()
-                    post_modal = vision.detect_purchase_modal(slider_frame)
-                    if post_modal is not None and vision.is_slider_at_max(slider_frame, post_modal):
-                        slider_ok = True
-                        break
-                if slider_ok:
-                    break
-
+    try:
+        for key in selected_items:
             if runtime.stopped:
-                abort_reason = "manual_stop"
-                break
-            if not slider_ok or post_modal is None:
-                _cancel_if_safe(runtime, vision, slider_frame)
-                abort_reason = "slider_not_max"
-                runtime.log(f"购买「{item_name}」第 {round_idx}/{loops} 轮未能确认数量滑块已拉满，为防异常购买已取消并停止。")
-                break
-
-            # Re-verify preview icon on post-slider frame right before clicking Buy
-            if not vision.match_modal_preview(slider_frame, post_modal, item_key):
-                runtime.click(post_modal.cancel_xy[0], post_modal.cancel_xy[1], post_delay=0.40)
-                abort_reason = "modal_verify_failed"
-                runtime.log(f"拉满滑块后复核「{item_name}」预览图异常，已取消弹窗并中止。")
-                break
-
-            # Click Buy EXACTLY ONCE per round (never double-click on slow network) and wait for confirmed reward
-            runtime.click(post_modal.buy_xy[0], post_modal.buy_xy[1], post_delay=0.25)
-            buy_deadline = task_time.monotonic() + BUY_SETTLE_TIMEOUT_SEC
-            modal_closed_at: float | None = None
-            saw_reward = False
-            while not runtime.stopped:
-                chk = runtime.capture()
-                net_ok, chk, net_reason = _check_network(chk, recover_to_shop=False)
-                if not net_ok:
-                    abort_reason = net_reason
-                    break
-
-                if vision.is_reward_overlay(chk, cooking_vision=cooking_vision, runtime=runtime):
-                    saw_reward = True
-                    break
-
-                still_modal = vision.detect_purchase_modal(chk)
-                now_b = task_time.monotonic()
-                if still_modal is not None:
-                    if _frame_has_forbidden_text(runtime, chk):
-                        runtime.click(still_modal.cancel_xy[0], still_modal.cancel_xy[1], post_delay=0.35)
-                        abort_reason = "insufficient_or_rejected"
-                        break
-                    if now_b >= buy_deadline:
-                        runtime.click(still_modal.cancel_xy[0], still_modal.cancel_xy[1], post_delay=0.35)
-                        abort_reason = "insufficient_or_rejected"
-                        break
-                else:
-                    unexpected_cancel = vision.detect_unexpected_dialog_cancel(chk)
-                    if unexpected_cancel is not None or _frame_has_forbidden_text(runtime, chk):
-                        if unexpected_cancel is not None and unexpected_cancel[0] >= 0:
-                            runtime.click(unexpected_cancel[0], unexpected_cancel[1], post_delay=0.35)
-                        abort_reason = "insufficient_or_rejected"
-                        break
-                    if modal_closed_at is None:
-                        modal_closed_at = now_b
-                    if now_b >= buy_deadline or (now_b - modal_closed_at) >= REWARD_CONFIRM_GRACE_AFTER_CLOSE_SEC:
-                        abort_reason = "reward_not_confirmed"
-                        break
-
-                runtime.sleep(0.18)
-
-            if abort_reason == "insufficient_or_rejected":
-                runtime.log(f"购买「{item_name}」第 {round_idx}/{loops} 轮未能成交（可能金币不足、限购或触发提示框），已安全中止。")
-                break
-            if abort_reason == "reward_not_confirmed":
-                runtime.log(f"购买「{item_name}」第 {round_idx}/{loops} 轮弹窗消失但未检测到「获得物品」结算确认，未计入成交并已停止。")
-                break
-            if abort_reason or not saw_reward:
-                if not abort_reason and runtime.stopped:
-                    abort_reason = "manual_stop"
-                break
-
-            # Confirmed deal! Increment only after reward overlay was observed
-            completed_counts[item_key] += 1
-
-            # Dismiss "获得物品" overlay ONLY while reward overlay is visibly present
-            dismiss_deadline = task_time.monotonic() + 3.0
-            dismiss_clicks = 0
-            dismissed_clean = False
-            while not runtime.stopped and task_time.monotonic() < dismiss_deadline:
-                chk = runtime.capture()
-                if vision.is_reward_overlay(chk, cooking_vision=cooking_vision, runtime=runtime):
-                    if dismiss_clicks >= 5:
-                        break
-                    dismiss_clicks += 1
-                    runtime.click(SAFE_DISMISS_XY[0], SAFE_DISMISS_XY[1], post_delay=0.32)
-                    continue
-                dismissed_clean = True
-                break
-
-            if not dismissed_clean and not runtime.stopped:
-                abort_reason = "reward_dismiss_timeout"
-                runtime.log(f"购买「{item_name}」第 {round_idx}/{loops} 轮关闭「获得物品」结算画面超时，已停止。")
-                break
-
-            if round_idx % 5 == 0 or round_idx == loops:
-                runtime.log(f"【{item_name}】已购买 {round_idx}/{loops} 次。")
+                raise _ShopStop("manual_stop")
+            if scroll_offset:
+                runtime.scroll(640, 380, dy=240*scroll_offset, steps=3*scroll_offset, post_delay=0.45)
+            try:
+                scroll_offset = _purchase_item(
+                    runtime, vision, cooking_vision, _check_network, key, loops, completed_counts)
+            except _Unavailable as unavailable:
+                scroll_offset = unavailable.offset
+                abort_reason = abort_reason or str(unavailable)
+                runtime.log(f"跳过「{ITEM_CN_NAME[key]}」剩余轮次，已成交 {completed_counts[key]}/{loops} 次。")
+                if key != selected_items[-1]:
+                    current = runtime.capture()
+                    if (vision.is_reward_overlay(current, cooking_vision=cooking_vision, runtime=runtime)
+                            or vision.detect_purchase_modal(current) is not None
+                            or vision.detect_unexpected_dialog_cancel(current) is not None
+                            or not _ensure_grocery_tab_active(runtime, vision, current, allow_switch=False)[0]):
+                        raise _ShopStop("shop_return_timeout")
+    except _ShopStop as stop:
+        abort_reason = str(stop)
 
     total_deals = sum(completed_counts.values())
     parts = [f"{ITEM_CN_NAME[k]} ×{completed_counts[k]} 次" for k in selected_items]
     summary = "、".join(parts)
-    if runtime.stopped and not abort_reason:
+    if runtime.stopped:
         abort_reason = "manual_stop"
     if abort_reason:
         if abort_reason == "manual_stop":
             runtime.log(f"商店批量购买已手动停止：{summary}（共成交 {total_deals} 次）。")
         else:
-            runtime.log(f"商店批量购买异常中止（{abort_reason}）：{summary}（共成交 {total_deals} 次）。")
+            reason_cn = {
+                "card_dim": "商品卡片持续偏暗",
+                "card_missing": "未找到商品卡片",
+                "modal_open_timeout": "等待购买弹窗超时",
+                "forbidden_modal": "遇到非预期弹窗或禁用词",
+                "slider_not_max": "未确认购买数量已拉满",
+                "modal_verify_failed": "商品弹窗校验失败",
+                "insufficient_or_rejected": "余额不足或购买被拒绝",
+                "shop_return_timeout": "未确认结算关闭并返回商店",
+                "reward_not_confirmed": "无法确认本轮成交",
+                "network_disconnect": "网络连接中断",
+                "network_reconnected_shop_closed": "重连后无法确认商店状态",
+            }.get(abort_reason, "未确认商店状态")
+            runtime.log(f"商店批量购买未全部完成：{reason_cn}（{abort_reason}），{summary}（共成交 {total_deals} 次）。")
         return ShopBulkBuyResult(False, loops, total_deals, completed_counts, stop_reason=abort_reason)
 
     runtime.log(f"商店批量购买完成：{summary}（共成交 {total_deals} 次）。")

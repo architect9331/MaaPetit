@@ -1,18 +1,23 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod channel_fields;
+mod channel_index;
+pub use channel_index::{ChannelGrant, NotificationChannels};
 mod error;
+mod future_channels;
 mod keychain;
 mod redact;
 pub use error::CommitError;
+mod progress;
+pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};
 mod notification_revisions;
-pub use notification_revisions::{
-    channels as notification_channels, preference as notification_preference, progress_options,
-};
+pub use notification_revisions::{bot_commands_enabled, preference as notification_preference};
 mod config_secrets;
 mod credential;
 
 pub use app_config::{
-    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, Project, Snapshot,
+    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, NotificationHost, Project,
+    Snapshot,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,

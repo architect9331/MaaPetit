@@ -332,7 +332,23 @@ export interface QqBotNotificationConfig {
   userOpenid: string;
 }
 
-export type ExternalNotificationConfig = CustomWebhookNotificationConfig | QqBotNotificationConfig;
+/**
+ * Server酱 Max：SendKey 格式为 scx-<uid>-...，专属推送地址由 UID 自动解析，
+ * 不需要也不允许在界面填写自定义 URL。SendKey 落盘加密，摘要仅显示配置状态。
+ */
+export interface ServerChanMaxNotificationConfig {
+  id: string;
+  /** Automatic delivery is enabled when omitted. */
+  enabled?: boolean;
+  type: 'serverChanMax';
+  /** Server酱 Max SendKey（落盘加密） */
+  sendKey: string;
+}
+
+export type ExternalNotificationConfig =
+  | CustomWebhookNotificationConfig
+  | QqBotNotificationConfig
+  | ServerChanMaxNotificationConfig;
 
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {
@@ -359,7 +375,7 @@ export interface ExternalNotificationSettings {
   configs: ExternalNotificationConfig[];
 }
 
-export const defaultExternalNotificationSettings: ExternalNotificationSettings = {
+export const defaultExternalNotificationSettings = {
   delivery: {
     enable: false,
     sendWhenComplete: true,
@@ -372,8 +388,8 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     detailLevel: 'detailed',
     includeFishingStats: true,
   },
-  configs: [],
-};
+  configs: [] as ExternalNotificationConfig[],
+} satisfies ExternalNotificationSettings;
 
 /** Windows HDR 画面兼容采集模式（仅影响助手内部采集，不修改系统或游戏 HDR）。 */
 export type HdrCaptureMode = 'auto' | 'force' | 'off';
@@ -486,6 +502,7 @@ export interface AppSettings {
   language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
+  winterSnowEnabled?: boolean;
   backgroundBlur?: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;

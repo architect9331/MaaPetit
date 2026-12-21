@@ -253,7 +253,7 @@ def _load_t1_runners() -> dict[str, tuple[str, Callable[[Runtime, dict[str, Any]
     )
     return {
         "star_express": ("星订单接单", run_star_express),
-        "crop_market": ("格连菜市查价/出货", run_crop_market),
+        "crop_market": ("今日菜市查价/出货", run_crop_market),
         "scarecrow_farm": ("守耕稻草人委托浇水", run_scarecrow_delegation),
         "galactic_bazaar": ("星空街市每日交游", run_galactic_bazaar),
         "footprint_router": ("每日足迹智能路由", run_footprint_router),
@@ -267,7 +267,7 @@ def _load_t1_runners() -> dict[str, tuple[str, Callable[[Runtime, dict[str, Any]
 #   1) Clear login/VIP & sign-in + grab free wheel ticket/star anchors FIRST
 #   2) Run T1 gameplay actions (scarecrow, StarExpress, Crop Market, Bazaar wheel/jelly, footprint router)
 #   3) Optional T2 short interactions (Rebel open-stone, NPC chat/gift, Luca Tree irrigation)
-#   4) Finish with Little Corner + Letter Box + final LeMi Footprints reward sweep
+#   4) Finish with MiniCorner + Letter Box + final Loomix Footprints reward sweep
 DEFAULT_MODULE_ORDER: tuple[str, ...] = (
     "vip_card",
     "activity_center",

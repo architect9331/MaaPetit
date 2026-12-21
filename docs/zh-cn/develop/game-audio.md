@@ -44,7 +44,7 @@ with GameAudioCapture(pid) as capture:  # pid 为 None 时录系统回环
 
 | 成员 | 说明 |
 | --- | --- |
-| `start(timeout=4.0, *, stopped=...)` | 打开来源并启动采集线程。返回 `True` 表示采集正在运行；打不开时返回 `False`，原因见 `error`。音频服务没有响应时，约 `timeout` 秒后放弃；期间每 50 ms 调用一次 `stopped`，返回真值时立即放弃。正在运行时重复调用直接返回 `True`，出错停下后可以再次调用。 |
+| `start(timeout=4.0, *, stopped=...)` | 打开来源并启动采集线程。返回 `True` 表示采集正在运行；打不开时返回 `False`，原因见 `error`。音频服务没有响应时，约 `timeout` 秒后放弃；期间每 50 ms 调用一次 `stopped`，返回真值时立即放弃；`stopped` 抛出异常（例如 `TaskStopped`）时同样放弃打开，异常照常抛给调用方。正在运行时重复调用直接返回 `True`，出错停下后可以再次调用。 |
 | `stop()` | 停止采集并释放音频设备；已采集的块仍可读取。也可以用 `with` 语句自动停止。 |
 | `reader(since=None)` | 新建独立的读游标（`AudioReader`）。默认从下一块开始；给出 `since` 时从历史中第一个 `t >= since` 的块开始。 |
 | `blocks_since(t_min)` | 一次性返回历史中 `t >= t_min` 的块。 |

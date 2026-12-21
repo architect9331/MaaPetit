@@ -1,4 +1,5 @@
-export type DeliveryStatus = 'accepted' | 'failed' | 'partial' | 'unknown' | 'not_attempted';
+export const deliveryStatuses = ['accepted', 'failed', 'partial', 'unknown', 'not_attempted'] as const;
+export type DeliveryStatus = typeof deliveryStatuses[number];
 export type DeliveryPhase = 'validation' | 'token' | 'connect' | 'send' | 'response' | 'finished';
 export type SegmentState = 'not_started' | 'in_flight' | 'accepted' | 'rejected' | 'unknown';
 
@@ -15,12 +16,18 @@ export interface ChannelDeliveryResult {
   safeErrorCode: string | null;
 }
 
+export type DeliveryTarget = Pick<ChannelDeliveryResult, 'type' | 'id'>;
+
+export function channelKey({ type, id }: DeliveryTarget) {
+  return JSON.stringify([type, id]);
+}
+
 export type HistorySource = 'completed' | 'failed' | 'stopped' | 'startFailed'
   | 'treeChoppingProgress' | 'fishingProgress' | 'fishingNoCatch' | 'radiantCatch' | 'shopping' | 'vegetablePrice' | 'starOrder' | 'test';
 
 type Evidence = Omit<ChannelDeliveryResult, 'id' | 'type' | 'success' | 'error'>;
 
-export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'clawbotLive' | 'systemNotification' | 'other' }
+export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'serverChanMax' | 'clawbotLive' | 'systemNotification' | 'other' }
   & (Evidence | { status?: undefined });
 
 export interface NotificationRequest {

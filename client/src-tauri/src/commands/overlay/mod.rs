@@ -8,6 +8,8 @@
 //!    避免物理像素沿用旧逻辑上限或被周期性配置同步覆写；
 //! 4. 封装 Per-Monitor DPI 感知的游戏窗口探测、显示器工作区解析、截图排除与穿透辅助。
 
+#[cfg(windows)]
+pub(crate) mod island;
 pub(super) mod debug;
 pub(crate) use debug::diagnostics;
 pub(super) mod fishing;
@@ -28,12 +30,14 @@ use fishing::window::destroy_overlay as destroy_fishing_overlay;
 use serde::Serialize;
 use tauri::{AppHandle, PhysicalSize, WebviewWindow};
 use win32_overlay::{
-    cursor_in_header, cursor_in_island_orb, cursor_in_window,
+    cursor_in_header, cursor_in_window,
     desktop_work_area_preferring_non_game, is_alt_pressed, probe_game_window, window_rect,
     work_area_for_point, work_area_for_window,
 };
-use HitArea::{Header, Island, IslandOrb, Log};
+use HitArea::{Header, Log};
 use OverlayAnchor::{DesktopFree, GameActive, GameMinimized, GameNotReady, NoGameWindow};
+
+pub(crate) const FISHING_OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
 
 const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
 const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
@@ -570,6 +574,48 @@ fn resolve_anchor_rect(window: Option<&WebviewWindow>) -> (ScreenRect, bool) {
     anchor_to_debug_rect(resolve_overlay_anchor(window))
 }
 
+// Tao posts WM_NCLBUTTONDOWN. startDragging can return before Windows even
+// enters the move loop. Never hold the overlay state lock across an await.
+#[cfg(windows)]
+async fn wait_for_drag_end(window: &WebviewWindow, is_current: impl Fn() -> bool) -> bool {
+    use std::time::{Duration, Instant};
+    use winsafe::{co, GetAsyncKeyState, GetGUIThreadInfo, GetSystemMetrics, HWND};
+
+    let hwnd = match window.hwnd() {
+        // SAFETY: Tauri owns this HWND. We only query its thread and compare handles.
+        Ok(raw) => unsafe { HWND::from_ptr(raw.0) },
+        Err(_) => return false,
+    };
+    let (thread, _) = hwnd.GetWindowThreadProcessId();
+    if thread == 0 {
+        return false;
+    }
+    // GetAsyncKeyState uses physical buttons even when Windows swaps them.
+    let primary = if GetSystemMetrics(co::SM::SWAPBUTTON) != 0 {
+        co::VK::RBUTTON
+    } else {
+        co::VK::LBUTTON
+    };
+    let mut last_active = Instant::now();
+    while is_current() {
+        let pressed = GetAsyncKeyState(primary);
+        let Ok(info) = GetGUIThreadInfo(thread) else {
+            return false;
+        };
+        if pressed || info.hwndMoveSize == hwnd {
+            last_active = Instant::now();
+        } else if info.hwndCapture != hwnd {
+            return true;
+        } else if last_active.elapsed() >= Duration::from_secs(2) {
+            // Capture can precede the move loop. If capture alone sticks after
+            // a failed start, abandon the gesture without saving a partial move.
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(16)).await;
+    }
+    false
+}
+
 fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
     if let Some(rect) = window_rect(window) {
         return Ok((rect.left, rect.top));
@@ -1019,7 +1065,7 @@ mod win32_overlay {
 
         if !matches!(
             window.label(),
-            super::fishing::window::OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
+            super::FISHING_OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
         ) {
             return;
         }
@@ -1104,33 +1150,6 @@ mod win32_overlay {
         }
         let header_bottom = (rect.top + header_height_px.max(1)).min(rect.bottom);
         pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= header_bottom
-    }
-
-    pub(super) fn cursor_in_island_orb(
-        window: &WebviewWindow,
-        orb_size_px: i32,
-        content_width_px: i32,
-        align: super::OrbAlign,
-    ) -> bool {
-        let _dpi = PerMonitorDpiGuard::enter();
-        let Some(rect) = window_rect(window) else {
-            return false;
-        };
-        let mut pt = Point::default();
-        if unsafe { GetCursorPos(&mut pt) } == 0 {
-            return false;
-        }
-        let orb = orb_size_px.max(1).min(rect.width());
-        let effective_w = content_width_px.max(orb).min(rect.width());
-        let (orb_left, orb_right) = match align {
-            super::OrbAlign::Left => (rect.left, rect.left + orb),
-            super::OrbAlign::Right => (rect.left + effective_w - orb, rect.left + effective_w),
-            super::OrbAlign::Center => {
-                let left = rect.left + (effective_w - orb) / 2;
-                (left, left + orb)
-            }
-        };
-        pt.x >= orb_left && pt.x <= orb_right && pt.y >= rect.top && pt.y <= rect.bottom
     }
 
     pub(super) fn is_alt_pressed() -> bool {
@@ -1242,15 +1261,6 @@ mod win32_overlay {
         true
     }
 
-    pub(super) fn cursor_in_island_orb(
-        _window: &WebviewWindow,
-        _orb_size_px: i32,
-        _content_width_px: i32,
-        _align: super::OrbAlign,
-    ) -> bool {
-        true
-    }
-
     pub(super) fn is_alt_pressed() -> bool {
         false
     }
@@ -1273,22 +1283,10 @@ fn mouse_guard_armed() -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum OrbAlign {
-    Left,
-    Center,
-    Right,
-}
-
-/// Alt unlocks the debug log for scrolling. The classic fishing HUD never intercepts
-/// input below its header, even with Alt held. Dynamic Island mode allows full-card
-/// hover/click/scroll interaction whenever unlocked and `mouse_guard` is not armed;
-/// in dot-orb mode (`IslandOrb`) only the 48px orb sub-rect (44px orb + 2px margin) is interactive.
+/// Only classic WebViews use hit areas. Native popups handle their own input.
 enum HitArea {
     Header,
     Log,
-    Island,
-    IslandOrb(i32, i32, OrbAlign),
 }
 
 impl HitArea {
@@ -1307,11 +1305,6 @@ impl HitArea {
                     Log => {
                         (is_alt_pressed() && cursor_in_window(window))
                             || (!locked && cursor_in_header(window, header))
-                    }
-                    Island => (!locked || is_alt_pressed()) && cursor_in_window(window),
-                    IslandOrb(orb_px, content_w_px, align) => {
-                        (!locked || is_alt_pressed())
-                            && cursor_in_island_orb(window, orb_px, content_w_px, align)
                     }
                 });
         let ignore = !interactive;

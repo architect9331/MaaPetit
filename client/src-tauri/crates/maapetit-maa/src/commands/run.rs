@@ -276,6 +276,7 @@ fn reset_only_selected_cast_aim_mode() {
 
 /// Own the active run from admission through collection of the last appended task.
 pub struct Reservation {
+    harvest: Arc<crate::harvest_events::Run>,
     state: Arc<MaaState>,
     instance: String,
     id: String,
@@ -311,6 +312,7 @@ impl Reservation {
             }
             let runtime = instances.entry(instance.to_owned()).or_default();
             let reservation = Self {
+                harvest: Arc::new(crate::harvest_events::Run::new(instance, &run.id)),
                 state: Arc::clone(state),
                 instance: instance.to_owned(),
                 id: run.id.clone(),
@@ -413,6 +415,8 @@ impl TaskRunState {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
+        // Finish in-flight delivery before allowing another run to take over.
+        self.harvest.retire();
         if let Ok(mut instances) = self.state.instances.lock() {
             if let Some(runtime) = instances.get_mut(&self.instance) {
                 if runtime.active_run.as_ref().is_some_and(|v| v.id == self.id) {
@@ -708,7 +712,11 @@ impl TaskGroup {
             }
             return Err((reservation, err));
         }
-        request.pi_envs.get_or_insert_with(Default::default).insert(
+        let pi_envs = request.pi_envs.get_or_insert_with(Default::default);
+        // Override any inherited value even when desktop diagnostics are off.
+        pi_envs.insert("PI_MAAPETIT_ISLAND_TIMING".into(), u8::from(crate::island_trace::enabled()).to_string());
+        pi_envs.insert("PI_MAAPETIT_ACCOUNT_REF_KEY".into(), reservation.harvest.account_key());
+        pi_envs.insert(
             "PI_MAAPETIT_RUN_PLAN".into(),
             serde_json::json!({
                 "schema_version":1, "id":reservation.id, "instance":reservation.instance,
@@ -719,6 +727,7 @@ impl TaskGroup {
         let jobs = match super::maa_agent::start_tasks(
             Arc::clone(&events),
             &reservation.state,
+            Arc::downgrade(&reservation.harvest),
             request,
         )
         .await
@@ -789,7 +798,7 @@ impl TaskGroup {
                 return None;
             }
             let detail = tasker.get_task_detail(event.task).ok()??;
-            let scene = crate::FishingScene::running(&detail)?;
+            let scene = crate::no_catch::running(&detail)?;
             if !owned()
                 || !matches!(latest.has_changed(), Ok(false))
                 || *latest.borrow() != Some(event)

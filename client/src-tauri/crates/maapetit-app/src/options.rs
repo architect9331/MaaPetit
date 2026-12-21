@@ -139,6 +139,13 @@ pub(super) struct Options<'a> {
     pub global: &'a Value,
 }
 impl Options<'_> {
+    pub(super) fn enabled(&self, saved: &Value) -> bool {
+        self.controller["name"]
+            .as_str()
+            .and_then(|key| saved["enabledByController"][key].as_bool())
+            .unwrap_or(saved["enabled"] == true)
+    }
+
     fn collect(
         &self,
         keys: &Value,
@@ -260,16 +267,12 @@ impl Options<'_> {
         for saved in items(&instance["tasks"]) {
             let raw_name = saved["taskName"].as_str().ok_or("缺少任务名")?;
             let canonical = canonical_task_name(raw_name);
-            let enabled = self.controller["name"]
-                .as_str()
-                .and_then(|key| saved["enabledByController"][key].as_bool())
-                .unwrap_or(saved["enabled"] == true);
             // A single task or the first task of a manual suffix may be unchecked.
             if let Some(ids) = &mut remaining {
                 if !saved["id"].as_str().is_some_and(|id| ids.remove(id)) {
                     continue;
                 }
-            } else if !enabled {
+            } else if !self.enabled(saved) {
                 continue;
             }
             if background
@@ -420,6 +423,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn directml_device_merges_with_the_switch_only_while_enabled() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let store = maapetit_config::AppConfigState::open(
+            &root,
+            &std::env::temp_dir().join("maapetit-empty-fixture"),
+        );
+        let pi = store.project().unwrap();
+        let compile = |global: Value| {
+            let options = Options {
+                project: pi,
+                controller: &pi.controllers[0],
+                resource: &pi.resources[0],
+                global: &global,
+            };
+            let instance = json!({"tasks":[{"id":"fish","enabled":true,"taskName":"fishing_coastal"}]});
+            let queue = options.compile(&instance, None).unwrap();
+            let task = queue.all_tasks().next().unwrap();
+            let overrides: Vec<Value> = serde_json::from_str(&task.pipeline_override).unwrap();
+            overrides.iter().rev().find_map(|node| node.get("MaaPetit_DirectMLAcceleration"))
+                .unwrap()["custom_action_param"].clone()
+        };
+        let mut global = json!({"DirectMLAcceleration":{"type":"switch","value":true}});
+        assert_eq!(compile(global.clone()), json!({"enabled":true,"device":"auto"}));
+        global["DirectMLDevice"] = json!({"type":"input","values":{"device":"gpu-id"}});
+        assert_eq!(compile(global.clone()), json!({"enabled":true,"device":"gpu-id"}));
+        global["DirectMLAcceleration"]["value"] = json!(false);
+        assert_eq!(compile(global), json!({"enabled":false}));
     }
 
     #[test]

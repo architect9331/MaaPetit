@@ -12,7 +12,7 @@ import { explicitChannelId, makeLegacyChannelId, parseLegacyChannelIndex, stored
  *
  * 本模块只读取旧版 enc:v1:。配置服务在桌面 IPC 边界统一加解密 enc:v2:。
  *
- * 旧版 GET 通知直接丢弃。仅为 Custom Webhook 和 QQ 机器人读取旧密文。
+ * 旧版 GET 通知直接丢弃。为 Custom Webhook、QQ 机器人和 Server酱 Max 读取旧密文。
  * - 带 `enc:v1:` 前缀但解密失败的字段：不静默清空，保留前缀后的原始串供用户在设置页
  *   看到并修复，同时记警告日志。
  */
@@ -47,6 +47,8 @@ function mapConfigFields(
     case 'qqBot':
       // 只有 ClientSecret 是凭据；AppID 与 openid 是公开标识，明文保存
       return { ...config, appSecret: map(config.appSecret) };
+    case 'serverChanMax':
+      return { ...config, sendKey: map(config.sendKey) };
   }
 }
 
@@ -73,6 +75,8 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         appSecret: asString(config.appSecret),
         userOpenid: asString(config.userOpenid),
       };
+    case 'serverChanMax':
+      return { ...common, type: config.type, sendKey: asString(config.sendKey) };
   }
 }
 
@@ -96,7 +100,7 @@ function normalizeSettings(
           ({ c }) =>
             !!c &&
             typeof c === 'object' &&
-            (c.type === 'customWebhook' || c.type === 'qqBot'),
+            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax'),
         )
         .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;
@@ -112,22 +116,29 @@ function normalizeSettings(
           );
         })
     : [];
+  const defaults = defaultExternalNotificationSettings.delivery;
+  type Switch = { [K in keyof typeof defaults]: typeof defaults[K] extends boolean ? K : never }[keyof typeof defaults];
+  function flag(key: Switch): boolean {
+    const value = raw?.delivery?.[key];
+    if (typeof value === 'boolean') return value;
+    if (key === 'botCommands' && typeof raw?.delivery?.qqCommands === 'boolean') return raw.delivery.qqCommands;
+    return defaults[key];
+  }
   return {
     delivery: {
-      enable: configs.length === 0 && raw.configs?.length ? false : raw.delivery?.enable ?? false,
-      sendWhenComplete: raw.delivery?.sendWhenComplete ?? true,
-      sendWhenError: raw.delivery?.sendWhenError ?? true,
-      sendWhenStopped: raw.delivery?.sendWhenStopped === true,
-      radiantWhale: raw.delivery?.radiantWhale === true,
-      sendOnRadiantCatch: raw.delivery?.sendOnRadiantCatch !== false,
-      botCommands: typeof raw.delivery?.botCommands === 'boolean'
-        ? raw.delivery.botCommands
-        : typeof raw.delivery?.qqCommands === 'boolean'
-          ? raw.delivery.qqCommands
-          : false,
-      botControl: raw.delivery?.botControl === true,
+      // Host-masked slots carry no editable channel, but runtime targets
+      // still share this switch. Retired or malformed entries stay disabled.
+      enable: configs.length === 0 && Array.isArray(raw.configs) && raw.configs.some(c => c !== null)
+        ? false : flag('enable'),
+      sendWhenComplete: flag('sendWhenComplete'),
+      sendWhenError: flag('sendWhenError'),
+      sendWhenStopped: flag('sendWhenStopped'),
+      radiantWhale: flag('radiantWhale'),
+      sendOnRadiantCatch: flag('sendOnRadiantCatch'),
+      botCommands: flag('botCommands'),
+      botControl: flag('botControl'),
       detailLevel: raw.delivery?.detailLevel === 'compact' ? 'compact' : 'detailed',
-      includeFishingStats: raw.delivery?.includeFishingStats !== false,
+      includeFishingStats: flag('includeFishingStats'),
     },
     configs,
   };
@@ -144,6 +155,23 @@ export function loadExternalNotificationSettings(
     return normalizeSettings(undefined, (v) => v);
   }
   return normalizeSettings(raw, (v) => decryptField(v, projectName), true);
+}
+
+/** Update only the snapshot acknowledged by the host. The live form may have changed in flight. */
+export function reconcileLegacyChannelSlots(
+  uploaded: ExternalNotificationConfig[],
+  slots?: readonly number[],
+): Map<string, string> {
+  const remap = new Map<string, string>();
+  for (const [index, channel] of uploaded.entries()) {
+    if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+    // Older hosts and lists without gaps persist the submitted order.
+    const slot = slots?.[index] ?? index;
+    if (slot === channel.legacyChannelIndex) continue;
+    remap.set(makeLegacyChannelId(channel.legacyChannelIndex), makeLegacyChannelId(slot));
+    channel.legacyChannelIndex = slot;
+  }
+  return remap;
 }
 
 /** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */

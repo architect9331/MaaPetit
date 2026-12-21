@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExternalNotificationConfig } from '@/types/config';
 import {
   NOTIFICATION_NAME_MAX_LENGTH,
-  notificationSecrets,
+  feedbackNotificationSecrets,
   sanitizeNotificationText,
 } from '@/utils/notificationText';
 
@@ -60,7 +60,7 @@ describe('sanitizeNotificationText', () => {
       .toBe('label ***');
   });
 
-  it('只把敏感请求头与查询参数的值当作已知秘密，不误伤普通值', () => {
+  it('反馈收集完整请求头和敏感查询参数，不误伤普通查询值', () => {
     const webhook = (url: string, headers: string): ExternalNotificationConfig => ({
       id: 'config-1',
       type: 'customWebhook',
@@ -68,14 +68,14 @@ describe('sanitizeNotificationText', () => {
       headers,
       body: '',
     });
-    const secrets = notificationSecrets([
+    const secrets = feedbackNotificationSecrets([
       webhook(
         'https://example.test/hook?format=normal&token=abc123',
         'Content-Type: application/json\nAuthorization: Bearer feedface\nX-Request-Sign: deadbeef',
       ),
     ]);
     expect(secrets).toEqual(expect.arrayContaining(['abc123', 'feedface', 'deadbeef']));
-    expect(secrets).not.toContain('application/json');
+    expect(secrets).toContain('application/json');
     expect(secrets).not.toContain('normal');
     expect(sanitizeNotificationText('format normal', undefined, secrets)).toBe('format normal');
     expect(sanitizeNotificationText('大号 /日常', undefined, secrets)).toBe('大号 /日常');
@@ -89,7 +89,7 @@ describe('sanitizeNotificationText', () => {
       headers,
       body: '',
     });
-    const secrets = notificationSecrets([
+    const secrets = feedbackNotificationSecrets([
       webhook(
         'https://example.test/hook?format=normal&sig=sigvalue123&key=keyvalue456&accessKeyId=AKIA123&clientSecret=cs987',
         'Content-Type: application/json\nX-Auth-Mode: oauth2\nX-Access-Key-Id: AKIA999\nX-Foo: Basic auth',
@@ -98,12 +98,12 @@ describe('sanitizeNotificationText', () => {
     expect(secrets).toEqual(
       expect.arrayContaining(['sigvalue123', 'keyvalue456', 'AKIA123', 'cs987', 'AKIA999']),
     );
-    expect(secrets).not.toContain('oauth2');
+    expect(secrets).toContain('oauth2');
     expect(secrets).not.toContain('auth');
     expect(sanitizeNotificationText('sig=sigvalue123 key=keyvalue456', undefined, secrets))
       .toBe('sig=*** key=***');
     expect(sanitizeNotificationText('登录方式 oauth2 可用', undefined, secrets))
-      .toBe('登录方式 oauth2 可用');
+      .toBe('登录方式 *** 可用');
     expect(sanitizeNotificationText('认证 auth 可用', undefined, secrets)).toBe('认证 auth 可用');
   });
 
@@ -139,5 +139,18 @@ describe('sanitizeNotificationText', () => {
   it('中文按码点截断不会切坏代理对', () => {
     const sanitized = sanitizeNotificationText('🐟'.repeat(100), 10);
     expect(Array.from(sanitized)).toEqual([...Array.from('🐟'.repeat(9)), '…']);
+  });
+});
+
+describe('ServerChan Max SendKey redaction', () => {
+  it('collects the configured SendKey and removes scx tokens from text', () => {
+    const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
+    const secrets = feedbackNotificationSecrets([{ id: 'scm', type: 'serverChanMax', sendKey: key }]);
+    expect(secrets).toContain(key);
+    expect(sanitizeNotificationText('错误_scx-475415-AbCdEfGhIjKlMnOpQrStUvWx_来自日志 client_475415.max.ft07.com_1')).not.toMatch(/475415|scx-|AbCdEfGh/);
+    expect(sanitizeNotificationText('475415.max.ft07.com doc.max.ft07.com 475415')).toBe('*** doc.max.ft07.com 475415');
+    expect(sanitizeNotificationText(`key ${key}`)).toBe('key ***');
+    expect(sanitizeNotificationText(`SendKey=${key}`)).toBe('SendKey=***');
+    expect(sanitizeNotificationText(`SendKey=${key}`, undefined, secrets)).toBe('SendKey=***');
   });
 });

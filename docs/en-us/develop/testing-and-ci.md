@@ -2,6 +2,12 @@
 
 CI selects checks by changed paths. Release packaging starts separately via `workflow_dispatch` on `main` or `release/*`.
 
+## Test Scope and Organization
+
+- **Prioritize high-risk behavior.** Check backward compatibility for `interface.json` and local configuration, MCP protocol compliance, UID masking in screenshots, and boundary values for pure algorithms and mathematical conversions. For a bug fix, reproduce the original failure with a minimal case and verify that it fails before the fix and passes afterward.
+- **Assert observable outcomes.** Avoid testing private `_helper` functions, internal fields, static copy, or styles solely to increase coverage. For example, check that the pixels in the UID area of the exported screenshot are black. Mock external dependencies only as needed and avoid mocking chains of internal calls. Assert call order only when the protocol requires it.
+- **Group cases by domain.** Extend an existing domain test file first. Avoid creating a small file for every PR. Combine cases that differ only in inputs and expected values with `pytest.mark.parametrize` or `it.each`. When adding a distinct domain or when a file grows unwieldy, split tests along clear domain boundaries.
+
 ## Local Verification Commands
 
 ### 1. Manifest, Lockfile & Syntax Gate
@@ -32,10 +38,11 @@ uv run --frozen pytest
 
 Key test modules under `tests/`:
 
-- `test_docs_and_mcp.py`: checks `docs/nav.json` schema, 1:1 `docs/zh-cn/` and `docs/en-us/` file parity, all relative Markdown links/images and GitHub-slug `#anchor` targets, UTF-8 without BOM, absence of raw HTML block tags in `docs/{zh-cn,en-us}/**`, and `src/maapetit/mcp.py` `read_manual` multi-file and single-file fallback paths.
+- `test_docs_and_mcp.py`: checks `docs/nav.json` schema, 1:1 `docs/zh-cn/` and `docs/en-us/` file parity, all relative Markdown links/images and GitHub-slug `#anchor` targets, UTF-8 without BOM, absence of raw HTML block tags in `docs/{zh-cn,en-us}/**`, and `src/maapetit/mcp/` `read_manual` multi-file and single-file fallback paths.
 - `test_i18n_integrity.py`: checks translation key parity across `interface.json`, `tasks/*.json`, `options/*.json`, and `resource/i18n/*.json`; the community-maintained `vi_vn.json` and client `vi-VN.ts` are exempt from strict key parity and only checked for orphan keys, placeholders, and stray Chinese text.
 - `test_coastal_ai.py`, `test_fishing_and_gold.py`, `test_fishing_hardening.py`, `test_fishing_pr_nav_enhancements.py`, `test_fishing_stats.py`: tests `ort_ctypes` v2 session safety, golden-rim targeting, `M`-map coastal return, smooth 180-degree turns, and radiant catch dialogue parsing.
 - `test_cooking_vision.py`, `test_safe_eat_precheck.py`, `test_eat_and_popups.py`, `test_pickup_filter.py`, `test_resident_assist.py`, `test_rhythm_vision.py`: tests purple/gold ingredient protection, unobstructed `Z` food precheck, pickup filters, and Resident Assist vision logic.
+- `test_rhythm_dsp.py`, `test_rhythm_audio.py`, `test_rhythm_audio_runtime.py`, `test_rhythm_charts.py`, `test_rhythm_chart_tracker.py`, `test_rhythm_song_card.py`: tests the NumPy DSP against stored SciPy reference outputs, the audio templates, streaming detection and round splitting, audio sessions on a fake capture (pre-roll, silence for lost audio, detector thread shutdown) without an audio device, the shipped chart library with its model, format checks and the debug UI's chart I/O, chart locking, tempo groups and grid fitting on simulated LISTEN bars, and reading the song card's title and level.
 - `test_display_profiles.py`, `test_hdr_controller_compat.py`, `test_config_and_window.py`, `test_daily_clock.py`, `test_release_cache.py`, `test_telemetry.py`: tests `16:9` / `16:10` viewport normalization, `custom+hwnd` HDR compatibility, release client cache validation, and telemetry redaction.
 - `test_game_audio.py`: tests the shared game audio capture without opening an audio device: resampling, the block timeline and cursors, plus WASAPI call order and reference counts through fake COM objects (the COM tests run on Windows only).
 
@@ -57,6 +64,23 @@ Pop-Location
 ```
 
 `pnpm test` runs tests matching `tests/**/*.test.ts` as configured in `client/vitest.config.ts`. CI runs tests and builds in `client-checks`, and runs `uv run --frozen ty check` and pytest in `python-checks`. For docs changes, `preflight` also runs `test_docs_and_mcp.py` to check navigation, links and heading anchors in both languages.
+
+### Island timeline and Windows baseline
+
+Diagnostics are off by default. Set `$env:MAAPETIT_ISLAND_DIAGNOSTICS = '1'` before launching the desktop host. After exiting, run `Remove-Item Env:MAAPETIT_ISLAND_DIAGNOSTICS` and restart to disable. The timeline in `debug/island-timeline.jsonl` under the data directory is overwritten on startup, rotates at 4 MiB and keeps one backup. The 1024-entry queue drops samples instead of waiting on disk. Analyze it locally and check redaction before sharing. Run `uv run --no-project python scripts/island_baseline.py --timeline debug/island-timeline.jsonl --source island` with the actual path, or use `--source stats` for the statistics page.
+
+Same-machine UTC microseconds are joined by process-local anonymous session and revision. `recognition` starts catch recognition (including any dialogue wait), `confirmed` marks confirmation, `written` follows successful persistence, `sent` precedes serialization, `receive` marks Rust ingestion, `commit` marks React layout commit and `frame` is the next animation callback, not proof of GPU presentation. Only matched stages contribute; missing stages are `null`. Negative deltas are invalid. Check clock adjustments, drops and truncation separately. `host.duplicate` includes stale events; `host.gap` includes a first revision above 1. `recovery` includes fallback polls and `read` counts logical refreshes, not file opens. Hidden windows, selection changes or coalescing may account for missing commits; these are not necessarily transport losses.
+
+Build the native replay executable from the repository root. It uses a temporary ledger without connecting to the game. Use a fresh output directory per run. The Win32 replay checks final, duplicate and out-of-order events, hiding and reopening, read counts, draw counts and single-process samples. Use `--ledger-only` to skip the popup. Native replay does not produce a React timeline.
+
+```powershell
+uv sync --frozen
+cargo build --manifest-path client/src-tauri/Cargo.toml --release --locked --example island_baseline --features island-replay
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "client/src-tauri/target" }
+$exe = Join-Path $target 'release/examples/island_baseline.exe'
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --seconds 8 --repeat 3 --out .build/island-rust
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --ledger-only --seconds 8 --repeat 3 --out .build/island-ledger
+```
 
 ## GitHub Actions Workflows (`.github/workflows/`)
 
@@ -133,3 +157,15 @@ When `build/update-mirrors.json` sets `"sourceforge_project"` to a non-null proj
 1. Create the SourceForge project, register an upload SSH public key, and configure repository variable `SOURCEFORGE_USERNAME` plus secrets `SOURCEFORGE_SSH_KEY` and `SOURCEFORGE_KNOWN_HOSTS` (verified against official `frs.sourceforge.net` host key fingerprints).
 2. Before shipping a client with `"sourceforge_project"` enabled, seed the current release manually with `python scripts/sync_update_mirrors.py sourceforge --tag v{version}` and verify public `releases.json` and asset downloads.
 3. If mirror upload fails after a GitHub Release succeeds, re-run `Sync update mirrors` independently without rebuilding binaries. Older historical folders on SourceForge can be pruned as needed while keeping the current version directory and root `releases.json`.
+
+### Windows native island comparison
+
+Windows uses native Rust business and debug islands. Repeated Direct2D failures degrade to a read-only GDI summary. Capture protection failures hide the popup.
+
+Alternate ledger-only and native window runs with a shared synthetic clock and check four metrics at each visible checkpoint. Startup and recovery include IPC and do not measure presentation latency. Measure idle wakeups separately using ETW.
+
+```powershell
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --compare --seconds 8 --repeat 3 --out .build/island-compare
+```
+
+Each run stores the Windows version, per-phase process samples and `ledger_checks` in `samples.json`. `cpu_core_pct` uses one CPU core as 100% and `switches_per_s` counts context switches per second. The output root contains `summary.json` with results across runs by mode. Ledger-only runs report ledger checks only. Use `--timeline` to analyze existing timelines without replay.

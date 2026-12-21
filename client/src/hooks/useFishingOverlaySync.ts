@@ -1,10 +1,10 @@
+import { useIslandResources } from './useIslandResources';
 import { useEffect, useMemo, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useShallow } from 'zustand/react/shallow';
 
-import { useHarvestIsland } from './useHarvestIsland';
-import type { HarvestActivity } from '@/utils/harvestIsland';
+import { useExplorationStore } from '@/services/explorationService';
 import { useAppStore } from '@/stores/appStore';
 import type { TaskRunStatus } from '@/stores/types';
 import type { FishingOverlayShowMode } from '@/types/config';
@@ -39,11 +39,18 @@ function isFishingTask(
  * 不把「常驻辅助 → 自动提竿」算作钓鱼挂机：常驻辅助开关在退出钓鱼甚至关闭游戏后仍保持开启，
  * 若计入会导致「仅钓鱼挂机时显示」无法自动隐藏、且悬浮窗抬头一直停在「挂机中」。
  */
-export function isFishingOverlayActive(params: {
-  instances: ReadonlyArray<Pick<Instance, 'id' | 'isRunning' | 'selectedTasks'>>;
+interface FishingTaskState {
+  instances: ReadonlyArray<Pick<Instance, 'id' | 'isRunning' | 'selectedTasks' | 'activeRunId'>>;
+  activeInstanceId?: string | null;
   instanceTaskRunStatus?: Readonly<Record<string, Readonly<Record<string, TaskRunStatus>> | undefined>>;
   projectInterface: Pick<ProjectInterface, 'task'> | null | undefined;
-}): boolean {
+}
+
+export function isFishingOverlayActive(params: FishingTaskState): boolean {
+  return !!fishingInstance(params);
+}
+
+export function fishingInstance(params: FishingTaskState) {
   const { instances, instanceTaskRunStatus, projectInterface } = params;
 
   const taskEntriesByName = new Map<string, string>();
@@ -51,7 +58,9 @@ export function isFishingOverlayActive(params: {
     taskEntriesByName.set(def.name, def.entry);
   }
 
-  for (const inst of instances) {
+  const selected = instances.find(inst => inst.id === params.activeInstanceId);
+  const candidates = selected ? [selected, ...instances.filter(inst => inst !== selected)] : instances;
+  for (const inst of candidates) {
     if (!inst.isRunning) continue;
 
     const statuses = instanceTaskRunStatus?.[inst.id];
@@ -59,14 +68,14 @@ export function isFishingOverlayActive(params: {
       const runningTasks = inst.selectedTasks.filter((task) => statuses[task.id] === 'running');
       if (runningTasks.length > 0) {
         if (runningTasks.some((task) => isFishingTask(task, taskEntriesByName))) {
-          return true;
+          return inst;
         }
         continue;
       }
 
       const nextPendingTask = inst.selectedTasks.find((task) => statuses[task.id] === 'pending');
       if (nextPendingTask && isFishingTask(nextPendingTask, taskEntriesByName)) {
-        return true;
+        return inst;
       }
       continue;
     }
@@ -74,11 +83,11 @@ export function isFishingOverlayActive(params: {
     // 首次点击开始后后端状态尚未回推前，以队列首个启用任务为准
     const firstEnabledTask = inst.selectedTasks.find((task) => task.enabled);
     if (firstEnabledTask && isFishingTask(firstEnabledTask, taskEntriesByName)) {
-      return true;
+      return inst;
     }
   }
 
-  return false;
+  return null;
 }
 
 export function shouldShowFishingOverlay(
@@ -105,8 +114,9 @@ interface FishingOverlaySyncPayload {
   opacity: number;
   headerHeight: number;
   fishingActive: boolean;
+  fishingRunId: string | null;
+  nativeSummary: ReturnType<typeof useIslandResources>;
   watchHarvest: boolean;
-  harvest: HarvestActivity | null;
   preview: boolean;
   previewResetNonce: number;
   language: string;
@@ -154,6 +164,7 @@ export function useFishingOverlaySync(ready: boolean) {
       trackActive
         ? {
             instances: state.instances,
+            activeInstanceId: state.activeInstanceId,
             instanceTaskRunStatus: state.instanceTaskRunStatus,
             projectInterface: state.projectInterface,
           }
@@ -183,19 +194,20 @@ export function useFishingOverlaySync(ready: boolean) {
     };
   }, []);
 
-  const fishingTaskActive = useMemo(() => {
-    if (!trackActive || !activeTaskState) return false;
-    return isFishingOverlayActive({
-      instances: activeTaskState.instances,
-      instanceTaskRunStatus: activeTaskState.instanceTaskRunStatus,
-      projectInterface: activeTaskState.projectInterface,
-    });
-  }, [trackActive, activeTaskState]);
+  const fishingTask = useMemo(() => activeTaskState && fishingInstance(activeTaskState), [activeTaskState]);
+  const fishingTaskActive = !!fishingTask;
 
-  const { watchHarvest, harvest, residentFishing } = useHarvestIsland(
-    trackActive && fishingOverlay.uiMode === 'dynamic-island' && !fishingTaskActive && !fishingOverlayPreview,
+  const residentRun = useExplorationStore(state => state.enabled && state.status === 'running' ? state.runId ?? '' : null);
+  const watchHarvest = trackActive && fishingOverlay.uiMode === 'dynamic-island' &&
+    !fishingTaskActive && !fishingOverlayPreview && residentRun !== null;
+  const fishingActive = fishingTaskActive;
+  const fishingRunId = fishingTask?.activeRunId ?? (watchHarvest ? residentRun || null : null);
+
+  const nativeSummary = useIslandResources(
+    trackActive && fishingOverlay.uiMode === 'dynamic-island' &&
+      (fishingOverlayPreview || fishingOverlay.showMode === 'always' || fishingActive || watchHarvest),
+    fishingOverlay.islandTheme, theme,
   );
-  const fishingActive = fishingTaskActive || residentFishing;
 
   // 监听悬浮窗内的交互回写（仅在 Windows 桌面端且悬浮窗开启时挂载，关闭时零订阅开销）
   useEffect(() => {
@@ -272,7 +284,7 @@ export function useFishingOverlaySync(ready: boolean) {
     const visible = shouldShowFishingOverlay(
       fishingOverlay.enabled,
       fishingOverlay.showMode,
-      fishingActive || harvest !== null,
+      fishingActive,
       preview,
     );
 
@@ -291,8 +303,9 @@ export function useFishingOverlaySync(ready: boolean) {
       opacity: fishingOverlay.opacity / 100,
       headerHeight: 36,
       fishingActive,
+      fishingRunId,
       watchHarvest,
-      harvest,
+      nativeSummary,
       preview,
       previewResetNonce: fishingOverlayPreviewResetNonce,
       language,
@@ -312,9 +325,16 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreview,
     fishingOverlayPreviewResetNonce,
     fishingActive,
+    fishingRunId,
     watchHarvest,
-    harvest,
+    nativeSummary,
     language,
     theme,
   ]);
+}
+
+// Keep live data updates out of the main application render tree.
+export function FishingOverlaySyncBridge({ ready }: { ready: boolean }) {
+  useFishingOverlaySync(ready);
+  return null;
 }

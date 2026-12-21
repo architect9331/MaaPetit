@@ -827,33 +827,51 @@ def _pickup_after_chop(
     on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
     """A disabled pickup still needs the post-swing vitality check and blind route frame."""
-    if pickup_hold_s is not None:
-        runtime.sleep(wait_s)
-    if runtime.stopped:
-        return ("stopped", eaten_total, tree_dir)
-    if pickup_hold_s is not None:
-        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s))
-        runtime.sleep(0.14)
+    if pickup_hold_s is not None and (pickup_detector is None or not pickup_detector.ready):
+        runtime.log("跳过砍后拾取，拾取检测器不可用。", detail=True)
+        pickup_hold_s = None
 
-    post_frame = runtime.capture()
-    if _has_vitality_exhausted_toast(runtime, post_frame):
-        return ("vitality_exhausted", eaten_total, tree_dir)
-
-    if (
-        pickup_hold_s is not None
-        and post_frame is not None
-        and pickup_detector is not None
-        and pickup_detector.ready
-        and pickup_detector.detect(post_frame, runtime=runtime) is not None
-    ):
-        _hold_binding_timed(adapter, "interact", 0.50)
-        runtime.sleep(0.12)
+    delay = wait_s if pickup_hold_s is not None else 0.0
+    # Allow late drops in faster modes. Keep the configured blind wait plus one retry.
+    remaining = max(0.12, 0.72 - delay)
+    deadline = time.monotonic() + delay + remaining
+    holds = 0
+    last_frame = None
+    while True:
+        if delay > 0:
+            runtime.sleep(delay)
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
         post_frame = runtime.capture()
+        if post_frame is not None:
+            last_frame = post_frame
         if _has_vitality_exhausted_toast(runtime, post_frame):
             return ("vitality_exhausted", eaten_total, tree_dir)
+        if pickup_hold_s is None or holds == 2 or pickup_detector is None:
+            break
 
-    if on_pickup_frame is not None and post_frame is not None:
-        on_pickup_frame(post_frame)
+        hit = pickup_detector.probe(post_frame, runtime, allow_key_fallback=True) if post_frame is not None else None
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
+        action = "补捡" if holds else "拾取"
+        if hit == "other":
+            runtime.log(f"跳过砍后{action}，当前交互目标不是拾取。", detail=True)
+            break
+        if hit is None:
+            remaining = min(remaining, deadline - time.monotonic())
+            if holds or remaining <= 0.001:
+                runtime.log(f"跳过砍后{action}，未识别到有效交互提示。", detail=True)
+                break
+            delay = min(0.12, remaining)
+            remaining -= delay
+            continue
+        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s) if not holds else 0.50)
+        runtime.log(f"砍后{action}已长按交互键。", detail=True)
+        delay = 0.14 if not holds else 0.12
+        holds += 1
+
+    if on_pickup_frame is not None and last_frame is not None:
+        on_pickup_frame(last_frame)
     return ("ok", eaten_total, tree_dir)
 
 

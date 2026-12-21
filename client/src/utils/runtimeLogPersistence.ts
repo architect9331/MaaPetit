@@ -144,6 +144,7 @@ function sanitizeLogEntries(
   entries: readonly unknown[],
   limit: number,
   fromStorage: boolean,
+  purifyRichText: boolean,
 ): LogEntry[] {
   const deduped = new Map<string, LogEntry>();
 
@@ -170,7 +171,8 @@ function sanitizeLogEntries(
   const retained = [...deduped.values()]
     .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime())
     .slice(-limit);
-  if (!fromStorage) return retained;
+
+  if (!purifyRichText) return retained;
 
   return retained.map(({ html, ...entry }) => {
     const cleanHtml = html ? purifyHtml(html) : '';
@@ -182,12 +184,13 @@ function sanitizeRuntimeLogs(
   logs: Record<string, unknown>,
   maxLogsPerInstance: number,
   fromStorage = false,
+  purifyRichText = fromStorage,
 ): Record<string, LogEntry[]> {
   const limit = normalizeLimit(maxLogsPerInstance);
   return Object.fromEntries(
     Object.entries(logs).flatMap(([instanceId, entries]) => {
       if (!Array.isArray(entries)) return [];
-      const valid = sanitizeLogEntries(entries, limit, fromStorage);
+      const valid = sanitizeLogEntries(entries, limit, fromStorage, purifyRichText);
       return valid.length > 0 ? [[instanceId, valid] as const] : [];
     }),
   );
@@ -296,5 +299,5 @@ export function mergeRuntimeLogs(
     }
   }
 
-  return sanitizeRuntimeLogs(Object.fromEntries(merged.entries()), maxLogsPerInstance);
+  return sanitizeRuntimeLogs(Object.fromEntries(merged.entries()), maxLogsPerInstance, false, true);
 }

@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { flowerKey, getFamilyColorTiers, trialRecipe, type FlowerRecipe, type FlowerFamilyId } from '@/utils/flowerHybrid';
-import { getFlowerDetails, localizeFlowerText } from '@/utils/handbookFlowers';
+import { getFlowerDetails, isShopFlower, localizeFlowerText } from '@/utils/handbookFlowers';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { parentNeeds, type Ledger } from '@/utils/flowerJournal';
 import { clampQty, updateFlowerStock, type FlowerInventory } from '@/utils/flowerBoard';
@@ -38,6 +38,7 @@ export function FlowerStock({ family, ledger, stock, required, edit }: {
   edit: (notes: Ledger, next: FlowerInventory) => void;
 }) {
   const l = useFlowerCopy();
+  const { t } = useTranslation();
   const labels = [l('stored'), l('planted'), l('reserve'), l('picked'), l('notify')];
   return <details className="mp-surface space-y-2 p-4 text-xs">
     <summary className="cursor-pointer font-semibold">{l('parent_stock_and_picking_reminders')}</summary>
@@ -48,16 +49,21 @@ export function FlowerStock({ family, ledger, stock, required, edit }: {
       const quality = getFlowerDetails(family, color)?.quality;
       const note = ledger[key] ?? { planted: 0, reserve: 0, picked: 0, zero: false,
         reminder: quality === 'gold' ? 5 : quality === 'purple' ? 6 : quality === 'blue' ? 7 : 0 };
-      const qty = stock[key] ?? (note.zero ? 0 : undefined);
+      // 格连商店能买的花要多少有多少，手头数量不计
+      const unlimited = isShopFlower(family, color);
+      const qty = unlimited ? Infinity : stock[key] ?? (note.zero ? 0 : undefined);
       const available = qty === undefined ? null : Math.max(0, qty - note.reserve);
       const need = required[key] ?? 0;
       return <div key={key} className="space-y-1 border-t border-border pt-2">
         <div>{name} · {l('layout_needs')} {need} · {available === null ? l('unknown_stock') :
-          available < need ? l('short')+(need-available) : l('available')+available}
+          available < need ? l('short')+(need-available) : l('available')+(unlimited ? '∞' : available)}
           {note.reminder > 0 && note.picked >= note.reminder && <strong className="text-warning"> {l('check_regression')}</strong>}</div>
         <div className="grid grid-cols-5 gap-1">
           {(['stock', 'planted', 'reserve', 'picked', 'reminder'] as const).map((field, i) =>
             <label key={field} className="min-w-0 break-words">{labels[i]}
+              {unlimited && field === 'stock' ? <input type="text" readOnly value="∞" aria-label={name+' '+labels[i]}
+                title={t('flowerWorkbench.shopUnlimited')} data-flower-stock="unlimited"
+                className="mt-1 w-full rounded-md border border-border bg-bg-secondary p-1 text-text-secondary" /> :
               <input type="number" min={0} max={99} aria-label={name+' '+labels[i]} placeholder="?"
                 className="mt-1 w-full rounded-md border border-border bg-bg-primary p-1"
                 value={field === 'stock' ? qty ?? '' : note[field] ?? ''}
@@ -65,7 +71,7 @@ export function FlowerStock({ family, ledger, stock, required, edit }: {
                   const value = clampQty(e.target.valueAsNumber);
                   const next = field === 'stock' ? { ...note, zero: e.target.value !== '' && value === 0 } : { ...note, [field]: value };
                   edit({ ...ledger, [key]: next }, field === 'stock' ? updateFlowerStock(stock, family, color, value) : stock);
-                }} />
+                }} />}
             </label>)}
         </div>
       </div>;

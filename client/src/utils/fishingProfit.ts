@@ -155,6 +155,7 @@ export interface FishValuationRow {
   count: number;
   radiantCount: number;
   billableCount: number;
+  soupNetGain: number;
   soupEligible: boolean;
   unitWeighted: number;
   unitMin: number;
@@ -317,6 +318,7 @@ export function estimateFishingProfit(
   const rows: FishValuationRow[] = [];
 
   interface CookableGroup {
+    rowIndex: number;
     rarity: FishRarity;
     count: number;
     unitWeighted: number;
@@ -374,6 +376,7 @@ export function estimateFishingProfit(
 
     if (canCookRegular) {
       cookableGroups.push({
+        rowIndex: rows.length,
         rarity: info.rarity,
         count: regularQty,
         unitWeighted,
@@ -389,6 +392,7 @@ export function estimateFishingProfit(
       count: qty,
       radiantCount: radiantQty,
       billableCount,
+      soupNetGain: 0,
       soupEligible: info.soupEligible,
       unitWeighted,
       unitMin,
@@ -422,7 +426,8 @@ export function estimateFishingProfit(
       cookedBaseWeighted += baseW;
       cookedBaseMin += used * group.unitMin;
       cookedBaseMax += used * group.unitMax;
-      byRarity[group.rarity].soupTotalWeighted += baseW * (soupMultiplier - 1);
+      rows[group.rowIndex].soupNetGain = baseW * (soupMultiplier - 1);
+      byRarity[group.rarity].soupTotalWeighted += rows[group.rowIndex].soupNetGain;
     }
   }
 
@@ -507,6 +512,7 @@ export function loadFishingProfitSettings(): FishingProfitSettings {
 export function saveFishingProfitSettings(settings: FishingProfitSettings): void {
   try {
     localStorage.setItem(FISHING_PROFIT_STORAGE_KEY, JSON.stringify(settings));
+    window.dispatchEvent(new Event(FISHING_PROFIT_STORAGE_KEY));
   } catch {
     // Ignore unavailable storage (private mode / quota exceeded)
   }

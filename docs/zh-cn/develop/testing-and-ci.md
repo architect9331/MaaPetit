@@ -2,6 +2,12 @@
 
 本文汇总本地静态校验、单元测试、前后端编译检查命令，以及 GitHub Actions 持续集成、自动化发版、增量更新补丁与备用镜像同步机制。
 
+## 测试范围与用例组织
+
+- **优先覆盖高风险行为。** 验证 `interface.json` 和本地配置的向后兼容性、MCP 协议、截图中的 UID 遮挡，以及纯算法和数学换算的边界值。修复缺陷时，用最小用例复现原问题，确认修复前失败、修复后通过。
+- **断言可观察的结果。** 不要为凑覆盖率单独测试私有 `_helper`、内部字段、静态文案或样式。例如，检查导出截图中 UID 区域的像素是否已遮黑。只在必要的外部边界使用 mock，避免逐层模拟内部调用。仅当调用顺序属于协议要求时才断言顺序。
+- **按业务领域归并用例。** 优先补充到已有领域测试文件，不要每个 PR 都新建一个小文件。只有输入和预期值不同的用例可用 `pytest.mark.parametrize` 或 `it.each` 合并。新增独立领域或现有文件过大时，按职责清晰的子域拆分。
+
 ## 本地测试与校验命令
 
 提交代码前，建议在仓库根目录依次执行以下检查。
@@ -37,6 +43,7 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 `uv sync --frozen` 会一次性安装全部锁定的运行时与测试依赖（包含 `numpy`、`opencv-python` 与发版卡片单测所需的 `pillow`）。`tests/` 目录覆盖以下核心领域：
 
 - **视觉、钓鱼与寻路**：`test_coastal_ai.py`（`ort_ctypes` 探测与空指针防护）、`test_fishing_and_gold.py`、`test_fishing_hardening.py`、`test_fishing_pr_nav_enhancements.py`（`M` 图定位返海与平滑掉头）、`test_fishing_stats.py`、`test_cooking_vision.py`、`test_rhythm_vision.py`、`test_eat_and_popups.py`、`test_safe_eat_precheck.py`。
+- **节奏挑战音频识别**：`test_rhythm_dsp.py`（NumPy 信号处理对照 SciPy 生成的参考数据）、`test_rhythm_audio.py`（模板、流式检测与回合切分）、`test_rhythm_audio_runtime.py`（在假采集上验证音频会话：预卷、丢失音频补静音、检测线程退出，不访问真实设备）、`test_rhythm_charts.py`（随包谱库及其模型、格式校验与调试 UI 的谱库读写）、`test_rhythm_chart_tracker.py`（在模拟的 LISTEN 小节上验证谱面锁定、曲速分组与网格拟合）、`test_rhythm_song_card.py`（曲目卡的曲名与难度识别）。
 - **前后台控制、画面与 HDR 兼容**：`test_config_and_window.py`、`test_display_profiles.py`（16:9 与 16:10 视口）、`test_hdr_controller_compat.py`、`test_resident_assist.py`、`test_pickup_filter.py`、`test_daily_clock.py`。
 - **游戏音频采集**：`test_game_audio.py`（不打开音频设备；覆盖重采样、时间轴与读游标，并用假 COM 对象检查 WASAPI 调用顺序与引用计数，COM 部分仅在 Windows 上运行）。
 - **多语言、文档导航与发布链路**：`test_i18n_integrity.py`（社区维护的 `vi_vn.json` 与客户端 `vi-VN.ts` 不做严格键集校验，仅检查孤立键、占位符与残留中文）、`test_docs_and_mcp.py`、`test_release_cache.py`、`test_telemetry.py`。
@@ -63,6 +70,23 @@ cargo test --locked
 `client/src-tauri/crates/maapetit-core/src/hdr/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
 
 `pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
+
+### 灵动岛时间线与 Windows 基线
+
+诊断默认关闭。在启动桌面宿主前设置 `$env:MAAPETIT_ISLAND_DIAGNOSTICS = '1'`，退出后用 `Remove-Item Env:MAAPETIT_ISLAND_DIAGNOSTICS` 清除再重启即可关闭。诊断开启时，在数据目录的 `debug/island-timeline.jsonl` 写入时间线，启动时覆盖，单文件 4 MiB，保留一份轮转文件。队列上限 1024 条，满时丢弃，不等待写盘。仅在本机分析，分享前复核脱敏。按实际位置执行 `uv run --no-project python scripts/island_baseline.py --timeline debug/island-timeline.jsonl --source island`；统计页使用 `--source stats`。
+
+使用同机 UTC 微秒时间戳，按进程内匿名场次和版本关联。`recognition` 为收获识别阶段入口（可能含对话等待），`confirmed` 为确认点，`written` 为成功提交后返回，`sent` 为准备序列化发送，`receive` 为 Rust 取到消息，`commit` 为 React 布局提交，`frame` 为下一次动画回调，不能证明 GPU 已呈现。只统计能配对的阶段；缺失阶段显示 `null`。负时差计为无效，校时跳变、丢弃、截断均应单独核查。重复与乱序合计在 `host.duplicate`；`host.gap` 包括首包版本大于 1。`recovery` 包括兜底轮询，`read` 是逻辑刷新而非文件打开次数。未匹配到界面提交可能由隐藏、切换或合并造成，不能直接当作丢包。
+
+在仓库根目录构建原生回放程序。它使用临时账本，不连接游戏。每次运行使用新的输出目录。默认启动独立的 Win32 窗口，检查停止时的末笔、重复与乱序事件、隐藏和重建，核对读取次数、绘制次数及单进程采样。仅验证账本时使用 `--ledger-only`。原生回放不产生 React 时间线。
+
+```powershell
+uv sync --frozen
+cargo build --manifest-path client/src-tauri/Cargo.toml --release --locked --example island_baseline --features island-replay
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "client/src-tauri/target" }
+$exe = Join-Path $target 'release/examples/island_baseline.exe'
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --seconds 8 --repeat 3 --out .build/island-rust
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --ledger-only --seconds 8 --repeat 3 --out .build/island-ledger
+```
 
 ## GitHub Actions 工作流一览
 
@@ -131,3 +155,15 @@ GitHub Release 公开后，可通过独立的 `Sync update mirrors` 工作流（
 1. 在 SourceForge 创建项目并登记上传专用 SSH 公钥，将项目标识填入 `build/update-mirrors.json` 的 `sourceforge_project` 字段（尚未开通镜像时保持为 `null`，工作流会自动跳过）。
 2. 在 GitHub 仓库 Settings 中配置变量 `SOURCEFORGE_USERNAME`（保存上传用户名），并配置两个 Actions Secrets：`SOURCEFORGE_SSH_KEY`（SSH 私钥）与 `SOURCEFORGE_KNOWN_HOSTS`（核对过官方指纹的 `frs.sourceforge.net` 主机密钥）。
 3. 首次启用时，先在本地或工作流运行 `python scripts/sync_update_mirrors.py sourceforge --tag v<当前版本>` 完成存量版本附件同步，核对公开可访问的 `releases.json` 与附件哈希无误后，再发布内嵌了新 `build/update-mirrors.json` 的新版客户端。托管端的历史旧版本目录可按需清理，只需保留当前活跃版本目录和根目录的 `releases.json`。
+
+### Windows 原生灵动岛对照
+
+Windows 正式构建使用 Rust 原生业务和调试灵动岛。Direct2D 连续绘制失败后降级为只读 GDI 摘要，截图保护失败时安全隐藏。
+
+使用同一合成时钟交替运行纯账本和原生窗口，逐次核对可见检查点的四项指标。启动和恢复耗时包含进程通信，不能用于推断上屏延迟。空闲唤醒需另采 ETW。
+
+```powershell
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --compare --seconds 8 --repeat 3 --out .build/island-compare
+```
+
+每轮的 `samples.json` 记录 Windows 版本、分阶段进程采样 samples 与账本核对 `ledger_checks`。`cpu_core_pct` 按单核计算，`switches_per_s` 是每秒上下文切换数。输出根目录的 `summary.json` 按模式汇总多轮结果，纯账本模式只保留账本核对。`--timeline` 单独分析已有时间线，不启动回放。

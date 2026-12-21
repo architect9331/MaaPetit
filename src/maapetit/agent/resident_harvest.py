@@ -6,23 +6,29 @@ and passive resident harvest tracking (`AssistHarvestStats`).
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 import time
 from typing import Any, Protocol
 
+from maapetit.agent.client_events import CatchTiming, confirmed, trace_now
 from maapetit.agent.debug_hud import emit_harvest, resend_harvest
 from maapetit.agent.daily.clock import server_day_key
-from maapetit.agent.daily.runtime import OCRHit
-from maapetit.agent.fishing_stats import (
-    FishingSessionTracker,
+from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
     detect_account_key,
     is_multi_account_stats_enabled,
 )
-from maapetit.agent.harvest_stats import HarvestSessionTracker
+from maapetit.agent.harvest_stats import HarvestSessionTracker, amend_closed_catch
 from maapetit.agent.harvest_vision import CreatureCatchObservation, ResidentHarvestWatcher
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, OCRHit
+from maapetit.agent.stats_sessions import run_plan_id
+from maapetit.agent.task_control import TaskStopped
+
+
+_Tracker = FishingSessionTracker | HarvestSessionTracker
 
 
 class _ResidentHarvestRuntime(Protocol):
@@ -48,9 +54,12 @@ class ResidentHarvestCoordinator:
         harvest_stats_on: bool,
         log_fn: Callable[[str], None] | None = None,
         root: Path | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._clock = clock
         self._log_fn = log_fn
         self._root = root
+        self._run_id = run_plan_id()
         self.watcher: ResidentHarvestWatcher | None = (
             ResidentHarvestWatcher() if harvest_stats_on else None
         )
@@ -58,7 +67,6 @@ class ResidentHarvestCoordinator:
         self.fishing_tracker: FishingSessionTracker | None = None
         self.shore_tracker: HarvestSessionTracker | None = None
         self.insect_tracker: HarvestSessionTracker | None = None
-        self.last_known_account_key: str | None = None
         self.session_reels: int = 0
         self.bg_reels: int = 0
         self.fishing_timeouts: int = 0
@@ -68,12 +76,16 @@ class ResidentHarvestCoordinator:
 
         self._pending: dict[str, Any] | None = None
         self._retry_at = 0.0
+        self._pending_upgrades: deque[CreatureCatchObservation] = deque(maxlen=32)
+        self._upgrade_retry_at = 0.0
+        self._pending_closes: deque[tuple[_Tracker, dict[str, Any]]] = deque(maxlen=16)
+        self._close_retry_at = 0.0
 
     def _current_harvest(self, scene: str) -> HarvestSessionTracker | None:
         tracker = self.shore_tracker if scene == "shore" else self.insect_tracker
         if not tracker or not tracker.catches or tracker.day_key != server_day_key():
             return None
-        key = self.last_known_account_key if is_multi_account_stats_enabled(self._root) else None
+        key = self.account_resolver.account_for(enabled=is_multi_account_stats_enabled(self._root))
         return tracker if tracker.account_key == (key or "default") else None
 
     def activity(self, scene: str) -> None:
@@ -81,18 +93,10 @@ class ResidentHarvestCoordinator:
         fields: dict[str, Any] = {}
         if scene in ("insect", "shore"):
             tracker = self._current_harvest(scene)
-            # An input never increments counters. It can recover a missed confirmation.
-            if tracker is None:
-                fields = {"caught": False, "sessionId": "empty"}
-            else:
-                fields = {
-                    "caught": True, "sessionId": tracker.session_id,
-                    "name": (tracker.last_catch or {}).get("name", ""),
-                    "catches": tracker.catches, "species": len(tracker.species),
-                    "gold": tracker.gold_rarity_catches, "purple": tracker.purple_catches,
-                    "radiant": tracker.radiant_catches, "discoveries": tracker.new_catches,
-                    "top": tracker.species.most_common(4),
-                }
+            snapshot = tracker.committed_activity() if tracker is not None else None
+            fields = snapshot or {"caught": False, "sessionId": "empty"}
+        if self._run_id:
+            fields.update(runId=self._run_id, dayKey=server_day_key())
         packet = emit_harvest(scene, root=self._root, **fields)
         if scene == "idle":
             self._pending = None
@@ -100,9 +104,13 @@ class ResidentHarvestCoordinator:
         else:
             self._pending = packet
             # Allow one endpoint cache refresh before retrying on the assist loop.
-            self._retry_at = time.monotonic() + 1.1
+            self._retry_at = self._clock() + 1.1
 
     def retry_activity(self, now: float) -> None:
+        if self._pending_closes and now >= self._close_retry_at:
+            self._retry_close(now)
+        if self._pending_upgrades and now >= self._upgrade_retry_at:
+            self._retry_upgrade(now)
         packet = self._pending
         if packet is None or now < self._retry_at:
             return
@@ -111,7 +119,7 @@ class ResidentHarvestCoordinator:
             return
         if packet.get("caught"):
             tracker = self._current_harvest(self._scene)
-            if tracker is None or tracker.session_id != packet["sessionId"]:
+            if tracker is None or not tracker.matches_activity(packet["sessionId"], packet["revision"]):
                 return
         resend_harvest(packet, root=self._root)
 
@@ -125,16 +133,10 @@ class ResidentHarvestCoordinator:
         probe_frame: Frame | None,
     ) -> str | None:
         if not is_multi_account_stats_enabled(self._root):
-            self.last_known_account_key = None
             self.account_resolver.reset()
             return None
-        if probe_frame is None:
-            return self.account_resolver.confirmed_key
-        raw_key = detect_account_key(runtime, frame=probe_frame, root=self.account_resolver.root)
-        detected = self.account_resolver.resolve(raw_key)
-        if detected is not None:
-            self.last_known_account_key = detected
-        return detected
+        raw_key = None if probe_frame is None else detect_account_key(runtime, frame=probe_frame, root=self._root)
+        return self.account_resolver.resolve(raw_key)
 
     def _ensure_fishing_tracker(
         self,
@@ -144,23 +146,18 @@ class ResidentHarvestCoordinator:
         current_used_background: bool = False,
     ) -> FishingSessionTracker:
         multi_enabled = is_multi_account_stats_enabled(self._root)
-        if not multi_enabled:
-            detected_key = None
-            self.last_known_account_key = None
-            eff_key = "default"
-        else:
-            if detected_key is not None:
-                self.last_known_account_key = detected_key
-            eff_key = detected_key or self.last_known_account_key or "default"
+        detected_key = self.account_resolver.account_for(detected_key, enabled=multi_enabled)
+        eff_key = detected_key or "default"
         cur_day = server_day_key()
         if self.fishing_tracker is not None:
             current_key = self.fishing_tracker.account_key or "default"
             if multi_enabled and detected_key is not None and current_key == "default":
                 if self.fishing_tracker.bind_account_key(detected_key):
                     current_key = detected_key
+                    self._rebind_recent(self.fishing_tracker)
             switched_to_default = (not multi_enabled) and current_key != "default"
             account_changed = switched_to_default or (
-                multi_enabled and detected_key is not None and current_key != detected_key
+                multi_enabled and current_key != eff_key
             )
             day_changed = self.fishing_tracker.day_key != cur_day
             if account_changed or day_changed:
@@ -180,18 +177,10 @@ class ResidentHarvestCoordinator:
                     stop_reason = "关闭多账号统计"
                 else:
                     stop_reason = "识别到账号" if current_key == "default" else "切换账号"
-                self.fishing_tracker.finish(
-                    status="completed",
-                    stop_reason=stop_reason,
-                    casts=prev_casts,
-                    timeouts=self.fishing_timeouts,
-                    meta={"background_reels": prev_bg_reels},
-                )
+                self._retire(self.fishing_tracker, stop_reason, casts=prev_casts, background=prev_bg_reels)
                 if account_changed and current_key != "default" and multi_enabled:
                     self._log("检测到游戏账号切换，已自动拆分常驻渔获统计场次。")
-                self.fishing_tracker = None
                 self.session_reels = 1 if include_current_reel_in_next else 0
-                self.fishing_timeouts = 0
                 self.bg_reels = (
                     1 if (include_current_reel_in_next and current_used_background) else 0
                 )
@@ -210,14 +199,8 @@ class ResidentHarvestCoordinator:
         detected_key: str | None,
     ) -> HarvestSessionTracker:
         multi_enabled = is_multi_account_stats_enabled(self._root)
-        if not multi_enabled:
-            detected_key = None
-            self.last_known_account_key = None
-            eff_key = "default"
-        else:
-            if detected_key is not None:
-                self.last_known_account_key = detected_key
-            eff_key = detected_key or self.last_known_account_key or "default"
+        detected_key = self.account_resolver.account_for(detected_key, enabled=multi_enabled)
+        eff_key = detected_key or "default"
         cur_day = server_day_key()
         tracker = self.shore_tracker if kind == "shore" else self.insect_tracker
         if tracker is not None:
@@ -225,6 +208,7 @@ class ResidentHarvestCoordinator:
             if multi_enabled and detected_key is not None and current_key == "default":
                 if tracker.bind_account_key(detected_key):
                     current_key = detected_key
+                    self._rebind_recent(tracker)
             switched_to_default = (not multi_enabled) and current_key != "default"
             account_changed = switched_to_default or (
                 multi_enabled and current_key != eff_key
@@ -237,7 +221,7 @@ class ResidentHarvestCoordinator:
                     stop_reason = "关闭多账号统计"
                 else:
                     stop_reason = "识别到账号" if current_key == "default" else "切换账号"
-                tracker.finish(status="completed", stop_reason=stop_reason)
+                self._retire(tracker, stop_reason)
                 tracker = None
         if tracker is None:
             tracker = HarvestSessionTracker(
@@ -280,6 +264,7 @@ class ResidentHarvestCoordinator:
         red_events: int,
         used_background: bool,
         now: float,
+        timing: CatchTiming | None = None,
     ) -> None:
         detected_key = self.resolve_account_key(runtime, probe_frame)
         tracker = self._ensure_fishing_tracker(
@@ -289,6 +274,7 @@ class ResidentHarvestCoordinator:
         )
         tracker.record_catch(
             caught_name,
+            timing=timing,
             rarity=rarity,
             is_radiant=is_radiant,
             is_new=is_new,
@@ -318,6 +304,124 @@ class ResidentHarvestCoordinator:
             self.fishing_timeouts += 1
         self._flush_fishing_progress(force=True)
 
+    def _rebind_recent(self, tracker: _Tracker) -> None:
+        # An initial failed default write can bind directly, without a disk migration.
+        if self.watcher is not None:
+            self.watcher.bind_session_account(tracker.session_id, tracker.account_key)
+        for obs in self._pending_upgrades:
+            if obs.origin is not None and obs.origin.session_id == tracker.session_id:
+                obs.origin.account_key = tracker.account_key
+
+    def _queue_close(self, tracker: _Tracker, kwargs: dict[str, Any]) -> None:
+        if len(self._pending_closes) == self._pending_closes.maxlen:
+            self._log("常驻收获统计结算队列已满，最早的场次未能关闭。")
+        self._pending_closes.append((tracker, kwargs))
+
+    def _retry_close(self, now: float) -> None:
+        tracker, kwargs = self._pending_closes.popleft()
+        if not self._finish_or_queue(tracker, kwargs):
+            self._close_retry_at = now + 1.0
+
+    def _finish_or_queue(self, tracker: _Tracker, kwargs: dict[str, Any]) -> bool:
+        """Return False only when there is still work queued for this session."""
+        try:
+            if tracker.finish(**kwargs):
+                return True
+        except OSError:
+            pass
+        except (ValueError, TypeError, AttributeError):
+            self._log("常驻收获统计结算失败，场次数据格式无效。")
+            return True
+        if not tracker.needs_close_retry():
+            return True
+        self._queue_close(tracker, kwargs)
+        return False
+
+    def _retire(
+        self, tracker: _Tracker, reason: str = "", *,
+        casts: int | None = None, background: int | None = None,
+    ) -> None:
+        # The retry queue becomes the sole owner of a failed close. A later
+        # catch must never reuse a retired tracker or its fishing counters.
+        kwargs: dict[str, Any] = {"status": "completed", "stop_reason": reason}
+        if isinstance(tracker, FishingSessionTracker):
+            kwargs.update(
+                casts=self.session_reels if casts is None else casts,
+                timeouts=self.fishing_timeouts,
+                meta={"background_reels": self.bg_reels if background is None else background},
+            )
+            self.fishing_tracker = None
+            self.session_reels = self.bg_reels = self.fishing_timeouts = 0
+        elif tracker is self.shore_tracker:
+            self.shore_tracker = None
+        else:
+            self.insect_tracker = None
+        self._finish_or_queue(tracker, kwargs)
+
+    def _retry_upgrade(self, now: float) -> None:
+        # One observation per tick. A missing/cleared target is terminal, while
+        # a transient I/O failure retains the observation independently of OCR.
+        obs = self._pending_upgrades.popleft()
+        origin = obs.origin
+        if origin is None or not origin.session_id:
+            return
+        try:
+            tracker = self._tracker_for(obs.kind)
+            if tracker is not None and tracker.accepts_upgrade(origin.session_id):
+                # The dialogue itself can be the first observation past reset.
+                # Finish the original slice without opening a new one.
+                reason = "跨日切换" if tracker.day_key != server_day_key() else "切换账号"
+                self._retire(tracker, reason)
+            # A queued close will replace the entire ledger entry. Do not patch
+            # a running/interrupted row or discard the observation as missing.
+            if any(pending.session_id == origin.session_id for pending, _ in self._pending_closes):
+                self._pending_upgrades.append(obs)
+                self._upgrade_retry_at = now + 1.0
+                return
+            amend_closed_catch(
+                root=self._root, kind=obs.kind, account_key=origin.account_key,
+                day_key=origin.day_key, session_id=origin.session_id, name=obs.name,
+                is_new=obs.is_new, is_radiant=obs.is_radiant,
+            )
+        except OSError:
+            self._pending_upgrades.append(obs)
+            self._upgrade_retry_at = now + 1.0
+        except (ValueError, TypeError, AttributeError):
+            self._log("常驻收获统计补录失败，原场次数据格式无效。")
+
+    def _tracker_for(self, kind: str) -> FishingSessionTracker | HarvestSessionTracker | None:
+        if kind == "fish":
+            return self.fishing_tracker
+        return self.shore_tracker if kind == "shore" else self.insect_tracker
+
+    def _apply_upgrade(self, obs: CreatureCatchObservation, detected_key: str | None) -> None:
+        tracker = self._tracker_for(obs.kind)
+        origin = obs.origin
+        account = self.account_resolver.account_for(
+            detected_key, enabled=is_multi_account_stats_enabled(self._root),
+        ) or "default"
+        if (
+            tracker is None or tracker.day_key != server_day_key() or tracker.account_key != account
+            or not tracker.accepts_upgrade(origin.session_id if origin is not None else None)
+        ):
+            # Stale, unbound dialogues cannot create a session or select a new one.
+            if origin is None or not origin.session_id:
+                return
+            if len(self._pending_upgrades) == self._pending_upgrades.maxlen:
+                self._log("常驻收获统计补录队列已满，最早的补录未能写入。")
+            self._pending_upgrades.append(obs)
+            if len(self._pending_upgrades) == 1:
+                self._retry_upgrade(self._clock())
+            return
+        if not tracker.upgrade_recent_catch(
+            obs.name, is_radiant=obs.is_radiant, is_new=obs.is_new,
+        ):
+            return
+        if self._scene == obs.kind and obs.kind != "fish":
+            self.activity(obs.kind)
+        tag = "【焕彩】" if obs.is_radiant else ("【新图鉴】" if obs.is_new else "")
+        self._log(f"常驻收获统计补充记录：{obs.name}{tag}。")
+
     def _apply_observation(
         self,
         runtime: _ResidentHarvestRuntime,
@@ -325,65 +429,38 @@ class ResidentHarvestCoordinator:
         probe_frame: Frame | None,
         *,
         mode: str = "record",
+        timing: CatchTiming | None = None,
     ) -> None:
         detected_key = self.resolve_account_key(runtime, probe_frame)
-        if obs.kind == "fish":
-            if mode != "upgrade":
-                self.activity("fish")
-            tracker = self._ensure_fishing_tracker(detected_key)
-            if mode == "upgrade":
-                tracker.upgrade_recent_catch(
-                    obs.name,
-                    is_radiant=obs.is_radiant,
-                    is_new=obs.is_new,
-                )
-            else:
-                tracker.record_catch(
-                    obs.name,
-                    rarity=obs.rarity,
-                    is_radiant=obs.is_radiant,
-                    is_new=obs.is_new,
-                    casts=self.session_reels,
-                    timeouts=self.fishing_timeouts,
-                    meta={"background_reels": self.bg_reels},
-                )
-            tag = "【焕彩】" if obs.is_radiant else ("【新图鉴】" if obs.is_new else "")
-            action_label = "补充记录" if mode == "upgrade" else "记录渔获"
-            self._log(f"常驻收获统计{action_label}：{obs.name}{tag}。")
+        if mode == "upgrade":
+            self._apply_upgrade(obs, detected_key)
             return
 
-        if mode == "upgrade":
-            # A late dialogue must not create a zero-catch session after rollover.
-            h_tracker = self._current_harvest(obs.kind)
-            if h_tracker is None or obs.name not in h_tracker.species:
-                return
+        if obs.kind == "fish":
+            self.activity("fish")
+            tracker = self._ensure_fishing_tracker(detected_key)
+            owner = tracker.record_catch(
+                obs.name, rarity=obs.rarity, is_radiant=obs.is_radiant, is_new=obs.is_new,
+                timing=timing, casts=self.session_reels, timeouts=self.fishing_timeouts,
+                meta={"background_reels": self.bg_reels},
+            )
+            kind_label = "渔获"
         else:
-            h_tracker = self._ensure_harvest_tracker(obs.kind, detected_key)
-        kind_label = "赶海" if obs.kind == "shore" else "捕虫"
-        if mode == "upgrade":
-            if not h_tracker.upgrade_recent_catch(
-                obs.name,
-                is_radiant=obs.is_radiant,
-                is_new=obs.is_new,
-            ):
-                return
-        else:
-            h_tracker.record_catch(
-                obs.name,
-                rarity=obs.rarity,
-                is_radiant=obs.is_radiant,
-                is_new=obs.is_new,
+            tracker = self._ensure_harvest_tracker(obs.kind, detected_key)
+            owner = tracker.record_catch(
+                obs.name, timing=timing, rarity=obs.rarity, is_radiant=obs.is_radiant, is_new=obs.is_new,
             )
             if obs.kind == "shore":
                 self.shore_catches += 1
             else:
                 self.insect_catches += 1
-        tag = "【焕彩】" if obs.is_radiant else ("【新图鉴】" if obs.is_new else "")
-        # A delayed journal/radiant dialogue may annotate an earlier scene.
-        if mode != "upgrade" or self._scene == obs.kind:
             self.activity(obs.kind)
-        action_label = "补充记录" if mode == "upgrade" else f"记录{kind_label}"
-        self._log(f"常驻收获统计{action_label}：{obs.name}{tag}。")
+            kind_label = "赶海" if obs.kind == "shore" else "捕虫"
+        if obs.origin is not None:
+            obs.origin.day_key, obs.origin.session_id = owner
+            obs.origin.account_key = tracker.account_key
+        tag = "【焕彩】" if obs.is_radiant else ("【新图鉴】" if obs.is_new else "")
+        self._log(f"常驻收获统计记录{kind_label}：{obs.name}{tag}。")
 
     def observe_toast(
         self,
@@ -395,9 +472,14 @@ class ResidentHarvestCoordinator:
             return False
         acted = False
         try:
-            for obs in self.watcher.observe_toast(runtime, frame, now):
-                self._apply_observation(runtime, obs, frame, mode="record")
+            started = trace_now()
+            observations = self.watcher.observe_toast(runtime, frame, now)
+            timing = confirmed(started) if observations else None
+            for obs in observations:
+                self._apply_observation(runtime, obs, frame, mode="record", timing=timing)
                 acted = True
+        except TaskStopped:
+            raise
         except Exception:
             pass
         return acted
@@ -414,6 +496,7 @@ class ResidentHarvestCoordinator:
         if self.watcher is None:
             return
         try:
+            started = trace_now()
             event = self.watcher.observe_dialogue(
                 runtime,
                 probe_frame,
@@ -422,7 +505,9 @@ class ResidentHarvestCoordinator:
                 sig_changed=sig_changed,
             )
             if event is not None:
-                self._apply_observation(runtime, event.observation, probe_frame, mode=event.mode)
+                self._apply_observation(runtime, event.observation, probe_frame, mode=event.mode, timing=confirmed(started))
+        except TaskStopped:
+            raise
         except Exception:
             pass
 
@@ -431,24 +516,26 @@ class ResidentHarvestCoordinator:
             self.watcher.reset_dialogue_sig()
 
     def finish_all(self) -> None:
-        self.activity("idle")
-        if self.fishing_tracker is not None:
-            try:
-                self.fishing_tracker.finish(
-                    status="completed",
-                    casts=self.session_reels,
-                    timeouts=self.fishing_timeouts,
-                    meta={"background_reels": self.bg_reels},
-                )
-            except Exception:
-                pass
-        if self.shore_tracker is not None:
-            try:
-                self.shore_tracker.finish(status="completed")
-            except Exception:
-                pass
-        if self.insect_tracker is not None:
-            try:
-                self.insect_tracker.finish(status="completed")
-            except Exception:
-                pass
+        try:
+            # Snapshot each queue length: requeued failures wait for another
+            # opportunity and cannot starve later work or spin during shutdown.
+            now = self._clock()
+            for _ in range(len(self._pending_closes)):
+                self._retry_close(now)
+            for tracker in (self.fishing_tracker, self.shore_tracker, self.insect_tracker):
+                if tracker is None:
+                    continue
+                try:
+                    self._retire(tracker)
+                except TaskStopped:
+                    raise
+                except Exception:
+                    self._log("常驻收获统计未能完成最终写入，请核对统计账本。")
+            for _ in range(len(self._pending_upgrades)):
+                self._retry_upgrade(now)
+            if self._pending_closes:
+                self._log(f"常驻收获统计仍有 {len(self._pending_closes)} 个场次未能完成最终写入。")
+            if self._pending_upgrades:
+                self._log(f"常驻收获统计仍有 {len(self._pending_upgrades)} 条未写入的历史补录。")
+        finally:
+            self.activity("idle")

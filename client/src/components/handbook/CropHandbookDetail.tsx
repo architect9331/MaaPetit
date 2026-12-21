@@ -12,12 +12,17 @@ import { localizeFlowerText } from '@/utils/handbookFlowers';
 import { HandbookItemIcon } from './HandbookItemIcon';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
 
-function PlantingGrid({ names, label }: { names: string[]; label: string }) {
+interface PlantingItem {
+  name: string;
+  label: string;
+}
+
+function PlantingGrid({ items, label }: { items: PlantingItem[]; label: string }) {
   return (
     <figure className="w-fit space-y-2 rounded-lg bg-bg-secondary p-3">
       <figcaption className="text-xs font-semibold">{label}</figcaption>
-      <div className="grid grid-cols-3 gap-1" role="img" aria-label={names.join(' · ')}>
-        {names.map((name, index) => <HandbookItemIcon key={index} name={name} size={39} />)}
+      <div className="grid grid-cols-3 gap-1">
+        {items.map((item, index) => <HandbookItemIcon key={index} {...item} size={39} />)}
       </div>
     </figure>
   );
@@ -171,22 +176,30 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
   const detail = cropDetails[crop.seedId];
   const recipes = recipesForCrop(crop.seedId);
   if (!detail) return null;
-  const seedName = localizedItemName(detail.seedName, detail.seedEnName, i18n.language);
+  const plantingItem = (name: string, enName?: string): PlantingItem => ({
+    name,
+    label: localizedItemName(name, enName, lang),
+  });
+  const seed = plantingItem(detail.seedName, detail.seedEnName);
   const getFruit = (tier: string) => crop.fruits.find((fruit) => fruit.id === detail.fruits[tier]);
   const normal = getFruit('normal');
   const dream = getFruit('dreamcrown');
+  const dreamIcon = dream && plantingItem(dream.name);
   const odd = getFruit('odd');
   const bountiful = getFruit('bountiful');
   const mixed = CROP_CATALOG.filter((entry) => entry.seedId !== crop.seedId).slice(0, 8)
-    .map((entry) => cropDetails[entry.seedId]?.seedName ?? entry.name);
-  mixed.splice(4, 0, detail.seedName);
+    .map((entry) => {
+      const entryDetail = cropDetails[entry.seedId];
+      return plantingItem(entryDetail?.seedName ?? entry.name, entryDetail?.seedEnName);
+    });
+  mixed.splice(4, 0, seed);
   const guideIds = ['bountiful', 'odd', 'community-dig', 'community-dreamcrown', 'community-stunted'];
   return (
     <div className="space-y-4">
       <HandbookHero name={localizedItemName(crop.name, detail.enName, lang)} icon={crop.name}
         caption={isZh ? [crop.name, detail.twName, detail.enName].filter(Boolean).join(' · ') : undefined}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {dream && <HandbookItemIcon name={dream.name} size={38} />}
+          {dreamIcon && <HandbookItemIcon {...dreamIcon} size={38} />}
           <span>{detail.seasonRaw === '1,12' ? t('handbook.labels.yearRound') : detail.seasonRaw} · {t('handbook.harvestRounds', { count: crop.rounds })}</span>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -204,21 +217,21 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
           <li>
             <h4 className="font-semibold">1. {t('handbook.dreamStepOne')}</h4>
             <div className="mt-2 flex flex-wrap gap-3">
-              <PlantingGrid label={t('handbook.sameCrop')} names={Array<string>(9).fill(detail.seedName)} />
-              <PlantingGrid label={t('handbook.mixedCrop')} names={mixed} />
+              <PlantingGrid label={t('handbook.sameCrop')} items={Array<PlantingItem>(9).fill(seed)} />
+              <PlantingGrid label={t('handbook.mixedCrop')} items={mixed} />
             </div>
           </li>
           <li>
             <h4 className="font-semibold">2. {t('handbook.dreamStepTwo')}</h4>
-            <PlantingGrid label={t('handbook.adjacent')} names={[
-              detail.seedName, bountiful?.name ?? crop.name, detail.seedName,
-              detail.seedName, odd?.name ?? crop.name, detail.seedName,
+            <PlantingGrid label={t('handbook.adjacent')} items={[
+              seed, plantingItem(bountiful?.name ?? crop.name), seed,
+              seed, plantingItem(odd?.name ?? crop.name), seed,
             ]} />
           </li>
           <li>
             <h4 className="font-semibold">3. {t('handbook.dreamStepThree')}</h4>
             <p className="flex flex-wrap items-center gap-2 text-text-secondary">
-              {dream && <HandbookItemIcon name={dream.name} size={42} />}
+              {dreamIcon && <HandbookItemIcon {...dreamIcon} size={42} />}
               {t('handbook.dreamSpace', { price: crop.kingPrice })}
             </p>
           </li>
@@ -237,8 +250,8 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
       </HandbookSection>
       <HandbookSection title={t('handbook.cropInfo')}>
         <HandbookLink icon={detail.seedName}>
-          {seedName}
-          {isZh && seedName !== detail.seedEnName ? ` · ${detail.seedEnName}` : ''}
+          {seed.label}
+          {isZh && seed.label !== detail.seedEnName ? ` · ${detail.seedEnName}` : ''}
         </HandbookLink>
         {detail.seedShop.map((shop) => (
           <p className="text-sm" key={shop.name}>

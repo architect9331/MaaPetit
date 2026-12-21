@@ -1,3 +1,4 @@
+import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
@@ -10,8 +11,9 @@ import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
-/** Correlate an event with its writer even when another client's event arrives first. */
-export type ConfigEvent = { revision: number; change: string | null };
+// Keep the existing service export for callers outside this module.
+export type { ConfigEvent };
+
 let client: string | undefined;
 let sequence = 0;
 
@@ -91,7 +93,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -277,7 +279,12 @@ async function saveConfigInternal(
     if (receipt.revision < revision) return { ok: true };
     revision = receipt.revision;
     degraded = !!receipt.lockedSecrets.length || !!receipt.storeError;
-    return { ok: true, lockedSecrets: receipt.lockedSecrets, storeError: receipt.storeError };
+    return {
+      ok: true,
+      lockedSecrets: receipt.lockedSecrets,
+      storeError: receipt.storeError,
+      notificationChannelSlots: receipt.notificationChannelSlots,
+    };
   } catch (error) {
     log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {

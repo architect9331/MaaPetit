@@ -324,7 +324,7 @@ export interface LocalizedSearchResolution {
 /**
  * Classifies a localized market search query against the active locale dictionary.
  * Used to distinguish an unambiguous exact item lookup (e.g. "Đèn Cho Người Đi Bộ", "Traffic Light")
- * from a broad category search (e.g. "ghế", "áo", "bàn", "chair") on Glenn's Shop.
+ * from a broad category search (e.g. "ghế", "áo", "bàn", "chair") on Glenn's Goods.
  */
 export function resolveLocalizedMarketSearch(query: string, language: string): LocalizedSearchResolution {
   const trimmed = query.trim();

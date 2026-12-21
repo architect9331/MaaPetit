@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -76,8 +76,6 @@ pub struct DebugOverlayOptions {
     pub glass_theme: Option<String>,
     #[serde(default)]
     pub island_mode: Option<String>,
-    #[serde(default)]
-    pub debug_labels: std::collections::HashMap<String, String>,
     #[serde(default = "default_max_log_lines")]
     pub max_log_lines: usize,
     #[serde(default)]
@@ -124,7 +122,6 @@ impl Default for DebugOverlayOptions {
             desktop: false,
             glass_theme: None,
             island_mode: None,
-            debug_labels: Default::default(),
             max_log_lines: default_max_log_lines(),
             task_running: false,
             language: None,
@@ -153,6 +150,7 @@ struct TelemetryBuffer {
     udp_port: Option<u16>,
     udp_stop: Option<Arc<AtomicBool>>,
     udp_generation: u64,
+    state_revision: u64,
     active_generation: Option<u64>,
     diagnostics_consumer: bool,
     debug_consumer: bool,
@@ -161,12 +159,20 @@ struct TelemetryBuffer {
     logs: VecDeque<serde_json::Value>,
 }
 
+#[cfg(windows)]
+pub(super) fn latest_island_state(after: Option<u64>) -> (u64, Option<serde_json::Value>) {
+    let buffer = lock_telemetry();
+    let changed = after.is_some_and(|seq| seq != buffer.state_revision);
+    (buffer.state_revision, if changed { buffer.latest_state.clone() } else { None })
+}
+
 impl Default for TelemetryBuffer {
     fn default() -> Self {
         Self {
             udp_port: None,
             udp_stop: None,
             udp_generation: 0,
+            state_revision: 0,
             active_generation: None,
             diagnostics_consumer: false,
             debug_consumer: false,
@@ -187,6 +193,7 @@ struct OverlayState {
     options: DebugOverlayOptions,
     geometry: OverlayGeometryState,
     dragging: bool,
+    drag_seq: u64,
     hidden_by_minimize: bool,
     applied_anti_capture: Option<bool>,
     tracker_stop: Option<Arc<AtomicBool>>,
@@ -204,12 +211,33 @@ impl Default for OverlayState {
                 default_header_height(),
             ),
             dragging: false,
+            drag_seq: 0,
             hidden_by_minimize: false,
             applied_anti_capture: None,
             tracker_stop: None,
             last_anchor: None,
             last_placed: None,
         }
+    }
+}
+
+impl OverlayState {
+    fn begin_drag(&mut self) {
+        self.drag_seq = self.drag_seq.wrapping_add(1);
+        self.dragging = true;
+    }
+
+    fn drag_id(&self) -> Option<u64> {
+        self.dragging.then_some(self.drag_seq)
+    }
+
+    // A pending finish can outlive this gesture, even on the same window.
+    fn end_drag(&mut self, id: u64) -> bool {
+        if self.drag_id() != Some(id) {
+            return false;
+        }
+        self.dragging = false;
+        true
     }
 }
 
@@ -250,7 +278,7 @@ fn set_telemetry_consumer(app: &AppHandle, consumer: TelemetryConsumer, active: 
     let effective = cfg!(target_os = "windows") && active;
     let ep_path = endpoint_file_path();
     let should_run = {
-        let mut tb = telemetry_lock().lock().unwrap();
+        let mut tb = lock_telemetry();
         update_telemetry_consumer_locked(&mut tb, consumer, effective, ep_path.as_deref())
     };
     if should_run {
@@ -263,12 +291,16 @@ pub(super) fn set_fishing_island_telemetry_consumer(app: &AppHandle, active: boo
     set_telemetry_consumer(app, TelemetryConsumer::FishingIsland, active);
 }
 
-fn state_lock() -> &'static Mutex<OverlayState> {
-    OVERLAY_STATE.get_or_init(|| Mutex::new(OverlayState::default()))
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn telemetry_lock() -> &'static Mutex<TelemetryBuffer> {
-    TELEMETRY_STATE.get_or_init(|| Mutex::new(TelemetryBuffer::default()))
+fn lock_state() -> MutexGuard<'static, OverlayState> {
+    lock_unpoisoned(OVERLAY_STATE.get_or_init(|| Mutex::new(OverlayState::default())))
+}
+
+fn lock_telemetry() -> MutexGuard<'static, TelemetryBuffer> {
+    lock_unpoisoned(TELEMETRY_STATE.get_or_init(|| Mutex::new(TelemetryBuffer::default())))
 }
 
 fn apply_synced_options(st: &mut OverlayState, mut options: DebugOverlayOptions) {
@@ -276,7 +308,7 @@ fn apply_synced_options(st: &mut OverlayState, mut options: DebugOverlayOptions)
     if st.geometry.has_measured_size {
         options.header_height = st.geometry.last_request.header_css_height;
     }
-    if st.options.desktop != options.desktop {
+    if st.options.desktop != options.desktop || !options.enabled || !options.visible {
         st.dragging = false;
         st.last_placed = None;
     }
@@ -394,6 +426,7 @@ fn ingest_udp_packet(
     match kind {
         "harvest" => (PacketKind::Harvest, Some(val)),
         "state" => {
+            buf.state_revision = buf.state_revision.wrapping_add(1);
             buf.latest_state = Some(val.clone());
             (PacketKind::State, Some(val))
         }
@@ -408,7 +441,7 @@ fn ingest_udp_packet(
 fn ensure_udp_receiver_running(app: &AppHandle) {
     let ep_path = endpoint_file_path();
     {
-        let tb = telemetry_lock().lock().unwrap();
+        let tb = lock_telemetry();
         if let (Some(stop), Some(port), Some(active_gen)) =
             (&tb.udp_stop, tb.udp_port, tb.active_generation)
         {
@@ -438,7 +471,7 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let generation = {
-        let mut tb = telemetry_lock().lock().unwrap();
+        let mut tb = lock_telemetry();
         // 在同一把锁内双检活跃消费者与已有会话，彻底消除 bind 期间关闭消费者导致的 TOCTOU 泄漏。
         if !tb.any_consumer_active() {
             return;
@@ -460,7 +493,7 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                 match socket.recv_from(&mut recv_buf) {
                     Ok((n, _addr)) if n > 0 => {
                         let (kind, parsed, send_debug, send_island) = {
-                            let mut tb = telemetry_lock().lock().unwrap();
+                            let mut tb = lock_telemetry();
                             let (kind, parsed) = ingest_udp_packet(&mut tb, &recv_buf[..n]);
                             (kind, parsed, tb.debug_consumer && !crate::debug_trace::island_visible(), tb.island_consumer)
                         };
@@ -470,7 +503,8 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                             match kind {
                                 PacketKind::Harvest => {
                                     if send_island {
-                                        let _ = app_handle.emit_to("main", "harvest-island", &payload);
+                                        #[cfg(windows)]
+                                        super::island::resident::packet(payload);
                                     }
                                     // Ephemeral scene data does not belong in debug traces.
                                     continue;
@@ -483,19 +517,6 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                                     {
                                         let _ = app_handle.emit_to(
                                             OVERLAY_WINDOW_LABEL,
-                                            "debug-overlay-telemetry",
-                                            &payload,
-                                        );
-                                    }
-                                    if send_island
-                                        && app_handle
-                                            .get_webview_window(
-                                                super::fishing::window::OVERLAY_WINDOW_LABEL,
-                                            )
-                                            .is_some()
-                                    {
-                                        let _ = app_handle.emit_to(
-                                            super::fishing::window::OVERLAY_WINDOW_LABEL,
                                             "debug-overlay-telemetry",
                                             &payload,
                                         );
@@ -530,17 +551,17 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                     }
                 }
             }
-            let mut tb = telemetry_lock().lock().unwrap();
+            let mut tb = lock_telemetry();
             cleanup_exited_udp_session(&mut tb, generation, endpoint_file_path().as_deref());
         });
 
     if spawned.is_err() {
-        let mut tb = telemetry_lock().lock().unwrap();
+        let mut tb = lock_telemetry();
         cleanup_exited_udp_session(&mut tb, generation, ep_path.as_deref());
     }
 }
 
-fn compute_debug_anchor_position(
+pub(super) fn compute_debug_anchor_position(
     anchor: ScreenRect,
     width_px: i32,
     height_px: i32,
@@ -578,7 +599,7 @@ fn obscures_game(game: Option<ScreenRect>, (left, top): (i32, i32), width: i32, 
 fn reposition_overlay_window(window: &WebviewWindow, force: bool) {
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
     let (desktop, point) = {
-        let st = state_lock().lock().unwrap();
+        let st = lock_state();
         let o = &st.options;
         (o.desktop, o.custom_x.zip(o.custom_y).filter(|_| o.position == "custom")
             .map(|(x,y)| (x.round() as i32, y.round() as i32)))
@@ -593,7 +614,7 @@ fn reposition_overlay_window(window: &WebviewWindow, force: bool) {
     };
 
     let (should_hide, resize_target, target_pos, layout_event) = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_state();
         if !st.options.enabled || !st.options.visible {
             return;
         }
@@ -681,7 +702,7 @@ fn stop_tracker_locked(st: &mut OverlayState) {
 
 fn ensure_tracker_running(app: &AppHandle) {
     let stop_flag = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_state();
         if let Some(existing) = &st.tracker_stop {
             if !existing.load(Ordering::Acquire) {
                 return;
@@ -701,9 +722,15 @@ fn ensure_tracker_running(app: &AppHandle) {
             #[cfg(windows)]
             let mut z_order = super::z_order::Tracker::default();
 
+            // Rapid hide/show can overlap the old tracker's last tick. Serialize
+            // owners through teardown, never while holding the options lock.
+            static TRACKER_OWNER: Mutex<()> = Mutex::new(());
+            let _owner = lock_unpoisoned(&TRACKER_OWNER);
+            #[cfg(windows)]
+            let mut host = super::island::Host::default();
             while !stop_flag.load(Ordering::Acquire) {
-                let (enabled, visible, dragging, locked, header_px, mut hidden_by_min, island) = {
-                    let st = state_lock().lock().unwrap();
+                let (enabled, visible, dragging, locked, header_px, mut hidden_by_min, _island) = {
+                    let st = lock_state();
                     (
                         st.options.enabled,
                         st.options.visible,
@@ -719,6 +746,42 @@ fn ensure_tracker_running(app: &AppHandle) {
                     break;
                 }
 
+                #[cfg(windows)]
+                if _island {
+                    if let Some(old) = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                        win32_overlay::hide_window(&old);
+                        let _ = old.destroy();
+                    } else {
+                        let options = lock_state().options.clone();
+                        if options.enabled && options.visible && options.island {
+                            super::island::diagnostics::tick(&mut host, &options, &app_handle);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
+                    continue;
+                } else {
+                    host.hide();
+                }
+                #[cfg(windows)]
+                if app_handle.get_webview_window(OVERLAY_WINDOW_LABEL).is_none() {
+                    let options = lock_state().options.clone();
+                    if !options.enabled || !options.visible || stop_flag.load(Ordering::Acquire) { break; }
+                    if options.island { continue; }
+                    match create_overlay_window(&app_handle, &options) {
+                        Ok(window) => {
+                            if stop_flag.load(Ordering::Acquire) {
+                                let _ = window.destroy();
+                                break;
+                            }
+                            let _ = window.emit("debug-overlay-options", &options);
+                            reposition_overlay_window(&window, true);
+                        }
+                        Err(_) => {
+                            std::thread::sleep(Duration::from_millis(500));
+                            continue;
+                        }
+                    }
+                }
                 // Hidden windows have no hit testing or Z-order work between anchor checks.
                 let check_anchor = tick.is_multiple_of(4) && !dragging;
                 tick = tick.wrapping_add(1);
@@ -731,7 +794,7 @@ fn ensure_tracker_running(app: &AppHandle) {
                 };
                 if check_anchor {
                     reposition_overlay_window(&window, false);
-                    hidden_by_min = state_lock().lock().unwrap().hidden_by_minimize;
+                    hidden_by_min = lock_state().hidden_by_minimize;
                 }
 
                 #[cfg(windows)]
@@ -742,8 +805,7 @@ fn ensure_tracker_running(app: &AppHandle) {
                 // - 按住 Alt 且光标位于调试窗任意区域时允许交互（方便滚动日志或临时解锁）；
                 // - 未锁定时仅抬头栏允许点击与拖动（直接使用已下发的物理抬头高度），日志主体始终穿透。
                 if !hidden_by_min {
-                    let area = if island { HitArea::Island } else { HitArea::Log };
-                    area.update(&window, dragging, locked, header_px, &mut last_ignore);
+                    HitArea::Log.update(&window, dragging, locked, header_px, &mut last_ignore);
                 }
 
                 std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
@@ -789,18 +851,23 @@ fn create_overlay_window(
         .build()
         .map_err(|e| format!("创建调试悬浮窗失败: {e}"))?;
 
-    win32_overlay::configure_overlay_window(&window, "debug_overlay", options.anti_capture);
+    crate::island_trace::track(&window, maapetit_maa::island_trace::Source::Debug);
+    if !win32_overlay::configure_overlay_window(&window, "debug_overlay", options.anti_capture)
+        && options.anti_capture {
+        let _ = window.destroy();
+        return Err("debug capture protection unavailable".into());
+    }
     let _ = window.set_ignore_cursor_events(true);
 
     // Initial display goes through the same overlap check as subsequent moves.
-    state_lock().lock().unwrap().applied_anti_capture = Some(options.anti_capture);
+    lock_state().applied_anti_capture = Some(options.anti_capture);
     Ok(window)
 }
 
 /// 关闭并销毁调试悬浮窗及本地 UDP 遥测接收器（应用退出或总开关关闭时调用）
 pub fn destroy_overlay(app: &AppHandle) {
     {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_state();
         stop_tracker_locked(&mut st);
         st.options.enabled = false;
         st.options.visible = false;
@@ -833,7 +900,7 @@ pub async fn sync_debug_overlay(
     let should_show = options.enabled && options.visible;
 
     let (effective_options, need_affinity_update) = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_state();
         apply_synced_options(&mut st, options.clone());
         if !should_show {
             stop_tracker_locked(&mut st);
@@ -859,14 +926,25 @@ pub async fn sync_debug_overlay(
         return Ok(());
     }
 
+    #[cfg(windows)]
+    if effective_options.island || app.get_webview_window(OVERLAY_WINDOW_LABEL).is_none() {
+        ensure_tracker_running(&app);
+        return Ok(());
+    }
+
     let window = if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         if need_affinity_update {
-            win32_overlay::configure_overlay_window(
+            let applied = win32_overlay::configure_overlay_window(
                 &existing,
                 "debug_overlay",
                 effective_options.anti_capture,
             );
-            let mut st = state_lock().lock().unwrap();
+            if !applied && effective_options.anti_capture {
+                win32_overlay::hide_window(&existing);
+                let _ = existing.destroy();
+                return Err("debug capture protection unavailable".into());
+            }
+            let mut st = lock_state();
             st.applied_anti_capture = Some(effective_options.anti_capture);
         }
         existing
@@ -896,7 +974,7 @@ pub async fn set_debug_overlay_size(
     let scale = measurement.scale;
 
     let (resolved, changed) = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_state();
         let header = st.options.header_height;
         let (resolved, changed) = measurement.apply(&mut st.geometry, DEBUG_SIZE_LIMITS, header);
         st.options.header_height = resolved.header_css_height;
@@ -919,8 +997,11 @@ pub async fn set_debug_overlay_size(
 #[tauri::command]
 pub async fn debug_overlay_drag_start(app: AppHandle) -> Result<(), String> {
     {
-        let mut st = state_lock().lock().unwrap();
-        st.dragging = true;
+        let mut st = lock_state();
+        if !st.options.enabled || !st.options.visible {
+            return Ok(());
+        }
+        st.begin_drag();
     }
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         let _ = window.set_ignore_cursor_events(false);
@@ -933,19 +1014,29 @@ pub async fn debug_overlay_drag_start(app: AppHandle) -> Result<(), String> {
 pub async fn debug_overlay_drag_end(
     app: AppHandle,
 ) -> Result<Option<DebugOverlayDragResult>, String> {
+    let Some(id) = lock_state().drag_id() else {
+        return Ok(None);
+    };
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        let mut st = state_lock().lock().unwrap();
-        st.dragging = false;
+        lock_state().end_drag(id);
         return Ok(None);
     };
 
+    #[cfg(windows)]
+    if !super::wait_for_drag_end(&window, || lock_state().drag_id() == Some(id)).await {
+        lock_state().end_drag(id);
+        return Ok(None);
+    }
+
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
     let (origin_x, origin_y) = window_origin_px(&window).inspect_err(|_| {
-        state_lock().lock().unwrap().dragging = false;
+        lock_state().end_drag(id);
     })?;
     let (desktop, half_width) = {
-        let st = state_lock().lock().unwrap();
-        if !st.dragging { return Ok(None); }
+        let st = lock_state();
+        if st.drag_id() != Some(id) {
+            return Ok(None);
+        }
         (st.options.desktop, st.geometry.width_px() / 2)
     };
     let anchor = if desktop {
@@ -955,9 +1046,10 @@ pub async fn debug_overlay_drag_end(
     };
 
     let (rel_x, rel_y, resize_target, layout_event) = {
-        let mut st = state_lock().lock().unwrap();
-        if !st.dragging || st.options.desktop != desktop { return Ok(None); }
-        st.dragging = false;
+        let mut st = lock_state();
+        if st.options.desktop != desktop || !st.end_drag(id) {
+            return Ok(None);
+        }
         let outcome = st
             .geometry
             .recompute_for_anchor(DEBUG_SIZE_LIMITS, anchor, scale);
@@ -1014,13 +1106,13 @@ pub async fn debug_overlay_drag_end(
 /// 查询当前调试悬浮窗配置（供副窗口初始化加载）
 #[tauri::command]
 pub fn get_debug_overlay_options() -> DebugOverlayOptions {
-    state_lock().lock().unwrap().options.clone()
+    lock_state().options.clone()
 }
 
 /// 查询当前最新遥测状态与缓存日志（供副窗口冷启动瞬间回填）
 #[tauri::command]
 pub fn get_debug_overlay_snapshot() -> DebugOverlaySnapshot {
-    let tb = telemetry_lock().lock().unwrap();
+    let tb = lock_telemetry();
     DebugOverlaySnapshot {
         udp_port: tb.udp_port,
         latest_state: tb.latest_state.clone(),
@@ -1034,7 +1126,7 @@ pub fn push_debug_overlay_ui_log(app: AppHandle, entry: serde_json::Value) {
     if !cfg!(target_os = "windows") {
         return;
     }
-    let enabled = state_lock().lock().unwrap().options.enabled;
+    let enabled = lock_state().options.enabled;
     if !enabled {
         return;
     }
@@ -1042,7 +1134,7 @@ pub fn push_debug_overlay_ui_log(app: AppHandle, entry: serde_json::Value) {
         return;
     }
     {
-        let mut tb = telemetry_lock().lock().unwrap();
+        let mut tb = lock_telemetry();
         push_log_entry(&mut tb, entry.clone());
     }
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
@@ -1054,7 +1146,7 @@ pub fn push_debug_overlay_ui_log(app: AppHandle, entry: serde_json::Value) {
 #[tauri::command]
 pub fn clear_debug_overlay_logs(app: AppHandle) {
     {
-        let mut tb = telemetry_lock().lock().unwrap();
+        let mut tb = lock_telemetry();
         tb.logs.clear();
     }
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
@@ -1147,6 +1239,46 @@ mod tests {
             compute_debug_anchor_position(anchor, 460, 260, 1.0, &opts),
             (920, 510)
         );
+    }
+
+    #[test]
+    fn only_the_current_visible_drag_can_finish_once() {
+        let mut st = OverlayState::default();
+        let options = DebugOverlayOptions {
+            enabled: true,
+            visible: true,
+            ..Default::default()
+        };
+        apply_synced_options(&mut st, options.clone());
+        st.begin_drag();
+        let first = st.drag_id().unwrap();
+        st.begin_drag();
+        let second = st.drag_id().unwrap();
+        assert!(!st.end_drag(first));
+        apply_synced_options(&mut st, options.clone());
+        assert!(st.end_drag(second));
+        assert!(!st.end_drag(second));
+
+        for changed in [
+            DebugOverlayOptions {
+                desktop: true,
+                ..options.clone()
+            },
+            DebugOverlayOptions {
+                enabled: false,
+                ..options.clone()
+            },
+            DebugOverlayOptions {
+                visible: false,
+                ..options.clone()
+            },
+        ] {
+            st.begin_drag();
+            let id = st.drag_id().unwrap();
+            apply_synced_options(&mut st, changed);
+            apply_synced_options(&mut st, options.clone());
+            assert!(!st.end_drag(id));
+        }
     }
 
     #[test]
@@ -1345,5 +1477,22 @@ mod tests {
         assert!(buf.active_generation.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_unpoisoned_recovers_state_after_panic_without_touching_globals() {
+        let local = Mutex::new(OverlayState::default());
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut guard = lock_unpoisoned(&local);
+            guard.dragging = true;
+            panic!("simulate poisoned local overlay mutex");
+        }))
+        .is_err());
+        assert!(local.lock().is_err());
+
+        let mut recovered = lock_unpoisoned(&local);
+        assert!(recovered.dragging);
+        recovered.dragging = false;
+        assert!(!recovered.dragging);
     }
 }

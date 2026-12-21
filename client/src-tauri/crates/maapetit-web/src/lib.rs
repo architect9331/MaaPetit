@@ -743,6 +743,7 @@ protected_routes! {
     get "/background-image" => assets::get_background_image,
     get "/ws" => socket::ws_upgrade,
     get "/system/locked" => diagnostics::locked,
+    get "/system/directml-adapters" => diagnostics::directml_adapters,
     post "/maa/save-draw" => diagnostics::draw,
     get "/logs" => logs::get_all_logs,
     get "/feedback-nodes" => logs::feedback_nodes,

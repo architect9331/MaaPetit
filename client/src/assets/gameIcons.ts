@@ -3,6 +3,7 @@ import navFlower from './icons/nav-flower.webp';
 import navDish from './icons/nav-dish.webp';
 import navStarsea from './icons/nav-starsea.webp';
 import navPlan from './icons/nav-plan.webp';
+import navTileArt from './icons/nav-tile-art.webp';
 import navCards from './icons/nav-cards.webp';
 import navGift from './icons/nav-gift.webp';
 import navStats from './icons/nav-stats.webp';
@@ -26,6 +27,7 @@ export const GAME_ICONS = {
   shell: navShell,
   starsea: navStarsea,
   plan: navPlan,
+  tileArt: navTileArt,
   cards: navCards,
   gift: navGift,
   trophy: navStats,

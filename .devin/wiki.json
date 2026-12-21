@@ -199,7 +199,7 @@
     },
     {
       "title": "AI 与 MCP 服务",
-      "purpose": "说明 src/maapetit/mcp.py 与 ai/mcp_server.py 提供的 MCP 服务接口、工具清单、与内置技能（ai/skills/maapetit-setup）的协作方式。参考 docs/zh-cn/protocol/mcp-protocol.md、ai/README.md。",
+      "purpose": "说明 src/maapetit/mcp/ 与 ai/mcp_server.py 提供的 MCP 服务接口、工具清单、与内置技能（ai/skills/maapetit-setup）的协作方式。参考 docs/zh-cn/protocol/mcp-protocol.md、ai/README.md。",
       "parent": "项目概览",
       "page_notes": [
         {

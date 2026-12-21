@@ -13,7 +13,7 @@ from maa.define import OCRResult, RecognitionDetail, Rect
 from maapetit.agent import video_annotations
 from maapetit.agent.diagnostics import FailureEvidence
 from maapetit.agent.time_budget import timed as _budget_timed
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, OCRHit as OCRHit
 from maapetit.agent.game_keys import DEFAULTS, GameKeys, parse_key
 from maapetit.agent.game_view import (
     DisplayProfile,
@@ -37,21 +37,6 @@ ROOT = app_root()
 RESOURCE = ROOT / "resource"
 FULL_ROI = (0, 0, 1280, 720)
 _FOOD_TAP_S = 0.032
-
-
-@dataclass(frozen=True)
-class OCRHit:
-    text: str
-    box: tuple[int, int, int, int]
-    score: float = 1.0
-    # Raw framework fallbacks can omit a score. Preserve the action's historical
-    # default without showing a made-up 1.000 in the video.
-    video_score: float | None = field(default=None, compare=False, repr=False)
-
-    @property
-    def center(self) -> tuple[int, int]:
-        x, y, w, h = self.box
-        return (x + w // 2, y + h // 2)
 
 
 def _normalize_box(box: Rect | Sequence[int] | None) -> tuple[int, int, int, int] | None:

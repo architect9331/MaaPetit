@@ -3,6 +3,7 @@
 use super::submission::{before_deadline, Deadline, DeliveryProgress, Failure, Progress};
 use super::{
     qq::{send_qq_bot, Qq, QQ_SERVICE},
+    serverchan_max::{send_server_chan_max, ServerChanMax},
     webhook::{send_webhook, Webhook},
     weixin, ChannelDeliveryResult, DeliveryCode, NotificationConfig, QQ_SEND_DEADLINE_SECS,
 };
@@ -31,11 +32,20 @@ impl From<NotificationConfig> for Qq {
     }
 }
 
+impl From<NotificationConfig> for ServerChanMax {
+    fn from(c: NotificationConfig) -> Self {
+        Self {
+            send_key: c.send_key.unwrap_or_default(),
+        }
+    }
+}
+
 enum Target {
     Webhook(Webhook),
     Qq(Qq),
     Desktop(super::desktop::Permit),
-    Weixin(String),
+    ServerChanMax(ServerChanMax),
+    Weixin(String, Option<weixin::Permit>),
 }
 
 impl Target {
@@ -45,6 +55,7 @@ impl Target {
             config.headers.as_deref(),
             config.body.as_deref(),
             config.app_secret.as_deref(),
+            config.send_key.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -62,7 +73,8 @@ impl Target {
                 .desktop
                 .map(Self::Desktop)
                 .ok_or((DeliveryCode::InvalidConfig, "Missing desktop permit".into())),
-            "clawbotLive" => Ok(Self::Weixin(config.id)),
+            "serverChanMax" => Ok(Self::ServerChanMax(config.into())),
+            "clawbotLive" => Ok(Self::Weixin(config.id, config.weixin)),
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
         }
     }
@@ -83,13 +95,16 @@ impl Target {
             Self::Qq(qq) => {
                 let end =
                     deadline.min(Deadline::now() + Duration::from_secs(QQ_SEND_DEADLINE_SECS));
-                send_qq_bot(&qq, title, content, end, progress, QQ_SERVICE).await
+                send_qq_bot(&qq, title, content, end, progress, *manual, QQ_SERVICE).await
             }
             Self::Desktop(permit) => {
                 super::desktop::send(permit, title, content, *manual, deadline, progress).await
             }
-            Self::Weixin(id) => {
-                weixin::deliver(&id, title, content, *manual, deadline, progress).await
+            Self::ServerChanMax(scm) => {
+                send_server_chan_max(&scm, title, content, deadline, progress).await
+            }
+            Self::Weixin(id, permit) => {
+                weixin::deliver(&id, permit, title, content, *manual, deadline, progress).await
             }
         }
     }
@@ -130,14 +145,14 @@ pub(super) async fn deliver_batch(
     execute(jobs, deadline).await
 }
 
-struct Job<F> {
-    id: String,
-    kind: String,
-    guard: Option<NotificationGuard>,
-    send: F,
+pub(super) struct Job<F> {
+    pub(super) id: String,
+    pub(super) kind: String,
+    pub(super) guard: Option<NotificationGuard>,
+    pub(super) send: F,
 }
 
-async fn execute<F, Fut>(
+pub(super) async fn execute<F, Fut>(
     jobs: impl IntoIterator<Item = Job<F>>,
     deadline: Deadline,
 ) -> Vec<ChannelDeliveryResult>

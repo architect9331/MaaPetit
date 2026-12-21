@@ -1,11 +1,25 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-const state = vi.hoisted(() => ({ backendOS: 'windows', backendArch: 'x86_64' }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => state } }));
-vi.mock('@/services/configService', () => ({ backupConfigBeforeUpdate: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-import { matchGitHubAsset, extractChangelogForVersion, resolveUpdateCompletion, peekUpdateCompleteInfo,
-  saveUpdateCompleteInfo, clearUpdateCompleteInfo, consumeUpdateCompleteInfo, getLastSeenAppVersion, setLastSeenAppVersion } from '../src/services/updateService';
+import { exists } from '@tauri-apps/plugin-fs';
+const { openPathMock, invokeMock, relaunchMock } = vi.hoisted(() => ({
+  openPathMock: vi.fn(),
+  invokeMock: vi.fn(),
+  relaunchMock: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
+vi.mock('@tauri-apps/plugin-fs', () => ({ exists: vi.fn() }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openPath: openPathMock }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: relaunchMock }));
+vi.mock('@/services/configService', () => ({ backupConfigBeforeUpdate: async () => {} }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: { getState: () => ({ backendOS: 'windows', backendArch: 'x86_64' }) },
+  flushSaveConfigAsync: async () => {},
+}));
+
+import { installUpdate, restartApp, matchGitHubAsset, extractChangelogForVersion, resolveUpdateCompletion, peekUpdateCompleteInfo,
+  getPendingUpdateInfo, savePendingUpdateInfo, clearPendingUpdateInfo,
+  saveUpdateCompleteInfo, clearUpdateCompleteInfo, consumeUpdateCompleteInfo, getLastSeenAppVersion, setLastSeenAppVersion } from '@/services/updateService';
 const info = { previousVersion: '0.2.1', newVersion: '0.2.2', releaseNote: '', timestamp: 1 };
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -22,9 +36,55 @@ describe('runtime package selection', () => {
     expect((await matchGitHubAsset([assets[0]]))?.name).toContain('-setup.exe');
   });
 });
+describe('pending update recovery', () => {
+  const beta = { versionName: 'v0.3.0-beta.3', channel: 'beta', releaseNote: '', downloadSavePath: 'beta.zip', timestamp: 1 };
+  const stable = { ...beta, versionName: 'v0.3.0', channel: 'stable', downloadSavePath: 'stable.zip', timestamp: 2 };
+  beforeEach(() => { vi.mocked(exists).mockReset().mockResolvedValue(true); });
+
+  it.each([beta, { ...beta, channel: undefined }, { ...beta, versionName: 'v0.3.0-rc.1', channel: 'stable' }])(
+    'discards a cached prerelease on the stable channel: %j', async info => {
+      savePendingUpdateInfo(info);
+      await expect(getPendingUpdateInfo('v0.2.6', 'stable')).resolves.toBeNull();
+      await expect(getPendingUpdateInfo('v0.2.6', 'beta')).resolves.toBeNull();
+    },
+  );
+
+  it.each([beta, stable])('continues to accept %j on the beta channel', async info => {
+    savePendingUpdateInfo(info);
+    await expect(getPendingUpdateInfo('v0.2.6', 'beta')).resolves.toEqual(info);
+  });
+
+  it('does not restore a package cleared while checking its file', async () => {
+    savePendingUpdateInfo(beta);
+    const reading = getPendingUpdateInfo('v0.2.6');
+    clearPendingUpdateInfo();
+    await expect(reading).resolves.toBeNull();
+  });
+
+  it('does not move a replacement package at the same path into the old folder', async () => {
+    savePendingUpdateInfo(beta);
+    const reading = getPendingUpdateInfo(beta.versionName, 'beta');
+    const replacement = { ...stable, downloadSavePath: beta.downloadSavePath };
+    savePendingUpdateInfo(replacement);
+    await expect(reading).resolves.toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith('move_file_to_old', { filePath: beta.downloadSavePath });
+    await expect(getPendingUpdateInfo(beta.versionName, 'stable')).resolves.toEqual(replacement);
+  });
+
+  it.each(['present', 'missing', 'error'])('keeps a newer record when the previous file is %s', async result => {
+    if (result === 'error') vi.mocked(exists).mockRejectedValueOnce(new Error('read failed'));
+    else vi.mocked(exists).mockResolvedValueOnce(result === 'present');
+    savePendingUpdateInfo(beta);
+    const reading = getPendingUpdateInfo('v0.2.6');
+    savePendingUpdateInfo(stable);
+    await expect(reading).resolves.toBeNull();
+    await expect(getPendingUpdateInfo('v0.2.6')).resolves.toEqual(stable);
+  });
+});
+
 describe('post-upgrade release notes', () => {
   it('keeps startup IPC paths relative and guards empty/debug version recording', () => {
-    const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    const app = readFileSync(new URL('../src/hooks/app/useAppStartup.ts', import.meta.url), 'utf8');
     expect(app).toMatch(/invoke<string>\('read_local_file', \{ filename: 'CHANGELOG\.md' \}\)/);
     expect(app).toMatch(/if \(!autoStart && currentVersionNow && !isDebugVersion\(currentVersionNow\)\)\s*\{\s*const pending = peekUpdateCompleteInfo/);
     expect(app).toMatch(/else if \(currentVersionNow && !isDebugVersion\(currentVersionNow\)\)\s*\{\s*setLastSeenAppVersion\(currentVersionNow\)/);
@@ -80,5 +140,43 @@ describe('post-upgrade release notes', () => {
     expect(peekUpdateCompleteInfo()).toEqual(info); expect(getLastSeenAppVersion()).toBe('0.2.1');
     expect(consumeUpdateCompleteInfo()).toEqual(info); expect(peekUpdateCompleteInfo()).toBeNull();
     saveUpdateCompleteInfo(info); clearUpdateCompleteInfo(); expect(peekUpdateCompleteInfo()).toBeNull();
+  });
+});
+
+describe('installUpdate concurrency', () => {
+  beforeEach(() => {
+    openPathMock.mockReset();
+    invokeMock.mockReset();
+    relaunchMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+  });
+
+  it('returns the same in-flight install result to duplicate callers instead of false', async () => {
+    let resolveOpen: (() => void) | undefined;
+    openPathMock.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveOpen = resolve; }),
+    );
+
+    const options = {
+      zipPath: 'C:\\tmp\\MaaPetit-Setup.exe',
+      targetDir: 'C:\\MaaPetit',
+      newVersion: '0.2.3',
+    };
+    const first = installUpdate(options);
+    const second = installUpdate(options);
+
+    // Let both callers reach the shared in-flight promise, then finish the installer.
+    await vi.waitFor(() => expect(openPathMock).toHaveBeenCalledTimes(1));
+    resolveOpen?.();
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  });
+
+  it('does not bypass a rejected update restart with an unguarded relaunch', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('Task is still running'));
+
+    await expect(restartApp({ afterUpdate: true })).rejects.toThrow('Task is still running');
+
+    expect(invokeMock).toHaveBeenLastCalledWith('restart_app', { afterUpdate: true });
+    expect(relaunchMock).not.toHaveBeenCalled();
   });
 });

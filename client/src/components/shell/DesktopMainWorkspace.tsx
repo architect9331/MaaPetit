@@ -871,9 +871,15 @@ export function DesktopMainWorkspace() {
   );
 
   return (
-    <PageFrame key="main-view" split className="mp-motion-scope">
+    <PageFrame
+      key="main-view"
+      split
+      className={clsx(
+        'mp-motion-scope mp-flow-layout',
+        !isMobile && !isNarrowSplit && 'mp-flow-split-group',
+      )}
+    >
       <PageHeader
-        className={!isMobile ? '!pr-4' : undefined}
         title={t('redesign.nav.instances', '自动流')}
         navigation={
           isMobile ? (

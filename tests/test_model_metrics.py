@@ -93,9 +93,15 @@ class TestModelMetrics(unittest.TestCase):
         self.assertAlmostEqual(state["p95_ms"], 50.0)
 
     def test_samples_are_bounded_and_p95_reported_as_estimated(self) -> None:
-        metrics = ModelMetrics(rng=random.Random(1))
+        global_state = random.getstate()
+        self.addCleanup(random.setstate, global_state)
+        rng = random.Random(1)
+        initial_state = rng.getstate()
+        metrics = ModelMetrics(rng=rng)
         for _ in range(SAMPLE_CAP + 3):
             self._start(metrics).finish("success")
+        self.assertNotEqual(rng.getstate(), initial_state)
+        self.assertEqual(random.getstate(), global_state)
         state = metrics.snapshot()[("fish/fish_det", "ort:cpu")]
         self.assertEqual(state["success"], SAMPLE_CAP + 3)
         self.assertEqual(state["sample_n"], SAMPLE_CAP)
@@ -177,6 +183,23 @@ class TestModelMetrics(unittest.TestCase):
         state = scope.snapshot()[("ocr/rec", "ort:cpu")]
         self.assertEqual(state["cancelled"], 1)
         self.assertEqual(state["errors"], 0)
+
+    def test_reservoir_preserves_global_random_state_with_metrics_on_or_off(self) -> None:
+        state = random.getstate()
+        self.addCleanup(random.setstate, state)
+        for enabled in ("0", "1"):
+            with self.subTest(enabled=enabled), patch.dict(os.environ, {"MAAPETIT_MODEL_METRICS": enabled}):
+                reports = []
+                with model_metrics_scope(flush=reports.append) as metrics:
+                    for _ in range(SAMPLE_CAP + 1):
+                        run_with_metrics("ocr/rec", "ort:cpu", lambda: 7)
+                self.assertEqual(bool(reports), enabled == "1")
+                if metrics is not None:
+                    stats = metrics.snapshot()[("ocr/rec", "ort:cpu")]
+                    self.assertEqual(stats["success"], SAMPLE_CAP + 1)
+                    self.assertEqual(stats["sample_n"], SAMPLE_CAP)
+                    self.assertTrue(stats["estimated"])
+                self.assertEqual(random.getstate(), state)
 
     def test_environment_switch_is_read_at_runtime(self) -> None:
         with patch.dict(os.environ, {"MAAPETIT_MODEL_METRICS": "0"}):

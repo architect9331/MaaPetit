@@ -55,6 +55,7 @@ describe('docsLinks URL builder and contextual mapping', () => {
       'npc_chat',
       'star_visit',
       'redeem_codes',
+      'open_meteors',
       'auto_navigate',
     ]) {
       expect(getTaskDocsPath(dailyTask), dailyTask).toBe('manual/features/daily/');
@@ -101,7 +102,7 @@ describe('in-app docs center entry points wiring', () => {
   });
 
   it('wires contextual tutorial links in task detail, resident assist, AI assistant, and feedback', () => {
-    const taskItem = read('../src/components/TaskItem.tsx');
+    const taskItem = read('../src/components/task-item/TaskDetailPanel.tsx');
     expect(taskItem).toContain('data-testid="task-detail-docs-link"');
     expect(taskItem).toContain('getTaskDocsPath(task.taskName)');
 

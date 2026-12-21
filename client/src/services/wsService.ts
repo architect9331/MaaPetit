@@ -1,4 +1,3 @@
-import type { ConfigEvent } from './configService';
 /**
  * WebSocket 服务
  *
@@ -7,6 +6,7 @@ import type { ConfigEvent } from './configService';
  * 通过订阅 API 将事件分发给各消费者。
  */
 
+import type { ConfigEvent } from '@/types/configEvent';
 import { createLogger } from '@/utils/logger';
 
 const log = createLogger('wsService');
@@ -19,6 +19,26 @@ export interface WsMaaCallbackPayload {
   instance_id?: string;
   message: string;
   details: string;
+}
+
+export interface HarvestSessionCommitPayload {
+  v: 1;
+  event_id: string;
+  kind: 'harvest.session_committed';
+  occurred_at: string;
+  instance_id: string;
+  run_id: string;
+  gap: boolean;
+  data: {
+    account_ref: string;
+    day_key: string;
+    session_id: string;
+    revision: number;
+    scene: 'fish' | 'shore' | 'insect';
+    reason: 'catch' | 'progress' | 'upgrade' | 'finish' | 'rollover' | 'correction';
+    status: 'running' | 'completed' | 'interrupted' | 'stopped';
+    stats: Record<string, number> & { catches: number };
+  };
 }
 
 export interface WsAgentOutputPayload {
@@ -41,6 +61,7 @@ export type WsMessage =
   | { type: 'maa-callback'; payload: WsMaaCallbackPayload }
   | { type: 'maa-agent-output'; payload: WsAgentOutputPayload }
   | { type: 'maa-agent-event'; payload: unknown }
+  | { type: 'harvest-session-committed'; payload: HarvestSessionCommitPayload }
   | { type: 'config-changed'; payload: ConfigEvent }
   | { type: 'state-changed'; payload: { instance_id: string; kind: string } };
 
@@ -51,6 +72,7 @@ export type WsMessage =
 type MaaCallbackHandler = (message: string, details: string, instanceId?: string) => void;
 type AgentOutputHandler = (instanceId: string, stream: string, line: string) => void;
 type AgentEventHandler = (payload: unknown) => void;
+type HarvestSessionCommitHandler = (payload: HarvestSessionCommitPayload) => void;
 type ConfigChangedHandler = (event: ConfigEvent) => void;
 type StateChangedHandler = (instanceId: string, kind: string) => void;
 type ConnectionStatusHandler = (connected: boolean) => void;
@@ -68,6 +90,7 @@ let active = false;
 const maaCallbackHandlers = new Set<MaaCallbackHandler>();
 const agentOutputHandlers = new Set<AgentOutputHandler>();
 const agentEventHandlers = new Set<AgentEventHandler>();
+const harvestCommitHandlers = new Set<HarvestSessionCommitHandler>();
 const configChangedHandlers = new Set<ConfigChangedHandler>();
 const stateChangedHandlers = new Set<StateChangedHandler>();
 const connectionStatusHandlers = new Set<ConnectionStatusHandler>();
@@ -209,6 +232,9 @@ function onMessage(event: MessageEvent) {
     case 'maa-agent-event':
       safeInvoke(agentEventHandlers, 'maa-agent-event', msg.payload);
       break;
+    case 'harvest-session-committed':
+      safeInvoke(harvestCommitHandlers, 'harvest-session-committed', msg.payload);
+      break;
     case 'config-changed':
       safeInvoke(configChangedHandlers, 'config-changed', msg.payload);
       break;
@@ -317,6 +343,12 @@ export function onAgentOutput(handler: AgentOutputHandler): () => void {
 export function onAgentEvent(handler: AgentEventHandler): () => void {
   agentEventHandlers.add(handler);
   return () => agentEventHandlers.delete(handler);
+}
+
+/** Versioned snapshots committed by the resident harvest and fishing ledgers. */
+export function onHarvestSessionCommitted(handler: HarvestSessionCommitHandler): () => void {
+  harvestCommitHandlers.add(handler);
+  return () => harvestCommitHandlers.delete(handler);
 }
 
 /** 订阅 config-changed 事件，返回取消订阅函数 */
