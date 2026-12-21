@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { setLanguage } from '@/i18n';
@@ -410,6 +411,29 @@ describe('TaskStatsPage localization', () => {
     const rows = dom.document.body.elements('tr').map((tr) => tr.textContent);
     expect(rows.some((row) => row.includes(knownLocalized))).toBe(true);
     expect(rows.some((row) => row.includes(UNKNOWN_FISH))).toBe(false);
+  });
+
+  it('masks encoded and plain account keys in read errors without hiding diagnostics', async () => {
+    const dom = await renderPage('zh-CN');
+    invokeMock.mockRejectedValueOnce(new Error(
+      'API GET /fishing-stats?accountKey=CN%3A100000001 failed (503): UID 100000001, CN:100000001, task 123456',
+    ));
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).toContain(
+      '/fishing-stats?accountKey=CN%3A100***001 failed (503): UID 100***001, CN:100***001, task 123456',
+    );
+    expect(allCopy(dom)).not.toContain('100000001');
+  });
+
+  it('masks UID filenames in removal failures but sends the original key', async () => {
+    const dom = await renderPage('zh-CN');
+    await openStatsMore(dom);
+    await React.act(async () => buttonByName(dom, '移除 UID')!.click());
+    invokeMock.mockRejectedValueOnce('fishing_stats\\CN\\100000001.json: access denied');
+    await React.act(async () => buttonByName(dom, '确认移除')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('delete_stats_account', { accountKey: 'CN:100000001' });
+    expect(toast.error).toHaveBeenCalledWith('移除 UID 失败：fishing_stats\\CN\\100***001.json: access denied');
   });
 
   it('masks the UID middle digits by default and reveals the full UID from the eye toggle', async () => {
