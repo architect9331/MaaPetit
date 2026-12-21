@@ -1,0 +1,74 @@
+{
+  "glenn_goods": {
+    "zh-CN": "格连商店",
+    "zh-TW": "格連商店",
+    "en-US": "Glenn's Goods",
+    "ja-JP": "グレンマート",
+    "ko-KR": "글렌 상점",
+    "vi-VN": "Tiệm Của Glenn"
+  },
+  "greenmarket": {
+    "zh-CN": "今日菜市",
+    "zh-TW": "今日菜市",
+    "en-US": "Today's Greenmarket",
+    "ja-JP": "青果市",
+    "ko-KR": "오늘의 채소 시장",
+    "vi-VN": "Chợ Xanh Hôm Nay"
+  },
+  "omnidex": {
+    "zh-CN": "万象收藏",
+    "zh-TW": "萬象收藏",
+    "en-US": "Omnidex",
+    "ja-JP": "万象フォリオ",
+    "ko-KR": "만물 아카이브",
+    "vi-VN": "Bộ Sưu Tập"
+  },
+  "footprints": {
+    "zh-CN": "络米足迹",
+    "zh-TW": "絡米足跡",
+    "en-US": "Loomix Footprints",
+    "ja-JP": "ルミートレイル",
+    "ko-KR": "루미 발자취",
+    "vi-VN": "Dấu Chân Loomix"
+  },
+  "mini_corner": {
+    "zh-CN": "小街角",
+    "zh-TW": "小街角",
+    "en-US": "MiniCorner",
+    "ja-JP": "プラネタグラム",
+    "ko-KR": "플래닛그램",
+    "vi-VN": "Góc Phố Nhỏ"
+  },
+  "star_dash": {
+    "zh-CN": "星订单",
+    "zh-TW": "星訂單",
+    "en-US": "StarDash",
+    "ja-JP": "スターオーダー",
+    "ko-KR": "스타 오더",
+    "vi-VN": "Đơn Hàng Sao"
+  },
+  "emporium": {
+    "zh-CN": "奇物商城",
+    "zh-TW": "奇物百貨",
+    "en-US": "Emporium",
+    "ja-JP": "キュリオモール",
+    "ko-KR": "큐리오 상점",
+    "vi-VN": "Cửa Hàng Kỳ Vật"
+  },
+  "strength": {
+    "zh-CN": "力气",
+    "zh-TW": "力氣",
+    "en-US": "Strength",
+    "ja-JP": "スタミナ",
+    "ko-KR": "스태미나",
+    "vi-VN": "Sức Mạnh"
+  },
+  "dough": {
+    "zh-CN": "碎钱",
+    "zh-TW": "碎錢",
+    "en-US": "Dough",
+    "ja-JP": "コイン",
+    "ko-KR": "코인",
+    "vi-VN": "Xu"
+  }
+}
