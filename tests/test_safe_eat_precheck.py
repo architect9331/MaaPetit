@@ -22,6 +22,7 @@ from maapetit.agent.stamina.vision import FoodStatus, VK_Z
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation import controller as nav_ctrl
+from tests._fishing_fakes import FakeFishingVision, FakeFoodVision, FakeForegroundInput, FakeRuntime
 
 
 class _ClockRuntime:
@@ -62,8 +63,6 @@ class _MapFoodVision:
 
 class TestFishingPreEatRecovery(unittest.TestCase):
     def setUp(self) -> None:
-        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
-
         self.rt = _ClockRuntime([])
         self.records = []
         self.metrics = fs_mod.FishingEatMetrics()
@@ -649,15 +648,15 @@ class TestRecoveryGuardReady(unittest.TestCase):
         )
         dlg = SimpleNamespace(detect=lambda _f: state["dlg"])
         policy = fs_mod._fishing_policy(vision, dlg, None, None, "")
-        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
 
         guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
 
         with (
             patch.object(overlays, "is_map_overlay_frame", side_effect=lambda _f: state["map"]),
             patch.object(overlays, "detect_incoming_call_popup", side_effect=lambda _f: state["call"]),
-            # blocking popup cue is covered by the friend-summary integration test below.
-            patch.object(overlays, "has_blocking_popup_cue", return_value=None),
+            # Blocking popup cue is covered by
+            # tests/test_eat_and_popups.py::test_pre_eat_ready_and_reel_loop_recover_from_friend_summary_popup.
+            patch.object(overlays, "has_blocking_popup_cue", return_value=False),
         ):
             self.assertTrue(guard.ready(frame))
             for key, bad_val in (("tab", False), ("rod_act", True), ("map", True), ("call", (1120, 134)), ("dlg", object())):
@@ -671,14 +670,13 @@ class TestRecoveryGuardReady(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         policy = fs_mod._fishing_policy(vision, None, None, None, "")
-        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
 
         guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
         state = {"map": False}
         with (
             patch.object(overlays, "is_map_overlay_frame", side_effect=lambda _f: state["map"]),
             patch.object(overlays, "detect_incoming_call_popup", return_value=None),
-            patch.object(overlays, "has_blocking_popup_cue", return_value=None),
+            patch.object(overlays, "has_blocking_popup_cue", return_value=False),
         ):
             self.assertTrue(guard.ready(frame))
             state["map"] = True
@@ -694,8 +692,6 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.enterContext(patch.object(overlays, "_is_map_blocking", return_value=False))
 
     def test_patrol_hidden_hud_does_not_eat_or_retract(self) -> None:
-        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
-
         fish = FakeFishingVision(rod_action_ready=True, rod_active_fn=lambda f: f == "cast",
                                  rod_equipped_fn=lambda f: f != "cast")
         food = _MapFoodVision({"cast": (False, False, False), "zero": (True, True, True),
@@ -719,8 +715,6 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertEqual(rt.keys, [])
 
     def test_fishing_diagnostics_do_not_retry_empty_slot_after_bag_or_rejection(self) -> None:
-        from tests._fishing_fakes import FakeFishingVision
-
         food = _MapFoodVision({"zero": (True, True, True), "bag": (False, False, False),
                                "empty": (True, True, False), "blocked": (True, True, False),
                                "full": (True, False, True)})
@@ -763,8 +757,6 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertEqual(rt.keys, ["food", "menu"])
 
     def test_patrol_persistent_tool_block_does_not_claim_two_keypresses(self) -> None:
-        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
-
         rt = _ClockRuntime(["busy"])
         with patch.object(food_mod, "task_time", SimpleNamespace(monotonic=lambda: rt.now)):
             result = fs_mod.ensure_stamina(

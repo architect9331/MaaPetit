@@ -37,7 +37,6 @@ from maapetit.agent.fishing_vision import (
     is_map_overlay_frame,
 )
 from maapetit.agent.stamina import engine as food_mod
-from maapetit.agent.game_keys import GameKeys
 from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile

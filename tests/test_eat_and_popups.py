@@ -50,6 +50,8 @@ from maapetit.agent.game_view import GameViewport, hud_roi, hud_x, panel_roi, pa
 from maapetit.agent.ui_overlays import dismiss_line_loss_reward, recover_unknown_fishing_overlay
 from maapetit.agent.vision import anisotropic_scale
 
+from tests._fishing_fakes import FakeFoodVision, FakeRuntime
+
 
 class _LabeledFrame(np.ndarray):
     label: str
@@ -1519,7 +1521,6 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             detect_red_line=lambda *_a, **_kw: None,
         )
         policy = fs_mod._fishing_policy(vision, None, None, None, "")
-        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
 
         guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
         self.assertTrue(guard.ready(clean_frame))
