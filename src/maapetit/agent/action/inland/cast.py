@@ -50,6 +50,7 @@ from maapetit.agent.inland_fishing_vision import (
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.time_budget import timed
+from maapetit.agent.task_control import task_time
 from .settings import (
     RECAST_SEARCH_RADIUS_PX,
     RECAST_SAME_SPOT_MIN_DIST_PX,
@@ -59,6 +60,8 @@ from .settings import (
 from .state import _AIM_WINDOW_DEFAULT_S, _SessionCounters, _FishAttemptOutcome
 from .shore import FishDetectorFn
 from .patrol import _timed_stop_label
+from .reach import _filter_reach_inland_candidates, _log_reach_filtered
+from .timing import _inland_aim_window_default_s
 
 
 def _fish_confirmed_target(
@@ -111,6 +114,9 @@ def _fish_confirmed_target(
     adaptive_predict: bool = False,
     at_shore: bool = False,
     bank_aware: bool = False,
+    reach_map: CastAimReachMap | None = None,
+    planner_reach_map: CastAimReachMap | None = None,
+    audit: _FishAudit | None = None,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
     from .. import inland_lake_fishing as action
@@ -118,10 +124,58 @@ def _fish_confirmed_target(
     exhausted_recoveries = 0
     cur_target = target
     cur_frame = target_frame
+    # Filtering may be disabled for the current view while the independent aim planner still
+    # uses the reach map oriented for the current water side.
+    aim_reach_map = planner_reach_map if planner_reach_map is not None else reach_map
     cur_water = target_water_mask
     cur_water_frame = target_water_frame if target_water_frame is not None else (
         target_frame if target_water_mask is not None else None
     )
+    attempt_started = task_time.monotonic()
+    last_aim: AimResult | None = None
+    last_aim_elapsed: float | None = None
+    last_reel: CastReelOutcome | None = None
+
+    def _attempt_log(
+        outcome_name: str,
+        *,
+        cause: str = "",
+        early: bool = False,
+        **extra: Any,
+    ) -> None:
+        if audit is None:
+            return
+        audit.note_cast_end(
+            target=cur_target,
+            outcome=outcome_name,
+            cause=cause,
+            early=early,
+            aim=last_aim,
+            aim_s=last_aim_elapsed,
+            reel=last_reel,
+            attempt_s=max(0.0, task_time.monotonic() - attempt_started),
+            chained=chained_cast,
+            recast_used=recast_used,
+            target_source=str(getattr(cur_target, "source", "")),
+            counters=counters,
+            **extra,
+        )
+
+    def _end(
+        result: _FishAttemptOutcome,
+        *,
+        cause: str = "",
+        early: bool = False,
+        audit_outcome: str | None = None,
+        **extra: Any,
+    ) -> _FishAttemptOutcome:
+        _attempt_log(
+            audit_outcome or result.status,
+            cause=cause or (result.cancel_reason or ""),
+            early=early,
+            **extra,
+        )
+        return result
 
     def _timed_stop_pending() -> bool:
         return stop_ctrl.timed_stop() is not None
@@ -161,6 +215,11 @@ def _fish_confirmed_target(
         if exclude_near is not None:
             ex, ey = exclude_near
             ready = [f for f in ready if math.hypot(f.cx - ex, f.cy - ey) >= RECAST_SAME_SPOT_MIN_DIST_PX]
+        ready, reach_skipped = _filter_reach_inland_candidates(
+            ready, reach_map, motion_lead=motion_lead
+        )
+        if reach_map is not None:
+            _log_reach_filtered(runtime, ready, reach_skipped, reach_map, stage="补抛重确认")
         return ready
 
     gold_tag = "金边高品质" if cur_target.is_gold else ""
@@ -190,17 +249,39 @@ def _fish_confirmed_target(
             )
 
     while True:
+        last_aim = None
+        last_aim_elapsed = None
+        last_reel = None
+        attempt_started = task_time.monotonic()
+        if audit is not None:
+            audit.begin_cast(
+                cur_target,
+                target_source=str(getattr(cur_target, "source", "")),
+                chained=chained_cast,
+                counters=counters,
+            )
         if _timed_stop_pending():
             counters.stop_reason = _timed_stop_label(stop_ctrl)
-            return _FishAttemptOutcome("stop")
+            return _end(
+                _FishAttemptOutcome("stop"), cause="timed_stop_pending", early=True
+            )
+
+        if reach_map is not None:
+            kept_targets, reach_skipped = _filter_reach_inland_candidates(
+                [cur_target], reach_map, motion_lead=motion_lead
+            )
+            if not kept_targets:
+                _log_reach_filtered(runtime, [], reach_skipped, reach_map, stage="瞄准前")
+                return _end(_FishAttemptOutcome("miss"), cause="reach_pre_aim", early=True)
 
         aim_engine = resolve_inland_cast_strategy(cast_strategy_key).aim_engine
         if direct_first_move and aim_engine != "independent" and cast_strategy_key != "adaptive_flick":
             adaptive_tracker.begin_flick(runtime, "pond", pond_motion=cast_strategy_key == "predictive_flick")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         aim_start = action.task_time.monotonic()
-        window_timeout = counters.flick_window.timeout(cur_target)
-        if window_timeout < _AIM_WINDOW_DEFAULT_S - 0.05:
+        window_default_s = _inland_aim_window_default_s(cast_strategy_key)
+        window_timeout = counters.flick_window.timeout(cur_target, default_s=window_default_s)
+        if window_timeout < window_default_s - 0.05:
             runtime.log(
                 f"近期连续快速命中，本竿瞄准时限缩短为 {window_timeout:.1f}s。",
                 detail=True,
@@ -237,6 +318,7 @@ def _fish_confirmed_target(
                     calibration_mode="pond",
                     session_tracker=independent_tracker,
                     adaptive_predict=adaptive_predict,
+                    reach_map=aim_reach_map,
                 )
             else:
                 aim_res = action.aim_and_cast_reticle(
@@ -265,6 +347,8 @@ def _fish_confirmed_target(
                     initial_frame=cur_frame,
                     food_vision=food_vision,
                 )
+        last_aim = aim_res
+        last_aim_elapsed = max(0.0, task_time.monotonic() - aim_start)
         # The independent engine has the same dynamic timeout contract as the
         # legacy path; both contribute observations to the shared window.
         window_note = counters.flick_window.observe(cur_target, aim_res, action.task_time.monotonic() - aim_start)
@@ -282,10 +366,18 @@ def _fish_confirmed_target(
             adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
-            return _FishAttemptOutcome("stopped")
+            return _end(
+                _FishAttemptOutcome("stopped"),
+                cause="runtime_stopped" if runtime.stopped else "aim_stopped",
+                early=True,
+            )
         if aim_res.status == "cancelled" and aim_res.cancel_reason in ("duration_reached", "no_catch_reached"):
             counters.stop_reason = _timed_stop_label(stop_ctrl)
-            return _FishAttemptOutcome("stop")
+            return _end(
+                _FishAttemptOutcome("stop"),
+                cause=aim_res.cancel_reason,
+                early=True,
+            )
         if aim_res.status == "cancelled":
             counters.aim_cancels += 1
             reason = aim_res.cancel_reason or "timeout"
@@ -301,14 +393,23 @@ def _fish_confirmed_target(
                 )
             if reason == "out_of_range" and not recast_used:
                 # Defer the skip zone: the same fish must remain detectable on the route.
-                return _FishAttemptOutcome("retry_route", cancel_reason=reason)
+                return _end(
+                    _FishAttemptOutcome("retry_route", cancel_reason=reason),
+                    cause=reason,
+                    early=True,
+                )
             runtime.log(
-                f"鱼塘鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续巡逻。",
+                f"{_aim_cancel_log_text(reason, aim_res.timeout_class)}，"
+                "已跳过该位置并继续巡逻。",
                 detail=True,
             )
             skip_ttl = SKIP_ZONE_OUT_OF_RANGE_TTL_S if reason == "out_of_range" else SKIP_ZONE_TTL_S
             skip_zones.append((cur_target.cx, cur_target.cy, action.task_time.monotonic() + skip_ttl))
-            return _FishAttemptOutcome("cancelled", cancel_reason=reason)
+            return _end(
+                _FishAttemptOutcome("cancelled", cancel_reason=reason),
+                cause=reason,
+                early=True,
+            )
 
         bite_probe = BiteProbe(fast_bite, aim_res.drop_xy, session=counters.bite_stats)
         loop_outcome: CastReelOutcome
@@ -345,6 +446,7 @@ def _fish_confirmed_target(
                 resume_after_ripple=cast_strategy_key == "predictive_flick",
                 on_landing=on_landing,
                 on_detected_escape=_note_detected_escape,
+                bite_timeout=bite_timeout,
             )
             loop_outcome = action.finish_cast_and_reel(
                 runtime,
@@ -386,17 +488,34 @@ def _fish_confirmed_target(
                     cast_index=counters.casts + 1,
                 )
 
+        last_reel = loop_outcome
         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
             counters.stop_reason = "手动停止"
-            return _FishAttemptOutcome("stopped")
+            return _end(
+                _FishAttemptOutcome("stopped"),
+                cause="runtime_stopped" if runtime.stopped else "cast_stopped",
+                early=True,
+            )
         if isinstance(loop_outcome, CastNetworkFailed):
             counters.stop_reason = loop_outcome.message
-            return _FishAttemptOutcome("network_failed")
+            return _end(
+                _FishAttemptOutcome("network_failed"),
+                cause="network_failed",
+                early=True,
+            )
         if isinstance(loop_outcome, CastNetworkRecovered):
-            return _FishAttemptOutcome("network_recovered")
+            return _end(
+                _FishAttemptOutcome("network_recovered"),
+                cause="network_recovered",
+                early=True,
+            )
         if isinstance(loop_outcome, CastDurationReached):
             counters.stop_reason = _timed_stop_label(stop_ctrl)
-            return _FishAttemptOutcome("stop")
+            return _end(
+                _FishAttemptOutcome("stop"),
+                cause="duration_reached",
+                early=True,
+            )
 
         if isinstance(loop_outcome, CastStamina):
             eat_res = try_fallback_eat(
@@ -416,15 +535,33 @@ def _fish_confirmed_target(
             exhausted_recoveries = eat_res.next_recoveries
             if isinstance(eat_res, FallbackEatStopped) or runtime.stopped:
                 counters.stop_reason = "手动停止"
-                return _FishAttemptOutcome("stopped")
+                return _end(
+                    _FishAttemptOutcome("stopped"),
+                    cause="stamina_eat_stopped",
+                    early=True,
+                )
             if isinstance(eat_res, (FallbackEatBlocked, FallbackEatUnconfirmed)):
                 counters.stop_reason = eat_res.stop_reason
-                return _FishAttemptOutcome("stop")
+                return _end(
+                    _FishAttemptOutcome("stop"),
+                    cause=str(getattr(eat_res, "stop_reason", "") or "stamina_eat_blocked"),
+                    early=True,
+                )
             counters.eats += eat_res.eaten
             runtime.log("体力已恢复，原地重新确认刚才的鱼影。", detail=True)
             refreshed = action.reacquire_nearby_fish(runtime, cur_target, _retry_candidates)
             if refreshed is None:
-                return _FishAttemptOutcome("miss")
+                return _end(
+                    _FishAttemptOutcome("miss"),
+                    cause="stamina_reacquire_failed",
+                    early=True,
+                )
+            _attempt_log(
+                "miss",
+                cause="stamina_retry",
+                early=True,
+                refreshed_target=audit.fish_ref(refreshed[0]) if audit is not None else None,
+            )
             cur_target, cur_frame = refreshed
             cur_water = None
             cur_water_frame = None
@@ -475,7 +612,16 @@ def _fish_confirmed_target(
             )
             if loop_outcome.stopped or runtime.stopped:
                 counters.stop_reason = "手动停止"
-                return _FishAttemptOutcome("stopped")
+                return _end(
+                    _FishAttemptOutcome("stopped"),
+                    cause="caught_then_stopped",
+                    early=True,
+                    audit_outcome="caught",
+                    catch_name=loop_outcome.name,
+                    rarity=loop_outcome.rarity,
+                    is_new=bool(loop_outcome.is_new),
+                    is_radiant=bool(loop_outcome.is_radiant),
+                )
             if footprints_vision is not None and footprints_vision.ready and not runtime.stopped:
                 acct: object = getattr(stats_tracker, "account_key", None)
                 fp_account = acct if (isinstance(acct, str) and acct and acct != "default") else None
@@ -504,22 +650,60 @@ def _fish_confirmed_target(
                             now_fn=action.task_time.monotonic,
                             account_key=fp_account,
                         )
-            return _FishAttemptOutcome("caught")
+            return _end(
+                _FishAttemptOutcome("caught"),
+                audit_outcome="caught",
+                catch_name=loop_outcome.name,
+                rarity=loop_outcome.rarity,
+                is_new=bool(loop_outcome.is_new),
+                is_radiant=bool(loop_outcome.is_radiant),
+            )
 
         if isinstance(loop_outcome, CastEscaped):
             counters.escaped += 1
             bite_out_tag = "escaped"
+            miss_cause = "escaped"
         else:
             counters.misses += 1
+            miss_cause = loop_outcome.cause if isinstance(loop_outcome, CastMiss) else ""
             if isinstance(loop_outcome, CastMiss) and loop_outcome.cause:
                 counters.miss_causes[loop_outcome.cause] += 1
             bite_out_tag = "miss"
-        # A miss/escape consumed any pending release sample.  A confirmed
-        # detected escape was already scored by _note_detected_escape; this is
-        # an idempotent cleanup for no-knock, empty, and other non-authoritative
-        # outcomes that must never teach the speed tiers.
+        # A confirmed detected escape was already scored by
+        # _note_detected_escape (which consumes the attempt).  If it is still
+        # pending here, it is an unconfirmed escape; score it at unconfirmed
+        # confidence.  Only escapes and pre-bite landing misses are attributable
+        # to the release speed; wait, bite and post-bite reel failures merely
+        # clear the pending sample.
         if independent_tracker is not None:
-            independent_tracker.clear_release_attempt()
+            if independent_tracker.has_release_attempt and (
+                isinstance(loop_outcome, CastEscaped)
+                or (
+                    isinstance(loop_outcome, CastMiss)
+                    and loop_outcome.speed_attributable
+                )
+            ):
+                change = independent_tracker.confirm_cast_miss(
+                    confirmed_detected=False
+                )
+                if change is not None and change[2]:
+                    outcome = (
+                        "cast_escaped"
+                        if isinstance(loop_outcome, CastEscaped)
+                        else f"cast_miss:{loop_outcome.cause or 'unknown'}"
+                    )
+                    runtime.log(
+                        "移动抛竿速度档自学习：失败样本，"
+                        f"outcome={outcome}, "
+                        "confirmed_detected=false, "
+                        f"直接档 {change[0]:.0f}→"
+                        f"{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
+                        f"预判档 {change[1]:.0f}→"
+                        f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
+                        detail=True,
+                    )
+            else:
+                independent_tracker.clear_release_attempt()
         # 补抛可能紧接着开始，先保存本竿结果，避免等到下一次钓获才更新。
         stats_tracker.try_detect_account(runtime, frame=cur_frame)
         stats_tracker.sync(
@@ -556,9 +740,31 @@ def _fish_confirmed_target(
                     runtime.log("未听到碰钩声，收竿后原地快速补抛一次。", detail=True)
                 else:
                     runtime.log("鱼影游离落点，收竿后原地快速补抛一次。", detail=True)
+                _attempt_log(
+                    bite_out_tag,
+                    cause=miss_cause,
+                    early=False,
+                    recast_follow=True,
+                    recast_target=audit.fish_ref(refreshed[0]) if audit is not None else None,
+                )
                 cur_target, cur_frame = refreshed
                 cur_water = None
                 cur_water_frame = None
                 continue
         skip_zones.append((cur_target.cx, cur_target.cy, action.task_time.monotonic() + SKIP_ZONE_TTL_S))
-        return _FishAttemptOutcome("miss")
+        return _end(
+            _FishAttemptOutcome("miss"),
+            cause=miss_cause,
+            audit_outcome=bite_out_tag,
+        )
+
+
+def _aim_cancel_log_text(reason: str, timeout_class: str | None) -> str:
+    """Human log wording for an aim-cancel outcome; never touches the outcome itself."""
+    if reason == "timeout":
+        if timeout_class == "hit_locked_release_rejected":
+            return f"鱼塘鱼影瞄准已有实线锁定，但安全复核未通过、未完成释放（{reason}）"
+        if timeout_class in (None, "no_solid_hit"):
+            return f"鱼塘鱼影瞄准未锁定实线（{reason}）"
+        return f"鱼塘鱼影瞄准超时（{reason}，timeout_class={timeout_class}）"
+    return f"鱼塘鱼影瞄准未锁定实线（{reason}）"

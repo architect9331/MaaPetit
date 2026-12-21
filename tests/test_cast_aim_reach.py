@@ -56,6 +56,46 @@ class CastAimEllipseTests(unittest.TestCase):
         assert reach is not None
         return reach
 
+    def _measured_25104_reach(self) -> CastAimReachMap:
+        endpoints = [
+            ("up", 628.0, 178.0),
+            ("up_right", 820.0, 252.0),
+            ("right", 900.0, 374.0),
+            ("down_right", 920.0, 448.0),
+            ("down", 636.0, 315.0),
+            ("down_left", 540.0, 308.0),
+            ("left", 376.0, 276.0),
+            ("up_left", 584.0, 220.0),
+        ]
+        reach = reach_from_calibration(
+            "pond",
+            (1280, 720),
+            (628.0, 246.0),
+            endpoints,
+            player_center=(640.0, 420.0),
+        )
+        assert reach is not None
+        return reach
+
+    def test_measured_25104_fan_keeps_every_endpoint_and_anchor_reachable(self) -> None:
+        reach = self._measured_25104_reach()
+        # The measured points are not an ellipse, so the outer model must stay
+        # on the existing convex-fan fallback.
+        self.assertEqual(reach.outer_model, "fan")
+        self.assertIsNone(reach.ellipse)
+        # The nearest measured endpoint (down) is closer to the player centre
+        # than the anchor; the inner hole must respect that measured endpoint.
+        self.assertAlmostEqual(reach.inner_radius, math.hypot(636.0 - 640.0, 315.0 - 420.0), places=6)
+        self.assertGreater(reach.inner_radius, 100.0)
+        self.assertTrue(reach.is_reachable(*reach.anchor))
+        for name, x, y in reach.endpoints:
+            self.assertTrue(reach.is_reachable(x, y), name)
+        # The hole is still real: player centre and clearly inner points stay
+        # unreachable at the default margin.
+        self.assertFalse(reach.is_reachable(*reach.player_center))
+        self.assertFalse(reach.is_reachable(640.0, 360.0))
+        self.assertFalse(reach.is_reachable(636.0, 330.0))
+
     def test_fit_recovers_rotated_ellipse_from_boundary_points(self) -> None:
         points = _ellipse_points((600.0, 350.0), 240.0, 140.0, 0.35)
         ellipse = fit_reach_ellipse(points)
@@ -173,6 +213,9 @@ class CastAimEllipseTests(unittest.TestCase):
         assert loaded is not None
         self.assertEqual(len(loaded.endpoints), 5)
         self.assertEqual(loaded.outer_model, "ellipse")
+        self.assertTrue(loaded.is_reachable(*loaded.anchor))
+        for name, x, y in loaded.endpoints:
+            self.assertTrue(loaded.is_reachable(x, y), name)
 
 
 class CastAimReachPlannerTests(unittest.TestCase):
@@ -181,6 +224,8 @@ class CastAimReachPlannerTests(unittest.TestCase):
         assert reach is not None
         self.assertTrue(reach.valid)
         self.assertTrue(reach.is_reachable(*reach.anchor))
+        for name, x, y in reach.endpoints:
+            self.assertTrue(reach.is_reachable(x, y), name)
         self.assertTrue(reach.is_reachable(821.0, 251.0))
         self.assertTrue(reach.is_reachable(996.0, 396.0))
         self.assertTrue(reach.is_reachable(772.0, 708.0))
@@ -191,8 +236,11 @@ class CastAimReachPlannerTests(unittest.TestCase):
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
         planner = CastAimPathPlanner(reach)
-        current = (821.0, 251.0)
-        goal = (772.0, 708.0)
+        # Both points sit just outside the measured inner edge (the nearest
+        # measured endpoint is up_left at ~113px from the player centre).  The
+        # straight segment crosses the remaining inner hole.
+        current = (754.0, 420.0)
+        goal = (732.0, 492.0)
         route, detoured = planner.route(current, goal)
         self.assertTrue(detoured)
         self.assertTrue(reach.is_reachable(*route, inner_margin=0.0))
@@ -227,11 +275,18 @@ class CastAimReachPlannerTests(unittest.TestCase):
             path = Path(tmp) / "reach-coastal-1280x720.json"
             store = CastAimReachStore("coastal", (1280, 720), path=path)
             self.assertTrue(store.save(reach))
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(raw["version"], 1)
+            self.assertEqual(raw["kind"], "reticle_reach_v1")
             loaded = CastAimReachStore("coastal", (1280, 720), path=path).load()
             assert loaded is not None
             self.assertEqual(loaded.anchor, reach.anchor)
             self.assertEqual(loaded.endpoints, reach.endpoints)
             self.assertEqual(loaded.source, reach.source)
+            self.assertEqual(loaded.inner_radius, reach.inner_radius)
+            self.assertTrue(loaded.is_reachable(*loaded.anchor))
+            for name, x, y in loaded.endpoints:
+                self.assertTrue(loaded.is_reachable(x, y), name)
 
 
 class CastAimDefaultFallbackTests(unittest.TestCase):
@@ -390,6 +445,207 @@ class CastAimDefaultFallbackTests(unittest.TestCase):
                 )
                 run.assert_called_once()
                 self.assertFalse(os.path.exists(root))
+
+    def test_complete_cache_without_local_table_keeps_builtin_defaults_in_memory(self) -> None:
+        from maapetit.agent.action import cast_aim_mapping as mapping
+        from maapetit.agent.cast_aim_calibration import CastAimGainStore
+
+        runtime = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=lambda *_a, **_kw: None,
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((4.2, 4.4), needs_local=True))
+            local_path = store.path.with_name("local-coastal-1280x720.json")
+            status: dict[str, object] = {}
+            with patch.object(mapping, "run_cast_aim_calibration") as calibrate:
+                self.assertTrue(
+                    mapping.ensure_cast_aim_ready(
+                        runtime,
+                        None,
+                        None,
+                        None,
+                        mode="coastal",
+                        tracker=None,
+                        status_out=status,
+                    )
+                )
+            calibrate.assert_not_called()
+            self.assertEqual(status.get("source"), "cache")
+            self.assertFalse(local_path.exists())
+            state = store.load_state()
+            self.assertIsNotNone(state)
+            assert state is not None
+            self.assertTrue(state.needs_local)
+
+
+class CastAimReachAuditTests(unittest.TestCase):
+    @staticmethod
+    def _audit_events(messages: list[str]) -> list[dict[str, object]]:
+        prefix = "[audit][calib] "
+        return [json.loads(message[len(prefix) :]) for message in messages if message.startswith(prefix)]
+
+    @staticmethod
+    def _measured_endpoints() -> tuple[tuple[float, float], list[tuple[str, float, float]]]:
+        names = ("up", "up_right", "right", "down_right", "down", "down_left", "left", "up_left")
+        points = _ellipse_points((640.0, 360.0), 260.0, 160.0, 0.0)
+        return (640.0, 300.0), [(name, x, y) for name, (x, y) in zip(names, points)]
+
+    def test_default_reach_with_audit_keeps_builtin_map_and_logs_fields(self) -> None:
+        from maapetit.agent.cast_aim_calibration import CalibrationAudit
+
+        messages: list[str] = []
+        audit = CalibrationAudit(SimpleNamespace(log=lambda message, **_kwargs: messages.append(message)))
+        reach = default_reach("pond", (1280, 720), audit=audit)
+        self.assertIsNotNone(reach)
+        assert reach is not None
+        events = self._audit_events(messages)
+        defaults = [event for event in events if event.get("ev") == "reach_default"]
+        self.assertTrue(defaults, events)
+        event = defaults[-1]
+        self.assertTrue(event.get("ok"))
+        self.assertEqual(event.get("reason"), "builtin")
+        self.assertEqual(event.get("mode"), "pond")
+        self.assertEqual(event.get("res"), [1280, 720])
+        self.assertEqual(event.get("key"), "reach-pond-1280x720.json")
+
+    def test_reach_from_calibration_with_audit_returns_measured_map_and_logs_fields(self) -> None:
+        from maapetit.agent.cast_aim_calibration import CalibrationAudit
+
+        anchor, endpoints = self._measured_endpoints()
+        messages: list[str] = []
+        audit = CalibrationAudit(SimpleNamespace(log=lambda message, **_kwargs: messages.append(message)))
+        reach = reach_from_calibration(
+            "pond",
+            (1280, 720),
+            anchor,
+            endpoints,
+            player_center=(640.0, 420.0),
+            audit=audit,
+        )
+        self.assertIsNotNone(reach)
+        assert reach is not None
+        self.assertEqual(reach.outer_model, "ellipse")
+        events = self._audit_events(messages)
+        builds = [event for event in events if event.get("ev") == "reach_build"]
+        self.assertTrue(builds, events)
+        event = builds[-1]
+        self.assertTrue(event.get("ok"))
+        self.assertEqual(event.get("reason"), "ok")
+        self.assertEqual(event.get("mode"), "pond")
+        self.assertEqual(event.get("res"), [1280, 720])
+        self.assertNotIn("exc", event)
+
+    def test_reach_store_load_with_audit_returns_cached_map(self) -> None:
+        from maapetit.agent.cast_aim_calibration import CalibrationAudit
+
+        anchor, endpoints = self._measured_endpoints()
+        reach = reach_from_calibration("pond", (1280, 720), anchor, endpoints)
+        assert reach is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reach-pond-1280x720.json"
+            store = CastAimReachStore("pond", (1280, 720), path=path)
+            self.assertTrue(store.save(reach))
+            messages: list[str] = []
+            audit = CalibrationAudit(SimpleNamespace(log=lambda message, **_kwargs: messages.append(message)))
+            loaded = store.load(audit=audit)
+        self.assertIsNotNone(loaded)
+        events = self._audit_events(messages)
+        loads = [event for event in events if event.get("ev") == "reach_cache_load"]
+        self.assertTrue(loads, events)
+        event = loads[-1]
+        self.assertTrue(event.get("ok"))
+        self.assertEqual(event.get("reason"), "hit")
+        self.assertEqual(event.get("key"), "reach-pond-1280x720.json")
+        self.assertEqual(event.get("mode"), "pond")
+        self.assertEqual(event.get("res"), [1280, 720])
+
+    def test_calibration_path_saves_reach_map_with_audit(self) -> None:
+        from maapetit.agent.action import cast_aim_mapping as mapping
+        from maapetit.agent.cast_aim_mapping_diagnostic import MappingDiagnosticResult, MappingSample
+        from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+        anchor, endpoints = self._measured_endpoints()
+        result = MappingDiagnosticResult(
+            samples=(MappingSample(640.0, 420.0, 80.0, 0.0, 20.0, 0.0, 4.0, 4.0),),
+            points=(),
+            global_gain_x=5.0,
+            global_gain_y=5.5,
+            needs_local=False,
+            cancelled=False,
+            range_anchor=anchor,
+            range_endpoints=tuple(endpoints),
+        )
+        messages: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=lambda message, **_kwargs: messages.append(message),
+            capture=lambda: object(),
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with (
+                patch.object(mapping, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(mapping, "pitch_to_top_down"),
+                patch.object(mapping, "run_input_mapping_diagnostic", return_value=result),
+            ):
+                run = mapping.run_cast_aim_calibration(
+                    runtime,
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="pond",
+                    tracker=CoastalAdaptiveTracker(),
+                )
+            self.assertTrue(run.succeeded)
+            cached = CastAimReachStore("pond", (1280, 720)).load()
+            self.assertIsNotNone(cached)
+        events = self._audit_events(messages)
+        self.assertTrue(
+            any(event.get("ev") == "reach_build" and event.get("ok") for event in events),
+            events,
+        )
+        self.assertTrue(
+            any(
+                event.get("ev") == "reach_cache_save" and event.get("reason") == "written"
+                for event in events
+            ),
+            events,
+        )
+
+    def test_ensure_reports_reach_save_failure_without_claiming_measured_reach(self) -> None:
+        from maapetit.agent.action import cast_aim_mapping as mapping
+
+        anchor, endpoints = self._measured_endpoints()
+        result = SimpleNamespace(range_anchor=anchor, range_endpoints=tuple(endpoints))
+        messages: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=lambda message, **_kwargs: messages.append(message),
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with (
+                patch.object(
+                    mapping,
+                    "run_cast_aim_calibration",
+                    return_value=SimpleNamespace(succeeded=True, result=result),
+                ),
+                patch.object(mapping.CastAimReachStore, "save", return_value=False),
+            ):
+                self.assertTrue(
+                    mapping.ensure_cast_aim_ready(
+                        runtime, None, None, None, mode="pond", tracker=None
+                    )
+                )
+        visible = [message for message in messages if not message.startswith("[audit][calib] ")]
+        self.assertTrue(any("实测可达图保存失败" in message for message in visible), visible)
+        self.assertFalse(
+            any("可达范围和鼠标移动倍率已实测并保存" in message for message in visible),
+            visible,
+        )
 
 
 if __name__ == "__main__":

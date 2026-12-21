@@ -21,7 +21,11 @@ from maapetit.agent.bobber_reticle_motion import (
     BobberReticleMotionTracker,
     BobberReticleSample,
 )
-from maapetit.agent.cast_aim_calibration import CAST_AIM_GAIN_MAX, CAST_AIM_GAIN_MIN
+from maapetit.agent.cast_aim_calibration import (
+    CAST_AIM_GAIN_MAX,
+    CAST_AIM_GAIN_MIN,
+    CalibrationAudit,
+)
 from maapetit.agent.cast_aim_entry import _CastAimReticleServo
 from maapetit.agent.cast_aim_local_gain import LocalGainPoint
 from maapetit.agent.coastal_vision import (
@@ -119,6 +123,21 @@ def _store_gain_y(sent_dy: int, observed_dy: float, vertical_scale: float) -> fl
     return None if gain is None else gain * float(vertical_scale)
 
 
+def _rejection_code(reason: str | None) -> str | None:
+    """Stable event code for an existing localized gain-rejection reason."""
+    if reason is None:
+        return None
+    if reason == "输入量过小":
+        return "sent_too_small"
+    if reason == "位移过小":
+        return "observed_too_small"
+    if reason == "方向相反":
+        return "opposite_direction"
+    if reason.startswith("倍率 "):
+        return "gain_out_of_range"
+    return "rejected"
+
+
 # A local raster search used only while the reticle is completely undetectable.
 # The game reticle can blend into red paving/grass, so moving it to a nearby
 # contrasting surface is often the only way to recover observation.
@@ -139,6 +158,87 @@ _RANGE_SWEEP_STALL_FRAMES = 2
 # A ray that never leaves the anchor (for example a downward direction with no
 # third-person fan extent) must not be recorded as an outer boundary point.
 _RANGE_MIN_ENDPOINT_PX = 8.0
+_RANGE_DIRECTION_SPECS = (
+    ("up", 0.0, -1.0),
+    ("up_right", 1.0, -1.0),
+    ("right", 1.0, 0.0),
+    ("down_right", 1.0, 1.0),
+    ("down", 0.0, 1.0),
+    ("down_left", -1.0, 1.0),
+    ("left", -1.0, 0.0),
+    ("up_left", -1.0, -1.0),
+)
+_RANGE_DIRECTION_INDEX = {name: (ux, uy) for name, ux, uy in _RANGE_DIRECTION_SPECS}
+# Return-to-anchor tolerance during range measurement.  Mapping probes keep
+# their own 6 px convergence tolerance; the geometric origin must stay stable
+# across all rays so small return errors cannot accumulate direction by
+# direction.  The servo's 3.2 counts/px seed is only an uncalibrated starting
+# point: a much higher real gain turns each capped move into a tiny step and
+# can exhaust the original 40-iteration return cap, while a much lower real
+# gain can overshoot and oscillate.  navigate_to keeps this strict pixel
+# tolerance and instead corrects its own return gain from large observed
+# moves (bounded to the calibrated gain range) with a bounded, stall-checked
+# step budget.  A return that truly cannot reach the tolerance still cancels
+# with "range_return_not_converged" instead of accepting a drifted origin.
+_RANGE_RETURN_TOLERANCE_PX = 3.0
+_RANGE_RETURN_MAX_STEPS = 80
+# Convergence slower than the original 40-step budget is logged for audit.
+_RANGE_RETURN_AUDIT_STEPS = 40
+# A single return step uses the same controller-safe 300-count y ceiling as
+# the boundary sweep; high real gains need the full chunk to make progress.
+_RANGE_RETURN_MOVE_LIMIT_X = 300
+_RANGE_RETURN_MOVE_LIMIT_Y = 300
+# Only a clear response mismatch (>35%) is allowed to correct the local return
+# gain.  Small per-move response bias (the persistent-drift failure case) stays
+# within this band and is still rejected by the 3 px tolerance.
+_RANGE_RETURN_GAIN_ADJUST_RATIO = 1.35
+_RANGE_RETURN_GAIN_LEARN_MIN_TRAVEL_PX = 10.0
+_RANGE_RETURN_GAIN_LEARN_MIN_OBSERVED_PX = 5.0
+_RANGE_RETURN_PROGRESS_PX = 0.25
+_RANGE_RETURN_STALL_STEPS = 6
+
+
+def _return_gain_update(
+    gain: float,
+    sent: int,
+    observed: float,
+    *,
+    min_gain: float,
+    max_gain: float,
+) -> tuple[float, float | None]:
+    """Return ``(new_gain, measured_gain)`` after one return-to-anchor move.
+
+    ``measured_gain`` is ``None`` when the move is too small, did not follow
+    the commanded direction, or agrees with the current estimate within the
+    adjustment band.  The corrected gain is bounded to the calibrated range
+    and is only used by this return loop; it is never written to the gain
+    cache or copied into the servo used for mapping probes.
+    """
+    if sent == 0 or observed == 0.0 or sent * observed <= 0.0:
+        return gain, None
+    if not math.isfinite(observed):
+        return gain, None
+    current = max(gain, 1e-6)
+    expected = abs(sent) / current
+    if (
+        expected < _RANGE_RETURN_GAIN_LEARN_MIN_TRAVEL_PX
+        or abs(observed) < _RANGE_RETURN_GAIN_LEARN_MIN_OBSERVED_PX
+    ):
+        return gain, None
+    measured = abs(sent) / abs(observed)
+    if not math.isfinite(measured):
+        return gain, None
+    ratio = measured / current
+    if (
+        1.0 / _RANGE_RETURN_GAIN_ADJUST_RATIO
+        <= ratio
+        <= _RANGE_RETURN_GAIN_ADJUST_RATIO
+    ):
+        return gain, None
+    bounded = max(min_gain, min(max_gain, measured))
+    if abs(bounded - gain) <= 1e-6:
+        return gain, None
+    return bounded, measured
 
 
 def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
@@ -225,11 +325,15 @@ class _MappingDiagnosticSession:
         sleep_s: float,
         navigation_gain: tuple[float, float] | None,
         auto_range: bool,
+        range_directions: Sequence[str] | None = None,
+        range_only: bool = False,
         cancel_direction: str | None,
         move_fn: Callable[..., object] | None,
         interference_check: Callable[[], bool] | None,
         on_measurement_end: Callable[[], None] | None,
+        audit: CalibrationAudit | None = None,
     ) -> None:
+        self.audit = audit
         self.runtime = runtime
         self.adapter = adapter
         self.coastal = coastal
@@ -242,6 +346,23 @@ class _MappingDiagnosticSession:
         self.sleep_s = sleep_s
         self.navigation_gain = navigation_gain
         self.auto_range = auto_range
+        if range_directions is not None:
+            names = tuple(range_directions)
+            if not names:
+                raise ValueError("range_directions must contain at least one direction")
+            unknown = [name for name in names if name not in _RANGE_DIRECTION_INDEX]
+            if unknown:
+                raise ValueError(f"Unsupported reach direction: {unknown[0]!r}")
+            if len(set(names)) != len(names):
+                raise ValueError("range_directions must not contain duplicates")
+            if not auto_range:
+                raise ValueError("range_directions requires auto_range=True")
+            self.range_directions: tuple[str, ...] | None = names
+        else:
+            self.range_directions = None
+        if range_only and not auto_range:
+            raise ValueError("range_only requires auto_range=True")
+        self.range_only = bool(range_only)
         self.cancel_direction = cancel_direction
         self.move_fn = move_fn
         self.interference_check = interference_check
@@ -254,6 +375,7 @@ class _MappingDiagnosticSession:
         self.content_size = getattr(self.viewport, "content_size", None)
         self.tracker = CoastalAdaptiveTracker()
         self.servo = _CastAimReticleServo(self.tracker, self.vertical_scale)
+        navigation_gain_applied = False
         if navigation_gain is not None:
             try:
                 gx, gy = float(navigation_gain[0]), float(navigation_gain[1])
@@ -263,6 +385,7 @@ class _MappingDiagnosticSession:
                 self.servo.gain_x = gx
                 self.servo.gain_y = gy / self.vertical_scale
                 self.servo.calibrated = True
+                navigation_gain_applied = True
         self.evidence = _AimEvidence(last_frame=self.first_frame)
         self.samples: list[MappingSample] = []
         self.cancelled = False
@@ -273,6 +396,31 @@ class _MappingDiagnosticSession:
         self.observer_tracker = BobberReticleMotionTracker(
             BobberReticleDetector(vertical_scale=self.vertical_scale)
         )
+        self.audit_event(
+            "diag_start",
+            mode=calibration_mode,
+            res=list(self.content_size) if self.content_size is not None else None,
+            auto_range=auto_range,
+            target_points_n=len(self.targets),
+            step_px=step_px,
+            sleep_s=sleep_s,
+            ocean_side=ocean_side,
+            cancel_direction=cancel_direction,
+            navigation_gain=navigation_gain,
+            navigation_gain_applied=navigation_gain_applied,
+            servo_gain=[self.servo.gain_x, self.servo.gain_y * self.vertical_scale],
+            servo_calibrated=bool(getattr(self.servo, "calibrated", False)),
+            vertical_scale=self.vertical_scale,
+            local_table=local_table_path.name if local_table_path is not None else None,
+        )
+
+    def audit_event(self, event: str, **fields: object) -> None:
+        if self.audit is None:
+            return
+        try:
+            self.audit.emit(event, **fields)
+        except Exception:
+            return
 
     def detect(self, frame: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
         return detect_runtime_reticle(self.coastal, self.runtime, frame, hint_xy=hint)
@@ -419,13 +567,40 @@ class _MappingDiagnosticSession:
             guard = self.input_guard()
             if guard is not None:
                 self.cancelled, self.reason = True, guard
+                self.audit_event(
+                    "probe_stop",
+                    stage="guard",
+                    reason=guard,
+                    cancelled=True,
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                )
                 return "cancelled"
             frame, before = self.detect_with_retry(self.runtime.capture())
             if before is None:
                 if self.runtime.stopped:
                     self.cancelled, self.reason = True, "stopped"
+                    self.audit_event(
+                        "probe_stop",
+                        stage="before_detect",
+                        reason="stopped",
+                        cancelled=True,
+                        probe=[probe_dx, probe_dy],
+                        target=[target_x, target_y],
+                        attempt=attempt,
+                    )
                     return "cancelled"
                 self.reason = "reticle_lost"
+                self.audit_event(
+                    "probe_stop",
+                    stage="before_detect",
+                    reason="reticle_lost",
+                    cancelled=False,
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                )
                 self.runtime.log(
                     "采样前准星不可检测，跳过剩余采样点；已收集的样本仍会保存。",
                     detail=True,
@@ -435,6 +610,15 @@ class _MappingDiagnosticSession:
                 self.runtime.controller, probe_dx, probe_dy, humanize=False
             ):
                 self.cancelled, self.reason = True, "input_lost"
+                self.audit_event(
+                    "probe_stop",
+                    stage="probe_move",
+                    reason="input_lost",
+                    cancelled=True,
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                )
                 return "cancelled"
             self.runtime.sleep(self.sleep_s)
             frame = self.runtime.capture()
@@ -446,6 +630,15 @@ class _MappingDiagnosticSession:
             if after is None:
                 if self.runtime.stopped:
                     self.cancelled, self.reason = True, "stopped"
+                    self.audit_event(
+                        "probe_stop",
+                        stage="after_detect",
+                        reason="stopped",
+                        cancelled=True,
+                        probe=[probe_dx, probe_dy],
+                        target=[target_x, target_y],
+                        attempt=attempt,
+                    )
                     return "cancelled"
                 _, back, recovery = self.recover_back(
                     probe_dx,
@@ -454,15 +647,44 @@ class _MappingDiagnosticSession:
                 )
                 if recovery in ("stopped", "input_lost"):
                     self.cancelled, self.reason = True, recovery
+                    self.audit_event(
+                        "probe_stop",
+                        stage="recover_back",
+                        reason=recovery,
+                        cancelled=True,
+                        probe=[probe_dx, probe_dy],
+                        target=[target_x, target_y],
+                        attempt=attempt,
+                        before=[before.cx, before.cy],
+                    )
                     return "cancelled"
                 if back is None:
                     self.reason = "reticle_missing"
+                    self.audit_event(
+                        "probe_stop",
+                        stage="recover_back",
+                        reason="reticle_missing",
+                        cancelled=False,
+                        probe=[probe_dx, probe_dy],
+                        target=[target_x, target_y],
+                        attempt=attempt,
+                        before=[before.cx, before.cy],
+                    )
                     self.runtime.log(
                         "采样后准星不可检测且无法原路返回，跳过剩余采样点；"
                         "已收集的样本仍会保存。",
                         detail=True,
                     )
                     return "stop_sampling"
+                self.audit_event(
+                    "probe_skip",
+                    reason="reticle_hidden",
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                    before=[before.cx, before.cy],
+                    back=[back.cx, back.cy],
+                )
                 self.runtime.log(
                     f"采样移动 ({probe_dx},{probe_dy}) 后准星不可检测，"
                     f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该探针。",
@@ -499,6 +721,22 @@ class _MappingDiagnosticSession:
                 )
                 rejection_x = _gain_rejection_reason(probe_dx, observed_dx)
                 rejection_y = _gain_rejection_reason(probe_dy, observed_dy)
+                self.audit_event(
+                    "probe_result",
+                    attempt=attempt,
+                    target=[target_x, target_y],
+                    probe=[probe_dx, probe_dy],
+                    before=[before.cx, before.cy],
+                    after=[after.cx, after.cy],
+                    observed=[observed_dx, observed_dy],
+                    gain_x=gain_x,
+                    gain_y=gain_y,
+                    gain_y_raw=(_safe_gain(probe_dy, observed_dy) if probe_dy else None),
+                    accepted_x=(probe_dx != 0 and rejection_x is None),
+                    accepted_y=(probe_dy != 0 and rejection_y is None),
+                    reject_x=_rejection_code(rejection_x),
+                    reject_y=_rejection_code(rejection_y),
+                )
                 if rejection_x is not None or rejection_y is not None:
                     raw_x = (
                         probe_dx / observed_dx
@@ -528,6 +766,15 @@ class _MappingDiagnosticSession:
                 self.runtime.controller, -probe_dx, -probe_dy, humanize=False
             ):
                 self.cancelled, self.reason = True, "input_lost"
+                self.audit_event(
+                    "probe_stop",
+                    stage="return_move",
+                    reason="input_lost",
+                    cancelled=True,
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                )
                 return "cancelled"
             self.runtime.sleep(self.sleep_s)
             return_frame, return_ret = self.detect_with_retry(
@@ -538,8 +785,26 @@ class _MappingDiagnosticSession:
             if return_ret is None:
                 if self.runtime.stopped:
                     self.cancelled, self.reason = True, "stopped"
+                    self.audit_event(
+                        "probe_stop",
+                        stage="return_detect",
+                        reason="stopped",
+                        cancelled=True,
+                        probe=[probe_dx, probe_dy],
+                        target=[target_x, target_y],
+                        attempt=attempt,
+                    )
                     return "cancelled"
                 self.reason = "reticle_lost"
+                self.audit_event(
+                    "probe_stop",
+                    stage="return_detect",
+                    reason="reticle_lost",
+                    cancelled=False,
+                    probe=[probe_dx, probe_dy],
+                    target=[target_x, target_y],
+                    attempt=attempt,
+                )
                 self.runtime.log(
                     "探针返回基准点后准星不可检测，跳过剩余采样点；"
                     "已收集的样本仍会保存。",
@@ -548,6 +813,15 @@ class _MappingDiagnosticSession:
                 return "stop_sampling"
             if not retry:
                 return "ok"
+            self.audit_event(
+                "probe_retry",
+                reason="underobserved",
+                attempt=attempt,
+                target=[target_x, target_y],
+                probe=[probe_dx, probe_dy],
+                next_probe=[next_dx, next_dy],
+                observed=[observed_dx, observed_dy],
+            )
             self.runtime.log(
                 f"探针 ({probe_dx},{probe_dy}) 观测位移不足，"
                 f"增至 ({next_dx},{next_dy}) 重试。",
@@ -561,29 +835,131 @@ class _MappingDiagnosticSession:
             set_left_hold(self.adapter, False, allow_background=False)
             self.held = False
 
-    def navigate_to(self, tx: float, ty: float, start: CastReticle) -> CastReticle | None:
+    def navigate_to(
+        self,
+        tx: float,
+        ty: float,
+        start: CastReticle,
+        *,
+        tolerance_px: float = 6.0,
+    ) -> CastReticle | None:
+        tolerance = max(0.0, float(tolerance_px))
+        scale = self.vertical_scale if self.vertical_scale > 0.0 else 1.0
+        gain_x = max(
+            CAST_AIM_GAIN_MIN, min(CAST_AIM_GAIN_MAX, float(self.servo.gain_x))
+        )
+        gain_y = max(
+            CAST_AIM_GAIN_MIN / scale,
+            min(CAST_AIM_GAIN_MAX / scale, float(self.servo.gain_y)),
+        )
         current = start
-        for _ in range(40):
+        best_error = max(abs(tx - current.cx), abs(ty - current.cy))
+        stalled = 0
+        steps_taken = 0
+        corrections = 0
+        gain_start_x = gain_x
+        gain_start_y = gain_y * scale
+        start_x, start_y = start.cx, start.cy
+
+        def _finish(
+            ok: bool,
+            reason: str,
+            ret: CastReticle | None,
+            *,
+            steps: int,
+            termination: str,
+            error: float | None = None,
+            final_xy: tuple[float, float] | None = None,
+        ) -> CastReticle | None:
+            final = (ret.cx, ret.cy) if ret is not None else final_xy
+            self.audit_event(
+                "nav_end",
+                ok=ok,
+                reason=reason,
+                target=[tx, ty],
+                start=[start_x, start_y],
+                final=[final[0], final[1]] if final is not None else None,
+                tolerance_px=tolerance,
+                steps=steps,
+                error_px=error,
+                ex=(tx - final[0]) if final is not None else None,
+                ey=(ty - final[1]) if final is not None else None,
+                best_error_px=best_error,
+                gain_before=[gain_start_x, gain_start_y],
+                gain_after=[gain_x, gain_y * scale],
+                corrections=corrections,
+                stalled=stalled,
+                termination=termination,
+            )
+            return ret
+
+        for step in range(_RANGE_RETURN_MAX_STEPS):
             guard = self.input_guard()
             if guard is not None:
                 self.cancelled, self.reason = True, guard
-                return None
+                return _finish(
+                    False,
+                    guard,
+                    None,
+                    steps=steps_taken,
+                    termination="guard",
+                    error=best_error,
+                    final_xy=(current.cx, current.cy),
+                )
             ex, ey = tx - current.cx, ty - current.cy
-            if abs(ex) <= 6 and abs(ey) <= 6:
-                return current
-            dx = int(max(-240, min(240, round(ex * self.servo.gain_x))))
-            dy = int(max(-200, min(200, round(ey * self.servo.gain_y))))
+            error = max(abs(ex), abs(ey))
+            if error <= tolerance:
+                if step > _RANGE_RETURN_AUDIT_STEPS:
+                    self.runtime.log(
+                        f"回锚经 {step} 步收敛，当前准星 "
+                        f"({current.cx:.1f},{current.cy:.1f})，锚点 ({tx:.0f},{ty:.0f})。",
+                        detail=True,
+                    )
+                return _finish(
+                    True,
+                    "converged",
+                    current,
+                    steps=steps_taken,
+                    termination="before_move",
+                    error=error,
+                )
+            dx = int(max(
+                -_RANGE_RETURN_MOVE_LIMIT_X,
+                min(_RANGE_RETURN_MOVE_LIMIT_X, round(ex * gain_x)),
+            ))
+            dy = int(max(
+                -_RANGE_RETURN_MOVE_LIMIT_Y,
+                min(_RANGE_RETURN_MOVE_LIMIT_Y, round(ey * gain_y)),
+            ))
             if not self.move(self.runtime.controller, dx, dy, humanize=False):
                 self.cancelled, self.reason = True, "input_lost"
-                return None
+                return _finish(
+                    False,
+                    "input_lost",
+                    None,
+                    steps=steps_taken,
+                    termination="move_failed",
+                    error=best_error,
+                    final_xy=(current.cx, current.cy),
+                )
+            steps_taken = step + 1
             self.runtime.sleep(self.sleep_s)
             if self.runtime.stopped:
                 self.cancelled, self.reason = True, "stopped"
-                return None
+                return _finish(
+                    False,
+                    "stopped",
+                    None,
+                    steps=steps_taken,
+                    termination="stopped",
+                    error=best_error,
+                    final_xy=(current.cx, current.cy),
+                )
+            before_x, before_y = current.cx, current.cy
             frame = self.runtime.capture()
             expected_hint = (
-                int(round(current.cx + dx / max(self.servo.gain_x, 1.0))),
-                int(round(current.cy + dy / max(self.servo.gain_y, 1.0))),
+                int(round(before_x + dx / max(gain_x, 1.0))),
+                int(round(before_y + dy / max(gain_y, 1.0))),
             )
             current = self.detect(frame)
             if current is None:
@@ -600,31 +976,196 @@ class _MappingDiagnosticSession:
             self.evidence.last_frame, self.evidence.last_ret = frame, current
             if self.runtime.stopped:
                 self.cancelled, self.reason = True, "stopped"
-                return None
+                return _finish(
+                    False,
+                    "stopped",
+                    None,
+                    steps=steps_taken,
+                    termination="stopped_after_move",
+                    error=best_error,
+                    final_xy=(before_x, before_y),
+                )
             if current is None:
                 self.cancelled, self.reason = True, "reticle_lost"
-                return None
-        if abs(tx - current.cx) <= 6 and abs(ty - current.cy) <= 6:
-            return current
+                return _finish(
+                    False,
+                    "reticle_lost",
+                    None,
+                    steps=steps_taken,
+                    termination="reticle_lost",
+                    error=best_error,
+                    final_xy=(before_x, before_y),
+                )
+            observed_dx = current.cx - before_x
+            observed_dy = current.cy - before_y
+            new_ex, new_ey = tx - current.cx, ty - current.cy
+            changes: list[str] = []
+            # A step that moved an axis farther from the anchor can have been
+            # clipped by a reachable-range boundary (the reticle stops, so the
+            # observed displacement understates the true response and would
+            # overestimate the gain).  Only learn from steps that actually
+            # reduced that axis's error.
+            if abs(new_ex) < abs(ex):
+                new_gain_x, measured_x = _return_gain_update(
+                    gain_x,
+                    dx,
+                    observed_dx,
+                    min_gain=CAST_AIM_GAIN_MIN,
+                    max_gain=CAST_AIM_GAIN_MAX,
+                )
+            else:
+                new_gain_x, measured_x = gain_x, None
+            if new_gain_x != gain_x:
+                changes.append(f"X {gain_x:.2f}→{new_gain_x:.2f}")
+                self.audit_event(
+                    "nav_gain_adjust",
+                    step=step + 1,
+                    axis="x",
+                    before=gain_x,
+                    after=new_gain_x,
+                    measured=measured_x,
+                    sent=dx,
+                    observed=observed_dx,
+                    tolerance_px=tolerance,
+                )
+                gain_x = new_gain_x
+                corrections += 1
+            if abs(new_ey) < abs(ey):
+                new_gain_y, measured_y = _return_gain_update(
+                    gain_y,
+                    dy,
+                    observed_dy,
+                    min_gain=CAST_AIM_GAIN_MIN / scale,
+                    max_gain=CAST_AIM_GAIN_MAX / scale,
+                )
+            else:
+                new_gain_y, measured_y = gain_y, None
+            if new_gain_y != gain_y:
+                changes.append(f"Y {gain_y * scale:.2f}→{new_gain_y * scale:.2f}")
+                self.audit_event(
+                    "nav_gain_adjust",
+                    step=step + 1,
+                    axis="y",
+                    before=gain_y * scale,
+                    after=new_gain_y * scale,
+                    measured=(measured_y * scale) if measured_y is not None else None,
+                    sent=dy,
+                    observed=observed_dy,
+                    tolerance_px=tolerance,
+                    scale=scale,
+                )
+                gain_y = new_gain_y
+                corrections += 1
+            if changes:
+                self.runtime.log(
+                    f"回锚第 {step + 1} 步按实测位移校正本轮回锚倍率"
+                    f"（仅本次回锚，不改标定缓存）：" + "，".join(changes) + "。",
+                    detail=True,
+                )
+            new_error = max(abs(tx - current.cx), abs(ty - current.cy))
+            if new_error <= tolerance:
+                if step + 1 > _RANGE_RETURN_AUDIT_STEPS:
+                    self.runtime.log(
+                        f"回锚经 {step + 1} 步收敛，当前准星 "
+                        f"({current.cx:.1f},{current.cy:.1f})，锚点 ({tx:.0f},{ty:.0f})。",
+                        detail=True,
+                    )
+                return _finish(
+                    True,
+                    "converged",
+                    current,
+                    steps=steps_taken,
+                    termination="after_move",
+                    error=new_error,
+                )
+            if new_error < best_error - _RANGE_RETURN_PROGRESS_PX:
+                best_error = new_error
+                stalled = 0
+            else:
+                stalled += 1
+                if stalled >= _RANGE_RETURN_STALL_STEPS:
+                    self.runtime.log(
+                        f"回锚连续 {stalled} 步无明显进展，停止回锚，当前准星 "
+                        f"({current.cx:.1f},{current.cy:.1f})，锚点 "
+                        f"({tx:.0f},{ty:.0f})，容差 {tolerance:.1f}px。",
+                        detail=True,
+                    )
+                    break
+        if abs(tx - current.cx) <= tolerance and abs(ty - current.cy) <= tolerance:
+            return _finish(
+                True,
+                "converged",
+                current,
+                steps=steps_taken,
+                termination="after_loop",
+                error=max(abs(tx - current.cx), abs(ty - current.cy)),
+            )
         # Never accept a drifted anchor: subsequent endpoints and 55%
         # interior targets would all be relative to the wrong point.
         self.cancelled, self.reason = True, "range_return_not_converged"
-        return None
+        return _finish(
+            False,
+            "range_return_not_converged",
+            None,
+            steps=steps_taken,
+            termination="stalled" if stalled >= _RANGE_RETURN_STALL_STEPS else "exhausted",
+            error=max(abs(tx - current.cx), abs(ty - current.cy)),
+            final_xy=(current.cx, current.cy),
+        )
 
     def sweep_to_boundary(self,
         ux: float, uy: float, start: CastReticle,
+        *,
+        direction: str = "",
     ) -> tuple[CastReticle | None, bool, CastReticle | None]:
         current = start
         boundary: CastReticle | None = None
         no_progress = 0
         edge_boundary = False
+        steps_taken = 0
+        last_progress: float | None = None
+        last_displacement: float | None = None
+        boundary_mode = ""
         direction_norm = math.hypot(ux, uy)
         unit_x, unit_y = ux / direction_norm, uy / direction_norm
-        for _ in range(40):
+        start_x, start_y = start.cx, start.cy
+
+        def _finish(
+            ok: bool,
+            reason: str,
+            ret: CastReticle | None,
+            boundary_found: bool,
+            endpoint: CastReticle | None,
+            *,
+            termination: str,
+            mode: str = "",
+        ) -> tuple[CastReticle | None, bool, CastReticle | None]:
+            self.audit_event(
+                "sweep_end",
+                ok=ok,
+                reason=reason,
+                direction=direction,
+                unit=[unit_x, unit_y],
+                start=[start_x, start_y],
+                steps=steps_taken,
+                boundary_found=boundary_found,
+                edge_boundary=edge_boundary,
+                current=[ret.cx, ret.cy] if ret is not None else None,
+                boundary=[boundary.cx, boundary.cy] if boundary is not None else None,
+                endpoint=[endpoint.cx, endpoint.cy] if endpoint is not None else None,
+                no_progress=no_progress,
+                progress=last_progress,
+                displacement=last_displacement,
+                boundary_mode=mode or None,
+                termination=termination,
+            )
+            return ret, boundary_found, endpoint
+
+        for step in range(40):
             guard = self.input_guard()
             if guard is not None:
                 self.cancelled, self.reason = True, guard
-                return None, False, None
+                return _finish(False, guard, None, False, None, termination="guard")
             before = current
             # Keep each relative-move chunk within the controller's
             # MAX_CAMERA_PIXELS / 300-y limit.  The 40-iteration cap is the
@@ -633,7 +1174,8 @@ class _MappingDiagnosticSession:
             dx, dy = int(round(ux * 300.0)), int(round(uy * 300.0))
             if not self.move(self.runtime.controller, dx, dy, humanize=False):
                 self.cancelled, self.reason = True, "input_lost"
-                return None, False, None
+                return _finish(False, "input_lost", None, False, None, termination="move_failed")
+            steps_taken = step + 1
             self.runtime.sleep(self.sleep_s)
             frame = self.runtime.capture()
             current = self.detect(frame)
@@ -655,7 +1197,7 @@ class _MappingDiagnosticSession:
             self.evidence.last_frame, self.evidence.last_ret = frame, current
             if self.runtime.stopped:
                 self.cancelled, self.reason = True, "stopped"
-                return None, False, None
+                return _finish(False, "stopped", None, False, None, termination="stopped_after_move")
             if current is None:
                 # Losing the reticle while sweeping means this direction
                 # went unreachable.  Return along the exact input path first
@@ -670,10 +1212,10 @@ class _MappingDiagnosticSession:
                 )
                 if recovery in ("stopped", "input_lost"):
                     self.cancelled, self.reason = True, recovery
-                    return None, False, None
+                    return _finish(False, recovery, None, False, None, termination="recover_failed")
                 if back is None:
                     self.cancelled, self.reason = True, "reticle_lost"
-                    return None, False, None
+                    return _finish(False, "reticle_lost", None, False, None, termination="recover_reticle_lost")
                 self.runtime.log(
                     f"扫描中准星不可见，已原路返回 "
                     f"({back.cx:.0f},{back.cy:.0f})，按可达边界处理。",
@@ -683,30 +1225,59 @@ class _MappingDiagnosticSession:
                 current = back
                 self.evidence.last_ret = current
                 edge_boundary = True
+                boundary_mode = "edge"
+                last_progress = None
+                last_displacement = math.hypot(back.cx - before.cx, back.cy - before.cy)
                 break
             vx = current.cx - before.cx
             vy = current.cy - before.cy
             progress = vx * unit_x + vy * unit_y
+            last_progress = progress
+            last_displacement = math.hypot(vx, vy)
             if progress < _RANGE_SWEEP_MIN_PROGRESS_PX:
+                if no_progress == 0:
+                    # The endpoint is the last visible point reached with
+                    # forward progress, before the first stalled move.  Edge
+                    # loss below records its pre-loss point with the same rule.
+                    boundary = before
                 no_progress += 1
                 if no_progress >= _RANGE_SWEEP_STALL_FRAMES:
                     if math.hypot(vx, vy) >= _RANGE_SWEEP_MIN_PROGRESS_PX:
+                        boundary_mode = "slide"
                         self.runtime.log(
                             f"扫描中准星沿边界滑移，前进仅 {progress:.1f}px，"
                             "按可达边界处理。",
                             detail=True,
                         )
+                    else:
+                        boundary_mode = "stall"
                     break
             else:
                 no_progress = 0
+                boundary = None
         # Reaching the iteration cap is not evidence of a boundary: the
         # reticle may still be moving inside the fan (higher real gain
         # means each 180-count input moves less).  Do not publish such an
         # interior point as a range endpoint.
         if no_progress < _RANGE_SWEEP_STALL_FRAMES and not edge_boundary:
             self.cancelled, self.reason = True, "range_boundary_not_found"
-            return None, False, None
-        return current, True, boundary if boundary is not None else current
+            return _finish(False, "range_boundary_not_found", None, False, None, termination="exhausted")
+        # First tuple item remains the live reticle position used for recovery
+        # and return; third item is the common endpoint candidate.
+        endpoint = boundary if boundary is not None else current
+        if edge_boundary:
+            reason = "edge_loss"
+            mode = "edge"
+        elif boundary_mode == "slide":
+            reason = "slide"
+            mode = "slide"
+        elif boundary_mode == "stall":
+            reason = "stall"
+            mode = "stall"
+        else:
+            reason = "max_steps"
+            mode = "max_steps"
+        return _finish(True, reason, current, True, endpoint, termination=mode, mode=mode)
 
     def run(self) -> MappingDiagnosticResult:
         unexpected: BaseException | None = None
@@ -724,6 +1295,7 @@ class _MappingDiagnosticSession:
                     self.cancelled,
                     self.reason,
                     self.observer_tracker.samples,
+                    audit=self.audit,
                 )
             # Wait for the first stable reticle frame rather than sampling the
             # camera pan/zoom transition.
@@ -752,6 +1324,11 @@ class _MappingDiagnosticSession:
             if not self.cancelled and previous is not None and not anchor_stable:
                 previous = None
                 ret = None
+                self.audit_event(
+                    "anchor_retry",
+                    reason="not_stable",
+                    samples_n=len(self.samples),
+                )
                 self.runtime.log(
                     "初始准星未能连续两帧稳定，放弃该锚点并重新搜索。",
                     detail=True,
@@ -780,6 +1357,15 @@ class _MappingDiagnosticSession:
                     if candidate is not None:
                         previous = candidate
                         ret = candidate
+                        self.audit_event(
+                            "anchor_search",
+                            stage="ocean_side",
+                            ok=True,
+                            side=side,
+                            anchor=[candidate.cx, candidate.cy],
+                            state=getattr(candidate, "state", None),
+                            ocean_side=self.ocean_side,
+                        )
                         self.runtime.log(
                             f"初始准星已搜索到落点 ({candidate.cx:.0f},{candidate.cy:.0f})，"
                             f"状态 {candidate.state}。",
@@ -799,6 +1385,13 @@ class _MappingDiagnosticSession:
                 elif candidate is not None:
                     previous = candidate
                     ret = candidate
+                    self.audit_event(
+                        "anchor_search",
+                        stage="search_moves",
+                        ok=True,
+                        anchor=[candidate.cx, candidate.cy],
+                        state=getattr(candidate, "state", None),
+                    )
                     self.runtime.log(
                         f"移动准星后找到初始落点 "
                         f"({candidate.cx:.0f},{candidate.cy:.0f})，"
@@ -808,6 +1401,13 @@ class _MappingDiagnosticSession:
             if self.cancelled or previous is None:
                 self.cancelled = True
                 self.reason = self.reason or "reticle_not_found"
+                self.audit_event(
+                    "anchor_result",
+                    ok=False,
+                    stage="initial",
+                    reason=self.reason,
+                    samples_n=len(self.samples),
+                )
                 return _result(
                     self.samples,
                     self.calibration_mode,
@@ -816,10 +1416,21 @@ class _MappingDiagnosticSession:
                     self.cancelled,
                     self.reason,
                     self.observer_tracker.samples,
+                    audit=self.audit,
                 )
 
             anchor = ret if ret is not None else previous
             self.observe(self.evidence.last_frame, anchor)
+            self.audit_event(
+                "anchor_result",
+                ok=True,
+                stage="initial",
+                anchor=[anchor.cx, anchor.cy],
+                stable=anchor_stable,
+                state=getattr(anchor, "state", None),
+                targets_n=len(self.targets),
+                samples_n=len(self.samples),
+            )
 
 
 
@@ -835,20 +1446,28 @@ class _MappingDiagnosticSession:
                 # without one is skipped when the reticle cannot leave the anchor.
                 # Midpoints of the measured rays are safe mapping targets inside
                 # the fan.
-                direction_specs = (
-                    ("up", 0.0, -1.0),
-                    ("up_right", 1.0, -1.0),
-                    ("right", 1.0, 0.0),
-                    ("down_right", 1.0, 1.0),
-                    ("down", 0.0, 1.0),
-                    ("down_left", -1.0, 1.0),
-                    ("left", -1.0, 0.0),
-                    ("up_left", -1.0, -1.0),
-                )
+                if self.range_directions is None:
+                    direction_specs = _RANGE_DIRECTION_SPECS
+                else:
+                    direction_specs = tuple(
+                        (name, *_RANGE_DIRECTION_INDEX[name]) for name in self.range_directions
+                    )
                 endpoints: list[tuple[str, float, float]] = []
+                # `anchor` stays the one geometric origin for every ray,
+                # endpoint distance, mapping target and the published
+                # range_anchor.  Only the live reticle position advances, so
+                # small return errors cannot accumulate direction by direction.
+                sweep_start = anchor
                 self.runtime.log(
                     f"可达范围测量开始：准星锚点 ({anchor.cx:.0f},{anchor.cy:.0f})。",
                     detail=True,
+                )
+                self.audit_event(
+                    "range_start",
+                    anchor=[anchor.cx, anchor.cy],
+                    directions=[spec[0] for spec in direction_specs],
+                    start=[sweep_start.cx, sweep_start.cy],
+                    step_px=self.step_px,
                 )
                 for name, ux, uy in direction_specs:
                     if self.cancelled:
@@ -857,17 +1476,50 @@ class _MappingDiagnosticSession:
                         f"可达范围扫描 {name}：起点 ({anchor.cx:.0f},{anchor.cy:.0f})。",
                         detail=True,
                     )
-                    edge, boundary_found, endpoint = self.sweep_to_boundary(ux, uy, anchor)
+                    self.audit_event(
+                        "sweep_start",
+                        direction=name,
+                        anchor=[anchor.cx, anchor.cy],
+                        start=[sweep_start.cx, sweep_start.cy],
+                        endpoints_n=len(endpoints),
+                    )
+                    edge, boundary_found, endpoint = self.sweep_to_boundary(
+                        ux, uy, sweep_start, direction=name
+                    )
                     if edge is None or endpoint is None:
+                        self.audit_event(
+                            "range_direction",
+                            direction=name,
+                            ok=False,
+                            reason=self.reason or "edge_missing",
+                            endpoints_n=len(endpoints),
+                        )
                         break
                     if not boundary_found:
+                        self.audit_event(
+                            "range_direction",
+                            direction=name,
+                            ok=False,
+                            reason="range_boundary_not_found",
+                            endpoints_n=len(endpoints),
+                        )
                         self.cancelled, self.reason = True, "range_boundary_not_found"
                         break
-                    if math.hypot(endpoint.cx - anchor.cx, endpoint.cy - anchor.cy) < _RANGE_MIN_ENDPOINT_PX:
+                    dist_anchor = math.hypot(endpoint.cx - anchor.cx, endpoint.cy - anchor.cy)
+                    if dist_anchor < _RANGE_MIN_ENDPOINT_PX:
                         # A third-person cast fan may have no downward extent;
                         # the sweep then stops at (or immediately recovers to)
                         # the anchor.  Keep measuring the remaining directions
                         # instead of publishing an interior point as boundary.
+                        self.audit_event(
+                            "range_endpoint",
+                            direction=name,
+                            accepted=False,
+                            reason="anchor_not_left",
+                            endpoint=[endpoint.cx, endpoint.cy],
+                            dist_anchor=dist_anchor,
+                            endpoints_n=len(endpoints),
+                        )
                         self.runtime.log(
                             f"可达范围扫描 {name}：准星未离开锚点，按该方向无可达范围跳过。",
                             detail=True,
@@ -875,10 +1527,23 @@ class _MappingDiagnosticSession:
                     else:
                         endpoints.append((name, endpoint.cx, endpoint.cy))
                         self.observe(self.evidence.last_frame, endpoint)
-                    returned = self.navigate_to(anchor.cx, anchor.cy, edge)
+                        self.audit_event(
+                            "range_endpoint",
+                            direction=name,
+                            accepted=True,
+                            endpoint=[endpoint.cx, endpoint.cy],
+                            dist_anchor=dist_anchor,
+                            endpoints_n=len(endpoints),
+                        )
+                    returned = self.navigate_to(
+                        anchor.cx,
+                        anchor.cy,
+                        edge,
+                        tolerance_px=_RANGE_RETURN_TOLERANCE_PX,
+                    )
                     if returned is None:
                         break
-                    anchor = returned
+                    sweep_start = returned
                 if not self.cancelled and anchor is not None:
                     self.range_anchor = (anchor.cx, anchor.cy)
                     self.range_endpoints = tuple(endpoints)
@@ -901,13 +1566,34 @@ class _MappingDiagnosticSession:
                         math.hypot((ex - player_center[0]) / 640.0, (ey - player_center[1]) / 420.0)
                         for _name, ex, ey in self.range_endpoints
                     ]
+                    radii_text = (
+                        f"；玩家中心归一化半径 {min(radii):.2f}..{max(radii):.2f}，"
+                        if radii
+                        else "；"
+                    )
                     self.runtime.log(
                         "可达范围测量：锚点 "
                         f"({anchor.cx:.0f},{anchor.cy:.0f})，"
-                        + "，".join(f"{name}=({ex:.0f},{ey:.0f})" for name, ex, ey in self.range_endpoints)
-                        + f"；玩家中心归一化半径 {min(radii):.2f}..{max(radii):.2f}，"
-                        f"映射采样点 {len(self.targets)} 个。",
+                        + (
+                            "，".join(f"{name}=({ex:.0f},{ey:.0f})" for name, ex, ey in self.range_endpoints)
+                            if self.range_endpoints
+                            else "未测得可用边界"
+                        )
+                        + radii_text
+                        + f"映射采样点 {len(self.targets)} 个。",
                         detail=True,
+                    )
+                    self.audit_event(
+                        "range_done",
+                        ok=True,
+                        anchor=[anchor.cx, anchor.cy],
+                        endpoints=[list(item) for item in self.range_endpoints],
+                        endpoints_n=len(self.range_endpoints),
+                        radii_norm_min=(min(radii) if radii else None),
+                        radii_norm_max=(max(radii) if radii else None),
+                        targets=[[float(tx), float(ty)] for tx, ty in self.targets],
+                        targets_n=len(self.targets),
+                        player_center=list(player_center),
                     )
 
             if self.cancelled:
@@ -921,6 +1607,21 @@ class _MappingDiagnosticSession:
                     self.observer_tracker.samples,
                     self.range_anchor,
                     self.range_endpoints,
+                    audit=self.audit,
+                )
+
+            if self.range_only:
+                return _result(
+                    self.samples,
+                    self.calibration_mode,
+                    self.content_size,
+                    self.local_table_path,
+                    self.cancelled,
+                    self.reason,
+                    self.observer_tracker.samples,
+                    self.range_anchor,
+                    self.range_endpoints,
+                    audit=self.audit,
                 )
 
             probes = (
@@ -936,13 +1637,34 @@ class _MappingDiagnosticSession:
                 guard = self.input_guard()
                 if guard is not None:
                     self.cancelled, self.reason = True, guard
+                    self.audit_event(
+                        "target_skip",
+                        stage="guard",
+                        target=[tx, ty],
+                        reason=guard,
+                        samples_n=len(self.samples),
+                    )
                     break
                 frame, ret = self.detect_with_retry(self.runtime.capture())
                 if ret is None:
                     if self.runtime.stopped:
                         self.cancelled, self.reason = True, "stopped"
+                        self.audit_event(
+                            "target_skip",
+                            stage="detect",
+                            target=[tx, ty],
+                            reason="stopped",
+                            samples_n=len(self.samples),
+                        )
                     else:
                         self.reason = "reticle_lost"
+                        self.audit_event(
+                            "target_skip",
+                            stage="detect",
+                            target=[tx, ty],
+                            reason="reticle_lost",
+                            samples_n=len(self.samples),
+                        )
                         self.runtime.log(
                             "当前准星不可检测，跳过剩余采样点；已收集的样本仍会保存。",
                             detail=True,
@@ -954,6 +1676,12 @@ class _MappingDiagnosticSession:
                     guard = self.input_guard()
                     if guard is not None:
                         self.cancelled, self.reason = True, guard
+                        self.audit_event(
+                            "target_stop",
+                            stage="nav_guard",
+                            target=[tx, ty],
+                            reason=guard,
+                        )
                         break
                     ex, ey = tx - ret.cx, ty - ret.cy
                     if abs(ex) <= 6 and abs(ey) <= 6:
@@ -962,6 +1690,14 @@ class _MappingDiagnosticSession:
                     dy = int(max(-200, min(200, round(ey * self.servo.gain_y))))
                     if not self.move(self.runtime.controller, dx, dy, humanize=False):
                         self.cancelled, self.reason = True, "input_lost"
+                        self.audit_event(
+                            "target_stop",
+                            stage="nav_move",
+                            target=[tx, ty],
+                            reason="input_lost",
+                            dx=dx,
+                            dy=dy,
+                        )
                         break
                     self.runtime.sleep(self.sleep_s)
                     frame = self.runtime.capture()
@@ -974,6 +1710,13 @@ class _MappingDiagnosticSession:
                     if ret is None:
                         if self.runtime.stopped:
                             self.cancelled, self.reason = True, "stopped"
+                            self.audit_event(
+                                "target_stop",
+                                stage="nav_detect",
+                                target=[tx, ty],
+                                reason="stopped",
+                                last=[last.cx, last.cy],
+                            )
                             break
                         _, back, recovery = self.recover_back(
                             dx,
@@ -982,9 +1725,24 @@ class _MappingDiagnosticSession:
                         )
                         if recovery in ("stopped", "input_lost"):
                             self.cancelled, self.reason = True, recovery
+                            self.audit_event(
+                                "target_stop",
+                                stage="nav_recover",
+                                target=[tx, ty],
+                                reason=recovery,
+                                last=[last.cx, last.cy],
+                            )
                             break
                         if back is None:
                             self.reason = "reticle_missing"
+                            self.audit_event(
+                                "target_stop",
+                                stage="nav_recover",
+                                target=[tx, ty],
+                                reason="reticle_missing",
+                                last=[last.cx, last.cy],
+                                stop_sampling=True,
+                            )
                             self.runtime.log(
                                 "准星不可检测且无法原路返回，跳过剩余采样点；"
                                 "已收集的样本仍会保存。",
@@ -992,6 +1750,14 @@ class _MappingDiagnosticSession:
                             )
                             stop_sampling = True
                         else:
+                            self.audit_event(
+                                "target_skip",
+                                stage="nav_recover",
+                                target=[tx, ty],
+                                reason="reticle_hidden",
+                                last=[last.cx, last.cy],
+                                back=[back.cx, back.cy],
+                            )
                             self.runtime.log(
                                 f"映射目标 ({tx:.0f},{ty:.0f}) 准星不可检测，"
                                 f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该目标。",
@@ -1008,6 +1774,13 @@ class _MappingDiagnosticSession:
                 base = ret
                 if base is None:
                     self.reason = "reticle_lost"
+                    self.audit_event(
+                        "target_stop",
+                        stage="base",
+                        target=[tx, ty],
+                        reason="reticle_lost",
+                        stop_sampling=True,
+                    )
                     stop_sampling = True
                     break
                 if abs(base.cx - tx) > 8.0 or abs(base.cy - ty) > 8.0:
@@ -1015,6 +1788,14 @@ class _MappingDiagnosticSession:
                     # the frozen gain prior.  Keep probing at the actual reticle
                     # position and label the sample with that real position, rather
                     # than dropping every target and producing an empty diagnostic.
+                    self.audit_event(
+                        "target_nonconverged",
+                        target=[tx, ty],
+                        actual=[base.cx, base.cy],
+                        ex=tx - base.cx,
+                        ey=ty - base.cy,
+                        tolerance_px=8.0,
+                    )
                     self.runtime.log(
                         f"映射目标 ({tx:.0f},{ty:.0f}) 未收敛，改在实际准星 "
                         f"({base.cx},{base.cy}) 采样。",
@@ -1038,6 +1819,13 @@ class _MappingDiagnosticSession:
                     break
         except BaseException as exc:
             unexpected = exc
+            self.audit_event(
+                "diag_error",
+                exc=type(exc).__name__,
+                samples_n=len(self.samples),
+                cancelled=self.cancelled,
+                reason=self.reason,
+            )
             raise
         finally:
             if self.on_measurement_end is not None:
@@ -1075,7 +1863,13 @@ class _MappingDiagnosticSession:
                         )
                     except TaskStopped:
                         raise
-                    except Exception:
+                    except Exception as exc:
+                        self.audit_event(
+                            "cleanup",
+                            stage="cancel_pull",
+                            ok=False,
+                            exc=type(exc).__name__,
+                        )
                         self.runtime.log(
                             "抛竿标定收尾期间回拉落点失败；已继续安全松手。",
                             detail=True,
@@ -1101,7 +1895,13 @@ class _MappingDiagnosticSession:
                     )
                 except TaskStopped:
                     raise
-                except Exception:
+                except Exception as exc:
+                    self.audit_event(
+                        "cleanup",
+                        stage="settle_release",
+                        ok=False,
+                        exc=type(exc).__name__,
+                    )
                     self.runtime.log(
                         "抛竿标定松手后的收尾检查失败；已保持安全松手状态。",
                         detail=True,
@@ -1118,6 +1918,7 @@ class _MappingDiagnosticSession:
             self.observer_tracker.samples,
             self.range_anchor,
             self.range_endpoints,
+            audit=self.audit,
         )
 
 
@@ -1135,10 +1936,13 @@ def run_input_mapping_diagnostic(
     sleep_s: float = 0.075,
     navigation_gain: tuple[float, float] | None = None,
     auto_range: bool = False,
+    range_directions: Sequence[str] | None = None,
+    range_only: bool = False,
     cancel_direction: str | None = None,
     move_fn: Callable[..., object] | None = None,
     interference_check: Callable[[], bool] | None = None,
     on_measurement_end: Callable[[], None] | None = None,
+    audit: CalibrationAudit | None = None,
 ) -> MappingDiagnosticResult:
     """Run the 0A controlled reticle probe without casting.
 
@@ -1162,10 +1966,13 @@ def run_input_mapping_diagnostic(
         sleep_s=sleep_s,
         navigation_gain=navigation_gain,
         auto_range=auto_range,
+        range_directions=range_directions,
+        range_only=range_only,
         cancel_direction=cancel_direction,
         move_fn=move_fn,
         interference_check=interference_check,
         on_measurement_end=on_measurement_end,
+        audit=audit,
     ).run()
 
 
@@ -1181,6 +1988,7 @@ def _result(
     observer_samples: tuple[BobberReticleSample, ...] = (),
     range_anchor: tuple[float, float] | None = None,
     range_endpoints: tuple[tuple[str, float, float], ...] = (),
+    audit: CalibrationAudit | None = None,
 ) -> MappingDiagnosticResult:
     global_x, global_y, needs_local = analyze_samples(samples)
     points = build_local_points(samples) if needs_local else ()
@@ -1189,6 +1997,26 @@ def _result(
     # leave a new local table next to an old or missing global cache if the
     # outer global save fails.
     local_table_saved = False
+    if audit is not None:
+        audit.emit(
+            "diag_finish",
+            ok=not cancelled and global_x is not None and global_y is not None,
+            cancelled=cancelled,
+            reason=reason,
+            samples_n=len(samples),
+            points_n=len(points),
+            needs_local=needs_local,
+            global_gain_x=global_x,
+            global_gain_y=global_y,
+            observer_n=len(observer_samples),
+            range_anchor=range_anchor,
+            range_endpoints_n=len(range_endpoints),
+            range_endpoints=range_endpoints,
+            mode=mode,
+            res=content_size,
+            local_table=(table_path.name if table_path is not None else None),
+            local_table_saved=local_table_saved,
+        )
     return MappingDiagnosticResult(
         samples=tuple(samples),
         points=points,

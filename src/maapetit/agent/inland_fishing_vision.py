@@ -328,13 +328,31 @@ def filter_castable_inland_fishes(
     direct_cast: bool = False,
     water_mask: Frame | None = None,
     bank_aware: bool = False,
+    discard_counts: dict[str, int] | None = None,
+    discard_details: list[tuple[FishShadow, str]] | None = None,
 ) -> list[FishShadow]:
     """Apply quality policy, cast-reach envelope, pond water/barrier, skip zones, and ordering."""
+    def drop(fish: FishShadow, reason: str) -> None:
+        if discard_counts is not None:
+            discard_counts[reason] = discard_counts.get(reason, 0) + 1
+        if discard_details is not None:
+            discard_details.append((fish, reason))
+
     active_zones = [(zx, zy) for zx, zy, exp in skip_zones if exp > now]
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
+    if discard_counts is not None or discard_details is not None:
+        ranked_ids = {id(fish) for fish in ranked}
+        quality_dropped = [fish for fish in fishes if id(fish) not in ranked_ids]
+        if quality_dropped:
+            if discard_counts is not None:
+                discard_counts["quality"] = discard_counts.get("quality", 0) + len(quality_dropped)
+            if discard_details is not None:
+                for fish in quality_dropped:
+                    discard_details.append((fish, "quality"))
     out: list[FishShadow] = []
     for fish in ranked:
         if fish.cy < INLAND_FISH_MIN_Y:
+            drop(fish, "min_y")
             continue
         # Predictive pond casts fill the mid-lower sides beyond the old circular envelope;
         # far-side targets are still gated by pond water, land barriers, and (at shore) the dual-bank arc.
@@ -342,14 +360,19 @@ def filter_castable_inland_fishes(
             fish.cy >= INLAND_SIDE_READY_MIN_Y or within_pond_cast_reach(fish)
         )
         if not in_direct_reach and fish.dist_to_player > INLAND_FISH_MAX_DIST_PX:
+            drop(fish, "too_far")
             continue
         if not in_direct_reach and not _fish_in_inland_reach_envelope(fish):
+            drop(fish, "envelope")
             continue
         if not _fish_has_pond_water(fish, water_mask):
+            drop(fish, "no_water")
             continue
         if is_fish_separated_by_land_barrier(fish, water_mask, bank_aware=bank_aware):
+            drop(fish, "land_barrier")
             continue
         if any(math.hypot(fish.cx - zx, fish.cy - zy) <= SKIP_ZONE_RADIUS_PX for zx, zy in active_zones):
+            drop(fish, "skip_zone")
             continue
         out.append(fish)
     prioritize_gold = str(target_quality or "all").strip().lower() == "gold_priority"

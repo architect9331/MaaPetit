@@ -31,6 +31,7 @@ from .settings import (
     ESCAPE_MIN_WATER_PX_FOR_EMPTY,
 )
 from .shore import FishDetectorFn
+from .timing import _inland_empty_escape_check_after_s
 
 
 def _make_inland_escape_checker(
@@ -50,6 +51,7 @@ def _make_inland_escape_checker(
         Callable[[tuple[float, float], tuple[int, int], float, float, float], None]
         | None
     ) = None,
+    bite_timeout: float | None = None,
 ) -> tuple[Callable[[Frame, float, float], bool], Callable[[], None]]:
     """Build `(check_escape, reset_escape)` for `finish_cast_and_reel` on an inland lake.
 
@@ -60,9 +62,16 @@ def _make_inland_escape_checker(
     unalerted fish lingering ~80–105 px away also retract cleanly. Once a ripple is seen at
     the confirmed bobber, direct pond casts resume visual checks when the ripple fades
     or the ordinary stale-fish review starts. Other strategies retain full protection.
+    When `bite_timeout` is given, the empty-water grace window is shortened so the
+    miss-streak confirmation can still complete before the cast times out.
     """
     from .. import inland_lake_fishing as action
 
+    empty_check_after_s = (
+        ESCAPE_EMPTY_CHECK_AFTER_S
+        if bite_timeout is None
+        else _inland_empty_escape_check_after_s(bite_timeout)
+    )
     no_fish_streak = 0
     last_check_at: float | None = None
     prev_nearest_dist: float | None = None
@@ -438,7 +447,7 @@ def _make_inland_escape_checker(
             if segment_frame is not None and water_px < ESCAPE_MIN_WATER_PX_FOR_EMPTY:
                 no_fish_streak = empty_streak = 0
                 return False
-            if elapsed < ESCAPE_EMPTY_CHECK_AFTER_S:
+            if elapsed < empty_check_after_s:
                 return False
             empty_streak += 1
             empty_radius = ESCAPE_STALE_RADIUS_PX if elapsed >= ESCAPE_STALE_CHECK_AFTER_S and not gold_target else ESCAPE_CHECK_RADIUS_PX

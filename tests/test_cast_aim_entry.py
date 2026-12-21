@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import replace
+import inspect
 import json
+import math
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +24,7 @@ from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent.cast_aim_calibration import CastAimGainStore
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
 from maapetit.agent.cast_aim_prediction import MovingSpeedRange
+from maapetit.agent.cast_aim_reach import CastAimReachMap, CastAimReachStore
 from maapetit.agent.task_control import task_time
 from maapetit.paths import app_root
 
@@ -256,6 +259,34 @@ class CastAimLocalGainTests(TestCase):
         self.assertTrue(local_used)
         self.assertGreater(abs(local_delta[0]), abs(direct_delta[0]))
         self.assertFalse(servo._used_local)
+
+    def test_local_servo_validates_travel_against_local_gain(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.5)
+        events: list[object] = []
+        servo = entry_mod._CastAimReticleServo(
+            tracker,
+            1.0,
+            flick=True,
+            local_gain=lambda _x, _y: (8.0, 9.0),
+            local_observer=lambda *event: events.append(event),
+        )
+        before = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        move = servo.approach_move(before, 600, 340, 100)
+        self.assertEqual(move, (260, 0))
+        self.assertTrue(servo._used_local)
+        servo._history.record(before, (470, 0))
+
+        after = cv_mod.CastReticle("miss", 560, 340, 0.9, 0.4, 8, 50)
+        servo.calibrate(after)
+
+        self.assertEqual(len(events), 1)
+        x, y, gains, reasons = events[0]  # type: ignore[misc]
+        self.assertEqual((x, y), (500, 340))
+        self.assertIsNotNone(gains[0])
+        self.assertAlmostEqual(gains[0], 470 / 60, places=4)
+        self.assertIsNone(gains[1])
+        self.assertEqual(reasons, (None, "command_too_small"))
 
     def test_clamp_detection_uses_expected_travel_for_high_gain(self) -> None:
         high_tracker = cv_mod.CoastalAdaptiveTracker()
@@ -1515,6 +1546,30 @@ def test_cache_write_failure_never_enables_local_table(calibration, failed_store
 
 
 class IndependentCastAimEntryTests(TestCase):
+    def test_default_timeout_is_ten_seconds_for_independent_engine(self) -> None:
+        default = inspect.signature(entry_mod.aim_and_cast_reticle_v2).parameters["timeout_s"].default
+        self.assertEqual(default, 10.0)
+
+    def test_diag_log_is_public_and_removed_pending_state_is_absent(self) -> None:
+        self.assertFalse(hasattr(cv_mod, "_GainObservationResult"))
+        logs: list[tuple[str, bool]] = []
+        rt = SimpleNamespace(
+            stopped=False,
+            log=lambda message, **kwargs: logs.append(
+                (str(message), bool(kwargs.get("detail")))
+            ),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        self.assertFalse(hasattr(tracker, "_diag_log"))
+        self.assertFalse(hasattr(tracker, "_guarded_pending"))
+        self.assertFalse(hasattr(tracker, "_guarded_pending_by_key"))
+        tracker.bind_diagnostic_runtime(rt)
+        tracker.diag_log("独立标定诊断")
+        self.assertEqual(logs, [("独立标定诊断", True)])
+        rt.stopped = True
+        tracker.diag_log("stopped")
+        self.assertEqual(logs, [("独立标定诊断", True)])
+
     def test_finish_saves_only_observed_axis_to_new_cache(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         session = cv_mod.CoastalAdaptiveTracker()
@@ -1676,7 +1731,8 @@ class IndependentCastAimEntryTests(TestCase):
         steering_effect,
         refresh_speeds: list[float],
         vx: float = 60.0,
-        timeout_s: float = 8.0,
+        timeout_s: float = 10.0,
+        capture_delay_s: float = 0.0,
     ):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         fish = cv_mod.FishShadow(
@@ -1699,11 +1755,16 @@ class IndependentCastAimEntryTests(TestCase):
         def sleep(seconds: float) -> None:
             clock[0] += max(0.0, float(seconds))
 
+        def capture():
+            if capture_delay_s:
+                clock[0] += capture_delay_s
+            return frame
+
         runtime = SimpleNamespace(
             stopped=False,
             controller=object(),
             capture_vertical_scale=1.0,
-            capture=lambda: frame,
+            capture=capture,
             sleep=sleep,
             find_text=lambda *a, **kw: None,
             log=lambda message, **kw: logs.append(str(message)),
@@ -1721,7 +1782,13 @@ class IndependentCastAimEntryTests(TestCase):
             refresh_calls.append(now_t)
             speed = speeds[min(len(refresh_calls) - 1, len(speeds) - 1)]
             return cv_mod._ApproachTarget(
-                target=replace(moving, vx=speed, vy=0.0, vel_samples=2)
+                target=replace(
+                    moving,
+                    vx=speed,
+                    vy=0.0,
+                    vel_samples=2,
+                    last_seen_at=float(now_t),
+                )
             )
 
         def steering(phase, ret, _servo, **kwargs):
@@ -1754,7 +1821,270 @@ class IndependentCastAimEntryTests(TestCase):
             )
         return result, confirm_calls, refresh_calls, steering_calls, logs
 
-    def test_speed_mutation_during_probe_rolls_back_lead_and_suppresses_release(self) -> None:
+    def _probe_continue_then_exit(self, frame):
+        confirm_count = [0]
+
+        def confirm_effect(call, phase, ret, kwargs):
+            confirm_count[0] = call
+            if call == 1:
+                return cv_mod._RecheckContinue(
+                    phase=phase,
+                    ret=ret,
+                    now_t=float(kwargs["now_t"]),
+                    sleep_s=None,
+                    center_nudge_used=False,
+                )
+            return cv_mod._ExitHitLocked(
+                ret=ret,
+                aim_frame=frame,
+                target=phase.target,
+            )
+
+        return confirm_effect, confirm_count
+
+    def test_lead_observation_reuses_same_frame_and_does_not_revive_speed(self) -> None:
+        fish = cv_mod.FishShadow(
+            500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        moving = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=80.0,
+            vy=0.0,
+            vel_samples=2,
+            last_seen_at=0.0,
+        )
+        probe = entry_mod._LeadProbeState()
+        first = entry_mod._observe_lead_motion(probe, moving, 0.0)
+        self.assertEqual(first.source, "tracker_velocity")
+        self.assertTrue(first.motion_valid)
+        self.assertEqual(len(probe.obs_samples), 1)
+
+        stationary = replace(
+            moving, vx=0.0, vy=0.0, vel_samples=0, last_seen_at=0.2
+        )
+        second = entry_mod._observe_lead_motion(probe, stationary, 0.2)
+        self.assertEqual(second.source, "position_stationary")
+        self.assertTrue(second.stationary)
+        self.assertFalse(second.motion_valid)
+        self.assertEqual(second.speed, 0.0)
+        self.assertEqual(probe.obs_last_at, 0.2)
+        self.assertEqual(len(probe.obs_samples), 1)
+
+        # Re-entering observation in the same frame must not let dt == 0 fall
+        # back to the historical average and revive the previous speed.
+        repeated = entry_mod._observe_lead_motion(probe, stationary, 0.2)
+        self.assertIs(repeated, second)
+        self.assertEqual(repeated.source, "position_stationary")
+        self.assertTrue(repeated.stationary)
+        self.assertFalse(repeated.motion_valid)
+        self.assertEqual(repeated.speed, 0.0)
+        self.assertEqual(probe.obs_last_at, 0.2)
+        self.assertEqual(
+            probe.obs_samples,
+            [(0.0, 80.0, 0.0, 80.0, "tracker_velocity")],
+        )
+
+        # A phase refresh supplying a newer snapshot at the same now_t
+        # recomputes from the state captured before this frame's first
+        # observation, so the displacement uses the real frame dt.
+        refreshed = replace(stationary, x=510.0, last_seen_at=0.2)
+        third = entry_mod._observe_lead_motion(probe, refreshed, 0.2)
+        self.assertEqual(third.source, "position_delta")
+        self.assertTrue(third.motion_valid)
+        self.assertFalse(third.stationary)
+        self.assertAlmostEqual(third.speed, 50.0)
+        self.assertEqual(third.sample_count, 2)
+        self.assertEqual(len(probe.obs_samples), 2)
+        self.assertEqual(probe.obs_samples[-1][0], 0.2)
+        self.assertEqual(probe.obs_last_x, 510.0)
+        self.assertEqual(probe.obs_last_at, 0.2)
+        self.assertIs(entry_mod._observe_lead_motion(probe, refreshed, 0.2), third)
+
+        next_frame = replace(refreshed, x=515.0, last_seen_at=0.3)
+        fourth = entry_mod._observe_lead_motion(probe, next_frame, 0.3)
+        self.assertEqual(fourth.source, "position_delta")
+        self.assertAlmostEqual(fourth.speed, 50.0)
+        self.assertEqual(fourth.sample_count, 3)
+
+    def test_lead_observation_keeps_identity_guard_within_same_frame(self) -> None:
+        fish = cv_mod.FishShadow(
+            500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        first_target = cv_mod._TrackedFish.from_live(fish, 0.0)
+        probe = entry_mod._LeadProbeState()
+        seed = entry_mod._observe_lead_motion(probe, first_target, 0.0)
+        self.assertFalse(seed.identity_changed)
+        self.assertEqual(probe.obs_identity, (first_target.identity, False))
+        self.assertEqual(probe.obs_samples, [])
+
+        new_identity = object()
+        changed_target = replace(
+            first_target,
+            identity=new_identity,
+            x=505.0,
+            last_seen_at=0.1,
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+        )
+        changed = entry_mod._observe_lead_motion(probe, changed_target, 0.1)
+        self.assertTrue(changed.identity_changed)
+        self.assertEqual(probe.obs_identity, (new_identity, False))
+        self.assertEqual(changed.source, "tracker_velocity")
+
+        # Re-entering observation in the same frame must carry the guard
+        # result instead of comparing against the already-overwritten identity.
+        repeated = entry_mod._observe_lead_motion(probe, changed_target, 0.1)
+        self.assertIs(repeated, changed)
+        self.assertTrue(repeated.identity_changed)
+        self.assertEqual(probe.obs_identity, (new_identity, False))
+
+        # A refreshed snapshot of the same identity at the same now_t still
+        # compares against the identity that was current before this frame.
+        refreshed = replace(changed_target, x=510.0, last_seen_at=0.1)
+        recomputed = entry_mod._observe_lead_motion(probe, refreshed, 0.1)
+        self.assertIsNot(recomputed, changed)
+        self.assertTrue(recomputed.identity_changed)
+        self.assertEqual(probe.obs_identity, (new_identity, False))
+
+        next_frame = replace(refreshed, x=515.0, last_seen_at=0.2)
+        later = entry_mod._observe_lead_motion(probe, next_frame, 0.2)
+        self.assertFalse(later.identity_changed)
+
+    def test_aborted_lead_probe_skips_same_frame_release(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(
+            500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
+        old_target = cv_mod._TrackedFish.from_live(fish, 0.0)
+        probe = entry_mod._LeadProbeState(active=True, offset=12.0)
+        entry_mod._observe_lead_motion(probe, old_target, 0.0)
+        changed_target = replace(
+            old_target,
+            identity=object(),
+            x=510.0,
+            last_seen_at=0.5,
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+        )
+        phase = cv_mod._ApproachTarget(target=changed_target)
+        speed_range = MovingSpeedRange()
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+        tracker.begin_cast_learning()
+        tracker.begin_lead_probe()
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            controller=None,
+            sleep=lambda _seconds: None,
+            log=lambda message, **kw: logs.append(str(message)),
+        )
+
+        aborted = entry_mod._abort_lead_probe_before_release(
+            runtime=runtime,  # type: ignore[arg-type]
+            active_tracker=tracker,
+            speed_range=speed_range,
+            probe=probe,
+            phase=phase,
+            ret=ret,
+            adaptive_enabled=True,
+            now_t=0.5,
+            aim_started_at=0.0,
+            aim_deadline=10.0,
+        )
+        self.assertTrue(aborted)
+        self.assertFalse(probe.active)
+        text = "\n".join(logs)
+        self.assertIn("reason=identity_changed", text)
+        self.assertIn("重新对位后再释放", text)
+        self.assertTrue(tracker.lead_probe_completed)
+        self.assertFalse(tracker.lead_probe_in_progress)
+
+        with patch.object(entry_mod, "_confirm_direct_hit") as confirm:
+            outcome = entry_mod._handle_cast_hit(
+                runtime=runtime,  # type: ignore[arg-type]
+                active_tracker=tracker,
+                servo=SimpleNamespace(),  # type: ignore[arg-type]
+                evidence=cv_mod._AimEvidence(frame),
+                ret=ret,
+                phase=phase,
+                cur_target=changed_target,
+                frame=frame,
+                now_t=0.5,
+                aim_deadline=10.0,
+                aim_started_at=0.0,
+                center_nudges_done=0,
+                speed_range=speed_range,
+                adaptive_enabled=True,
+                prediction_after_first_verification=False,
+                speed_wait_logged=False,
+                quality_policy="all",
+                track_coastal_target=True,
+                trial_active=False,
+                trace_approach=False,
+                verify_fish_before_release=False,
+                hit_allowed=True,
+                probe=probe,
+                last_edge_px=None,
+                last_recheck_reason=None,
+                last_recheck_extra="",
+                response=cv_mod._CastResponse(deadline=0.0, near=False),
+                scan_fish=lambda *a, **kw: [],
+                detect_reticle=lambda *a, **kw: ret,
+                abort_check=None,
+                move_fn=lambda *a, **kw: True,
+                monotonic_fn=lambda: 0.5,
+                probe_aborted_before_release=aborted,
+            )
+        self.assertEqual(confirm.call_count, 0)
+        self.assertEqual(outcome.action, "proceed")
+        self.assertIsNone(outcome.loop_exit)
+        self.assertFalse(tracker.has_release_attempt)
+
+        with patch.object(entry_mod, "_handle_verified_hit") as verified:
+            outcome = entry_mod._handle_cast_hit(
+                runtime=runtime,  # type: ignore[arg-type]
+                active_tracker=tracker,
+                servo=SimpleNamespace(),  # type: ignore[arg-type]
+                evidence=cv_mod._AimEvidence(frame),
+                ret=ret,
+                phase=phase,
+                cur_target=changed_target,
+                frame=frame,
+                now_t=0.5,
+                aim_deadline=10.0,
+                aim_started_at=0.0,
+                center_nudges_done=0,
+                speed_range=speed_range,
+                adaptive_enabled=True,
+                prediction_after_first_verification=False,
+                speed_wait_logged=False,
+                quality_policy="all",
+                track_coastal_target=True,
+                trial_active=False,
+                trace_approach=False,
+                verify_fish_before_release=True,
+                hit_allowed=True,
+                probe=probe,
+                last_edge_px=None,
+                last_recheck_reason=None,
+                last_recheck_extra="",
+                response=cv_mod._CastResponse(deadline=0.0, near=False),
+                scan_fish=lambda *a, **kw: [],
+                detect_reticle=lambda *a, **kw: ret,
+                abort_check=None,
+                move_fn=lambda *a, **kw: True,
+                monotonic_fn=lambda: 0.5,
+                probe_aborted_before_release=True,
+            )
+        self.assertEqual(verified.call_count, 0)
+        self.assertEqual(outcome.action, "proceed")
+        self.assertIsNone(outcome.loop_exit)
+
+    def test_speed_mutation_during_probe_keeps_diagnostic_boundary_without_learning(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         confirm_count = [0]
         steering_count = [0]
@@ -1782,45 +2112,584 @@ class IndependentCastAimEntryTests(TestCase):
             leads.append(kwargs["adaptive_lead"])
             if steering_count[0] == 1:
                 self.assertTrue(tracker.lead_probe_in_progress)
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
             if steering_count[0] == 2:
                 self.assertTrue(tracker.lead_probe_in_progress)
                 self.assertGreater(leads[-1][0], 0.0)
                 tracker.note_adaptive_speed(90.0, task_time.monotonic())
                 self.assertTrue(tracker.speed_mutation_detected)
                 self.assertFalse(tracker.cast_learning_clean)
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
-            if steering_count[0] == 3:
-                # The next frame must have rolled the probe back before its
-                # release decision and must no longer steer with the old lead.
-                self.assertFalse(tracker.lead_probe_in_progress)
-                self.assertTrue(tracker.lead_probe_completed)
-                self.assertEqual(confirm_count[0], 1)
-                self.assertEqual(leads[-1], (0.0, 0.0))
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
-            self.fail("unexpected extra steering frame")
+            return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
 
         result, confirm, refresh, steering, logs = self._run_adaptive_probe(
             tracker=tracker,
             confirm_effect=confirm_effect,
             steering_effect=steering_effect,
-            refresh_speeds=[60.0],
+            refresh_speeds=[60.0, 50.0, 50.0, 50.0, 50.0],
             vx=60.0,
         )
-        self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(steering_count[0], 3)
+        text = "\n".join(logs)
+        self.assertEqual(getattr(result, "status", None), "hit_cast", text)
+        self.assertGreaterEqual(steering_count[0], 3)
         self.assertEqual(len(confirm), 2)
-        self.assertEqual(len(refresh), 2)
-        self.assertEqual(len(steering), 3)
         self.assertTrue(tracker.speed_mutation_detected)
         self.assertFalse(tracker.cast_learning_clean)
         self.assertEqual(tracker.cast_learning_reason, "鱼影速度突变")
         self.assertTrue(tracker.lead_probe_completed)
         self.assertFalse(tracker.lead_probe_in_progress)
+        # The speed shock aborted the probe early: the observed 7px is a
+        # right-censored lower bound, not where the solid line actually broke.
         self.assertFalse(tracker.moving_speed_range.lead_max_known)
-        self.assertTrue(any("先回退提前量" in message for message in logs))
+        self.assertAlmostEqual(tracker.moving_speed_range.lead_boundary_px, 0.0)
+        self.assertEqual(tracker.moving_speed_range.lead_continuous_updates, 0)
+        self.assertTrue(
+            any(
+                "移动抛竿提前量探测早退（仅诊断，不写入边界学习）" in message
+                and "reason=speed_mutation" in message
+                and "learned=False" in message
+                and "stored_boundary=0.0px" in message
+                for message in logs
+            ),
+            text,
+        )
 
-    def test_handle_verified_hit_skips_center_nudge_for_direct_and_predict(self) -> None:
+    def test_lead_probe_skips_when_slow_loop_budget_is_short(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        confirm_effect, confirm_count = self._probe_continue_then_exit(frame)
+        result, _confirm, _refresh, _steering, logs = self._run_adaptive_probe(
+            tracker=tracker,
+            confirm_effect=confirm_effect,
+            steering_effect=lambda phase, ret, _kwargs: cv_mod._SteeringMove(
+                phase=phase, move=None, direct=False
+            ),
+            refresh_speeds=[60.0],
+            timeout_s=3.0,
+            capture_delay_s=0.2,
+        )
+        text = "\n".join(logs)
+        self.assertIn(getattr(result, "status", None), {"hit_cast", "cancelled"}, text)
+        self.assertIn("剩余时间不足，自动跳过本次持续学习探测", text)
+        self.assertIn("reason=budget_short", text)
+        self.assertIn("budget_short=True", text)
+        self.assertIn("margin_ms=600", text)
+        self.assertIn("positions=8", text)
+        self.assertFalse(tracker.lead_probe_attempted)
+        self.assertFalse(tracker.lead_probe_in_progress)
+        self.assertFalse(tracker.lead_probe_completed)
+        self.assertFalse(tracker.moving_speed_range.lead_max_known)
+
+    def test_lead_probe_stops_at_frame_budget(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        confirm_effect, _confirm_count = self._probe_continue_then_exit(frame)
+        with patch.object(entry_mod, "_CAST_LEAD_PROBE_BUDGET_FRAMES", 5):
+            result, _confirm, _refresh, _steering, logs = self._run_adaptive_probe(
+                tracker=tracker,
+                confirm_effect=confirm_effect,
+                steering_effect=lambda phase, ret, _kwargs: cv_mod._SteeringMove(
+                    phase=phase, move=None, direct=False
+                ),
+                refresh_speeds=[50.0],
+                vx=50.0,
+            )
+        text = "\n".join(logs)
+        self.assertEqual(getattr(result, "status", None), "hit_cast", text)
+        self.assertIn("reason=frame_limit", text)
+        self.assertIn("boundary=7px", text)
+        self.assertIn("frames=5/5", text)
+        self.assertIn("steps=1/7", text)
+        self.assertNotIn("frames=6/5", text)
+        self.assertTrue(tracker.lead_probe_completed)
+        self.assertFalse(tracker.lead_probe_in_progress)
+        # frame_limit is an early abort, not a measured solid-lock break.
+        self.assertFalse(tracker.moving_speed_range.lead_max_known)
+        self.assertAlmostEqual(tracker.moving_speed_range.lead_boundary_px, 0.0)
+        self.assertEqual(tracker.moving_speed_range.lead_continuous_updates, 0)
+        self.assertTrue(any("learned=False" in message for message in logs), text)
+
+    def test_lead_probe_stops_at_step_budget(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        confirm_effect, _confirm_count = self._probe_continue_then_exit(frame)
+        with patch.object(entry_mod, "_CAST_LEAD_PROBE_BUDGET_STEPS", 2):
+            result, _confirm, _refresh, _steering, logs = self._run_adaptive_probe(
+                tracker=tracker,
+                confirm_effect=confirm_effect,
+                steering_effect=lambda phase, ret, _kwargs: cv_mod._SteeringMove(
+                    phase=phase, move=None, direct=False
+                ),
+                refresh_speeds=[50.0],
+                vx=50.0,
+            )
+        text = "\n".join(logs)
+        self.assertEqual(getattr(result, "status", None), "hit_cast", text)
+        self.assertIn("reason=step_limit", text)
+        self.assertIn("boundary=14px", text)
+        self.assertIn("steps=2/2", text)
+        self.assertTrue(tracker.lead_probe_completed)
+        self.assertFalse(tracker.lead_probe_in_progress)
+        # step_limit is also a right-censored lower bound, so it must not
+        # populate the boundary running average or mark the lead known.
+        self.assertFalse(tracker.moving_speed_range.lead_max_known)
+        self.assertAlmostEqual(tracker.moving_speed_range.lead_boundary_px, 0.0)
+        self.assertEqual(tracker.moving_speed_range.lead_continuous_updates, 0)
+        self.assertTrue(any("learned=False" in message for message in logs), text)
+
+    def test_probe_gate_starts_before_first_verification_and_logs_once(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            log=lambda message, **kwargs: logs.append(str(message)),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_cast_learning()
+        fish = cv_mod.FishShadow(
+            500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        tracked = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=60.0,
+            vy=0.0,
+            vel_samples=1,
+        )
+        probe = entry_mod._LeadProbeState()
+        kwargs = {
+            "runtime": runtime,
+            "active_tracker": tracker,
+            "speed_range": MovingSpeedRange(),
+            "probe": probe,
+            "phase": cv_mod._ApproachTarget(target=tracked),
+            "ret": SimpleNamespace(state="hit"),
+            "adaptive_enabled": True,
+            "prediction_after_first_verification": False,
+            "now_t": 0.5,
+            "aim_started_at": 0.0,
+            "aim_deadline": 10.0,
+            "loop_period_s": 0.2,
+        }
+        entry_mod._advance_lead_probe(**kwargs)  # type: ignore[arg-type]
+        entry_mod._advance_lead_probe(**kwargs)  # type: ignore[arg-type]
+        starts = [message for message in logs if "reason=start" in message]
+        self.assertEqual(len(starts), 1, "\n".join(logs))
+        self.assertIn("reason=start", starts[0])
+        self.assertIn("lead_known=False", starts[0])
+        self.assertIn("obs_source=tracker_velocity", starts[0])
+        self.assertIn("obs_valid=True", starts[0])
+        self.assertIn("obs_motion_valid=True", starts[0])
+        self.assertIn("obs_speed=60.0px/s", starts[0])
+        self.assertIn("vel_samples=1", starts[0])
+        self.assertIn("adaptive_band=predict", starts[0])
+        self.assertIn("frames=25", starts[0])
+        self.assertIn("steps=7", starts[0])
+        self.assertIn("positions=8", starts[0])
+        self.assertIn("budget_short=False", starts[0])
+        self.assertIn("margin_ms=600", starts[0])
+        self.assertTrue(tracker.lead_probe_attempted)
+        self.assertTrue(tracker.lead_probe_in_progress)
+        # Two confirmed hits advance once; the settle frame consumes the next
+        # call before another hit can be accumulated.
+        self.assertEqual(probe.steps, 1)
+        self.assertEqual(probe.offset, 7.0)
+        self.assertEqual(probe.hit_streak, 0)
+        self.assertEqual(probe.settle, 1)
+
+    def test_lead_probe_deadline_reserves_release_margin(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            log=lambda message, **kwargs: logs.append(str(message)),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_cast_learning()
+        speed_range = tracker.moving_speed_range
+        fish = cv_mod.FishShadow(
+            500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        tracked = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+            last_seen_at=1.0,
+        )
+        probe = entry_mod._LeadProbeState()
+        entry_mod._advance_lead_probe(  # type: ignore[arg-type]
+            runtime=runtime,
+            active_tracker=tracker,
+            speed_range=speed_range,
+            probe=probe,
+            phase=cv_mod._ApproachTarget(target=tracked),
+            ret=SimpleNamespace(state="hit"),
+            adaptive_enabled=True,
+            prediction_after_first_verification=False,
+            now_t=1.0,
+            aim_started_at=0.0,
+            aim_deadline=10.0,
+            loop_period_s=0.2,
+        )
+        self.assertTrue(probe.active)
+        self.assertAlmostEqual(
+            probe.deadline,
+            min(
+                10.0 - entry_mod._CAST_LEAD_PROBE_RELEASE_MARGIN_S,
+                1.0
+                + entry_mod._CAST_LEAD_PROBE_BUDGET_FRAMES
+                * entry_mod._CAST_LEAD_PROBE_FRAME_ESTIMATE_S,
+            ),
+        )
+        self.assertAlmostEqual(probe.deadline, 8.5)
+        self.assertLessEqual(
+            probe.deadline,
+            10.0 - entry_mod._CAST_LEAD_PROBE_RELEASE_MARGIN_S + 1e-9,
+        )
+        text = "\n".join(logs)
+        self.assertIn("reason=start", text)
+        self.assertIn("margin_ms=600", text)
+        self.assertIn("budget_ms=7500", text)
+        self.assertIn("deadline_ms=7500", text)
+
+        remaining_s, estimate_s, budget_s, frame_s, short = (
+            entry_mod._lead_probe_budget(1.0, 10.0, 0.2)
+        )
+        self.assertAlmostEqual(remaining_s, 9.0)
+        self.assertAlmostEqual(budget_s, 7.5)
+        self.assertAlmostEqual(estimate_s, 8.1)
+        self.assertAlmostEqual(frame_s, 0.3)
+        self.assertFalse(short)
+        _, _, _, _, short = entry_mod._lead_probe_budget(1.0, 5.0, 0.2)
+        self.assertTrue(short)
+
+    def test_lead_probe_single_miss_flash_does_not_break_but_real_break_learns(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            log=lambda message, **kwargs: logs.append(str(message)),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_cast_learning()
+        speed_range = tracker.moving_speed_range
+        fish = cv_mod.FishShadow(
+            500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        tracked = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+            last_seen_at=1.0,
+        )
+        probe = entry_mod._LeadProbeState()
+        ret = SimpleNamespace(state="hit")
+        states = ["hit", "hit", "hit", "miss", "hit", "hit", "miss", "miss"]
+
+        def advance(now_t: float, state: str) -> None:
+            ret.state = state
+            entry_mod._advance_lead_probe(  # type: ignore[arg-type]
+                runtime=runtime,
+                active_tracker=tracker,
+                speed_range=speed_range,
+                probe=probe,
+                phase=cv_mod._ApproachTarget(target=tracked),
+                ret=ret,
+                adaptive_enabled=True,
+                prediction_after_first_verification=False,
+                now_t=now_t,
+                aim_started_at=0.0,
+                aim_deadline=10.0,
+                loop_period_s=0.2,
+            )
+
+        for index, state in enumerate(states):
+            advance(0.1 + index * 0.08, state)
+            if index == 3:
+                # One missing frame is an animation flicker: the probe stays
+                # active, the stable offset is unchanged and nothing is learned.
+                self.assertTrue(probe.active, "\n".join(logs))
+                self.assertEqual(probe.last_stable, 0.0)
+                self.assertFalse(speed_range.lead_max_known)
+            if index == 5:
+                self.assertTrue(probe.active)
+                self.assertEqual(probe.last_stable, 7.0)
+                self.assertEqual(probe.offset, 14.0)
+                self.assertFalse(speed_range.lead_max_known)
+
+        text = "\n".join(logs)
+        self.assertFalse(probe.active)
+        self.assertTrue(tracker.lead_probe_completed)
+        self.assertFalse(tracker.lead_probe_in_progress)
+        self.assertTrue(speed_range.lead_max_known)
+        self.assertAlmostEqual(speed_range.lead_boundary_px, 7.0)
+        self.assertAlmostEqual(speed_range.lead_max_px, 7.0 * 0.85)
+        self.assertEqual(speed_range.lead_continuous_updates, 1)
+        self.assertTrue(
+            any(
+                "reason=boundary_break" in message and "boundary=7px" in message
+                for message in logs
+            ),
+            text,
+        )
+        self.assertTrue(
+            any(
+                "reason=boundary_break" in message and "learned=True" in message
+                for message in logs
+            ),
+            text,
+        )
+
+    def test_known_lead_does_not_reopen_probe_without_interrupting_releases(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False, log=lambda message, **kwargs: logs.append(str(message))
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        speed_range = tracker.moving_speed_range
+        speed_range.apply_probed_lead_max(30.0)
+        tracker.begin_cast_learning()
+        fish = cv_mod.FishShadow(
+            500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        tracked = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+            last_seen_at=1.0,
+        )
+        probe = entry_mod._LeadProbeState()
+        entry_mod._advance_lead_probe(  # type: ignore[arg-type]
+            runtime=runtime,
+            active_tracker=tracker,
+            speed_range=speed_range,
+            probe=probe,
+            phase=cv_mod._ApproachTarget(target=tracked),
+            ret=SimpleNamespace(state="hit"),
+            adaptive_enabled=True,
+            prediction_after_first_verification=False,
+            now_t=0.5,
+            aim_started_at=0.0,
+            aim_deadline=10.0,
+            loop_period_s=0.2,
+        )
+        text = "\n".join(logs)
+        self.assertFalse(probe.active)
+        self.assertFalse(tracker.lead_probe_attempted)
+        self.assertFalse(tracker.lead_probe_in_progress)
+        self.assertFalse(tracker.lead_probe_completed)
+        self.assertNotIn("reason=start", text)
+        self.assertIn("reason=gate_blocked", text)
+        self.assertIn("allows_probe=False", text)
+        self.assertIn("lead_known=True", text)
+
+    def test_await_cast_response_waits_for_stale_hit_only_while_probing(self) -> None:
+        sleeps: list[float] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            sleep=lambda seconds: sleeps.append(float(seconds)),
+            log=lambda *args, **kwargs: None,
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracked = cv_mod._TrackedFish.from_live(
+            cv_mod.FishShadow(
+                500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+            ),
+            0.0,
+        )
+        frame = np.zeros((32, 32, 3), dtype=np.uint8)
+        ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
+        servo = SimpleNamespace(
+            awaiting_response=lambda _ret, near=False: True,
+            response_detail=lambda _ret, samples: "detail",
+            clear_history=lambda: None,
+            is_clamped=lambda _ret: False,
+        )
+
+        def await_response(*, probe_active: bool):
+            response = cv_mod._CastResponse(deadline=5.0, near=False)
+            outcome = entry_mod._await_cast_response(  # type: ignore[arg-type]
+                runtime=runtime,
+                active_tracker=tracker,
+                servo=servo,  # type: ignore[arg-type]
+                response=response,
+                ret=ret,
+                frame=frame,
+                phase=cv_mod._ApproachTarget(target=tracked),
+                now_t=1.0,
+                trace_approach=False,
+                settling=False,
+                trial_active=False,
+                response_retries=0,
+                clamped_timeouts=0,
+                retry_pixels=None,
+                retry_used=False,
+                lead_probe_active=probe_active,
+            )
+            return response, outcome
+
+        idle_response, idle = await_response(probe_active=False)
+        self.assertEqual(idle.action, "proceed")
+        self.assertEqual(sleeps, [])
+        self.assertEqual(idle_response.samples, 0)
+
+        probing_response, probing = await_response(probe_active=True)
+        self.assertEqual(probing.action, "continue")
+        self.assertEqual(probing_response.samples, 1)
+        self.assertEqual(len(sleeps), 1)
+        self.assertGreater(sleeps[0], 0.0)
+
+    def test_finish_lead_probe_keeps_or_resets_offset_per_call(self) -> None:
+        runtime = SimpleNamespace(stopped=False, log=lambda *args, **kwargs: None)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_lead_probe()
+        speed_range = MovingSpeedRange()
+        handover = entry_mod._LeadProbeState(
+            active=True, offset=12.0, frames=3, steps=2, deadline=50.0
+        )
+        entry_mod._finish_lead_probe(
+            runtime,
+            tracker,
+            speed_range,
+            handover,
+            None,
+            1.0,
+            0.0,
+            10.0,
+            boundary_px=0.0,
+            reason="upper_limit",
+            reset_offset=None,
+        )
+        self.assertFalse(handover.active)
+        self.assertEqual(handover.offset, 12.0)
+        self.assertEqual((handover.frames, handover.steps, handover.deadline), (0, 0, 0.0))
+
+        measured = entry_mod._LeadProbeState(
+            active=True, offset=18.0, frames=4, steps=1, deadline=50.0
+        )
+        entry_mod._finish_lead_probe(
+            runtime,
+            tracker,
+            speed_range,
+            measured,
+            None,
+            1.0,
+            0.0,
+            10.0,
+            boundary_px=18.0,
+            reason="ret_state",
+            reset_offset=0.0,
+        )
+        self.assertFalse(measured.active)
+        self.assertEqual(measured.offset, 0.0)
+        self.assertEqual(
+            (measured.frames, measured.steps, measured.deadline), (0, 0, 0.0)
+        )
+
+        aborted = entry_mod._LeadProbeState(
+            active=True, offset=18.0, frames=4, steps=1, deadline=50.0
+        )
+        entry_mod._finish_lead_probe(
+            runtime,
+            tracker,
+            speed_range,
+            aborted,
+            None,
+            1.0,
+            0.0,
+            10.0,
+            boundary_px=18.0,
+            reason="abort",
+            reset_offset=None,
+            reset_probe=True,
+        )
+        self.assertFalse(aborted.active)
+        self.assertEqual(aborted.offset, 0.0)
+        self.assertEqual((aborted.frames, aborted.steps, aborted.deadline), (0, 0, 0.0))
+
+    def test_speed_release_logs_clean_sample_and_dirty_sample_without_skip(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            log=lambda message, **kwargs: logs.append(str(message)),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_cast_learning()
+        tracker._speed_store = SimpleNamespace(sector="left")  # type: ignore[assignment]
+        fish = cv_mod.FishShadow(
+            500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
+        )
+        tracked = replace(
+            cv_mod._TrackedFish.from_live(fish, 0.0),
+            vx=60.0,
+            vy=0.0,
+            vel_samples=2,
+        )
+        speed_range = MovingSpeedRange()
+        entry_mod._record_speed_release(
+            runtime, speed_range, tracker, tracked, True  # type: ignore[arg-type]
+        )
+        self.assertTrue(
+            any(
+                "释放样本已登记" in message
+                and "reason=solid_release" in message
+                and "clean=true" in message
+                and "sector=left" in message
+                and "updated=false" in message
+                for message in logs
+            ),
+            "\n".join(logs),
+        )
+        self.assertTrue(tracker.has_release_attempt)
+        logs.clear()
+        tracker.mark_cast_dirty("鱼影掉头")
+        logs.clear()
+        entry_mod._record_speed_release(
+            runtime, speed_range, tracker, tracked, True  # type: ignore[arg-type]
+        )
+        self.assertTrue(
+            any(
+                "释放样本已登记" in message
+                and "clean=false" in message
+                and "dirty_reason=鱼影掉头" in message
+                for message in logs
+            ),
+            "\n".join(logs),
+        )
+        self.assertTrue(tracker.has_release_attempt)
+
+    def test_recheck_continue_logs_reason_edge_and_timeout_attribution(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        confirm_calls = [0]
+
+        def confirm_effect(call, phase, ret, kwargs):
+            confirm_calls[0] = call
+            return cv_mod._RecheckContinue(
+                phase=phase,
+                ret=ret,
+                now_t=float(kwargs["now_t"]),
+                sleep_s=None,
+                center_nudge_used=False,
+                reason="edge_not_solid",
+                edge_px=12.5,
+            )
+
+        result, _confirm, _refresh, _steering, logs = self._run_adaptive_probe(
+            tracker=tracker,
+            confirm_effect=confirm_effect,
+            steering_effect=lambda phase, ret, _kwargs: cv_mod._SteeringMove(
+                phase=phase, move=None, direct=False
+            ),
+            refresh_speeds=[30.0],
+            vx=30.0,
+            timeout_s=0.8,
+            capture_delay_s=0.05,
+        )
+        text = "\n".join(logs)
+        self.assertEqual(getattr(result, "status", None), "cancelled", text)
+        self.assertIn("抛竿前复核继续：reason=edge_not_solid, edge_px=12.5", text)
+        self.assertIn("last_recheck_reason=edge_not_solid", text)
+        self.assertIn("last_recheck_extra=edge_px=12.5", text)
+        self.assertGreater(confirm_calls[0], 0)
+
+    def test_handle_verified_hit_keeps_shared_safety_gate_for_direct_and_predict(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         fish = cv_mod.FishShadow(500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish")
         ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
@@ -1830,15 +2699,20 @@ class IndependentCastAimEntryTests(TestCase):
             (60.0, 1, "predict"),
         )
         for speed, vel_samples, expected_band in cases:
-            # Both cases have moving_measured == False (vel_samples < 2), so
-            # the old skip_center_nudge=moving_measured logic would have sent a
-            # center nudge and forced a second verification round.
+            # Both cases have moving_measured == False (vel_samples < 2).
+            # R1 A/B (cycle 0456): ordinary independent casts keep the shared
+            # center-nudge and 40px safety gate instead of opting into the
+            # calibration-only release_on_solid shortcut.
             tracked = replace(
                 base, vx=speed, vy=0.0, vel_samples=vel_samples, last_seen_at=0.0,
             )
             speed_range = MovingSpeedRange()
             tracker = cv_mod.CoastalAdaptiveTracker()
             tracker.moving_speed_range = speed_range
+            # Pretend the probe for this cast has already completed, so this
+            # test isolates the center-nudge decision after probing.
+            tracker.begin_lead_probe()
+            tracker.complete_lead_probe(30.0)
             self.assertEqual(
                 speed_range.adaptive_band(speed, 0.0, lead_enabled=True),
                 expected_band,
@@ -1881,13 +2755,93 @@ class IndependentCastAimEntryTests(TestCase):
                     monotonic_fn=lambda: 1.0,
                 )
             self.assertEqual(confirm.call_count, 1, expected_band)
-            self.assertIs(confirm.call_args.kwargs["skip_center_nudge"], True)
+            # R1 A/B: the ordinary cast path must not bypass the shared gate.
+            self.assertIs(confirm.call_args.kwargs["release_on_solid"], False)
+            self.assertNotIn("skip_center_nudge", confirm.call_args.kwargs)
             self.assertEqual(confirm.call_args.kwargs["center_nudges_done"], 0)
             self.assertEqual(step.action, "break", expected_band)
             self.assertIs(step.loop_exit, exit_hit)
             self.assertTrue(step.verification_attempted)
             self.assertEqual(step.center_nudges_done, 0)
             self.assertFalse(any("收心" in message for message in logs), logs)
+            # A single observed velocity sample is now enough to keep a real
+            # release attempt; a stationary direct hit has no speed sample.
+            self.assertEqual(tracker.has_release_attempt, speed > 0.0)
+            if speed > 0.0:
+                self.assertIsNotNone(tracker._last_release_attempt)
+                assert tracker._last_release_attempt is not None
+                vx, vy, band = tracker._last_release_attempt
+                self.assertAlmostEqual(math.hypot(vx, vy), speed)
+                self.assertEqual(band, expected_band)
+
+    def test_direct_hit_records_one_sample_release_attempt_without_verification(
+        self,
+    ) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish")
+        ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
+        base = cv_mod._TrackedFish.from_live(fish, 0.0)
+        tracked = replace(
+            base, vx=60.0, vy=0.0, vel_samples=1, last_seen_at=0.0,
+        )
+        speed_range = MovingSpeedRange()
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+        runtime = SimpleNamespace(
+            stopped=False,
+            controller=None,
+            sleep=lambda _seconds: None,
+            log=lambda message, **kw: None,
+        )
+        phase = cv_mod._ApproachTarget(target=tracked)
+        exit_hit = cv_mod._ExitHitLocked(ret=ret, aim_frame=frame, target=tracked)
+        direct_result = cv_mod._DirectHitConfirmed(exit_state=exit_hit)
+        with patch.object(
+            entry_mod, "_confirm_direct_hit", return_value=direct_result
+        ) as confirm:
+            outcome = entry_mod._handle_cast_hit(
+                runtime=runtime,  # type: ignore[arg-type]
+                active_tracker=tracker,
+                servo=SimpleNamespace(),  # type: ignore[arg-type]
+                evidence=cv_mod._AimEvidence(frame),
+                ret=ret,
+                phase=phase,
+                cur_target=tracked,
+                frame=frame,
+                now_t=1.0,
+                aim_deadline=4.0,
+                aim_started_at=1.0,
+                center_nudges_done=0,
+                speed_range=speed_range,
+                adaptive_enabled=True,
+                prediction_after_first_verification=False,
+                speed_wait_logged=False,
+                quality_policy="all",
+                track_coastal_target=True,
+                trial_active=False,
+                trace_approach=False,
+                verify_fish_before_release=False,
+                hit_allowed=True,
+                probe=entry_mod._LeadProbeState(),
+                last_edge_px=None,
+                last_recheck_reason=None,
+                last_recheck_extra="",
+                response=cv_mod._CastResponse(deadline=0.0, near=False),
+                scan_fish=lambda *a, **kw: [],
+                detect_reticle=lambda *a, **kw: ret,
+                abort_check=None,
+                move_fn=lambda *a, **kw: True,
+                monotonic_fn=lambda: 1.0,
+            )
+        self.assertEqual(confirm.call_count, 1)
+        self.assertEqual(outcome.action, "break")
+        self.assertIs(outcome.loop_exit, exit_hit)
+        self.assertTrue(tracker.has_release_attempt)
+        self.assertIsNotNone(tracker._last_release_attempt)
+        assert tracker._last_release_attempt is not None
+        vx, vy, band = tracker._last_release_attempt
+        self.assertAlmostEqual(math.hypot(vx, vy), 60.0)
+        self.assertEqual(band, "predict")
 
     def test_handle_verified_hit_keeps_follow_and_unknown_waits(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1983,7 +2937,9 @@ class IndependentCastAimEntryTests(TestCase):
             self.assertEqual(getattr(result, "status", None), "hit_cast", text)
             self.assertEqual(len(confirm_calls), 1, expected_band)
             self.assertEqual(len(verified), 1, expected_band)
-            self.assertIs(verified[0]["skip_center_nudge"], True)
+            # R1 A/B: the ordinary cast path must not bypass the shared gate.
+            self.assertIs(verified[0]["release_on_solid"], False)
+            self.assertNotIn("skip_center_nudge", verified[0])
             self.assertEqual(verified[0]["center_nudges_done"], 0)
             self.assertNotIn("收心", text)
             self.assertNotIn("第二轮校验", text)
@@ -2014,6 +2970,85 @@ class IndependentCastAimEntryTests(TestCase):
         self.assertEqual(seen, [True])
         self.assertFalse(session.has_active_trial)
 
+    def test_entry_uses_caller_supplied_reach_map_for_path_planner(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        session = cv_mod.CoastalAdaptiveTracker()
+        rt = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        supplied = CastAimReachMap.from_dict(
+            {
+                "version": 1,
+                "kind": "reticle_reach_v1",
+                "mode": "pond",
+                "content_size": [1280, 720],
+                "player_center": [640.0, 420.0],
+                "anchor": [640.0, 500.0],
+                "endpoints": [
+                    ["up", 640.0, 180.0],
+                    ["up_right", 820.0, 240.0],
+                    ["right", 900.0, 360.0],
+                    ["down_right", 820.0, 540.0],
+                    ["down", 640.0, 600.0],
+                    ["down_left", 460.0, 540.0],
+                    ["left", 380.0, 360.0],
+                    ["up_left", 460.0, 240.0],
+                ],
+                "source": "measured-or-up",
+            }
+        )
+        self.assertIsNotNone(supplied)
+        assert supplied is not None
+        cached = CastAimReachMap.from_dict(
+            {
+                "version": 1,
+                "kind": "reticle_reach_v1",
+                "mode": "pond",
+                "content_size": [1280, 720],
+                "player_center": [640.0, 420.0],
+                "anchor": [451.0, 393.0],
+                "endpoints": [
+                    ["up", 547.0, 221.0],
+                    ["up_right", 704.0, 180.0],
+                    ["right", 640.0, 314.0],
+                    ["down_right", 557.0, 672.0],
+                    ["down", 443.0, 680.0],
+                    ["down_left", 330.0, 564.0],
+                    ["left", 307.0, 403.0],
+                    ["up_left", 360.0, 315.0],
+                ],
+                "source": "measured",
+            }
+        )
+        self.assertIsNotNone(cached)
+        assert cached is not None
+        planners: list[object] = []
+
+        def fake_core(*args, planner=None, **kwargs):
+            planners.append(planner)
+            return cv_mod.AimResult("hit_cast", frame)
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            self.assertTrue(CastAimReachStore("pond", (1280, 720)).save(cached))
+            with patch.object(entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core):
+                result = entry_mod.aim_and_cast_reticle_v2(
+                    rt, None, None, None,  # type: ignore[arg-type]
+                    calibration_mode="pond",
+                    session_tracker=session,
+                    reach_map=supplied,
+                )
+        self.assertEqual(result.status, "hit_cast")
+        self.assertEqual(len(planners), 1)
+        planner = planners[0]
+        self.assertIsInstance(planner, entry_mod.CastAimPathPlanner)
+        assert isinstance(planner, entry_mod.CastAimPathPlanner)
+        self.assertIs(planner.reach, supplied)
+
     def test_entry_continues_with_generic_gain_without_cache_or_builtin(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         session = cv_mod.CoastalAdaptiveTracker()
@@ -2034,6 +3069,86 @@ class IndependentCastAimEntryTests(TestCase):
                 )
         self.assertEqual(result.status, "hit_cast")
         core.assert_called_once()
+
+    def test_cast_summary_omits_frame_pixels_and_stays_compact(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        aim_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        miss_frame = [
+            [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]],
+            [[13, 14, 15, 16], [17, 18, 19, 20], [21, 22, 23, 24]],
+        ]
+        red_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        logs: list[str] = []
+        session = cv_mod.CoastalAdaptiveTracker()
+        rt = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda message, **kwargs: logs.append(str(message)),
+        )
+
+        def fake_core(*args, **kwargs):
+            return cv_mod.AimResult(
+                "hit_cast",
+                frame=frame,
+                aim_frame=aim_frame,
+                miss_frame=miss_frame,
+                red_frame=red_frame,
+            )
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with patch.object(
+                entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core
+            ):
+                result = entry_mod.aim_and_cast_reticle_v2(
+                    rt, None, None, None,  # type: ignore[arg-type]
+                    session_tracker=session,
+                )
+        self.assertEqual(result.status, "hit_cast")
+
+        prefix = "[audit][aim] "
+        audit_lines = [line for line in logs if line.startswith(prefix)]
+        payloads = [json.loads(line[len(prefix) :]) for line in audit_lines]
+        summaries = [
+            (line, payload)
+            for line, payload in zip(audit_lines, payloads)
+            if payload.get("ev") == "cast_summary"
+        ]
+        self.assertEqual(len(summaries), 1, "\n".join(logs))
+        summary_line, summary = summaries[0]
+        self.assertLess(len(summary_line), 2000, summary_line)
+        self.assertNotIn("[[[", summary_line)
+
+        for key in (
+            "elapsed_ms",
+            "gain",
+            "gain_before",
+            "gain_updated",
+            "samples",
+            "local",
+            "speed",
+            "speed_updated",
+            "lead_updated",
+            "learning",
+            "result",
+        ):
+            self.assertIn(key, summary)
+        result_summary = summary["result"]
+        self.assertEqual(result_summary["status"], "hit_cast")
+        self.assertEqual(
+            result_summary["aim_frame"],
+            {"type": "ndarray", "shape": [720, 1280, 3], "dtype": "uint8"},
+        )
+        self.assertEqual(
+            result_summary["miss_frame"],
+            {"type": "list", "shape": [2, 3, 4], "dtype": None},
+        )
+        self.assertEqual(
+            result_summary["red_frame"],
+            {"type": "ndarray", "shape": [16, 16, 3], "dtype": "uint8"},
+        )
 
     def test_entry_skips_local_table_when_cache_disables_it(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -2473,3 +3588,69 @@ class IndependentCastAimEntryTests(TestCase):
         self.assertIsNone(result)
         self.assertEqual(scan_calls, [])
         self.assertFalse(tracker.cast_learning_clean)
+
+
+class CastAimDeferredPersistenceTests(TestCase):
+    def test_probe_completion_updates_memory_without_writing_disk(self) -> None:
+        logs: list[str] = []
+        runtime = SimpleNamespace(log=lambda message, **kwargs: logs.append(str(message)))
+        speed_range = MovingSpeedRange()
+        tracker = SimpleNamespace(
+            complete_lead_probe=Mock(),
+            mark_cast_unknown=Mock(),
+            save_moving_speed=Mock(return_value=True),
+        )
+        probe = SimpleNamespace(
+            obs_source="servo",
+            obs_speed=60.0,
+            obs_valid=True,
+            obs_motion_valid=True,
+            obs_position_ok=True,
+            obs_vx=60.0,
+            obs_vy=0.0,
+            obs_samples=(),
+        )
+        before = entry_mod._complete_lead_probe_observed(
+            runtime=runtime,  # type: ignore[arg-type]
+            active_tracker=tracker,  # type: ignore[arg-type]
+            speed_range=speed_range,
+            probe=probe,  # type: ignore[arg-type]
+            boundary_px=28.0,
+            reason="boundary_break",
+            target=None,
+            now_t=1.0,
+            aim_started_at=0.0,
+            aim_deadline=2.0,
+            frames=5,
+            steps=4,
+        )
+        tracker.complete_lead_probe.assert_called_once_with(28.0)
+        tracker.mark_cast_unknown.assert_not_called()
+        tracker.save_moving_speed.assert_not_called()
+        self.assertAlmostEqual(speed_range.lead_boundary_px, 28.0)
+        self.assertTrue(
+            any(
+                "saved=False, deferred=True" in message for message in logs
+            ),
+            logs,
+        )
+
+    def test_unchanged_catch_does_not_write_and_explicit_flush_writes_once(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        speed_range = MovingSpeedRange()
+        tracker.moving_speed_range = speed_range
+        save = Mock(return_value=True)
+        tracker._speed_store = SimpleNamespace(sector="left", save=save)  # type: ignore[assignment]
+        tracker._speed_saved_state = speed_range.to_dict()
+        tracker._last_release_attempt = (0.0, 0.0, "predict")
+        self.assertIsNone(tracker.confirm_cast_caught())
+        self.assertEqual(save.call_count, 0)
+
+        speed_range.record_caught(
+            80.0, 0.0, band="predict", lead_enabled=True, confidence=1.0
+        )
+        self.assertEqual(save.call_count, 0)
+        self.assertTrue(tracker.flush_moving_speed())
+        self.assertEqual(save.call_count, 1)
+        self.assertIsNone(tracker.flush_moving_speed())
+        self.assertEqual(save.call_count, 1)

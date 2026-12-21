@@ -88,6 +88,9 @@ class CoastalCastStrategySpec:
     predictive_lead: bool
     direct_first_move: bool = False
     aim_engine: str = "legacy"
+    # Optional strategy-owned default when the caller does not provide an
+    # explicit `bite_timeout`; explicit user values always take precedence.
+    default_bite_timeout_s: float | None = None
 
 
 DEFAULT_COASTAL_CAST_STRATEGY = "flick_cast"
@@ -122,6 +125,11 @@ COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
         # full-distance flick that could cross the fish and time out.
         direct_first_move=True,
         aim_engine="independent",
+        # Keep the standard 20s bite window for independent-reticle casts so
+        # slow bites are not retried before they happen. This is only the
+        # default: an explicit bite_timeout from the pipeline or user options
+        # still takes precedence.
+        default_bite_timeout_s=20.0,
     ),
 }
 

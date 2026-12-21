@@ -438,6 +438,7 @@ class BiteNoKnock:
 
     frame: Frame | None
     silent_seconds: float
+    knock_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -640,6 +641,7 @@ def wait_for_bite(
                 tab_return_streak = 0
 
         knock_silent: float | None = None
+        knock_count = 0
         knock_protects_visual = False
         if knock_gate is not None:
             if knock_gate.available:
@@ -701,7 +703,7 @@ def wait_for_bite(
                 return BiteStopped()
             if duration_expired_fn():
                 return BiteDurationReached(frame=frame)
-            return BiteNoKnock(frame=frame, silent_seconds=silent)
+            return BiteNoKnock(frame=frame, silent_seconds=silent, knock_count=knock_count)
 
         if debug_hud.is_active():
             debug_hud.update_fishing(
@@ -754,12 +756,26 @@ class CastCaught:
     stopped: bool = False
 
 
+# CastMiss causes that can be attributed to the release/landing speed itself.
+# Everything else (early reels after a bite, unconfirmed casts, cancelled or
+# timed-out bite waits) is unrelated to the chosen speed band and must not
+# tighten the learned thresholds.
+_SPEED_ATTRIBUTABLE_MISS_CAUSES: frozenset[str] = frozenset({"no_knock"})
+
+
 @dataclass(frozen=True)
 class CastMiss:
     frame: Frame | None = None
     stopped: bool = False
     after_bite: bool = field(default=False, compare=False)
     cause: str = field(default="", compare=False)
+
+    @property
+    def speed_attributable(self) -> bool:
+        """Whether this miss should score against the learned release speed."""
+        if self.after_bite:
+            return False
+        return (self.cause or "").strip().lower() in _SPEED_ATTRIBUTABLE_MISS_CAUSES
 
 
 @dataclass(frozen=True)
@@ -972,8 +988,13 @@ def finish_cast_and_reel(
                 _fv.retract_cast_and_wait(runtime, adapter, vision)
         return CastDurationReached()
     if isinstance(bite_res, BiteNoKnock):
+        if bite_res.knock_count > 0:
+            knock_note = f"距上次碰钩声已 {bite_res.silent_seconds:.1f}s 未听到新的碰钩声"
+        else:
+            knock_note = f"入水后已 {bite_res.silent_seconds:.1f}s 未听到碰钩声"
         runtime.log(
-            f"第 {cast_idx} 竿入水后 {bite_res.silent_seconds:.1f}s 未听到碰钩声，判定未抛到鱼旁，收竿重抛。",
+            f"第 {cast_idx} 竿{knock_note}（累计碰钩声 {bite_res.knock_count} 次），"
+            "判定未抛到鱼旁，收竿重抛。",
             detail=True,
         )
         idle_frame: Frame | None = None

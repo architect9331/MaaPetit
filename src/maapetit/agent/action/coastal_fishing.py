@@ -288,7 +288,8 @@ class CoastalFishingAction(CustomAction):
         if stop_policy.is_invalid_custom:
             runtime.log("已启用自定义停止条件，但未设置有效的钓获条数或最长执行时长，海岸巡逻自动钓鱼安全停止。")
             return False
-        bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
+        cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+        bite_timeout = _coastal_bite_timeout_s(params, cast_strategy.key)
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
         auto_eat = False if patrol_only else bool(params.get("auto_eat", True))
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
@@ -308,7 +309,6 @@ class CoastalFishingAction(CustomAction):
         if footprints_vision is not None:
             warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
-        cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
         motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
         independent_tracker = (
             CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
@@ -1562,12 +1562,14 @@ class CoastalFishingAction(CustomAction):
                                     else:
                                         if not isinstance(loop_outcome, _AimCancelled):
                                             casts += 1
-                                        # Close the moving-speed learning loop.
-                                        # Coastal CastEscaped only proves that no fish
-                                        # was detected outside the bobber radius; it is
-                                        # not positive proof that a tracked fish moved
-                                        # away.  Only real catches train here; confirmed
-                                        # detected escapes train in inland_lake_fishing.
+                                        # Close the continuous moving-speed
+                                        # learning loop for speed-attributable
+                                        # cast results.  Catch raises the used
+                                        # tier; escapes and pre-bite landing
+                                        # misses lower it at unconfirmed
+                                        # confidence.  Wait, bite and post-bite
+                                        # reel failures are unrelated to release
+                                        # speed and merely clear the sample.
                                         if independent_tracker is not None:
                                             if isinstance(loop_outcome, CastCaught):
                                                 promoted = independent_tracker.confirm_cast_caught()
@@ -1580,6 +1582,32 @@ class CoastalFishingAction(CustomAction):
                                                         f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
                                                         detail=True,
                                                     )
+                                            elif isinstance(loop_outcome, CastEscaped) or (
+                                                isinstance(loop_outcome, CastMiss)
+                                                and loop_outcome.speed_attributable
+                                            ):
+                                                if independent_tracker.has_release_attempt:
+                                                    # Coastal escapes are not a positive
+                                                    # in-water detection either.
+                                                    change = independent_tracker.confirm_cast_miss(
+                                                        confirmed_detected=False
+                                                    )
+                                                    if change is not None and change[2]:
+                                                        outcome = (
+                                                            "cast_escaped"
+                                                            if isinstance(loop_outcome, CastEscaped)
+                                                            else f"cast_miss:{loop_outcome.cause or 'unknown'}"
+                                                        )
+                                                        runtime.log(
+                                                            "移动抛竿速度档自学习：失败样本，"
+                                                            f"outcome={outcome}, "
+                                                            "confirmed_detected=false, "
+                                                            f"直接档 {change[0]:.0f}→"
+                                                            f"{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
+                                                            f"预判档 {change[1]:.0f}→"
+                                                            f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
+                                                            detail=True,
+                                                        )
                                             else:
                                                 independent_tracker.clear_release_attempt()
                                         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
@@ -3019,3 +3047,18 @@ class CoastalFishingAction(CustomAction):
 
         runtime.log(_summary("结束", stats_tracker))
         return True
+
+
+_BITE_TIMEOUT_DEFAULT_S = 18.0
+_BITE_TIMEOUT_MIN_S = 8.0
+_BITE_TIMEOUT_MAX_S = 40.0
+
+
+def _coastal_bite_timeout_s(params: Mapping[str, Any], cast_strategy_key: object) -> float:
+    """Return the coastal bite-wait timeout, preferring explicit params over the strategy default."""
+    strategy = resolve_coastal_cast_strategy(cast_strategy_key)
+    default_s = strategy.default_bite_timeout_s
+    if default_s is None:
+        default_s = _BITE_TIMEOUT_DEFAULT_S
+    raw = params["bite_timeout"] if "bite_timeout" in params else default_s
+    return max(_BITE_TIMEOUT_MIN_S, min(_BITE_TIMEOUT_MAX_S, float(raw)))

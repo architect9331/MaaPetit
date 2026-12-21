@@ -297,6 +297,8 @@ class _RecheckContinue:
     sleep_s: float | None
     center_nudge_used: bool = False
     expected_landing_xy: tuple[int, int] | None = None
+    reason: str = ""
+    edge_px: float | None = None
 
 
 @dataclass(frozen=True)
@@ -671,6 +673,7 @@ def _confirm_verified_hit(
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
     skip_center_nudge: bool = False,
+    release_on_solid: bool = False,
     camera: _AimCameraMotionTracker | None = None,
     move_bg: tuple[float, float] = (0.0, 0.0),
     predictive_lead: bool = True,
@@ -684,7 +687,14 @@ def _confirm_verified_hit(
     center_second_min_offset: float | None = None,
     center_nudge_settle_s: float = _CAST_AIM_STEP_SETTLE_S,
 ) -> _VerifiedHitOutcome:
-    """Recheck a coastal solid-ring lock before release, nudging toward center if off-center."""
+    """Recheck a coastal solid-ring lock before release, nudging toward center if off-center.
+
+    ``release_on_solid`` is an explicit calibration-only shortcut: a solid ring
+    (``state == "hit"``) is the release signal even when the fish center is
+    off-center, and a dashed/miss recheck returns to the aim loop. Ordinary
+    independent casts and other strategies keep the shared center-nudge and
+    40px safety gate.
+    """
     cur_target = _phase_target(phase)
     if (
         active_tracker is not None
@@ -861,164 +871,175 @@ def _confirm_verified_hit(
                 edge_y += nearby.bank_offset[1]
             edge_dist = math.hypot(edge_x, edge_y)
             final_edge_dist = edge_dist
-            full_pond_move = isinstance(servo, _ReticleServo) and servo.full_pond_move
-            pond_lead = _pond_intercept(servo, tracked) if predictive_lead and tracked else None
-            if full_pond_move and pond_lead is None:
-                pond_lead = (0.0, 0.0)
-            skipped_moving = False
-            nudge_vec: tuple[float, float] | None = None
-            if isinstance(servo, _AdaptiveReticleServo):
-                # Keep the adaptive strategy's single, bounded correction on the observed fish.
-                if center_nudges_done == 0 and edge_dist >= 28.0:
-                    isolated = sum(math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= 125 for f in recheck_fish) == 1
-                    step = servo.center_step(
-                        (edge_x, edge_y), drift=drift, isolated=isolated,
-                        ordinary=not require_gold and not nearby.is_gold and quality_policy == "all",
-                        confidence=_ai_conf_of(nearby) or 0.0,
-                    )
-                    nudge_vec = (edge_x * step, edge_y * step)
-            else:
-                nudge_vec, _step_frac, skipped_moving = _plan_verified_center_nudge(
-                    edge_x,
-                    edge_y,
-                    tracked=tracked,
-                    center_nudges_done=center_nudges_done,
-                    predictive_lead=predictive_lead,
-                    pond_lead=pond_lead,
-                    full_pond_move=full_pond_move,
-                    view_scale=capture_view_scale(runtime),
-                    first_min_offset=center_min_offset,
-                    second_min_offset=center_second_min_offset,
-                )
-            unsafe_release = (
-                edge_dist >= _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET
-                and not skipped_moving
-                and not (
-                    full_pond_move
-                    and _ref_dist(edge_x, edge_y, capture_view_scale(runtime)) <= _POND_RELEASE_TOLERANCE_PX
-                )
-            )
-            if (
-                nudge_vec is not None
-                and not isinstance(phase, _MicroProbing)
-                and servo.is_clamped(recheck_ret, bg_shift=move_bg)
-            ):
-                # The solid ring is locked but the reticle is stuck (screen-edge
-                # clamp): another calibration would only spin until the aim
-                # deadline. Release on this already-solid lock instead only when
-                # the offset is still within the safe release radius. A larger
-                # offset must keep aiming so the clamp timeout can cancel the
-                # cast instead of releasing far off-center. Never use the probe
-                # phase for this shortcut: its deliberate probe move leaves a
-                # stale response sample that would otherwise skip the first
-                # recenter and release an off-center lock before the fish's
-                # turn can be observed.
-                if not unsafe_release:
-                    runtime.log(
-                        f"复核实线锁定但落点疑似移动受限（偏离 {edge_dist:.0f}px），跳过收心，直接松手抛竿。",
-                        detail=True,
-                    )
-                nudge_vec = None
-            if skipped_moving:
-                runtime.log(f"复核仍锁定移动鱼（偏离 {edge_dist:.0f}px），跳过收心。", detail=True)
-            if (
-                nudge_vec is not None
-                and (
-                    not skip_center_nudge
-                    or (unsafe_release and not isinstance(phase, _MicroProbing))
-                )
-                and monotonic_fn() + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
-            ):
-                next_phase = _ApproachTarget(target=tracked or _TrackedFish.from_live(nearby, captured_at))
-                limit_time = getattr(servo, "limit_time", None)
-                if callable(limit_time):
-                    limit_time(aim_deadline - monotonic_fn())
-                if full_pond_move:
-                    dx, dy = servo.approach_move(
-                        recheck_ret, recheck_ret.cx + nudge_vec[0], recheck_ret.cy + nudge_vec[1],
-                        edge_dist, center=True,
-                    )
-                else:
-                    dx = round(nudge_vec[0] * servo.gain_x)
-                    dy = round(nudge_vec[1] * servo.gain_y)
-                chunk_budget = getattr(servo, "chunk_budget", 1.0)
-                chunks_x = chunks_y = chunk_budget
-                settle_s = center_nudge_settle_s
-                if isinstance(servo, _AdaptiveReticleServo):
-                    servo.clear_history()
-                    chunks_x = min(chunks_x, 3 if servo.x.ready else 1)
-                    chunks_y = min(chunks_y, 5 if servo.y.ready else 1)
-                    settle_s = servo.profile.settle_s
-                    if abs(dx) > 460 or abs(dy) > 260:
-                        settle_s = max(0.115, settle_s)
-                dx = int(max(-460 * chunks_x, min(460 * chunks_x, dx)))
-                dy = int(max(-260 * chunks_y, min(260 * chunks_y, dy)))
-                send_split = getattr(servo, "send_split", None)
-                if callable(send_split):
-                    sent = send_split(
-                        runtime.controller, recheck_ret, dx, dy, move_fn=move_fn, near=True,
-                        between_chunks=lambda: runtime.sleep(_CAST_CHUNK_GAP_S),
-                    )
-                else:
-                    servo.send_single(runtime.controller, recheck_ret, int(dx), int(dy), move_fn=move_fn)
-                    sent = (dx, dy)
-                if sent == (0, 0):
-                    if not unsafe_release:
-                        evidence.record_hit(frame, recheck_ret)
-                        return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=next_phase.target)
-                else:
-                    if pond_lead is not None and pond_lead != (0.0, 0.0):
-                        runtime.log(
-                            f"预判快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
-                            f"({pond_lead[0]:.1f},{pond_lead[1]:.1f})px，微调后重新确认。", detail=True,
-                        )
-                    elif pond_lead is None and tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
-                        runtime.log(
-                            f"抛竿前收心（移动鱼）：偏离 {edge_dist:.0f}px，带提前量微调后重新确认。",
-                            detail=True,
-                        )
-                    else:
-                        runtime.log(
-                            f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px（第 {center_nudges_done + 1} 次），微调后重新确认。",
-                            detail=True,
-                        )
-                    if (
-                        isinstance(sent, tuple)
-                        and len(sent) == 2
-                        and isinstance(sent[0], (int, float))
-                        and isinstance(sent[1], (int, float))
-                    ):
-                        exp_dx = (sent[0] / servo.gain_x) if servo.gain_x > 1e-6 else nudge_vec[0]
-                        exp_dy = (sent[1] / servo.gain_y) if servo.gain_y > 1e-6 else nudge_vec[1]
-                    else:
-                        exp_dx, exp_dy = nudge_vec
-                    expected_landing_xy = (
-                        int(round(recheck_ret.cx + exp_dx)),
-                        int(round(recheck_ret.cy + exp_dy)),
-                    )
-                    return _RecheckContinue(
-                        phase=next_phase,
-                        ret=recheck_ret,
-                        now_t=now_t,
-                        sleep_s=settle_s,
-                        center_nudge_used=True,
-                        expected_landing_xy=expected_landing_xy,
-                    )
-            if unsafe_release:
-                reached_target = tracked or _TrackedFish.from_live(nearby, captured_at)
-                clamped_streak = phase.clamped_streak if isinstance(phase, _ApproachTarget) else 0
+            if release_on_solid:
+                # Explicit calibration-only shortcut: the first solid hit is the
+                # release signal, even when the fish center is off-center.
+                # Ordinary independent casts keep the shared gate below; dashed
+                # or miss rechecks fall through to the aim loop.
+                confirmed_target = _TrackedFish.from_live(nearby, now_t)
                 runtime.log(
-                    f"复核锁定偏离 {edge_dist:.0f}px，超过直接松手安全阈值 "
-                    f"{_COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET:.0f}px，未直接松手，继续收心/瞄准后再抛。",
+                    f"复核浮漂状态=实线（hit），停止校准并松手抛竿（鱼影偏离落点中心 {final_edge_dist:.0f}px）。",
                     detail=True,
                 )
-                return _RecheckContinue(
-                    phase=_ApproachTarget(target=reached_target, clamped_streak=clamped_streak),
-                    ret=recheck_ret,
-                    now_t=now_t,
-                    sleep_s=None,
+            else:
+                full_pond_move = isinstance(servo, _ReticleServo) and servo.full_pond_move
+                pond_lead = _pond_intercept(servo, tracked) if predictive_lead and tracked else None
+                if full_pond_move and pond_lead is None:
+                    pond_lead = (0.0, 0.0)
+                skipped_moving = False
+                nudge_vec: tuple[float, float] | None = None
+                if isinstance(servo, _AdaptiveReticleServo):
+                    # Keep the adaptive strategy's single, bounded correction on the observed fish.
+                    if center_nudges_done == 0 and edge_dist >= 28.0:
+                        isolated = sum(math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= 125 for f in recheck_fish) == 1
+                        step = servo.center_step(
+                            (edge_x, edge_y), drift=drift, isolated=isolated,
+                            ordinary=not require_gold and not nearby.is_gold and quality_policy == "all",
+                            confidence=_ai_conf_of(nearby) or 0.0,
+                        )
+                        nudge_vec = (edge_x * step, edge_y * step)
+                else:
+                    nudge_vec, _step_frac, skipped_moving = _plan_verified_center_nudge(
+                        edge_x,
+                        edge_y,
+                        tracked=tracked,
+                        center_nudges_done=center_nudges_done,
+                        predictive_lead=predictive_lead,
+                        pond_lead=pond_lead,
+                        full_pond_move=full_pond_move,
+                        view_scale=capture_view_scale(runtime),
+                        first_min_offset=center_min_offset,
+                        second_min_offset=center_second_min_offset,
+                    )
+                unsafe_release = (
+                    edge_dist >= _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET
+                    and not skipped_moving
+                    and not (
+                        full_pond_move
+                        and _ref_dist(edge_x, edge_y, capture_view_scale(runtime)) <= _POND_RELEASE_TOLERANCE_PX
+                    )
                 )
-            confirmed_target = _TrackedFish.from_live(nearby, now_t)
+                if (
+                    nudge_vec is not None
+                    and not isinstance(phase, _MicroProbing)
+                    and servo.is_clamped(recheck_ret, bg_shift=move_bg)
+                ):
+                    # The solid ring is locked but the reticle is stuck (screen-edge
+                    # clamp): another calibration would only spin until the aim
+                    # deadline. Release on this already-solid lock instead only when
+                    # the offset is still within the safe release radius. A larger
+                    # offset must keep aiming so the clamp timeout can cancel the
+                    # cast instead of releasing far off-center. Never use the probe
+                    # phase for this shortcut: its deliberate probe move leaves a
+                    # stale response sample that would otherwise skip the first
+                    # recenter and release an off-center lock before the fish's
+                    # turn can be observed.
+                    if not unsafe_release:
+                        runtime.log(
+                            f"复核实线锁定但落点疑似移动受限（偏离 {edge_dist:.0f}px），跳过收心，直接松手抛竿。",
+                            detail=True,
+                        )
+                    nudge_vec = None
+                if skipped_moving:
+                    runtime.log(f"复核仍锁定移动鱼（偏离 {edge_dist:.0f}px），跳过收心。", detail=True)
+                if (
+                    nudge_vec is not None
+                    and (
+                        not skip_center_nudge
+                        or (unsafe_release and not isinstance(phase, _MicroProbing))
+                    )
+                    and monotonic_fn() + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
+                ):
+                    next_phase = _ApproachTarget(target=tracked or _TrackedFish.from_live(nearby, captured_at))
+                    limit_time = getattr(servo, "limit_time", None)
+                    if callable(limit_time):
+                        limit_time(aim_deadline - monotonic_fn())
+                    if full_pond_move:
+                        dx, dy = servo.approach_move(
+                            recheck_ret, recheck_ret.cx + nudge_vec[0], recheck_ret.cy + nudge_vec[1],
+                            edge_dist, center=True,
+                        )
+                    else:
+                        dx = round(nudge_vec[0] * servo.gain_x)
+                        dy = round(nudge_vec[1] * servo.gain_y)
+                    chunk_budget = getattr(servo, "chunk_budget", 1.0)
+                    chunks_x = chunks_y = chunk_budget
+                    settle_s = center_nudge_settle_s
+                    if isinstance(servo, _AdaptiveReticleServo):
+                        servo.clear_history()
+                        chunks_x = min(chunks_x, 3 if servo.x.ready else 1)
+                        chunks_y = min(chunks_y, 5 if servo.y.ready else 1)
+                        settle_s = servo.profile.settle_s
+                        if abs(dx) > 460 or abs(dy) > 260:
+                            settle_s = max(0.115, settle_s)
+                    dx = int(max(-460 * chunks_x, min(460 * chunks_x, dx)))
+                    dy = int(max(-260 * chunks_y, min(260 * chunks_y, dy)))
+                    send_split = getattr(servo, "send_split", None)
+                    if callable(send_split):
+                        sent = send_split(
+                            runtime.controller, recheck_ret, dx, dy, move_fn=move_fn, near=True,
+                            between_chunks=lambda: runtime.sleep(_CAST_CHUNK_GAP_S),
+                        )
+                    else:
+                        servo.send_single(runtime.controller, recheck_ret, int(dx), int(dy), move_fn=move_fn)
+                        sent = (dx, dy)
+                    if sent == (0, 0):
+                        if not unsafe_release:
+                            evidence.record_hit(frame, recheck_ret)
+                            return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=next_phase.target)
+                    else:
+                        if pond_lead is not None and pond_lead != (0.0, 0.0):
+                            runtime.log(
+                                f"预判快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
+                                f"({pond_lead[0]:.1f},{pond_lead[1]:.1f})px，微调后重新确认。", detail=True,
+                            )
+                        elif pond_lead is None and tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
+                            runtime.log(
+                                f"抛竿前收心（移动鱼）：偏离 {edge_dist:.0f}px，带提前量微调后重新确认。",
+                                detail=True,
+                            )
+                        else:
+                            runtime.log(
+                                f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px（第 {center_nudges_done + 1} 次），微调后重新确认。",
+                                detail=True,
+                            )
+                        if (
+                            isinstance(sent, tuple)
+                            and len(sent) == 2
+                            and isinstance(sent[0], (int, float))
+                            and isinstance(sent[1], (int, float))
+                        ):
+                            exp_dx = (sent[0] / servo.gain_x) if servo.gain_x > 1e-6 else nudge_vec[0]
+                            exp_dy = (sent[1] / servo.gain_y) if servo.gain_y > 1e-6 else nudge_vec[1]
+                        else:
+                            exp_dx, exp_dy = nudge_vec
+                        expected_landing_xy = (
+                            int(round(recheck_ret.cx + exp_dx)),
+                            int(round(recheck_ret.cy + exp_dy)),
+                        )
+                        return _RecheckContinue(
+                            phase=next_phase,
+                            ret=recheck_ret,
+                            now_t=now_t,
+                            sleep_s=settle_s,
+                            center_nudge_used=True,
+                            expected_landing_xy=expected_landing_xy,
+                        )
+                if unsafe_release:
+                    reached_target = tracked or _TrackedFish.from_live(nearby, captured_at)
+                    clamped_streak = phase.clamped_streak if isinstance(phase, _ApproachTarget) else 0
+                    runtime.log(
+                        f"复核锁定偏离 {edge_dist:.0f}px，超过直接松手安全阈值 "
+                        f"{_COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET:.0f}px，未直接松手，继续收心/瞄准后再抛。",
+                        detail=True,
+                    )
+                    return _RecheckContinue(
+                        phase=_ApproachTarget(target=reached_target, clamped_streak=clamped_streak),
+                        ret=recheck_ret,
+                        now_t=now_t,
+                        sleep_s=None,
+                    )
+                confirmed_target = _TrackedFish.from_live(nearby, now_t)
         if isinstance(servo, _AdaptiveReticleServo):
             offset = f"{nearby.cx - anchor[0]:.0f},{nearby.cy - anchor[1]:.0f}" if nearby else "未检出"
             runtime.log(f"自适应松手复核：落点 {anchor}，鱼影相对中心 ({offset})，帧间漂移 {drift:.1f}px。", detail=True)
@@ -1057,11 +1078,18 @@ def _confirm_verified_hit(
         if tracking:
             runtime.log("鱼影预判跳过：复核无连续目标或落点漂移过大。", detail=True)
         servo.clear_history()
+    unconfirmed_edge_px = (
+        math.hypot(nearby.cx - anchor[0], nearby.cy - anchor[1])
+        if nearby is not None
+        else None
+    )
     return _RecheckContinue(
         phase=next_phase,
         ret=recheck_ret,
         now_t=next_now,
         sleep_s=0.065 if recheck_ret is None else None,
+        reason="recheck_unconfirmed",
+        edge_px=unconfirmed_edge_px,
     )
 
 

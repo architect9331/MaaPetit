@@ -96,3 +96,21 @@ def view_gain_filename(
         raise ValueError(f"Unsupported cast-aim view sector: {sector}")
     width, height = content_size
     return f"view-{mode}-{int(width)}x{int(height)}-{sector}.json"
+
+
+def local_gain_filename(
+    mode: str,
+    content_size: tuple[int, int],
+    sector: str | None = None,
+) -> str:
+    """Name a local-gain table; ``sector=None`` keeps the legacy centre file.
+
+    Direction-bearing casts must use a per-sector file: the legacy unscoped
+    table may contain mixed observations from several camera directions.  The
+    unscoped name is retained only for the centre dead-zone / no-target path.
+    """
+    if sector is not None and sector not in VIEW_SECTORS:
+        raise ValueError(f"Unsupported cast-aim local-gain sector: {sector}")
+    width, height = content_size
+    stem = f"local-{mode}-{int(width)}x{int(height)}"
+    return f"{stem}.json" if sector is None else f"{stem}-{sector}.json"

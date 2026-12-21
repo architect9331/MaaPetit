@@ -11,7 +11,7 @@ aiming straight at the fish.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 import heapq
 import json
@@ -23,6 +23,7 @@ from typing import Iterable
 
 import numpy as np
 
+from maapetit.agent.cast_aim_calibration import CalibrationAudit
 from maapetit.agent.cast_aim_defaults import ContentSize, default_reach_spec
 
 REACH_CACHE_VERSION = 1
@@ -38,6 +39,63 @@ ELLIPSE_EPSILON = 1e-9
 
 Point = tuple[float, float]
 Endpoint = tuple[str, float, float]
+
+
+def _reach_res(content_size: object) -> list[int] | None:
+    if isinstance(content_size, (list, tuple)) and len(content_size) == 2:
+        try:
+            return [int(content_size[0]), int(content_size[1])]
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _reach_key(mode: object, content_size: object) -> str:
+    res = _reach_res(content_size)
+    if res is None:
+        return f"reach-{mode}.json"
+    return f"reach-{mode}-{res[0]}x{res[1]}.json"
+
+
+def _reach_summary(reach: CastAimReachMap) -> dict[str, object]:
+    ellipse = reach.ellipse
+    summary: dict[str, object] = {
+        "key": _reach_key(reach.mode, reach.content_size),
+        "mode": reach.mode,
+        "res": _reach_res(reach.content_size),
+        "src": reach.source,
+        "player_center": list(reach.player_center),
+        "anchor": list(reach.anchor),
+        "endpoints": [[name, x, y] for name, x, y in reach.endpoints],
+        "endpoints_n": len(reach.endpoints),
+        "hull_n": len(reach.hull),
+        "inner_radius": reach.inner_radius,
+        "outer_model": "ellipse" if ellipse is not None else "fan",
+        "valid": reach.valid,
+    }
+    if ellipse is not None:
+        summary["ellipse"] = {
+            "center": list(ellipse.center),
+            "radius_x": ellipse.radius_x,
+            "radius_y": ellipse.radius_y,
+            "angle": ellipse.angle,
+        }
+    return summary
+
+
+def _safe_reach_summary(reach: CastAimReachMap) -> dict[str, object]:
+    try:
+        return _reach_summary(reach)
+    except Exception:
+        return {}
+
+
+def _audit_payload(*layers: dict[str, object]) -> dict[str, object]:
+    """Merge audit field layers so summary keys override base fields once."""
+    payload: dict[str, object] = {}
+    for layer in layers:
+        payload.update(layer)
+    return payload
 
 
 @dataclass(frozen=True)
@@ -72,7 +130,11 @@ class ReachEllipse:
         return radius <= inset + ELLIPSE_EPSILON
 
 
-def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
+def fit_reach_ellipse(
+    endpoints: Iterable[Point],
+    *,
+    audit: CalibrationAudit | None = None,
+) -> ReachEllipse | None:
     """Fit a general conic ellipse to measured outer boundary points.
 
     Returns ``None`` for too few/duplicate points, a non-elliptic conic, a
@@ -81,14 +143,26 @@ def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
     the convex-fan model.
     """
     samples = [(float(x), float(y)) for x, y in endpoints]
+    if audit is not None:
+        def _emit(ok: bool, reason: str, **fields: object) -> None:
+            audit.emit(
+                "ellipse_fit",
+                **_audit_payload({"ok": ok, "reason": reason, "points_n": len(samples)}, fields),
+            )
+    else:
+        def _emit(ok: bool, reason: str, **fields: object) -> None:
+            return None
     if len(samples) < ELLIPSE_MIN_POINTS or len(set(samples)) < ELLIPSE_MIN_POINTS:
+        _emit(False, "too_few_points", unique_n=len(set(samples)))
         return None
     if not all(math.isfinite(x) and math.isfinite(y) for x, y in samples):
+        _emit(False, "non_finite_point")
         return None
     mean_x = sum(x for x, _ in samples) / len(samples)
     mean_y = sum(y for _, y in samples) / len(samples)
     scale = max(math.hypot(x - mean_x, y - mean_y) for x, y in samples)
     if not math.isfinite(scale) or scale <= 0.0:
+        _emit(False, "degenerate_scale", scale=scale)
         return None
     design = np.array(
         [
@@ -106,34 +180,53 @@ def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
     )
     try:
         _u, singular, vt = np.linalg.svd(design)
-    except np.linalg.LinAlgError:
+    except np.linalg.LinAlgError as exc:
+        _emit(False, "svd_failed", exc=type(exc).__name__)
         return None
     if singular.size == 0 or not np.isfinite(singular).all() or float(singular[0]) <= 0.0:
+        _emit(
+            False,
+            "singular_values",
+            singular_n=int(singular.size),
+            singular_max=float(singular[0]) if singular.size else None,
+        )
         return None
     coefficients = vt[-1]
     if not np.isfinite(coefficients).all():
+        _emit(False, "non_finite_coefficients")
         return None
     a, b, c, d, e, f = (float(value) for value in coefficients)
     quad = np.array([[a, b / 2.0], [b / 2.0, c]], dtype=np.float64)
     try:
         eigenvalues, eigenvectors = np.linalg.eigh(quad)
-    except np.linalg.LinAlgError:
+    except np.linalg.LinAlgError as exc:
+        _emit(False, "eigh_failed", exc=type(exc).__name__)
         return None
     lam_low, lam_high = float(eigenvalues[0]), float(eigenvalues[1])
     if not (math.isfinite(lam_low) and math.isfinite(lam_high)):
+        _emit(False, "non_finite_eigenvalues", eigenvalues=[lam_low, lam_high])
         return None
     if lam_low * lam_high <= 0.0:
+        _emit(
+            False,
+            "not_ellipse",
+            eigenvalues=[lam_low, lam_high],
+            product=lam_low * lam_high,
+        )
         return None
     try:
         center_norm = np.linalg.solve(quad * 2.0, np.array([-d, -e], dtype=np.float64))
-    except np.linalg.LinAlgError:
+    except np.linalg.LinAlgError as exc:
+        _emit(False, "center_solve_failed", exc=type(exc).__name__)
         return None
     center_x_n, center_y_n = float(center_norm[0]), float(center_norm[1])
     if not (math.isfinite(center_x_n) and math.isfinite(center_y_n)):
+        _emit(False, "non_finite_center", center_norm=[center_x_n, center_y_n])
         return None
     constant = float(center_norm @ quad @ center_norm) - f
     ratios = (constant / lam_low, constant / lam_high)
     if not all(math.isfinite(ratio) and ratio > 0.0 for ratio in ratios):
+        _emit(False, "invalid_axes", ratios=list(ratios), constant=constant)
         return None
     axes = (math.sqrt(ratios[0]), math.sqrt(ratios[1]))
     major_index = 0 if axes[0] >= axes[1] else 1
@@ -142,10 +235,27 @@ def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
     major_axis_px = axes[major_index] * scale
     minor_axis_px = axes[1 - major_index] * scale
     if not (math.isfinite(major_axis_px) and math.isfinite(minor_axis_px)):
+        _emit(False, "non_finite_axes", major_axis_px=major_axis_px, minor_axis_px=minor_axis_px)
         return None
     if minor_axis_px < ELLIPSE_MIN_AXIS_PX:
+        _emit(
+            False,
+            "minor_axis_too_small",
+            major_axis_px=major_axis_px,
+            minor_axis_px=minor_axis_px,
+            min_axis_px=ELLIPSE_MIN_AXIS_PX,
+        )
         return None
-    if major_axis_px / minor_axis_px > ELLIPSE_MAX_ASPECT:
+    aspect = major_axis_px / minor_axis_px
+    if aspect > ELLIPSE_MAX_ASPECT:
+        _emit(
+            False,
+            "aspect_too_large",
+            major_axis_px=major_axis_px,
+            minor_axis_px=minor_axis_px,
+            aspect=aspect,
+            max_aspect=ELLIPSE_MAX_ASPECT,
+        )
         return None
     ellipse = ReachEllipse(
         center=(mean_x + center_x_n * scale, mean_y + center_y_n * scale),
@@ -154,8 +264,30 @@ def fit_reach_ellipse(endpoints: Iterable[Point]) -> ReachEllipse | None:
         angle=angle,
     )
     for x, y in samples:
-        if abs(ellipse.normalized_radius(x, y) - 1.0) > ELLIPSE_MAX_RESIDUAL:
+        residual = abs(ellipse.normalized_radius(x, y) - 1.0)
+        if residual > ELLIPSE_MAX_RESIDUAL:
+            _emit(
+                False,
+                "residual_too_large",
+                center=list(ellipse.center),
+                radius_x=ellipse.radius_x,
+                radius_y=ellipse.radius_y,
+                angle=ellipse.angle,
+                residual=residual,
+                max_residual=ELLIPSE_MAX_RESIDUAL,
+                sample=[x, y],
+            )
             return None
+    _emit(
+        True,
+        "ok",
+        center=list(ellipse.center),
+        radius_x=ellipse.radius_x,
+        radius_y=ellipse.radius_y,
+        angle=ellipse.angle,
+        aspect=aspect,
+        scale=scale,
+    )
     return ellipse
 
 
@@ -194,6 +326,7 @@ class CastAimReachMap:
     anchor: Point
     endpoints: tuple[Endpoint, ...]
     source: str = "measured"
+    _audit: CalibrationAudit | None = field(default=None, compare=False, repr=False, hash=False)
 
     @cached_property
     def hull(self) -> tuple[Point, ...]:
@@ -201,24 +334,96 @@ class CastAimReachMap:
 
     @cached_property
     def inner_radius(self) -> float:
-        return math.hypot(self.anchor[0] - self.player_center[0], self.anchor[1] - self.player_center[1])
+        """Radius of the unreachable inner hole around the player centre.
+
+        The calibration anchor lies on the inner edge, but every measured
+        outer endpoint is also known reachable.  On a non-radial fan (for
+        example after content scaling) an endpoint can be closer to the
+        player centre than the anchor; using the anchor radius alone would
+        then reject a point the calibration actually reached.  Keep the hole
+        inside the nearest reachable measurement instead.  Boundary equality
+        remains reachable because ``is_reachable`` rejects strictly inside
+        ``inner_radius + inner_margin``.
+        """
+        distances = [
+            math.hypot(self.anchor[0] - self.player_center[0], self.anchor[1] - self.player_center[1])
+        ]
+        distances.extend(
+            math.hypot(x - self.player_center[0], y - self.player_center[1])
+            for _name, x, y in self.endpoints
+        )
+        return min(distances)
 
     @cached_property
     def ellipse(self) -> ReachEllipse | None:
         """Fitted outer boundary, or ``None`` to use the convex-fan fallback."""
-        ellipse = fit_reach_ellipse((x, y) for _name, x, y in self.endpoints)
+        ellipse = fit_reach_ellipse(
+            ((x, y) for _name, x, y in self.endpoints),
+            audit=self._audit,
+        )
         if ellipse is None:
             return None
         width, height = self.content_size
         if not (0.0 <= ellipse.center[0] <= width and 0.0 <= ellipse.center[1] <= height):
+            if self._audit is not None:
+                self._audit.emit(
+                    "ellipse_validate",
+                    ok=False,
+                    reason="center_out_of_bounds",
+                    center=ellipse.center,
+                    radius_x=ellipse.radius_x,
+                    radius_y=ellipse.radius_y,
+                    angle=ellipse.angle,
+                    res=[width, height],
+                )
             return None
-        # The unreachable hole is anchored at the player centre and its edge
-        # passes through the calibration anchor; both must stay in the outer
-        # boundary for the annular model to make sense.
-        if ellipse.normalized_radius(*self.player_center) > 1.0 + ELLIPSE_EPSILON:
+        # The unreachable hole is centred on the player centre and bounded by
+        # the nearest reachable measurement; both it and the calibration
+        # anchor must stay inside the outer boundary for the annular model to
+        # make sense.
+        player_radius = ellipse.normalized_radius(*self.player_center)
+        if player_radius > 1.0 + ELLIPSE_EPSILON:
+            if self._audit is not None:
+                self._audit.emit(
+                    "ellipse_validate",
+                    ok=False,
+                    reason="player_center_outside",
+                    center=ellipse.center,
+                    radius_x=ellipse.radius_x,
+                    radius_y=ellipse.radius_y,
+                    angle=ellipse.angle,
+                    normalized_radius=player_radius,
+                    player_center=self.player_center,
+                )
             return None
-        if ellipse.normalized_radius(*self.anchor) > 1.0 + ELLIPSE_EPSILON:
+        anchor_radius = ellipse.normalized_radius(*self.anchor)
+        if anchor_radius > 1.0 + ELLIPSE_EPSILON:
+            if self._audit is not None:
+                self._audit.emit(
+                    "ellipse_validate",
+                    ok=False,
+                    reason="anchor_outside",
+                    center=ellipse.center,
+                    radius_x=ellipse.radius_x,
+                    radius_y=ellipse.radius_y,
+                    angle=ellipse.angle,
+                    normalized_radius=anchor_radius,
+                    player_center_radius=player_radius,
+                    anchor=self.anchor,
+                )
             return None
+        if self._audit is not None:
+            self._audit.emit(
+                "ellipse_validate",
+                ok=True,
+                reason="ok",
+                center=ellipse.center,
+                radius_x=ellipse.radius_x,
+                radius_y=ellipse.radius_y,
+                angle=ellipse.angle,
+                player_center_radius=player_radius,
+                anchor_radius=anchor_radius,
+            )
         return ellipse
 
     @property
@@ -276,32 +481,39 @@ class CastAimReachMap:
         }
 
     @classmethod
-    def from_dict(cls, raw: object) -> CastAimReachMap | None:
+    def _parse_reach_map(
+        cls, raw: object
+    ) -> tuple[CastAimReachMap | None, str, dict[str, object]]:
         if not isinstance(raw, dict):
-            return None
+            return None, "not_dict", {}
         try:
-            if raw.get("version") != REACH_CACHE_VERSION or raw.get("kind") != REACH_CACHE_KIND:
-                return None
+            version = raw.get("version")
+            kind = raw.get("kind")
+            if version != REACH_CACHE_VERSION or kind != REACH_CACHE_KIND:
+                return None, "bad_header", {
+                    "version": version if type(version) is int else None,
+                    "kind": kind if isinstance(kind, str) else None,
+                }
             mode = raw.get("mode")
             if not isinstance(mode, str) or mode not in ("coastal", "pond"):
-                return None
+                return None, "bad_mode", {}
             size = raw.get("content_size")
             if not isinstance(size, list) or len(size) != 2:
-                return None
+                return None, "bad_content_size", {}
             content_size = (int(_number(size[0])), int(_number(size[1])))
             pc = raw.get("player_center")
             anchor = raw.get("anchor")
             if not (isinstance(pc, list) and len(pc) == 2 and isinstance(anchor, list) and len(anchor) == 2):
-                return None
+                return None, "bad_point_shape", {}
             player_center = (_number(pc[0]), _number(pc[1]))
             anchor_xy = (_number(anchor[0]), _number(anchor[1]))
             raw_endpoints = raw.get("endpoints")
             if not isinstance(raw_endpoints, list):
-                return None
+                return None, "bad_endpoints_shape", {}
             endpoints: list[Endpoint] = []
             for item in raw_endpoints:
                 if not isinstance(item, list) or len(item) != 3:
-                    return None
+                    return None, "bad_endpoint_shape", {}
                 endpoints.append((str(item[0]), _number(item[1]), _number(item[2])))
             result = cls(
                 mode=mode,
@@ -312,45 +524,87 @@ class CastAimReachMap:
                 source=str(raw.get("source") or "measured"),
             )
             if not result.valid:
-                return None
+                return None, "invalid_map", {
+                    "hull_n": len(result.hull),
+                    "inner_radius": result.inner_radius,
+                    "endpoints_n": len(result.endpoints),
+                }
             if not (0 <= anchor_xy[0] <= content_size[0] and 0 <= anchor_xy[1] <= content_size[1]):
-                return None
+                return None, "anchor_out_of_bounds", {
+                    "anchor": [anchor_xy[0], anchor_xy[1]],
+                    "cached_res": list(content_size),
+                }
             for _name, x, y in result.endpoints:
                 if not (0 <= x <= content_size[0] and 0 <= y <= content_size[1]):
-                    return None
-            return result
+                    return None, "endpoint_out_of_bounds", {
+                        "endpoint": [_name, x, y],
+                        "cached_res": list(content_size),
+                    }
+            return result, "ok", {}
+        except (TypeError, ValueError, RecursionError):
+            return None, "parse_error", {}
+
+    @classmethod
+    def from_dict(cls, raw: object) -> CastAimReachMap | None:
+        try:
+            result, _reason, _fields = cls._parse_reach_map(raw)
         except (TypeError, ValueError, RecursionError):
             return None
+        return result
 
 
-def default_reach(mode: str, content_size: tuple[int, int] | None) -> CastAimReachMap | None:
+def default_reach(
+    mode: str,
+    content_size: tuple[int, int] | None,
+    *,
+    audit: CalibrationAudit | None = None,
+) -> CastAimReachMap | None:
+    def _emit(ok: bool, reason: str, **fields: object) -> None:
+        if audit is not None:
+            audit.emit(
+                "reach_default",
+                **_audit_payload(
+                    {"ok": ok, "reason": reason, "mode": mode, "res": _reach_res(content_size)},
+                    fields,
+                ),
+            )
+
     if content_size is None:
+        _emit(False, "no_resolution")
         return None
     spec = default_reach_spec(mode, content_size)
     if spec is None:
+        _emit(False, "no_spec")
         return None
     try:
         pc = spec.get("player_center")
         anchor = spec.get("anchor")
         raw_endpoints = spec.get("endpoints")
         if not (isinstance(pc, tuple) and len(pc) == 2 and isinstance(anchor, tuple) and len(anchor) == 2):
+            _emit(False, "invalid_spec", stage="player_center_anchor")
             return None
         if not isinstance(raw_endpoints, tuple):
+            _emit(False, "invalid_spec", stage="endpoints_shape", endpoints_type=type(raw_endpoints).__name__)
             return None
         endpoints: list[Endpoint] = []
         for item in raw_endpoints:
             if not isinstance(item, tuple) or len(item) != 3:
+                _emit(False, "invalid_spec", stage="endpoint_item", endpoints_n=len(endpoints))
                 return None
             endpoints.append((str(item[0]), _number(item[1]), _number(item[2])))
-        return CastAimReachMap(
+        result = CastAimReachMap(
             mode=mode,
             content_size=content_size,
             player_center=(_number(pc[0]), _number(pc[1])),
             anchor=(_number(anchor[0]), _number(anchor[1])),
             endpoints=tuple(endpoints),
             source=str(spec.get("source") or "builtin"),
+            _audit=audit,
         )
-    except (TypeError, ValueError, KeyError):
+        _emit(True, "builtin", **_safe_reach_summary(result))
+        return result
+    except (TypeError, ValueError, KeyError) as exc:
+        _emit(False, "exception", exc=type(exc).__name__)
         return None
 
 
@@ -362,8 +616,17 @@ def reach_from_calibration(
     *,
     player_center: Point = (640.0, 420.0),
     source: str = "measured",
+    audit: CalibrationAudit | None = None,
 ) -> CastAimReachMap | None:
+    def _emit(ok: bool, reason: str, **fields: object) -> None:
+        if audit is not None:
+            audit.emit(
+                "reach_build",
+                **_audit_payload({"ok": ok, "reason": reason, "res": _reach_res(content_size)}, fields),
+            )
+
     if anchor is None:
+        _emit(False, "anchor_missing", player_center=list(player_center), src=source)
         return None
     try:
         result = CastAimReachMap(
@@ -373,9 +636,15 @@ def reach_from_calibration(
             anchor=(float(anchor[0]), float(anchor[1])),
             endpoints=tuple((str(n), float(x), float(y)) for n, x, y in endpoints),
             source=source,
+            _audit=audit,
         )
-        return result if result.valid else None
-    except (TypeError, ValueError):
+        if not result.valid:
+            _emit(False, "invalid_map", **_safe_reach_summary(result))
+            return None
+        _emit(True, "ok", **_safe_reach_summary(result))
+        return result
+    except (TypeError, ValueError) as exc:
+        _emit(False, "exception", exc=type(exc).__name__, src=source)
         return None
 
 
@@ -400,20 +669,83 @@ class CastAimReachStore:
             )
         self.path = Path(path)
 
-    def load(self) -> CastAimReachMap | None:
+    def load(self, *, audit: CalibrationAudit | None = None) -> CastAimReachMap | None:
+        def _emit(ok: bool, reason: str, **fields: object) -> None:
+            if audit is not None:
+                audit.emit(
+                    "reach_cache_load",
+                    **_audit_payload(
+                        {
+                            "ok": ok,
+                            "reason": reason,
+                            "key": self.path.name,
+                            "mode": self.mode,
+                            "res": list(self.content_size),
+                        },
+                        fields,
+                    ),
+                )
+
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            _emit(False, "missing")
             return None
-        result = CastAimReachMap.from_dict(raw)
+        except OSError:
+            _emit(False, "unreadable")
+            return None
+        except RecursionError:
+            _emit(False, "recursion")
+            return None
+        except ValueError:
+            _emit(False, "bad_encoding")
+            return None
+        try:
+            raw = json.loads(text)
+        except RecursionError:
+            _emit(False, "recursion")
+            return None
+        except ValueError:
+            _emit(False, "bad_json")
+            return None
+        result, parse_reason, parse_fields = CastAimReachMap._parse_reach_map(raw)
         if result is None:
+            _emit(False, parse_reason, **parse_fields)
             return None
-        if result.mode != self.mode or result.content_size != self.content_size:
+        if result.mode != self.mode:
+            _emit(False, "mode_mismatch", cached_mode=result.mode, cached_res=list(result.content_size))
             return None
+        if result.content_size != self.content_size:
+            _emit(False, "size_mismatch", cached_mode=result.mode, cached_res=list(result.content_size))
+            return None
+        _emit(True, "hit", **_safe_reach_summary(result))
         return result
 
-    def save(self, reach: CastAimReachMap) -> bool:
-        if reach.mode != self.mode or reach.content_size != self.content_size or not reach.valid:
+    def save(self, reach: CastAimReachMap, *, audit: CalibrationAudit | None = None) -> bool:
+        def _emit(ok: bool, reason: str, **fields: object) -> None:
+            if audit is not None:
+                audit.emit(
+                    "reach_cache_save",
+                    **_audit_payload(
+                        {
+                            "ok": ok,
+                            "reason": reason,
+                            "key": self.path.name,
+                            "mode": self.mode,
+                            "res": list(self.content_size),
+                        },
+                        fields,
+                    ),
+                )
+
+        if reach.mode != self.mode:
+            _emit(False, "mode_mismatch", reach_mode=reach.mode, src=reach.source)
+            return False
+        if reach.content_size != self.content_size:
+            _emit(False, "size_mismatch", reach_res=list(reach.content_size), src=reach.source)
+            return False
+        if not reach.valid:
+            _emit(False, "invalid_map", src=reach.source)
             return False
         tmp: Path | None = None
         try:
@@ -423,8 +755,13 @@ class CastAimReachStore:
                 json.dump(reach.to_dict(), stream, ensure_ascii=False, allow_nan=False)
             os.replace(tmp, self.path)
             tmp = None
+            _emit(True, "written", src=reach.source)
             return True
-        except (OSError, ValueError):
+        except OSError as exc:
+            _emit(False, "os_error", src=reach.source, exc=type(exc).__name__)
+            return False
+        except ValueError as exc:
+            _emit(False, "value_error", src=reach.source, exc=type(exc).__name__)
             return False
         finally:
             if tmp is not None:

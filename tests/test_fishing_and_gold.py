@@ -483,11 +483,36 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
         self.assertTrue(independent.direct_first_move)
         self.assertTrue(independent.verify_fish_before_release)
         self.assertFalse(independent.predictive_lead)
+        self.assertEqual(independent.default_bite_timeout_s, 20.0)
+        self.assertIsNone(flick.default_bite_timeout_s)
+        self.assertIsNone(recheck.default_bite_timeout_s)
 
         # Previously saved Classic / unknown selections fall back to the default strategy.
         self.assertEqual(resolve_coastal_cast_strategy("classic"), flick)
         fallback = resolve_coastal_cast_strategy("future_removed_strategy")
         self.assertEqual(fallback, flick)
+
+    def test_coastal_bite_timeout_prefers_explicit_params_with_independent_default(self) -> None:
+        for strategy, params, expected in (
+            ("flick_cast", {}, 18.0),
+            ("independent_reticle", {}, 20.0),
+            ("unknown", {}, 18.0),
+            ("independent_reticle", {"bite_timeout": 20.0}, 20.0),
+            ("independent_reticle", {"bite_timeout": 15.0}, 15.0),
+            ("independent_reticle", {"bite_timeout": 40.0}, 40.0),
+            ("independent_reticle", {"auto_eat": False}, 20.0),
+            ("flick_cast", {"bite_timeout": 20.0}, 20.0),
+            ("flick_cast", {"bite_timeout": 99.0}, 40.0),
+            ("independent_reticle", {"bite_timeout": 99.0}, 40.0),
+            ("independent_reticle", {"bite_timeout": 2.0}, 8.0),
+            ("independent_reticle", {"bite_timeout": "12"}, 12.0),
+            ("flick_cast", {"bite_timeout": "20"}, 20.0),
+        ):
+            with self.subTest(strategy=strategy, params=params):
+                self.assertEqual(cf_mod._coastal_bite_timeout_s(params, strategy), expected)
+        for bad in ({"bite_timeout": "not-a-number"}, {"bite_timeout": None}):
+            with self.subTest(bad=bad), self.assertRaises((TypeError, ValueError)):
+                cf_mod._coastal_bite_timeout_s(bad, "independent_reticle")
 
     def test_coastal_cast_strategy_config_pipeline_and_i18n_wired(self) -> None:
         import json
@@ -525,6 +550,7 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
 
         default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
         self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
+        self.assertNotIn("bite_timeout", default_param)
 
     def test_fishing_select_cases_override_only_their_own_parameter(self) -> None:
         import json

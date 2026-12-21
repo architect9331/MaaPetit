@@ -239,3 +239,5 @@ class AimResult:
     target_is_gold: bool = False
     #: perf_counter timestamp at the mouse release that actually cast this line (None for cancels).
     released_at: float | None = None
+    #: v2 aim timeout classification, carried for log wording only (None on legacy/hit paths).
+    timeout_class: str | None = None

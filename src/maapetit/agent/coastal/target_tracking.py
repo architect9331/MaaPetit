@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from itertools import count
 import math
 import statistics
 
@@ -233,6 +234,9 @@ def _ai_conf_of(fish: FishShadow) -> float | None:
     return None
 
 
+_FISH_ID_SEQ = count(1)
+
+
 @dataclass(frozen=True)
 class _TrackedFish:
     """Immutable snapshot of the active aiming target, velocity estimate, and sync state."""
@@ -270,6 +274,10 @@ class _TrackedFish:
         default=None, compare=False, repr=False
     )
     turn_detected: bool = False
+    # Diagnostic-only identity: stable for the lifetime of one tracked target
+    # and copied through updates/shifts; never read by aiming or learning logic.
+    fish_id: int = field(default=0, compare=False)
+    audit_at: float = field(default=0.0, compare=False, repr=False)
 
     @classmethod
     def from_initial(cls, fish: FishShadow, now: float) -> _TrackedFish:
@@ -284,6 +292,7 @@ class _TrackedFish:
             last_seen_at=now,
             first_live_snap=True,
             live_synced=False,
+            fish_id=next(_FISH_ID_SEQ),
         )
 
     @classmethod
@@ -300,6 +309,7 @@ class _TrackedFish:
             first_live_snap=False,
             live_synced=True,
             detection=fish,
+            fish_id=next(_FISH_ID_SEQ),
         )
 
     def updated_from_match(
@@ -408,6 +418,8 @@ class _TrackedFish:
             turn_streak=turn_streak,
             turn_reference=turn_reference,
             turn_detected=turn_detected,
+            fish_id=self.fish_id,
+            audit_at=self.audit_at,
         )
 
     def with_cleared_velocity(self) -> _TrackedFish:

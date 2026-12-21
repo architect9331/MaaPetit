@@ -36,6 +36,7 @@ from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan, posit
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.time_budget import timed
+from maapetit.agent.task_control import task_time
 from .settings import (
     SHORE_APPROACH_CLOSE_FISH_PX,
     SHORE_RETURN_DONE_LINE_DIST_PX,
@@ -44,6 +45,7 @@ from .settings import (
 from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
+from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 
 def _run_confirmed_school_session(
@@ -79,6 +81,8 @@ def _run_confirmed_school_session(
     verify_fish_before_release: bool,
     predictive_lead: bool,
     motion_lead: bool = False,
+    reach_map: CastAimReachMap | None = None,
+    planner_reach_map: CastAimReachMap | None = None,
     direct_first_move: bool = False,
     fast_bite: bool = False,
     bite_timeout: float,
@@ -96,6 +100,7 @@ def _run_confirmed_school_session(
     adaptive_predict: bool = False,
     initial_water_mask_ready: bool = False,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
+    audit: _FishAudit | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     from .. import inland_lake_fishing as action
@@ -134,6 +139,8 @@ def _run_confirmed_school_session(
                     bank_aware=bank_aware,
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
+                    reach_map=reach_map,
+                    motion_lead=motion_lead,
                 )
             else:
                 approach_res = action._approach_shore_airwall(
@@ -150,10 +157,9 @@ def _run_confirmed_school_session(
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,
+                    reach_map=reach_map,
+                    motion_lead=motion_lead,
                 )
-        if runtime.stopped:
-            counters.stop_reason = "手动停止"
-            return ("stopped", next_skip_until)
         post_water = approach_res.water_mask
         land_barrier_abort = (
             approach_res.target is not None
@@ -161,6 +167,33 @@ def _run_confirmed_school_session(
                 approach_res.target, post_water, bank_aware=bank_aware,
             )
         )
+        approach_cause = ""
+        if runtime.stopped:
+            approach_cause = "stopped"
+        elif approach_res.target is None:
+            approach_cause = "no_target"
+        elif land_barrier_abort:
+            approach_cause = "land_barrier"
+        if audit is not None:
+            approximate_side = bank_side if bank_side != 0 else (1 if cur_target.cx >= 640.0 else -1)
+            audit.note_approach(
+                ok=not approach_cause,
+                moved_pulses=approach_res.moved_pulses,
+                cum_dx=approach_res.cum_dx,
+                cum_dy=approach_res.cum_dy,
+                hit_airwall=approach_res.hit_airwall,
+                keys=approach_res.keys,
+                cause=approach_cause,
+                side=approximate_side,
+                kind="water_edge" if bank_side != 0 else "shore",
+                target=audit.fish_ref(initial_target),
+                result_target=audit.fish_ref(approach_res.target),
+                land_barrier=bool(land_barrier_abort),
+                stopped=bool(runtime.stopped),
+            )
+        if runtime.stopped:
+            counters.stop_reason = "手动停止"
+            return ("stopped", next_skip_until)
         if approach_res.target is None or land_barrier_abort:
             abort_ttl = 10.0 if land_barrier_abort else 8.0
             skip_x = (
@@ -274,6 +307,9 @@ def _run_confirmed_school_session(
             knock_gate=knock_gate,
             at_shore=at_shore_now,
             bank_aware=bank_aware,
+            reach_map=reach_map,
+            planner_reach_map=planner_reach_map,
+            audit=audit,
         )
         retrying_range = False
         if outcome.status == "retry_route":
@@ -337,6 +373,17 @@ def _run_confirmed_school_session(
                             view_scale=capture_view_scale(runtime),
                         )
                     ]
+                    alt_ready, alt_reach_skipped = _filter_reach_inland_candidates(
+                        alt_ready, reach_map, motion_lead=motion_lead
+                    )
+                    if reach_map is not None:
+                        _log_reach_filtered(
+                            runtime,
+                            alt_ready,
+                            alt_reach_skipped,
+                            reach_map,
+                            stage="取消换目标",
+                        )
                     if alt_ready:
                         video_annotations.publish_fish(alt_ready, alt_ready[0])
                         with timed("confirm"):
@@ -352,6 +399,10 @@ def _run_confirmed_school_session(
                                 segment_frame=segment_frame,
                                 detect_fish_with_water=detect_fish_with_water,
                                 bank_aware=bank_aware,
+                                reach_map=reach_map,
+                                motion_lead=motion_lead,
+                                audit=audit,
+                                audit_stage="取消换目标",
                             )
                         if alt_confirmed is not None:
                             cancel_switches += 1
@@ -398,6 +449,17 @@ def _run_confirmed_school_session(
             water_mask=after_water,
             bank_aware=bank_aware,
         )
+        after_castable, after_reach_skipped = _filter_reach_inland_candidates(
+            after_castable, reach_map, motion_lead=motion_lead
+        )
+        if reach_map is not None:
+            _log_reach_filtered(
+                runtime,
+                after_castable,
+                after_reach_skipped,
+                reach_map,
+                stage="连竿补抛",
+            )
         view_scale = capture_view_scale(runtime)
         if direct_cast:
             nearby_ready = [
@@ -423,6 +485,36 @@ def _run_confirmed_school_session(
                 for f in after_castable
                 if action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
             ]
+        if audit is not None:
+            chain_selected = audit.fish_ref(nearby_ready[0]) if nearby_ready else None
+            chain_sig = (
+                "chain",
+                chained,
+                after_water is not None,
+                len(after_fishes),
+                len(after_castable),
+                len(nearby_ready),
+                len(after_reach_skipped),
+                (chain_selected or {}).get("id"),
+            )
+            audit.note_scan(
+                now=task_time.monotonic(),
+                signature=chain_sig,
+                can_scan=True,
+                detected_count=len(after_fishes),
+                castable_count=len(after_castable),
+                ready_count=len(nearby_ready),
+                detected_fish=[audit.fish_ref(f) for f in after_fishes[:3]],
+                castable_fish=[audit.fish_ref(f) for f in after_castable[:3]],
+                ready_fish=[audit.fish_ref(f) for f in nearby_ready[:3]],
+                selected=audit.fish_ref(nearby_ready[0]) if nearby_ready else None,
+                discard={"reach": len(after_reach_skipped)} if after_reach_skipped else None,
+                discard_scope="连竿补抛",
+                reason="chain_recheck" if nearby_ready else "no_ready",
+                scope="chain",
+                water_side=bank_side,
+                target_quality=target_quality,
+            )
         if not nearby_ready:
             last_standing_frame = after_cap
             last_standing_seg = (
@@ -445,6 +537,10 @@ def _run_confirmed_school_session(
                 segment_frame=segment_frame,
                 detect_fish_with_water=detect_fish_with_water,
                 bank_aware=bank_aware,
+                reach_map=reach_map,
+                motion_lead=motion_lead,
+                audit=audit,
+                audit_stage="连竿补抛",
             )
         if next_confirmed is None:
             last_standing_frame = after_cap

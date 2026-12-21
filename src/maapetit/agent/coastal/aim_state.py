@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 import numpy as np
 
 from maapetit.agent.adaptive_flick import safe_lead
+from maapetit.agent.cast_aim_prediction import format_learning_audit
 from maapetit.agent.img_types import Frame
 from maapetit.agent.flick_calibration import FlickTrial
 from maapetit.agent import video_annotations
@@ -76,6 +77,7 @@ class _AimEvidence:
     last_red_frame: Frame | None = None
     last_red_xy: tuple[int, int] | None = None
     rejected_sources: list[str] = field(default_factory=list)
+    timeout_class: str | None = None
 
     def observe_reticle(self, frame: Frame, ret: CastReticle) -> None:
         if ret.state in ("hit", "miss"):
@@ -131,6 +133,7 @@ class _AimEvidence:
             target_conf=target.conf if target is not None else None,
             target_is_gold=target.is_gold if target is not None else False,
             released_at=released_at,
+            timeout_class=self.timeout_class,
         )
 
 
@@ -219,6 +222,7 @@ def _refresh_phase_from_scan(
     current = _phase_target(phase)
     prev_clamped = phase.clamped_streak if isinstance(phase, _ApproachTarget) else 0
     snap_miss_updated = current
+    match_reason = "none"
 
     if track_coastal_target and current is not None:
         xy = (current.x, current.y)
@@ -244,6 +248,7 @@ def _refresh_phase_from_scan(
                     matched = reanchor
                     prev_clamped = 0
                     snap_miss_updated = replace(current, first_snap_miss_streak=0)
+                    match_reason = "reanchor"
                     runtime.log(
                         f"抛竿态镜头偏移较大，已重锚至当前画面鱼影（{int(reanchor.cx)},{int(reanchor.cy)}）继续瞄准。",
                         detail=True,
@@ -254,9 +259,14 @@ def _refresh_phase_from_scan(
                 snap_miss_updated = replace(current, first_snap_miss_streak=next_miss)
         elif matched is not None:
             snap_miss_updated = replace(current, first_snap_miss_streak=0)
+            match_reason = "matched"
         if matched is None and current.is_gold and not current.first_live_snap:
             # The gold outline can flicker. Keep a close match without changing its grade.
             matched = match_fish_shadow(all_fishes, xy, max_distance=55.0)
+            if matched is not None:
+                match_reason = "gold_fallback"
+        if matched is None and match_reason == "none":
+            match_reason = "miss"
         fishes = [matched] if matched is not None else []
         # Keep steering toward the last known target coordinates when live detection
         # momentarily drops (faint dusk fish, reticle occluding the fish before
@@ -273,12 +283,16 @@ def _refresh_phase_from_scan(
                 key=lambda f: (0 if f.is_gold else 1, math.hypot(f.cx - ret.cx, f.cy - ret.cy)),
             )
             live_target = _TrackedFish.from_live(picked, now_t)
+            if current is not None:
+                live_target = replace(live_target, fish_id=current.fish_id)
+            match_reason = "first_live"
             if isinstance(phase, _MicroProbing):
                 next_phase = replace(phase, target=live_target)
             else:
                 next_phase = _ApproachTarget(target=live_target, clamped_streak=prev_clamped)
         elif snap_miss_updated is not None:
             if quality_policy == "gold_priority" and not snap_miss_updated.is_gold and fishes[0].is_gold:
+                match_reason = "gold_priority"
                 next_phase = _ApproachTarget(
                     target=_TrackedFish.from_live(fishes[0], now_t),
                     clamped_streak=prev_clamped,
@@ -289,6 +303,7 @@ def _refresh_phase_from_scan(
                 dt_f = now_t - snap_miss_updated.last_seen_at
                 max_jump = _fish_tracking_radius(dt_f)
                 if math.hypot(nearest.cx - tx, nearest.cy - ty) <= max_jump:
+                    match_reason = "tracked"
                     updated = snap_miss_updated.updated_from_match(nearest, now_t)
                     if any(
                         other is not nearest and other.is_gold == nearest.is_gold
@@ -301,20 +316,25 @@ def _refresh_phase_from_scan(
                     else:
                         next_phase = _ApproachTarget(target=updated, clamped_streak=prev_clamped)
                 elif ret.state == "red":
+                    match_reason = "red_reset"
                     next_phase = _ApproachTarget(
                         target=_TrackedFish.from_live(fishes[0], now_t),
                         clamped_streak=prev_clamped,
                     )
                 elif isinstance(phase, _MicroProbing):
+                    match_reason = "hold"
                     next_phase = replace(phase, target=snap_miss_updated)
                 else:
+                    match_reason = "hold"
                     next_phase = _ApproachTarget(target=snap_miss_updated, clamped_streak=prev_clamped)
         else:
+            match_reason = "live_pick"
             next_phase = _ApproachTarget(target=_TrackedFish.from_live(fishes[0], now_t))
     elif quality_policy == "gold_only" and snap_miss_updated is not None and all_fishes:
         # Keep tight continuity tracking (<= 75 px) on an already-confirmed gold fish
         # if its golden rim momentarily flickers out for a single frame, without jumping
         # to unrelated ordinary fish elsewhere in the ocean.
+        match_reason = "gold_hold"
         tx, ty = snap_miss_updated.x, snap_miss_updated.y
         nearest_any = min(all_fishes, key=lambda f: math.hypot(f.cx - tx, f.cy - ty))
         updated_gold = (
@@ -327,6 +347,8 @@ def _refresh_phase_from_scan(
         else:
             next_phase = _ApproachTarget(target=updated_gold, clamped_streak=prev_clamped)
     elif snap_miss_updated is not None:
+        if match_reason == "none":
+            match_reason = "stale_hold"
         if isinstance(phase, _MicroProbing):
             next_phase = replace(phase, target=snap_miss_updated)
         else:
@@ -340,7 +362,8 @@ def _refresh_phase_from_scan(
 
     # Never extrapolate from an occluded shadow.
     if isinstance(next_phase, (_ApproachTarget, _MicroProbing)):
-        return replace(next_phase, target=next_phase.target.after_scan(now_t))
+        next_phase = replace(next_phase, target=next_phase.target.after_scan(now_t))
+    next_phase = _audit_tracker_scan(runtime, phase, next_phase, now_t, match_reason)
     return next_phase
 
 
@@ -593,3 +616,68 @@ def _publish_aim_focus(ret: CastReticle, cur_target: _TrackedFish | None) -> Non
     )
     target = (cur_target.x, cur_target.y) if cur_target is not None else None
     video_annotations.publish_focus(kind, (ret.cx, ret.cy), target, score=getattr(ret, "score", None))
+
+def _audit_tracker_scan(
+    runtime: RuntimeProtocol,
+    old_phase: _AimPhase,
+    new_phase: _AimPhase,
+    now_t: float,
+    match_reason: str,
+) -> _AimPhase:
+    """Emit one throttled tracker audit for select/switch/loss/heartbeat."""
+    new_target = _phase_target(new_phase)
+    if new_target is None:
+        return new_phase
+    old_target = _phase_target(old_phase)
+    fresh = new_target.last_seen_at == now_t
+    old_id = old_target.fish_id if old_target is not None else 0
+    if old_target is None:
+        reason = "select" if fresh else "lost"
+    elif new_target.fish_id != old_id:
+        reason = "switch" if fresh else "switch_stale"
+    elif fresh:
+        if old_target.first_live_snap and not old_target.live_synced:
+            reason = "reanchor"
+        elif new_target.last_seen_at - old_target.last_seen_at > 0.6:
+            reason = "reacquire"
+        else:
+            reason = "heartbeat"
+    else:
+        reason = "lost"
+    urgent = reason in ("select", "switch", "reanchor", "reacquire")
+    if not urgent and new_target.audit_at > 0 and now_t - new_target.audit_at < 5.0:
+        return new_phase
+    log = getattr(runtime, "log", None)
+    if log is None or getattr(runtime, "stopped", False):
+        return new_phase
+    try:
+        log(
+            format_learning_audit(
+                "tracker",
+                {
+                    "act": reason,
+                    "match": match_reason,
+                    "fish_id": new_target.fish_id,
+                    "x": new_target.x,
+                    "y": new_target.y,
+                    "vx": new_target.vx,
+                    "vy": new_target.vy,
+                    "speed": new_target.speed,
+                    "vel_samples": new_target.vel_samples,
+                    "moving": new_target.moving,
+                    "conf": new_target.conf,
+                    "gold": new_target.is_gold,
+                    "source": new_target.source,
+                    "first_live_snap": new_target.first_live_snap,
+                    "live_synced": new_target.live_synced,
+                    "miss_streak": new_target.first_snap_miss_streak,
+                    "turn": new_target.turn_detected,
+                    "identity": id(new_target.identity) % 1000003,
+                    "since": now_t - new_target.last_seen_at,
+                },
+            ),
+            detail=True,
+        )
+    except Exception:
+        pass
+    return replace(new_phase, target=replace(new_target, audit_at=now_t))

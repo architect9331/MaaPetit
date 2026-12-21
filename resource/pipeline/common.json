@@ -266,7 +266,6 @@
       "patrol_profile": "contour_2d",
       "pier_bypass_mode": "contour_2d",
       "always_sprint": false,
-      "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
@@ -325,7 +324,6 @@
     "custom_action": "maapetit.inland_lake_fishing",
     "custom_action_param": {
       "max_catches": 0,
-      "bite_timeout": 20.0,
       "fast_bite": false,
       "reel_timeout": 45.0,
       "auto_eat": true,

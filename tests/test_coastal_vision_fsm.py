@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from types import SimpleNamespace
+import inspect
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ import numpy as np
 
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.adaptive_flick import AdaptiveProfile
 
 
 class CoastalAdaptiveTrackerEncapsulationTests(unittest.TestCase):
@@ -329,6 +331,221 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertFalse(outcome.center_nudge_used)
         self.assertIsInstance(outcome.phase, cv_mod._ApproachTarget)
         self.assertEqual(outcome.phase.target.x, 640)
+
+    # release_on_solid=True is the explicit calibration-only shortcut; ordinary
+    # independent casts keep the shared gate and center-nudge path (R1 A/B).
+    def test_verified_recheck_solid_releases_after_prior_calibrations(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 360, 400, 82, (620, 365, 40, 30), 180, False, "ai_fish")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for center_done in (1, 5):
+            logs: list[str] = []
+            outcome = cv_mod._confirm_verified_hit(
+                ret=ring, phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0)),
+                now_t=0, aim_deadline=1, center_nudges_done=center_done, quality_policy="all",
+                release_on_solid=True,
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                        sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+                servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
+                evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+                scan_fish=lambda *_: [fish], abort_check=None,
+                move_fn=lambda *a, **kw: self.fail("solid lock must not recenter"),
+                monotonic_fn=lambda: 0,
+            )
+            self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+            self.assertFalse(any("收心" in line for line in logs))
+
+    def test_verified_recheck_solid_releases_at_any_offset(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for offset, skip_center_nudge in (
+            (39.0, True), (40.0, True), (40.0, False), (82.0, True), (82.0, False),
+        ):
+            fish = cv_mod.FishShadow(
+                640, 340 + offset, 400, 82, (620, 365, 40, 30), 180, False, "ai_fish"
+            )
+            logs: list[str] = []
+            outcome = cv_mod._confirm_verified_hit(
+                ret=ring,
+                phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0)),
+                now_t=0, aim_deadline=1, center_nudges_done=0, quality_policy="all",
+                skip_center_nudge=skip_center_nudge,
+                release_on_solid=True,
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                        sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+                servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
+                evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+                scan_fish=lambda *_: [fish], abort_check=None,
+                move_fn=lambda *a, **kw: self.fail("solid lock must release without a nudge"),
+                monotonic_fn=lambda: 0,
+            )
+            self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+            self.assertTrue(any("复核浮漂状态=实线（hit），停止校准" in line for line in logs))
+
+    def test_verified_recheck_solid_never_attempts_a_send(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 420, 400, 82, (620, 405, 40, 30), 180, False, "ai_fish")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        servo = cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1)
+        servo.gain_y = 40
+        outcome = cv_mod._confirm_verified_hit(
+            ret=ring, phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0)),
+            now_t=0, aim_deadline=1, center_nudges_done=0, quality_policy="all",
+            release_on_solid=True,
+            runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                    sleep=lambda _: None, log=lambda *a, **kw: None),
+            servo=servo, evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+            scan_fish=lambda *_: [fish], abort_check=None,
+            move_fn=lambda *a, **kw: self.fail("solid lock must not send a recenter move"),
+            monotonic_fn=lambda: 0,
+        )
+        self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+
+    def test_verified_recheck_solid_releases_near_deadline(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 400, 400, 82, (620, 385, 40, 30), 180, False, "ai_fish")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+        outcome = cv_mod._confirm_verified_hit(
+            ret=ring, phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0)),
+            now_t=3.95, aim_deadline=4.0, center_nudges_done=2, quality_policy="all",
+            release_on_solid=True,
+            runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                    sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+            servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
+            evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+            scan_fish=lambda *_: [fish], abort_check=None,
+            move_fn=lambda *a, **kw: self.fail("solid lock needs no follow-up move"),
+            monotonic_fn=lambda: 3.95,
+        )
+        self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+        self.assertFalse(any("瞄准剩余时间不足" in line for line in logs))
+
+    def test_clamp_early_stop_still_terminates_aim(self):
+        servo = cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1)
+        servo.gain_x, servo.gain_y = 4.5, 5.5
+        start = cv_mod.CastReticle("miss", 506, 296, 0.9, 0.4, 8, 50)
+        servo.send_split(None, start, -2, 62, move_fn=lambda *a, **kw: True)
+        locked_ret = replace(start, state="hit", cx=506, cy=294)
+        self.assertTrue(servo.is_clamped(locked_ret, bg_shift=(0, 0)))
+        fish = cv_mod.FishShadow(560, 294, 400, 82, (540, 279, 40, 30), 180)
+        target = cv_mod._TrackedFish.from_live(fish, 1.0)
+        logs: list[str] = []
+        runtime = SimpleNamespace(log=lambda msg, **kw: logs.append(str(msg)))
+        phase: cv_mod._AimPhase = cv_mod._ApproachTarget(target)
+        for _ in range(2):
+            phase = cv_mod._update_clamp_state(phase, locked_ret, servo, runtime=runtime)
+            self.assertIsInstance(phase, cv_mod._ApproachTarget)
+        result = cv_mod._update_clamp_state(phase, locked_ret, servo, runtime=runtime)
+        self.assertIsInstance(result, cv_mod._ExitNeedCancelPull)
+        assert isinstance(result, cv_mod._ExitNeedCancelPull)
+        self.assertEqual(result.reason, "out_of_range")
+        self.assertTrue(any("抛竿落点已达最大抛竿半径仍未命中目标鱼影" in line for line in logs))
+
+    def test_verified_recheck_dashed_keeps_aiming_with_reason_and_edge(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(660, 340, 400, 82, (620, 325, 40, 30), 180, False, "ai_fish")
+        miss_ring = cv_mod.CastReticle("miss", 640, 340, 0.9, 0.4, 8, 50)
+        for fishes, expected_edge in (([fish], 20.0), ([], None)):
+            outcome = cv_mod._confirm_verified_hit(
+                ret=miss_ring,
+                phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0.0)),
+                now_t=0.0, aim_deadline=1.0, center_nudges_done=0, quality_policy="all",
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                        sleep=lambda _: None, log=lambda *a, **kw: None),
+                servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
+                evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: miss_ring,
+                scan_fish=lambda *_: fishes, abort_check=None,
+                move_fn=lambda *_: self.fail("unexpected nudge on a miss reticle"),
+                monotonic_fn=lambda: 0.0,
+            )
+            self.assertIsInstance(outcome, cv_mod._RecheckContinue)
+            assert isinstance(outcome, cv_mod._RecheckContinue)
+            self.assertIs(outcome.ret, miss_ring)
+            self.assertFalse(outcome.center_nudge_used)
+            self.assertEqual(outcome.reason, "recheck_unconfirmed")
+            if expected_edge is None:
+                self.assertIsNone(outcome.edge_px)
+            else:
+                self.assertAlmostEqual(outcome.edge_px or 0.0, expected_edge, places=1)
+
+    def test_verified_recheck_solid_releases_without_independent_fish(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 400, 400, 82, (620, 385, 40, 30), 180, False, "ai_fish")
+        logs: list[str] = []
+        outcome = cv_mod._confirm_verified_hit(
+            ret=ring,
+            phase=cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0)),
+            now_t=0, aim_deadline=1, center_nudges_done=1, quality_policy="all",
+            runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                    sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+            servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
+            evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+            scan_fish=lambda *_: [], abort_check=None,
+            move_fn=lambda *a, **kw: self.fail("solid lock without fish must not recenter"),
+            monotonic_fn=lambda: 0,
+        )
+        self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+        self.assertTrue(any("鱼影未单独检出" in line for line in logs))
+        self.assertFalse(any("复核浮漂状态=实线（hit）" in line for line in logs))
+
+    def test_verified_recheck_adaptive_solid_releases_repeatedly(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 400, 400, 82, (620, 395, 40, 30), 180, False, "ai_fish")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        profile = AdaptiveProfile("coastal", None)
+        servo = cv_mod._AdaptiveReticleServo(cv_mod.CoastalAdaptiveTracker(), 1, profile)
+        phase = cv_mod._ApproachTarget(cv_mod._TrackedFish.from_live(fish, 0.0))
+        for center_done in (0, 1, 2, 7):
+            logs: list[str] = []
+            outcome = cv_mod._confirm_verified_hit(
+                ret=ring, phase=phase, now_t=0.0, aim_deadline=4.0,
+                center_nudges_done=center_done, quality_policy="all",
+                skip_center_nudge=True,
+                release_on_solid=True,
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=object(),
+                                        sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+                servo=servo, evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+                scan_fish=lambda *_: [fish], abort_check=None,
+                move_fn=lambda *a, **kw: self.fail("adaptive solid lock must not recenter"),
+                monotonic_fn=lambda: 0.0,
+            )
+            self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+            self.assertTrue(any("复核浮漂状态=实线（hit）" in line for line in logs))
+            self.assertFalse(any("收心" in line for line in logs))
+
+    def test_verified_recheck_adaptive_solid_releases_when_clamped(self):
+        ring = cv_mod.CastReticle("hit", 640, 340, 0.9, 0.4, 8, 50)
+        fish = cv_mod.FishShadow(640, 380, 400, 82, (620, 375, 40, 30), 180, False, "ai_fish")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        profile = AdaptiveProfile("coastal", None)
+        target = cv_mod._TrackedFish.from_live(fish, 0.0)
+        logs: list[str] = []
+        with patch.object(
+            cv_mod._AdaptiveReticleServo, "is_clamped", return_value=True
+        ):
+            servo = cv_mod._AdaptiveReticleServo(cv_mod.CoastalAdaptiveTracker(), 1, profile)
+            outcome = cv_mod._confirm_verified_hit(
+                ret=ring,
+                phase=cv_mod._ApproachTarget(target),
+                now_t=0.0, aim_deadline=4.0, center_nudges_done=0, quality_policy="all",
+                skip_center_nudge=True,
+                release_on_solid=True,
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                        sleep=lambda _: None, log=lambda msg, **kw: logs.append(str(msg))),
+                servo=servo, evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+                scan_fish=lambda *_: [fish], abort_check=None,
+                move_fn=lambda *_: self.fail("clamped solid lock must not be nudged"),
+                monotonic_fn=lambda: 0.0,
+            )
+            self.assertIsInstance(outcome, cv_mod._ExitHitLocked)
+            self.assertTrue(any("复核浮漂状态=实线（hit），停止校准" in line for line in logs))
+            self.assertFalse(any("超过直接松手安全阈值" in line for line in logs))
+
+    def test_legacy_aim_default_timeout_is_restored_to_4_5_seconds(self) -> None:
+        default = inspect.signature(cv_mod.aim_and_cast_reticle).parameters["timeout_s"].default
+        self.assertEqual(default, 4.5)
 
     def test_screen_space_limits_and_boundary_jitter(self):
         servo = cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1, flick=True)
@@ -1837,13 +2054,11 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                 )
             self.assertEqual((case_name, res_st.status, ocr_cnt[0]), (case_name, exp_status, exp_ocr))
 
-        # (e) Intentional 41-52px center nudge reused on the next fresh frame measures drift against
-        #     expected_landing_xy (not pre-nudge xy), so an occluded shadow still passes stable_lock,
-        #     while genuine >40px overshoot beyond expected_landing_xy is still rejected.
+        # (e) Shared strategies keep the 40px gate and center nudge for an off-center
+        # solid lock; only an explicit calibration-only release_on_solid caller
+        # releases immediately. Ordinary independent casts no longer pass it (R1 A/B).
         nudge_target = cv_mod.FishShadow(700.0, 340.0, 420, 75.0, (680, 325, 40, 30), 80.0, False, "ai_fish")
         nudge_hit_pre = cv_mod.CastReticle("hit", 640, 340, 0.95, 0.97, 1, 200)
-        nudge_hit_post = cv_mod.CastReticle("hit", 690, 340, 0.95, 0.97, 1, 200)
-        nudge_hit_over = cv_mod.CastReticle("hit", 745, 340, 0.95, 0.97, 1, 200)
         nudge_res = cv_mod._confirm_verified_hit(
             ret=nudge_hit_pre, phase=cv_mod._ApproachTarget(target=cv_mod._TrackedFish.from_initial(nudge_target, 0.0)),
             now_t=0.0, aim_deadline=4.5, center_nudges_done=0, quality_policy="all",
@@ -1852,51 +2067,16 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             scan_fish=lambda *_a: [nudge_target], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.0,
         )
         self.assertIsInstance(nudge_res, cv_mod._RecheckContinue)
-        assert isinstance(nudge_res, cv_mod._RecheckContinue)
         self.assertTrue(nudge_res.center_nudge_used)
-        self.assertIsNotNone(nudge_res.expected_landing_xy)
-        assert nudge_res.expected_landing_xy is not None
         self.assertEqual(nudge_res.expected_landing_xy, (688, 340))
-
-        # Fresh post-nudge frame landing at (690, 340) (+50px from pre-nudge, 1px from expected) with occluded fish casts!
-        post_ok = cv_mod._confirm_verified_hit(
-            ret=nudge_hit_post, phase=nudge_res.phase, now_t=0.1, aim_deadline=4.5, center_nudges_done=1,
-            quality_policy="all", runtime=rt_n, servo=servo, evidence=cv_mod._AimEvidence(last_frame=f1),  # type: ignore[arg-type]
-            detect_reticle=lambda *_a: self.fail("should reuse post-nudge frame"),
-            scan_fish=lambda *_a: [], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.1,
-            reuse_frame=f2, reuse_anchor_xy=nudge_res.expected_landing_xy,
+        nudge_release_res = cv_mod._confirm_verified_hit(
+            ret=nudge_hit_pre, phase=cv_mod._ApproachTarget(target=cv_mod._TrackedFish.from_initial(nudge_target, 0.0)),
+            now_t=0.0, aim_deadline=4.5, center_nudges_done=0, quality_policy="all", release_on_solid=True,
+            runtime=SimpleNamespace(stopped=False, controller=object(), capture=lambda: f1, sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+            servo=servo, evidence=cv_mod._AimEvidence(last_frame=f0), detect_reticle=lambda *_a: nudge_hit_pre,
+            scan_fish=lambda *_a: [nudge_target], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.0,
         )
-        self.assertIsInstance(post_ok, cv_mod._ExitHitLocked)
-        # Genuine >40px overshoot beyond expected_landing_xy (745 vs 691 = 54px) is still rejected!
-        post_bad = cv_mod._confirm_verified_hit(
-            ret=nudge_hit_over, phase=nudge_res.phase, now_t=0.1, aim_deadline=4.5, center_nudges_done=1,
-            quality_policy="all", runtime=rt_n, servo=servo, evidence=cv_mod._AimEvidence(last_frame=f1),  # type: ignore[arg-type]
-            detect_reticle=lambda *_a: self.fail("should reuse post-nudge frame"),
-            scan_fish=lambda *_a: [], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.1,
-            reuse_frame=f2, reuse_anchor_xy=nudge_res.expected_landing_xy,
-        )
-        self.assertIsInstance(post_bad, cv_mod._RecheckContinue)
-
-        # End-to-end inside aim_and_cast_reticle: 50px intentional nudge lands at (690, 340) with occluded shadow -> casts!
-        e2e_caps = iter([f1, f1, f2])
-        e2e_rt = SimpleNamespace(
-            stopped=False, controller=object(), capture_vertical_scale=1.0, frame_viewport=None,
-            capture=lambda: next(e2e_caps, f2), sleep=lambda _s: None,
-            log=lambda *_a, **_kw: None, find_text=lambda *_a, **_kw: None,
-        )
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-        ):
-            e2e_res = cv_mod.aim_and_cast_reticle(
-                e2e_rt, SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
-                SimpleNamespace(detect_cast_reticle=lambda img, *_a, **_kw: nudge_hit_pre if img is f1 else nudge_hit_post),  # type: ignore[arg-type]
-                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, click_ready=False, is_bite_prompt_visible=lambda _f: False),  # type: ignore[arg-type]
-                mode="strict", ocean_side="right", initial_target=nudge_target, direct_first_move=True,
-                verify_fish_before_release=True, initial_frame=f0, timeout_s=4.0,
-                fish_detector=lambda img: [nudge_target] if img is f1 else [],
-            )
-        self.assertEqual((e2e_res.status, e2e_res.drop_xy), ("hit_cast", (690, 340)))
+        self.assertIsInstance(nudge_release_res, cv_mod._ExitHitLocked)
 
 
 if __name__ == "__main__":

@@ -41,12 +41,12 @@ class _PondAimWindow:
             and target.cy < INLAND_LOWER_READY_MIN_Y
         )
 
-    def timeout(self, target: FishShadow) -> float:
+    def timeout(self, target: FishShadow, *, default_s: float = _AIM_WINDOW_DEFAULT_S) -> float:
         if not self.eligible(target) or len(self.recent) < _AIM_WINDOW_MIN_SAMPLES:
-            return _AIM_WINDOW_DEFAULT_S
+            return default_s
         # Keep a clear margin above the slowest recent hit for a late correction.
         return min(
-            _AIM_WINDOW_DEFAULT_S,
+            default_s,
             max(_AIM_WINDOW_FLOOR_S, max(self.recent) + _AIM_WINDOW_MARGIN_S),
         )
 
@@ -122,7 +122,7 @@ class _FishAttemptOutcome:
     cancel_reason: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ShoreApproachResult:
     target: FishShadow | None
     frame: Frame

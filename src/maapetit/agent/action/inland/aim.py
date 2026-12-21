@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 from collections.abc import Callable
@@ -20,6 +22,7 @@ from maapetit.agent.inland_fishing_vision import (
 from maapetit.agent.navigation.inner_bank import BankSightings
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.time_budget import timed
+from maapetit.agent.cast_aim_reach import CastAimReachMap
 from .settings import (
     FISH_CONFIRM_SETTLE_S,
     FISH_CONFIRM_WALKING_SETTLE_S,
@@ -31,6 +34,7 @@ from .settings import (
 )
 from .shore import FishDetectorFn
 from .patrol import _plan_upcoming_turn_deg
+from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 
 def _select_ready_inland_fishes(
@@ -45,6 +49,9 @@ def _select_ready_inland_fishes(
     allow_corner_rescue: bool = True,
     plan_frame: Callable[[Frame, InlandSegResult | None], LineContour2DPlan],
     view_scale: tuple[float, float] = (1.0, 1.0),
+    reach_map: CastAimReachMap | None = None,
+    motion_lead: bool = False,
+    reach_skipped_out: list[FishShadow] | None = None,
 ) -> tuple[list[FishShadow], LineContour2DPlan | None]:
     """Select cast-ready fish, rescuing adjacent-pond fish before an outside corner turns away."""
     from .. import inland_lake_fishing as action
@@ -60,6 +67,11 @@ def _select_ready_inland_fishes(
             view_scale=view_scale,
         )
     ]
+    ready, reach_skipped = _filter_reach_inland_candidates(
+        ready, reach_map, motion_lead=motion_lead
+    )
+    if reach_skipped_out is not None:
+        reach_skipped_out.extend(reach_skipped)
     if ready or not allow_corner_rescue or not approach_shore or water_mask is None:
         return (ready, None)
     plan = plan_frame(frame, seg_res)
@@ -81,6 +93,11 @@ def _select_ready_inland_fishes(
             view_scale=view_scale,
         )
     ]
+    rescued, reach_skipped = _filter_reach_inland_candidates(
+        rescued, reach_map, motion_lead=motion_lead
+    )
+    if reach_skipped_out is not None:
+        reach_skipped_out.extend(reach_skipped)
     return (rescued, plan)
 
 
@@ -167,6 +184,10 @@ def _confirm_inland_fish(
     frame_at: float | None = None,
     was_walking: bool = True,
     stopped_at: float | None = None,
+    reach_map: CastAimReachMap | None = None,
+    motion_lead: bool = False,
+    audit: _FishAudit | None = None,
+    audit_stage: str = "main",
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera.
 
@@ -194,11 +215,56 @@ def _confirm_inland_fish(
         else:
             elapsed = max(0.0, action.task_time.monotonic() - frame_at)
             delay = max(FISH_CONFIRM_STATIONARY_MIN_WAIT_S, FISH_CONFIRM_STATIONARY_INTERVAL_S - elapsed)
+
+    confirm_discards: dict[str, int] = {}
+    confirm_discard_details: list[tuple[FishShadow, str]] = []
+    detected: list[FishShadow] = []
+    fishes2: list[FishShadow] = []
+    reach_skipped: list[FishShadow] = []
+    pre_reach_count = 0
+    has_mask = False
+
+    def _emit_confirm(ok: bool, cause: str, matched: FishShadow | None = None) -> None:
+        if audit is None:
+            return
+        nearest: FishShadow | None = None
+        nearest_px: float | None = None
+        if fishes2:
+            nearest = min(
+                fishes2,
+                key=lambda f: math.hypot(float(f.cx) - float(candidate.cx), float(f.cy) - float(candidate.cy)),
+            )
+            nearest_px = math.hypot(float(nearest.cx) - float(candidate.cx), float(nearest.cy) - float(candidate.cy))
+        audit.note_confirm(
+            ok=bool(ok),
+            stage=audit_stage,
+            cause=cause or None,
+            candidate=audit.fish_ref(candidate),
+            matched=audit.fish_ref(matched),
+            nearest=audit.fish_ref(nearest, distance_px=nearest_px) if nearest is not None else None,
+            detected=len(detected),
+            eligible=pre_reach_count,
+            reach_kept=len(fishes2),
+            reach_skipped=len(reach_skipped),
+            discard=dict(confirm_discards) or None,
+            discarded=[
+                {"why": reason, **ref}
+                for fish, reason in confirm_discard_details[:4]
+                if (ref := audit.fish_ref(fish))
+            ] or None,
+            delay_s=round(max(0.0, delay), 2),
+            mask=bool(has_mask),
+            reach_on=bool(reach_map is not None),
+            quality=target_quality,
+        )
+
     runtime.sleep(delay)
     if runtime.stopped:
+        _emit_confirm(False, "stopped")
         return None
     frame2 = runtime.capture()
     if frame2 is None:
+        _emit_confirm(False, "capture_none")
         return None
     water_mask: Frame | None = None
     if segment_frame is not None:
@@ -208,6 +274,7 @@ def _confirm_inland_fish(
             if seg2 is not None and seg2.water_px >= 2000
             else None
         )
+        has_mask = water_mask is not None
     detected = (
         detect_fish_with_water(frame2, water_mask)
         if detect_fish_with_water is not None and water_mask is not None
@@ -221,10 +288,18 @@ def _confirm_inland_fish(
         direct_cast=direct_cast or require_reach,
         water_mask=water_mask,
         bank_aware=bank_aware,
+        discard_counts=confirm_discards,
+        discard_details=confirm_discard_details,
     )
+    pre_reach_count = len(fishes2)
     # A fish can cross the arc between the scan and the settled frame.
     if require_reach:
         fishes2 = [f for f in fishes2 if within_pond_cast_reach(f, capture_view_scale(runtime))]
+    fishes2, reach_skipped = _filter_reach_inland_candidates(
+        fishes2, reach_map, motion_lead=motion_lead
+    )
+    if reach_map is not None:
+        _log_reach_filtered(runtime, fishes2, reach_skipped, reach_map, stage="停留确认")
     matched = match_fish_shadow(
         fishes2,
         (candidate.cx, candidate.cy),
@@ -238,7 +313,17 @@ def _confirm_inland_fish(
             sightings.observe(fishes2, matched, action.task_time.monotonic(), target_quality)
     video_annotations.publish_fish(detected, matched, eligible=fishes2)
     if matched is None:
+        if not detected:
+            cause = "no_detection"
+        elif pre_reach_count == 0:
+            cause = "all_filtered"
+        elif not fishes2:
+            cause = "reach_filtered"
+        else:
+            cause = "no_match"
+        _emit_confirm(False, cause)
         return None
+    _emit_confirm(True, "", matched)
     return (matched, frame2)
 
 

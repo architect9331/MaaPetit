@@ -45,6 +45,18 @@ from maapetit.agent.claim_assist import (
 )
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.client_events import emit_radiant_catch
+from maapetit.agent.cast_aim_reach import CastAimReachMap, CastAimReachStore, default_reach
+from maapetit.agent.cast_aim_direction_reach import (
+    DirectionReachStore,
+    parse_direction_names,
+    station_signature,
+)
+from maapetit.agent.inland_direction_reach_gate import (
+    InlandDirectionReachGate,
+    REACH_DIRECTION_LABELS as _REACH_DIRECTION_LABELS,
+    direction_calibration_safe_idle as _direction_calibration_safe_idle,
+    reach_direction_target as _direction_calibration_target,
+)
 from maapetit.agent.coastal_ai import get_fish_detector
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
 from maapetit.agent.coastal_vision import (
@@ -398,7 +410,35 @@ from .inland.aim import (
     _make_pond_aim_scan,
 )
 from .inland.escape import _make_inland_escape_checker
-from .inland.cast import _fish_confirmed_target
+from .inland.cast import _aim_cancel_log_text, _fish_confirmed_target
+from .inland.audit import _FishAudit, _FishAuditTrack
+from .inland.timing import (
+    _BITE_TIMEOUT_DEFAULT_S,
+    _BITE_TIMEOUT_MAX_S,
+    _BITE_TIMEOUT_MIN_S,
+    _INDEPENDENT_AIM_WINDOW_DEFAULT_S,
+    _inland_aim_window_default_s,
+    _inland_bite_timeout_s,
+    _inland_empty_escape_check_after_s,
+)
+from .inland.reach import (
+    _REACH_FILTER_MARGIN_PX,
+    _REACH_MAP_REFERENCE_SIZE,
+    _REACH_MAP_SIDE_BIAS_MIN_FRACTION,
+    _REACH_MAP_SIDE_BIAS_MIN_PX,
+    _filter_out_of_reach_inland_fishes,
+    _filter_reach_inland_candidates,
+    _inland_reach_filter_map,
+    _inland_reach_map_bias,
+    _inland_reach_map_facing,
+    _inland_reach_map_side,
+    _load_inland_reach_map,
+    _log_reach_filtered,
+    _mirror_inland_reach_map,
+    _orient_inland_reach_map,
+    _reach_filter_disabled_by_env,
+    _reach_filter_margin_px,
+)
 from .inland.overlays import (
     _dismiss_stuck_map_overlay,
     _is_blurred_rod_occluded,
@@ -448,6 +488,252 @@ def _resolve_inland_segmenter(
     if seg is not None:
         return (seg, "v7", str(seg.backend))
     return (None, "cv", "cv")
+
+
+CAST_AIM_WATER_FACING_MAX_MOVES: int = 16
+CAST_AIM_WATER_FACING_MAX_ELAPSED_S: float = 6.0
+CAST_AIM_WATER_FACING_STABLE_PX_REL_TOL: float = 0.25
+CAST_AIM_WATER_FACING_REACH_PX: float = 150.0
+CAST_AIM_WATER_FACING_HALF_ANGLE_DEG: float = 60.0
+CAST_AIM_WATER_FACING_KEY_DEADBAND_PX: float = 16.0
+
+
+def _cast_aim_water_nearest_xy(water_mask: Frame | None) -> tuple[float, float] | None:
+    """Return the visible water pixel nearest the player centre in 1280x720 coordinates."""
+    if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0:
+        return None
+    height, width = water_mask.shape[:2]
+    if height < 8 or width < 8:
+        return None
+    ys, xs = np.nonzero(water_mask)
+    if xs.size == 0:
+        return None
+    scale_x = 1280.0 / float(width)
+    scale_y = 720.0 / float(height)
+    dx = xs.astype(np.float64) * scale_x - float(PLAYER_TILE_CENTER_XY[0])
+    dy = ys.astype(np.float64) * scale_y - float(PLAYER_TILE_CENTER_XY[1])
+    nearest = int(np.argmin(dx * dx + dy * dy))
+    return (
+        float(xs[nearest]) * scale_x,
+        float(ys[nearest]) * scale_y,
+    )
+
+
+def _cast_aim_water_faces_heading(
+    water_mask: Frame | None,
+    heading_xy: tuple[float, float],
+) -> bool:
+    """Return True when the nearest visible water is within reach inside the forward cone.
+
+    WASD turns the character toward the walked direction but does not rotate the
+    camera, so after strafing to a bank the pond stays on the left/right of the
+    screen.  A screen-up-only probe (``detect_water_ahead``) therefore rejects a
+    character correctly facing the bank; this probe follows the walked heading.
+    Water beyond reach or outside ``CAST_AIM_WATER_FACING_HALF_ANGLE_DEG``
+    (directly beside or behind the character) does not count as facing water.
+    """
+    nearest = _cast_aim_water_nearest_xy(water_mask)
+    if nearest is None:
+        return False
+    vx = nearest[0] - float(PLAYER_TILE_CENTER_XY[0])
+    vy = nearest[1] - float(PLAYER_TILE_CENTER_XY[1])
+    distance = math.hypot(vx, vy)
+    if distance < 1.0 or distance > CAST_AIM_WATER_FACING_REACH_PX:
+        return False
+    hx, hy = float(heading_xy[0]), float(heading_xy[1])
+    h_norm = math.hypot(hx, hy)
+    if h_norm < 1e-6:
+        return False
+    cosine = (vx * hx + vy * hy) / (distance * h_norm)
+    return cosine >= math.cos(math.radians(CAST_AIM_WATER_FACING_HALF_ANGLE_DEG))
+
+
+def _cast_aim_face_water_keys(water_mask: Frame | None) -> tuple[str, ...]:
+    """Choose the WASD key(s) that turn the character toward the nearest visible water."""
+    nearest = _cast_aim_water_nearest_xy(water_mask)
+    if nearest is None:
+        return ()
+    dx = nearest[0] - float(PLAYER_TILE_CENTER_XY[0])
+    dy = nearest[1] - float(PLAYER_TILE_CENTER_XY[1])
+    keys: list[str] = []
+    if dx <= -CAST_AIM_WATER_FACING_KEY_DEADBAND_PX:
+        keys.append("left")
+    elif dx >= CAST_AIM_WATER_FACING_KEY_DEADBAND_PX:
+        keys.append("right")
+    if dy <= -CAST_AIM_WATER_FACING_KEY_DEADBAND_PX:
+        keys.append("forward")
+    elif dy >= CAST_AIM_WATER_FACING_KEY_DEADBAND_PX:
+        keys.append("backward")
+    if not keys:
+        # Water at the player's feet: still turn along the dominant axis so an
+        # already-adjacent bank is not treated as unreachable.
+        if abs(dx) >= abs(dy):
+            if dx < 0.0:
+                keys.append("left")
+            elif dx > 0.0:
+                keys.append("right")
+        elif dy < 0.0:
+            keys.append("forward")
+        elif dy > 0.0:
+            keys.append("backward")
+    return tuple(keys)
+
+
+def _ensure_inland_cast_aim_faces_water(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    segment_water_only: Callable[[Frame], InlandSegResult | None],
+) -> bool:
+    """Use existing WASD turn helpers before calibration until the pond is steadily ahead.
+
+    Existing valid calibration never reaches this check: the caller reuses the
+    cache before scanning.  For a needed calibration, each pulse goes through
+    the existing logical movement helper `_hold_keys_pulse` with WASD keys
+    chosen toward the nearest visible water, and is bounded by both pulse count
+    and elapsed time.  No mouse camera input, pathfinding, clicking or cast is
+    involved.  WASD never rotates the camera, so the facing confirmation checks
+    the nearest water within cast reach inside a forward cone of the walked
+    heading rather than only the screen-up walking corridor of
+    `detect_water_ahead`.  A missing segmentation result or water mask fails
+    immediately: there is nothing trustworthy to confirm, and blind movement
+    could walk away from the bank.  Returning ``False`` means the caller must
+    skip the mapping scan and must not write a cache made from an unverified
+    view.
+    """
+    started = task_time.monotonic()
+    move_count = 0
+    previous_water_px: int | None = None
+    search_logged = False
+    heading_xy: tuple[float, float] = (0.0, -1.0)
+    while True:
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+        if frame is None:
+            runtime.log(
+                "标定前用 WASD 面向水面无法获取游戏画面，已取消本次标定扫描。",
+                detail=True,
+            )
+            return False
+        if runtime.stopped:
+            return False
+        segmented = segment_water_only(frame)
+        if runtime.stopped:
+            return False
+        if segmented is None:
+            # No segmentation result: no view can be confirmed.  Fail fast
+            # instead of falling into a blind backward search that walks the
+            # character away from the bank.
+            runtime.log(
+                "标定前用 WASD 面向水面无法获取水域分割结果（分割器不可用），"
+                "已跳过本次标定扫描，不会在错误朝向下开始标定。",
+                detail=True,
+            )
+            return False
+        water_mask = segmented.water_mask
+        if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0:
+            runtime.log(
+                "标定前用 WASD 面向水面未获得有效水面掩膜，"
+                "已跳过本次标定扫描，不会在错误朝向下开始标定。",
+                detail=True,
+            )
+            return False
+        water_px = int(np.count_nonzero(water_mask))
+        facing = (
+            water_px >= WATER_EDGE_MIN_WATER_PX
+            and _cast_aim_water_faces_heading(water_mask, heading_xy)
+        )
+        elapsed_s = max(0.0, task_time.monotonic() - started)
+
+        if facing:
+            if previous_water_px is not None:
+                px_base = max(1, previous_water_px, water_px)
+                if (
+                    abs(water_px - previous_water_px) / px_base
+                    <= CAST_AIM_WATER_FACING_STABLE_PX_REL_TOL
+                ):
+                    if move_count > 0:
+                        runtime.log(
+                            f"标定前已用 WASD 面向水面：共移动 {move_count} 次，"
+                            f"连续两帧确认正对稳定水面（水面像素 {water_px}）。",
+                            detail=True,
+                        )
+                    else:
+                        runtime.log(
+                            "标定前已确认正对稳定水面，无需 WASD 移动"
+                            f"（水面像素 {water_px}）。",
+                            detail=True,
+                        )
+                    return True
+            if (
+                previous_water_px is not None
+                and (
+                    move_count >= CAST_AIM_WATER_FACING_MAX_MOVES
+                    or elapsed_s >= CAST_AIM_WATER_FACING_MAX_ELAPSED_S
+                )
+            ):
+                break
+            previous_water_px = water_px
+            runtime.sleep(SHORE_APPROACH_SETTLE_S)
+            continue
+
+        previous_water_px = None
+        if (
+            move_count >= CAST_AIM_WATER_FACING_MAX_MOVES
+            or elapsed_s >= CAST_AIM_WATER_FACING_MAX_ELAPSED_S
+        ):
+            break
+
+        keys = _cast_aim_face_water_keys(water_mask)
+        if not keys:
+            # No visible water can pick a turn direction.  Never fall back to a
+            # blind backward pulse; skip the calibration scan instead.
+            runtime.log(
+                "标定前用 WASD 面向水面：当前画面未识别到可用于靠近的水面，"
+                "已跳过本次标定扫描，不会在错误朝向下开始标定。",
+                detail=True,
+            )
+            return False
+        if not search_logged:
+            runtime.log(
+                "标定前先用 WASD 面向水面：当前画面未确认正对稳定水面，"
+                f"开始短按移动键（每次 {SHORE_FACE_TURN_PULSE_S:.2f} 秒，"
+                f"最多 {CAST_AIM_WATER_FACING_MAX_MOVES} 次、"
+                f"{CAST_AIM_WATER_FACING_MAX_ELAPSED_S:.0f} 秒）。",
+                detail=True,
+            )
+            search_logged = True
+        runtime.log(
+            f"标定前沿水面移动第 {move_count + 1} 次：{' + '.join(keys)}。",
+            detail=True,
+        )
+        _show_approach(keys, SHORE_FACE_TURN_PULSE_S)
+        try:
+            _hold_keys_pulse(adapter, keys, SHORE_FACE_TURN_PULSE_S)
+        except TaskStopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 - movement errors must abort the prep
+            runtime.log(
+                "标定前用 WASD 面向水面移动失败，已取消本次标定扫描："
+                f"{type(exc).__name__}: {exc}",
+                detail=True,
+            )
+            return False
+        move_count += 1
+        direction = _shore_move_dir_unit(keys)
+        if direction != (0.0, 0.0):
+            heading_xy = direction
+        if runtime.stopped:
+            return False
+        runtime.sleep(SHORE_APPROACH_SETTLE_S)
+
+    runtime.log(
+        f"标定前用 WASD 面向水面未成功：已移动 {move_count} 次、"
+        f"用时 {max(0.0, task_time.monotonic() - started):.1f} 秒，仍未找到稳定水面；"
+        "不会在错误朝向下开始标定扫描，请调整站位让鱼塘进入视野后重试。",
+        detail=True,
+    )
+    return False
 
 
 def _format_inland_seg_label(active_line_model: str, seg: InlandSegmenterAI | None) -> str:
@@ -996,6 +1282,97 @@ def _track_pond_scans(
     return scan, scan_water
 
 
+def _configured_reach_no_water_directions(params: Mapping[str, object]) -> tuple[str, ...]:
+    """Read explicit no-water directions from params, then the environment fallback.
+
+    A direction marked here is recorded as ``no_water`` in the directional group
+    instead of fabricating a boundary.  The option wins over the environment so
+    a task configuration can be explicit; the env var exists for quick field
+    overrides without editing task JSON.
+    """
+    raw = params.get("cast_aim_no_water_directions")
+    if raw is None or raw == "":
+        raw = os.environ.get("MAAPETIT_REACH_NO_WATER_DIRECTIONS", "")
+    if raw is None or raw == "":
+        return ()
+    return parse_direction_names(raw)
+
+def _direction_store_for_runtime(
+    runtime: Runtime, *, mode: str = "pond"
+) -> DirectionReachStore | None:
+    """Create the directional store for the current capture resolution."""
+    viewport = getattr(runtime, "frame_viewport", None)
+    content_size = getattr(viewport, "content_size", None)
+    if not isinstance(content_size, (tuple, list)) or len(content_size) != 2:
+        return None
+    try:
+        size = (int(content_size[0]), int(content_size[1]))
+    except (TypeError, ValueError):
+        return None
+    try:
+        return DirectionReachStore(mode, size)
+    except ValueError:
+        return None
+
+def _reset_direction_store_after_recalibration(
+    runtime: Runtime, store: DirectionReachStore
+) -> None:
+    if store.reset_group():
+        runtime.log(
+            "本次完整重新标定已成功：旧的四向实测组已清空，"
+            "新一组四向齐前继续只记录、不筛鱼。",
+            detail=True,
+        )
+        return
+    runtime.log(
+        "本次完整重新标定已成功，但旧四向实测组清理写入失败；"
+        "四向可达筛选保持关闭。",
+        detail=True,
+    )
+
+def _log_loaded_direction_store(runtime: Runtime, store: DirectionReachStore) -> None:
+    states = store.direction_states()
+    state_text = "，".join(
+        f"{_REACH_DIRECTION_LABELS[name]}={states[name]}" for name in states
+    )
+    runtime.log(
+        f"加载四向实测可达组：锚点={store.anchor}，{state_text}；"
+        "同一站位验证通过且四向齐并保存后才参与筛鱼。",
+        detail=True,
+    )
+
+def _initialize_direction_store(
+    runtime: Runtime,
+    params: Mapping[str, object],
+    cast_aim_status: Mapping[str, object],
+) -> tuple[DirectionReachStore | None, tuple[str, ...]]:
+    """Resolve startup no-water marks and load/reset the station group."""
+    no_water_directions: tuple[str, ...] = ()
+    try:
+        no_water_directions = _configured_reach_no_water_directions(params)
+    except ValueError as exc:
+        runtime.log(f"四向可达标定的“无水域方向”配置无效，已忽略：{exc}", detail=True)
+    store = _direction_store_for_runtime(runtime, mode="pond")
+    if store is None:
+        runtime.log(
+            "无法读取游戏分辨率，四向可达标定本次停用；筛鱼不启用可达图筛选。",
+            detail=True,
+        )
+        return None, no_water_directions
+    if cast_aim_status.get("source") == "calibrated":
+        _reset_direction_store_after_recalibration(runtime, store)
+    elif store.load():
+        _log_loaded_direction_store(runtime, store)
+    else:
+        reason = store.last_load_error or "missing"
+        runtime.log(
+            f"未加载匹配当前分辨率的四向实测组（{reason}）；"
+            "四向未齐时可达图只记录、不筛鱼。",
+            detail=True,
+        )
+    return store, no_water_directions
+
+
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1030,7 +1407,6 @@ def _run_inland_session(
     """Run the patrol and fishing lifecycle with the selected vision backends."""
     water_dir = water_dir_state if water_dir_state is not None else {"side": 0, "armed": False, "last_uturn_log_at": -999.0}
     adaptive_tracker = CoastalAdaptiveTracker()
-    bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 20.0))))
     reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
     # Hook-knock silence window: users may tune it (4-20 s) for slow fish schools.
     try:
@@ -1064,6 +1440,7 @@ def _run_inland_session(
     approach_shore = bank is None and bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_inland_cast_strategy(params.get("cast_strategy"))
+    bite_timeout = _inland_bite_timeout_s(params, cast_strategy.key)
     if cast_strategy.key == "predictive_flick":
         detect_fish, detect_patrol_fish = _track_pond_scans(adaptive_tracker, detect_fish, detect_patrol_fish)
     motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
@@ -1080,6 +1457,16 @@ def _run_inland_session(
         warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
     fast_bite_enabled = params.get("fast_bite") is True
     counters = _SessionCounters(bite_stats=BiteSessionStats(fast=fast_bite_enabled))
+    audit = _FishAudit(
+        runtime,
+        strategy=cast_strategy.key,
+        target_quality=target_quality,
+        route=route_label,
+        patrol_mode=effective_patrol_strategy,
+        water_edge=water_edge_patrol,
+        approach_shore=approach_shore,
+        motion_lead=motion_lead,
+    )
     harvest_counts: Counter[str] = Counter()
     skip_zones: list[SkipZone] = []
     skip_fish_until: float = 0.0
@@ -1139,6 +1526,13 @@ def _run_inland_session(
             knock_gate, knock_monitor = _setup_knock_gate(runtime, knock_silence_seconds)
         rod_err = _ensure_inland_rod_ready(runtime, adapter, f_vision, counters)
         if rod_err is not None:
+            audit.emit(
+                "session_start",
+                ok=False,
+                stage="rod_ready",
+                reason="rod_equip_failed",
+                ret=str(getattr(rod_err, "reason", "") or ""),
+            )
             return rod_err
 
         if footprints_vision is not None and not runtime.stopped:
@@ -1160,6 +1554,16 @@ def _run_inland_session(
         if runtime.stopped:
             counters.stop_reason = "手动停止"
             counters.telemetry_stop_reason = "stopped"
+            audit.emit(
+                "session_start",
+                ok=False,
+                stage="prepare",
+                reason="stopped_before_start",
+                strategy=cast_strategy.key,
+                route=route_label,
+                patrol_mode=effective_patrol_strategy,
+                water_edge=bool(water_edge_patrol),
+            )
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "stopped")
 
         ok, start_reason, start_frame, light = patrol.startup(
@@ -1171,7 +1575,36 @@ def _run_inland_session(
             if start_reason == "no_start_bank":
                 counters.stop_reason = "未找到内岸"
             counters.telemetry_stop_reason = start_reason or "no_start_line"
+            audit.emit(
+                "session_start",
+                ok=False,
+                stage="patrol_startup",
+                reason=counters.telemetry_stop_reason,
+                strategy=cast_strategy.key,
+                route=route_label,
+                patrol_mode=effective_patrol_strategy,
+                water_edge=bool(water_edge_patrol),
+            )
             return InlandLakeFishingResult(False, 0, 0, 0, 0, counters.telemetry_stop_reason)
+
+        audit.emit(
+            "session_start",
+            ok=True,
+            stage="patrol_startup",
+            reason="started",
+            strategy=cast_strategy.key,
+            route=route_label,
+            patrol_mode=effective_patrol_strategy,
+            target_quality=target_quality,
+            water_edge=bool(water_edge_patrol),
+            approach_shore=bool(approach_shore),
+            motion_lead=bool(motion_lead),
+            cast_aim_independent=independent_tracker is not None,
+            align_camera=bool(align_camera),
+            enable_sprint=bool(enable_sprint),
+            line_model=active_line_model,
+            seg=seg_backend,
+        )
 
         sampler.submit(
             start_frame,
@@ -1185,6 +1618,10 @@ def _run_inland_session(
             },
         )
 
+        reach_map: CastAimReachMap | None = None
+        reach_filter_disabled = _reach_filter_disabled_by_env()
+        direction_store: DirectionReachStore | None = None
+        no_water_directions: tuple[str, ...] = ()
         if independent_tracker is not None:
             from maapetit.agent.action.cast_aim_mapping import ensure_cast_aim_ready
 
@@ -1197,10 +1634,113 @@ def _run_inland_session(
                 tracker=independent_tracker,
                 auto_calibrate=bool(params.get("cast_aim_auto_calibrate", True)),
                 status_out=cast_aim_status,
+                prepare_view=lambda: _ensure_inland_cast_aim_faces_water(
+                    runtime, adapter, segment_water_only
+                ),
             )
 
+            direction_store, no_water_directions = _initialize_direction_store(
+                runtime, params, cast_aim_status
+            )
+
+            # The reach map is only used by the independent aim engine. Legacy cast
+            # strategies must not inherit the right-side default fan and drop left-side
+            # fish just because a 1280x720 default exists.
+            reach_map = _load_inland_reach_map(runtime, audit=audit)
+            if reach_map is None:
+                runtime.log(
+                    "独立瞄准未找到有效可达图（无法识别画面分辨率或无内置默认标定），本轮跳过目标可达性筛选。",
+                    detail=True,
+                )
+            elif reach_filter_disabled:
+                source_kind = "内置默认" if reach_map.source.startswith("builtin") else "标定缓存"
+                runtime.log(
+                    "A/B: 可达图筛除已禁用（MAAPETIT_DISABLE_REACH_FILTER=1），"
+                    f"仍加载可达图用于瞄准规划：测点={len(reach_map.endpoints)}，"
+                    f"来源={source_kind}（{reach_map.source}）。",
+                    detail=True,
+                )
+            else:
+                source_kind = "内置默认" if reach_map.source.startswith("builtin") else "标定缓存"
+                runtime.log(
+                    "独立瞄准加载可达图，但只把旧可达图用于瞄准规划（不参与鱼影筛选）；"
+                    "筛鱼只使用四向实测组。旧图："
+                    f"外边界={reach_map.outer_model}，测点={len(reach_map.endpoints)}，"
+                    f"来源={source_kind}（{reach_map.source}）。",
+                    detail=True,
+                )
+        else:
+            audit.note_reach_map(
+                stage="load",
+                source=None,
+                cache="skipped",
+                reason="legacy_no_independent_aim",
+                ok=False,
+            )
         if water_edge_patrol:
             _init_water_edge_direction(runtime, start_frame, segment_frame, water_dir)
+            audit.note_water_direction(stage="init", water_dir=water_dir, source="water_edge_detect")
+
+        base_reach_map = reach_map
+        reach_water_side = 0
+        reach_mirrored = False
+        reach_filter_map: CastAimReachMap | None = None
+
+        def _apply_reach_water_side(water_side: int) -> None:
+            nonlocal reach_map, reach_water_side, reach_mirrored
+            side = int(water_side or 0)
+            if base_reach_map is None or side == 0 or side == reach_water_side:
+                return
+            oriented, mirrored = _orient_inland_reach_map(base_reach_map, side)
+            reach_map = oriented
+            reach_water_side = side
+            if mirrored != reach_mirrored:
+                side_text = "左" if side < 0 else "右"
+                if mirrored:
+                    bias_side = _inland_reach_map_side(base_reach_map)
+                    bias_text = "左" if bias_side < 0 else "右"
+                    runtime.log(
+                        f"旧可达图测点偏向人物{bias_text}侧，当前水域在人物{side_text}侧；"
+                        "本次运行仅在瞄准规划中按人物中心水平镜像旧图（不修改标定缓存，不参与鱼影筛选）。",
+                        detail=True,
+                    )
+                else:
+                    runtime.log(
+                        f"当前水域回到旧可达图原始朝向一侧（{side_text}侧），"
+                        "瞄准规划恢复使用缓存的原始方向（不参与鱼影筛选）。",
+                        detail=True,
+                    )
+            reach_mirrored = mirrored
+            audit.note_reach_map(
+                stage="orient",
+                source=reach_map.source if reach_map is not None else base_reach_map.source,
+                cache="memory",
+                reason="water_side",
+                ok=bool(reach_map is not None and reach_map.valid),
+                reach_map=reach_map,
+                water_side=side,
+                mirrored=mirrored,
+                bias_side=_inland_reach_map_side(base_reach_map),
+                facing=_inland_reach_map_facing(base_reach_map),
+                include_endpoints=False,
+            )
+
+        direction_gate = InlandDirectionReachGate(
+            runtime,
+            adapter,
+            f_vision,
+            c_vision,
+            store=direction_store,
+            no_water_directions=no_water_directions,
+            reach_filter_disabled=reach_filter_disabled,
+            audit=audit,
+            station_resolver=station_signature,
+            segment_water_only=segment_water_only,
+            safe_idle_check=_direction_calibration_safe_idle,
+        )
+
+        if water_edge_patrol:
+            _apply_reach_water_side(int(water_dir.get("side", 0) or 0))
 
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
@@ -1219,6 +1759,10 @@ def _run_inland_session(
                 inner_bank=bank,
             )
         )
+
+        last_guard_status = "ok"
+        water_side_logged: int | None = None
+        water_side_logged_at = -999.0
 
         while not runtime.stopped:
             if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
@@ -1263,6 +1807,19 @@ def _run_inland_session(
                 )
             if frame is not frame_before_guard:
                 patrol_frame_at = task_time.monotonic()
+            if guard_status != last_guard_status:
+                last_guard_status = guard_status
+                if guard_status != "ok":
+                    audit.emit(
+                        "guard",
+                        status=guard_status,
+                        skip_zones=len(skip_zones),
+                        bank_failed=bool(counters.bank_failed),
+                        casts=counters.casts,
+                        catches=counters.catches,
+                    )
+            elif guard_status == "ok":
+                last_guard_status = "ok"
             if guard_status == "continue":
                 continue
             if guard_status == "stop":
@@ -1310,6 +1867,42 @@ def _run_inland_session(
                 # Resolve a side path before choosing a fish. The detector always
                 # receives the original water mask, never the bridged steering mask.
                 bank_plan = bank.plan(water_mask) if bank is not None else None
+            water_side = 0
+            if water_edge_patrol:
+                water_side = int(water_dir.get("side", 0) or 0)
+                _apply_reach_water_side(water_side)
+            elif water_mask is not None:
+                water_side = detect_water_side(
+                    water_mask,
+                    (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1])),
+                    (0.0, -1.0),
+                    standoff_px=WATER_EDGE_STANDOFF_PX,
+                )
+                _apply_reach_water_side(water_side)
+            direction_gate.observe_water_mask(water_mask)
+            reach_filter_map = direction_gate.update_filter_map(water_mask, water_side)
+            if water_side != water_side_logged and (
+                water_side_logged is None or now_t - water_side_logged_at >= 1.0
+            ):
+                water_side_logged = water_side
+                water_side_logged_at = now_t
+                audit.note_water_direction(
+                    stage="loop",
+                    water_dir={
+                        "side": water_side,
+                        "water_px": int(getattr(seg_res, "water_px", 0) or 0),
+                        "source": "water_edge" if water_edge_patrol else "detect_water_side",
+                        "reason": "transition",
+                    },
+                    detected=bool(water_side),
+                    bank_side=int(bank.side) if bank is not None else None,
+                    bank_plan_found=bool(bank_plan.found) if bank_plan is not None else None,
+                    reach_map_side=(
+                        int(_inland_reach_map_side(base_reach_map))
+                        if base_reach_map is not None else None
+                    ),
+                    water_mask_px=int(getattr(seg_res, "water_px", 0) or 0) if water_mask is not None else 0,
+                )
             if bank is not None and bank.rejoin_dx:
                 if not patrol.rejoin_bank(runtime, adapter, frame, now_t):
                     if runtime.stopped:
@@ -1322,12 +1915,20 @@ def _run_inland_session(
                 skip_zones.clear()
                 continue
             can_scan_fish = now_t >= skip_fish_until and (bank_plan is None or bank_plan.found)
+            scan_skip_reason = ""
+            if not can_scan_fish:
+                scan_skip_reason = "skip_fish_until" if now_t < skip_fish_until else "bank_plan_not_found"
+            scan_discards: dict[str, int] = {}
+            scan_discard_details: list[tuple[FishShadow, str]] = []
             with timed("patrol_scan"):
                 detected = detect_patrol_fish(frame, water_mask) if can_scan_fish else []
                 if not can_scan_fish:
                     castable = []
                 elif bank is not None:
                     castable = eligible_shadows(detected, target_quality, skip_zones, now_t)
+                    bank_removed = max(0, len(detected) - len(castable))
+                    if bank_removed:
+                        scan_discards["bank_eligible"] = bank_removed
                 else:
                     castable = filter_castable_inland_fishes(
                         detected,
@@ -1337,7 +1938,27 @@ def _run_inland_session(
                         direct_cast=cast_strategy.key == "predictive_flick",
                         water_mask=water_mask,
                         bank_aware=cast_strategy.key == "adaptive_flick",
+                        discard_counts=scan_discards,
+                        discard_details=scan_discard_details,
                     )
+
+            # A newly seen direction is calibrated lazily, before any cast/aim
+            # work and only at a safe idle point (no bite, reel or stamina
+            # recovery in progress).  The fish shadow stays for a later loop.
+            calibration_direction = direction_gate.calibration_direction(
+                detected,
+                frame=frame,
+                guard_status=guard_status,
+                now=wall_time.time(),
+            )
+            if calibration_direction is not None:
+                video_annotations.publish("path", ())
+                patrol.stop_walk(adapter)
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                direction_gate.run_lazy_calibration(calibration_direction)
+                if runtime.stopped:
+                    break
+                continue
 
             retry = counters.range_retry
             switching_from_retry_target: FishShadow | None = None
@@ -1396,12 +2017,106 @@ def _run_inland_session(
                             skip_zones, shift_dx=-back.dx, shift_dy=-back.dy, now=task_time.monotonic(),
                         )
                         continue
+            def _audit_scan(
+                ready_list: list[FishShadow],
+                selected_fish: FishShadow | None,
+                *,
+                unreachable_count: int = 0,
+                selected_rule: str = "",
+            ) -> None:
+                try:
+                    detected_sorted = sorted(detected, key=lambda f: float(f.dist_to_player))
+                    detected_refs = [item for fish in detected_sorted[:3] if (item := audit.fish_ref(fish))]
+                    castable_refs = [item for fish in castable[:3] if (item := audit.fish_ref(fish))]
+                    ready_refs = [item for fish in ready_list[:3] if (item := audit.fish_ref(fish))]
+                    selected_ref = audit.fish_ref(selected_fish)
+                    discard_refs = [
+                        {"why": reason, **ref}
+                        for fish, reason in scan_discard_details[:4]
+                        if (ref := audit.fish_ref(fish))
+                    ]
+                    source_counts: dict[str, int] = {}
+                    for fish in detected:
+                        key = str(getattr(fish, "source", ""))
+                        source_counts[key] = source_counts.get(key, 0) + 1
+                    retry_payload: dict[str, Any] | None = None
+                    if isinstance(retry, RouteRecast):
+                        retry_payload = {
+                            "target": audit.fish_ref(retry.target),
+                            "walk_s": round(max(0.0, patrol.walk_seconds - retry.start_walk), 2),
+                            "ready": bool(retry.ready),
+                        }
+                    active_skip_zones = sum(1 for _x, _y, exp in skip_zones if exp > now_t)
+                    signature = (
+                        bool(can_scan_fish),
+                        scan_skip_reason,
+                        len(detected),
+                        len(castable),
+                        len(ready_list),
+                        selected_ref.get("id") if selected_ref else None,
+                        tuple(ref.get("id") for ref in detected_refs),
+                        tuple(ref.get("id") for ref in castable_refs),
+                        tuple(ref.get("id") for ref in ready_refs),
+                        bool(reach_filter_map),
+                        int(water_side),
+                        bool(scan_discards),
+                        tuple(sorted(scan_discards.items())),
+                        unreachable_count,
+                        bool(counters.range_retry),
+                        len(skip_zones),
+                    )
+                    audit.note_scan(
+                        now=now_t,
+                        signature=signature,
+                        can_scan=can_scan_fish,
+                        skip_reason=scan_skip_reason,
+                        detected_count=len(detected),
+                        castable_count=len(castable),
+                        ready_count=len(ready_list),
+                        strategy=audit.strategy,
+                        route=audit.route,
+                        quality=target_quality,
+                        scope="inner_bank" if bank is not None else ("water_edge" if water_edge_patrol else "white_line"),
+                        detected=len(detected),
+                        eligible=len(castable),
+                        ready=len(ready_list),
+                        unreachable=int(unreachable_count),
+                        selected=selected_ref,
+                        selected_rule=selected_rule or ("bank_ready" if bank is not None else "pond_ready"),
+                        detected_fish=detected_refs,
+                        castable_fish=castable_refs,
+                        ready_fish=ready_refs,
+                        discarded=discard_refs or None,
+                        discard=dict(scan_discards) or None,
+                        discard_scope="bank_eligible" if bank is not None else "pond_filter_pre_retry",
+                        detected_by=source_counts or None,
+                        why=scan_skip_reason or None,
+                        skip_remaining_s=round(max(0.0, skip_fish_until - now_t), 1),
+                        skip_zones=active_skip_zones,
+                        bank_side=int(bank.side) if bank is not None else None,
+                        has_water_mask=bool(water_mask is not None),
+                        water_px=int(getattr(seg_res, "water_px", 0) or 0) if seg_res is not None else 0,
+                        water_side=int(water_side),
+                        reach_on=bool(reach_filter_map is not None),
+                        reach_source=reach_filter_map.source if reach_filter_map is not None else None,
+                        reach_margin_px=_reach_filter_margin_px(motion_lead),
+                        range_retry=retry_payload,
+                    )
+                except Exception:
+                    audit.enabled = False
+
             plan: LineContour2DPlan | None = None
+            if not castable:
+                _audit_scan([], None)
             if detected and not castable:
                 video_annotations.publish_fish(detected, eligible=())
             if castable:
+                unreachable_fishes: list[FishShadow] = []
                 if bank is not None:
-                    ready_fishes = bank_ready
+                    ready_fishes, bank_reach_skipped = _filter_reach_inland_candidates(
+                        bank_ready, reach_filter_map, motion_lead=motion_lead
+                    )
+                    unreachable_fishes.extend(bank_reach_skipped)
                 else:
                     ready_fishes, plan = _select_ready_inland_fishes(
                         castable,
@@ -1414,6 +2129,23 @@ def _run_inland_session(
                         allow_corner_rescue=not patrol.legacy_white_line,
                         plan_frame=plan_frame,
                         view_scale=capture_view_scale(runtime),
+                        reach_map=reach_filter_map,
+                        motion_lead=motion_lead,
+                        reach_skipped_out=unreachable_fishes,
+                    )
+                _audit_scan(
+                    ready_fishes,
+                    ready_fishes[0] if ready_fishes else None,
+                    unreachable_count=len(unreachable_fishes),
+                    selected_rule="bank_ready" if bank is not None else "pond_ready",
+                )
+                if reach_filter_map is not None:
+                    _log_reach_filtered(
+                        runtime,
+                        ready_fishes,
+                        unreachable_fishes,
+                        reach_filter_map,
+                        stage="主循环选鱼",
                     )
                 video_annotations.publish_fish(
                     detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
@@ -1450,9 +2182,32 @@ def _run_inland_session(
                             detect=detect_patrol_fish, quality=target_quality, skip_zones=skip_zones,
                         )
                         if locked is None:
+                            if audit is not None:
+                                audit.note_confirm(
+                                    ok=False,
+                                    stage="主循环",
+                                    cause="school_not_locked",
+                                    candidate=audit.fish_ref(best_fish),
+                                    detected=len(detected),
+                                    eligible=len(ready_fishes),
+                                    water_side=int(water_side),
+                                    bank_side=int(bank.side),
+                                )
                             skip_fish_until = (0.0 if bank.sightings.pending is not None
                                                else task_time.monotonic() + 0.25)
                             continue
+                        if audit is not None:
+                            audit.note_confirm(
+                                ok=True,
+                                stage="主循环",
+                                cause=None,
+                                candidate=audit.fish_ref(best_fish),
+                                matched=audit.fish_ref(locked[0]),
+                                detected=len(detected),
+                                eligible=len(ready_fishes),
+                                water_side=int(water_side),
+                                bank_side=int(bank.side),
+                            )
                         confirmed = locked[0], locked[1]
                         confirmed_water = locked[2]
                         confirmed_water_ready = True
@@ -1473,6 +2228,10 @@ def _run_inland_session(
                                 segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
                                 detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
                                 bank_aware=cast_strategy.key == "adaptive_flick",
+                                reach_map=reach_filter_map,
+                                motion_lead=motion_lead,
+                                audit=audit,
+                                audit_stage="主循环",
                             )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"
@@ -1506,6 +2265,23 @@ def _run_inland_session(
                         )
                         prev_cancels_for_vitality = counters.aim_cancels
                         prev_misses_for_vitality = counters.misses
+                        # 确认/连竿阶段可能沿岸走近鱼影。只要这一段可能改变站位，
+                        # 就把筛选图留到下一次主循环按当前站位重新校验后再用，
+                        # 避免拿上一站的四向边界筛选这一段的鱼影。
+                        session_may_move = (
+                            bank is not None
+                            or (approach_shore and not water_edge_patrol)
+                            or (
+                                water_edge_patrol
+                                and int(water_dir.get("side", 0)) != 0
+                            )
+                        )
+                        session_reach_map = reach_filter_map if not session_may_move else None
+                        if reach_filter_map is not None and session_reach_map is None:
+                            runtime.log(
+                                "本段靠近/沿岸可能改变站位，分段内暂不按旧站可达图筛选鱼影。",
+                                detail=True,
+                            )
                         school_status, new_skip_until = _run_confirmed_school_session(
                             runtime,
                             adapter,
@@ -1543,6 +2319,8 @@ def _run_inland_session(
                             verify_fish_before_release=cast_strategy.verify_fish_before_release,
                             predictive_lead=cast_strategy.predictive_lead,
                             motion_lead=motion_lead,
+                            reach_map=session_reach_map,
+                            planner_reach_map=reach_map,
                             direct_first_move=cast_strategy.direct_first_move,
                             fast_bite=fast_bite_enabled,
                             bite_timeout=bite_timeout,
@@ -1558,6 +2336,7 @@ def _run_inland_session(
                             knock_gate=knock_gate,
                             independent_tracker=independent_tracker,
                             adaptive_predict=adaptive_predict,
+                            audit=audit,
                         )
                         if (
                             counters.aim_cancels > prev_cancels_for_vitality
@@ -1599,6 +2378,43 @@ def _run_inland_session(
                     has_fish_candidate=approaching_fish or bool(castable),
                     enable_sprint=enable_sprint and counters.range_retry is None,
                 )
+            audit.note_patrol(
+                now=now_t,
+                signature=(
+                    str(step_status),
+                    bool(plan.found),
+                    bool(plan.at_dead_end),
+                    bool(plan.staircase_like),
+                    bool(plan.water_ahead),
+                    str(route_end_mode),
+                    bool(approaching_fish),
+                    bool(castable),
+                    int(water_side),
+                    int(plan.water_side),
+                    bool(bank_plan.found) if bank_plan is not None else None,
+                ),
+                status=str(step_status),
+                fwd_px=round(float(fwd_px or 0.0), 1),
+                plan_found=bool(plan.found),
+                plan_dead_end=bool(plan.at_dead_end),
+                plan_dist_px=round(float(plan.dist_to_line_px), 1),
+                plan_bearing=round(float(plan.bearing_deg), 1),
+                plan_preview=round(float(plan.preview_bearing_deg), 1),
+                plan_reach_px=round(float(plan.reach_px), 1),
+                plan_target=[round(float(plan.target_xy[0]), 1), round(float(plan.target_xy[1]), 1)],
+                plan_stair=bool(plan.staircase_like),
+                plan_water_side=int(plan.water_side),
+                plan_water_ahead=bool(plan.water_ahead),
+                route_end=route_end_mode,
+                loop_at_end=(route_end_mode == "turnaround"),
+                at_shore=bool(approach_shore),
+                water_side=int(water_side),
+                bank_side=int(bank.side) if bank is not None else None,
+                fish_candidates=len(castable),
+                has_fish=bool(approaching_fish or castable),
+                range_retry=counters.range_retry is not None,
+                grid_steps=patrol.grid_steps,
+            )
             if step_status == "moved":
                 if plan.found:
                     retried_line_loss = False
@@ -1688,6 +2504,25 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
+        summary_ending = "已停止" if runtime.stopped or counters.bank_failed else "已完成"
+        summary_text = _summary(summary_ending)
+        if runtime.stopped:
+            summary_code = "stopped"
+        elif counters.telemetry_stop_reason and counters.telemetry_stop_reason not in (
+            "completed", "max_steps_reached", "route_end", "user_goal",
+        ):
+            summary_code = "failed"
+        else:
+            summary_code = "completed"
+        audit.finish(
+            ending=summary_code,
+            stop_reason=counters.stop_reason or counters.telemetry_stop_reason or summary_code,
+            counters=counters,
+            runtime_stopped=runtime.stopped,
+            summary_text=summary_text,
+            grid_steps=patrol.grid_steps,
+            cast_retry_range=counters.range_retry is not None,
+        )
         if knock_monitor is not None:
             knock_monitor.stop()
         if budget is not None:
@@ -1715,9 +2550,9 @@ def _run_inland_session(
             water_plan_state=water_plan_state,
         )
         if runtime.stopped or counters.bank_failed:
-            runtime.log(_summary("已停止"), after_stop=True)
+            runtime.log(summary_text, after_stop=True)
         else:
-            runtime.log(_summary("已完成"))
+            runtime.log(summary_text)
 
 
 @agent_action("maapetit.inland_lake_fishing")
