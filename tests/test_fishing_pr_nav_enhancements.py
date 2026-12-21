@@ -1238,5 +1238,21 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         self.assertIn(("release", None), ad.events)
 
 
+class TestSmoothTurnFallbackReason(unittest.TestCase):
+    def test_repeated_fallback_step_preserves_reason(self) -> None:
+        servo = SmoothTurnServo("left")
+        first = servo.invalidate_lock("post_pitch_verify_failed")
+        self.assertEqual(first.reason, "post_pitch_verify_failed")
+        second = servo.step(now=0.0)
+        self.assertEqual(second.reason, "post_pitch_verify_failed")
+
+    def test_rollback_fallback_reason_persists_on_repeated_step(self) -> None:
+        servo = SmoothTurnServo("left")
+        servo.best_any = (1.0, 0, "left")
+        first = servo._enter_rollback()
+        self.assertEqual(first.reason, "no_target_side_ocean")
+        second = servo.step(now=0.0)
+        self.assertEqual(second.reason, "no_target_side_ocean")
+
 if __name__ == "__main__":
     unittest.main()

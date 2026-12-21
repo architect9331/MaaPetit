@@ -1,6 +1,6 @@
 """纯局部避障决策模块（无状态水域走廊评估 + 2 阶升级状态机）。
 
-仅依赖 `navigation.models` 与 `numpy`，严禁反向导入 `action/*` 或 `coastal_patrol`。
+依赖 navigation.models、numpy 以及本地舵机模块，严禁反向导入 action/* 或 coastal_patrol。
 """
 from __future__ import annotations
 
@@ -14,10 +14,8 @@ from .servos import (
     PierGlideConfig,
     PierGlideServo,
     PierGlideStep,
-    SmoothTurnConfig,
-    SmoothTurnServo,
-    SmoothTurnStep,
 )
+from .smooth_turn import SmoothTurnConfig, SmoothTurnServo, SmoothTurnStep
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:

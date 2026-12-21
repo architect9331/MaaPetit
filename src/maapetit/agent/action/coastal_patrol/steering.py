@@ -31,8 +31,8 @@ def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
 
 _VK_LSHIFT = 160
 _LSHIFT_BINDING = Binding("key", _VK_LSHIFT)
-_SMOOTH_TURN_BACKOFF_S = 0.48
 _DEFAULT_SMOOTH_TURN_CONFIG = SmoothTurnConfig()
+_SMOOTH_TURN_BACKOFF_S = _DEFAULT_SMOOTH_TURN_CONFIG.backoff_s
 
 
 def _next_quick_stall_streak(
