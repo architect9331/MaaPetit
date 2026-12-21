@@ -104,6 +104,8 @@ import { formatAppVersionTag } from '@/utils/fishingComparison';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/Segmented';
+import { DisclosureToggleButton } from './ui/Disclosure';
+import { collapseSessions } from '@/utils/fishingSessionList';
 
 export {
   calcCatchesPerHour,
@@ -356,6 +358,18 @@ export function FishingReportPanel({
     DEFAULT_FISH_LOCATION_FILTER,
   );
   const [profitScope, setProfitScope] = useState<'day' | 'month'>('day');
+  // Collapsed by default. Switching the day or a filter resets the expansion during
+  // render (including switching back to a filter that was expanded before).
+  const sessionListKey = `${data?.selected_key ?? ''}|${selectedDay}|${modeFilter}|${fishFilter}|${detailLocationFilter.habitat}|${detailLocationFilter.area}`;
+  const [sessionListExpansion, setSessionListExpansion] = useState({
+    key: sessionListKey,
+    expanded: false,
+  });
+  if (sessionListExpansion.key !== sessionListKey) {
+    setSessionListExpansion({ key: sessionListKey, expanded: false });
+  }
+  const sessionsExpanded =
+    sessionListExpansion.key === sessionListKey && sessionListExpansion.expanded;
   const [hoverDay, setHoverDay] = useState<string | null>(null);
   const [pendingClearTarget, setPendingClearTarget] = useState<FishingClearTarget | null>(null);
   const [previewCreatureId, setPreviewCreatureId] = useState<string | null>(null);
@@ -576,6 +590,11 @@ export function FishingReportPanel({
     detailLocationActive,
     detailLocationFilter,
   ]);
+
+  const { visible: visibleSessions, hasMore: hasMoreSessions, hiddenCount: hiddenSessionCount } = useMemo(
+    () => collapseSessions(filteredSessions, sessionsExpanded),
+    [filteredSessions, sessionsExpanded],
+  );
 
   const monthProfitEstimate = useMemo(() => {
     const fishMap: Record<string, number> = {};
@@ -1687,7 +1706,7 @@ export function FishingReportPanel({
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {filteredSessions.map((session, sessionIdx) => {
+                    {visibleSessions.map((session, sessionIdx) => {
                       const modeInfo = MODE_META[session.mode as FishingMode] ?? {
                         label: session.mode,
                         shortLabel: session.mode,
@@ -1739,9 +1758,12 @@ export function FishingReportPanel({
                       const sessionEndTime =
                         session.ended_at ||
                         (session.status !== 'running' ? session.updated_at : null);
+                      const sessionKey =
+                        session.id || `${session.started_at ?? 'session'}-${sessionIdx}`;
                       return (
                         <div
-                          key={session.id || `${session.started_at ?? 'session'}-${sessionIdx}`}
+                          key={sessionKey}
+                          data-fishing-session-id={sessionKey}
                           className="rounded-xl border border-border bg-bg-canvas/85 p-3.5 space-y-2.5 tabular-nums transition-[border-color] duration-150 hover:border-border-strong"
                         >
                           <div className="flex flex-wrap items-center gap-2 text-reading">
@@ -1913,6 +1935,21 @@ export function FishingReportPanel({
                         </div>
                       );
                     })}
+                    {hasMoreSessions && (
+                      <DisclosureToggleButton
+                        expanded={sessionsExpanded}
+                        onClick={() =>
+                          setSessionListExpansion({
+                            key: sessionListKey,
+                            expanded: !sessionsExpanded,
+                          })
+                        }
+                      >
+                        {sessionsExpanded
+                          ? T('sessions.collapse')
+                          : T('sessions.expandMore', { n: hiddenSessionCount })}
+                      </DisclosureToggleButton>
+                    )}
                   </div>
                 )}
               </div>

@@ -1,5 +1,5 @@
 //! Capture the running Petit Planet game window and extract the focused
-//! Glenn Shop item name via MaaFramework's built-in PaddleOCR model.
+//! Glenn's Goods item name via MaaFramework's built-in PaddleOCR model.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -535,7 +535,7 @@ pub fn extract_shop_item_name(boxes: &[OcrBox]) -> Option<String> {
 }
 
 /// Detect the bright yellow selection border around the active item card in
-/// the Glenn Shop grid dialog. Returns `(x, y, width, height)` in image pixels.
+/// the Glenn's Goods grid dialog. Returns `(x, y, width, height)` in image pixels.
 pub fn detect_yellow_selection_box(
     bgr: &[u8],
     width: i32,
@@ -709,7 +709,7 @@ pub async fn aggregator_capture_shop_item_impl(
 
         let tasker = ensure_ocr_tasker(&state)?;
 
-        // 1. Check whether the Glenn Shop dialog yellow-bordered card is active.
+        // 1. Check whether the Glenn's Goods dialog yellow-bordered card is active.
         if let Some(raw) = image.raw_data() {
             if let Some((bx, by, bw, bh)) =
                 detect_yellow_selection_box(raw, width, height, image.channels())

@@ -93,6 +93,13 @@ function poissonBinomialByDegree(
   return { dp, len };
 }
 
+/** 同度数的判定均未命中指定空位的概率。构建查表时保持与直接计算一致的运算次序。 */
+export function slotMissProbability(p: number, degree: number, count: number): number {
+  if (!count) return 1;
+  const base = 1 - Math.min(1, p / degree);
+  return count === 1 ? base : count === 2 ? base * base : Math.pow(base, count);
+}
+
 /**
  * 计算单个出苗空位在按度分组的目标判定次数 `targetByDeg[1..4]` 与总判定次数 `totalByDeg[1..4]`
  * 下的精确目标胜出概率 `E[kT / (kT + kB)]`（零对象分配，供 fastEvaluate 与精确分布共用）。
@@ -116,12 +123,7 @@ export function computeExactSlotTargetProb(
   if (sumTgt === sumTot) {
     let noHit = 1;
     for (let d = 1; d <= 4; d++) {
-      const n = totalByDeg[d];
-      if (n <= 0) continue;
-      const base = 1 - Math.min(1, p / d);
-      if (n === 1) noHit *= base;
-      else if (n === 2) noHit *= base * base;
-      else noHit *= Math.pow(base, n);
+      noHit *= slotMissProbability(p, d, totalByDeg[d]);
     }
     return Math.max(0, Math.min(1, 1 - noHit));
   }

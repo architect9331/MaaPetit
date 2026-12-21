@@ -378,7 +378,10 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         for background, digit in (((74, 90, 80), (22, 63, 123)), ((65, 131, 184), (43, 119, 220))):
             with self.subTest(background=background):
                 frame = render(background, digit)
-                self.assertFalse(vision.inspect(frame).should_eat)
+                self.assertTrue(vision.inspect(frame).should_eat)
+                no_key = frame.copy()
+                no_key[592:592 + key.shape[0], 1080:1080 + key.shape[1]] = background
+                self.assertFalse(vision.inspect(no_key).should_eat)
                 self.assertTrue(vision.recheck_zero(frame).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=1.0).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=False, now=1.6).should_eat)
@@ -389,6 +392,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 self.assertFalse(status.low_stamina_toast)
                 for kwargs in ({"extra_digit": True}, {"empty": True}, {"eight": True}):
                     bad = render(background, digit, **kwargs)
+                    self.assertFalse(vision.inspect(bad).should_eat, kwargs)
                     self.assertFalse(vision.recheck_zero(bad).should_eat)
                     for now in (7.2, 7.8):
                         self.assertFalse(vision.inspect_resident(bad, hud_clear=True, now=now).should_eat, kwargs)
@@ -430,7 +434,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 patch = frame[564:580, 1026:1038]
                 patch[glyph == "#"] = (42, 98, 191)
                 patch[glyph == "+"] = (48, 98, 139)
-                self.assertFalse(vision.inspect(frame).should_eat)
+                self.assertTrue(vision.inspect(frame).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=0).should_eat)
                 self.assertTrue(vision.inspect_resident(frame, hud_clear=True, now=0.6).should_eat)
 

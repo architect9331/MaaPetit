@@ -24,7 +24,7 @@ import {
 import type { CookingOptionKind } from '@/utils/cookingPlanOption';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
 import { getRecipeStatus } from '@/utils/cuisineRecipeStatus';
-import { ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
+import { hasCuisineAlbumData, ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
 
 interface Props {
   kind: CookingOptionKind;
@@ -77,6 +77,8 @@ export function CookingPlanOptionEditor({ kind, label, value, error, disabled, o
     [record, owned],
   );
   const inventory = record?.inventory ?? null;
+  // Unknown without handbook data: an assorted dish is then not marked as skipped.
+  const collected = hasCuisineAlbumData(record, owned) ? owned : null;
   // The task's own ranges, as the agent will get them: the reserve's "usable" and the estimates go by them.
   const ranges: StockLimits = {
     maxQuality: AUTO_COOK_QUALITIES.find((quality) => quality === params.max_quality) as AutoCookQuality | undefined,
@@ -116,10 +118,11 @@ export function CookingPlanOptionEditor({ kind, label, value, error, disabled, o
           </span>
         )}
       </div>
-      <AutoCookAddRecipe entries={entries} statusById={statusById} onChange={commit} disabled={disabled} />
+      <AutoCookAddRecipe entries={entries} statusById={statusById} collected={collected} onChange={commit} disabled={disabled} />
       <AutoCookPlanList
         entries={entries}
         statusById={statusById}
+        collected={collected}
         inventory={inventory}
         limits={limits}
         onChange={commit}

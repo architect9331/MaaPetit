@@ -33,6 +33,7 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     language: 'system',
     backgroundImage: undefined,
     backgroundOpacity: 50,
+    winterSnowEnabled: true,
     backgroundBlur: DEFAULT_BACKGROUND_BLUR,
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
@@ -78,6 +79,10 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     setBackgroundImage: (path) => {
       set({ backgroundImage: path });
       if (!isTauri()) patchWebUIAppearance({ backgroundImage: path });
+    },
+    setWinterSnowEnabled: (enabled) => {
+      set({ winterSnowEnabled: enabled });
+      if (!isTauri()) patchWebUIAppearance({ winterSnowEnabled: enabled });
     },
     setBackgroundEffects: (opacity, blur) => {
       const effects = {
@@ -286,6 +291,9 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     explorationEnabled: false,
     setExplorationEnabledPreference: (enabled) => set({ explorationEnabled: enabled }),
     explorationSettings: normalizeExplorationSettings(),
+    setStarOrderOptions: (value) => set((state) => ({
+      explorationSettings: { ...state.explorationSettings, starOrderOptions: value },
+    })),
     setExplorationFeature: (key, enabled) => set((state) => ({
       explorationSettings: { ...state.explorationSettings, [key]: enabled },
     })),

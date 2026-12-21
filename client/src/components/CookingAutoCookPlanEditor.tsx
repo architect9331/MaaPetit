@@ -1,5 +1,5 @@
 /**
- * 自动做菜的方案编辑组件：选菜加入清单、每道菜的份数、轮数提示、每格食材、先解锁、上下移和删除，
+ * 自动做菜的方案编辑组件：选菜加入清单、每道菜的份数、轮数提示、每格食材、上下移和删除，
  * 以及每种食材的保留数量（每个星级留几个、这种食材的星级范围）。都是受控组件（value + onChange），
  * 工作台「自动做菜」页签用 store 驱动，自动流里「自动做菜（重构版）」的「菜谱清单」「保留数量」选项用选项值驱动，
  * 两边外观和能设的内容一样。
@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronDown, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { SearchInput } from './ui/SearchInput';
 import { SelectDropdown } from './ui/SelectDropdown';
@@ -25,24 +25,22 @@ import {
   addPlanEntry,
   addReserve,
   estimateServings,
+  explorable,
   materialShortages,
   movePlanEntry,
   needsUnlock,
-  plannable,
+  recipeRounds,
   removePlanEntry,
   removeReserve,
   reserveLevels,
   reserveStock,
-  roundsFor,
   setPlanMaterial,
   setPlanPortions,
-  setPlanTarget,
   setReserveKeep,
   setReserveStars,
   slotCandidates,
   isLegacyReserve,
   totalStock,
-  unlockable,
   usableStock,
   type AutoCookPlanEntry,
   type AutoCookStars,
@@ -52,7 +50,7 @@ import {
 } from '@/utils/cookingAutoCookPlan';
 import { cookingItems } from '@/utils/handbookCooking';
 import { localizedItemName } from '@/utils/handbook';
-import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel, type CuisineRecipe } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel, type CuisineRecipe, type DishCategoryId } from '@/utils/cuisineRecipes';
 import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
 
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
@@ -92,11 +90,26 @@ export function AutoCookAddRecipe({
   statusById,
   onChange,
   disabled = false,
+  only,
+  categories = AUTO_COOK_CATEGORIES,
+  onUnlearned,
+  collected,
 }: {
   entries: readonly AutoCookPlanEntry[];
   statusById: Map<string, RecipeStatusInfo>;
   onChange: (entries: AutoCookPlanEntry[]) => void;
   disabled?: boolean;
+  /** 只列这些菜（自动探索：还没学会、自由烹饪放得下的菜） */
+  only?: (recipe: CuisineRecipe) => boolean;
+  /** 下拉列表里的分类（自动探索多一个自由烹饪） */
+  categories?: readonly DishCategoryId[];
+  /**
+   * 自动做菜会跳过没学会的菜。给了这个时（工作台页签），点记录为未学会的菜交给它（弹窗问要不要先探索）；
+   * 不给时（任务选项）照常加入，标出会被跳过。
+   */
+  onUnlearned?: (recipeId: string) => void;
+  /** 图鉴已收集的菜（自由烹饪专属的菜没收集就是没学会）；不给或 null 时不知道 */
+  collected?: ReadonlySet<string> | null;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -108,15 +121,16 @@ export function AutoCookAddRecipe({
     const rank = (recipe: CuisineRecipe) => (statusById.get(recipe.id)?.status === 'unlocked' ? 0 : 1);
     const matches = CUISINE_RECIPES.filter(
       (recipe) =>
-        plannable(recipe) &&
+        categories.includes(recipe.category) &&
+        (!only || only(recipe)) &&
         !planned.has(recipe.id) &&
         (!needle || recipe.name.toLowerCase().includes(needle) || getRecipeName(recipe).toLowerCase().includes(needle)),
     );
-    return AUTO_COOK_CATEGORIES.map((category) => ({
+    return categories.map((category) => ({
       category,
       recipes: matches.filter((recipe) => recipe.category === category).sort((a, b) => rank(a) - rank(b)),
     })).filter((group) => group.recipes.length > 0);
-  }, [query, statusById, planned]);
+  }, [query, statusById, planned, only, categories]);
   const full = planned.size >= AUTO_COOK_MAX_DISHES;
   const blocked = full || disabled;
   // A click outside closes the list. Focus alone cannot tell: a result clicked away from the
@@ -181,29 +195,41 @@ export function AutoCookAddRecipe({
                 {getCategoryLabel(group.category)}
                 <span className="ml-1 tabular-nums opacity-75">{group.recipes.length}</span>
               </div>
-              {group.recipes.map((recipe) => (
-                <button
-                  key={recipe.id}
-                  type="button"
-                  onMouseDown={keepFocus}
-                  onClick={() => {
-                    onChange(addPlanEntry(entries, recipe.id, undefined, needsUnlock(statusById.get(recipe.id), recipe) ? 'unlock' : 'cook'));
-                    setQuery('');
-                  }}
-                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-bg-hover"
-                  data-autocook-result={recipe.id}
-                >
-                  <HandbookItemIcon name={recipe.name} size={22} />
-                  <span className="min-w-0 flex-1 truncate font-semibold text-text-primary">{getRecipeName(recipe)}</span>
-                  <span className="shrink-0 text-caption text-text-secondary">
-                    <StatusText info={statusById.get(recipe.id)} />
-                    {needsUnlock(statusById.get(recipe.id), recipe) && (
-                      <span className="ml-1 text-accent">· {t('cookingWorkbench.autoCookUnlock')}</span>
-                    )}
-                  </span>
-                  <Plus className="h-3.5 w-3.5 shrink-0 text-accent" />
-                </button>
-              ))}
+              {group.recipes.map((recipe) => {
+                const info = statusById.get(recipe.id);
+                // The agent skips a dish the game has not learned: ask first where there is 自动探索.
+                const unlearned = !only && needsUnlock(info, recipe, collected ? collected.has(recipe.id) : null);
+                const ask = unlearned && onUnlearned !== undefined;
+                return (
+                  <button
+                    key={recipe.id}
+                    type="button"
+                    onMouseDown={keepFocus}
+                    onClick={() => {
+                      if (ask) {
+                        setOpen(false);
+                        onUnlearned(recipe.id);
+                      } else onChange(addPlanEntry(entries, recipe.id));
+                      setQuery('');
+                    }}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-bg-hover"
+                    data-autocook-result={recipe.id}
+                    data-autocook-unlearned={unlearned ? (ask ? 'ask' : 'skip') : undefined}
+                  >
+                    <HandbookItemIcon name={recipe.name} size={22} />
+                    <span className="min-w-0 flex-1 truncate font-semibold text-text-primary">{getRecipeName(recipe)}</span>
+                    <span className="shrink-0 text-caption text-text-secondary">
+                      <StatusText info={info} />
+                      {unlearned && (
+                        <span className="ml-1 text-warning">
+                          · {t(ask ? 'cookingWorkbench.autoCookUnlearned' : 'cookingWorkbench.autoCookUnlearnedSkip')}
+                        </span>
+                      )}
+                    </span>
+                    <Plus className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  </button>
+                );
+              })}
             </div>
           ))}
         </div>
@@ -212,26 +238,10 @@ export function AutoCookAddRecipe({
   );
 }
 
-/** 「先解锁」开关：开着时先到自由烹饪做一份来解锁，份数是解锁后再做的 */
-function UnlockToggle({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled: boolean }) {
-  const { t } = useTranslation();
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      disabled={disabled}
-      aria-pressed={on}
-      data-mp-tooltip={t(on ? 'cookingWorkbench.autoCookUnlockHint' : 'cookingWorkbench.autoCookUnlockOffHint')}
-      className={clsx('mp-btn mp-btn-xs shrink-0', on && 'mp-btn-selected')}
-      data-autocook-unlock={on ? 'on' : 'off'}
-    >
-      <KeyRound className="h-3 w-3" />
-      {t('cookingWorkbench.autoCookUnlock')}
-    </button>
-  );
-}
-
-/** 每个槽位用什么食材：默认交给游戏自动放，也可以指定一种（按可用数量从多到少排） */
+/**
+ * 每个槽位用什么食材：默认交给游戏自动放（自由烹饪专属的菜由智能体选范围内最便宜的），
+ * 也可以指定一种（按可用数量从多到少排）
+ */
 function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
   recipe: CuisineRecipe;
   entry: AutoCookPlanEntry;
@@ -252,7 +262,7 @@ function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
         const ingredient = recipe.ingredients[slot];
         const label = ingredient ? getSlotLabel(ingredient) : `${slot + 1}`;
         const options = [
-          { value: '', label: t('cookingWorkbench.autoCookMaterialAuto') },
+          { value: '', label: t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto') },
           ...[...candidates]
             .sort((a, b) => stock(b) - stock(a))
             .map((id) => {
@@ -289,7 +299,7 @@ function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
   );
 }
 
-/** 清单里的菜：份数、轮数、库存估算、每格食材、先解锁、上下移、删除 */
+/** 清单里的菜：份数、轮数、库存估算、每格食材、上下移、删除；没学会的菜提示会被跳过 */
 export function AutoCookPlanList({
   entries,
   statusById,
@@ -299,6 +309,9 @@ export function AutoCookPlanList({
   emptyText,
   showStockUnknown = true,
   disabled = false,
+  explore = false,
+  onExplore,
+  collected,
 }: {
   entries: readonly AutoCookPlanEntry[];
   statusById: Map<string, RecipeStatusInfo>;
@@ -309,6 +322,12 @@ export function AutoCookPlanList({
   /** 估算不出份数时（没有库存记录或没有槽位资料）显示「没有库存记录」；false 时什么都不显示 */
   showStockUnknown?: boolean;
   disabled?: boolean;
+  /** 自动探索的清单：每道菜都只探索，不显示份数 */
+  explore?: boolean;
+  /** 自动做菜里记录为未学会的菜：给了这个时旁边放「+自动探索」（工作台页签） */
+  onExplore?: (recipeId: string) => void;
+  /** 图鉴已收集的菜（自由烹饪专属的菜没收集就是没学会）；不给或 null 时不知道 */
+  collected?: ReadonlySet<string> | null;
 }) {
   const { t } = useTranslation();
   // The estimate only changes with the dishes, their chosen ingredients, the ranges and the record;
@@ -334,11 +353,11 @@ export function AutoCookPlanList({
         if (!recipe) return null;
         const info = statusById.get(recipe.id);
         const servings = servingsByRecipe.get(entry.recipe) ?? null;
-        const rounds = roundsFor(entry.portions);
+        const rounds = recipeRounds(recipe, entry.portions);
+        const isCollected = collected ? collected.has(recipe.id) : null;
         const short = servings !== null && (servings === 0 || (entry.portions > 0 && servings < entry.portions));
-        const unlock = entry.target === 'unlock';
-        // A dish of four slots cannot be unlocked in free cooking: offer the switch only to turn it off.
-        const showUnlock = unlock || (unlockable(recipe) && (needsUnlock(info) || info?.status !== 'unlocked'));
+        // The agent skips a dish the game has not learned; exploring it is the 自动探索 tab's job.
+        const unlearned = !explore && needsUnlock(info, recipe, isCollected);
         return (
           <li
             key={entry.recipe}
@@ -353,12 +372,20 @@ export function AutoCookPlanList({
                 {getCategoryLabel(recipe.category)} · <StatusText info={info} />
               </div>
             </div>
-            {showUnlock && (
-              <UnlockToggle
-                on={unlock}
-                disabled={disabled}
-                onToggle={() => onChange(setPlanTarget(entries, entry.recipe, unlock ? 'cook' : 'unlock'))}
-              />
+            {unlearned && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-warning" data-autocook-unlearned={entry.recipe}>
+                {t('cookingWorkbench.autoCookUnlearnedSkip')}
+                {onExplore && explorable(info, recipe, isCollected) && (
+                  <button
+                    type="button"
+                    onClick={() => onExplore(entry.recipe)}
+                    disabled={disabled}
+                    className="mp-btn mp-btn-xs"
+                  >
+                    {t('cookingWorkbench.planAddExplore')}
+                  </button>
+                )}
+              </span>
             )}
             {(servings !== null || showStockUnknown) && (
               <div className={clsx('shrink-0 text-caption tabular-nums', short ? 'text-warning' : 'text-text-secondary')}>
@@ -367,9 +394,9 @@ export function AutoCookPlanList({
                   : t('cookingWorkbench.autoCookStock', { count: servings })}
               </div>
             )}
-            <label
+            {!explore && <label
               className="inline-flex min-w-[170px] shrink-0 items-center gap-1 text-caption text-text-secondary"
-              data-mp-tooltip={t(unlock ? 'cookingWorkbench.autoCookPortionsUnlockHint' : 'cookingWorkbench.autoCookPortionsHint')}
+              data-mp-tooltip={t('cookingWorkbench.autoCookPortionsHint')}
             >
               <input
                 type="number"
@@ -383,15 +410,11 @@ export function AutoCookPlanList({
                 data-autocook-portions={entry.recipe}
               />
               <span className="whitespace-nowrap">
-                {unlock
-                  ? rounds !== null
-                    ? t('cookingWorkbench.autoCookPortionsAfterUnlock', { rounds })
-                    : t('cookingWorkbench.autoCookPortionsUnlockOnly')
-                  : rounds !== null
-                    ? t('cookingWorkbench.autoCookPortionsUnit', { rounds })
-                    : t('cookingWorkbench.autoCookPortionsAll')}
+                {rounds !== null
+                  ? t('cookingWorkbench.autoCookPortionsUnit', { rounds })
+                  : t('cookingWorkbench.autoCookPortionsAll')}
               </span>
-            </label>
+            </label>}
             <div className="flex shrink-0 items-center gap-0.5">
               <button type="button" onClick={() => onChange(movePlanEntry(entries, entry.recipe, -1))} disabled={disabled || index === 0}
                 className="rounded-xs p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary disabled:opacity-30" aria-label={t('cookingWorkbench.autoCookMoveUp')}

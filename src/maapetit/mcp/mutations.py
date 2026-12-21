@@ -349,7 +349,13 @@ def set_game_keys(args, config):
     allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
     if args["option"] not in allowed_keys:
         raise ToolError(f"按键选项只能是 {allowed_keys}。")
-    raw_value = args["value"] if "value" in args else args["values"]
+    raw_value, values = args.get("value"), args.get("values")
+    if (raw_value is None) == (values is None):
+        raise ToolError("请在 value 和 values 中只提供一项。")
+    if values is not None:
+        if not isinstance(values, dict):
+            raise ToolError("values 需要是字段对象，选择键位请用 value 传入选项名。")
+        raw_value = values
     option_def = interface["options"][args["option"]]
     existing = config.get("globalOptionValues", {}).get(args["option"])
     value = checked_value(args["option"], option_def, raw_value, existing=existing, merge=args.get("merge") is True)

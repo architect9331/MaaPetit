@@ -426,13 +426,13 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
         self.assertIsNotNone(watcher.observe_dialogue(rt, frame, 19.0, dialogue_sig="next"))
 
     def test_retired_toast_retries_once_even_if_the_dialogue_stays_visible(self) -> None:
-        from time import monotonic
         from unittest.mock import patch
         from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            coord = ResidentHarvestCoordinator(harvest_stats_on=True, root=root)
+            now = 1.5
+            coord = ResidentHarvestCoordinator(harvest_stats_on=True, root=root, clock=lambda: now)
             frame = _make_toast_frame()
             rt = _FakeOcrRuntime()
             first = "CN:100000001"
@@ -451,10 +451,12 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
                 rt.set_next(hits)
                 with patch("maapetit.agent.harvest_stats.write_json", side_effect=OSError):
                     coord.observe_dialogue(rt, frame, 1.5)
-                coord.retry_activity(monotonic() + 3)
+                now += 1.0
+                coord.retry_activity(now)
                 rt.set_next(hits)
                 coord.observe_dialogue(rt, frame, 9.0)
-                coord.retry_activity(monotonic() + 6)
+                now = 9.0
+                coord.retry_activity(now)
                 self.assertEqual(resolve.call_count, 2)
             doc = json.loads(harvest_stats_path(root, first).read_text(encoding="utf-8"))
             [day] = doc["kinds"]["insect"]["days"].values()
@@ -747,7 +749,7 @@ class HarvestLedgerTests(unittest.TestCase):
             coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=root)
             tracker = FishingSessionTracker("assist", root=root, account_key=old_key)
             coord.fishing_tracker = tracker
-            coord.last_known_account_key = old_key
+            coord.account_resolver.confirm_account(old_key)
             coord.session_reels = 1
             tracker.record_catch("蓝唐王鱼", casts=1)
 
@@ -1006,7 +1008,7 @@ class HarvestLedgerTests(unittest.TestCase):
             self.assertEqual(rt_off.calls, [])
             assert coord_switch.fishing_tracker is not None
             self.assertEqual(coord_switch.fishing_tracker.account_key, "default")
-            self.assertIsNone(coord_switch.account_resolver.confirmed_key)
+            self.assertIsNone(coord_switch.account_resolver.resolve(None))
 
             # Re-enabling without a fresh frame must not leak the pre-disable cached UID.
             cfg_path.write_text(json.dumps({"settings": {"multiAccountStats": True}}), encoding="utf-8")

@@ -239,7 +239,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AssistCooking` | Cooking Assist | `"No"` | `MaaPetit_Assist_Cooking` |
 | `AssistCrafting` | Crafting Assist | `"No"` | `MaaPetit_Assist_Crafting` |
 | `AssistFootprints` | Footprints Auto-Claim | `"No"` | `MaaPetit_Assist_Footprints` |
-| `AssistEncyclopedia` | Encyclopedia Auto-Claim | `"No"` | `MaaPetit_Assist_Encyclopedia` |
+| `AssistEncyclopedia` | Auto-Claim Omnidex Rewards | `"No"` | `MaaPetit_Assist_Encyclopedia` |
 
 ## Task-Specific Options Reference
 
@@ -270,7 +270,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited`, `5`, `10`, `20`, `50` | `"unlimited"` |
 | `AutoCookNext_Scope` | `auto_cook_next` | `select` | `selected` (empties `plan`, reveals `AutoCookNext_SelectedPortions`), `plan` (reveals `AutoCookNext_Plan`, `AutoCookNext_MaxStars`, `AutoCookNext_Reserve`) | `"selected"` |
 | `AutoCookNext_SelectedPortions` | `auto_cook_next` | `input` | `portions` (`pipeline_type: "int"`, `^(0\|[1-9][0-9]{0,2})$`), sent as `max_portions`: how many portions of the selected dish to cook, 0 until the ingredients run out; shown only under `selected` | `"0"` |
-| `AutoCookNext_Plan` | `auto_cook_next` | `input` | `plan` (`input_type: "cooking_plan"`): edited as a list in the UI and saved as JSON text in the shape of the `plan` the workbench Auto-Cook tab sends: `[{"recipe": recipe id, "portions": 0 to 999, "materials": [material id or null per slot], "target": "unlock"}]`; 0 portions cook until the ingredients run out, and `target` appears only for Unlock first | `"[]"` |
+| `AutoCookNext_Plan` | `auto_cook_next` | `input` | `plan` (`input_type: "cooking_plan"`): edited as a list in the UI and saved as JSON text in the shape of the `plan` the workbench Auto-Cook tab sends: `[{"recipe": recipe id, "portions": 0 to 999, "materials": [material id or null per slot], "target": "unlock"}]`; 0 portions cook until the ingredients run out, and `target` appears only when the Auto-Explore tab starts the task (explore only, 0 portions, sent with `explore: true`); the Auto-Cook task options only cook learned dishes and never write `target`, and the agent does not explore an old `target: "unlock"` entry left there: with 0 portions it is dropped and named in the log, with portions it is cooked as usual | `"[]"` |
 | `AutoCookNext_MaxStars` | `auto_cook_next` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCookNext_Reserve` follows its own | `"3"` |
 | `AutoCookNext_Reserve` | `auto_cook_next` | `input` | `reserve` (`input_type: "cooking_reserve"`): edited as a list in the UI and saved as JSON text `{"material id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`, the shape of the tab's `reserve`: `stars` are the star levels the ingredient may use (1 to 3; `max_stars` when left out), `keep` how many of each star level to leave (0 to 999, a level left out keeps none), and a material without star levels uses `"0"` only and no `stars`; the old format `{"material id": 0 to 999}` (all star levels together) still reads; kept only in slots whose ingredient the plan chooses | `"{}"` |
 | `AutoCookNext_MaxQuality` | `auto_cook_next` | `select` | `white`, `blue`, `purple`, `gold` | `"blue"` |
@@ -312,8 +312,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
-| `glen_auto_select_daily_fish` | Glen Shop Auto-Select Today's Fish | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
-| `shop_item_scan` | Glenn Shop Item Recognition | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
+| `glen_auto_select_daily_fish` | Select Today's Catch at Glenn's Goods | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
+| `shop_item_scan` | Scan Items at Glenn's Goods | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
 | `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
@@ -362,7 +362,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `CoastalFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
 | `CoastalFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
 | `CoastalFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
-| `CoastalFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `CoastalFishing_AutoClaimFootprints` | Auto-Claim Loomix Footprints | switch | No | `Yes`, `No` |
 | `CoastalFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled`, `periodic` |
 | `CoastalFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
 | `CoastalFishing_AutoClaimFootprintsInterval` | Claim Interval (UTC+8) | select | hourly | `hourly`, `half_hourly` |
@@ -386,14 +386,14 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `InlandLakeFishing_RouteEndMode` | Route Dead-End Behavior | select | turnaround | `turnaround`, `stop` |
 | `InlandLakeFishing_EnableSprint` | Auto-Sprint on Patrol | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
-| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_RecordHarvest` | Log Caught Fish Names | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
 | `InlandLakeFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
-| `InlandLakeFishing_KnockSound` | Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout) | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_KnockSound` | Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout) | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSoundWait` | Knock-Sound Wait Time (Seconds) | input | — | `seconds` |
-| `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomix Footprints | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled`, `periodic` |
 | `InlandLakeFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
 | `InlandLakeFishing_AutoClaimFootprintsInterval` | Claim Interval (UTC+8) | select | hourly | `hourly`, `half_hourly` |
@@ -440,7 +440,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
-| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
 | `TreeChopping_BlindTiming` | Key holds (ms) | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |

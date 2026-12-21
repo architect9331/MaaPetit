@@ -1,4 +1,4 @@
-"""Deterministic planning & fail-closed validation for Glen Shop daily fish auto-selection.
+"""Deterministic planning & fail-closed validation for Glenn's Goods daily fish auto-selection.
 
 Pure Python module with zero UI/OpenCV dependencies. Evaluates each inspected inventory
 slot against today's fishing record (`TodayFishingRecord`) and user options, producing
@@ -15,14 +15,14 @@ from enum import StrEnum
 from typing import Literal
 
 from maapetit.agent.fish_rarity import ALL_KNOWN_FISH_NAMES, normalize_fish_lookup_name
-from maapetit.agent.fishing_stats import TodayFishingRecord
+from maapetit.agent.fishing_record import TodayFishingRecord
 
 VALID_STAR_RATINGS = frozenset((1, 2, 3))
 _AQUATIC_CATEGORY_KEYWORDS = ("水生生物", "水生", "aquatic")
 
 
 class QuotaMode(StrEnum):
-    """How today's caught counts cap the number of fish selected in Glen Shop."""
+    """How today's caught counts cap the number of fish selected in Glenn's Goods."""
 
     TODAY_QUOTA = "today_quota"
     UNLIMITED = "unlimited"
@@ -66,7 +66,7 @@ SKIP_REASON_ZH: dict[SkipReason, str] = {
 
 @dataclass(frozen=True)
 class GlenSellConfig:
-    """User-configurable options for Glen Shop daily fish auto-selection."""
+    """User-configurable options for Glenn's Goods daily fish auto-selection."""
 
     quota_mode: QuotaMode = QuotaMode.TODAY_QUOTA
     exclude_undonated: bool = True
@@ -230,7 +230,7 @@ class GlenSellSummary:
 
 
 class GlenSellPlanner:
-    """Stateful quota & reservation planner for a single Glen Shop selection run.
+    """Stateful quota & reservation planner for a single Glenn's Goods selection run.
 
     `evaluate()` is pure (does not mutate quota) so the caller can first adjust the UI
     quantity and verify OCR == `target_qty` before calling `commit_selection()`. If UI
@@ -246,9 +246,7 @@ class GlenSellPlanner:
         self.record = record
         self.config = config if config is not None else GlenSellConfig()
         self.initial_quota: dict[str, int] = {}
-        for raw_name, qty in record.non_radiant_fish.items():
-            if qty <= 0:
-                continue
+        for raw_name, qty in record.sellable_fish():
             canon = canonicalize_known_fish(raw_name) or raw_name.strip()
             if canon:
                 self.initial_quota[canon] = self.initial_quota.get(canon, 0) + int(qty)

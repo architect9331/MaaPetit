@@ -32,19 +32,49 @@ whooshes within ``WHOOSH_FIT_TOL`` of its round starts. The LISTEN start the ses
 gives for a round only picks the round on that grid, so a session clock that drifts
 (whooshes masked by the music while the tempo is still unknown) does not shift the
 columns. Once one hypothesis leads all others by ``LOCK_LEAD``, matched detections (minus
-their key's ``DELTA``) and whooshes of the accepted rounds fit the locked grid's origin and
+their key's ``delta``) and whooshes of the accepted rounds fit the locked grid's origin and
 bar by least squares, with the chart's bar as a prior, so a single late host sound or a
 masked whoosh does not move the presses. Only rounds planned on the grid of the newest
 plan (within half a sixteenth) fit it: a round planned before the notes moved the grid
 by whole sixteenths had its notes matched to the wrong slots.
 
+Vision gives the tracker the same inputs from the screen (``rhythm_vision._VisionChart``):
+the host's parsed pose onsets, already moved onto the grid (a tracker with zero
+``delta``), as evidence and detections, and the first frames of the LISTEN and PLAY
+banners as its whooshes, one a bar (``whoosh_bars=1``); the locked grid is fitted to the
+banners alone (``fit_notes=False``). Its start is exact: the first
+banner the session itself timed, the PLAY banner of a round whose LISTEN bar it saw when
+the resident loop's poll framed the LISTEN banner late (``begin(..., listened=True)``).
+
 A start the session could only time from its banner (the whoosh masked:
-``begin(..., approximate=True)``) can be off by most of half a sixteenth. Each tempo's
-grid then also moves by the circular mean of the sixteenth phases of the notes detected
-in its LISTEN bars, and its rounds are scored only once those phases agree
-(``PHASE_FIT_MIN_NOTES``, ``PHASE_FIT_MIN_R``) or a whoosh lands on the grid: until then
-the tempo takes no part. The notes of the wrong tempos drift off their sixteenths within
-a round, so they rarely agree.
+``begin(..., approximate=True)``) is off by however late the banner was seen: its bar
+began up to ``START_EARLY_SEC`` before it or ``START_LATE_SEC`` after. Later whooshes
+time it as exactly as a whoosh start: once ``WHOOSH_TIMING_MIN`` of them agree (within
+``WHOOSH_FIT_TOL``) on one offset in that window, on a tempo's round grid, that offset
+places the grid, and only the tempos whose whooshes agree most take part from then on
+(those of the wrong tempos drift apart by whole sixteenths a round). A lone whoosh-shaped
+sound does not: the slow songs sound one half a beat after their first whoosh. Until
+then, the known chart's notes place its grid (see Known chart), and every other tempo's
+grid moves by the circular mean of the sixteenth phases of the notes detected in its
+LISTEN bars; its rounds are scored only once those phases agree (``PHASE_FIT_MIN_NOTES``,
+``PHASE_FIT_MIN_R``) or a whoosh lands on the grid: until then the tempo takes no part.
+The notes of the wrong tempos drift off their sixteenths within a round, so they rarely
+agree. Phases only place a grid within a sixteenth, a whole sixteenth off when the start
+was off by more than half a sixteenth.
+
+Whooshes check an exact start the same way, on every tempo: a whoosh-shaped sound or a
+count-in read a count off in the banner's window can put it off by up to that window's
+width either way, and once more whooshes agree on another offset than on the start (its
+own whoosh counts there), the grid moves there. All tempos keep taking part: an exact
+start places them all. Two whooshes can agree on a wrong tempo's grid by chance, though,
+so a tempo whose hypotheses were all dropped comes back (see Known chart) only when its
+whooshes agree the most.
+
+Whooshes can time a start only after a chart was locked on it: they were masked for
+rounds, and on a grid a whole sixteenth or more off another chart's rounds (often another
+difficulty of the song, rounds later) fit the shifted notes. When they time the locked
+tempo half a sixteenth or more from its fitted grid, the lock is dropped and the tempo's
+rounds are scored again on their grid.
 
 ``advance`` scores every tempo's rounds on its own grid as their evidence completes,
 whatever the session's clock does, and ``tempo`` gives the session clock its bar as soon
@@ -57,26 +87,31 @@ Known chart
 When the song card before the song named the chart (``know``; the song's charts when
 the card's difficulty was not read), only those hypotheses are scored, their tempo is the
 session's from the start, and a session that began right after the card favours their
-first round. On an approximate start their grid is placed by the host's notes themselves:
-the offset within ``CHART_SHIFT_SLOTS`` sixteenths of the start at which the most detected
-notes fall on a chart round's notes (no whole-sixteenth ambiguity, and the first round's
-notes are enough). Known charts that do not fit, or whose grid the notes cannot place,
+first round. On an approximate start their grid is placed by the host's notes themselves
+until whooshes time it: the offset in the start's window at which the most detected notes
+fall on a chart round's notes (no whole-sixteenth ambiguity, and the first round's notes
+are enough). Known charts that do not fit, or whose grid the notes cannot place,
 ``KNOWN_MISFIT_ROUNDS`` rounds in a row before one is locked were misread: the whole
 library is scored again from the next rounds.
 
 A start a whoosh or the count-in gave is exact to a few milliseconds, but a banner that
 framed it late can let a cue-shaped sound or a count-in read one count off put it a
 whole count off (half a beat or a beat). When a prior favours the first round (the
-card's first session), the known chart's notes check it: the grid moves by the whole
+card's first session), the known chart's notes check it until whooshes do (see Clock):
+the grid moves by the whole
 sixteenth within ``START_CHECK_SLOTS`` at which ``START_CHECK_MARGIN`` more of the
 chart's notes of its first ``CHART_SHIFT_ROUNDS`` rounds have a detection than at the
 start, and more than at any other. Whole sixteenths keep the cue's timing; the host's
-notes can come late. Rounds scored before the start moved are scored again on the moved
-grid while their evidence is kept, and the hypotheses they dropped come back.
+notes can come late. Rounds scored before the start moved (by the notes or the
+whooshes) are scored again on the moved grid while their evidence is kept, and the
+hypotheses they dropped come back; so are those of an approximate start once the known
+chart's notes or the whooshes move its grid by half a sixteenth or more (not the notes'
+phases, which can only flip it by one).
 """
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, Sequence
 
@@ -124,10 +159,14 @@ FIT_OUTLIER = 0.025
 FIT_PRIOR_WEIGHT = 400.0     # (10 ms point noise / 0.5 ms bar prior) ** 2
 WHOOSH_FIT_TOL = 0.06
 TEMPO_GROUP_TOL = 0.001
+# An approximate start's bar began at most this long before it (a banner seen late:
+# 0.39 s once live) or after it: the runtime's window for the banner's whoosh.
+START_EARLY_SEC = 0.5
+START_LATE_SEC = 0.15
+WHOOSH_TIMING_MIN = 2        # whooshes that agree on an approximate start's offset to time it
 PHASE_FIT_MIN_NOTES = 6      # detected notes, and how well their sixteenth phases agree
 PHASE_FIT_MIN_R = 0.75       # (resultant length), to place a grid on an approximate start;
                              # wrong tempos reached 0.63-0.65 on six notes live
-CHART_SHIFT_SLOTS = 1.5      # a known chart's grid is searched this far around an approximate start
 CHART_SHIFT_TOL_SLOTS = 0.2  # a detection this close to a predicted note matches it
 CHART_SHIFT_MIN_NOTES = 2    # matched notes that place a known chart's grid
 CHART_SHIFT_ROUNDS = 4       # tracker rounds whose notes place it (the lock fit refines it later)
@@ -140,7 +179,8 @@ EVIDENCE_KEEP_SEC = 7.0      # rounds scored late must be this recent (KeyEviden
 
 
 class Evidence(Protocol):
-    """Pooled key scores on the audio clock (``rhythm_audio.KeyEvidence``)."""
+    """Pooled key scores on the session clock (``rhythm_audio.KeyEvidence``; vision:
+    ``rhythm_vision.VisionEvidence``)."""
 
     def score(self, key: str, t: float, tol: float) -> float: ...
     def final_until(self, key: str) -> float: ...
@@ -198,7 +238,9 @@ class Rejection:
 
     label: str                  # the best hypothesis' round, "" when no chart round fits
     slots: tuple[float, ...]
-    reason: str                 # "lead" | "misses" | "extras" | "unheard" | "none" | "unplaced"
+    # "lead" | "misses" | "extras" | "unheard" | "none" | "unplaced"; vision sets "unmatched"
+    # for a plan none of whose notes matched a pose (``rhythm_vision._VisionChart``).
+    reason: str
     lead: float
     misses: int
     extras: int
@@ -217,10 +259,31 @@ class _Columns:
 
 
 class ChartTracker:
-    """Chart hypotheses for one session; see the module docstring."""
+    """Chart hypotheses for one session; see the module docstring.
 
-    def __init__(self, library: ChartLibrary) -> None:
+    ``delta``: per key, how far after its grid time a note shows in the evidence and
+    detections the tracker is given (default ``DELTA``, the host's sounds; vision moves its
+    onsets onto the grid itself and passes zeros). ``whoosh_bars``: the bars between the
+    grid starts the whooshes mark (2: a whoosh at each LISTEN start; 1: vision's LISTEN
+    and PLAY banners). ``fit_notes``: matched detections fit the locked grid along with
+    the whooshes (vision fits its banners alone: its onsets scatter twice as much, and a
+    session's poses can lag the table by 10-20 ms for rounds on end, which tilts the bar).
+    """
+
+    def __init__(
+        self,
+        library: ChartLibrary,
+        *,
+        delta: Mapping[str, float] | None = None,
+        whoosh_bars: int = 2,
+        fit_notes: bool = True,
+    ) -> None:
         self.library = library
+        self.delta = {k: float((DELTA if delta is None else delta).get(k, 0.0)) for k in KEYS}
+        if whoosh_bars not in (1, 2):
+            raise ValueError(f"whoosh_bars must be 1 or 2, not {whoosh_bars}")
+        self.whoosh_bars = whoosh_bars
+        self.fit_notes = fit_notes
         self.charts = list(library.charts)
         self._presence: list[BoolArray] = []
         for chart in self.charts:
@@ -250,8 +313,13 @@ class ChartTracker:
         self._anchor: float | None = None
         self._anchor_bars = 0.0       # tracker round 0's LISTEN starts this many bars after it
         self._approx = False          # the anchor is the banner's time, not a whoosh's
-        # Per tempo: the inputs a grid was computed from, and (anchor, bar, placed).
-        self._grids: dict[int, tuple[tuple[object, ...], tuple[float, float, bool]]] = {}
+        # Per tempo: the inputs a grid was computed from, (anchor, bar, placed), and whether
+        # its whole sixteenths are known (an exact start, or placed by whooshes or a known
+        # chart's notes rather than by the notes' phases).
+        self._grids: dict[int, tuple[tuple[object, ...], tuple[float, float, bool], bool]] = {}
+        # The whooshes a start's offsets were found from, per tempo the offset, and the tempos
+        # whose whooshes agree the most.
+        self._timing: tuple[tuple[object, ...], dict[int, float], frozenset[int]] | None = None
         self._onsets: tuple[tuple[object, ...], FloatArray] | None = None
         self._prior = [np.zeros(len(c.rounds)) for c in self.charts]
         self._alive = [np.ones(len(c.rounds), dtype=bool) for c in self.charts]
@@ -269,23 +337,28 @@ class ChartTracker:
         self._heard: dict[int, bool] = {}     # per tracker round of the locked chart: any note heard
         self.rejection: Rejection | None = None   # why the last evaluate gave no plan
 
-    def begin(self, listen: float, *, play: bool = False, approximate: bool = False) -> None:
+    def begin(
+        self, listen: float, *, play: bool = False, approximate: bool = False, listened: bool = False,
+    ) -> None:
         """Start the round grids at the session's first LISTEN start (audio clock).
 
         ``evaluate`` starts them itself when called first; starting them when the phase
         clock starts lets ``advance`` score the rounds before the session asks. With
         ``play`` the time is the start of the PLAY bar the session began in, and tracker
         round 0 is the next round (this one's LISTEN bar was not all heard): a prior for
-        the song's first round (``note_countdown``, ``know``) moves one round on.
+        the song's first round (``note_countdown``, ``know``) moves one round on. With
+        ``listened`` as well, the session saw that LISTEN bar and tracker round 0 is this
+        round, its LISTEN start one bar (of each tempo) before the time (vision: its
+        LISTEN banner was framed late, its PLAY banner on time).
         ``approximate``: the time comes from the banner, not a whoosh (see Clock in the
         module docstring); an exact one can still move by whole sixteenths on a known
         chart's opening notes (see Known chart).
         """
         if self._anchor is None:
             self._anchor = float(listen)
-            self._anchor_bars = 1.0 if play else 0.0
+            self._anchor_bars = (-1.0 if listened else 1.0) if play else 0.0
             self._approx = approximate
-            if play:
+            if play and not listened:
                 for c in range(len(self.charts)):
                     self._prior[c] = np.roll(self._prior[c], 1)
 
@@ -423,6 +496,7 @@ class ChartTracker:
         """
         if self._anchor is None:
             self._anchor = float(listen)
+        self._place_timed(whooshes, detections)
         columns: dict[int, _Columns] = {}
         unplaced: set[int] = set()
         best: tuple[float, int, int] | None = None   # total, chart, first
@@ -506,16 +580,22 @@ class ChartTracker:
             self._prior[c][:] = 0.0
 
     def _regrid(self, g: int, anchor: float, bar: float) -> None:
-        """Forget what a tempo's rounds scored before its exact grid moved half a sixteenth
-        or more (a start the opening notes moved by whole sixteenths): their columns were
+        """Forget what a tempo's rounds scored before its grid moved half a sixteenth or
+        more by whole sixteenths: an exact start the opening notes moved, or an approximate
+        start the known chart's notes or the whooshes placed elsewhere. Their columns were
         the wrong slots. The hypotheses they dropped come back, and ``advance`` scores the
-        rounds whose evidence is kept again. A locked chart's fitted grid only refines, and
-        an approximate start scores nothing before the notes place its grid."""
+        rounds whose evidence is kept again. A locked chart's fitted grid only refines
+        (whooshes that time its tempo elsewhere drop the lock first: ``_place_timed``), and
+        a grid only the notes' phases place keeps its scores: a phase is known within a
+        sixteenth, so it can flip by one without saying which is right."""
         old = self._scored_on.get(g)
         self._scored_on[g] = anchor
-        if old is None or self._approx or abs(anchor - old) < 0.5 * bar / 16.0:
+        if old is None or abs(anchor - old) < 0.5 * bar / 16.0:
             return
         if self._fit is not None and self._locked is not None and self._group_of[self._locked[0]] == g:
+            return
+        cached = self._grids.get(g)
+        if self._approx and not (cached is not None and cached[2]):
             return
         for c in range(len(self.charts)):
             if self._group_of[c] == g:
@@ -529,6 +609,32 @@ class ChartTracker:
             self._locked = None
             self._heard = {}
 
+    def _place_timed(self, whooshes: Sequence[float], detections: Sequence[Detection]) -> None:
+        """Move the grids of the tempos whooshes time (``_regrid``) before the scoring
+        passes over them: rounds scored on a grid a whole sixteenth off can have dropped
+        every hypothesis of the tempo playing, and they come back. A lock whose fitted grid
+        lies half a sixteenth or more from where they time its tempo was taken on such a
+        grid (another chart round fits the shifted notes) and is dropped first.
+
+        A tempo with no hypothesis left comes back only where the whooshes agree the most:
+        an exact start keeps every tempo two of them happen to agree on, and a wrong tempo
+        brought back would stand scored on one round alone (unpenalised for the rounds
+        before, where ``advance`` does not score them again) beside the tempo playing."""
+        timing = self._whoosh_timing(whooshes)
+        if self._fit is not None and self._locked is not None and self._anchor is not None:
+            g = self._group_of[self._locked[0]]
+            offset = timing.get(g)
+            if offset is not None:
+                start = self._anchor + self._anchor_bars * self._group_bar[g] + offset
+                if abs(self._fit[0] - start) >= 0.5 * self._fit[1] / 16.0:
+                    self._drop_lock()
+        most = self._timing[2] if timing and self._timing is not None else frozenset()
+        for g in timing:
+            if g not in most and not self._group_alive(g):
+                continue
+            anchor, bar, _placed = self._grid_of(g, whooshes, detections)
+            self._regrid(g, anchor, bar)
+
     def advance(
         self, evidence: Evidence, whooshes: Sequence[float] = (), detections: Sequence[Detection] = ()
     ) -> None:
@@ -539,9 +645,10 @@ class ChartTracker:
         per round). Scoring each tempo's rounds on its own grid as they complete lets the
         rounds settle the tempo anyway, and ``tempo`` then corrects the phase clock.
         """
-        done = min(evidence.final_until(k) - DELTA[k] for k in KEYS)   # complete up to here
+        done = min(evidence.final_until(k) - self.delta[k] for k in KEYS)   # complete up to here
         if self._anchor is None or not math.isfinite(done):
             return
+        self._place_timed(whooshes, detections)
         best = -np.inf
         scored = False
         placed_groups: set[int] = set()
@@ -559,7 +666,7 @@ class ChartTracker:
             newest = math.floor((done - last_col - anchor) / (2.0 * bar))
             # A tempo placed late (or the library after a misread card) starts at the
             # rounds whose key evidence is still kept: older ones would read as silence.
-            first_col = (SLOT_OFFSET - KEY_SCORE_SLOTS) * s16 - max(abs(d) for d in DELTA.values())
+            first_col = (SLOT_OFFSET - KEY_SCORE_SLOTS) * s16 - max(abs(d) for d in self.delta.values())
             kept = math.ceil((done - EVIDENCE_KEEP_SEC - first_col - anchor) / (2.0 * bar))
             for n in range(max(self._complete.get(g, -1) + 1, kept, 0), newest + 1):
                 col = self._columns(n, anchor + 2.0 * n * bar, bar, evidence)
@@ -589,7 +696,7 @@ class ChartTracker:
         for i, note in enumerate(plan.notes):
             gap = min((abs(note.slot - x) for j, x in enumerate(slots) if j != i), default=math.inf)
             tol = min(KEY_WINDOW_SLOTS, 0.5 * gap) * s16
-            note.scores = {k: evidence.score(k, note.t + DELTA[k], tol) for k in KEYS}
+            note.scores = {k: evidence.score(k, note.t + self.delta[k], tol) for k in KEYS}
         mapping, margin, _ = assign([n.scores for n in plan.notes], plan.pattern)
         keys = [mapping.get(n.cls, "") for n in plan.notes]
         confident: dict[int, str] = {}
@@ -614,6 +721,10 @@ class ChartTracker:
         return plan
 
     # ------------------------------------------------------------ internals
+    def _group_alive(self, g: int) -> bool:
+        """Whether any hypothesis of tempo ``g`` is alive."""
+        return any(self._group_of[c] == g and self._alive[c].any() for c in range(len(self.charts)))
+
     def _tempo_group(self) -> int | None:
         if self._known:
             return self._group_of[self._known[0]]
@@ -633,40 +744,94 @@ class ChartTracker:
     ) -> tuple[float, float, bool]:
         """``(anchor, bar, placed)`` of a tempo's round grid (see Clock and Known chart in
         the module docstring). ``placed`` is False while an approximate start has neither
-        notes that agree on the grid's sixteenths (on the known chart's notes, for its
-        tempo) nor a whoosh on it. An exact start moves by whole sixteenths when the known
-        chart's opening notes say so (``_start_check``)."""
+        whooshes that time it, nor notes that agree on the grid's sixteenths (on the known
+        chart's notes, for its tempo), nor a whoosh on it; and once whooshes time other
+        tempos only. An exact start moves where whooshes time it, else by whole sixteenths
+        when the known chart's opening notes say so (``_start_check``)."""
         if self._fit is not None and self._locked is not None and self._group_of[self._locked[0]] == group:
             return self._fit[0], self._fit[1], True
         known = bool(self._known) and self._group_of[self._known[0]] == group
         key = (
             self._anchor, len(whooshes), whooshes[-1] if whooshes else None,
             len(detections), detections[-1].t if detections else None,
-            tuple((c, tuple(np.flatnonzero(self._alive[c]))) for c in self._known) if known else None,
+            self._known if known else None,
         )
         cached = self._grids.get(group)
         if cached is not None and cached[0] == key:
             return cached[1]
         bar = self._group_bar[group]
         anchor = (float(self._anchor) if self._anchor is not None else 0.0) + self._anchor_bars * bar
-        shift = None
-        if self._approx:
+        timing = self._whoosh_timing(whooshes)
+        shift = timing.get(group)
+        whole = True   # the grid's whole sixteenths are known
+        if self._approx and timing and shift is None:
+            # Whooshes time other tempos: had this one been playing, they would agree on
+            # it as well.
+            grid = (anchor, bar, False)
+            self._grids[group] = (key, grid, False)
+            return grid
+        if shift is None and self._approx:
             shift = self._chart_shift(anchor, bar, detections) if known else self._phase_shift(anchor, bar, detections)
-        elif known:
+            whole = known and shift is not None
+        elif shift is None and known:
             shift = self._start_check(anchor, bar, detections)
         if shift is not None:
             anchor += shift
         offsets = []
+        period = self.whoosh_bars * bar
         for w in whooshes:
-            k = round((w - anchor) / (2.0 * bar))
-            r = w - (anchor + 2.0 * k * bar)
+            r = w - (anchor + round((w - anchor) / period) * period)
             if abs(r) <= WHOOSH_FIT_TOL:
                 offsets.append(r)
         if offsets:
             anchor += float(np.median(offsets))
         grid = (anchor, bar, not self._approx or shift is not None or bool(offsets))
-        self._grids[group] = (key, grid)
+        self._grids[group] = (key, grid, whole)
         return grid
+
+    def _whoosh_timing(self, whooshes: Sequence[float]) -> dict[int, float]:
+        """A start's offset per tempo, from the whooshes (see Clock in the module
+        docstring); empty until one is found.
+
+        On each tempo's round grid from the start, the whooshes whose offset from their
+        round's start lies in the start's window are grouped by offset, ``WHOOSH_FIT_TOL``
+        wide; the largest group of at least ``WHOOSH_TIMING_MIN`` gives the offset (its
+        median; of groups as large, the one nearest the start). An approximate start's
+        window is ``START_EARLY_SEC`` before it to ``START_LATE_SEC`` after, and only the
+        tempos whose group is as large as any tempo's are kept. An exact start can be off
+        by that window's width either way (a whoosh-shaped sound or a count-in in it), and
+        its own whoosh, at offset 0, is one of the group there. Either way it notes which
+        tempos have a group as large as any (for ``_place_timed``).
+        """
+        if self._anchor is None or len(whooshes) < WHOOSH_TIMING_MIN:
+            return {}
+        key = (self._anchor, len(whooshes), whooshes[-1])
+        if self._timing is not None and self._timing[0] == key:
+            return self._timing[1]
+        if self._approx:
+            early, late = START_EARLY_SEC, START_LATE_SEC
+        else:
+            early = late = START_EARLY_SEC + START_LATE_SEC
+        times = np.asarray(whooshes, dtype=np.float64)
+        found: dict[int, tuple[int, float]] = {}
+        for g, bar in enumerate(self._group_bar):
+            period = self.whoosh_bars * bar
+            r = times - (self._anchor + self._anchor_bars * bar)
+            r = np.sort(r - period * np.round(r / period))
+            r = r[(r >= -early) & (r <= late)]
+            if len(r) < WHOOSH_TIMING_MIN:
+                continue
+            ends = np.searchsorted(r, r + WHOOSH_FIT_TOL, side="right")
+            counts = ends - np.arange(len(r))
+            size = int(counts.max())
+            if size < WHOOSH_TIMING_MIN:
+                continue
+            offsets = (float(np.median(r[i:ends[i]])) for i in np.flatnonzero(counts == size))
+            found[g] = (size, min(offsets, key=abs))
+        most = max((size for size, _ in found.values()), default=0)
+        timing = {g: offset for g, (size, offset) in found.items() if size == most or not self._approx}
+        self._timing = (key, timing, frozenset(g for g, (size, _) in found.items() if size == most))
+        return timing
 
     def _phase_shift(self, anchor: float, bar: float, detections: Sequence[Detection]) -> float | None:
         """How far the notes detected in a grid's LISTEN bars sit from its sixteenths
@@ -679,7 +844,7 @@ class ChartTracker:
             return None
         key = (len(detections), detections[-1].t)
         if self._onsets is None or self._onsets[0] != key:
-            self._onsets = (key, np.array([d.t - DELTA.get(d.key, 0.0) for d in detections], dtype=np.float64))
+            self._onsets = (key, np.array([d.t - self.delta.get(d.key, 0.0) for d in detections], dtype=np.float64))
         s16 = bar / 16.0
         u = self._onsets[1] - anchor
         pos = np.mod(u, 2.0 * bar)
@@ -695,29 +860,29 @@ class ChartTracker:
     def _chart_shift(self, anchor: float, bar: float, detections: Sequence[Detection]) -> float | None:
         """Offset of the known chart's grid from an approximate start, from the host's notes.
 
-        For every first round still alive, the detected notes (minus their key's
-        ``DELTA``) are paired with the notes of the chart's rounds they could be, within
-        ``CHART_SHIFT_SLOTS`` sixteenths; the offset the most pairs agree on (within
-        ``CHART_SHIFT_TOL_SLOTS``) wins, less ``CHART_SHIFT_PULL`` per sixteenth from the
-        start, plus a little for a first round a prior favours. None until
-        ``CHART_SHIFT_MIN_NOTES`` notes agree.
+        For every first round of the known charts, dropped or not (the offset must not
+        hang on what the rounds it places scored), the detected notes (minus their key's
+        ``delta``) are paired with the notes of the chart's rounds they could be, at
+        offsets in the start's window (``START_EARLY_SEC`` before it to ``START_LATE_SEC``
+        after); the offset the most pairs agree on (within ``CHART_SHIFT_TOL_SLOTS``) wins,
+        less ``CHART_SHIFT_PULL`` per sixteenth from the start, plus a little for a first
+        round a prior favours. None until ``CHART_SHIFT_MIN_NOTES`` notes agree.
         """
         if not self._known or len(detections) < CHART_SHIFT_MIN_NOTES:
             return None
         s16 = bar / 16.0
-        reach = CHART_SHIFT_SLOTS * s16
         tol = CHART_SHIFT_TOL_SLOTS * s16
-        onsets = np.array([d.t - DELTA.get(d.key, 0.0) for d in detections], dtype=np.float64)
+        onsets = np.array([d.t - self.delta.get(d.key, 0.0) for d in detections], dtype=np.float64)
         u = onsets - anchor
-        onsets = onsets[(u >= -reach) & (u < 2.0 * bar * CHART_SHIFT_ROUNDS + reach)]
+        onsets = onsets[(u >= -START_EARLY_SEC) & (u < 2.0 * bar * CHART_SHIFT_ROUNDS + START_LATE_SEC)]
         if len(onsets) < CHART_SHIFT_MIN_NOTES:
             return None
         best: tuple[float, float] | None = None   # value, shift
-        for c, first in ((c, f) for c in self._known for f in np.flatnonzero(self._alive[c])):
+        for c, first in ((c, f) for c in self._known for f in range(len(self.charts[c].rounds))):
             chart = self.charts[c]
             times: list[float] = []
             for n in range(CHART_SHIFT_ROUNDS):
-                j = int(first) + n
+                j = first + n
                 if j >= len(chart.rounds):
                     break
                 start = anchor + 2.0 * n * bar
@@ -725,7 +890,7 @@ class ChartTracker:
             if len(times) < CHART_SHIFT_MIN_NOTES:
                 continue
             diff = (onsets[:, None] - np.array(times)[None, :]).ravel()
-            cand = np.sort(diff[np.abs(diff) <= reach])
+            cand = np.sort(diff[(diff >= -START_EARLY_SEC) & (diff <= START_LATE_SEC)])
             if len(cand) < CHART_SHIFT_MIN_NOTES:
                 continue
             # Windows 2 tol wide over the sorted differences: the most pairs in one.
@@ -746,7 +911,7 @@ class ChartTracker:
         first round), dropped or not: rounds scored on a start a count off can drop the
         right one before its notes move the start. Each whole sixteenth within
         ``START_CHECK_SLOTS`` counts the chart's notes of ``CHART_SHIFT_ROUNDS`` rounds that
-        have a detection (minus its key's ``DELTA``) within ``START_CHECK_TOL_SLOTS``; the
+        have a detection (minus its key's ``delta``) within ``START_CHECK_TOL_SLOTS``; the
         best count moves the start when no other shift ties it, it beats the start's own
         count by ``START_CHECK_MARGIN`` and it reaches ``CHART_SHIFT_MIN_NOTES``. None
         otherwise.
@@ -758,7 +923,7 @@ class ChartTracker:
             return None
         s16 = bar / 16.0
         # Two or more (checked above): the nearest-onset lookup compares two neighbours.
-        onsets = np.sort(np.array([d.t - DELTA.get(d.key, 0.0) for d in detections], dtype=np.float64))
+        onsets = np.sort(np.array([d.t - self.delta.get(d.key, 0.0) for d in detections], dtype=np.float64))
         tol = START_CHECK_TOL_SLOTS * s16
         counts = dict.fromkeys(range(-START_CHECK_SLOTS, START_CHECK_SLOTS + 1), 0)
         for c, first in firsts:
@@ -795,10 +960,10 @@ class ChartTracker:
         finals = {k: evidence.final_until(k) for k in KEYS}
         for col in range(COLUMNS):
             t = start + (col / 2.0 + SLOT_OFFSET) * s16
-            s = {k: evidence.score(k, t + DELTA[k], tol) for k in KEYS}
+            s = {k: evidence.score(k, t + self.delta[k], tol) for k in KEYS}
             scores.append(s)
             support[col] = max(s.values())
-            final[col] = all(finals[k] >= t + DELTA[k] + tol for k in KEYS)
+            final[col] = all(finals[k] >= t + self.delta[k] + tol for k in KEYS)
         return _Columns(n, start, bar, support, final, scores)
 
     def _round_score(self, c: int, col: _Columns) -> FloatArray:
@@ -979,7 +1144,7 @@ class ChartTracker:
         tol = MATCH_TOL * plan.bar / 16.0
         used: set[int] = set()
         points: list[tuple[float, float]] = []
-        dets = [(d.t - DELTA.get(d.key, 0.0), d) for d in detections]
+        dets = [(d.t - self.delta.get(d.key, 0.0), d) for d in detections]
         for note in plan.notes:
             best = None
             for i, (u, _d) in enumerate(dets):
@@ -989,10 +1154,13 @@ class ChartTracker:
             if best is not None:
                 used.add(best[1])
                 note.heard = True
-                points.append((2.0 * plan.tracker_round + (note.slot + SLOT_OFFSET) / 16.0, dets[best[1]][0]))
+                if self.fit_notes:
+                    points.append((2.0 * plan.tracker_round + (note.slot + SLOT_OFFSET) / 16.0, dets[best[1]][0]))
         for w in whooshes:
             if abs(w - plan.listen) <= WHOOSH_FIT_TOL:
                 points.append((2.0 * plan.tracker_round, float(w)))
+            elif self.whoosh_bars == 1 and abs(w - plan.listen - plan.bar) <= WHOOSH_FIT_TOL:
+                points.append((2.0 * plan.tracker_round + 1.0, float(w)))   # the round's PLAY banner
         origin = plan.listen - 2.0 * plan.tracker_round * plan.bar
         self._points[plan.tracker_round] = (origin, points)
         half = 0.5 * plan.bar / 16.0

@@ -4,9 +4,15 @@
 <title>星订单</title>
 <style>
   html,body { margin:0; overflow:hidden; background:transparent; user-select:none }
-  svg { display:block; width:100vw; height:100vh }
+  svg { display:block; width:100vw; height:100vh; transform:translate(25%, -17%) scale(.39) }
+
+  @keyframes dock {
+    0%,86% { transform:translate(0,0) scale(.83) }
+    100% { transform:translate(25%, -17%) scale(.39) }
+  }
   #bell { transform-origin:32px 17px }
   @media (prefers-reduced-motion:no-preference) {
+    .ringing svg { animation:dock 2.32s ease-in-out both }
     .ringing #bell { animation:ring 1s ease-in-out 2 }
   }
   @keyframes ring {

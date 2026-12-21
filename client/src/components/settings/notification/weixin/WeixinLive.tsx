@@ -9,7 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
 import { bindingPollMessage } from '@/utils/weixinProtocol';
-import { testKey } from '@/utils/notificationDeliveryHistory';
+import { channelKey } from '@/notifications/delivery';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
 
@@ -54,7 +54,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
   useEffect(() => { setAction('view'); }, [id, error]);
   const removing = action === 'remove';
   const rebinding = !!id && !error && action === 'rebind';
-  const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(testKey({ type: 'clawbotLive', id })));
+  const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(channelKey({ type: 'clawbotLive', id })));
   const testing = delivery?.result === null;
   const reportCandidate = useAppStore(state => {
     const latest = state.notificationDeliveryHistory.latest;

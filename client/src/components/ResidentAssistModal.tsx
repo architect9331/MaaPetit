@@ -1,12 +1,13 @@
 import { SegmentedButton } from './ui/Segmented';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { animateDialog } from '../utils/dialogMotion';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useModalFocusTrap } from './ui/Modal';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Bell,
+  Settings,
   Volume2,
   VolumeX,
   BookOpen,
@@ -22,6 +23,8 @@ import {
   Hand,
   MessageSquareMore,
   Music,
+  Minus,
+  Plus,
   Rabbit,
   RotateCcw,
   Shell,
@@ -38,6 +41,11 @@ import {
 } from '@/services/explorationService';
 import {
   canRemindStarOrder,
+  defaultStarOrderOptions,
+  starOrderPrices,
+  maxStarOrderQuietPeriods,
+  type QuietPeriod,
+  type StarOrderOptions,
   explorationFeatures,
   type ExplorationCategory,
   type ExplorationFeature,
@@ -125,21 +133,27 @@ export function ResidentAssistModal({
     useExplorationStore();
   const isPage = variant === 'page';
   const panelRef = useRef<HTMLDivElement>(null);
+  const orderCard = useRef<HTMLDivElement>(null);
+  const orderDialog = useRef<HTMLDialogElement>(null);
+  const [compactOrders, setCompactOrders] = useState(false);
+  const orderEnabled = explorationSettings.AssistStarOrder;
   useLayoutEffect(() => {
-    if (open && !isPage && panelRef.current) return animateDialog(panelRef.current);
-  }, [open, isPage]);
-
-  useEffect(() => {
-    if (!open || isPage) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isPage, onClose]);
+    const card = orderCard.current;
+    if (!open || !orderEnabled || !card) return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Leave room for both time selectors, independent of which switches are on.
+      setCompactOrders(entry.contentRect.width < (language.startsWith('zh') ? 588 : 768));
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [open, orderEnabled, language, isPage]);
+  useModalFocusTrap({
+    active: open && !isPage,
+    containerRef: panelRef,
+    initialFocusRef: panelRef,
+    nativeDialogRef: orderDialog,
+    onEscape: onClose,
+  });
 
   const selectedCount = useMemo(
     () => ASSIST_ITEMS.filter((item) => !!explorationSettings[item.key]).length,
@@ -148,6 +162,10 @@ export function ResidentAssistModal({
   const totalCount = ASSIST_ITEMS.length;
   const starMuted = explorationSettings.starOrderMuted === true;
   const soundAction = t(starMuted ? 'residentAssist.features.AssistStarOrder.unmute' : 'residentAssist.features.AssistStarOrder.mute');
+
+  const preferencesLabel = t('residentAssist.features.AssistStarOrder.preferences');
+  const orderOptions = explorationSettings.starOrderOptions ?? defaultStarOrderOptions;
+  const toggleMute = () => useAppStore.getState().setExplorationFeature('starOrderMuted', !starMuted);
 
   if (!open) return null;
 
@@ -221,7 +239,10 @@ export function ResidentAssistModal({
     for (const feature of explorationFeatures) {
       store.setExplorationFeature(feature.key, feature.defaultValue);
     }
-    if (canRemindStarOrder) store.setExplorationFeature('starOrderMuted', false);
+    if (canRemindStarOrder) {
+      store.setExplorationFeature('starOrderMuted', false);
+      store.setStarOrderOptions(defaultStarOrderOptions);
+    }
   };
 
   const headerContent = isPage ? (
@@ -447,9 +468,11 @@ export function ResidentAssistModal({
                     return (
                       <div
                         key={item.key}
+                        ref={item.key === 'AssistStarOrder' ? orderCard : undefined}
                         onClick={() => handleToggleFeature(item.key, !checked)}
                         className={clsx(
                           'relative flex cursor-pointer items-center justify-between gap-3 transition-colors',
+                          item.key === 'AssistStarOrder' && checked && !compactOrders && 'flex-wrap !gap-y-0',
                           isPage
                             ? clsx(
                                 'px-4 py-2.5',
@@ -568,16 +591,20 @@ export function ResidentAssistModal({
                         {item.key === 'AssistStarOrder' && checked && (
                           <button
                             type="button"
-                            aria-pressed={starMuted}
-                            aria-label={soundAction}
-                            data-mp-tooltip={soundAction}
+                            aria-pressed={compactOrders ? undefined : starMuted}
+                            aria-haspopup={compactOrders ? 'dialog' : undefined}
+                            aria-label={compactOrders ? preferencesLabel : soundAction}
+                            data-mp-tooltip={compactOrders ? preferencesLabel : soundAction}
                             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
                             onClick={(event) => {
                               event.stopPropagation();
-                              useAppStore.getState().setExplorationFeature('starOrderMuted', !starMuted);
+                              if (compactOrders) {
+                                event.currentTarget.focus({ preventScroll: true });
+                                orderDialog.current?.showModal();
+                              } else toggleMute();
                             }}
                           >
-                            {starMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                            {compactOrders ? <Settings className="size-4" /> : starMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
                           </button>
                         )}
                         <div className="shrink-0">
@@ -594,6 +621,32 @@ export function ResidentAssistModal({
                           />
                           <SwitchTrack checked={checked} />
                         </div>
+                        {item.key === 'AssistStarOrder' && checked && (
+                          compactOrders ? (
+                            <dialog ref={orderDialog} aria-label={itemLabel}
+                              className="m-auto w-96 max-w-[94vw] cursor-default rounded-xl border border-border bg-bg-primary p-4 text-text-primary shadow-xl backdrop:bg-black/30"
+                              onKeyDown={event => {
+                                if (isPage || event.key !== 'Tab') event.stopPropagation();
+                              }}
+                              onClick={event => {
+                                event.stopPropagation();
+                                if (event.target === event.currentTarget) event.currentTarget.close();
+                              }}>
+                              <div className="flex items-center justify-between border-b border-border pb-2 text-sm font-semibold">
+                                {itemLabel}
+                                <button type="button" className="mp-btn mp-btn-sm" onClick={() => orderDialog.current?.close()}>
+                                  {t('residentAssist.done')}
+                                </button>
+                              </div>
+                              <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-text-secondary">
+                                <input type="checkbox" role="switch" className="peer sr-only" checked={starMuted} onChange={toggleMute} />
+                                <SwitchTrack checked={starMuted} compact />
+                                {t('residentAssist.features.AssistStarOrder.mute')}
+                              </label>
+                              <OrderPreferences value={orderOptions} compact />
+                            </dialog>
+                          ) : <OrderPreferences value={orderOptions} />
+                        )}
                       </div>
                     );
                   })}
@@ -654,12 +707,17 @@ export function ResidentAssistModal({
     <div
       className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target !== event.currentTarget) return;
+        // Keep the browser's default mousedown from blurring the restored trigger.
+        event.preventDefault();
+        onClose();
       }}
     >
       <div
         role="dialog"
         ref={panelRef}
+        tabIndex={-1}
+        data-mp-expand=""
         aria-modal="true"
         aria-label={t('residentAssist.modalTitle')}
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"
@@ -668,5 +726,79 @@ export function ResidentAssistModal({
       </div>
     </div>,
     document.body,
+  );
+}
+
+function OrderPreferences({ value, compact }: { value: StarOrderOptions; compact?: boolean }) {
+  const { t } = useTranslation();
+  const label = (key: string) => t(`residentAssist.features.AssistStarOrder.${key}`);
+  const change = (patch: Partial<StarOrderOptions>) =>
+    useAppStore.getState().setStarOrderOptions({ ...value, ...patch });
+  const periods: QuietPeriod[] = [{ from: value.from, until: value.until }, ...(value.extraQuiet ?? [])];
+  const setPeriods = ([first, ...rest]: QuietPeriod[]) =>
+    change({ ...first, extraQuiet: rest.length ? rest.slice(0, maxStarOrderQuietPeriods - 1) : undefined });
+  const timeButton = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-bg-hover focus-visible:outline-2 focus-visible:outline-accent';
+  const style = 'h-7 rounded-md border border-border bg-bg-primary px-1.5 text-xs text-text-primary';
+  const hours = Array.from({ length: 24 }, (_, i) =>
+    <option key={i} value={i}>{String(i).padStart(2, '0')}:00</option>);
+  return (
+    <div role="group" aria-label={label('label')} onClick={event => event.stopPropagation()}
+      className={clsx('flex w-full cursor-default gap-x-3 gap-y-3 text-xs text-text-secondary',
+        compact ? 'mt-3 flex-col' : 'mt-2 flex-wrap items-start')}>
+      <div className="flex min-h-7 flex-wrap items-center gap-1">
+        <label className="flex cursor-pointer items-center gap-1">
+          <input type="checkbox" role="switch" className="peer sr-only" checked={value.fishing}
+            onChange={e => change({ fishing: e.target.checked })} />
+          <SwitchTrack checked={value.fishing} compact />
+          {label('fishing')}
+        </label>
+        {value.fishing && <label className="flex items-center gap-1">
+          {label('minimum')}
+          <select className={style} value={value.minimum} onChange={e => change({ minimum: Number(e.target.value) })}>
+            {starOrderPrices.map(price => <option key={price}>{price}</option>)}
+          </select>
+        </label>}
+      </div>
+      <div className="flex flex-wrap items-start gap-1">
+        <label className="flex h-7 cursor-pointer items-center gap-1">
+          <input type="checkbox" role="switch" className="peer sr-only" checked={value.quiet}
+            onChange={e => change({ quiet: e.target.checked })} />
+          <SwitchTrack checked={value.quiet} compact />
+          {label('quiet')}
+        </label>
+        {value.quiet && <div className="flex flex-col gap-1.5">
+          {periods.map((period, index) => {
+            const update = (patch: Partial<QuietPeriod>) =>
+              setPeriods(periods.map((p, i) => i === index ? { ...p, ...patch } : p));
+            return (
+              <div key={index}>
+                <div className="flex items-center gap-1">
+                  <select className={style} value={period.from} aria-label={label('from') + ' ' + (index + 1)}
+                    onChange={e => update({ from: Number(e.target.value) })}>{hours}</select>
+                  <span>–</span>
+                  <select className={style} value={period.until} aria-label={label('until') + ' ' + (index + 1)}
+                    onChange={e => update({ until: Number(e.target.value) })}>{hours}</select>
+                  {periods.length > 1 && (
+                    <button type="button" className={timeButton}
+                      aria-label={label('removePeriod') + ' ' + (index + 1)} data-mp-tooltip={label('removePeriod')}
+                      onClick={() => setPeriods(periods.filter((_, i) => i !== index))}>
+                      <Minus className="size-4" />
+                    </button>
+                  )}
+                  {index === periods.length - 1 && periods.length < maxStarOrderQuietPeriods && (
+                    <button type="button" className={clsx(timeButton, 'border border-border bg-bg-primary text-accent')}
+                      aria-label={label('addPeriod')} data-mp-tooltip={label('addPeriod')}
+                      onClick={() => setPeriods([...periods, { from: period.until, until: period.until }])}>
+                      <Plus className="size-4" />
+                    </button>
+                  )}
+                </div>
+                {period.from === period.until && <div className="mt-1 text-warning">{label('equal')}</div>}
+              </div>
+            );
+          })}
+        </div>}
+      </div>
+    </div>
   );
 }

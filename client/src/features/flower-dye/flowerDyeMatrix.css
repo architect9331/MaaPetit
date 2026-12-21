@@ -1,0 +1,138 @@
+.mp-dye-stage {
+  position: relative;
+  isolation: isolate;
+  min-width: 744px;
+}
+
+.mp-dye-frames {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mp-dye-frames > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  border-radius: var(--radius-sm);
+  border: 2px solid color-mix(in srgb, var(--frame-color) 76%, var(--color-text-primary));
+  box-shadow: 0 2px 9px color-mix(in srgb, var(--frame-color) 20%, transparent);
+}
+
+.mp-dye-palette-row[aria-pressed=true] {
+  background: color-mix(in srgb, var(--dye) 16%, var(--color-bg-secondary));
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--dye) 76%, var(--color-text-primary));
+}
+
+.mp-dye-matrix {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  table-layout: fixed;
+  text-align: center;
+}
+
+.mp-dye-matrix th {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mp-dye-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 92px;
+  background: var(--color-bg-elevated);
+}
+
+.mp-dye-matrix th[data-active=true] > div {
+  color: var(--mp-choice-text);
+}
+
+.mp-dye-matrix th > div {
+  margin: 2px;
+  border-radius: var(--radius-md);
+}
+
+.mp-dye-matrix th[scope=row] > div {
+  min-height: 38px;
+}
+
+.mp-dye-matrix th[data-ingredient=true] > div {
+  /* Keep white flowers visible on light surfaces and black flowers visible on dark ones. */
+  --ingredient: color-mix(in srgb, var(--dye) 76%, var(--color-text-primary));
+  background: color-mix(in srgb, var(--ingredient) 30%, var(--color-bg-secondary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ingredient) 76%, var(--color-border));
+}
+
+.mp-dye-matrix th[data-ingredient=true] [role=img] {
+  background: color-mix(in srgb, var(--dye) 34%, var(--color-bg-elevated));
+}
+
+.mp-dye-matrix td {
+  padding: 2px;
+  scroll-snap-align: start;
+}
+
+.mp-dye-matrix td [data-cell] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  width: 100%;
+}
+
+.mp-dye-matrix td button {
+  gap: 6px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--dye) 12%, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mp-dye-matrix td button::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50% 50% 50% 2px;
+  background: var(--dye);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+}
+
+.mp-dye-matrix td [data-match=false] {
+  color: var(--color-text-muted);
+  background: transparent;
+}
+
+.mp-dye-matrix td [data-match=false]::before {
+  opacity: 0.28;
+}
+
+.mp-dye-matrix td [data-match=true] {
+  background: color-mix(in srgb, var(--dye) 21%, var(--color-bg-secondary));
+  font-weight: 600;
+}
+
+.mp-dye-matrix td button[aria-expanded=true] {
+  color: var(--mp-choice-text);
+  font-weight: 600;
+}
+
+.mp-dye-matrix td button:is(:hover, :focus-visible, [aria-expanded=true])::before {
+  opacity: 1;
+  transform: scale(1.16) rotate(-12deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion="off"]) :is(.mp-dye-matrix td button, .mp-dye-matrix th > div, .mp-dye-palette-row) {
+    transition: background-color 170ms var(--mp-ease), color 170ms var(--mp-ease), box-shadow 170ms var(--mp-ease);
+  }
+
+  html:not([data-mp-motion="off"]) .mp-dye-matrix td button::before {
+    transition: transform 200ms var(--mp-ease), opacity 190ms var(--mp-ease);
+  }
+}

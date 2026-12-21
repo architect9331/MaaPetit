@@ -1,4 +1,4 @@
-"""Offline unit tests for Glen Shop daily fish record loading, planner, and action safety."""
+"""Offline unit tests for Glenn's Goods daily fish record loading, planner, and action safety."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -105,6 +105,58 @@ class TodayFishingRecordTests(unittest.TestCase):
             self.assertEqual(record.non_radiant_fish, {})
             self.assertEqual(record.session_count, 0)
 
+    def test_partial_radiant_breakdown_combines_evidence_once_per_species(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            day = "2026-12-17"
+            path = fs.stats_path(root, "default")
+            path.parent.mkdir(parents=True)
+            # Legacy owner/scope are absent. The day is missing one species,
+            # while grass carp and 草鱼 name the same catches in both sources.
+            ledger = {"schema_version": 1, "days": {day: {
+                "summary": {"sessions": "broken", "unidentified_catches": []},
+                "fish": {"草鱼": 3, "grass carp": 1, "花鮨": 2, "": 5, "坏数据": True},
+                "radiant_fish": {"草鱼": 1},
+                "sessions": [
+                    {"radiant_fish": {"grass carp": 1, "花鮨": 1}},
+                    {"radiant_fish": {"花鮨": 1}},
+                ],
+            }}}
+            original = json.dumps(ledger).encode()
+            path.write_bytes(original)
+            record = fs.load_today_fishing_record(day_key=day, root=root)
+            self.assertEqual(record.fish, {"草鱼": 3, "grass carp": 1, "花鮨": 2})
+            self.assertEqual(record.session_count, 2)
+            self.assertEqual(record.unidentified_catches, 0)
+            self.assertEqual(record.radiant_fish, {"草鱼": 1, "花鮨": 2})
+            self.assertEqual(record.total_non_radiant, 3)
+            self.assertEqual(GlenSellPlanner(record).initial_quota, {"草鱼": 3})
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_foreign_or_unreadable_ledgers_never_supply_a_quota(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner = "CN:123456789"
+            day = "2026-12-17"
+            path = fs.stats_path(root, owner)
+            path.parent.mkdir(parents=True)
+            base = {"schema_version": 1, "days": {day: {"fish": {"花鮨": 5}}}}
+            for mismatch in (
+                {"account_key": "CN:987654321"},
+                {"scope": "harvest_stats"},
+                {"schema_version": 2},
+                {"days": {"2026-12-16": {"fish": {"花鮨": 5}}}},
+                {"days": {day: []}},
+            ):
+                with self.subTest(mismatch=mismatch):
+                    original = json.dumps({**base, **mismatch}).encode()
+                    path.write_bytes(original)
+                    record = fs.load_today_fishing_record(owner, day, root)
+                    self.assertFalse(record.has_records)
+                    self.assertEqual(record.total_non_radiant, 0)
+                    self.assertEqual(GlenSellPlanner(record).initial_quota, {})
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_06_00_game_day_rollover_boundary(self) -> None:
         tz8 = timezone(timedelta(hours=8))
         before_reset = datetime(2026, 12, 17, 5, 59, 59, tzinfo=tz8)
@@ -131,6 +183,19 @@ class GlenSellPlannerTests(unittest.TestCase):
             unidentified_catches=0,
             session_count=1,
         )
+
+    def test_sellable_fish_excludes_nonpositive_and_radiant_counts(self) -> None:
+        record = self._make_record({"花鮨": 5, "草鱼": 2}, {"花鮨": 1, "草鱼": 2})
+        record.non_radiant_fish.update({"a": 0, "b": -1})
+        self.assertEqual(dict(record.sellable_fish()), {"花鮨": 4})
+        self.assertEqual(GlenSellPlanner(record).initial_quota, {"花鮨": 4})
+
+    def test_only_radiant_or_invalid_counts_mean_no_work(self) -> None:
+        record = self._make_record({"花鮨": 2}, {"花鮨": 2})
+        record.non_radiant_fish.update({"草鱼": -1, "花鮨": 0, "  ": 4})
+        self.assertFalse(record.has_records)
+        self.assertEqual(record.total_non_radiant, 0)
+        self.assertEqual(GlenSellPlanner(record).initial_quota, {})
 
     def test_auto_confirm_sell_is_hard_locked_false(self) -> None:
         with self.assertRaises(ValueError):

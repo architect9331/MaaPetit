@@ -160,14 +160,7 @@ export function TextInput({
       disabled={disabled}
       inputMode={inputMode}
       step={step}
-      className={clsx(
-        'px-3 py-1.5 text-sm rounded-lg border',
-        'bg-bg-secondary text-text-primary',
-        'mp-field',
-        disabled && 'opacity-60 cursor-not-allowed',
-        hasError ? 'border-error' : 'border-border',
-        className,
-      )}
+      className={clsx('mp-input', hasError && 'border-error', className)}
     />
   );
 }
@@ -231,13 +224,7 @@ export function NumberInput({
         onChange(result);
       }}
       disabled={disabled}
-      className={clsx(
-        'w-24 px-3 py-1.5 text-sm rounded-lg border',
-        'bg-bg-secondary text-text-primary border-border',
-        'mp-field',
-        disabled && 'opacity-60 cursor-not-allowed',
-        className,
-      )}
+      className={clsx('mp-input w-24', className)}
     />
   );
 }
@@ -362,13 +349,7 @@ export function HotkeyInput({
         if (!combo) return;
         onChange(combo);
       }}
-      className={clsx(
-        'px-3 py-1.5 text-sm rounded-lg border cursor-pointer',
-        'bg-bg-secondary text-text-primary',
-        'mp-field border-border',
-        disabled && 'opacity-60 cursor-not-allowed',
-        className,
-      )}
+      className={clsx('mp-input enabled:cursor-pointer', hasError && 'border-error', className)}
     />
   );
 }
@@ -484,12 +465,7 @@ export function FileInput({
           type="button"
           onClick={handleBrowse}
           disabled={disabled}
-          className={clsx(
-            'px-2.5 py-1.5 rounded-lg border border-border',
-            'bg-bg-secondary hover:bg-bg-hover text-text-secondary',
-            'transition-colors',
-            disabled && 'opacity-60 cursor-not-allowed',
-          )}
+          className="mp-btn mp-btn-square shrink-0"
           data-mp-tooltip={browseTitle || t('action.browse')}
           aria-label={browseTitle || t('action.browse')}
         >
@@ -503,7 +479,7 @@ export function FileInput({
           disabled={opening}
           data-mp-tooltip={t('silentUpdate.openDirectory')}
           aria-label={t('silentUpdate.openDirectory')}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-sm text-text-secondary transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+          className="mp-btn shrink-0 px-2.5"
         >
           <ExternalLink className="h-4 w-4" aria-hidden="true" />
           <span className="hidden lg:inline">{t('silentUpdate.openDirectory')}</span>

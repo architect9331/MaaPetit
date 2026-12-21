@@ -1,6 +1,6 @@
 /**
  * 《星布谷地》（Petit Planet）农作物种植规划、68 种焕彩果王诱变计算、
- * 肥料桶 N-P-K 隐藏配比计算与格连菜市行情利润引擎。
+ * 肥料桶 N-P-K 隐藏配比计算与今日菜市行情利润引擎。
  *
  * 所有规则与数值核验自客户端官方配置表 ed.obb：
  * - BCropPlantCfg / BCropFruitCfg / BCropGradeCfg / BCropMutantCfg / BCropMutantCheckCfg / BCropMutantTemplateCfg
@@ -791,7 +791,7 @@ export function recommendFertilizerCombos(
   });
 }
 
-// ── 3. 格连菜市行情与出货收益计算 ──────────────────────────────────────────
+// ── 3. 今日菜市行情与出货收益计算 ──────────────────────────────────────────
 
 export const CROP_MARKET_CONSTANTS = {
   dailyTotalLimit: 200,

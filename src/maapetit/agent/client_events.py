@@ -9,7 +9,9 @@ from datetime import datetime
 import hmac
 import json
 import os
+from pathlib import Path
 import sys
+import time
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -34,8 +36,11 @@ def _write_event_line(line: str) -> None:
         pass
 
 
+NO_CATCH_MINUTES = int(Path(__file__).with_name("no_catch_minutes.json").read_text(encoding="ascii"))
+
+
 class FishingCatchWatch:
-    """One alert per five-minute dry spell, independent of patrol stop policy."""
+    """One alert per dry spell, independent of patrol stop policy."""
 
     def __init__(self, task: int | None, started: float) -> None:
         self._task = task
@@ -44,7 +49,7 @@ class FishingCatchWatch:
         self._alerted = False
 
     def patrol(self, now: float) -> None:
-        if not self._alerted and now - self._since >= 300:
+        if not self._alerted and now - self._since >= NO_CATCH_MINUTES * 60:
             self._alerted = True
             self._emit(True)
 
@@ -74,6 +79,20 @@ def emit_client_event(kind: str, data: dict[str, Any]) -> None:
     _write_event_line(CLIENT_EVENT_PREFIX + encoded)
 
 
+# The host opts in at Agent launch. No per-frame clocks or extra wire fields otherwise.
+ISLAND_TIMING = os.environ.get("PI_MAAPETIT_ISLAND_TIMING") == "1"
+CatchTiming = tuple[int | None, int]  # recognition start (when known), confirmation
+
+
+def trace_now() -> int | None:
+    return time.time_ns() // 1000 if ISLAND_TIMING else None
+
+
+def confirmed(started: int | None = None) -> CatchTiming | None:
+    now = trace_now()
+    return (started, now) if now is not None else None
+
+
 def _commit_reason(entry: dict[str, Any], previous: dict[str, Any] | None) -> str:
     # Compare durable versions: sync()+flush() and a retry after a failed
     # record_catch() need the same classification as an immediate catch.
@@ -92,8 +111,10 @@ def _commit_reason(entry: dict[str, Any], previous: dict[str, Any] | None) -> st
 def emit_harvest_session_committed(
     snapshot: dict[str, Any], *, account_key: str, day_key: str,
     previous: dict[str, Any] | None = None, correction: bool = False,
+    timing: CatchTiming | None = None,
 ) -> None:
     """Best-effort commit hint. Only supporting hosts supply the per-run key."""
+    written = trace_now()
     key = os.environ.get("PI_MAAPETIT_ACCOUNT_REF_KEY")
     if not key or not isinstance(account_key, str) or not account_key:
         return
@@ -121,6 +142,12 @@ def emit_harvest_session_committed(
             "occurred_at": datetime.now().astimezone().isoformat(timespec="milliseconds"),
             "data": data,
         }
+        if written is not None:
+            envelope["timing"] = {
+                "recognition_us": timing[0] if timing else None,
+                "confirmed_us": timing[1] if timing else None,
+                "written_us": written, "sent_us": trace_now(),
+            }
         encoded = json.dumps(envelope, separators=(",", ":"), allow_nan=False)
         if len(encoded) <= 2048:
             _write_event_line(HARVEST_SESSION_EVENT_PREFIX + encoded)

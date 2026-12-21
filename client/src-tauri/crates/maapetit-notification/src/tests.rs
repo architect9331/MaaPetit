@@ -47,6 +47,28 @@ fn test_title_uses_the_local_calendar_day() {
 }
 
 #[test]
+fn qq_shopping_markdown_preserves_all_ten_item_and_code_pairs() {
+    let body = (1..=10)
+        .map(|n| format!("[物品{n}]\n星空码：CODE{n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let markdown = report_markdown("🔔 购物提醒", &body);
+    let chunks = markdown_chunks(&markdown).unwrap();
+    assert_eq!(chunks.len(), 1);
+    let payload = qq_payload(true, chunks[0].clone());
+    let mut paragraphs = payload["markdown"]["content"]
+        .as_str()
+        .unwrap()
+        .split("\n\n");
+    assert_eq!(paragraphs.next(), Some("**🔔 购物提醒**"));
+    for n in 1..=10 {
+        let expected = format!("\\[物品{n}\\]  \n星空码：CODE{n}");
+        assert_eq!(paragraphs.next(), Some(expected.as_str()));
+    }
+    assert_eq!(paragraphs.next(), None);
+}
+
+#[test]
 fn markdown_keeps_paragraphs_inside_messages_only() {
     let body = "\n标题\n\n🎣 钓鱼小结\n用时\n\nMaaPetit敬上\n";
     assert_eq!(

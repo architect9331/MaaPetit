@@ -23,6 +23,7 @@ export interface WebUIAppearance {
   language: Language;
   backgroundImage?: string;
   backgroundOpacity: number;
+  winterSnowEnabled: boolean;
   backgroundBlur: number;
   customAccents: CustomAccent[];
 }
@@ -32,6 +33,7 @@ const defaultAppearance: WebUIAppearance = {
   accentColor: 'quece',
   language: 'system',
   backgroundOpacity: 50,
+  winterSnowEnabled: true,
   backgroundBlur: DEFAULT_BACKGROUND_BLUR,
   customAccents: [],
 };
@@ -131,6 +133,7 @@ export function cacheBackendAppearance(
     language?: Language;
     backgroundImage?: string;
     backgroundOpacity?: number;
+    winterSnowEnabled?: boolean;
     backgroundBlur?: number;
   },
   customAccents?: CustomAccent[],
@@ -141,6 +144,7 @@ export function cacheBackendAppearance(
     language: settings.language as Language,
     backgroundImage: settings.backgroundImage,
     backgroundOpacity: settings.backgroundOpacity,
+    winterSnowEnabled: settings.winterSnowEnabled,
     backgroundBlur: settings.backgroundBlur,
     customAccents: customAccents || [],
   };

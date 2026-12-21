@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import copy
+import random
 import re
 import unittest
 from collections import deque
@@ -749,6 +750,9 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         listen_end: float,
         play_end: float,
         note_windows: list[tuple[float, float, str]],
+        capture_lag: float | None = None,
+        charts: rc.ChartLibrary | None = None,
+        log_fn: Callable[[str], None] | None = None,
     ) -> tuple[rv.RhythmSessionResult, list[tuple[str, int, float]]]:
         clock = [100.0]
         key_events: list[tuple[str, int, float]] = []
@@ -837,6 +841,9 @@ class TestRhythmSessionScheduler(unittest.TestCase):
                 initial_frame=init_frame,
                 initial_ts=100.0,
                 replay_bias=-0.055,
+                capture_lag=capture_lag,
+                charts=charts,
+                log_fn=log_fn,
             )
         finally:
             rv._compute_fps_invariant_motion_metrics = orig_metrics
@@ -865,6 +872,55 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         # t_play is ~102.808, calibrated delta is +0.40s, replay_bias=-0.055s -> 1st key ~103.58s (NOT 103.18s)
         self.assertAlmostEqual(downs[0][1] - 102.808, 0.775, delta=0.03)
         self.assertAlmostEqual(downs[3][1] - 102.808, 2.375, delta=0.03)
+        self.assertTrue(res.report.first_round_calibrated)
+
+    def test_a_first_round_pressed_from_the_chart_is_not_calibrated(self) -> None:
+        # The same truncated slow round 1, pressed from a chart plan: the plan gives the notes
+        # and their grid, so neither the parsed notes nor the bar are calibrated, and the log
+        # shows the poses as parsed.
+        chart_notes = [rv.RhythmNote(offset=off, key=key, kind="CHART")
+                       for off, key in ((0.83, "W"), (1.63, "D"), (2.03, "A"), (2.43, "W"))]
+        logs: list[str] = []
+        with mock.patch.object(rv._VisionChart, "plan_round", return_value=chart_notes):
+            res, events = self._run_scheduler_scenario(
+                initial_phase="LISTEN",
+                listen_start=100.0,
+                listen_end=102.80,
+                play_end=106.00,
+                note_windows=[(0.43, 0.70, "W"), (1.23, 1.50, "D"), (1.63, 1.90, "A"), (2.03, 2.30, "W")],
+                charts=_LIBRARY,
+                log_fn=logs.append,
+            )
+        self.assertEqual(res.notes_played, 4)
+        self.assertFalse(res.report.first_round_calibrated)
+        self.assertAlmostEqual(res.avg_bar_sec, 2.80, delta=0.04)
+        line = next(text for text in logs if text.startswith("节奏挑战第 1 轮"))
+        self.assertNotIn("首轮校准", line)
+        first = re.search(r"\[W@(\d+\.\d+)", line)
+        assert first is not None, line
+        self.assertAlmostEqual(float(first.group(1)), 0.43, delta=0.05)
+        downs = [ts for kind, _vk, ts in events if kind == "down"]
+        self.assertAlmostEqual(downs[0] - 102.808, 0.83 - 0.055, delta=0.03)
+
+    def test_replayed_poses_lead_by_the_capture_lag(self) -> None:
+        # A live frame is older than its time stamp: every replayed pose is pressed that much
+        # earlier, and nothing else about the round changes.
+        downs: list[list[tuple[int, float]]] = []
+        for lag in (None, 0.07):
+            res, events = self._run_scheduler_scenario(
+                initial_phase="LISTEN",
+                listen_start=100.0,
+                listen_end=102.80,
+                play_end=106.00,
+                note_windows=[(0.43, 0.70, "W"), (1.23, 1.50, "D"), (1.63, 1.90, "A"), (2.03, 2.30, "W")],
+                capture_lag=lag,
+            )
+            self.assertEqual(res.notes_played, 4)
+            downs.append([(vk, ts) for kind, vk, ts in events if kind == "down"])
+        plain, early = downs
+        self.assertEqual([vk for vk, _ in early], [vk for vk, _ in plain])
+        for (_, t_plain), (_, t_early) in zip(plain, early):
+            self.assertAlmostEqual(t_early, t_plain - 0.07, delta=0.002)
 
     def test_mid_song_play_entry_never_calibrates_first_observed_listen(self) -> None:
         # Entering mid-song on PLAY: subsequent LISTEN round has rounds == 0 when finishing,
@@ -1004,6 +1060,11 @@ class _FakeAudio:
     ) -> tuple[float, list[AudioNote]]:
         return 0.0, []
 
+    stats: dict[str, object] = {}   # what ``diagnostics`` gives
+
+    def diagnostics(self) -> dict[str, object]:
+        return dict(self.stats)
+
 
 def _virtual_sleep(clock: list[float]):
     def sleep(sec: float) -> bool:
@@ -1021,11 +1082,13 @@ def _run_audio_session(
     log_fn: Callable[[str], None] | None = None,
     song: SongCard | None = None,
     initial_ts: float = 100.0,
+    adapter: _FakeAdapter | None = None,
+    capture_lag: float | None = None,
 ) -> tuple[rv.RhythmSessionResult, _FakeController]:
     if controller is None:
         controller = _FakeController(clock)
     res = rv.run_rhythm_session(
-        _FakeAdapter(),
+        adapter if adapter is not None else _FakeAdapter(),
         controller,
         _NoVision(),
         capture_frame=_no_capture,
@@ -1035,6 +1098,7 @@ def _run_audio_session(
         initial_phase="LISTEN",
         initial_frame={"phase": "LISTEN"},
         initial_ts=initial_ts,
+        capture_lag=capture_lag,
         audio=audio,
         log_fn=log_fn,
         song=song,
@@ -1310,6 +1374,9 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertLess(clock[0], 105.0)
         self.assertEqual(controller.events, [])
         self.assertEqual(sum("相位钟出错" in line for line in logs), 1, logs)
+        self.assertTrue(res.report.phase_error)
+        self.assertEqual(res.report.end, "no_phase")
+        self.assertEqual(res.report.failures(res.outcome, res.rounds), ["phase_error", "no_rounds"])
 
     def test_audio_chart_schedules_clicks_with_canonical_bar(self) -> None:
         clock = [100.0]
@@ -1445,6 +1512,17 @@ class TestRhythmSessionChart(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("谱面 03 星空漫游指北·困难 R05/13，已锁定，网格校正 +0ms，方向 AW（谱型 XY）", lines[0])
         self.assertIn("2 次按键相对计划", lines[0])
+
+    def test_the_capture_lag_leaves_audio_presses_alone(self) -> None:
+        # Audio presses are timed by the audio blocks: only vision presses lead by the lag.
+        downs = []
+        for lag in (0.0, 0.07):
+            clock = [100.0]
+            audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+            _res, controller = _run_audio_session(clock, audio, capture_lag=lag)
+            downs.append(controller.downs())
+        self.assertEqual(len(downs[0]), 2)
+        self.assertEqual(downs[1], downs[0])
 
     def test_an_unlocked_plan_logs_a_grid_off_the_sessions_start(self) -> None:
         # The first round's grid can sit off the LISTEN start the session gave (the
@@ -1695,6 +1773,34 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         self.assertIn("节奏挑战：音频采集暂不可用（device removed），本次使用视觉识别。", logs)
         self.assertTrue(any("视觉识别到 WD" in line for line in logs))
 
+    def test_the_report_says_why_audio_did_not_run(self) -> None:
+        for stats, want in (({"error": "silent"}, "silent"), ({"error": "capture"}, "capture"), ({}, "unavailable")):
+            with self.subTest(want=want):
+                clock = [100.0]
+                audio = _FakeAudio(clock, [], active=False)
+                audio.stats = stats
+                res, _, _ = self._run_vision_round(audio, clock)
+
+                report = res.report
+                self.assertEqual(report.mode, "vision")
+                self.assertEqual(report.audio_fallback, want)
+                self.assertEqual(report.end, "no_banner")
+                self.assertEqual(report.failures(res.outcome, res.rounds), ["audio_fallback"])
+
+    def test_a_vision_session_reports_how_fast_it_sampled(self) -> None:
+        clock = [100.0]
+        res, keys, _ = self._run_vision_round(None, clock)
+
+        report = res.report
+        self.assertEqual(keys, [ord("W"), ord("D")])
+        self.assertEqual((report.mode, report.entry, report.end), ("vision", "LISTEN", "no_banner"))
+        self.assertIsNone(report.audio_fallback)
+        self.assertEqual(len(report.fps), 1)
+        self.assertGreater(report.fps[0], 50.0)    # a frame every 16 ms
+        self.assertEqual(report.presses, 2)
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=4.0))
+
     def test_failed_audio_start_runs_the_session_on_vision(self) -> None:
         clock = [100.0]
 
@@ -1710,6 +1816,456 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         self.assertEqual(keys, [ord("W"), ord("D")])
         self.assertEqual(audio.phase_calls, 0)
         self.assertIn("节奏挑战：音频采集启动失败（device lost），本次使用视觉识别。", logs)
+        self.assertEqual(res.report.audio_fallback, "error")
+        self.assertEqual(res.report.mode, "vision")
+
+
+class TestRhythmSessionReport(unittest.TestCase):
+    """An audio session fills its failure report (``rhythm_report``), logging or not."""
+
+    def test_a_chart_session_reports_its_rounds_presses_and_audio(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND + [(200.0, "END")], [_plan([(0, "A"), (4, "W")])])
+        audio.stats = {"charts": True, "source": "process", "error": None, "feed_ms_p50": 1.5, "lost_blocks": 0}
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual((report.mode, report.entry, report.end), ("audio", "LISTEN", "chart_end"))
+        self.assertTrue(report.charts)
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (1, 0))
+        self.assertEqual((report.lock_round, report.locked_chart), (1, 3))
+        self.assertEqual(report.presses, 2)
+        self.assertEqual(report.audio_stats, {"source": "process", "feed_ms_p50": 1.5, "lost_blocks": 0})
+        self.assertEqual(report.card, "none")
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=4.0))
+
+    def test_a_round_without_a_chart_plan_reports_why(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None], [AudioNote(100.5, "A", 0.9)])
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0,), "lead", 1.2, 0, 0)
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (0, 1))
+        self.assertEqual(dict(report.rejections), {"lead": 1})
+        self.assertEqual((report.empty_rounds, report.end), (0, "no_phase"))
+
+    def test_a_dropped_plan_reports_a_detected_round(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(
+            clock, _ROUND, [_plan([(0, "A"), (4, "W")], provisional=True), None], [AudioNote(100.5, "D", 0.9)]
+        )
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0, 4.0), "misses", 0.0, 2, 0)
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual(report.dropped_plans, 1)
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (0, 1))
+        self.assertEqual(dict(report.rejections), {"misses": 1})
+        self.assertIn("dropped_plan", report.failures(res.outcome, res.rounds))
+
+    def test_a_round_with_nothing_to_press_is_reported(self) -> None:
+        clock = [100.0]
+        res, _ = _run_audio_session(clock, _FakeAudio(clock, _ROUND))
+        self.assertEqual((res.rounds, res.report.empty_rounds), (1, 1))
+
+    def test_late_chart_notes_are_reported(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (11, "W")], listen=99.0)])
+        res, _ = _run_audio_session(clock, audio)
+        self.assertEqual(res.report.late_skips, 1)
+
+    def test_presses_that_cannot_be_sent_are_reported(self) -> None:
+        class Background(_FakeAdapter):
+            capture_requires_foreground = True
+
+            def foreground(self) -> bool:
+                return False
+
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+        res, controller = _run_audio_session(clock, audio, adapter=Background())
+
+        self.assertEqual(controller.events, [])
+        self.assertEqual((res.notes_played, res.report.failed_taps, res.report.presses), (0, 2, 0))
+
+    def test_how_the_clock_started_is_reported(self) -> None:
+        for how, beeps, delay, want in (
+            ("whoosh", None, 0.129, ("whoosh", None, 129)),
+            ("countdown", 2, 0.041, ("countdown", 2, 41)),
+            ("banner", None, None, ("banner", None, None)),
+        ):
+            with self.subTest(how=how):
+                clock = [100.0]
+                audio = _FakeAudio(clock, _ROUND)
+                audio.phase_source = how
+                audio.count_in_beeps = beeps
+                audio.banner_delay = delay
+                res, _ = _run_audio_session(clock, audio)
+                report = res.report
+                self.assertEqual((report.clock_start, report.count_in_beeps, report.banner_delay_ms), want)
+
+    def test_the_song_card_is_reported(self) -> None:
+        level = TestRhythmSessionSongCard.CARD
+        song = SongCard(numbers=(19, 20, 21), song="走一起去派对", level=None, seen_at=70.0,
+                        keep_until=300.0, text="走一起去派对")
+        for card, known, want in (
+            (level, ("chart 21",), "chart"),
+            (song, ("chart 19", "chart 20", "chart 21"), "song"),
+            (level, (), "unknown"),
+            (None, (), "none"),
+        ):
+            with self.subTest(want=want):
+                clock = [100.0]
+                audio = _ChartAudio(clock, _ROUND, [None])
+                audio.known_charts = known
+                res, _ = _run_audio_session(clock, audio, song=card)
+                self.assertEqual((res.report.card, res.report.card_dropped), (want, False))
+
+    def test_dropped_card_charts_are_reported(self) -> None:
+        class DroppingAudio(_ChartAudio):
+            def chart_round(self, start: float, bar: float):
+                self.known_charts = ()   # the tracker gave up on the card's charts
+                return super().chart_round(start, bar)
+
+        clock = [100.0]
+        audio = DroppingAudio(clock, _ROUND, [None])
+        audio.known_charts = ("chart 21",)
+        res, _ = _run_audio_session(clock, audio, song=TestRhythmSessionSongCard.CARD)
+        self.assertEqual((res.report.card, res.report.card_dropped), ("chart", True))
+        event = res.report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                 avg_bar_sec=res.avg_bar_sec, duration_s=4.0)
+        assert event is not None
+        self.assertEqual(event["card"], "dropped")
+        self.assertIn("card_dropped", event["failures"])
+
+    def test_a_failing_diagnostics_leaves_the_audio_stats_out(self) -> None:
+        class NoStats(_ChartAudio):
+            def diagnostics(self) -> dict[str, object]:
+                raise RuntimeError("gone")
+
+        clock = [100.0]
+        res, _ = _run_audio_session(clock, NoStats(clock, _ROUND + [(200.0, "END")], [_plan([(0, "A")])]))
+        self.assertEqual((res.report.audio_stats, res.report.end), ({}, "chart_end"))
+
+
+_LIBRARY = rc.load_library()
+
+
+def _vision_song(
+    c: rc.Chart, *, origin: float = 100.0, rounds: int = 6, seed: int = 3, banner_lag: float = 0.008,
+    entry_late: float = 0.3, drop: tuple[tuple[int, int], ...] = (), flip: tuple[tuple[int, int], ...] = (),
+) -> list[tuple[float, float, list[rv.RhythmNote], list[tuple[float, str]]]]:
+    """Rounds of ``c`` as vision parses them: per round the LISTEN start the session gives
+    (the entry frame ``entry_late`` into round 1, then its banners ``banner_lag`` late), the
+    PLAY banner, the parsed notes (onsets their pose's lag after the banner grid, within
+    the parse window; ``drop``/``flip``: (round, note) missed / read as the key of another
+    class of its round) and the truth (grid time, key)."""
+    rng = random.Random(seed)
+    out = []
+    for n in range(rounds):
+        rnd = c.rounds[n]
+        listen = origin + 2 * n * c.bar
+        mapping = dict(zip(rnd.classes(), rng.sample(rc.KEYS, len(rnd.classes()))))
+        t_listen = listen + (entry_late if n == 0 else banner_lag)
+        t_play = listen + c.bar + banner_lag
+        lo, hi = rv.listen_parse_window(t_listen, t_play)
+        parsed: list[rv.RhythmNote] = []
+        truth: list[tuple[float, str]] = []
+        for i, note in enumerate(rnd.notes):
+            key = mapping[note.cls]
+            g = listen + (note.slot + rc.SLOT_OFFSET) * c.bar / 16
+            truth.append((g, key))
+            if (n, i) in drop:
+                continue
+            seen = key
+            if (n, i) in flip:
+                seen = next(mapping[cls] for cls in rnd.classes() if cls != note.cls)
+            onset = g + banner_lag + rv.VISION_ONSET_LAG["POSE"][seen] + rng.uniform(-0.01, 0.01)
+            if lo <= onset <= hi:
+                parsed.append(rv.RhythmNote(offset=onset - t_listen, key=seen, kind="POSE"))
+        out.append((t_listen, t_play, parsed, truth))
+    return out
+
+
+def _drive_vision_chart(
+    c: rc.Chart, song: list[tuple[float, float, list[rv.RhythmNote], list[tuple[float, str]]]], *,
+    card: SongCard | None = None, logs: list[str] | None = None,
+) -> tuple[rv._VisionChart, list[list[rv.RhythmNote] | None]]:
+    """Feed ``song`` to a vision chart the way ``run_rhythm_session`` does at each PLAY start."""
+    report = rv.RhythmSessionReport()
+    chart = rv._VisionChart(
+        _LIBRARY, song=card, entry_ts=song[0][0], initial_phase="LISTEN",
+        log_fn=logs.append if logs is not None else None, report=report,
+    )
+    planned: list[list[rv.RhythmNote] | None] = []
+    for n, (t_listen, t_play, parsed, _truth) in enumerate(song):
+        if n > 0:
+            chart.banner(t_listen, "LISTEN", n)
+        chart.banner(t_play, "PLAY", n)
+        planned.append(chart.plan_round(n + 1, t_listen, t_play, c.bar, parsed))
+    return chart, planned
+
+
+class TestVisionChart(unittest.TestCase):
+    """Vision aligned to the pre-encoded charts (``_VisionChart``)."""
+
+    def assert_pressed_on_grid(self, notes: list[rv.RhythmNote], truth: list[tuple[float, str]],
+                               t_play: float, bar: float, banner_lag: float = 0.008) -> None:
+        self.assertEqual([n.key for n in notes], [k for _, k in truth])
+        for note, (g, _key) in zip(notes, truth):
+            self.assertEqual(note.kind, "CHART")
+            # Pressed one bar after the banner grid's note time plus the mean onset lag.
+            self.assertAlmostEqual(t_play + note.offset, g + banner_lag + bar + rv.VISION_GRID_LAG, delta=0.006)
+
+    def test_evidence_scores_parsed_notes_and_nothing_where_no_frame_was_parsed(self) -> None:
+        ev = rv.VisionEvidence()
+        ev.add_round([rv.VisionDetection(10.5, "A")], (10.1, 11.8), 12.5)
+        self.assertEqual(ev.score("A", 10.53, 0.02), rv.VISION_NOTE_SCORE)   # within VISION_SCORE_TOL
+        self.assertEqual(ev.score("D", 10.5, 0.04), 0.0)                     # parsed span, another key
+        self.assertEqual(ev.score("A", 10.9, 0.04), 0.0)                     # parsed span, no note
+        self.assertEqual(ev.score("A", 9.9, 0.04), rv.VISION_UNSEEN_SCORE)   # before the span: unseen
+        self.assertLess(rc.NO_EVIDENCE, rv.VISION_UNSEEN_SCORE)
+        self.assertLess(rv.VISION_UNSEEN_SCORE, rc.WEAK_SCORE)
+        self.assertEqual(ev.final_until("W"), 12.5)
+
+    def test_rounds_are_pressed_on_the_banner_grid_with_the_patterns_keys(self) -> None:
+        c = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
+        # A key misread as another class's key of its round, and a missed note, each in a
+        # class with another note in its round: the same-key pattern sets both right.
+        flip = next((n, i) for n in range(3, 8) for i, note in enumerate(c.rounds[n].notes)
+                    if c.rounds[n].pattern.count(note.cls) >= 2 and len(c.rounds[n].classes()) >= 2)
+        drop = next((n, i) for n in range(3, 8) if n != flip[0] for i, note in enumerate(c.rounds[n].notes)
+                    if c.rounds[n].pattern.count(note.cls) >= 2)
+        song = _vision_song(c, rounds=8, flip=(flip,), drop=(drop,))
+        chart, planned = _drive_vision_chart(c, song)
+
+        planned_rounds = [n for n, notes in enumerate(planned) if notes is not None]
+        self.assertLessEqual(set(range(3, 8)), set(planned_rounds), planned)
+        for n in planned_rounds:
+            with self.subTest(round=n + 1):
+                notes = planned[n]
+                assert notes is not None
+                self.assert_pressed_on_grid(notes, song[n][3], song[n][1], c.bar)
+        locked = chart.tracker.locked
+        assert locked is not None
+        self.assertEqual(locked[0].number, 3)
+        self.assertTrue(chart.report.charts)
+        self.assertEqual(chart.report.chart_rounds, len(planned_rounds))
+
+    def test_the_first_round_seen_late_is_placed_from_its_play_banner(self) -> None:
+        # The resident loop framed the first LISTEN banner 0.45 s late; the song card names
+        # the chart. Its PLAY banner places the grid, so round 1 is pressed from the chart.
+        c = _LIBRARY.charts[17]   # 18 飞行、公路与探险的艺术·困难
+        song = _vision_song(c, rounds=4, entry_late=0.45, seed=8)
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=song[0][0] - 30.0,
+                        keep_until=song[0][0] + 400.0, text=c.song)
+        logs: list[str] = []
+        chart, planned = _drive_vision_chart(c, song, card=card, logs=logs)
+
+        for n, notes in enumerate(planned):
+            with self.subTest(round=n + 1):
+                self.assertIsNotNone(notes)
+                assert notes is not None
+                self.assert_pressed_on_grid(notes, song[n][3], song[n][1], c.bar)
+        assert chart.plan is not None
+        self.assertEqual(chart.plan.chart_round, 3)
+        self.assertEqual(chart.report.card, "chart")
+        self.assertIn(f"节奏挑战：本场曲目「{card.label}」，只按这张谱面对齐。", logs)
+
+    def test_a_plan_whose_notes_match_none_of_the_poses_is_not_used(self) -> None:
+        # The game stalled before the last round: its banners and poses come half a sixteenth
+        # late, between the locked grid's columns, so the lock's plan for it puts no note on
+        # a pose. The round's poses are pressed instead.
+        c = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
+        song = _vision_song(c, rounds=9)
+        stall = 0.5 * c.bar / 16
+        t_listen, t_play, parsed, truth = song[-1]
+        song[-1] = (t_listen + stall, t_play + stall, parsed, truth)
+        self.assertGreaterEqual(len(parsed), rv.VISION_UNMATCHED_MIN)
+        chart, planned = _drive_vision_chart(c, song)
+
+        self.assertIsNotNone(planned[-2])
+        self.assertIsNone(planned[-1])
+        self.assertIsNotNone(chart.tracker.locked)
+        assert chart.rejection is not None
+        self.assertEqual(chart.rejection.reason, "unmatched")
+        self.assertIn(f"R09/13 的音符一个都没对上看到的 {len(parsed)} 个动作", chart.round_text())
+        self.assertEqual(chart.report.rejections["unmatched"], 1)
+        self.assertEqual(chart.report.unplanned_after_lock, 1)
+
+    def test_without_a_timed_banner_no_round_is_planned(self) -> None:
+        c = _LIBRARY.charts[2]
+        song = _vision_song(c, rounds=1)
+        chart = rv._VisionChart(_LIBRARY, song=None, entry_ts=song[0][0], initial_phase="LISTEN",
+                                log_fn=None, report=rv.RhythmSessionReport())
+        t_listen, t_play, parsed, _truth = song[0]
+        self.assertIsNone(chart.plan_round(1, t_listen, t_play, c.bar, parsed))
+        self.assertEqual(chart.round_text(), "")
+        self.assertEqual(chart.report.detected_rounds, 0)
+
+
+class TestRhythmSessionVisionChart(unittest.TestCase):
+    """A vision session with the chart library presses the chart on the banners' grid."""
+
+    def _run(self, c: rc.Chart, *, rounds: int, entry: float, card: SongCard | None, seed: int = 5,
+             capture_lag: float | None = None, initial_phase: str = "LISTEN",
+             ) -> tuple[list[tuple[float, str]], _FakeController, list[str], rv.RhythmSessionResult]:
+        bar = c.bar
+        origin = 100.0
+        rng = random.Random(seed)
+        idle = {"pose": "IDLE", "score": 0.88, "margin": 0.25}
+        poses: list[tuple[float, float, str]] = []
+        presses: list[tuple[float, str]] = []
+        for n in range(rounds):
+            rnd = c.rounds[n]
+            mapping = dict(zip(rnd.classes(), rng.sample(rc.KEYS, len(rnd.classes()))))
+            listen = origin + 2 * n * bar
+            for note in rnd.notes:
+                key = mapping[note.cls]
+                g = listen + (note.slot + rc.SLOT_OFFSET) * bar / 16
+                onset = g + rv.VISION_ONSET_LAG["POSE"][key]
+                poses.append((onset, onset + 0.10, key))
+                # Banners and onsets are both seen on the 16 ms frames: ~8 ms late on average.
+                presses.append((g + 0.008 + bar + rv.VISION_GRID_LAG + rv.DEFAULT_REPLAY_BIAS, key))
+        clock = [origin + entry]
+
+        class PoseVision:
+            def detect_banner_fast(self, frame):
+                return frame["phase"]
+
+            def extract_host_crop(self, frame):
+                self.sample = frame["crop"]
+                return np.zeros((198, 158, 3), dtype=np.uint8)
+
+            def classify_host_crop_detail(self, crop):
+                return self.sample["pose"], self.sample["score"], self.sample["margin"]
+
+        def frame_at(t: float) -> dict:
+            k, off = divmod(t - origin, bar)
+            phase = None
+            if 0 <= k < 2 * rounds:
+                phase = "PLAY" if k % 2 == 1 else ("LISTEN" if off < 1.2 else None)
+            pose = next((p for p in poses if p[0] <= t < p[1]), None)
+            crop = {"pose": pose[2], "score": 0.92, "margin": 0.30} if pose is not None else idle
+            return {"phase": phase, "crop": crop}
+
+        def capture():
+            clock[0] += 0.016
+            return frame_at(clock[0])
+
+        controller = _FakeController(clock)
+        logs: list[str] = []
+        with mock.patch.object(rv, "_compute_fps_invariant_motion", lambda hist, ts, crop: 5.0):
+            res = rv.run_rhythm_session(
+                _FakeAdapter(),
+                controller,
+                PoseVision(),
+                capture_frame=capture,
+                sleep_fn=_virtual_sleep(clock),
+                is_stopped=lambda: clock[0] > origin + 2 * rounds * bar + 10.0,
+                now_fn=lambda: clock[0],
+                initial_phase=initial_phase,
+                initial_frame=frame_at(origin + entry),
+                initial_ts=origin + entry,
+                capture_lag=capture_lag,
+                log_fn=logs.append,
+                song=card,
+                charts=_LIBRARY,
+            )
+        return presses, controller, logs, res
+
+    def assert_pressed(self, presses: list[tuple[float, str]], controller: _FakeController,
+                       wanted: range) -> None:
+        downs = [(t, next(k for k, v in rv.VK_MAP.items() if v == vk)) for vk, t in controller.downs()]
+        for i in wanted:
+            t, key = presses[i]
+            near = [d for d in downs if abs(d[0] - t) <= 0.012]
+            with self.subTest(note=i):
+                self.assertEqual([d[1] for d in near], [key], (t, key, downs))
+
+    def test_a_known_chart_is_pressed_on_the_banner_grid_from_the_first_round(self) -> None:
+        c = _LIBRARY.charts[17]   # 18 飞行、公路与探险的艺术·困难
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, logs, res = self._run(c, rounds=3, entry=0.40, card=card)
+
+        rounds = [line for line in logs if line.startswith("节奏挑战第 ")]
+        self.assertEqual(len(rounds), 3, logs)
+        for line in rounds:
+            self.assertIn("；谱面 18 飞行、公路与探险的艺术·困难 R0", line)
+        self.assert_pressed(presses, controller, range(len(presses)))
+        self.assertEqual(res.report.chart_rounds, 3)
+        self.assertEqual(res.report.card, "chart")
+
+    def test_chart_presses_lead_by_the_capture_lag(self) -> None:
+        # A live frame is older than its time stamp: every chart press comes that much earlier.
+        c = _LIBRARY.charts[17]
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, _logs, res = self._run(c, rounds=3, entry=0.40, card=card, capture_lag=0.07)
+
+        self.assert_pressed([(t - 0.07, key) for t, key in presses], controller, range(len(presses)))
+        self.assertEqual(len(controller.downs()), len(presses))
+        self.assertEqual(res.report.chart_rounds, 3)
+
+    def test_a_play_switch_the_guard_held_back_does_not_place_the_grid(self) -> None:
+        # The entry frame came 0.4 s before PLAY: the PLAY switch waits out MIN_BAR_SWITCH_SEC,
+        # so its time is late and the grid starts at the next LISTEN banner instead.
+        c = _LIBRARY.charts[17]
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, logs, _res = self._run(c, rounds=3, entry=c.bar - 0.40, card=card)
+
+        rounds = [line for line in logs if line.startswith("节奏挑战第 ")]
+        self.assertEqual(len(rounds), 3, logs)
+        self.assertNotIn("；谱面 ", rounds[0])
+        self.assertNotIn("未用谱面", rounds[0])
+        for line in rounds[1:]:
+            self.assertIn("；谱面 18", line)
+        first_round = len(c.rounds[0].notes)
+        self.assert_pressed(presses, controller, range(first_round, len(presses)))
+
+    def test_a_listen_switch_the_guard_held_back_does_not_place_the_grid(self) -> None:
+        # The entry frame came on a PLAY banner 0.4 s before the next LISTEN banner: that
+        # LISTEN switch waits out MIN_BAR_SWITCH_SEC, so its time is late, and the grid starts
+        # at the round's PLAY banner instead. Every banner the chart is given lies on the grid.
+        c = _LIBRARY.charts[17]
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        given: list[tuple[float, str]] = []
+        banner = rv._VisionChart.banner
+
+        def spy(chart: rv._VisionChart, t: float, phase: str, round_index: int) -> None:
+            given.append((t, phase))
+            banner(chart, t, phase, round_index)
+
+        with mock.patch.object(rv._VisionChart, "banner", spy):
+            presses, controller, logs, _res = self._run(
+                c, rounds=4, entry=2 * c.bar - 0.40, card=card, initial_phase="PLAY")
+
+        self.assertEqual(given[0][1], "PLAY")
+        for t, _phase in given:
+            self.assertAlmostEqual(t, 100.0 + round((t - 100.0) / c.bar) * c.bar, delta=0.02)
+        rounds = [line for line in logs if line.startswith("节奏挑战第 ")]
+        self.assertEqual(len(rounds), 3, logs)
+        for line in rounds[1:]:
+            self.assertIn("；谱面 18", line)
+        later = len(c.rounds[0].notes) + len(c.rounds[1].notes)
+        self.assert_pressed(presses, controller, range(later, len(presses)))
+
+    def test_a_whole_locked_session_reports_no_failure(self) -> None:
+        # Vision ends on the no-banner timeout after the last round: with the chart locked and
+        # every round pressed from it, the session played cleanly and sends nothing.
+        c = _LIBRARY.charts[2]   # 03 星空漫游指北·困难
+        card = SongCard(numbers=(3,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, _logs, res = self._run(c, rounds=len(c.rounds), entry=0.40, card=card)
+
+        self.assert_pressed(presses, controller, range(len(presses)))
+        report = res.report
+        self.assertEqual((res.outcome, report.end, res.rounds), ("completed", "no_banner", len(c.rounds)))
+        self.assertIsNotNone(report.lock_round)
+        self.assertEqual(report.failures(res.outcome, res.rounds), [])
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=60.0))
+        self.assertEqual(report.chart_end_round, len(c.rounds))
 
 
 class TestAssistRhythmAudioCleanup(unittest.TestCase):
@@ -1737,7 +2293,7 @@ class TestAssistRhythmAudioCleanup(unittest.TestCase):
         exp.log = mock.Mock()
         exp._capture_assist = mock.Mock(return_value=None)
         exp._assist_pause = lambda _seconds: False
-        exp._open_rhythm_song_card = lambda: None
+        exp._open_rhythm_song_card = lambda _charts: None
         audio = mock.Mock()
         audio.stop.side_effect = RuntimeError("capture gone")
         exp._open_rhythm_audio = lambda: audio

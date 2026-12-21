@@ -99,13 +99,16 @@ class CuisineDataTests(unittest.TestCase):
             if item.get("cookingTags") and len(item["cookingTags"]) > 0
         ]
 
-        fish_tags = {"any_fish", "freshwater_fish", "sea_fish"}
+        banned_tags = {
+            "any_fish", "freshwater_fish", "sea_fish", "any_seafood", "crab", "shrimp", "lobster", "sea_urchin", "meat",
+        }
 
         def allowed_for_appliance(item: dict, appliance: str) -> bool:
             if appliance == "juicer":
                 if item["category"] == "aquatic":
                     return False
-                if any(tag in fish_tags for tag in (item.get("cookingTags") or [])):
+                tags = set(item.get("cookingTags") or [])
+                if "shellfish" not in tags and tags & banned_tags:
                     return False
             return True
 
@@ -189,6 +192,15 @@ class CuisineDataTests(unittest.TestCase):
                         fish_ids.isdisjoint(int(i) for i in group),
                         f"{name} in cookingDetails.json still contains fish",
                     )
+
+        meat = {item["name"]: set(item["cookingTags"]) for item in self.items if "meat_dish" in (item.get("cookingTags") or [])}
+        allowed = {name for name, tags in meat.items() if tags & {"shellfish", "egg", "milk"}}
+        self.assertEqual(len(allowed), 14)
+        for name in ("家常什锦饮", "珍稀什锦饮", "梦幻什锦饮"):
+            for group in slot_items[name]:
+                self.assertEqual(meat.keys() & set(group) - allowed, set(), f"{name} lists meat a juicer rejects")
+        self.assertIn("梭子蟹", slot_items["家常什锦砂锅"][0])
+        self.assertLessEqual(allowed, set(slot_items["家常什锦饮"][0]))
 
         # Pot/oven mixed dishes still keep fish; juicer mixed drinks keep shellfish (e.g. 珠贝)
         self.assertIn("红鲑", slot_items["梦幻什锦砂锅"][0])

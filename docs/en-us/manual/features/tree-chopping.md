@@ -26,7 +26,7 @@ Keep the UID in the bottom-right corner visible. The task requires two consecuti
 
 ### Reading results
 
-- The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
+- The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible Strength decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
 - If both side views are obstructed, the task checks that the camera has returned and the path is clear before adjusting the stance once. On a return visit without a wood receipt, it may take one short step towards the south side of the trunk if the terrain, spacing and distance allow it. A missed landing or a persistent pickup prompt keeps the check pending across restarts, even after wood has been credited. A checked location may still have drops.
 - The task reserves up to three swings per tree per game day before sending input. Interruptions preserve the reservation. Reuse the selection code to check for pending drops. Previously attempted trees without receipts remain unconfirmed and are skipped for further swings. Three consecutive trees without a confirmed hit pause the task.
 - Refresh the picker after the run. Numbers show credited wood and a question mark indicates missing evidence. In `last_run.json`, match the tree identifiers under `unconfirmed` to their positions and status in `attempts`. Cactus fruits and fibres do not count as wood. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
@@ -68,7 +68,7 @@ One row with a tree on each side (top-down). The trunk is exactly 1 tile from th
 | **Chopping spot** | Build → Road "Raw Dirt Road" | One tile per tree to chop, placed between the road and the trunk. |
 | **Tree** | The tree to chop | Planted on the outer side of the chopping spot, right against it. |
 | **Shrub** | Shrub, or a dug water channel | Three tiles behind each tree to keep logs from rolling away (recommended, see below). Digging those three tiles into a water channel works too. |
-| **On the character** | Axe, portable food | The axe is equipped through the `Tab` tool wheel automatically; keep food in the quick bar so it is eaten when stamina runs out. |
+| **On the character** | Axe, portable food | The axe is equipped through the `Tab` tool wheel automatically; keep food in the quick bar so it is eaten when Strength runs out. |
 
 ## Full Example
 
@@ -190,7 +190,7 @@ White furniture such as loungers is mistaken for the white line at night. Keep f
 
 While running, the task switches to the top-down view and walks along the line. At each chopping spot it steps up, chops, picks up the logs, and moves on; chopped spots are never chopped twice. The camera turns with the line at each corner.
 
-The task stops when it reaches the end of the line, when the game reports multiplayer vitality is used up, when stamina runs out and there is no food to eat, when it walks 100 steps in a row without chopping a tree (usually because it left the route or the road is a closed loop), or when you click **Stop Tasks** (or press `F11`).
+The task stops when it reaches the end of the line, when the game reports multiplayer vitality is used up, when Strength runs out and there is no food to eat, when it walks 100 steps in a row without chopping a tree (usually because it left the route or the road is a closed loop), or when you click **Stop Tasks** (or press `F11`).
 
 ## Options
 
@@ -200,7 +200,7 @@ The task stops when it reaches the end of the line, when the game reports multip
 | **Walking Mode** | `Facing forward, W to walk (default)` | With every tree on one side of the road, choose **Sideways: trees on the left (D)** or **…on the right (A)**; see [All Trees on One Side: Sideways](#all-trees-on-one-side-sideways). |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Used only when facing forward. The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
-| **Auto-Eat Food at 0 Stamina** | `On` | Presses `Z` to eat quick-bar food when out of stamina, then finishes the remaining swing time; stops safely when no food is left. |
+| **Auto-Eat Food at 0 Strength** | `On` | Presses `Z` to eat quick-bar food when out of Strength, then finishes the remaining swing time; stops safely when no food is left. |
 
 ### Setting the Daylight Hours
 

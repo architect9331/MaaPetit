@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { searchShopItemCatalog } from '@/services/aggregatorService';
@@ -39,12 +39,14 @@ export function CatalogItemNameInput({
   source?: AggregatorSource;
 }) {
   const { t, i18n } = useTranslation();
+  const listId = useId();
+  const optionId = (index: number) => `${listId}-option-${index}`;
+  const [query, setQuery] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<ShopItemCatalogEntry[]>([]);
-  const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
-  const skipNextQueryRef = useRef<string | null>(null);
   const localInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLUListElement>(null);
+  const activeOptionRef = useRef<HTMLLIElement>(null);
 
   const setMergedInputRef = useCallback((node: HTMLInputElement | null) => {
     localInputRef.current = node;
@@ -56,11 +58,10 @@ export function CatalogItemNameInput({
   }, [inputRef]);
 
   const closeMenu = useCallback(() => {
-    setOpen(false);
-    setHighlighted(-1);
+    setQuery(null);
   }, []);
 
-  const menuOpen = open && suggestions.length > 0;
+  const menuOpen = query === value && !disabled && suggestions.length > 0;
   const { position, hasWallpaper, portalZClass } = useDropdownPosition({
     open: menuOpen,
     triggerRef: localInputRef,
@@ -72,20 +73,35 @@ export function CatalogItemNameInput({
   });
 
   useEffect(() => {
-    const trimmed = value.trim();
-    if (!trimmed || disabled) {
-      setSuggestions([]);
-      setOpen(false);
-      setHighlighted(-1);
-      return;
-    }
-    if (skipNextQueryRef.current === trimmed) {
-      skipNextQueryRef.current = null;
+    // useDropdownPosition handles outside clicks once the list is visible.
+    if (query === null || menuOpen) return;
+    const dismissOutside = (event: MouseEvent) => {
+      if (event.target !== localInputRef.current) closeMenu();
+    };
+    document.addEventListener('mousedown', dismissOutside, true);
+    return () => document.removeEventListener('mousedown', dismissOutside, true);
+  }, [query, menuOpen, closeMenu]);
+
+  useLayoutEffect(() => {
+    activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlighted]);
+
+  useLayoutEffect(() => {
+    // Invalidate both the visible options and the pending lookup on each edit or dismissal.
+    setSuggestions([]);
+    setHighlighted(-1);
+    if (query === null) return;
+    const input = localInputRef.current;
+    const trimmed = query.trim();
+    if (!trimmed || disabled || query !== value || !input || document.activeElement !== input) {
+      closeMenu();
       return;
     }
 
     let cancelled = false;
+    const isCurrent = () => !cancelled && document.activeElement === input && input.value === query;
     const timer = setTimeout(async () => {
+      if (!isCurrent()) return;
       try {
         let entries: ShopItemCatalogEntry[] = [];
         if (localizeSelection) {
@@ -95,27 +111,23 @@ export function CatalogItemNameInput({
           }
         }
         if (entries.length === 0) {
-          const query = isGametaSource(source)
+          const keyword = isGametaSource(source)
             ? expandLocalizedMarketSearch(trimmed, i18n.language)
             : localizeSelection
               ? (resolvePrimaryChineseSearch(trimmed, i18n.language) || trimmed)
               : trimmed;
-          entries = await searchShopItemCatalog(query, localizeSelection ? 8 : 5, source);
+          entries = await searchShopItemCatalog(keyword, localizeSelection ? 8 : 5, source);
         }
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const filtered = entries.filter(entry => {
           const canonical = entry.itemName.trim();
           const localized = localizeSelection ? marketItemName(canonical, i18n.language).trim() : canonical;
           return canonical !== trimmed && localized !== trimmed;
         });
-        setSuggestions(filtered);
-        setHighlighted(-1);
-        setOpen(filtered.length > 0);
+        if (filtered.length) setSuggestions(filtered);
+        else closeMenu();
       } catch {
-        if (!cancelled) {
-          setSuggestions([]);
-          setOpen(false);
-        }
+        if (isCurrent()) closeMenu();
       }
     }, 200);
 
@@ -123,26 +135,26 @@ export function CatalogItemNameInput({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [value, disabled, source, i18n.language, localizeSelection]);
+  }, [query, value, disabled, source, i18n.language, localizeSelection, closeMenu]);
 
   const pick = (entry: ShopItemCatalogEntry) => {
     const nextValue = localizeSelection ? marketItemName(entry.itemName, i18n.language) : entry.itemName;
-    skipNextQueryRef.current = nextValue.trim();
+    closeMenu();
     onChange(nextValue);
     onSelectCanonical?.(entry.itemName, nextValue);
-    setSuggestions([]);
-    setHighlighted(-1);
-    setOpen(false);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === 'Escape' && open) {
-      event.preventDefault();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (query === null) return;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault();
       closeMenu();
       return;
     }
-    if (!open || suggestions.length === 0) return;
+    // Enter must not publish the form while suggestions are pending or unhighlighted.
+    if (event.key === 'Enter') event.preventDefault();
+    if (!menuOpen || event.currentTarget.value !== query) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setHighlighted(prev => (prev + 1) % suggestions.length);
@@ -150,7 +162,6 @@ export function CatalogItemNameInput({
       event.preventDefault();
       setHighlighted(prev => (prev <= 0 ? suggestions.length - 1 : prev - 1));
     } else if (event.key === 'Enter' && highlighted >= 0) {
-      event.preventDefault();
       pick(suggestions[highlighted]);
     }
   };
@@ -158,6 +169,7 @@ export function CatalogItemNameInput({
   const menuContent = menuOpen && position ? (
     <ul
       ref={menuRef}
+      id={listId}
       role="listbox"
       aria-label={t('aggregator.catalog.suggestionsLabel')}
       style={{
@@ -170,12 +182,19 @@ export function CatalogItemNameInput({
       className={`mxu-overlay-surface fixed overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated py-1 shadow-[var(--mp-shadow-popover)] ${portalZClass}`}
     >
       {suggestions.map((entry, index) => (
-        <li key={entry.id || entry.itemName} role="option" aria-selected={index === highlighted}>
+        <li
+          key={entry.id || entry.itemName}
+          id={optionId(index)}
+          ref={index === highlighted ? activeOptionRef : undefined}
+          role="option"
+          aria-selected={index === highlighted}
+        >
           <button
             type="button"
+            tabIndex={-1}
             onMouseDown={e => e.preventDefault()}
             onClick={() => pick(entry)}
-            onMouseEnter={() => setHighlighted(index)}
+            onMouseMove={() => setHighlighted(index)}
             className={`w-full px-3 py-1.5 text-left text-sm transition-colors ${
               index === highlighted
                 ? 'bg-[var(--mp-accent-soft)] text-accent font-medium'
@@ -202,8 +221,14 @@ export function CatalogItemNameInput({
         autoComplete="off"
         role="combobox"
         aria-expanded={menuOpen}
+        aria-controls={menuOpen ? listId : undefined}
+        aria-activedescendant={menuOpen && highlighted >= 0 ? optionId(highlighted) : undefined}
         aria-autocomplete="list"
-        onChange={e => onChange(e.target.value)}
+        onChange={e => {
+          setQuery(e.currentTarget.value);
+          onChange(e.currentTarget.value);
+        }}
+        onBlur={closeMenu}
         onKeyDown={handleKeyDown}
       />
       {menuContent && typeof document !== 'undefined' && createPortal(

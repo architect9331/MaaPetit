@@ -75,6 +75,7 @@ describe('cuisine scans from the workbench', () => {
     task.release?.();
     await running;
     expect(useCuisineScan.getState()).toMatchObject({ active: null, stopping: false });
-    expect(useCuisineRecordStore.getState().chosenKey).toBe('CN:200002'); // a stopped scan changes nothing
+    expect(useCuisineRecordStore.getState().chosenKey).toBe('CN:200002'); // a stopped scan keeps the account shown
+    expect(host.load).toHaveBeenCalledTimes(1); // and shows what the agent wrote before the stop
   });
 });
