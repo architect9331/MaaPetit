@@ -357,6 +357,8 @@ export default {
   aggregator: {
     retrySync: "Thử đồng bộ lại",
     catalogSort: "Sắp xếp sản phẩm",
+    randomVisit: "Ghé ngẫu nhiên",
+    randomVisitHint: "Ghé ngẫu nhiên một trong {{count}} mã sao đã tải",
     moreSellerCodes: "Tải thêm mã sao",
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",

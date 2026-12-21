@@ -287,3 +287,15 @@ describe('AggregatorPage one-click star visit button and status', () => {
     expect(stoppingHtml).toContain('disabled=""');
   });
 });
+
+it('offers random visits only with multiple distinct active, valid seller codes', () => {
+  const codes = [
+    { id: 1, star_code: 'AB12CD34' }, { id: 2, star_code: 'ab12cd34' },
+    { id: 3, star_code: '12345678' }, { id: 4, star_code: 'EF56GH78', status: 'closed' },
+  ];
+  fixture.response = makeResponse('shop_items', [{ id: 'lamp', item_name: '灯', codes }]);
+  const label = i18n.t('aggregator.randomVisit');
+  expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain(label);
+  codes.push({ id: 5, star_code: 'ASIA-ABCD5678' });
+  expect(renderToStaticMarkup(createElement(AggregatorPage))).toContain(label);
+});

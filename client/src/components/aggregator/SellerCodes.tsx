@@ -10,6 +10,7 @@ import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES } from './useAggregatorFee
 import { isActiveShoppingListing } from '@/aggregator/aggregatorItemSubscriptions';
 import { expandLocalizedMarketSearch } from './aggregatorLocale';
 
+export type RandomVisitRenderer = (sellers: AggregatorItem[], compact: boolean) => ReactNode;
 export type CodeRenderer = (code: string) => ReactNode;
 
 function sellerCodes(items: AggregatorItem[]) {
@@ -34,10 +35,11 @@ export function CodeRows({ items, renderCode }: { items: AggregatorItem[]; rende
   </div>;
 }
 
-export function SellerButton({ records, itemName, source, capacity, card = false, renderCode, renderPreview }: (
+export function SellerButton({ records, itemName, source, capacity, card = false, renderCode, renderPreview, renderRandomVisit }: (
   { records: AggregatorItem[]; itemName?: never } | { itemName: string; records?: never }
 ) & {
   source: AggregatorSource;
+  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   capacity: number;
   card?: boolean;
@@ -142,6 +144,7 @@ export function SellerButton({ records, itemName, source, capacity, card = false
   return <>
     <div className={card ? 'mr-auto' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[680px]:w-[172px] @[830px]:w-[306px] @[980px]:w-[440px]'}>
       {preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
+      {inline && result && renderRandomVisit(result.items, true)}
       {(!inline || !result || result.count > capacity || open) && (
         <Button ref={anchorRef} variant="quiet" iconOnly={inline} ariaLabel={label}
           icon={inline ? <Ellipsis size={16} /> : capacity ? <ChevronLeft size={16} /> : undefined}
@@ -154,6 +157,7 @@ export function SellerButton({ records, itemName, source, capacity, card = false
     </div>
     {open && <AnchoredPopover anchorRef={anchorRef} label={label}
       className="w-[312px] p-3 text-body" onClose={close}>
+      {result && renderRandomVisit(result.items, false)}
       <div className="max-h-[40vh] overflow-y-auto">
         {error ? <div role="alert">
           {t(error)}

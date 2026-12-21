@@ -354,6 +354,8 @@ export default {
   aggregator: {
     retrySync: "동기화 재시도",
     catalogSort: "상품 정렬",
+    randomVisit: "무작위 방문",
+    randomVisitHint: "불러온 스타 코드 {{count}}개 중 하나를 무작위로 방문",
     moreSellerCodes: "스타 코드 더 보기",
     viewSellers: "스타 코드 보기",
     publishExternalHint: "브라우저에서 gameta.gg 게시 페이지를 엽니다",

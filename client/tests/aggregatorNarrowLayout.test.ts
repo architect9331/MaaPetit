@@ -187,7 +187,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
   it('groups reminders by product and keeps reminder-only items out of the cart', () => {
     const html = renderToStaticMarkup(createElement(ShoppingList, {
       items: [{ itemName: '蓝莓', quantity: 4 }],
-      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(), renderPreview: vi.fn(),
+      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(), renderPreview: vi.fn(), renderRandomVisit: vi.fn(),
       onReminder: vi.fn(), onSaveReminders: () => true,
       reminders: [
         { id: 'a', itemName: '蓝莓', remindAt: fixture.now },

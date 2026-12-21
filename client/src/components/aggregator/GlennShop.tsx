@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
-import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
+import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer, type RandomVisitRenderer } from './SellerCodes';
 import { ProductSellers, type SellerRenderer } from './ProductSellers';
 import type { ReactNode } from 'react';
 
-export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderSeller }: {
+export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderRandomVisit, renderSeller }: {
   renderSeller: SellerRenderer;
+  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   items: AggregatorItem[];
   source: AggregatorSource;
@@ -55,8 +56,8 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
         </div>
         <div className={card ? 'flex flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
           {item.codes ? <ProductSellers item={item} card={card} capacity={capacity} renderSeller={renderSeller}
-            renderCode={renderCode} renderPreview={renderPreview} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
-            renderCode={renderCode} renderPreview={renderPreview} />}
+            renderCode={renderCode} renderPreview={renderPreview} renderRandomVisit={renderRandomVisit} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
+            renderCode={renderCode} renderPreview={renderPreview} renderRandomVisit={renderRandomVisit} />}
           {(!card || !item.codes) && actions(item)}
         </div>
         {card && !catalog && <div className="w-full"><CodeRows items={records} renderCode={renderCode} /></div>}

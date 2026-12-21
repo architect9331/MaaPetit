@@ -7,7 +7,7 @@ import { AnchoredPopover } from '../ui/AnchoredPopover';
 import { Button } from '../ui/Button';
 import { getAggregatorErrorKey, getItemLikes, getItemStarCode } from './aggregatorUtils';
 import { responseBelongsToWindow } from './useAggregatorFeed';
-import type { CodeRenderer } from './SellerCodes';
+import type { CodeRenderer, RandomVisitRenderer } from './SellerCodes';
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
 
@@ -23,11 +23,12 @@ export function appendSellers(previous: AggregatorItem[], rows: AggregatorItem[]
   return result;
 }
 
-export function ProductSellers({ item, capacity, card, renderSeller, renderPreview, renderCode }: {
+export function ProductSellers({ item, capacity, card, renderSeller, renderPreview, renderCode, renderRandomVisit }: {
   item: AggregatorItem;
   capacity: number;
   card: boolean;
   renderSeller: SellerRenderer;
+  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   renderCode: CodeRenderer;
 }) {
@@ -78,13 +79,17 @@ export function ProductSellers({ item, capacity, card, renderSeller, renderPrevi
         </div>;
       })}
     </div>
+    {renderRandomVisit(sellers, true)}
     <Button ref={anchor} variant="quiet" iconOnly={inline > 0} ariaLabel={label}
       icon={inline > 0 ? <Ellipsis size={16} /> : <ChevronDown size={14} />}
       tooltip={inline > 0 ? label : undefined} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => setOpen(value => !value)}>{label}</Button>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}
       className="w-[480px] max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2">
-      <h3 className="font-semibold truncate shrink-0">{name}</h3>
+      <div className="flex items-center gap-2 shrink-0">
+        <h3 className="font-semibold truncate flex-1">{name}</h3>
+        {renderRandomVisit(sellers, false)}
+      </div>
       <div className="overflow-y-auto max-h-[48vh] divide-y divide-border">
         {sellers.map(seller => <div key={getItemStarCode(seller)} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2">
           {renderSeller(seller, delta => setSellers(current => current.map(row =>

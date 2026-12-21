@@ -15,7 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, X, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
+import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, X, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, Shuffle, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -651,6 +651,20 @@ export default function AggregatorPage() {
       {note && <p className="text-xs leading-relaxed text-text-muted whitespace-pre-wrap break-words line-clamp-2 lg:line-clamp-3">{note}</p>}
     </>;
   };
+  const renderRandomVisit = (sellers: AggregatorItem[], compact: boolean) => {
+    const codes = [...new Set(sellers.filter(activeStatus)
+      .map(seller => normalizeVisitStarCode(getItemStarCode(seller))).filter(Boolean))];
+    if (codes.length < 2) return null;
+    const label = t('aggregator.randomVisit');
+    const tooltip = starVisitAvailability.available
+      ? t('aggregator.randomVisitHint', { count: codes.length })
+      : t(getStarVisitUnavailableHintKey(starVisitAvailability.reason));
+    return <Button variant="quiet" iconOnly={compact} icon={<Shuffle size={15} />}
+      ariaLabel={label} tooltip={tooltip} disabled={!starVisitAvailability.available}
+      onClick={() => void startOneClickStarVisit(codes[Math.floor(Math.random() * codes.length)])}>
+      {label}
+    </Button>;
+  };
   const renderVisitButton = (rawCode: unknown, targetLabel?: string, active = true) => (
     <StarVisitButton
       rawCode={rawCode}
@@ -878,7 +892,7 @@ export default function AggregatorPage() {
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
-          source={aggregatorSource} renderPreview={copyIdentity}
+          source={aggregatorSource} renderPreview={copyIdentity} renderRandomVisit={renderRandomVisit}
           renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} reminders={isDesktopRuntime ? subscriptions : []}
           onSaveReminders={saveSubscriptions}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
@@ -1028,7 +1042,7 @@ export default function AggregatorPage() {
                 </div>
                 {itemActions(seller, false, update)}
               </>} source={aggregatorSource} view={view}
-              nameOf={itemName} actions={itemActions} renderPreview={copyIdentity}
+              nameOf={itemName} actions={itemActions} renderPreview={copyIdentity} renderRandomVisit={renderRandomVisit}
               renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} />
           : view === 'card' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">{listings.map(({ key, item, records, crops }) => {
             const isMine = records.some(record => owners[String(record.id)]);

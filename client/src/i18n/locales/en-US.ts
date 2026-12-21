@@ -354,6 +354,8 @@ export default {
   aggregator: {
     retrySync: "Retry sync",
     catalogSort: "Sort products",
+    randomVisit: "Visit randomly",
+    randomVisitHint: "Visit one of {{count}} loaded Star Codes at random",
     moreSellerCodes: "Load more Star Codes",
     viewSellers: "Star Codes",
     publishExternalHint: "Opens gameta.gg in your browser to post",
