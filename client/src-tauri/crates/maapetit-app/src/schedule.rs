@@ -174,12 +174,8 @@ mod tests {
 
     #[test]
     fn first_policy_wins_across_restarts_and_expired_claims_are_pruned() {
-        let now = Local::now();
-        let root = std::env::temp_dir().join(format!(
-            "maapetit-schedule-{}-{}",
-            std::process::id(),
-            now.timestamp_micros()
-        ));
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap().with_timezone(&Local);
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut policy = json!({"enabled":true,"name":"first","weekdays":[now.weekday().num_days_from_sunday()],"times":[now.format("%H:%M").to_string()]});
         let first = policy.clone();
         policy["name"] = json!("second");

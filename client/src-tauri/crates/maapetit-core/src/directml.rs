@@ -35,9 +35,7 @@ fn enumerate() -> windows::core::Result<Vec<DirectmlAdapter>> {
             Err(error) => return Err(error),
         };
         let desc = unsafe { adapter.GetDesc1() }?;
-        let name = String::from_utf16_lossy(&desc.Description)
-            .trim_end_matches('\0')
-            .to_owned();
+        let name = decode_wide_string(&desc.Description);
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 || name.contains("Basic Render") {
             continue;
         }
@@ -48,6 +46,16 @@ fn enumerate() -> windows::core::Result<Vec<DirectmlAdapter>> {
         });
     }
     Ok(devices)
+}
+
+/// Match ctypes WCHAR fields even when the buffer contains data after the terminator.
+#[cfg(any(windows, test))]
+fn decode_wide_string(buffer: &[u16]) -> String {
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
 }
 
 /// Match ort_ctypes._adapter_id. Never expose the PnP path to clients or logs.
@@ -63,8 +71,7 @@ fn adapter_id(desc: &windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1) -> Opti
     info.header.adapterId = desc.AdapterLuid;
     // SAFETY: header starts the correctly sized DISPLAYCONFIG_ADAPTER_NAME packet.
     let status = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
-    let path = String::from_utf16_lossy(&info.adapterDevicePath);
-    let path = path.trim_end_matches('\0');
+    let path = decode_wide_string(&info.adapterDevicePath);
     // A LUID may be reused on reboot. Keep unidentifiable devices automatic-only.
     if status != 0 || path.is_empty() {
         return None;
@@ -73,7 +80,7 @@ fn adapter_id(desc: &windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1) -> Opti
         desc.VendorId,
         desc.DeviceId,
         desc.SubSysId,
-        path,
+        &path,
     ))
 }
 
@@ -83,6 +90,14 @@ fn fingerprint(vendor: u32, device: u32, subsystem: u32, path: &str) -> String {
     let identity = path.to_ascii_lowercase();
     let key = format!("{vendor:08x}:{device:08x}:{subsystem:08x}:{identity}");
     format!("{:x}", Sha256::digest(key.as_bytes()))
+}
+
+#[test]
+fn wide_strings_stop_at_the_first_nul() {
+    let name: Vec<_> = "显卡\0Basic Render\0".encode_utf16().collect();
+    assert_eq!(decode_wide_string(&name), "显卡");
+    assert_eq!(decode_wide_string(&[0, 65]), "");
+    assert_eq!(decode_wide_string(&[65, 66]), "AB");
 }
 
 #[test]

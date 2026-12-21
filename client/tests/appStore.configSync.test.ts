@@ -91,6 +91,7 @@ vi.mock('@/services/credentialService', () => ({
   getCredentialStatus: vi.fn(),
 }));
 
+import { invoke } from '@tauri-apps/api/core';
 import { loadWebUILayout } from '../src/services/appearanceStorage';
 import {
   flushPendingConfig,
@@ -640,6 +641,64 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(copy.activeRunId).toBeUndefined();
     expect(copy.activeRunStartedAt).toBeUndefined();
     expect(copy.runFrameSize).toBeUndefined();
+  });
+
+  it('deep-clones schedulePolicies with fresh ids and disabled state when duplicating a flow', () => {
+    const store = useAppStore.getState();
+    const config = makeConfig();
+    config.instances[0].schedulePolicies = [
+      { id: 'policy-1', name: 'Morning', enabled: true, weekdays: [1, 3, 5], times: ['08:00', '09:30'] },
+      { id: 'policy-2', name: 'Evening', enabled: true, weekdays: [0, 6], times: ['20:00'] },
+    ];
+    store.importConfig(config);
+
+    const copyId = store.duplicateInstance('tab-1');
+    const source = useAppStore.getState().instances.find((inst) => inst.id === 'tab-1')!;
+    const copy = useAppStore.getState().instances.find((inst) => inst.id === copyId)!;
+
+    expect(copy.schedulePolicies).toHaveLength(2);
+    expect(copy.schedulePolicies).not.toBe(source.schedulePolicies);
+    const sourceIds = new Set(source.schedulePolicies!.map((p) => p.id));
+    const copyIds = new Set(copy.schedulePolicies!.map((p) => p.id));
+    expect(copyIds.size).toBe(2);
+
+    copy.schedulePolicies!.forEach((copiedPolicy, index) => {
+      const sourcePolicy = source.schedulePolicies![index];
+      expect(copiedPolicy).not.toBe(sourcePolicy);
+      expect(sourceIds.has(copiedPolicy.id)).toBe(false);
+      expect(copiedPolicy.enabled).toBe(false);
+      expect(sourcePolicy.enabled).toBe(true);
+      expect(copiedPolicy.name).toBe(sourcePolicy.name);
+      expect(copiedPolicy.weekdays).toEqual(sourcePolicy.weekdays);
+      expect(copiedPolicy.weekdays).not.toBe(sourcePolicy.weekdays);
+      expect(copiedPolicy.times).toEqual(sourcePolicy.times);
+      expect(copiedPolicy.times).not.toBe(sourcePolicy.times);
+    });
+
+    copy.schedulePolicies![0].name = 'Changed';
+    copy.schedulePolicies![0].weekdays.push(2);
+    copy.schedulePolicies![0].times.push('12:00');
+    expect(source.schedulePolicies![0]).toEqual({
+      id: 'policy-1',
+      name: 'Morning',
+      enabled: true,
+      weekdays: [1, 3, 5],
+      times: ['08:00', '09:30'],
+    });
+  });
+
+  it('keeps schedulePolicies undefined when duplicating a flow without schedule policies', () => {
+    const store = useAppStore.getState();
+    const config = makeConfig();
+    delete config.instances[0].schedulePolicies;
+    store.importConfig(config);
+
+    const copyId = store.duplicateInstance('tab-1');
+    const source = useAppStore.getState().instances.find((inst) => inst.id === 'tab-1')!;
+    const copy = useAppStore.getState().instances.find((inst) => inst.id === copyId)!;
+
+    expect(source.schedulePolicies).toBeUndefined();
+    expect(copy.schedulePolicies).toBeUndefined();
   });
 
   it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
@@ -1492,5 +1551,51 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(tab1.runFrameSize).toBeUndefined();
     expect(tab2.isRunning).toBe(true);
     expect(tab2.activeRunId).toBe('starting-run-2');
+  });
+
+  it.each([
+    { setting: true, expected: true, preserveLocalState: false },
+    { setting: false, expected: false, preserveLocalState: true },
+    { setting: undefined, expected: false, preserveLocalState: true },
+  ])(
+    'always syncs minimizeToTray to backend on importConfig (setting=$setting, hotSync=$preserveLocalState)',
+    ({ setting, expected, preserveLocalState }) => {
+      setTauriEnv(true);
+      const invokeMock = vi.mocked(invoke);
+      invokeMock.mockClear();
+
+      const config = makeConfig();
+      if (setting === undefined) {
+        delete config.settings.minimizeToTray;
+      } else {
+        config.settings.minimizeToTray = setting;
+      }
+
+      if (preserveLocalState) {
+        useAppStore.getState().importConfig(
+          makeConfig({ settings: { ...makeConfig().settings, minimizeToTray: true } }),
+        );
+        expect(invokeMock).toHaveBeenCalledWith('set_minimize_to_tray', { enabled: true });
+        invokeMock.mockClear();
+      }
+
+      useAppStore.getState().importConfig(config, preserveLocalState ? { preserveLocalState: true } : undefined);
+
+      expect(useAppStore.getState().minimizeToTray).toBe(expected);
+      expect(invokeMock).toHaveBeenCalledWith('set_minimize_to_tray', { enabled: expected });
+    },
+  );
+
+  it('skips set_minimize_to_tray IPC on importConfig outside Tauri', () => {
+    setTauriEnv(false);
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+
+    const config = makeConfig();
+    config.settings.minimizeToTray = false;
+    useAppStore.getState().importConfig(config);
+
+    expect(useAppStore.getState().minimizeToTray).toBe(false);
+    expect(invokeMock).not.toHaveBeenCalledWith('set_minimize_to_tray', expect.anything());
   });
 });

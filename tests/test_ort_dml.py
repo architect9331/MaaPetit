@@ -78,6 +78,17 @@ class TestDmlGating(unittest.TestCase):
             self.assertEqual(ort_ctypes._adapter_id(desc),
                              "aff85b8472b8a0acf8e4e5571f5d4890091a73f30e8e34f23ce033fe7d946690")
 
+    def test_failed_pnp_query_keeps_adapter_for_auto_selection_only(self):
+        with patch.object(ctypes, "windll", create=True) as dll, patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}):
+            dll.user32.DisplayConfigGetDeviceInfo.side_effect = OSError("PCI#PRIVATE")
+            with self.assertLogs(ort_ctypes._LOG, level="DEBUG") as logs:
+                identity = ort_ctypes._adapter_id(SimpleNamespace(AdapterLuid=123))
+            self.assertIsNone(identity)
+            self.assertNotIn("PCI#PRIVATE", " ".join(logs.output))
+            adapters = [ort_ctypes._Adapter(2, "GPU", identity)]
+            self.assertEqual(ort_ctypes._dml_device_candidates(adapters), [2])
+            self.assertEqual(ort_ctypes._matching_indices(adapters, "selected"), [])
+
     def test_device_candidates_default_zero_first(self):
         with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}):
             os.environ.pop("MAAPETIT_DML_DEVICE", None)
