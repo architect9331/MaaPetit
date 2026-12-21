@@ -296,3 +296,30 @@ it('restores eligibility after a definite rejection and temporary storage failur
   expect(retryShoppingSettlement()).toBe(true);
   expect(loadAggregatorItemSubscriptions()).toEqual([item]);
 });
+
+it('holds uncertain shopping reminders without counting them as sent or ready for retry', async () => {
+  const item = { id: 'pending', itemName: '小麦', remindAt: 10 };
+  const result = await dispatchDueAggregatorItemSubscriptions(
+    [item], 20, async () => [], async () => 'unconfirmed',
+  );
+  expect(result).toEqual({ sentIds: [], retryIds: [], unconfirmed: true });
+});
+
+it('retries each outstanding receipt if two generations finish while storage is full', async () => {
+  const a = { id: 'a', itemName: '小麦', remindAt: 1 };
+  const b = { id: 'b', itemName: '土豆', remindAt: 2 };
+  saveAggregatorItemSubscriptions([a, b]);
+  const old = Promise.withResolvers<boolean>();
+  const fresh = Promise.withResolvers<boolean>();
+  const first = persistShoppingDispatch([a], 'first', 10, () => old.promise);
+  const second = persistShoppingDispatch([b], 'second', 20, () => fresh.promise);
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  fresh.resolve(true);
+  await second;
+  old.resolve(false);
+  await first;
+  expect(retryShoppingSettlement()).toBe(false);
+  write.mockRestore();
+  expect(retryShoppingSettlement()).toBe(true);
+  expect(loadAggregatorItemSubscriptions()).toEqual([a, { ...b, sentAt: 20 }]);
+});
