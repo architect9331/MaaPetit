@@ -157,9 +157,13 @@ export function calculateCatchRatePct(
   return Math.min(100, Math.round((catches / casts) * 100 * scale) / scale);
 }
 
+export function isHourlyCatchSample(catches: number, durationSecs: number): boolean {
+  return Number.isSafeInteger(catches) && catches > 0
+    && Number.isSafeInteger(durationSecs) && durationSecs >= 30;
+}
+
 export function calcCatchesPerHour(catches: number, durationSecs: number): number {
-  if (!Number.isSafeInteger(catches) || catches <= 0) return 0;
-  if (!Number.isSafeInteger(durationSecs) || durationSecs < 30) return 0;
+  if (!isHourlyCatchSample(catches, durationSecs)) return 0;
   // Round once in integer tenths even when the scaled count exceeds 2^53.
   const seconds = BigInt(durationSecs);
   return Number((BigInt(catches) * 36_000n + seconds / 2n) / seconds) / 10;

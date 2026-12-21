@@ -809,8 +809,17 @@ mod tests {
         ))
         .unwrap();
         for (count, seconds, expected) in cases {
-            assert_eq!(hourly_tenths(count, seconds.unwrap_or_default()), u128::from(expected));
+            assert_eq!(
+                hourly_tenths(count, seconds.unwrap_or_default()),
+                u128::from(expected)
+            );
         }
+    }
+
+    #[test]
+    fn hourly_rate_handles_the_largest_ledger_count_without_wrapping() {
+        assert_eq!(hourly_tenths(u64::MAX, 30), u128::from(u64::MAX) * 1200);
+        assert_eq!(hourly_tenths(1, u64::MAX), 0);
     }
 
     #[test]
