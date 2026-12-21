@@ -152,7 +152,7 @@ from maapetit.agent.fishing_vision import (
     score_catch_toast_frame,
     wait_for_catch_dialogue_settle,
 )
-from maapetit.agent.food_vision import FoodVision
+from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of, scale_bottom_anchored_roi
 from maapetit.agent.harvest_stats import HarvestSessionTracker
