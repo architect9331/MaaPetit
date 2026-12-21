@@ -956,6 +956,46 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
 }
 
 #[test]
+fn delayed_finish_and_cancel_cannot_consume_the_next_drag_on_the_same_window() {
+    let mut state = OverlayState::default();
+    let anchor = DesktopFree {
+        work_area: work_rect(),
+        game_foreground_rect: None,
+    };
+    assert!(state.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        placement_mode: "desktop".into(),
+        position: "custom".into(),
+        desktop_custom_x: Some(92.0),
+        desktop_custom_y: Some(76.0),
+        ..Default::default()
+    }));
+    assert!(state.begin_drag(anchor));
+    let first = state.drag_id().unwrap();
+    assert!(state.begin_drag(anchor));
+    let second = state.drag_id().unwrap();
+
+    // A late native read or a failed handle lookup belongs to the old gesture.
+    let (saved, layout) = state.finish_drag(first, anchor, 1.0, (140, 90));
+    assert!(saved.is_none() && layout.is_none());
+    state.cancel_drag(first);
+    assert_eq!(state.desktop_anchor_request(), Some(Some((92, 76))));
+    assert_eq!(state.drag_id(), Some(second));
+    assert!(matches!(
+        state.plan_reconcile_step(true, Some(true), anchor, 1.0, true, Instant::now()),
+        NoAction
+    ));
+
+    let (saved, _) = state.finish_drag(second, anchor, 1.0, (290, 175));
+    let result = saved.unwrap();
+    assert_eq!((result.custom_x, result.custom_y), (290.0, 175.0));
+    assert_eq!(state.drag_id(), None);
+    assert!(state.finish_drag(second, anchor, 1.0, (92, 76)).0.is_none());
+    assert_eq!(state.desktop_anchor_request(), Some(Some((290, 175))));
+}
+
+#[test]
 fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     let mut st = OverlayState::default();
     let work = work_rect();
@@ -1315,7 +1355,8 @@ fn desktop_mode_persists_multi_monitor_coords_and_preserves_island_center() {
         game_foreground_rect: None,
     };
     assert!(state.begin_drag(desktop_anchor));
-    let (drag_result, _) = state.finish_drag(desktop_anchor, 1.0, (2300, 120));
+    let id = state.drag_id().unwrap();
+    let (drag_result, _) = state.finish_drag(id, desktop_anchor, 1.0, (2300, 120));
     let saved = drag_result.expect("desktop drag must persist");
     assert_eq!(saved.placement_mode, "desktop");
     assert_eq!(saved.position, "custom");
