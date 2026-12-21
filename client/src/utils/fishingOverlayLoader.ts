@@ -31,14 +31,16 @@ export function createFishingOverlayLoader(
   let inFlight = false;
   let pending = false;
   let generation = 0;
+  let scope: string | undefined;
   let previous: FishingStatsResponse | null = null;
   let publishedHour = -1;
   let timer: ReturnType<typeof setInterval> | undefined;
   let intervalMs = 0;
 
-  async function refresh() {
-    // 变更通知使在途响应失效，仍可优先查询上次显示的账号。
-    generation += 1;
+  async function refresh(invalidateCurrent = true) {
+    // A new commit queues a read without starving the current one. Explicit
+    // account/visibility changes still discard responses from the old scope.
+    if (invalidateCurrent) generation += 1;
     pending = true;
     if (inFlight) return;
     inFlight = true;
@@ -77,12 +79,15 @@ export function createFishingOverlayLoader(
     if (!inFlight) void refresh();
   }
 
-  // 任务结束、切号等有通知，逐竿写入仍依赖轮询。事件到达立即读，并顺延下一次轮询。
-  function notify() {
+  // 主动通知后顺延兜底轮询，旧版 Agent 继续按原间隔刷新。
+  function notify(commitScope?: string) {
     if (!intervalMs) return;
+    // Unscoped hints include clear/delete and multi-account setting changes.
+    const invalidateCurrent = !commitScope || scope !== commitScope;
+    scope = commitScope;
     clearInterval(timer);
     timer = setInterval(poll, intervalMs);
-    void refresh();
+    void refresh(invalidateCurrent);
   }
 
   return {
@@ -96,6 +101,7 @@ export function createFishingOverlayLoader(
     invalidate() {
       clearInterval(timer);
       intervalMs = 0;
+      scope = undefined;
       previous = null;
       generation += 1;
       pending = false;

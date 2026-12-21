@@ -96,7 +96,9 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   });
   if (!resp.ok) {
     const text = await resp.text().catch(() => resp.statusText);
-    throw new Error(`API POST ${path} failed (${resp.status}): ${text}`);
+    throw Object.assign(new Error(`API POST ${path} failed (${resp.status}): ${text}`), {
+      status: resp.status,
+    });
   }
   return parseJsonSafe<T>(resp);
 }

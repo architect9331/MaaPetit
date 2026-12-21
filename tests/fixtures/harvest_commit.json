@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "event_id": "coastal-0123456789:101",
+  "kind": "harvest.session_committed",
+  "occurred_at": "2026-12-20T16:08:01.284+08:00",
+  "data": {
+    "account_ref": "acct-ceabf6a5fa42d5b8",
+    "day_key": "2026-12-20",
+    "session_id": "coastal-0123456789",
+    "revision": 101,
+    "scene": "fish",
+    "reason": "catch",
+    "status": "running",
+    "stats": {
+      "catches": 3,
+      "casts": 7,
+      "purple_catches": 1,
+      "new_catches": 1
+    }
+  }
+}
