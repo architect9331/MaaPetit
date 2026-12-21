@@ -10,17 +10,16 @@ import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES } from './useAggregatorFee
 import { isActiveShoppingListing } from '@/aggregator/aggregatorItemSubscriptions';
 import { expandLocalizedMarketSearch } from './aggregatorLocale';
 
-export type RandomVisitRenderer = (sellers: AggregatorItem[], compact: boolean) => ReactNode;
 export type CodeRenderer = (code: string) => ReactNode;
 
 function sellerCodes(items: AggregatorItem[]) {
-  return [...new Set(items.map(getItemStarCode).filter(Boolean))];
+  return [...new Set(items.map(row => getItemStarCode(row).toUpperCase()).filter(Boolean))];
 }
 
-function sampleCodes(items: AggregatorItem[]) {
+export function sampleCodes(items: AggregatorItem[]) {
   const codes = sellerCodes(items);
   const sample: string[] = [];
-  while (codes.length && sample.length < 3) {
+  while (codes.length && sample.length < 2) {
     sample.push(...codes.splice(Math.floor(Math.random() * codes.length), 1));
   }
   return sample;
@@ -38,11 +37,10 @@ export function CodeRows({ items, renderCode }: { items: AggregatorItem[]; rende
   </div>;
 }
 
-export function SellerButton({ records, itemName, source, capacity, card = false, renderCode, renderPreview, renderRandomVisit }: (
+export function SellerButton({ records, itemName, source, capacity, card = false, renderCode, renderPreview }: (
   { records: AggregatorItem[]; itemName?: never } | { itemName: string; records?: never }
 ) & {
   source: AggregatorSource;
-  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   capacity: number;
   card?: boolean;
@@ -72,7 +70,7 @@ export function SellerButton({ records, itemName, source, capacity, card = false
       pending.current = null;
       activated.current = false;
     };
-  }, [item, itemName, source]);
+  }, [item?.id, itemName, source]);
 
   // Warm only the targeted product. A click joins the same request, even mid-flight.
   function load() {
@@ -112,8 +110,8 @@ export function SellerButton({ records, itemName, source, capacity, card = false
     }, 120);
   }
 
-  const preview = result?.sample ?? (catalog ? [] : sellerCodes(records ?? []).slice(0, 3));
-  const inline = capacity > 0 && preview.length > 0;
+  const preview = result?.sample ?? (catalog ? [] : sellerCodes(records ?? []).slice(0, 2));
+  const inline = (card || capacity > 0) && preview.length > 0;
   const showDialog = !capacity || inline;
   const label = t('aggregator.viewSellers');
   async function activate() {
@@ -145,13 +143,14 @@ export function SellerButton({ records, itemName, source, capacity, card = false
   }
 
   return <>
-    <div className={card ? 'mr-auto' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[680px]:w-[172px] @[830px]:w-[306px] @[980px]:w-[440px]'}>
-      {preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
-      {inline && result && renderRandomVisit(result.items, true)}
-      {(!inline || !result || result.count > capacity || open) && (
+    <div className={card ? 'w-full flex items-center justify-between gap-1' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[680px]:w-[172px] @[830px]:w-[306px]'}>
+      {card && inline ? <div className="flex flex-col items-start gap-1">
+        {preview.map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
+      </div> : preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
+      {(card || !inline || !result || result.count > Math.min(capacity, 2) || open) && (
         <Button ref={anchorRef} variant="quiet" iconOnly={inline} ariaLabel={label}
           icon={inline ? <Ellipsis size={16} /> : capacity ? <ChevronLeft size={16} /> : undefined}
-          trailing={!capacity && !loading && <ChevronDown size={14} className={open ? 'rotate-180' : undefined} />}
+          trailing={!inline && !capacity && !loading && <ChevronDown size={14} className={open ? 'rotate-180' : undefined} />}
           tooltip={inline ? label : undefined} loading={loading && !open}
           aria-haspopup={showDialog ? 'dialog' : undefined} aria-expanded={showDialog ? open : undefined}
           onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
@@ -160,7 +159,6 @@ export function SellerButton({ records, itemName, source, capacity, card = false
     </div>
     {open && <AnchoredPopover anchorRef={anchorRef} label={label}
       className="w-[312px] p-3 text-body" onClose={close}>
-      {result && renderRandomVisit(result.items, false)}
       <div className="max-h-[40vh] overflow-y-auto">
         {error ? <div role="alert">
           {t(error)}
@@ -179,7 +177,7 @@ export function useSellerCapacity(card = false) {
     if (card || !listRef.current) return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
-      setCapacity(width >= 980 ? 3 : width >= 830 ? 2 : width >= 680 ? 1 : 0);
+      setCapacity(width >= 830 ? 2 : width >= 680 ? 1 : 0);
     });
     observer.observe(listRef.current);
     return () => observer.disconnect();

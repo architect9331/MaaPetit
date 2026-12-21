@@ -7,7 +7,7 @@ import { AnchoredPopover } from '../ui/AnchoredPopover';
 import { Button } from '../ui/Button';
 import { getAggregatorErrorKey, getItemLikes, getItemStarCode } from './aggregatorUtils';
 import { responseBelongsToWindow } from './useAggregatorFeed';
-import type { CodeRenderer, RandomVisitRenderer } from './SellerCodes';
+import { sampleCodes, type CodeRenderer } from './SellerCodes';
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
 
@@ -23,12 +23,11 @@ export function appendSellers(previous: AggregatorItem[], rows: AggregatorItem[]
   return result;
 }
 
-export function ProductSellers({ item, capacity, card, renderSeller, renderPreview, renderCode, renderRandomVisit }: {
+export function ProductSellers({ item, capacity, card, renderSeller, renderPreview, renderCode }: {
   item: AggregatorItem;
   capacity: number;
   card: boolean;
   renderSeller: SellerRenderer;
-  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   renderCode: CodeRenderer;
 }) {
@@ -36,8 +35,8 @@ export function ProductSellers({ item, capacity, card, renderSeller, renderPrevi
   const name = item.item_name ?? '';
   const preview = item.codes ?? [];
   const [sellers, setSellers] = useState(() => appendSellers([], preview, name));
+  const [sample] = useState(() => sampleCodes(sellers));
   // Offsets count upstream rows, including duplicates. seller_count is only a summary.
-  // Attribute filters supply an unordered sample of listings, not an API page.
   const [offset, setOffset] = useState(item.seller_count == null ? 0 : preview.length);
   const [more, setMore] = useState(item.seller_count == null || preview.length >= 12 || item.seller_count > preview.length);
   const [error, setError] = useState('');
@@ -72,26 +71,21 @@ export function ProductSellers({ item, capacity, card, renderSeller, renderPrevi
 
   return <>
     <div className={card ? 'flex flex-col items-start gap-1 mr-auto' : 'flex flex-wrap items-center gap-1'}>
-      {sellers.slice(0, inline).map(seller => {
-        const code = getItemStarCode(seller);
+      {sample.slice(0, inline).map(code => {
         return <div className="flex flex-wrap items-center gap-1" key={code}>
           {card ? renderCode(code) : renderPreview(code)}
         </div>;
       })}
     </div>
-    {renderRandomVisit(sellers, true)}
     <Button ref={anchor} variant="quiet" iconOnly={inline > 0} ariaLabel={label}
       icon={inline > 0 ? <Ellipsis size={16} /> : <ChevronDown size={14} />}
       tooltip={inline > 0 ? label : undefined} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => setOpen(value => !value)}>{label}</Button>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}
       className="w-[480px] max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2">
-      <div className="flex items-center gap-2 shrink-0">
-        <h3 className="font-semibold truncate flex-1">{name}</h3>
-        {renderRandomVisit(sellers, false)}
-      </div>
-      <div className="overflow-y-auto max-h-[48vh] divide-y divide-border">
-        {sellers.map(seller => <div key={getItemStarCode(seller)} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2">
+      <h3 className="font-semibold truncate shrink-0">{name}</h3>
+      <div className="overflow-y-auto max-h-[48vh]">
+        {sellers.map(seller => <div key={getItemStarCode(seller)} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1">
           {renderSeller(seller, delta => setSellers(current => current.map(row =>
             row.id === seller.id ? { ...row, likes: Math.max(0, getItemLikes(row) + delta) } : row)))}
         </div>)}

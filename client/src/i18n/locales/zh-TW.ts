@@ -354,8 +354,6 @@ export default {
   aggregator: {
     retrySync: "重試同步",
     catalogSort: "商品排序",
-    randomVisit: "隨機前往",
-    randomVisitHint: "從已載入的 {{count}} 個星空碼中隨機拜訪一個",
     moreSellerCodes: "載入更多星空碼",
     viewSellers: "查看星空碼",
     publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
@@ -637,7 +635,6 @@ export default {
     "offerHelp": "願意幫忙",
     "withdraw": "撤回報名",
     "offered": "已報名",
-    "flowerCopyHint": "複製星空碼進島選購",
     "identityFooterHint": "本機常用身份可在頂欄「常用身份」中單獨儲存",
     "completed": "已結束",
     "currency": "碎錢",

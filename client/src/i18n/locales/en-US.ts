@@ -354,8 +354,6 @@ export default {
   aggregator: {
     retrySync: "Retry sync",
     catalogSort: "Sort products",
-    randomVisit: "Visit randomly",
-    randomVisitHint: "Visit one of {{count}} loaded Star Codes at random",
     moreSellerCodes: "Load more Star Codes",
     viewSellers: "Star Codes",
     publishExternalHint: "Opens gameta.gg in your browser to post",
@@ -637,7 +635,6 @@ export default {
     "offerHelp": "Offer help",
     "withdraw": "Withdraw offer",
     "offered": "Offered",
-    "flowerCopyHint": "Copy Star Code to visit & shop",
     "identityFooterHint": "Saved identity can be updated in the top bar",
     "completed": "Completed",
     "currency": "coins",

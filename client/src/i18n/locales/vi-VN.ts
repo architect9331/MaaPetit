@@ -357,8 +357,6 @@ export default {
   aggregator: {
     retrySync: "Thử đồng bộ lại",
     catalogSort: "Sắp xếp sản phẩm",
-    randomVisit: "Ghé ngẫu nhiên",
-    randomVisitHint: "Ghé ngẫu nhiên một trong {{count}} mã sao đã tải",
     moreSellerCodes: "Tải thêm mã sao",
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",
@@ -640,7 +638,6 @@ export default {
     "offerHelp": "Đề nghị hỗ trợ",
     "withdraw": "Rút đề nghị",
     "offered": "Đã đề nghị",
-    "flowerCopyHint": "Sao chép mã sao để ghé thăm & mua hàng",
     "identityFooterHint": "Có thể cập nhật danh tính đã lưu ở thanh trên cùng",
     "completed": "Đã hoàn thành",
     "currency": "xu",

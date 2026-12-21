@@ -354,8 +354,6 @@ export default {
   aggregator: {
     retrySync: "同期を再試行",
     catalogSort: "商品の並べ替え",
-    randomVisit: "ランダム訪問",
-    randomVisitHint: "読み込んだ {{count}} 件のスターコードからランダムに訪問",
     moreSellerCodes: "スターコードをさらに表示",
     viewSellers: "スターコードを見る",
     publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
@@ -637,7 +635,6 @@ export default {
     "offerHelp": "手伝う",
     "withdraw": "応募を取り消す",
     "offered": "応募済み",
-    "flowerCopyHint": "星空コードをコピーして島で購入",
     "identityFooterHint": "よく使うプロフィールは上部バーで個別に保存できます",
     "completed": "終了",
     "currency": "コイン",

@@ -3,7 +3,7 @@ import { Bell, BellRing, Minus, Plus, ShoppingCart, Trash2, X } from 'lucide-rea
 import { useTranslation } from 'react-i18next';
 import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingList';
 import type { AggregatorSource } from '@/types/config';
-import { SellerButton, useSellerCapacity, type CodeRenderer, type RandomVisitRenderer } from './SellerCodes';
+import { SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
 import { toast } from 'sonner';
 import { uiLanguage } from '@/i18n';
 import { removeAggregatorItemSubscription, type AggregatorItemSubscription } from '@/aggregator/aggregatorItemSubscriptions';
@@ -43,13 +43,12 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
   </div>;
 }
 
-export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, renderPreview, renderRandomVisit, onReminder, reminders, onSaveReminders }: {
+export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, renderPreview, onReminder, reminders, onSaveReminders }: {
   items: ShoppingItem[];
   nameOf: (name: string) => string;
   onQuantity: (item: ShoppingItem, quantity: number) => void;
   source: AggregatorSource;
   renderCode: CodeRenderer;
-  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   onReminder?: (name: string) => void;
   reminders: AggregatorItemSubscription[];
@@ -101,7 +100,7 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, re
           </div>
           <div className={item.quantity ? "flex flex-wrap items-center gap-1 ml-auto" : "flex flex-wrap items-center gap-1 ml-auto pe-9"}>
             <SellerButton itemName={name} source={source} capacity={capacity}
-              renderPreview={renderPreview} renderRandomVisit={renderRandomVisit} renderCode={renderCode} />
+              renderPreview={renderPreview} renderCode={renderCode} />
             <div className="flex w-[106px] justify-center">
               {item.quantity > 0 ? <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
                 : <Button iconOnly icon={<ShoppingCart size={16} />} ariaLabel={t('aggregator.addShoppingItem')}

@@ -4,13 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
-import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer, type RandomVisitRenderer } from './SellerCodes';
+import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
 import { ProductSellers, type SellerRenderer } from './ProductSellers';
 import type { ReactNode } from 'react';
 
-export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderRandomVisit, renderSeller }: {
+export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderSeller }: {
   renderSeller: SellerRenderer;
-  renderRandomVisit: RandomVisitRenderer;
   renderPreview: CodeRenderer;
   items: AggregatorItem[];
   source: AggregatorSource;
@@ -32,7 +31,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
     else groups.set(key, [item]);
   }
   return <div ref={listRef} className={card
-    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(266px,100%),1fr))] gap-3 content-start'
+    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-3 content-start'
     : 'mp-card divide-y divide-border shrink-0 @container'}>
     {Array.from(groups, ([key, records]) => {
       const item = records[0];
@@ -41,7 +40,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
       return <article key={key} data-aggregator-card={card ? 'shop' : undefined}
         data-aggregator-list-row={!card ? 'shop' : undefined}
         className={card
-          ? 'mp-card p-3 flex flex-col gap-2' + (catalog ? '' : ' col-span-full')
+          ? 'mp-card p-3 flex flex-col gap-3' + (catalog ? '' : ' col-span-full')
           : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
         <div className="flex flex-1 items-center gap-3 min-w-0">
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
@@ -52,13 +51,13 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
               {catalog && (item.seller_count != null || item.item_count != null) && <span>{t('aggregator.planetCount', { count: item.seller_count ?? item.item_count ?? 0 })}</span>}
             </div>
           </div>
-          {card && item.codes && actions(item)}
+          {card && actions(item)}
         </div>
         <div className={card ? 'flex flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
           {item.codes ? <ProductSellers item={item} card={card} capacity={capacity} renderSeller={renderSeller}
-            renderCode={renderCode} renderPreview={renderPreview} renderRandomVisit={renderRandomVisit} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
-            renderCode={renderCode} renderPreview={renderPreview} renderRandomVisit={renderRandomVisit} />}
-          {(!card || !item.codes) && actions(item)}
+            renderCode={renderCode} renderPreview={renderPreview} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
+            renderCode={renderCode} renderPreview={renderPreview} />}
+          {!card && actions(item)}
         </div>
         {card && !catalog && <div className="w-full"><CodeRows items={records} renderCode={renderCode} /></div>}
       </article>;

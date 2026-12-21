@@ -1,5 +1,5 @@
 import { DisclosureChevron } from '@/components/ui/Disclosure';
-import { Loader2, SlidersHorizontal, X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { catalogAttributeLabel } from './aggregatorLocale';
 import {
@@ -100,13 +100,10 @@ export function AggregatorShopFilterBar({
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div
           data-tab-wheel-scroll={isMobile ? 'true' : undefined}
+          role="group"
           aria-label={t('aggregator.itemFilter.groups.categories')}
           className={`flex items-center gap-1.5 min-w-0 flex-1 ${isMobile ? 'overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'flex-wrap'}`}
         >
-          <span className="inline-flex items-center gap-1 text-caption font-semibold text-text-muted whitespace-nowrap shrink-0 mr-0.5">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-text-muted shrink-0" />
-            <span>{t('aggregator.itemFilter.groups.categories')}</span>
-          </span>
           <button
             type="button"
             data-shop-filter-group="categories"

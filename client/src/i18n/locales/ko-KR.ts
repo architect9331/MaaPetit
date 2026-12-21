@@ -354,8 +354,6 @@ export default {
   aggregator: {
     retrySync: "동기화 재시도",
     catalogSort: "상품 정렬",
-    randomVisit: "무작위 방문",
-    randomVisitHint: "불러온 스타 코드 {{count}}개 중 하나를 무작위로 방문",
     moreSellerCodes: "스타 코드 더 보기",
     viewSellers: "스타 코드 보기",
     publishExternalHint: "브라우저에서 gameta.gg 게시 페이지를 엽니다",
@@ -637,7 +635,6 @@ export default {
     "offerHelp": "도움 제공",
     "withdraw": "도움 신청 취소",
     "offered": "신청 완료",
-    "flowerCopyHint": "스타 코드를 복사해 섬에서 구매",
     "identityFooterHint": "자주 쓰는 프로필은 상단 바에서 별도 저장할 수 있습니다",
     "completed": "완료됨",
     "currency": "코인",
