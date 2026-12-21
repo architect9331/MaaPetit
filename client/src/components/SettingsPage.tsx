@@ -15,7 +15,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { FailureFeedback } from '@/utils/taskFailureFeedback';
 import type { CustomAccent } from '@/themes';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -50,6 +50,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   const {
     setCurrentPage,
     projectInterface,
+    backendOS,
     customAccents,
     addCustomAccent,
     updateCustomAccent,
@@ -63,6 +64,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     useShallow((state) => ({
       setCurrentPage: state.setCurrentPage,
       projectInterface: state.projectInterface,
+      backendOS: state.backendOS,
       customAccents: state.customAccents,
       addCustomAccent: state.addCustomAccent,
       updateCustomAccent: state.updateCustomAccent,
@@ -163,7 +165,8 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, []);
 
   const updates = Boolean(projectInterface?.mirrorchyan_rid || projectInterface?.github);
-  const tocItems = useMemo(() => settingsPages(tauriRuntime, updates), [tauriRuntime, updates]);
+  const hostOverlays = isWindowsOS(backendOS);
+  const tocItems = useMemo(() => settingsPages(tauriRuntime, updates, hostOverlays), [tauriRuntime, updates, hostOverlays]);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState('');
   const matches = useSettingsSearch(tocItems, query);

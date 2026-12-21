@@ -28,7 +28,8 @@
     "action": "Custom",
     "custom_action": "maapetit.feature_settings",
     "custom_action_param": {
-      "enabled": false
+      "enabled": false,
+      "device": "auto"
     }
   },
   "MaaPetit_NetworkReconnect": {

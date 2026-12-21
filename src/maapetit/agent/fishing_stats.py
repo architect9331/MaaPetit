@@ -31,6 +31,7 @@ import time
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from maapetit.agent.client_events import emit_harvest_session_committed
 from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_day_start, server_now
 from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
@@ -961,7 +962,13 @@ def _session_order_key(
     return (0, 0.0, day_key, idx)
 
 
+def _next_revision(entry: Mapping[str, Any]) -> int:
+    previous = entry.get("revision")
+    return previous + 1 if type(previous) is int and previous > 0 else 1
+
+
 def _mark_session_interrupted(entry: dict[Any, Any]) -> None:
+    entry["revision"] = _next_revision(entry)
     entry["status"] = "interrupted"
     ended_at = entry.get("ended_at")
     if not isinstance(ended_at, str) or not ended_at.strip():
@@ -976,6 +983,7 @@ def _reconcile_running_sessions(
     days: dict[str, dict[str, Any]],
     *,
     active_session_key: tuple[str, str] | None = None,
+    interrupted_reason: str = "",
 ) -> set[str]:
     """Reconcile sessions within each host run, or the legacy unowned group.
 
@@ -1019,6 +1027,8 @@ def _reconcile_running_sessions(
         for day_key, idx, entry in group:
             if (day_key, idx) != newest[:2] and entry.get("status") == "running":
                 _mark_session_interrupted(entry)
+                if interrupted_reason and not entry.get("stop_reason"):
+                    entry["stop_reason"] = interrupted_reason
                 touched_days.add(day_key)
     return touched_days
 
@@ -1508,6 +1518,8 @@ def upsert_fishing_session(
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
+    _committed: dict[str, Any] | None = None,
+    _revision_floor: int = 0,
 ) -> bool:
     """Atomically upsert one fishing session entry and recompute day & lifetime summaries."""
     if os.environ.get("PI_MAAPETIT_FISHING_STATS") == "0":
@@ -1579,10 +1591,13 @@ def upsert_fishing_session(
         if not isinstance(day_doc, dict):
             day_doc = {"summary": {}, "fish": {}, "sessions": []}
         sessions = list(day_doc.get("sessions") or [])
+        # A live tracker can outlast a cleared or deleted account journal.
+        entry["revision"] = _revision_floor + 1
         replaced = False
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
+                entry["revision"] = max(entry["revision"], _next_revision(existing))
                 if "app_version" not in entry:
                     existing_ver = _sanitize_app_version(existing.get("app_version"))
                     if existing_ver is not None:
@@ -1607,6 +1622,9 @@ def upsert_fishing_session(
         doc["totals"] = _recompute_totals(days)
         doc["updated_at"] = now_iso
         write_json(path, doc)
+    # Publish the normalized entry only after the atomic replacement succeeds.
+    if _committed is not None:
+        _committed.update(entry)
     return True
 
 
@@ -1651,7 +1669,8 @@ class FishingSessionTracker:
         self.app_version: str | None = resolve_session_app_version(app_version)
         native_id = self.meta.pop("maa_task_id", None)
         self._native_id = native_id if type(native_id) is int and native_id > 0 else None
-        self._run_id = _run_plan_id() if self._native_id is not None else None
+        # Resident assist belongs to the host run but has no individual fishing task.
+        self._run_id = _run_plan_id() if self._native_id is not None or self.mode == "assist" else None
         self.root = root
         self.account_key = (
             normalize_account_key(account_key)
@@ -1677,6 +1696,7 @@ class FishingSessionTracker:
         # Set when the cross-day close could not be written, so flush() leaves the
         # old slice alone and the next call retries instead of writing 06:00+ into it.
         self._rollover_blocked = False
+        self.committed: dict[str, Any] | None = None
         self._finished = False
 
         self.casts = 0
@@ -1823,6 +1843,7 @@ class FishingSessionTracker:
         self._last_hourly_dt = cur_dt
         self._last_flush_mono = 0.0
         self._flushed_once = False
+        self.committed = None
 
         self.casts = 0
         self.catches = 0
@@ -2089,7 +2110,7 @@ class FishingSessionTracker:
         eats: int | None = None,
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
-    ) -> None:
+    ) -> tuple[str, str]:
         # Choose the game day once so a reset mid-catch cannot split the ledger entry.
         cur_dt = self._rollover_if_needed()
         cur_dt = self._advance_hourly_time(cur_dt)
@@ -2108,7 +2129,10 @@ class FishingSessionTracker:
         resolved_rarity = self._apply_catch_rarity(fish_name, rarity)
         self._apply_sync(casts=casts, eats=eats, timeouts=timeouts, meta=meta, now_dt=cur_dt)
         self._set_last_catch(fish_name, resolved_rarity, is_radiant, cast_no=None, cur_dt=cur_dt)
+        # flush() can retire this session if the service day changes mid-catch.
+        owner = self.day_key, self.session_id
         self.flush(force=True)
+        return owner
 
     def upgrade_recent_catch(
         self,
@@ -2166,7 +2190,10 @@ class FishingSessionTracker:
             return False
         if advance_hourly:
             self._advance_hourly_time(now_dt)
+        committed: dict[str, Any] = {}
         ok = try_upsert_fishing_session(
+            _committed=committed,
+            _revision_floor=self.committed["revision"] if self.committed else 0,
             session_id=self.session_id,
             mode=self.mode,
             started_at=self.started_at,
@@ -2198,8 +2225,13 @@ class FishingSessionTracker:
             account_key=self.account_key,
         )
         if ok:
+            previous = self.committed
+            self.committed = committed
             self._last_flush_mono = now_m
             self._flushed_once = True
+            emit_harvest_session_committed(
+                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
+            )
         return ok
 
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
@@ -2232,7 +2264,6 @@ class FishingSessionTracker:
     ) -> bool:
         if self._finished:
             return False
-        self._finished = True
         now_dt = server_now(self._now_dt())
         cur_day = server_day_key(now_dt)
         has_new = self._has_new_sync_delta(
@@ -2264,6 +2295,7 @@ class FishingSessionTracker:
                 pre_active = min(delta_active, delta_active * (pre_wall / wall_total))
             else:
                 pre_active = 0.0
+            previous_hourly = self._hourly_active_secs.copy()
             if pre_active > 0.0:
                 self._add_hourly_active_span(self._hourly_active_secs, prev_dt, prev_day_end, pre_active)
             duration_secs = max(1, int(round((self._last_hourly_clock + pre_active) - self._start_clock)))
@@ -2278,7 +2310,7 @@ class FishingSessionTracker:
                 meta=meta,
                 now_dt=prev_day_end,
             )
-            return self._flush_current(
+            self._finished = self._flush_current(
                 force=True,
                 status=status,
                 stop_reason=stop_reason,
@@ -2286,6 +2318,9 @@ class FishingSessionTracker:
                 duration_secs=duration_secs,
                 advance_hourly=False,
             )
+            if not self._finished:
+                self._hourly_active_secs = previous_hourly
+            return self._finished
 
         self._apply_sync(
             casts=casts,
@@ -2299,13 +2334,14 @@ class FishingSessionTracker:
             now_dt=now_dt,
         )
         self._advance_hourly_time(now_dt)
-        return self._flush_current(
+        self._finished = self._flush_current(
             force=True,
             status=status,
             stop_reason=stop_reason,
             ended_at=now_dt.isoformat(timespec="seconds"),
             advance_hourly=False,
         )
+        return self._finished
 
 
 @dataclass(frozen=True)

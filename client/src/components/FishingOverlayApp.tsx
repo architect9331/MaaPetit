@@ -21,6 +21,8 @@ import type {
   FishingOverlayUiMode,
 } from '@/types/config';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
+import { FISHING_PROFIT_STORAGE_KEY } from '@/utils/fishingProfit';
+import { withReadTimeout, type SessionCommit } from '@/utils/harvestSnapshot';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
@@ -45,6 +47,7 @@ interface OverlayBackendConfig {
   opacity: number;
   headerHeight?: number;
   fishingActive: boolean;
+  fishingRunId?: string | null;
   harvest?: HarvestActivity | null;
   preview?: boolean;
   language?: string | null;
@@ -136,7 +139,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
 export function FishingOverlayApp() {
   const { t, i18n } = useTranslation();
   const [windowConfig, setConfig] = useState<OverlayBackendConfig>(DEFAULT_CONFIG);
-  const [stats, setStats] = useState<FishingStatsResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<{ response: FishingStatsResponse; owner?: string } | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [islandVisualState, setIslandVisualState] = useState<IslandVisualState>('pill');
   const [islandScope, setIslandScope] = useState<FishingOverlayDataScope>('session');
@@ -147,6 +150,8 @@ export function FishingOverlayApp() {
   const visibleRef = useRef(false);
   const { harvest, fishing: config } = resolveIslandPanels(windowConfig);
   visibleRef.current = config.visible;
+  const stats = config.fishingRunId && snapshot?.owner !== config.fishingRunId ? null : snapshot?.response ?? null;
+  const sessionRun = config.fishingRunId ?? snapshot?.owner;
 
   useEffect(() => {
     if (!config.language) return;
@@ -157,12 +162,13 @@ export function FishingOverlayApp() {
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
   const statsLoader = useMemo(() => createFishingOverlayLoader(
-    (accountKey) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey }),
-    (response) => {
+    (accountKey) => withReadTimeout(invoke<FishingStatsResponse>('get_fishing_stats', { accountKey })),
+    (response, owner) => {
       if (!visibleRef.current) return;
-      setStats(response);
+      setSnapshot({ response, owner });
       setNowTick(Date.now());
     },
+    accountKey => withReadTimeout(invoke<FishingStatsResponse>('get_fishing_stats_readonly', { accountKey })),
   ), []);
 
   // 先注册配置事件监听，再拉取初始配置快照；通过单调 configSeq 防止旧快照覆盖新事件
@@ -186,6 +192,13 @@ export function FishingOverlayApp() {
       setConfig((prev) => applyIncomingOverlayConfig(prev, prevSeq, incoming).nextConfig);
     };
 
+    void listen<SessionCommit>('harvest-session-committed', ({ payload }) => {
+      if (!disposed && visibleRef.current) statsLoader.committed(payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
+    });
+
     void initializeOverlayConfigSubscription<OverlayBackendConfig>(
       {
         subscribe: (onEvent) =>
@@ -203,9 +216,9 @@ export function FishingOverlayApp() {
       else unlisteners.push(fn);
     });
 
-    void listen('fishing-stats-changed', () => {
+    void listen<{ commitScope?: string } | null>('fishing-stats-changed', ({ payload }) => {
       if (!disposed && visibleRef.current) {
-        statsLoader.notify();
+        statsLoader.notify(payload?.commitScope);
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -222,23 +235,32 @@ export function FishingOverlayApp() {
     if (!isTauri() || !config.visible) return;
     return () => {
       statsLoader.invalidate();
-      setStats(null);
+      setSnapshot(null);
     };
   }, [config.visible, statsLoader]);
 
   // 开始和结束都立即同步，包括收到结束通知后才写入的最后一竿。
   useEffect(() => {
     if (!isTauri() || !config.visible) return;
-    statsLoader.start(config.fishingActive);
-  }, [config.visible, config.fishingActive, statsLoader]);
+    statsLoader.start(config.fishingActive, config.fishingRunId);
+  }, [config.visible, config.fishingActive, config.fishingRunId, statsLoader]);
+
+  useEffect(() => {
+    if (!config.visible) return;
+    const updateProfit = (event: StorageEvent) => {
+      if (event.key === FISHING_PROFIT_STORAGE_KEY) setNowTick(Date.now());
+    };
+    window.addEventListener('storage', updateProfit);
+    return () => window.removeEventListener('storage', updateProfit);
+  }, [config.visible]);
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
     [stats, nowTick, i18n.language],
   );
   const islandVm = useMemo(
-    () => buildFishingOverlayViewModelForScope(stats, islandScope, new Date(nowTick)),
-    [stats, islandScope, nowTick, i18n.language],
+    () => buildFishingOverlayViewModelForScope(stats, islandScope, new Date(nowTick), sessionRun),
+    [stats, islandScope, nowTick, i18n.language, sessionRun],
   );
 
   const isDynamicIsland = config.uiMode === 'dynamic-island';

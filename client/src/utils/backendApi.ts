@@ -46,6 +46,15 @@ async function parseJsonSafe<T>(resp: Response): Promise<T> {
   return JSON.parse(text) as T;
 }
 
+export class ApiGetError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /**
  * 向后端 HTTP API 发送 GET 请求
  */
@@ -53,8 +62,13 @@ export async function apiGet<T>(path: string): Promise<T> {
   const url = `${getApiBase()}${path}`;
   const resp = await fetch(url);
   if (!resp.ok) {
+    // Access revocation must not wait for the response body to finish streaming.
+    if (resp.status === 401 || resp.status === 403) {
+      void resp.body?.cancel().catch(() => {});
+      throw new ApiGetError(resp.status, `API GET ${path} failed (${resp.status})`);
+    }
     const text = await resp.text().catch(() => resp.statusText);
-    throw new Error(`API GET ${path} failed (${resp.status}): ${text}`);
+    throw new ApiGetError(resp.status, `API GET ${path} failed (${resp.status}): ${text}`);
   }
   return parseJsonSafe<T>(resp);
 }
@@ -96,7 +110,9 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   });
   if (!resp.ok) {
     const text = await resp.text().catch(() => resp.statusText);
-    throw new Error(`API POST ${path} failed (${resp.status}): ${text}`);
+    throw Object.assign(new Error(`API POST ${path} failed (${resp.status}): ${text}`), {
+      status: resp.status,
+    });
   }
   return parseJsonSafe<T>(resp);
 }

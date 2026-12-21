@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,8 +37,6 @@ describe('devProjectFiles path whitelist & security boundaries', () => {
     writeFileSync(path.join(tmpRoot, 'docs', 'script.ts'), 'export {}');
     writeFileSync(path.join(tmpRoot, 'secret', 'config.json'), '{"token":"fixture"}');
     writeFileSync(path.join(outsideRoot, 'outside.json'), '{"outside":true}');
-    symlinkSync(path.join(tmpRoot, 'secret', 'config.json'), path.join(tmpRoot, 'tasks', 'link-secret.json'));
-    symlinkSync(path.join(outsideRoot, 'outside.json'), path.join(tmpRoot, 'tasks', 'link-outside.json'));
   });
 
   afterAll(() => {
@@ -67,8 +65,23 @@ describe('devProjectFiles path whitelist & security boundaries', () => {
     expect(await resolveDevProjectFile(tmpRoot, '/interface.json.bak')).toBeNull();
     expect(await resolveDevProjectFile(tmpRoot, '/tasks/%2e%2e/secret/config.json')).toBeNull();
     expect(await resolveDevProjectFile(tmpRoot, '/tasks/../secret/config.json')).toBeNull();
-    expect(await resolveDevProjectFile(tmpRoot, '/tasks/link-secret.json')).toBeNull();
-    expect(await resolveDevProjectFile(tmpRoot, '/tasks/link-outside.json')).toBeNull();
+    for (const [name, target] of [
+      ['link-secret', path.join(tmpRoot, 'secret', 'config.json')],
+      ['link-outside', path.join(outsideRoot, 'outside.json')],
+    ]) {
+      let link = `${name}.json`;
+      try {
+        symlinkSync(target, path.join(tmpRoot, 'tasks', link));
+      } catch (error) {
+        // Windows without Developer Mode may allow directory junctions but not file symlinks.
+        if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+        symlinkSync(path.dirname(target), path.join(tmpRoot, 'tasks', name), 'junction');
+        link = `${name}/${path.basename(target)}`;
+      }
+      // A missing or broken link would also return null.
+      expect(realpathSync(path.join(tmpRoot, 'tasks', link))).toBe(realpathSync(target));
+      expect(await resolveDevProjectFile(tmpRoot, `/tasks/${link}`)).toBeNull();
+    }
     expect(await resolveDevProjectFile(tmpRoot, '/secret/config.json')).toBeNull();
     expect(await resolveDevProjectFile(tmpRoot, '/docs/script.ts')).toBeNull();
     expect(await resolveDevProjectFile(tmpRoot, '/%E0%A4%A')).toBeNull();

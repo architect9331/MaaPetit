@@ -1247,14 +1247,18 @@ class TestRuntimeCountIn(unittest.TestCase):
         and run the phase clock past the whoosh wait; ``beeps`` are the count-in
         candidates heard."""
         rt, capture = _started_runtime()
-        for i in range(int(5.0 / BLOCK_SEC)):       # capture history from 4 s before LISTEN
-            capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC)
+        # Use audible history on the song's clock, independent of machine uptime.
+        samples = np.full(HOP, 0.01)
+        for i in range(int(5.0 / BLOCK_SEC)):
+            capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC, samples=samples)
         spy = _CountInSpy(beeps)
         initial_ts = self.LISTEN + 0.03 if banner is None else banner
         try:
-            with mock.patch.object(rar, "beat_from_countdown", return_value=None), \
+            with mock.patch.object(rar, "time") as clock, \
+                    mock.patch.object(rar, "beat_from_countdown", return_value=None), \
                     mock.patch.object(rar, "_join", spy.join), \
                     mock.patch.object(rar, "countdown_beeps", spy.countdown_beeps):
+                clock.perf_counter.return_value = self.LISTEN + 1.0
                 self.assertTrue(rt.begin_session(initial_ts, "LISTEN", card))
                 if whooshes is not None:
                     rt.detector.whooshes = whooshes

@@ -10,19 +10,26 @@ export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyCh
     if ('error' in normalized) normalized.error = null;
     return normalized;
   }
+  return result.success ? unsegmentedReceipt(result, 'accepted') : unknownReceipt(result);
+}
+
+type Target = Pick<ChannelDeliveryResult, 'id' | 'type'>;
+
+// A legacy acknowledgement and a lost reply carry no per-segment evidence.
+// Project only the identity, even if the caller supplied the entire channel.
+function unsegmentedReceipt({ id, type }: Target, status: 'accepted' | 'unknown'): ChannelDeliveryResult {
   return {
-    ...result,
-    error: null,
-    status: result.success ? 'accepted' : 'unknown',
-    phase: result.success ? 'finished' : null,
-    acceptedSegments: 0,
-    totalSegments: null,
-    currentSegment: { index: null, state: result.success ? 'accepted' : 'unknown' },
+    id, type, status, success: status === 'accepted', error: null,
+    phase: status === 'accepted' ? 'finished' : null,
+    acceptedSegments: 0, totalSegments: null,
+    currentSegment: { index: null, state: status },
     safeErrorCode: null,
   };
 }
 
-type Target = Pick<ChannelDeliveryResult, 'id' | 'type'>;
+export function unknownReceipt(target: Target): ChannelDeliveryResult {
+  return unsegmentedReceipt(target, 'unknown');
+}
 
 function notAttempted({ id, type }: Target): ChannelDeliveryResult {
   return {
@@ -44,7 +51,7 @@ export function settleSubscription(recipients: readonly Target[], results: reado
     const replies = results?.filter(matches);
     // Lost IPC or ambiguous identity cannot prove that a send was skipped.
     if (!replies || replies.length > 1 || recipients.filter(matches).length > 1) {
-      return normalizeDeliveryResult({ id, type, success: false });
+      return unknownReceipt({ id, type });
     }
     return replies[0] ?? notAttempted({ id, type });
   });

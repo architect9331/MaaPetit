@@ -1,0 +1,101 @@
+.flower-bed {
+  --leaf: #16634e;
+  --grass: #bcdfcc;
+  --ground: #dcece1;
+  --plot: #f3f9f5;
+  background: var(--ground);
+  padding: 8px;
+  border: 1px dashed var(--leaf);
+}
+html.dark .flower-bed {
+  --leaf: #9bdac0;
+  --grass: #293838;
+  --ground: #191d23;
+  --plot: #242930;
+  background: linear-gradient(150deg, #1e2229, var(--ground) 64%);
+  border: 1px solid #ffffff20;
+  box-shadow: inset 0 1px 3px #0002;
+}
+html.dark .flower-axis { color: #b2becb; }
+html.dark .flower-grass {
+  background: linear-gradient(145deg, #303e3e, var(--grass));
+  color: #89b5a4;
+  box-shadow: inset 0 0 0 1px #afdec212;
+}
+html.dark .flower-bed .flower-tile.is-empty {
+  color: #9caabe;
+  background: var(--plot);
+  box-shadow: inset 0 0 0 1px #ffffff08;
+}
+html.dark .flower-bed.is-walled,
+.flower-bed.is-walled { border: 2px solid var(--color-text-muted); }
+.flower-axis {
+  display: grid;
+  place-items: center;
+  color: var(--leaf);
+  font: 600 12px/20px ui-monospace, monospace;
+}
+.flower-grass { background: var(--grass); color: var(--leaf); }
+.flower-tile { min-width: 0; cursor: pointer; }
+.flower-tile.is-empty { background: var(--plot); color: var(--leaf); border-color: transparent; }
+.flower-tile.is-empty:empty::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--leaf); opacity: .35; }
+.flower-tile.is-empty span { color: inherit; }
+.flower-bed .is-near { outline: 1px dashed var(--leaf); outline-offset: 0; }
+.flower-bed .is-selected, .flower-tile:hover, .flower-tile:focus-visible {
+  outline: 2px solid var(--leaf);
+  outline-offset: 1px;
+  z-index: 1;
+}
+/* Flower colors and badges share the light palette, including in dark mode. */
+.flower-count,.flower-label {
+  line-height: 1.15;
+  font-size: 11px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  color: #142b36;
+  background: #ffffffdc;
+  padding: 0 2px;
+}
+.flower-count {
+  font: 700 12px/1.15 ui-monospace, monospace;
+  margin-top: 1px;
+  letter-spacing: -.05em;
+}
+.flower-modes {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+}
+.flower-modes button {
+  padding: 6px 12px;
+  border-radius: 9px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.flower-modes button[aria-pressed=false]:hover { color: var(--color-text-primary); }
+.flower-modes button[aria-pressed=true] { background: #19674f; color: white; font-weight: 600; }
+html.dark .flower-modes button[aria-pressed=true] { background: #98e4c2; color: #10392f; }
+.flower-ramp { width: 92px; height: 10px; border-radius: 5px; background: linear-gradient(90deg,#fff0c3,#ffb75b,#dc633b,#82274a); }
+.flower-histogram {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.flower-bin {
+  display: grid;
+  grid-template-columns: auto 42px auto;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.flower-bin i { height: 8px; border-radius: 4px; background: var(--color-success); box-shadow: inset 0 0 0 1px #7a7a7a40; }
+.flower-bin b { color: var(--color-text-primary); }

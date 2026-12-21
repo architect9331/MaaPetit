@@ -3,7 +3,17 @@ import type { TaskRunFilterOptions } from '@/utils/taskRunFilter';
 
 export type AutoConnectPhase = 'idle' | 'searching' | 'connecting' | 'loading_resource';
 
-export interface TaskStartOptions extends TaskRunFilterOptions {
+export interface DesktopStartupQueue {
+  instanceId: string;
+  selected: [id: string, taskName: string][];
+}
+
+interface LaunchOptions {
+  /** One-shot desktop handoff for a saved queue with client-defined tasks. */
+  desktopStartup?: boolean;
+}
+
+export interface TaskStartOptions extends TaskRunFilterOptions, LaunchOptions {
   /** 自动连接阶段变化回调（用于 UI 状态更新） */
   onPhaseChange?: (phase: AutoConnectPhase) => void;
 }
@@ -31,7 +41,7 @@ export type TaskStartHandler = (
   options?: TaskStartOptions,
 ) => Promise<TaskStartOutcome>;
 
-export interface TaskStartRequestOptions {
+export interface TaskStartRequestOptions extends LaunchOptions {
   /** Bot request id carried through preflight so execution can be claimed once. */
   requestId?: string;
 }
@@ -77,6 +87,28 @@ export const taskStartService = {
   async start(instance: Instance, options?: TaskStartOptions): Promise<TaskStartOutcome> {
     if (!handler) return 'failed';
     return handler(instance, options);
+  },
+
+  async startDesktopStartup(
+    instances: Instance[],
+    queue: DesktopStartupQueue,
+    setPending: (pending: boolean) => void,
+  ): Promise<TaskStartRequestOutcome> {
+    const target = instances.find((instance) => instance.id === queue.instanceId);
+    if (!target || !queue.selected.length) return { status: 'failed', reason: 'missing' };
+    // Use the host's controller-specific selection for both preflight and submission.
+    const selectedTasks = [];
+    for (const [id, name] of queue.selected) {
+      const task = target.selectedTasks.find((t) => t.id === id);
+      if (task?.taskName !== name) return { status: 'failed', reason: 'missing' };
+      selectedTasks.push({ ...task, enabled: true });
+    }
+    setPending(true);
+    try {
+      return await taskStartService.startWithPreflight({ ...target, selectedTasks }, { desktopStartup: true });
+    } finally {
+      setPending(false);
+    }
   },
 
   async startWithPreflight(

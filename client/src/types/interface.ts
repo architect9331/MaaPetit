@@ -258,7 +258,10 @@ export interface CaseItem {
   name: string;
   /** 可选。UI 展示名称，支持国际化字符串（以 $ 开头）。MXU 扩展：支持行内 Markdown，渲染见 components/RichLabel.tsx */
   label?: string;
+  /** 选中这一项时显示在下拉框下面的说明 */
   description?: string;
+  /** MXU 扩展：说明是一条风险提醒，用红字显示（默认是普通的灰字说明） */
+  caution?: boolean;
   icon?: string;
   option?: string[];
   pipeline_override?: Record<string, unknown>;
@@ -279,7 +282,7 @@ export interface InputItem {
    * 'movement_steps' 渲染移动步骤列表；'cooking_plan' / 'cooking_reserve' 渲染自动做菜的菜谱清单 /
    * 保留数量列表（值是 JSON 文本，见 utils/cookingPlanOption.ts）
    */
-  input_type?: 'text' | 'file' | 'directory' | 'time' | 'key' | 'movement_steps' | 'cooking_plan' | 'cooking_reserve';
+  input_type?: 'text' | 'file' | 'directory' | 'time' | 'key' | 'color' | 'movement_steps' | 'cooking_plan' | 'cooking_reserve';
   /** MXU 扩展：输入框占位提示文本（i18n key） */
   placeholder?: string;
   /** MXU 扩展：密码字段；启用后 UI 掩码显示，配置加密存储，日志/遥测脱敏 */
