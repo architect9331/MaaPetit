@@ -2410,7 +2410,7 @@ export default {
     cookingWorkbenchMeta: '食谱 · 反查 · 图鉴',
     cookingTileTitle: '料理食谱',
     cookingTileSub: '反查 · 图鉴',
-    cookingWorkbenchTooltip: '打开料理食谱工作台：全 165 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度',
+    cookingWorkbenchTooltip: '打开料理食谱工作台：全 165 道料理力气与 Buff 速查、手头食材反查与图鉴收集进度',
   },
 
   // 常驻辅助
@@ -2482,7 +2482,7 @@ export default {
       AssistAutoEat: {
         label: '自动吃食物',
         shortLabel: '吃食',
-        hint: '饥饿值为 0 且已配食物时自动按 Z，空槽位自动跳过',
+        hint: '力气为 0 且已配食物时自动按 Z，空槽位自动跳过',
       },
       AssistAutoJump: {
         label: '自动跳跃',
@@ -3410,7 +3410,7 @@ export default {
     customizedBadge: "已自定义",
     ingredientCost: "材料价 {{price}} 碎钱",
     title: '料理食谱工作台',
-    subtitle: '全 {{count}} 道料理体力与 Buff 速查 · 手头食材反查 · 图鉴收集追踪',
+    subtitle: '全 {{count}} 道料理力气与 Buff 速查 · 手头食材反查 · 图鉴收集追踪',
     closeAria: '关闭料理食谱工作台',
     tabCatalog: '食谱与 Buff 速查',
     tabPantry: '食材反查',
@@ -3432,7 +3432,7 @@ export default {
     purpleShort: '紫',
     goldShort: '金',
     staminaPerCoin: '{{ratio}} 力气/碎钱',
-    staminaTbd: '体力待补充',
+    staminaTbd: '力气数据待补充',
     noFixedIngredients: '无固定食材（按触发条件获取）',
     staminaTooltip: '+{{stamina}} 力气',
     searchPlaceholder: '搜索菜名、食材、Buff、友邻或拼音首字母（如：syt、dyzl、yg）',

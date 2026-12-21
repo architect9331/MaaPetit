@@ -36,7 +36,7 @@ export const agentExplorationFeatures = [
     key: 'AssistAutoEat',
     category: 'explore' as ExplorationCategory,
     label: '自动吃食物',
-    description: '饥饿值为 0 且已配置快捷食物时自动按 Z 吃食物，未配置食物时自动跳过。',
+    description: '力气为 0 且已配置快捷食物时自动按 Z 吃食物，未配置食物时自动跳过。',
     defaultValue: false,
   },
   {

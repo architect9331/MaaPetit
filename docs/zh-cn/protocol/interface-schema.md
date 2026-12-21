@@ -223,11 +223,11 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `CoastalFishing_CustomStopLimits` | 停止条件数值（至少填一项） | `input` | `""` / `""` | 字段 `target_catches`, `max_duration_minutes`（均要求 `^[1-9][0-9]*$`，`min_filled: 1`） |
 | `CoastalFishing_AutoRecover` | 寻岸失败或无鱼获超时自动复位 | `switch` | `"No"` | `Yes`（激活 `CoastalFishing_UseStarCode`，开启后填写 `CoastalFishing_StarCode`，仅 Windows）, `No` |
 | `CoastalFishing_TargetQuality` | 鱼影目标策略 | `select` | `"all"` | `all`, `gold_priority`, `gold_only` |
-| `CoastalFishing_AutoEat` | 饥饿值为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
+| `CoastalFishing_AutoEat` | 力气为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
 | `CoastalFishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |
 | `BazaarFishing_MaxCatches` | 计划钓获条数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`20`, `50`, `100` |
 | `BazaarFishing_AvoidCompetition` | 抢鱼回避 | `switch` | `"Yes"` | `Yes`, `No` |
-| `BazaarFishing_AutoEat` | 饥饿值为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
+| `BazaarFishing_AutoEat` | 力气为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
 | `BazaarFishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |
 | `AutoCook_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
 | `AutoCook_MaxRounds` | 最大烹饪轮数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50` |
@@ -356,7 +356,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `InlandLakeFishing_RouteEndMode` | 白线终点动作 | select | turnaround | `turnaround`, `stop` |
 | `InlandLakeFishing_EnableSprint` | 巡逻自动疾跑 | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_SunHours` | 游戏日照设置（日出 / 日落） | input | — | `sunrise`, `sunset` |
-| `InlandLakeFishing_AutoEat` | 饥饿值为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_AutoEat` | 力气为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_RecordHarvest` | 统计钓获鱼类名称 | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_AutoRadiantScreenshot` | 焕彩鱼获自动截图 | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_RadiantScreenshotDir` | 截图保存文件夹 | input | — | `directory` |
@@ -410,7 +410,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TreeChopping_LineWalk` | 行走方式 | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | 游戏日照设置（日出 / 日落） | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | 自动拾取 | switch | Yes | `Yes`, `No` |
-| `TreeChopping_AutoEat` | 饥饿值为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
+| `TreeChopping_AutoEat` | 力气为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | 首列砍树方向 | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | 树阵与路线 | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
 | `TreeChopping_BlindTiming` | 按键时长（毫秒） | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |

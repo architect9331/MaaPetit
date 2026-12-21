@@ -2409,7 +2409,7 @@ export default {
     cookingWorkbenchMeta: '食譜 · 反查 · 圖鑑',
     cookingTileTitle: '料理食譜',
     cookingTileSub: '反查 · 圖鑑',
-    cookingWorkbenchTooltip: '開啟料理食譜工作台：全 165 道料理體力與 Buff 速查、手邊食材反查與圖鑑收集進度',
+    cookingWorkbenchTooltip: '開啟料理食譜工作台：全 165 道料理力氣與 Buff 速查、手邊食材反查與圖鑑收集進度',
   },
 
   // 常駐輔助
@@ -2481,7 +2481,7 @@ export default {
       AssistAutoEat: {
         label: '自動吃食物',
         shortLabel: '吃食',
-        hint: '飢餓值為 0 且已配置食物時自動按 Z，空欄位自動跳過',
+        hint: '力氣為 0 且已配置食物時自動按 Z，空欄位自動跳過',
       },
       AssistAutoJump: {
         label: '自動跳躍',
@@ -3397,7 +3397,7 @@ export default {
     customizedBadge: "已自訂",
     ingredientCost: "材料價 {{price}} 碎錢",
     title: '料理食譜工作台',
-    subtitle: '全 {{count}} 道料理體力與 Buff 速查 · 手邊食材反查 · 圖鑑收集追蹤',
+    subtitle: '全 {{count}} 道料理力氣與 Buff 速查 · 手邊食材反查 · 圖鑑收集追蹤',
     closeAria: '關閉料理食譜工作台',
     tabCatalog: '食譜與 Buff 速查',
     tabPantry: '食材反查',
@@ -3419,7 +3419,7 @@ export default {
     purpleShort: '紫',
     goldShort: '金',
     staminaPerCoin: '{{ratio}} 力氣／碎錢',
-    staminaTbd: '體力待補充',
+    staminaTbd: '力氣資料待補充',
     noFixedIngredients: '無固定食材（依觸發條件取得）',
     staminaTooltip: '+{{stamina}} 力氣',
     searchPlaceholder: '搜尋菜名、食材、Buff、友鄰或拼音首字母（如：syt、dyzl、yg）',
