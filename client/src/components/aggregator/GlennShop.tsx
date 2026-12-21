@@ -5,7 +5,60 @@ import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { shopCardGrid, getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
 import { SellerButton, type CodeRenderer, type SellerRenderer } from './SellerCodes';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+
+// During continuous resizing, keep offscreen rows in the scroll range without
+// rebuilding their paint records. Restore the whole document when sizing stops.
+function useShopResize(items: AggregatorItem[], view: AggregatorViewMode) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const grid = ref.current;
+    if (!grid || typeof ResizeObserver === 'undefined') return;
+    let width: number | undefined;
+    let timer: number | undefined;
+    const rows = Array.from(grid.children) as HTMLElement[];
+    const restore = (row: HTMLElement) => {
+      row.style.height = '';
+      row.style.contentVisibility = '';
+    };
+    const finish = () => {
+      window.clearTimeout(timer);
+      for (const row of rows) restore(row);
+    };
+    const resize = new ResizeObserver(([entry]) => {
+      const previous = width;
+      width = entry.contentRect.width;
+      if (previous === undefined || previous === width) return;
+
+      // Read the new grid positions before writing styles. A column change can
+      // bring a previously hidden row onscreen in this very frame.
+      const bottom = window.innerHeight;
+      const bounds = rows.map(row => row.getBoundingClientRect());
+      rows.forEach((row, i) => {
+        const rect = bounds[i];
+        if ((rect.bottom <= 0 || rect.top >= bottom) && !row.matches(':focus-within')) {
+          row.style.height = rect.height + 'px';
+          row.style.contentVisibility = 'hidden';
+        } else {
+          restore(row);
+        }
+      });
+      window.clearTimeout(timer);
+      timer = window.setTimeout(finish, 150);
+    });
+    resize.observe(grid);
+    const pane = grid.closest('[data-floating]');
+    pane?.addEventListener('scroll', finish);
+    grid.addEventListener('keydown', finish);
+    return () => {
+      resize.disconnect();
+      pane?.removeEventListener('scroll', finish);
+      grid.removeEventListener('keydown', finish);
+      finish();
+    };
+  }, [items, view]);
+  return ref;
+}
 
 export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderSeller }: {
   renderSeller: SellerRenderer;
@@ -18,7 +71,8 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
 }) {
   const { t, i18n } = useTranslation();
   const card = view === 'card';
-  return <div className={card
+  const grid = useShopResize(items, view);
+  return <div ref={grid} className={card
     ? shopCardGrid
     : 'mp-card divide-y divide-border shrink-0'}>
     {items.map(item => {
