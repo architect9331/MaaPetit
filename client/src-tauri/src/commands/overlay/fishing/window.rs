@@ -369,48 +369,6 @@ pub async fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-// Tao posts WM_NCLBUTTONDOWN. startDragging can return before Windows even
-// enters the move loop. Never hold the overlay state lock across an await.
-#[cfg(windows)]
-async fn wait_for_drag_end(window: &WebviewWindow, id: u64) -> bool {
-    use std::time::Duration;
-    use winsafe::{co, GetAsyncKeyState, GetGUIThreadInfo, GetSystemMetrics, HWND};
-
-    let hwnd = match window.hwnd() {
-        // SAFETY: Tauri owns this HWND. We only query its thread and compare handles.
-        Ok(raw) => unsafe { HWND::from_ptr(raw.0) },
-        Err(_) => return false,
-    };
-    let (thread, _) = hwnd.GetWindowThreadProcessId();
-    if thread == 0 {
-        return false;
-    }
-    // GetAsyncKeyState uses physical buttons even when Windows swaps them.
-    let primary = if GetSystemMetrics(co::SM::SWAPBUTTON) != 0 {
-        co::VK::RBUTTON
-    } else {
-        co::VK::LBUTTON
-    };
-    let mut last_active = Instant::now();
-    while drag_id() == Some(id) {
-        let pressed = GetAsyncKeyState(primary);
-        let Ok(info) = GetGUIThreadInfo(thread) else {
-            return false;
-        };
-        if pressed || info.hwndMoveSize == hwnd {
-            last_active = Instant::now();
-        } else if info.hwndCapture != hwnd {
-            return true;
-        } else if last_active.elapsed() >= Duration::from_secs(2) {
-            // Capture can precede the move loop. If capture alone sticks after
-            // a failed start, abandon the gesture without saving a partial move.
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(16)).await;
-    }
-    false
-}
-
 /// 结束鼠标拖动：仅起止均属于同一生命周期的有效游戏锚点拖动才持久化游戏相对偏移；预览拖动仅保留临时偏移
 #[tauri::command]
 pub async fn fishing_overlay_finish_drag(
@@ -425,7 +383,7 @@ pub async fn fishing_overlay_finish_drag(
     };
 
     #[cfg(windows)]
-    if !wait_for_drag_end(&window, id).await {
+    if !super::super::wait_for_drag_end(&window, || drag_id() == Some(id)).await {
         cancel_drag(id);
         return Ok(None);
     }

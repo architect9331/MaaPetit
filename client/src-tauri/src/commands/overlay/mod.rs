@@ -572,6 +572,48 @@ fn resolve_anchor_rect(window: Option<&WebviewWindow>) -> (ScreenRect, bool) {
     anchor_to_debug_rect(resolve_overlay_anchor(window))
 }
 
+// Tao posts WM_NCLBUTTONDOWN. startDragging can return before Windows even
+// enters the move loop. Never hold the overlay state lock across an await.
+#[cfg(windows)]
+async fn wait_for_drag_end(window: &WebviewWindow, is_current: impl Fn() -> bool) -> bool {
+    use std::time::{Duration, Instant};
+    use winsafe::{co, GetAsyncKeyState, GetGUIThreadInfo, GetSystemMetrics, HWND};
+
+    let hwnd = match window.hwnd() {
+        // SAFETY: Tauri owns this HWND. We only query its thread and compare handles.
+        Ok(raw) => unsafe { HWND::from_ptr(raw.0) },
+        Err(_) => return false,
+    };
+    let (thread, _) = hwnd.GetWindowThreadProcessId();
+    if thread == 0 {
+        return false;
+    }
+    // GetAsyncKeyState uses physical buttons even when Windows swaps them.
+    let primary = if GetSystemMetrics(co::SM::SWAPBUTTON) != 0 {
+        co::VK::RBUTTON
+    } else {
+        co::VK::LBUTTON
+    };
+    let mut last_active = Instant::now();
+    while is_current() {
+        let pressed = GetAsyncKeyState(primary);
+        let Ok(info) = GetGUIThreadInfo(thread) else {
+            return false;
+        };
+        if pressed || info.hwndMoveSize == hwnd {
+            last_active = Instant::now();
+        } else if info.hwndCapture != hwnd {
+            return true;
+        } else if last_active.elapsed() >= Duration::from_secs(2) {
+            // Capture can precede the move loop. If capture alone sticks after
+            // a failed start, abandon the gesture without saving a partial move.
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(16)).await;
+    }
+    false
+}
+
 fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
     if let Some(rect) = window_rect(window) {
         return Ok((rect.left, rect.top));

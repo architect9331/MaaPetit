@@ -187,6 +187,7 @@ struct OverlayState {
     options: DebugOverlayOptions,
     geometry: OverlayGeometryState,
     dragging: bool,
+    drag_seq: u64,
     hidden_by_minimize: bool,
     applied_anti_capture: Option<bool>,
     tracker_stop: Option<Arc<AtomicBool>>,
@@ -204,12 +205,33 @@ impl Default for OverlayState {
                 default_header_height(),
             ),
             dragging: false,
+            drag_seq: 0,
             hidden_by_minimize: false,
             applied_anti_capture: None,
             tracker_stop: None,
             last_anchor: None,
             last_placed: None,
         }
+    }
+}
+
+impl OverlayState {
+    fn begin_drag(&mut self) {
+        self.drag_seq = self.drag_seq.wrapping_add(1);
+        self.dragging = true;
+    }
+
+    fn drag_id(&self) -> Option<u64> {
+        self.dragging.then_some(self.drag_seq)
+    }
+
+    // A pending finish can outlive this gesture, even on the same window.
+    fn end_drag(&mut self, id: u64) -> bool {
+        if self.drag_id() != Some(id) {
+            return false;
+        }
+        self.dragging = false;
+        true
     }
 }
 
@@ -280,7 +302,7 @@ fn apply_synced_options(st: &mut OverlayState, mut options: DebugOverlayOptions)
     if st.geometry.has_measured_size {
         options.header_height = st.geometry.last_request.header_css_height;
     }
-    if st.options.desktop != options.desktop {
+    if st.options.desktop != options.desktop || !options.enabled || !options.visible {
         st.dragging = false;
         st.last_placed = None;
     }
@@ -924,7 +946,10 @@ pub async fn set_debug_overlay_size(
 pub async fn debug_overlay_drag_start(app: AppHandle) -> Result<(), String> {
     {
         let mut st = lock_state();
-        st.dragging = true;
+        if !st.options.enabled || !st.options.visible {
+            return Ok(());
+        }
+        st.begin_drag();
     }
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         let _ = window.set_ignore_cursor_events(false);
@@ -937,19 +962,29 @@ pub async fn debug_overlay_drag_start(app: AppHandle) -> Result<(), String> {
 pub async fn debug_overlay_drag_end(
     app: AppHandle,
 ) -> Result<Option<DebugOverlayDragResult>, String> {
+    let Some(id) = lock_state().drag_id() else {
+        return Ok(None);
+    };
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        let mut st = lock_state();
-        st.dragging = false;
+        lock_state().end_drag(id);
         return Ok(None);
     };
 
+    #[cfg(windows)]
+    if !super::wait_for_drag_end(&window, || lock_state().drag_id() == Some(id)).await {
+        lock_state().end_drag(id);
+        return Ok(None);
+    }
+
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
     let (origin_x, origin_y) = window_origin_px(&window).inspect_err(|_| {
-        lock_state().dragging = false;
+        lock_state().end_drag(id);
     })?;
     let (desktop, half_width) = {
         let st = lock_state();
-        if !st.dragging { return Ok(None); }
+        if st.drag_id() != Some(id) {
+            return Ok(None);
+        }
         (st.options.desktop, st.geometry.width_px() / 2)
     };
     let anchor = if desktop {
@@ -960,8 +995,9 @@ pub async fn debug_overlay_drag_end(
 
     let (rel_x, rel_y, resize_target, layout_event) = {
         let mut st = lock_state();
-        if !st.dragging || st.options.desktop != desktop { return Ok(None); }
-        st.dragging = false;
+        if st.options.desktop != desktop || !st.end_drag(id) {
+            return Ok(None);
+        }
         let outcome = st
             .geometry
             .recompute_for_anchor(DEBUG_SIZE_LIMITS, anchor, scale);
@@ -1151,6 +1187,46 @@ mod tests {
             compute_debug_anchor_position(anchor, 460, 260, 1.0, &opts),
             (920, 510)
         );
+    }
+
+    #[test]
+    fn only_the_current_visible_drag_can_finish_once() {
+        let mut st = OverlayState::default();
+        let options = DebugOverlayOptions {
+            enabled: true,
+            visible: true,
+            ..Default::default()
+        };
+        apply_synced_options(&mut st, options.clone());
+        st.begin_drag();
+        let first = st.drag_id().unwrap();
+        st.begin_drag();
+        let second = st.drag_id().unwrap();
+        assert!(!st.end_drag(first));
+        apply_synced_options(&mut st, options.clone());
+        assert!(st.end_drag(second));
+        assert!(!st.end_drag(second));
+
+        for changed in [
+            DebugOverlayOptions {
+                desktop: true,
+                ..options.clone()
+            },
+            DebugOverlayOptions {
+                enabled: false,
+                ..options.clone()
+            },
+            DebugOverlayOptions {
+                visible: false,
+                ..options.clone()
+            },
+        ] {
+            st.begin_drag();
+            let id = st.drag_id().unwrap();
+            apply_synced_options(&mut st, changed);
+            apply_synced_options(&mut st, options.clone());
+            assert!(!st.end_drag(id));
+        }
     }
 
     #[test]
