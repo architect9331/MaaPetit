@@ -1,5 +1,6 @@
 from maapetit import mcp
 from . import ToolError
+from .config_store import config_in_use
 from .task_schema import (
     visible,
     canonical_task_name,
@@ -18,7 +19,7 @@ def get_setup_status(_):
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
     config = mcp.load_config()
-    is_running = mcp.running()
+    is_running = mcp.running() or config_in_use()
     status = {
         "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
         "can_write": mcp.ALLOW_WRITE and not is_running and config is not None, "write_enabled": mcp.ALLOW_WRITE,

@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from functools import wraps
+
 from maapetit import mcp
 from . import ToolError
 from .task_schema import (
@@ -21,8 +24,17 @@ from .task_schema import (
 )
 
 
-def set_task_enabled(args):
-    config = mcp.writable_config()
+def _write_tool[A, R](operation: Callable[[A, dict[str, object]], R]) -> Callable[[A], R]:
+    """Hold the writer lock from loading the snapshot through saving and backup."""
+    @wraps(operation)
+    def invoke(args: A) -> R:
+        with mcp.writable_config() as config:
+            return operation(args, config)
+    return invoke
+
+
+@_write_tool
+def set_task_enabled(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -44,8 +56,8 @@ def set_task_enabled(args):
     return {"task": task_name, "enabled": args["enabled"], "backup": mcp.save_config(config)}
 
 
-def add_task(args):
-    config = mcp.writable_config()
+@_write_tool
+def add_task(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -64,8 +76,8 @@ def add_task(args):
     return {"task": task_name, "backup": mcp.save_config(config)}
 
 
-def remove_task(args):
-    config = mcp.writable_config()
+@_write_tool
+def remove_task(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
@@ -101,8 +113,8 @@ def remove_task(args):
     }
 
 
-def reorder_tasks(args):
-    config = mcp.writable_config()
+@_write_tool
+def reorder_tasks(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
@@ -218,8 +230,8 @@ def reorder_tasks(args):
     }
 
 
-def apply_preset(args):
-    config = mcp.writable_config()
+@_write_tool
+def apply_preset(args, config):
     page = page_of(config, args["page"])
     preset_name = args["preset"]
     if not isinstance(preset_name, str) or not preset_name.strip():
@@ -303,8 +315,8 @@ def apply_preset(args):
     }
 
 
-def set_task_option(args):
-    config = mcp.writable_config()
+@_write_tool
+def set_task_option(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -329,8 +341,8 @@ def set_task_option(args):
     }
 
 
-def set_game_keys(args):
-    config = mcp.writable_config()
+@_write_tool
+def set_game_keys(args, config):
     interface = mcp.load_interface()
     allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
     if args["option"] not in allowed_keys:

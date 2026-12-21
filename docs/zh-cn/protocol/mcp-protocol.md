@@ -58,7 +58,7 @@
 所有 7 个写入工具在落盘前都会依次执行 `writable_config()`、`checked_value()`（或队列/预设合法性校验）与 `save_config()` 三道保护：
 
 1. **写入开关检查**：未传入 `--allow-write` 时，写入工具不会在 `tools/list` 中注册；即使客户端强行通过 `tools/call` 调用，也会因找不到工具或 `ALLOW_WRITE == False` 被拦截。
-2. **主程序互斥检测（Fail-Closed）**：因为 MaaPetit 客户端在运行期将配置保留在内存中，退出或保存时会覆盖外部写入，服务器在 Windows 下会执行 `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` 检查进程（校验退出码为 0），在 Linux 下会扫描 `/proc` 检查 `MaaPetit` / `mxu` 进程。若检测到客户端正在运行、在不支持自动检测的其他平台运行，或检测过程异常，一律按「正在运行」处理并拒绝写入。
+2. **写入互斥**　保留桌面端进程检测（Windows 用 `tasklist`，Linux 用 `/proc`，macOS 用 `ps`）。在读取待修改配置前，MCP 还会尝试独占当前数据目录的 `config/host.lock`，直到备份和原子替换完成。桌面端、无头服务 `maapetitd` 或另一个写入工具持锁时立即拒绝修改。检测失败或无法加锁时也拒绝写入，只读查询仍可用。锁文件可以在退出后保留，无需删除。
 3. **已有配置文件检查**：`config/mxu-MaaPetit.json` 必须已存在。若用户尚未打开过客户端，工具会提示先启动一次 MaaPetit 完成首次初始化并关闭后再继续，避免生成残缺的顶层配置结构。
 4. **选项定义严格校验**：对照 `interface.json` 及其 `import` 分片合并后的选项定义验证类型与取值：
    - `switch`：只接受布尔值 `true` / `false`，转换为 `{"type": "switch", "value": <bool>}`。
@@ -76,7 +76,7 @@
 - **请求参数**：`{}`（无参数）
 - **返回字段**：
   - `version`（`string`）：`interface.json` 中的项目版本号。
-  - `app_running`（`bool`）：客户端进程（Windows `MaaPetit.exe` / Linux `MaaPetit`、`mxu`）是否正在运行。
+  - `app_running`（`bool`）在检测到桌面端运行、当前配置的写入锁被占用或无法确认状态时为 `true`。状态查询不会创建锁文件，也不会为后续写入保留锁。
   - `config_exists`（`bool`）：`config/mxu-MaaPetit.json` 是否已生成。
   - `write_enabled`（`bool`）：本次 MCP 进程是否带 `--allow-write` 启动。
   - `can_write`（`bool`）：当且仅当 `write_enabled && !app_running && config_exists` 时为 `true`。

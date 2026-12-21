@@ -24,7 +24,7 @@
 | Mode | Command | Exposed Tools | Config Mutation |
 | --- | --- | --- | --- |
 | Read-only (default) | `./python/python.exe -m maapetit.mcp` (`./python/bin/python3` on Linux) | 5 read tools (`READ_TOOLS`) | Blocked (`WRITE_TOOLS` omitted from `tools/list` and rejected by `writable_config()`) |
-| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Allowed only when the client (`MaaPetit.exe` on Windows, `MaaPetit`/`mxu` on Linux) is not running and `config/mxu-MaaPetit.json` already exists |
+| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Requires an existing `config/mxu-MaaPetit.json`, a closed desktop client and exclusive access to the data directory's writer lock |
 
 ## Tool Reference (All 12 Tools)
 
@@ -39,7 +39,7 @@ Call first before inspecting or modifying tasks.
 - **Arguments**: `{}` (no properties)
 - **Returns**:
   - `version` (`string`): project version from `interface.json`.
-  - `app_running` (`boolean`): `true` if the client (`MaaPetit.exe` on Windows or `MaaPetit`/`mxu` on Linux) is running, or if detection fails / platform is unsupported.
+  - `app_running` (`boolean`) is `true` if the desktop client is running, the current configuration's writer lock is busy, or detection fails. A status check neither creates a lock file nor reserves a later write.
   - `config_exists` (`boolean`): whether `config/mxu-MaaPetit.json` exists.
   - `write_enabled` (`boolean`): whether `--allow-write` was passed on startup.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
@@ -204,7 +204,7 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
 1. **Permission gate**: `ALLOW_WRITE` must be `True` (`--allow-write` CLI flag). Otherwise the tool aborts and instructs the user to enable write access under `Settings -> AI Assistant`.
-2. **Process lock check**: `running()` executes `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` (requiring exit code 0) on Windows and inspects `/proc` for `MaaPetit` / `mxu` on Linux. Because the desktop client holds configuration in memory and flushes on exit, any running client instance (or any unsupported platform / detection error where state cannot be proven stopped) blocks writes immediately.
+2. **Exclusive access**. MCP checks for a desktop client using `tasklist` on Windows, `/proc` on Linux or `ps` on macOS. Before loading the configuration for a change, MCP also tries to hold the current data directory's `config/host.lock` through backup and atomic replacement. If the desktop client, headless service (`maapetitd`) or another writer holds the lock, the write fails immediately. Detection or locking errors also block writes. Read tools remain available. The lock file may remain after exit and does not need to be deleted.
 3. **Initialized config check**: `config/mxu-MaaPetit.json` must already exist from at least one normal app launch so first-run defaults and instance IDs are intact.
 4. **Rolling backup + atomic replace**:
    - Copies the exact bytes of `config/mxu-MaaPetit.json` to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`.
