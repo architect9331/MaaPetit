@@ -906,7 +906,8 @@ def settle_catch_outcome(
 
     if reel_outcome == "line_snapped":
         runtime.log(
-            f"第 {cast_idx} 竿已回到空闲界面，宽限期内未检测到渔获气泡，按断线跑鱼处理。",
+            f"第 {cast_idx} 竿已回到空闲界面，宽限期内未检测到渔获气泡，按断线跑鱼处理"
+            f"（红线控线 {red_pauses} 次）。",
             detail=True,
         )
     elif incomplete_reel_log_fmt is not None:
