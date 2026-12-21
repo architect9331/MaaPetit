@@ -408,7 +408,7 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
       onToggleTag: vi.fn(),
       onClearGroup: vi.fn(),
       onRemoveChip: vi.fn(),
-      onClearAll: vi.fn(),
+      extraChips: [{ key: 'habitat', label: '仅看小栖地', remove: vi.fn() }],
     }));
 
     expect(html).toContain('data-testid="aggregator-shop-filter-bar"');
@@ -421,7 +421,7 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
     expect(html).not.toContain('data-shop-filter-row="styles"');
     expect(html).toContain('data-shop-active-chip="categories:家具"');
     expect(html).toContain('data-shop-active-chip="colors:橙色"');
-    expect(html).toContain('data-testid="shop-filter-clear-all"');
+    expect(html).toContain('data-shop-active-chip="habitat"');
     expect(html).toContain(i18n.t('aggregator.itemFilter.scopeHint', { scanned: 300, total: 5000 }));
   });
 });

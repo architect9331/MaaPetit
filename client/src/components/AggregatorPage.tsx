@@ -305,7 +305,7 @@ export default function AggregatorPage() {
   const nextReset = market.hasResetSchedule ? nextChannelResetMs(channel, feed.now) : null;
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
-    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setCrop(''); setFlower(''); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
+    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
   };
   const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); if (localSearchActive) setPage(1); };
   useEffect(() => {
@@ -851,6 +851,7 @@ export default function AggregatorPage() {
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
       <>
+      <div className={clsx('shrink-0 flex flex-col gap-2 min-w-0', (!isMobile || useShopCatalog) && 'rounded-panel border border-border bg-bg-elevated px-3.5 py-2.5 shadow-[var(--mp-card-shadow)]')}>
       {isMobile ? (
         <div className="shrink-0 flex flex-col gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -878,7 +879,7 @@ export default function AggregatorPage() {
           </div>
         </div>
       ) : (
-      <div className="shrink-0 rounded-panel border border-border bg-bg-elevated px-3.5 py-2.5 shadow-[var(--mp-card-shadow)] flex flex-wrap lg:flex-nowrap items-start lg:items-center justify-between gap-2 min-w-0">
+      <div className="flex flex-wrap lg:flex-nowrap items-start lg:items-center justify-between gap-2 min-w-0">
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0 flex-1">
           <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-[268px] lg:flex-none lg:w-[210px] xl:w-[248px] shrink-0">{searchInput}</form>
           {habitatFilter}
@@ -920,9 +921,13 @@ export default function AggregatorPage() {
           onToggleTag={toggleShopFilter}
           onClearGroup={clearShopGroup}
           onRemoveChip={removeShopChip}
-          onClearAll={clearShopFiltersOnly}
+          extraChips={[
+            ...(habitat ? [{ key: 'habitat', label: t('aggregator.habitatOnly'), remove: () => { setHabitat(false); setPage(1); } }] : []),
+            ...(debounced.trim() ? [{ key: 'search', label: debounced.trim(), remove: () => applySearchImmediate('') }] : []),
+          ]}
         />
       )}
+      </div>
 
       {localPinyinSearch && <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-border bg-bg-elevated text-xs text-text-secondary">
         <span>{habitatLocalPinyin ? t('aggregator.pinyinSearchHabitatHint') : t('aggregator.pinyinSearchPageHint')}</span>

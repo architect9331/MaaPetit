@@ -25,7 +25,7 @@ interface AggregatorShopFilterBarProps {
   onToggleTag: (group: ShopFilterGroupKey, value: string) => void;
   onClearGroup: (group: ShopFilterGroupKey) => void;
   onRemoveChip: (group: ShopFilterGroupKey, value: string) => void;
-  onClearAll: () => void;
+  extraChips: { key: string; label: string; remove: () => void }[];
 }
 
 const pillBase = 'inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer';
@@ -59,10 +59,19 @@ export function AggregatorShopFilterBar({
   onToggleTag,
   onClearGroup,
   onRemoveChip,
-  onClearAll,
+  extraChips,
 }: AggregatorShopFilterBarProps) {
   const { t } = useTranslation();
-  const activeChips = listActiveShopFilterChips(filters);
+  const activeChips = [
+    ...extraChips.map(chip => ({ ...chip, prefix: '', color: '' })),
+    ...listActiveShopFilterChips(filters).map(({ group, value }) => ({
+      key: `${group}:${value}`,
+      prefix: group === 'categories' ? '' : t(`aggregator.itemFilter.groups.${group}`),
+      label: catalogAttributeLabel(group, value, t),
+      color: group === 'colors' ? value : '',
+      remove: () => onRemoveChip(group, value),
+    })),
+  ];
   const toggleLabel = t(expanded ? 'aggregator.itemFilter.collapse' : 'aggregator.itemFilter.expand');
 
   const detailRows: { group: ShopFilterGroupKey; options: string[] }[] = [];
@@ -94,7 +103,7 @@ export function AggregatorShopFilterBar({
     <section
       data-testid="aggregator-shop-filter-bar"
       aria-label={t('aggregator.itemFilter.title')}
-      className="shrink-0 rounded-panel border border-border bg-bg-elevated px-3 py-2 md:px-3.5 md:py-2.5 shadow-[var(--mp-card-shadow)] flex flex-col gap-2 min-w-0"
+      className="flex flex-col gap-2 min-w-0"
     >
       {/* Row 1: Primary category tabs + attribute drawer toggle */}
       <div className="flex items-center justify-between gap-2 min-w-0">
@@ -210,7 +219,7 @@ export function AggregatorShopFilterBar({
       {(activeChips.length > 0 || (expanded && (loading || isTruncatedScope))) && (
         <div
           data-testid="shop-filter-active-bar"
-          className="pt-2 flex flex-wrap items-center justify-between gap-2 min-w-0"
+          className="flex flex-wrap items-center justify-between gap-2 min-w-0"
         >
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {activeChips.length > 0 && (
@@ -218,35 +227,21 @@ export function AggregatorShopFilterBar({
                 <span className="text-caption font-medium text-text-muted shrink-0">
                   {t('aggregator.itemFilter.activeSummary')}
                 </span>
-                {activeChips.map(({ group, value }) => {
-                  const groupLabel = t(`aggregator.itemFilter.groups.${group}`);
-                  const valueLabel = catalogAttributeLabel(group, value, t);
-                  const chipLabel = `${groupLabel}: ${valueLabel}`;
-                  return (
-                    <button
-                      key={`${group}:${value}`}
-                      type="button"
-                      data-shop-active-chip={`${group}:${value}`}
-                      aria-label={t('aggregator.itemFilter.removeFilter', { label: chipLabel })}
-                      className="inline-flex items-center gap-1 h-6 pl-2 pr-1.5 rounded-full border border-transparent bg-[var(--mp-selected-bg)] text-text-primary text-caption font-medium hover:bg-bg-hover transition-all cursor-pointer"
-                      onClick={() => onRemoveChip(group, value)}
-                    >
-                      {group === 'colors' && <ColorDot color={value} />}
-                      <span className="text-text-secondary font-normal">{groupLabel}</span>
-                      <span>{valueLabel}</span>
-                      <X className="w-3 h-3 shrink-0 opacity-75" />
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  data-testid="shop-filter-clear-all"
-                  className="inline-flex items-center gap-1 h-6 px-2 rounded-full border border-border bg-bg-canvas text-caption text-text-secondary hover:text-text-primary hover:border-border-strong transition-colors cursor-pointer"
-                  onClick={onClearAll}
-                >
-                  <X className="w-3 h-3 shrink-0" />
-                  <span>{t('aggregator.itemFilter.clearAll')}</span>
-                </button>
+                {activeChips.map(({ key, label, prefix, color, remove }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    data-shop-active-chip={key}
+                    aria-label={t('aggregator.itemFilter.removeFilter', { label: prefix ? `${prefix}: ${label}` : label })}
+                    className="inline-flex items-center gap-1 h-6 max-w-full pl-2 pr-1.5 rounded-full border border-transparent bg-[var(--mp-selected-bg)] text-text-primary text-caption font-medium hover:bg-bg-hover transition-colors cursor-pointer"
+                    onClick={remove}
+                  >
+                    {color && <ColorDot color={color} />}
+                    {prefix && <span className="text-text-secondary font-normal">{prefix}</span>}
+                    <span className="truncate">{label}</span>
+                    <X className="w-3 h-3 shrink-0 opacity-75" />
+                  </button>
+                ))}
               </>
             )}
           </div>
