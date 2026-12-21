@@ -106,13 +106,13 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   </>;
   return <>
     <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
-      <div className="flex min-h-9 items-center gap-1">
+      <div className="flex min-h-9 items-center">
         {sample.length ? <>
-          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
             {sample.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
           </div>
           <button type="button" ref={anchor}
-            className="ms-auto h-8 inline-flex shrink-0 items-center gap-0.5 rounded-md text-caption text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+            className="ms-auto -me-1 h-8 inline-flex shrink-0 items-center gap-1 px-1.5 rounded-md text-caption text-text-secondary hover:text-text-primary hover:bg-bg-hover"
             aria-label={label} aria-description={countLabel} data-mp-tooltip={label} aria-haspopup="dialog" aria-expanded={open}
             onClick={() => setOpen(value => !value)}>
             {planets}<Ellipsis size={14} />
@@ -127,7 +127,9 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
               onFocus={scheduleHover} onBlur={cancelHover}
               onClick={() => { cancelHover(); void loadMore(); }}>{viewLabel}</Button>
           )}
-          {countLabel && <span className="ms-auto inline-flex items-center gap-0.5 pe-4 text-caption text-text-secondary" data-mp-tooltip={countLabel}>{planets}</span>}
+          {countLabel && <span className="ms-auto -me-1 inline-flex items-center gap-1 px-1.5 text-caption text-text-secondary" data-mp-tooltip={countLabel}>
+            {planets}<Ellipsis size={14} className="invisible" aria-hidden="true" />
+          </span>}
         </>}
       </div>
     </div>

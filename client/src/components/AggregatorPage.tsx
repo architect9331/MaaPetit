@@ -617,7 +617,7 @@ export default function AggregatorPage() {
   };
   const codeControl = (code: string, { targetLabel, active = true, preview = false }: { targetLabel?: string; active?: boolean; preview?: boolean } = {}) => (
     <span className={preview
-      ? 'inline-flex items-center text-accent [&_button]:px-0 [&_button]:gap-0.5 [&_button]:rounded-md [&_button]:border-0 [&_button]:min-w-6 tracking-tight'
+      ? 'inline-flex items-center text-accent [&_button]:px-0 [&_button]:gap-0.5 [&_button]:rounded-md [&_button]:border-0 [&_button]:min-w-[22px] tracking-tight'
       : 'inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden'}>
       <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
         data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
