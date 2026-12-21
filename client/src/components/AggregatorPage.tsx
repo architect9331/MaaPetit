@@ -80,6 +80,15 @@ const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
 
+function ShopCountdown({ resetAt }: { resetAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return formatCountdownHMS(resetAt - now);
+}
+
 export default function AggregatorPage() {
   const shell = useOptionalShell();
   return <MarketContent initialSearch={shell?.aggregatorInitialSearch ?? ''}
@@ -912,7 +921,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           {clearFiltersButton}
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-auto">
-          {nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {formatCountdownHMS(nextReset - feed.now)}</span>}
+          {nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {channel === 'shop' ? <ShopCountdown resetAt={nextReset} /> : formatCountdownHMS(nextReset - feed.now)}</span>}
           {viewModeControl}
           <Button
             variant="quiet"

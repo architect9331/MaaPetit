@@ -210,6 +210,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
         ? await fetchAggregatedPages(request, forceRefresh, isCancelled, maxPages, preserveSearch)
         : await aggregatorFetch<AggregatorListData>({ ...request, forceRefresh });
       if (!r || isCancelled() || !responseBelongsToWindow(r, Date.now())) return;
+      setNow(Date.now());
       setResponse(r); setResponseAggregated(aggregateAllPages); setResponseRequestKey(requestKey); setReset(false); resetEndpoint.current = null; current.current = r;
       try { const s = await aggregatorCacheStatus(); if (alive.current && id === sequence.current) setStatus(s); } catch { /* status is supplementary */ }
     } catch (cause) {
@@ -225,6 +226,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     sequence.current++; inFlight.current = false;
     const queryKey = requestKey, changed = lastQuery.current !== queryKey;
     lastQuery.current = queryKey;
+    if (changed) setNow(Date.now());
     if (changed) { current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setError(''); }
     const key = aggregatorWindowKey(request.endpoint);
     if (!visible) { setLoading(false); return; }
@@ -262,10 +264,13 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     }
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      const time = Date.now(); setNow(time);
+      const time = Date.now();
       const next = aggregatorWindowKey(request.endpoint, time);
-      if (next !== windows.current.get(request.endpoint)) { windows.current.set(request.endpoint, next); clearReset(time); return; }
-      // No idle refresh: this clock only paints countdowns and detects reset windows.
+      if (next !== windows.current.get(request.endpoint)) { setNow(time); windows.current.set(request.endpoint, next); clearReset(time); return; }
+      // The shop reset label ticks independently. Keep ticking the page through
+      // the last cooldown second so its refresh action becomes available.
+      const until = current.current?.cooldownUntil ?? 0;
+      setNow(previous => request.endpoint !== 'shop_items' || previous < until ? time : previous);
     }, 1000);
     return () => { cancelled = true; sequence.current++; inFlight.current = false; cancelReload(); window.clearInterval(timer); };
   }, [load, request.endpoint, visible]);
