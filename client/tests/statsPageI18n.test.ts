@@ -105,6 +105,7 @@ vi.mock('@/components/HarvestOverviewPanel', () => ({
 }));
 vi.mock('@/components/HarvestReportPanel', () => ({ HarvestReportPanel: () => null }));
 const { TaskStatsPage } = await import('@/components/TaskStatsPage');
+const { BeachcombingTaskSummary } = await import('@/components/BeachcombingSummary');
 
 const CJK = /[一-鿿]/;
 const KNOWN_FISH = '虹鳟';
@@ -113,7 +114,11 @@ const UNKNOWN_FISH = '测试未知鱼';
 let root: Root | undefined;
 type Dom = ReturnType<typeof makeWorkbenchDom>;
 
-async function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): Promise<Dom> {
+function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+  return renderStats(React.createElement(TaskStatsPage, { onClose: () => {} }), language, storage);
+}
+
+async function renderStats(element: React.ReactElement, language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): Promise<Dom> {
   setLanguage(language);
   const dom = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -124,7 +129,7 @@ async function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 
   const { createRoot } = await import('react-dom/client');
   const container = dom.document.body.appendChild(dom.document.createElement('div'));
   root = createRoot(container as unknown as HTMLElement);
-  await React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+  await React.act(async () => root!.render(element));
   return dom;
 }
 
@@ -234,6 +239,28 @@ afterEach(async () => {
   root = undefined;
   vi.unstubAllGlobals();
   setLanguage('zh-CN');
+});
+
+it('retries a stalled beachcombing task summary and ignores the late failure', async () => {
+  vi.useFakeTimers();
+  try {
+    let fail!: (error: Error) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const dom = await renderStats(React.createElement(BeachcombingTaskSummary), 'zh-CN');
+    await React.act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(allCopy(dom)).toContain('暂时无法读取赶海记录');
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    await React.act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(allCopy(dom)).toContain('今天还没有自动赶海记录');
+    await React.act(async () => fail(new Error('late failure')));
+    expect(allCopy(dom)).toContain('今天还没有自动赶海记录');
+    await React.act(async () => root!.unmount());
+    root = undefined;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('TaskStatsPage background reads', () => {

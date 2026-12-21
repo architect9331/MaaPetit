@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { query } from '@/services/hostClient';
 import { buildHarvestStatsApiPath, type HarvestStatsResponse } from '@/utils/harvestStats';
 import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
+import { withReadTimeout } from '@/utils/harvestSnapshot';
 
 // The background runner can be in a different desktop session. It writes to
 // the same ledger, but never sets the local task runner's isRunning flag.
@@ -17,13 +18,14 @@ export function useBeachcombingStats(enabled: boolean) {
         return;
       }
       const accountKey = getSelectedFishingAccountKey();
+      const current = () => !closed && accountKey === getSelectedFishingAccountKey();
       try {
-        const data = await query<HarvestStatsResponse>(
+        const data = await withReadTimeout(query<HarvestStatsResponse>(
           'get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey, 'shore'), { accountKey },
-        );
-        if (!closed && accountKey === getSelectedFishingAccountKey()) setSnapshot({ data, now: Date.now() });
+        ));
+        if (current()) setSnapshot({ data, now: Date.now() });
       } catch {
-        if (!closed) setSnapshot({ error: true, now: Date.now() });
+        if (current()) setSnapshot({ error: true, now: Date.now() });
       } finally {
         if (!closed) timer = window.setTimeout(update, 5000);
       }
