@@ -4,6 +4,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
+import { onConnectionStatus } from '@/services/wsService';
+import { fishingInstance } from '@/hooks/useFishingOverlaySync';
+import { findRunLedger, runSession, sameSnapshot, scheduleSettlement, withReadTimeout } from '@/utils/harvestSnapshot';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { useStatsTab } from '@/hooks/useStatsTab';
@@ -33,7 +36,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
-import { petitServerDayKey } from '@/stores/accountStateStore';
+import { gameDay, petitServerDayKey } from '@/stores/accountStateStore';
 import { HelpTip } from './ui/HelpTip';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useOptionalShell } from '@/components/shell/ShellContext';
@@ -155,13 +158,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const shell = useOptionalShell();
   const isDesktopShell = Boolean(shell);
   const tauriRuntime = isTauri();
-  const todayKey = petitServerDayKey();
+  const [todayKey, setTodayKey] = useState(() => petitServerDayKey());
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const multiAccountStats = useAppStore((state) => state.multiAccountStats ?? true);
   const multiAccountStatsRef = useRef(multiAccountStats);
   multiAccountStatsRef.current = multiAccountStats;
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
+  const taskRun = useAppStore(state => state.instances.some(inst => inst.isRunning)
+    ? fishingInstance(state)?.activeRunId : undefined);
+  const residentRun = useExplorationStore(state => state.enabled && state.status === 'running' ? state.runId : undefined);
 
   const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
   const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
@@ -177,6 +183,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [revealUid, setRevealUid] = useState(false);
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
+  const manualAccountRef = useRef(false);
+  const previousDay = useRef(todayKey);
+  useEffect(() => {
+    const last = previousDay.current;
+    previousDay.current = todayKey;
+    if (last !== todayKey && selectedDay === last) {
+      setSelectedDay(todayKey);
+      setMonthKey(todayKey.slice(0, 7));
+    }
+  }, [todayKey, selectedDay]);
   const requestSeqRef = useRef(0);
 
   const [loading, setLoading] = useState(true);
@@ -214,12 +230,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     saveFishingProfitSettings(next);
   }, []);
 
-  const fetchStatsByKey = useCallback(async (accountKey: string | null) => {
-    return query<FishingStatsResponse>('get_fishing_stats', buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey });
+  const liveRun = taskRun ?? residentRun;
+  const liveRunRef = useRef({ run: liveRun, taskRun });
+  liveRunRef.current = { run: liveRun, taskRun };
+
+  const fetchStatsByKey = useCallback(async (accountKey: string | null, candidate = false) => {
+    return withReadTimeout(query<FishingStatsResponse>(
+      candidate ? 'get_fishing_stats_readonly' : 'get_fishing_stats',
+      buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey },
+    ));
   }, []);
 
   const fetchHarvestStatsByKey = useCallback(async (accountKey: string | null) => {
-    return query<HarvestStatsResponse>('get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey), { accountKey });
+    return withReadTimeout(query<HarvestStatsResponse>(
+      'get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey), { accountKey },
+    ));
   }, []);
 
   const foregroundLoadSeqRef = useRef(0);
@@ -236,6 +261,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       queue.busy = true;
       queue.pending = false;
       const seq = ++requestSeqRef.current;
+      const owner = liveRunRef.current.run;
       const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
       try {
@@ -245,16 +271,34 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           fetchStatsByKey(requestedKey),
           fetchHarvestStatsByKey(requestedKey),
         ]);
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
 
         let fishRes = fishSettled.status === 'fulfilled' ? fishSettled.value : null;
         let harvestRes = harvestSettled.status === 'fulfilled' ? harvestSettled.value : null;
 
+        if (!fishRes && !harvestRes) {
+          if (fishSettled.status === 'rejected') setError(String(fishSettled.reason));
+          if (harvestSettled.status === 'rejected') setHarvestError(String(harvestSettled.reason));
+          return;
+        }
         const mergedAccounts = mergeStatsAccounts(fishRes?.accounts, harvestRes?.accounts);
         const effectiveMultiAccount = multiAccountStatsRef.current;
+        const explicit = manualAccountRef.current || targetAccountKey !== undefined;
+        const { run: runId, taskRun: activeTask } = liveRunRef.current;
+        const day = petitServerDayKey();
+        if (!explicit && effectiveMultiAccount && fishRes && runId && activeTask) {
+          const valid = () => seq === requestSeqRef.current && runId === liveRunRef.current.run;
+          const owned = await withReadTimeout(findRunLedger(fishRes, key => fetchStatsByKey(key, true),
+            response => runSession(response.stats.days[day]?.sessions, runId)?.status === 'running', valid));
+          if (!valid()) return;
+          // Desktop candidate reads return only the requested account.
+          if (owned && owned !== fishRes) fishRes = { ...owned, accounts: fishRes.accounts };
+        }
+        const activeFish = activeTask && runSession(fishRes?.stats.days[day]?.sessions, activeTask);
         const preferredKey = resolvePreferredAccountKey(
           mergedAccounts,
-          requestedKey,
+          explicit || !fishRes || !harvestRes ? requestedKey :
+            (activeFish && activeFish.status === 'running' ? fishRes.selected_key : null),
           fishRes?.selected_key ?? harvestRes?.selected_key,
           effectiveMultiAccount,
         );
@@ -266,29 +310,39 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             refetchFish ? fetchStatsByKey(preferredKey) : Promise.resolve(fishRes),
             refetchHarvest ? fetchHarvestStatsByKey(preferredKey) : Promise.resolve(harvestRes),
           ]);
-          if (seq !== requestSeqRef.current) return;
-          if (fishRetry.status === 'fulfilled' && fishRetry.value) fishRes = fishRetry.value;
-          if (harvestRetry.status === 'fulfilled' && harvestRetry.value) harvestRes = harvestRetry.value;
+          if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
+          fishRes = fishRetry.status === 'fulfilled' ? fishRetry.value : null;
+          harvestRes = harvestRetry.status === 'fulfilled' ? harvestRetry.value : null;
+          if (fishRetry.status === 'rejected') setError(String(fishRetry.reason));
+          if (harvestRetry.status === 'rejected') setHarvestError(String(harvestRetry.reason));
+          if (fishRes?.selected_key !== preferredKey && harvestRes?.selected_key !== preferredKey) {
+            return;
+          }
         }
 
-        const resolvedKey = fishRes?.selected_key ?? harvestRes?.selected_key ?? preferredKey;
+        const resolvedKey = preferredKey;
+        if (fishRes?.selected_key !== resolvedKey) fishRes = null;
+        if (harvestRes?.selected_key !== resolvedKey) harvestRes = null;
+        if (resolvedKey !== requestedKey) manualAccountRef.current = false;
         selectedAccountKeyRef.current = resolvedKey;
         setSelectedAccountKey(resolvedKey);
 
         if (fishRes) {
-          setData(fishRes);
+          setData(prev => sameSnapshot(prev, fishRes) ? prev : fishRes);
           setError('');
-        } else if (fishSettled.status === 'rejected') {
-          setError(String(fishSettled.reason));
+        } else {
+          setData(prev => prev?.selected_key === resolvedKey ? prev : null);
+          if (fishSettled.status === 'rejected') setError(String(fishSettled.reason));
         }
         if (harvestRes) {
-          setHarvestData(harvestRes);
+          setHarvestData(prev => sameSnapshot(prev, harvestRes) ? prev : harvestRes);
           setHarvestError('');
-        } else if (harvestSettled.status === 'rejected') {
-          setHarvestError(String(harvestSettled.reason));
+        } else {
+          setHarvestData(prev => prev?.selected_key === resolvedKey ? prev : null);
+          if (harvestSettled.status === 'rejected') setHarvestError(String(harvestSettled.reason));
         }
       } catch (err) {
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
         setError(String(err));
       } finally {
         if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
@@ -307,6 +361,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     (nextKey: string) => {
       setPendingClearTarget(null);
       setPendingRemoveUidTarget(null);
+      manualAccountRef.current = true;
+      setData(null);
+      setHarvestData(null);
       selectedAccountKeyRef.current = nextKey;
       setSelectedAccountKey(nextKey);
       // 只记录用户显式选择，加载时自动解析的账号不作为 Bot 的持久回退。
@@ -426,18 +483,26 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     const refresh = () => { if (!disposed) void loadStats(true); };
     const fishing = watchJournal('fishing-stats-changed', refresh);
     const harvest = watchJournal('harvest-stats-changed', refresh);
+    // The WebSocket immediately replays its current status on subscription.
+    let offline = false;
+    const reconnect = tauriRuntime ? undefined : onConnectionStatus(connected => {
+      if (connected && offline) refresh();
+      offline = !connected;
+    });
     return () => {
       disposed = true;
       requestSeqRef.current++;
       background.current = { busy: false, pending: false };
       fishing();
       harvest();
+      reconnect?.();
     };
-  }, [loadStats]);
+  }, [loadStats, tauriRuntime]);
 
   useEffect(() => {
     if (prevMultiAccountStatsRef.current === multiAccountStats) return;
     prevMultiAccountStatsRef.current = multiAccountStats;
+    manualAccountRef.current = false;
     const targetKey = multiAccountStats ? null : 'default';
     if (targetKey === null) rememberSelectedFishingAccountKey(null);
     selectedAccountKeyRef.current = targetKey;
@@ -445,15 +510,49 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     void loadStats(false, targetKey);
   }, [loadStats, multiAccountStats]);
 
-  // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
+  // An unchanged ledger may skip every React update, including across 06:00.
   useEffect(() => {
-    if (!liveActive) return;
-    const timer = window.setInterval(() => {
-      void loadStats(true);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [liveActive, loadStats]);
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleReset() {
+      const shifted = gameDay();
+      const now = shifted.getTime();
+      const next = shifted.setUTCHours(24, 0, 0, 0) - now;
+      timer = setTimeout(() => {
+        const day = petitServerDayKey();
+        if (day === todayKey) {
+          // Early timer or wall-clock adjustment: no state change will re-arm the effect.
+          scheduleReset();
+          return;
+        }
+        setTodayKey(day);
+        void loadStats(true);
+      }, next);
+    }
+    scheduleReset();
+    return () => clearTimeout(timer);
+  }, [todayKey, loadStats]);
 
+  // Let the existing journal queue merge stop retries, polls and commits.
+  const previousLive = useRef({ active: liveActive, run: liveRun });
+  useEffect(() => {
+    const previous = previousLive.current;
+    previousLive.current = { active: liveActive, run: liveRun };
+    const refresh = () => void loadStats(true);
+    const stopped = (previous.active && !liveActive) || (previous.run && !liveRun);
+    if (previous.active !== liveActive || previous.run !== liveRun) refresh();
+    const cancel = stopped ? scheduleSettlement(refresh) : undefined;
+    const timer = liveActive ? window.setInterval(() => {
+      if (!background.current.busy) refresh();
+    }, 5000) : undefined;
+    return () => {
+      cancel?.();
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [liveActive, liveRun, loadStats]);
+
+  const reportRun = manualAccountRef.current ? undefined : taskRun ?? (
+    residentRun && runSession(data?.stats.days[todayKey]?.sessions, residentRun) ? residentRun : undefined
+  );
   const totals = data?.stats?.totals;
   const totalCatches = totals?.total_catches ?? 0;
   const totalCasts = totals?.total_casts ?? 0;
@@ -996,6 +1095,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             <FishingReportPanel
               key={activeAccountKey}
               data={data}
+              runId={reportRun}
               expectedAccountKey={activeAccountKey}
               loading={loading}
               error={error}
