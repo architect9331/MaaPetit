@@ -16,9 +16,12 @@ fn main() -> Result<()> {
     );
     let action = args.next().context("missing scenario")?;
     if matches!(action.as_str(), "cadence" | "cadence60") {
-        return capture::cadence(&dir, if action == "cadence60" { 1 } else { 4 });
+        return capture::cadence(&dir, if action == "cadence60" { 1 } else { 4 }, false);
     }
-    if !matches!(action.as_str(), "symbols" | "export" | "timings") {
+    if action == "native" {
+        env::var_os("PROFILE_SYMBOLS").context("set PROFILE_SYMBOLS")?;
+        capture::cadence(&dir, 4, true)?;
+    } else if !matches!(action.as_str(), "symbols" | "export" | "timings") {
         capture::record(
             &dir,
             action.clone(),
@@ -37,7 +40,12 @@ fn main() -> Result<()> {
             &PathBuf::from(args.next().context("missing symbol cache directory")?),
         );
     }
-    let tid = frames::join(&run, &dir, &mut tl)?;
+    let native = run.scenario == "native";
+    let tid = if native {
+        None
+    } else {
+        Some(frames::join(&run, &dir, &mut tl)?)
+    };
     if action == "timings" {
         return Ok(());
     }
@@ -49,10 +57,13 @@ fn main() -> Result<()> {
         };
         etw::cpu(&run, &dir, &pdb, &mut tl)?;
         etw::graphics(&run, &dir, &mut tl)?;
-        js::attach(&run, &dir, tid, &mut tl)?;
+        if let Some(tid) = tid {
+            js::attach(&run, &dir, tid, &mut tl)?;
+        }
     }
+    frames::present_tracks(&dir, &run, &mut tl)?;
     for (t, w) in &run.inputs {
         tl.span("Input / SetWindowPos", *t, *t, format!("{w} px"));
     }
-    tl.write(&dir, run.start)
+    tl.write(&dir, run.start, native)
 }

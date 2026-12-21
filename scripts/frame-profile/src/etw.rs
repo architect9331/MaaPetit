@@ -176,6 +176,17 @@ pub fn cpu(run: &Run, dir: &Path, pdb: &Path, out: &mut Timeline) -> Result<()> 
     }
     let mut names = HashMap::new();
     for (module, addresses) in tables {
+        if module == "mxu.exe"
+            && let Some(exe) = std::env::var_os("PROFILE_APP")
+        {
+            let image = Path::new(&exe);
+            let local = image.with_extension("pdb");
+            crate::symbols::check(image, &local)?;
+            let table = symbols(image, &local, addresses.into_keys().collect())?;
+            eprintln!("mxu.exe: {} resolved addresses", table.len());
+            names.insert(module, table);
+            continue;
+        }
         let edge = module == "msedge.dll";
         let symbols_path = if edge {
             pdb.to_owned()

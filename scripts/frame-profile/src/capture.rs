@@ -201,22 +201,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     let sessions = if timing_only {
         None
     } else {
-        let cpu = Session::start(
-            "",
-            &["-on", "PROC_THREAD+LOADER+PROFILE", "-stackwalk", "Profile"],
-            &dir.join("cpu.etl"),
-        )?;
-        let dx = Session::start(
-            "MaaDx",
-            &[
-                "-start",
-                "MaaDx",
-                "-on",
-                "Microsoft-Windows-DxgKrnl:0xFFFF:5",
-            ],
-            &dir.join("gpu.etl"),
-        )?;
-        Some((cpu, dx))
+        Some(system_sessions(dir)?)
     };
     page.start(timing_only, stall_ms)?;
     let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
@@ -280,7 +265,7 @@ fn resize(window: &Window, scale: f64, isolated: bool, rate: u64) -> Result<Vec<
 }
 
 /// Measure display cadence without opening a WebView debugging port.
-pub fn cadence(dir: &Path, rate: u64) -> Result<()> {
+pub fn cadence(dir: &Path, rate: u64, native: bool) -> Result<()> {
     let target = Target::find()?;
     let window = Window::open(&target)?;
     // SAFETY: Window::open checked the process and window handle.
@@ -288,22 +273,47 @@ pub fn cadence(dir: &Path, rate: u64) -> Result<()> {
     ensure!(dpi != 0, "cannot determine window DPI");
     fs::create_dir(dir)?;
     let mut gpu = present(dir, "app", target.gpu, 8)?;
+    let sessions = native.then(|| system_sessions(dir)).transpose()?;
     sleep(Duration::from_millis(850));
     let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
     let start = now();
     let inputs = resize(&window, f64::from(dpi) / 96., false, rate)?;
     let run = Run {
-        timing_only: true,
+        timing_only: !native,
         stall_ms: None,
         target,
         epoch_us,
         start,
         end: now(),
-        scenario: format!("cadence{}", rate * 60),
+        scenario: if native {
+            "native".into()
+        } else {
+            format!("cadence{}", rate * 60)
+        },
         inputs,
     };
     drop(window);
+    drop(sessions);
     ensure!(gpu.wait()?.success(), "PresentMon failed");
     fs::write(dir.join("run.json"), serde_json::to_vec_pretty(&run)?)?;
     crate::frames::cadence(dir, &run)
+}
+
+fn system_sessions(dir: &Path) -> Result<(Session, Session)> {
+    let cpu = Session::start(
+        "",
+        &["-on", "PROC_THREAD+LOADER+PROFILE", "-stackwalk", "Profile"],
+        &dir.join("cpu.etl"),
+    )?;
+    let dx = Session::start(
+        "MaaDx",
+        &[
+            "-start",
+            "MaaDx",
+            "-on",
+            "Microsoft-Windows-DxgKrnl:0xFFFF:5",
+        ],
+        &dir.join("gpu.etl"),
+    )?;
+    Ok((cpu, dx))
 }

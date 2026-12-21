@@ -122,6 +122,34 @@ pub fn cadence(dir: &Path, run: &Run) -> Result<()> {
     Ok(())
 }
 
+/// Include every system display report, independent of Chromium frame linkage.
+pub fn present_tracks(dir: &Path, run: &Run, out: &mut Timeline) -> Result<()> {
+    let (presented, dropped) = load(&dir.join("app.csv"))?;
+    let mut times = Vec::new();
+    for p in presented {
+        if (run.start..=run.end).contains(&p.display()) {
+            times.push(p.display());
+            out.span("PresentMon / Submission", p.time(), p.time(), "Displayed");
+        }
+    }
+    for t in dropped {
+        if (run.start..=run.end).contains(&t) {
+            out.span("PresentMon / Submission", t, t, "Dropped");
+        }
+    }
+    times.sort_unstable();
+    times.dedup();
+    for pair in times.windows(2) {
+        let ms = (pair[1] - pair[0]) as f64 / 1000.;
+        out.span(
+            "PresentMon / Display interval",
+            pair[0],
+            pair[1],
+            format!("{ms:.2} ms"),
+        );
+    }
+    Ok(())
+}
 /// Adjacent physical display reports, including those without a Chromium link.
 /// A missed refresh can reflect both skipped submissions and a change in queue time.
 fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) -> Result<()> {

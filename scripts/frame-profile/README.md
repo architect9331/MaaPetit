@@ -97,3 +97,16 @@ cargo run --locked -- results/pressure cadence
 用完整混合栈分析高频缩放时，将上文 resize 换为 pressure。目标每秒 240 次同步请求，仍以 run.json 的实际输入时间为准。依赖、符号和调试端口同完整录制。完整录制会改变帧节奏，验证时另跑 cadence。
 
 对有尺寸输入的录制，intervals.csv 按 PresentMon 显示时刻输出相邻间隔，包括没有匹配 Chromium 的帧。interval_us = present_spacing_us + queue_delta_us。后者是两次从 Present 到显示所用时间的差，包含 GPU、桌面合成及刷新等待，不单指排队。dropped_between 统计两次 Present 之间同一 GPU 进程中被丢弃的提交。多个交换链同刻显示或提交顺序不明时留空。按 display_us 对齐 frames.csv，不能把缺少匹配当作掉帧。
+
+## 不开调试端口的系统 Profile
+
+使用与 pressure 相同的高频改宽序列，录制 PresentMon、ETW CPU 调用栈和 DxgKrnl DMA。无需重启现有开发窗口。沿用上面的 PRESENTMON、PROFILE_SYMBOLS 和采集权限设置。
+
+```powershell
+$env:PROFILE_APP = (Get-Process mxu).Path
+cargo run --locked -- results/native-resize native
+```
+
+PROFILE_APP 可选，指向这次录制实际运行的 mxu.exe。分析器校验旁边的 mxu.pdb 与 EXE 的 CodeView GUID 后解析 Rust 函数。重新编译后导出旧 ETL 时请指定原始版本，不确定时移除该环境变量。GUI 提权运行时在同等权限的终端获取路径。该变量也适用于完整混合栈录制。
+
+native 输出 profile.perfetto-trace、app.csv、intervals.csv 和 run.json。它不包含 Chromium 内部事件、V8 或桌面 Present，不能替代完整的 pressure 录制。ETL 可能包含其他进程和文件路径，请留在本机。

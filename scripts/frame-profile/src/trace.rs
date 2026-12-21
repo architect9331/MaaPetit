@@ -50,9 +50,13 @@ impl Timeline {
                 .push((start, end, label.into()));
         }
     }
-    pub fn write(mut self, dir: &Path, start: i64) -> Result<()> {
+    pub fn write(mut self, dir: &Path, start: i64, native: bool) -> Result<()> {
         let path = dir.join("profile.perfetto-trace");
-        fs::copy(dir.join("webview.pftrace"), &path)?;
+        if !native {
+            fs::copy(dir.join("webview.pftrace"), &path)?;
+        } else {
+            File::create(&path)?;
+        }
         let mut sink = BufWriter::new(File::options().append(true).open(path)?);
         let mut packet = |ts: i64, fill: &dyn Fn(&mut Packet)| -> Result<()> {
             let mut bytes = Packet::default();
@@ -97,7 +101,7 @@ impl Timeline {
             p.msg(59, |m| {
                 m.msg(12, |v| {
                     v.msg(1, |b| {
-                        b.bytes(10, b"ETW CPU + V8");
+                        b.bytes(10, if native { b"ETW CPU" } else { b"ETW CPU + V8" });
                         b.uint(4, 1)
                     })
                 })
@@ -105,7 +109,7 @@ impl Timeline {
             p.msg(12, |m| {
                 m.msg(17, |s| {
                     s.uint(1, 1);
-                    s.bytes(2, b"Windows / V8")
+                    s.bytes(2, if native { b"Windows" } else { b"Windows / V8" })
                 });
                 m.msg(19, |s| {
                     s.uint(1, 1);
