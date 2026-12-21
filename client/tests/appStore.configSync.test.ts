@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const h = vi.hoisted(() => ({
 
 // Use real availability rules instead of the permissive Vitest stub for migration tests.
 vi.mock('@/utils/developerTasks', () => import('../src/utils/developerTasks'));
+vi.mock('@/types/pretasks', () => import('../src/types/pretasks'));
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => undefined),
@@ -553,6 +555,68 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     });
     useAppStore.getState().importConfig(remoteDeletedTab2, { preserveLocalState: true });
     expect(useAppStore.getState().activeInstanceId).toBe('tab-1');
+  });
+
+  it.each(['daily_reward', '__MXU_SLEEP__', '__MXU_PRETASK__prepare'])(
+    'keeps one-shot and panel state in the original flow when task IDs repeat (%s)',
+    (taskName) => {
+      useAppStore.setState({ projectInterface: { ...TEST_INTERFACE, pretask: { name: 'prepare', exec: 'prepare' } } });
+      const config = makeConfig();
+      for (const instance of config.instances) {
+        instance.tasks = [{ id: 'shared', taskName, enabled: false, expanded: false, optionValues: {} }];
+      }
+      const store = useAppStore.getState();
+      store.importConfig(config);
+      store.setTaskRunOnce('tab-1', 'shared', true);
+      store.toggleTaskExpanded('tab-1', 'shared');
+      store.toggleOptionCollapsed('tab-1', 'shared', 'group');
+
+      config.instances.reverse();
+      config.instances[1].tasks[0].customName = 'Renamed';
+      store.importConfig(config, { preserveLocalState: true });
+
+      const [other, original] = useAppStore.getState().instances;
+      expect(filterTasksForRun(other.selectedTasks)).toEqual([]);
+      expect(other.selectedTasks[0].expanded).toBe(false);
+      expect(other.selectedTasks[0].collapsedOptions).toBeUndefined();
+      expect(filterTasksForRun(original.selectedTasks)).toMatchObject([{
+        taskName, customName: 'Renamed', runOnce: true, expanded: true, collapsedOptions: { group: true },
+      }]);
+    },
+  );
+
+  it('does not transfer a one-shot selection or panel state to a different task reusing the ID', () => {
+    const config = makeConfig();
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', 'task-1', true);
+    store.toggleOptionCollapsed('tab-1', 'task-1', 'old');
+    config.instances[0].tasks[0] = {
+      ...config.instances[1].tasks[0], id: 'task-1', enabled: false, collapsedOptions: { new: true },
+    };
+    store.importConfig(config, { preserveLocalState: true });
+
+    const tasks = useAppStore.getState().instances[0].selectedTasks;
+    expect(filterTasksForRun(tasks)).toEqual([]);
+    expect(tasks[0]).toMatchObject({ taskName: 'fishing_coastal', expanded: false, collapsedOptions: { new: true } });
+  });
+
+  it('preserves the same start_game task through a legacy name migration only on hot sync', () => {
+    useAppStore.setState({
+      projectInterface: { ...TEST_INTERFACE, task: [...TEST_INTERFACE.task, { name: 'start_game', entry: 'Start' }] },
+    });
+    const config = makeConfig();
+    const task = config.instances[0].tasks[0];
+    task.taskName = 'start_game';
+    task.enabled = false;
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', task.id, true);
+    task.taskName = '__MXU_PRETASK__start_game_macos';
+    store.importConfig(config, { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].selectedTasks[0]).toMatchObject({ taskName: 'start_game', runOnce: true });
+    store.importConfig(config);
+    expect(filterTasksForRun(useAppStore.getState().instances[0].selectedTasks)).toEqual([]);
   });
 
   it('isolates WebUI tab switching into localStorage without triggering backend config saves', async () => {
