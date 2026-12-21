@@ -1714,8 +1714,6 @@ export default {
     openConfigDir: 'Mở thư mục cấu hình',
     openLogDir: 'Mở thư mục nhật ký',
     exportLogs: 'Xuất nhật ký',
-    exportLogsHint:
-      'ZIP nhật ký (tối đa 24,5 MB) không chứa ảnh chụp, sổ tài khoản hoặc tệp kết xuất sự cố. Kiểm tra thông tin cá nhân trước khi chia sẻ.',
     exportingLogs: 'Đang xuất nhật ký...',
     logsExported: 'Đã xuất nhật ký',
     exportLogsFailed: 'Xuất nhật ký thất bại',
@@ -1778,7 +1776,6 @@ export default {
     context: "Nhật ký quanh thời điểm lỗi",
     moreLogs: "Báo cáo chứa {{report}} mục. Xem đủ {{total}} mục trong tệp ZIP",
     diagnostics: "Kèm chẩn đoán đầy đủ",
-    diagnosticsHint: 'Chỉ chọn khi được yêu cầu. Kiểm tra nhật ký tác vụ khác trước khi chia sẻ.',
     largeZip: "Đã lưu ZIP. Tệp vượt giới hạn 25 MB của GitHub. Hãy đính kèm chẩn đoán và ảnh chụp riêng.",
     diagnosticsFailed: "Không xuất được ZIP kèm chẩn đoán. Hãy kiểm tra nhật ký và vị trí lưu, hoặc thử lại không kèm chẩn đoán.",
     addImage: "Thêm ảnh chụp",

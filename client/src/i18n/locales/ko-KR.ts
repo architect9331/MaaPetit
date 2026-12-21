@@ -1705,7 +1705,7 @@ export default {
     openLogDir: '로그 폴더 열기',
     exportLogs: '로그 내보내기',
     exportLogsHint:
-      '로그 ZIP(최대 24.5 MB)에는 스크린샷, 계정 기록, 크래시 덤프가 포함되지 않습니다. 공유 전 개인 정보를 확인하세요.',
+      '로그 ZIP(최대 24.5 MB)에 오류 또는 디버그 스크린샷이 최대 3장 포함될 수 있습니다. 오른쪽 아래 UID 영역은 자동으로 가려집니다. 공유 전에 다른 개인 정보를 확인하세요.',
     exportingLogs: '로그 내보내는 중...',
     logsExported: '로그를 내보냈습니다',
     exportLogsFailed: '로그 내보내기 실패',
@@ -1766,7 +1766,7 @@ export default {
     context: '실패 전후 로그',
     moreLogs: '보고서에 {{report}}개 포함. ZIP의 전체 로그 {{total}}개 확인',
     diagnostics: '전체 진단 파일 첨부',
-    diagnosticsHint: '개발자 요청 시에만 선택하세요. 공유 전 다른 작업의 로그를 확인하세요.',
+    diagnosticsHint: '다른 작업의 로그와 UID 영역을 가린 스크린샷이 포함될 수 있습니다. 공유 전에 확인하세요.',
     largeZip: '저장된 ZIP이 GitHub의 25 MB 제한을 초과합니다. 진단 파일과 스크린샷을 따로 첨부하세요.',
     diagnosticsFailed: '진단 파일이 포함된 ZIP을 저장하지 못했습니다. 로그와 저장 위치를 확인하거나 선택을 해제하고 다시 시도하세요.',
     addImage: '스크린샷 추가',

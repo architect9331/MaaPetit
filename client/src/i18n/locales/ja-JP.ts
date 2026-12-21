@@ -1711,7 +1711,7 @@ export default {
     openLogDir: 'ログフォルダを開く',
     exportLogs: 'ログをエクスポート',
     exportLogsHint:
-      'ログ ZIP（最大 24.5 MB）にはスクリーンショット、アカウント台帳、クラッシュダンプは含まれません。共有前に個人情報がないか確認してください。',
+      'ログ ZIP（最大 24.5 MB）にはエラーやデバッグの画像を最大3枚含みます。右下の UID 領域は自動で隠します。共有前にほかの個人情報を確認してください。',
     exportingLogs: 'ログをエクスポート中...',
     logsExported: 'ログをエクスポートしました',
     exportLogsFailed: 'ログのエクスポートに失敗しました',
@@ -1772,7 +1772,7 @@ export default {
     context: '失敗前後のログ',
     moreLogs: '報告は {{report}} 件。ZIP に含まれる全 {{total}} 件を確認',
     diagnostics: '完全な診断ファイルを添付',
-    diagnosticsHint: '依頼された場合のみ選択し、共有前に他のタスクのログを確認してください。',
+    diagnosticsHint: '他のタスクのログや UID 領域を隠した画像が含まれる場合があります。共有前に確認してください。',
     largeZip: '保存した ZIP は GitHub の 25 MB 制限を超えています。診断ファイルと画像を分けて添付してください。',
     diagnosticsFailed: '診断付き ZIP を保存できません。ログと保存先を確認するか、チェックを外して再試行してください。',
     addImage: '画像を追加',
