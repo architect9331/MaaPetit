@@ -69,7 +69,9 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
   }),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement('div', { 'aria-label': props.ariaLabel, 'data-mock-value': props.value },
-      props.options.map((option) => React.createElement('span', { key: option.value }, option.label))),
+      props.options.map((option) => React.createElement('button', {
+        key: option.value, onClick: () => props.onChange(option.value),
+      }, option.label))),
 }));
 vi.mock('@/components/ConfirmDialog', () => ({
   ConfirmDialog: (props: {
@@ -365,6 +367,61 @@ describe('TaskStatsPage background reads', () => {
 });
 
 describe('TaskStatsPage navigation', () => {
+  it('keeps account choices through a failed switch without exposing the previous ledger', async () => {
+    fixture.accounts.push({ key: 'CN:200000002', uid: '200000002', label: 'UID 200000002', days_count: 1 });
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    const next = 'UID 200***002（1 天）';
+    const exportButton = () => buttonByText(dom, '导出')!;
+    expect(exportButton().matches(':disabled')).toBe(false);
+    let reject!: (error: Error) => void;
+    const pending = new Promise((_, fail) => { reject = fail; });
+    invokeMock.mockClear().mockReturnValueOnce(pending).mockReturnValueOnce(pending);
+    await React.act(async () => buttonByText(dom, next)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:200000002' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'CN:200000002' });
+    expect(buttonByText(dom, previous)).toBeDefined();
+    expect(exportButton().matches(':disabled')).toBe(true);
+
+    await React.act(async () => reject(new Error('offline')));
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain('200000002');
+    expect(exportButton().matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+    expect(buttonByName(dom, '移除 UID')).toBeUndefined();
+    expect(buttonByName(dom, '清空统计')!.matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+
+    fixture.accounts = fixture.accounts.slice(0, 2);
+    await React.act(async () => buttonByText(dom, previous)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+    expect(exportButton().matches(':disabled')).toBe(false);
+
+    // A later partial refresh must not revive choices removed by the successful read.
+    const fallback = { selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} } };
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(fallback);
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+  });
+
+  it('retains choices known only to the failed ledger until it responds again', async () => {
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} },
+    });
+    await React.act(async () => buttonByText(dom, '默认记录（5 天）')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(buttonByText(dom, previous)).toBeDefined();
+    fixture.accounts = [];
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(previous);
+  });
+
   it('restores both tab levels on a new window, independent of locale and layout', async () => {
     const saved = new Map<string, string>();
     const storage = {
