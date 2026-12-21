@@ -12,6 +12,7 @@ import { SwitchButton } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { TaskSettingsSection } from '@/components/settings/game/TaskSettingsSection';
 
 export function OverlaySection() {
   const show = useSettingMatch();
@@ -633,6 +634,11 @@ export function OverlaySection() {
             </div>
           </div>
         </DesktopOnlyWrapper>
+        {/* 盖住游戏右下角 UID 的桌面浮窗（Windows），开关和样式来自 options/Runtime.json 的 uid_cover 组。
+            设置存在后端配置里，局域网 WebUI 也能改，所以不放进上面的「仅桌面端」遮罩里 */}
+        <div className="border-t border-border empty:hidden">
+          <TaskSettingsSection sectionNames={['uid_cover']} embedded />
+        </div>
       </div>
     </section>
   );

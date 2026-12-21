@@ -145,7 +145,7 @@ describe('community market localisation', () => {
   });
 
   it('classifies exact localized item lookups vs broad category keywords across locales', () => {
-    // Broad words have many partial matches and no single exact match -> catalog browse on Glenn's Shop.
+    // Broad words have many partial matches and no single exact match -> catalog browse on Glenn's Goods.
     const broadVi = resolveLocalizedMarketSearch('ghế', 'vi-VN');
     expect(broadVi.partialCount).toBeGreaterThan(10);
     expect(resolvePrimaryChineseSearch('ghế', 'vi-VN')).toBeNull();

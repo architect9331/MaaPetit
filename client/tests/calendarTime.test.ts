@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import i18n from '@/i18n';
+import { cropMarketWindowInfo, dailyResetDuration, nextDailyResetCountdown, petitServerDayKey } from '@/stores/accountStateStore';
+import { describe, expect, it } from 'vitest';
 import { monthGrid, nextMinute, shiftDay, shiftMonth, validReminder } from '@/utils/calendarTime';
 
 describe('local reminder calendar', () => {
@@ -25,68 +27,31 @@ describe('local reminder calendar', () => {
     expect(validReminder('2027-02-29T10:00', now)).toBe(false);
     expect(validReminder('', now)).toBe(false);
   });
+});
 
-  it('ignores defaultPrevented Tab events in useModalFocusTrap so portal pickers keep focus', async () => {
-    const listeners: Record<string, ((event: unknown) => void)[]> = {};
-    const focusBtn = vi.fn();
-    const firstBtn = {
-      focus: focusBtn,
-      tabIndex: 0,
-      matches: () => false,
-      closest: () => null,
-      hasAttribute: () => false,
-      getAttribute: () => null,
-      offsetParent: {},
-      getClientRects: () => [{}],
-    } as unknown as HTMLElement;
-    const container = {
-      contains: () => false,
-      querySelectorAll: () => [firstBtn],
-    } as unknown as HTMLElement;
-    const prevDoc = globalThis.document;
-    vi.stubGlobal('document', {
-      activeElement: null,
-      addEventListener: (type: string, fn: (e: unknown) => void) => {
-        (listeners[type] ??= []).push(fn);
-      },
-      removeEventListener: vi.fn(),
-    });
-    const cleanups: (() => void)[] = [];
-    vi.resetModules();
-    vi.doMock('react', async (orig) => {
-      const actual = await orig<typeof import('react')>();
-      const runEffect = (fn: () => void | (() => void)) => {
-        const cleanup = fn();
-        if (typeof cleanup === 'function') cleanups.push(cleanup);
-      };
-      return {
-        ...actual,
-        useEffect: runEffect,
-        useLayoutEffect: runEffect,
-        useRef: (v: unknown) => ({ current: v }),
-        useCallback: <T>(fn: T) => fn,
-      };
-    });
-    try {
-      const { useModalFocusTrap } = await import('@/components/ui/Modal');
-      useModalFocusTrap({ active: true, containerRef: { current: container }, onEscape: vi.fn() });
-      const handler = listeners.keydown?.[0];
-      expect(handler).toBeTypeOf('function');
-      focusBtn.mockClear();
+describe('game server clock', () => {
+  it.each([
+    ['us', '2026-07-01T11:00:00Z'],
+    ['eu', '2026-07-01T05:00:00Z'],
+    ['asia', '2026-06-30T22:00:00Z'],
+    ['cht', '2026-06-30T22:00:00Z'],
+    ['cn', '2026-06-30T22:00:00Z'],
+  ] as const)('rolls over at 06:00 on %s', (server, instant) => {
+    const reset = Date.parse(instant);
+    expect(petitServerDayKey(reset - 1, server)).toBe('2026-06-30');
+    expect(petitServerDayKey(reset, server)).toBe('2026-07-01');
+    expect(dailyResetDuration(reset - 60000, server)).toEqual({ hours: 0, minutes: 1 });
+    expect(dailyResetDuration(reset, server)).toEqual({ hours: 24, minutes: 0 });
+    expect(dailyResetDuration(reset + 60000, server)).toEqual({ hours: 23, minutes: 59 });
+    expect(nextDailyResetCountdown(reset - 60000, server)).toBe(i18n.t('quickAssist.countdownM', { minutes: 1 }));
+    expect(nextDailyResetCountdown(reset, server)).toBe(i18n.t('quickAssist.countdownHM', { hours: 24, minutes: '00' }));
+    expect(nextDailyResetCountdown(reset + 60000, server)).toBe(i18n.t('quickAssist.countdownHM', { hours: 23, minutes: '59' }));
+  });
 
-      const preventedTab = { key: 'Tab', defaultPrevented: true, shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-      handler(preventedTab);
-      expect(preventedTab.preventDefault).not.toHaveBeenCalled();
-      expect(focusBtn).not.toHaveBeenCalled();
-
-      const normalTab = { key: 'Tab', defaultPrevented: false, shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-      handler(normalTab);
-      expect(normalTab.preventDefault).toHaveBeenCalledTimes(1);
-      expect(focusBtn).toHaveBeenCalledTimes(1);
-    } finally {
-      while (cleanups.length > 0) cleanups.pop()?.();
-      vi.doUnmock('react');
-      vi.stubGlobal('document', prevDoc);
-    }
+  it('uses the selected clock for crop price windows', () => {
+    const now = Date.parse('2026-12-18T12:00:00Z');
+    expect(cropMarketWindowInfo(now, 'us').label).toBe(i18n.t('quickAssist.marketMorning'));
+    expect(cropMarketWindowInfo(now, 'eu').label).toBe(i18n.t('quickAssist.marketMidday'));
+    expect(cropMarketWindowInfo(now, 'cn').label).toBe(i18n.t('quickAssist.marketEvening'));
   });
 });

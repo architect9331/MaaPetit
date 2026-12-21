@@ -13,7 +13,7 @@ from maapetit.agent.daily.runtime import Runtime, RESOURCE
 from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT, hud_point, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.mac.controller import MacController
-from maapetit.agent.ort_ctypes import create_ort_session
+from maapetit.agent.ort_ctypes import DmlCacheKey, _dml_enabled, create_ort_session, dml_cache_key
 from maapetit.agent.mac.star_clipboard import ClipboardNotice, MacTextClipboard
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.visit_status import has_visit_skip_prompt, star_visit_rejection, visit_status_text
@@ -21,16 +21,12 @@ from maapetit.agent.zh_text import normalize_zh_ocr
 
 type Point = tuple[int, int]
 
-_RETURN_HOME_ROI = (740, 43, 155, 57)
+_RETURN_HOME_ROI = (710, 0, 220, 88)
 
 
 def _viewport(rt: Runtime) -> GameViewport:
     viewport = getattr(rt, "frame_viewport", None)
     return viewport if isinstance(viewport, GameViewport) else REFERENCE_VIEWPORT
-
-
-def _home_roi(rt: Runtime) -> tuple[int, int, int, int]:
-    return _viewport(rt).anchor_roi(_RETURN_HOME_ROI)
 
 
 def normalize_code(value: object) -> str:
@@ -48,6 +44,46 @@ def normalize_code(value: object) -> str:
 def _template(name: str) -> Frame:
     path = RESOURCE / "image/ui" / (name + ".png")
     return cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+@lru_cache(maxsize=1)
+def _door_template() -> tuple[Frame, Frame]:
+    path = RESOURCE / "image/ui/return_home.png"
+    image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)
+    # Ignore the sky around the door. The backdrop changes by planet and time of day.
+    return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY), image[:, :, 3].copy()
+
+
+def return_home_icon(rt: Runtime, frame: Frame | None) -> Point | None:
+    """Return the centre of the right-anchored door and arrow in normalized coordinates."""
+    if frame is None or not frame.size:
+        return None
+    view = _viewport(rt)
+    x, y, w, h = view.hud_roi(_RETURN_HOME_ROI)
+    area = frame[y:y+h, x:x+w]
+    if not area.size:
+        return None
+    gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
+    # Template captured on 16:10: normalization compresses its height to 90%.
+    # On ultrawide screens the right-anchored HUD is compressed horizontally.
+    template, mask = _door_template()
+    best, point = .82, None
+    for sy in dict.fromkeys((view.vertical_scale / .9, 1.0)):
+        tile = cv2.resize(template, None, fx=view.horizontal_scale, fy=sy)
+        th, tw = tile.shape
+        if th > gray.shape[0] or tw > gray.shape[1]:
+            continue
+        valid = cv2.resize(mask, (tw, th), interpolation=cv2.INTER_NEAREST)
+        scores = cv2.matchTemplate(gray, tile, cv2.TM_CCOEFF_NORMED, mask=valid)
+        # Masked normalized correlation can be non-finite on constant regions.
+        scores[~np.isfinite(scores) | (scores > 1.001)] = 0
+        _, score, _, (dx, dy) = cv2.minMaxLoc(scores)
+        if score > best:
+            # Correlation alone also accepts a dimmed HUD behind a modal.
+            candidate = gray[dy:dy+th, dx:dx+tw]
+            if cv2.mean(candidate, mask=valid)[0] >= 125:
+                best, point = score, (x + dx + tw // 2, y + dy + th // 2)
+    return point
 
 
 def match(gray: Frame, name: str, roi: tuple[int, int, int, int], *, invert: bool = False) -> Point | None:
@@ -125,7 +161,7 @@ def filled_cells(frame: Frame, paste: Point, visit: Point) -> int:
 
 
 @lru_cache(maxsize=1)
-def _local_ocr():
+def _local_ocr(_selection: DmlCacheKey):
     folder = RESOURCE / "model/ocr"
     keys = [""] + (folder / "keys.txt").read_text(encoding="utf8").splitlines() + [" "]
     return create_ort_session(
@@ -151,7 +187,7 @@ def _matches_target(cells: list[Frame], code: str) -> bool:
 def _read_label(line: Frame) -> str:
     """Recognize a single grayscale line locally, without logging private text."""
     try:
-        model, keys = _local_ocr()
+        model, keys = _local_ocr(dml_cache_key(_dml_enabled()))
         if model is None:
             return ""
         width = round(line.shape[1] * 48 / line.shape[0])
@@ -208,9 +244,7 @@ def _multiplayer_entry(rt: Runtime, frame: Frame, gray: Frame) -> Point | None:
     if icon:
         return icon
     # A host's planet replaces the icon, but the button stays beside the phone.
-    # Reuse _RETURN_HOME_ROI so layouts without an F1 event slot or 16:10 scaling still match.
-    home = rt.find_text("回家", roi=_RETURN_HOME_ROI, anchor="hud", frame=frame, exact=True)
-    if home and home.score >= .80:
+    if return_home_icon(rt, frame) is not None:
         return hud_point(rt, 130, 40)
     # Esc alone is also present on menus. Require the phone's latency readout.
     hits = rt.ocr(roi=(0, 0, 300, 155), anchor="hud", frame=frame)
@@ -221,7 +255,7 @@ def _multiplayer_entry(rt: Runtime, frame: Frame, gray: Frame) -> Point | None:
 
 
 def open_panel(rt: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> Frame | None:
-    # Glen Shop's multiplayer path, but never select My Star Code or change access.
+    # Glenn's Goods multiplayer path, but never select My Star Code or change access.
     stage = 0
     escapes = 0
     for _ in range(13):
@@ -528,7 +562,7 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
     while not expired() and not rt.stopped:
         frame = rt.capture()
         # Mask the full code row (including scaled layouts) before invoking Maa OCR.
-        # Toasts, the skip prompt and the return-home HUD are above this band.
+        # Toasts and the skip prompt are above this band.
         safe = frame.copy()
         safe[280:406, 365:930] = 0
         labels = [("".join(normalize_zh_ocr(hit.text).split()), hit) for hit in rt.ocr(frame=safe) if hit.score >= .65]
@@ -542,25 +576,22 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
         if not pending and re.search(r"(?:访问|拜访)请求已(?:发出|发送)|已发送(?:访问|拜访)请求", text):
             pending = True
             rt.log("星空码拜访：请求已发出，等待对方回应。", kind="waiting_response")
+        remaining = deadline - task_time.monotonic()
+        if remaining <= 0:
+            rt.log("星空码拜访：等待结果超时，未确认到达。请检查游戏提示，不重复请求。", kind="failure")
+            return False
         if panel(frame, _viewport(rt)) is None:
             if has_visit_skip_prompt(labels):
                 if not rt.press_key("Esc", post_delay=.65) or rt.stopped:
                     return False
                 rt.log("星空码拜访：已识别到达动画并跳过。", kind="success")
                 return True
-            # Some visits may go straight to the destination without a visible cutscene.
-            hx, hy, hw, hh = _home_roi(rt)
-            home = any(label.casefold() in {"回家", "returnhome", "gohome"} and hx <= hit.center[0] < hx + hw and hy <= hit.center[1] < hy + hh
-                       for label, hit in labels)
-            home_frames = home_frames + 1 if home else 0
+            # The previous planet may still show its return-home icon while a request is pending.
+            home_frames = home_frames + 1 if return_home_icon(rt, frame) is not None else 0
             if home_frames >= 2:
-                rt.log("星空码拜访：已连续识别到回家入口。", kind="success")
+                rt.log("星空码拜访：已连续识别到回家图标。", kind="success")
                 return True
         else:
             home_frames = 0
-        remaining = deadline - task_time.monotonic()
-        if remaining <= 0:
-            rt.log("星空码拜访：等待结果超时，未确认到达。请检查游戏提示，不重复请求。", kind="failure")
-            return False
         rt.sleep(min(.30, remaining))
     return False

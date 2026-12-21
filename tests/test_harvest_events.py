@@ -1,0 +1,162 @@
+"""Contract shared with the Rust stdout reader; no game or live transport required."""
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from maapetit.agent import client_events as events, fishing_stats, harvest_stats
+from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+
+@pytest.fixture
+def lines(monkeypatch):
+    monkeypatch.setenv('PI_MAAPETIT_ACCOUNT_REF_KEY', 'test-run-only')
+    monkeypatch.setenv('PI_MAAPETIT_FISHING_STATS', '1')
+    messages = []
+
+    def capture(line):
+        assert line.startswith(events.HARVEST_SESSION_EVENT_PREFIX)
+        encoded = line.removeprefix(events.HARVEST_SESSION_EVENT_PREFIX)
+        assert len(encoded.encode()) <= 2048
+        messages.append(json.loads(encoded))
+
+    monkeypatch.setattr(events, '_write_event_line', capture)
+    return messages
+
+
+def test_python_and_rust_share_wire_fixture(lines, monkeypatch):
+    expected = json.loads((Path(__file__).parent / 'fixtures/harvest_commit.json').read_text(encoding='utf-8'))
+    entry = dict(expected['data']['stats'], session_id='coastal-0123456789', revision=101, status='running')
+    entry.update(fish={'test': 3}, last_catch={'name': 'private OCR text'}, meta={'secret': 'never forward'})
+    for _ in range(2):
+        events.emit_harvest_session_committed(entry, account_key='default', day_key='2026-12-20')
+    for message in lines:
+        assert datetime.fromisoformat(message['occurred_at']).tzinfo is not None
+        assert {**message, 'occurred_at': expected['occurred_at']} == expected
+    assert len(lines) == 2
+    monkeypatch.delenv('PI_MAAPETIT_ACCOUNT_REF_KEY')
+    events.emit_harvest_session_committed(entry, account_key='default', day_key='2026-12-20')
+    assert len(lines) == 2  # old host: no unrecognized stdout lines
+
+
+@pytest.mark.parametrize('mode', ['coastal', 'bazaar_bridge', 'inland_lake', 'assist', 'spot', 'shore', 'insect'])
+def test_commit_after_failure_and_terminal_status(tmp_path, lines, mode):
+    if mode in ('insect', 'shore'):
+        tracker = harvest_stats.HarvestSessionTracker(mode, root=tmp_path)
+        module = harvest_stats
+    else:
+        tracker = fishing_stats.FishingSessionTracker(mode, root=tmp_path)
+        module = fishing_stats
+    with patch.object(module, 'write_json', side_effect=OSError):
+        tracker.record_catch('test')
+    assert lines == []
+    assert tracker.flush(force=True)
+    assert tracker.flush(force=True)
+    assert tracker.upgrade_recent_catch('test', is_new=True)
+    assert tracker.finish(status='stopped')
+    assert not tracker.finish()
+    data = [msg['data'] for msg in lines]
+    assert [item['reason'] for item in data] == ['catch', 'progress', 'upgrade', 'finish']
+    assert [item['revision'] for item in data] == [1, 2, 3, 4]
+    assert all(item['scene'] == (mode if mode in ('shore', 'insect') else 'fish') for item in data)
+    assert all(item['stats']['catches'] == 1 for item in data)
+    assert data[-1]['stats']['new_catches'] == 1 and data[-1]['status'] == 'stopped'
+
+
+def test_sync_progress_actual_catch_and_rollover(tmp_path, lines):
+    before = datetime(2026, 12, 20, 5, 59, 59, tzinfo=SERVER_TIMEZONE)
+    with patch.object(fishing_stats.FishingSessionTracker, '_now_dt', return_value=before) as clock:
+        tracker = fishing_stats.FishingSessionTracker('coastal', root=tmp_path)
+        tracker.sync(casts=1)
+        assert tracker.flush(force=True)
+        tracker.sync(casts=2, catches=1)
+        assert tracker.flush(force=True)
+        clock.return_value = before + timedelta(seconds=2)
+        tracker.sync(casts=3, catches=2)
+        assert tracker.flush(force=True)
+    data = [msg['data'] for msg in lines]
+    assert [item['reason'] for item in data] == ['progress', 'catch', 'rollover', 'catch']
+    assert data[2]['session_id'] == data[1]['session_id'] != data[3]['session_id']
+    assert (data[2]['day_key'], data[3]['day_key']) == ('2026-12-19', '2026-12-20')
+    assert data[3]['revision'] == 1
+
+
+@pytest.mark.parametrize('scene', ['fish', 'shore'])
+def test_migrated_correction_uses_actual_owner_and_does_not_replay_on_closed_pipe(tmp_path, lines, scene):
+    def new(account):
+        if scene == 'fish':
+            return fishing_stats.FishingSessionTracker('assist', root=tmp_path, account_key=account)
+        return harvest_stats.HarvestSessionTracker('shore', root=tmp_path, account_key=account)
+
+    old = new('default')
+    old.record_catch('test')
+    assert old.finish()
+    current = new('CN:100000003')
+    current.record_catch('other')
+    args = dict(root=tmp_path, kind=scene, account_key='default', day_key=old.day_key,
+                session_id=old.session_id, name='test')
+    assert harvest_stats.amend_closed_catch(**args, is_new=True, is_radiant=False)
+    correction = lines[-1]['data']
+    assert correction['reason'] == 'correction' and correction['revision'] == 3
+    assert correction['session_id'] == old.session_id and correction['status'] == 'completed'
+    assert correction['account_ref'] == lines[-2]['data']['account_ref'] != lines[0]['data']['account_ref']
+    assert '100000003' not in json.dumps(lines) and 'test-run-only' not in json.dumps(lines)
+    with patch.object(events, '_write_event_line', side_effect=BrokenPipeError):
+        assert harvest_stats.amend_closed_catch(**args, is_new=False, is_radiant=True)
+        assert current.finish()
+    assert current.committed['status'] == 'completed'
+
+
+@pytest.mark.parametrize('scene', ['fish', 'shore', 'insect'])
+@pytest.mark.parametrize('operation', ['clear', 'delete'])
+def test_live_session_revision_survives_journal_reset(tmp_path, lines, scene, operation):
+    account = 'CN:100000003'
+    if scene == 'fish':
+        tracker = fishing_stats.FishingSessionTracker('assist', root=tmp_path, account_key=account)
+        path = fishing_stats.stats_path(tmp_path, account)
+    else:
+        tracker = harvest_stats.HarvestSessionTracker(scene, root=tmp_path, account_key=account)
+        path = harvest_stats.harvest_stats_path(tmp_path, account)
+    for _ in range(3):
+        tracker.record_catch('test')
+    if operation == 'delete':
+        path.unlink()
+    else:
+        doc = json.loads(path.read_text(encoding='utf-8'))
+        if scene == 'fish':
+            doc = fishing_stats._blank_ledger(account)
+        else:
+            doc['kinds'][scene] = harvest_stats._blank_kind_ledger()
+        path.write_text(json.dumps(doc), encoding='utf-8')
+    tracker.record_catch('next')
+    assert tracker.finish()
+    assert [event['data']['revision'] for event in lines] == [1, 2, 3, 4, 5]
+    assert len({event['event_id'] for event in lines}) == 5
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    ledger = doc if scene == 'fish' else doc['kinds'][scene]
+    [entry] = ledger['days'][tracker.day_key]['sessions']
+    assert entry['revision'] == 5 and entry['status'] == 'completed'
+
+
+@pytest.mark.parametrize('scene', ['fish', 'shore'])
+@pytest.mark.parametrize('bad_key', [123, 'CN:100000004'])
+def test_correction_uses_file_owner_not_untrusted_account_field(tmp_path, lines, scene, bad_key):
+    account = 'CN:100000003'
+    if scene == 'fish':
+        tracker = fishing_stats.FishingSessionTracker('assist', root=tmp_path, account_key=account)
+        path = fishing_stats.stats_path(tmp_path, account)
+    else:
+        tracker = harvest_stats.HarvestSessionTracker(scene, root=tmp_path, account_key=account)
+        path = harvest_stats.harvest_stats_path(tmp_path, account)
+    tracker.record_catch('test')
+    assert tracker.finish()
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    doc['account_key'] = bad_key
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    assert harvest_stats.amend_closed_catch(root=tmp_path, kind=scene, account_key=account,
+        day_key=tracker.day_key, session_id=tracker.session_id, name='test', is_radiant=True, is_new=False)
+    assert [event['data']['revision'] for event in lines] == [1, 2, 3]
+    assert lines[-1]['data']['account_ref'] == lines[0]['data']['account_ref']
+    assert lines[-1]['data']['stats']['radiant_catches'] == 1

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import re
 from typing import Any, Protocol
 
@@ -20,6 +20,7 @@ import numpy as np
 from maapetit.agent.creature_catalog import (
     CreatureEntry,
     CreatureKind,
+    is_known_non_creature_name,
     lookup_creature,
     match_english_creature_in_text,
     match_known_creature_at_tail,
@@ -110,6 +111,8 @@ class CreatureCatchObservation:
     is_radiant: bool = False
     is_new: bool = False
     source: str = "toast"
+    # Shared only with the short-lived dialogue match, never serialized.
+    origin: _RecentCatchRecord | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,38 @@ class _RecentCatchRecord:
     name: str
     radiant_marked: bool = False
     new_marked: bool = False
+    session_id: str | None = None
+    day_key: str = ""
+    account_key: str = field(default="", repr=False)
+
+
+def _clean_toast_line_text(raw_line: str) -> str:
+    """Strip gain verbs, quantity suffixes, and radiant tags from one left-side toast line."""
+    cleaned = _RADIANT_SUFFIX_RE.sub("", to_simplified(raw_line))
+    cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
+    cleaned = _TRAILING_QTY_RE.sub("", cleaned)
+    cleaned = _ENGLISH_RADIANT_LABEL_RE.sub("", cleaned)
+    cleaned = _TRAILING_QTY_RE.sub("", cleaned)
+    return _ENGLISH_GAIN_PREFIX_RE.sub("", cleaned).strip()
+
+
+def _is_known_non_creature_toast_line(raw_line: str) -> bool:
+    """Return True if a left-side gain toast line resolves to a known non-creature item or dish."""
+    text = str(raw_line or "").strip()
+    if not text:
+        return False
+    cleaned = _clean_toast_line_text(text)
+    if not cleaned or lookup_creature(cleaned) is not None:
+        return False
+    if is_known_non_creature_name(cleaned):
+        return True
+    compact = _NON_NAME_CHARS_RE.sub("", cleaned)
+    if compact and _CJK_RE.search(compact):
+        if lookup_creature(compact) is not None:
+            return False
+        if is_known_non_creature_name(compact):
+            return True
+    return False
 
 
 def _match_toast_line_to_creature(
@@ -139,29 +174,28 @@ def _match_toast_line_to_creature(
     if not text:
         return (None, False)
     is_radiant = is_radiant_catch_text((text,))
-    cleaned = _RADIANT_SUFFIX_RE.sub("", to_simplified(text))
-    cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
-    cleaned = _TRAILING_QTY_RE.sub("", cleaned)
-    cleaned = _ENGLISH_RADIANT_LABEL_RE.sub("", cleaned)
-    cleaned = _ENGLISH_GAIN_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = _clean_toast_line_text(text)
+    if not cleaned:
+        return (None, is_radiant)
 
     entry = lookup_creature(cleaned)
     if entry is not None:
         return (entry, is_radiant)
+    if is_known_non_creature_name(cleaned):
+        return (None, is_radiant)
 
     compact = _NON_NAME_CHARS_RE.sub("", cleaned)
     if compact and _CJK_RE.search(compact):
         entry = lookup_creature(compact)
         if entry is not None:
             return (entry, is_radiant)
+        if is_known_non_creature_name(compact):
+            return (None, is_radiant)
         if "%" not in text and "％" not in text and not any(ch.isdigit() for ch in compact):
             trunc = resolve_truncated_creature_name(compact, observed_rarity=observed_rarity)
             if trunc is not None:
                 return (trunc, is_radiant)
 
-    en_entry = match_english_creature_in_text(cleaned)
-    if en_entry is not None:
-        return (en_entry, is_radiant)
     return (None, is_radiant)
 
 
@@ -260,6 +294,14 @@ def extract_creature_toast_rows(
             if is_bottom:
                 bottom_raw = row_text_compact
 
+            # Reject the whole toast row when its full text is a known non-creature (crop, material,
+            # dish such as `海胆龙虾汤 x1`), preventing OCR-split parts (`海胆`) from false-matching.
+            if _is_known_non_creature_toast_line(row_text_compact) or (
+                row_text_spaced != row_text_compact
+                and _is_known_non_creature_toast_line(row_text_spaced)
+            ):
+                continue
+
             matched_entry: CreatureEntry | None = None
             row_radiant = is_radiant_catch_text(parts)
             for candidate_text in (row_text_compact, row_text_spaced, *parts):
@@ -338,6 +380,13 @@ def extract_creature_dialogue_info(texts: Iterable[str]) -> CreatureCatchObserva
     entry = match_known_creature_at_tail(catch_clause_core)
     if entry is None:
         entry = match_known_creature_in_text(catch_clause_core, prefer_rightmost=True)
+        if entry is not None:
+            body = catch_clause_core.rstrip("。！？!…，,、 \t\r\n\"'”’」』】》）)")
+            max_len = min(12, len(body))
+            for length in range(max_len, 1, -1):
+                tail = body[-length:]
+                if entry.name in tail and is_known_non_creature_name(tail):
+                    return None
     if entry is None:
         return None
 
@@ -425,8 +474,15 @@ class ResidentHarvestWatcher:
         self._recent_catches: list[_RecentCatchRecord] = []
         self._suppressed_fish: list[tuple[float, str | None]] = []
         self._last_dialogue_sig: Any = None
+        self._ambiguous_dialogue: tuple[str, str] | None = None
+        self._visible_dialogue: tuple[str, str, bool, bool] | None = None
         self._last_dialogue_event: tuple[float, str, bool, bool] | None = None
         self._last_toast_sig: _ToastSignature | None = None
+
+    def bind_session_account(self, session_id: str, account_key: str) -> None:
+        for record in self._recent_catches:
+            if record.session_id == session_id:
+                record.account_key = account_key
 
     def suppress_fish(self, fish_name: str | None, now: float) -> None:
         """Suppress passive fish counting briefly after `Assist_Fishing` already recorded a catch."""
@@ -451,6 +507,8 @@ class ResidentHarvestWatcher:
 
     def reset_dialogue_sig(self) -> None:
         self._last_dialogue_sig = None
+        self._ambiguous_dialogue = None
+        self._visible_dialogue = None
 
     def observe_toast(
         self,
@@ -563,7 +621,7 @@ class ResidentHarvestWatcher:
                     new_marked=obs.is_new,
                 )
             )
-            accepted.append(obs)
+            accepted.append(replace(obs, origin=self._recent_catches[-1]))
         return accepted
 
     def observe_dialogue(
@@ -612,6 +670,16 @@ class ResidentHarvestWatcher:
         if obs is None:
             return None
 
+        # The active dialogue loop re-reads one bubble. Expiring a toast cannot
+        # disambiguate its owner while that same bubble is still on screen.
+        identity = (obs.kind, obs.name)
+        if self._ambiguous_dialogue == identity:
+            return None
+        self._ambiguous_dialogue = None
+        content = (obs.kind, obs.name, obs.is_radiant, obs.is_new)
+        if self._visible_dialogue == content:
+            return None
+        self._visible_dialogue = content
         if obs.kind == "fish" and self._is_fish_suppressed(obs.name, now):
             return None
 
@@ -626,28 +694,34 @@ class ResidentHarvestWatcher:
                 return None
 
         # Check whether this creature was just logged via toast -> upgrade in-place without double count.
-        for rec in reversed(self._recent_catches):
-            if rec.kind == obs.kind and rec.name == obs.name:
-                need_radiant = obs.is_radiant and not rec.radiant_marked
-                need_new = obs.is_new and not rec.new_marked
-                self._last_dialogue_event = (now, obs.name, obs.is_radiant, obs.is_new)
-                if not need_radiant and not need_new:
-                    return None
-                if need_radiant:
-                    rec.radiant_marked = True
-                if need_new:
-                    rec.new_marked = True
-                return DialogueHarvestEvent(
-                    mode="upgrade",
-                    observation=CreatureCatchObservation(
-                        name=obs.name,
-                        kind=obs.kind,
-                        rarity=obs.rarity,
-                        is_radiant=need_radiant,
-                        is_new=need_new,
-                        source="dialogue",
-                    ),
-                )
+        matches = [rec for rec in self._recent_catches if rec.kind == obs.kind and rec.name == obs.name]
+        # A name shared by two recent sessions cannot identify the original catch.
+        if len({rec.session_id for rec in matches}) > 1:
+            self._ambiguous_dialogue = identity
+            return None
+        if matches:
+            rec = matches[-1]
+            need_radiant = obs.is_radiant and not rec.radiant_marked
+            need_new = obs.is_new and not rec.new_marked
+            self._last_dialogue_event = (now, obs.name, obs.is_radiant, obs.is_new)
+            if not need_radiant and not need_new:
+                return None
+            if need_radiant:
+                rec.radiant_marked = True
+            if need_new:
+                rec.new_marked = True
+            return DialogueHarvestEvent(
+                mode="upgrade",
+                observation=CreatureCatchObservation(
+                    name=obs.name,
+                    kind=obs.kind,
+                    rarity=obs.rarity,
+                    is_radiant=need_radiant,
+                    is_new=need_new,
+                    source="dialogue",
+                    origin=rec,
+                ),
+            )
 
         # Fallback: toast was missed/clipped, record directly from dialogue.
         self._last_dialogue_event = (now, obs.name, obs.is_radiant, obs.is_new)
@@ -661,4 +735,4 @@ class ResidentHarvestWatcher:
                 new_marked=obs.is_new,
             )
         )
-        return DialogueHarvestEvent(mode="record", observation=obs)
+        return DialogueHarvestEvent(mode="record", observation=replace(obs, origin=self._recent_catches[-1]))

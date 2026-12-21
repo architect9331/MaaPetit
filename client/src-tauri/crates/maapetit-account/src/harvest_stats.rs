@@ -326,6 +326,31 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_harvest_runs_keep_their_own_status_and_revision() {
+        let first = crate::track_fishing_run("harvest-a");
+        let _second = crate::track_fishing_run("harvest-b");
+        let doc = json!({
+            "schema_version": 1,
+            "kinds": {"shore": {"days": {"2026-12-13": {"sessions": [
+                {"status": "running", "revision": 5, "meta": {"maa_run_id": "harvest-a"}},
+                {"status": "running", "revision": 2, "meta": {"maa_run_id": "harvest-b"}}
+            ]}}}}
+        });
+        let path = "/kinds/shore/days/2026-12-13/sessions";
+        let live = normalize_doc(doc.clone(), "default");
+        let entries = live.pointer(path).unwrap();
+        assert_eq!(entries[0]["status"], "running");
+        assert_eq!(entries[1]["status"], "running");
+        drop(first);
+        let after = normalize_doc(doc, "default");
+        let entries = after.pointer(path).unwrap();
+        assert_eq!(entries[0]["status"], "interrupted");
+        assert_eq!(entries[0]["revision"], 5);
+        assert_eq!(entries[1]["status"], "running");
+        assert_eq!(entries[1]["revision"], 2);
+    }
+
+    #[test]
     fn normalizes_stale_running_sessions_independently_per_kind() {
         let root = temp_root("stale_running");
         let cn_path = root.join("config/harvest_stats/CN/100000001.json");

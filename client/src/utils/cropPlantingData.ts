@@ -1,6 +1,6 @@
 /**
  * 《星布谷地》（Petit Planet）农作物种植、68 种焕彩果王诱变、12 级种植路线、
- * 肥料桶 N-P-K 配比与格连菜市行情数据（核验自客户端官方配置表 ed.obb）。
+ * 肥料桶 N-P-K 配比与今日菜市行情数据（核验自客户端官方配置表 ed.obb）。
  */
 import type { FlowerColorId, FlowerFamilyId } from './flowerHybrid';
 

@@ -296,6 +296,48 @@ def replace_inventory(key: str, items: Mapping[str, list[int]], *, root: Path | 
     return record
 
 
+def consume_inventory(key: str, used: Mapping[str, Mapping[int, int]], *, root: Path | None = None) -> list[str]:
+    """Take what cooking used off one account's inventory, under the store lock.
+
+    ``used`` maps a material id to units by star level: 1 to 3 for a known level, 0 when the
+    level is not known, taken from the lowest level that has some. A count never goes below 0:
+    a known level short of what was used is set to 0 and nothing more is taken (the record was
+    older than the game). A material the inventory has no count for is left out and returned.
+    The inventory keeps its source and its read time: the counts are still the scan's, less what
+    this account cooked since."""
+    missing: list[str] = []
+    with _store_lock(root):
+        record = read_record(key, root)
+        inventory = record.get("inventory")
+        if not isinstance(inventory, dict) or not isinstance(inventory.get("items"), dict):
+            return list(used)
+        items = inventory["items"]
+        carried = inventory.get("carried")
+        carried = carried if isinstance(carried, dict) else {}
+        for material_id, by_level in used.items():
+            table = items if material_id in items else carried if material_id in carried else None
+            counts = _counts(table.get(material_id)) if table is not None else None
+            if table is None or counts is None:
+                missing.append(material_id)
+                continue
+            for level, units in sorted(by_level.items(), key=lambda pair: pair[0] == 0):
+                if level and len(counts) == MAX_STARS and 1 <= level <= MAX_STARS:
+                    counts[level - 1] = max(0, counts[level - 1] - units)
+                    continue
+                for index, have in enumerate(counts):
+                    take = min(units, have)
+                    counts[index] -= take
+                    units -= take
+            table[material_id] = counts
+        if len(missing) == len(used):
+            return missing  # nothing to take off: the record stays as it was, unwritten
+        record["updated_at"] = _now()
+        path = record_path(key, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, record)
+    return missing
+
+
 def read_collected(key: str, root: Path | None = None) -> Collected | None:
     """The account's collected ingredients, written by the client after 同步万象收藏; None when unknown."""
     try:
@@ -352,6 +394,33 @@ def apply_recipe_scan(key: str, unlocked: Mapping[str, int | None], locked: Iter
             raise CuisineRecordError("料理记录条目过多。")
         if cooking_level is not None:
             record["cooking_level"] = cooking_level
+        record["updated_at"] = stamp
+        path = record_path(key, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, record)
+    return record
+
+
+def mark_unlocked(key: str, names: Iterable[str], *, root: Path | None = None) -> dict[str, Any]:
+    """Record recipes the game was just seen to have learned (a first cook, or 开始烹饪 on the
+    selected card). A recorded tier of 入门 or above is kept; 待掌握 (never cooked) no longer
+    holds, so it becomes unknown. Everything else in the record stays untouched."""
+    names = list(dict.fromkeys(names))
+    if any(not _valid_recipe_id(name) for name in names):
+        raise CuisineRecordError("菜谱编号无效。")
+    with _store_lock(root):
+        record = read_record(key, root)
+        recipes = record.get("recipes")
+        if not isinstance(recipes, dict):
+            raise CuisineRecordError("料理记录格式无效。")
+        stamp = _now()
+        for name in names:
+            old = recipes.get(name)
+            tier = old.get("proficiency") if isinstance(old, dict) and old.get("state") == "unlocked" else None
+            tier = tier if tier in PROFICIENCY_LEVELS and tier != 0 else None
+            recipes[name] = {"state": "unlocked", "proficiency": tier, "source": "scan", "updated_at": stamp}
+        if len(recipes) > MAX_RECIPES:
+            raise CuisineRecordError("料理记录条目过多。")
         record["updated_at"] = stamp
         path = record_path(key, root)
         path.parent.mkdir(parents=True, exist_ok=True)

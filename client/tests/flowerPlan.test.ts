@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import {
   FLOWER_INVENTORY_KEY, getInventoryLayoutInputs, getParentStockUpdate, readInventory,
   syncParentDraft, updateFlowerStock,
 } from '@/utils/flowerBoard';
+import { SHOP_FLOWER_KEYS, withShopFlowers } from '@/utils/handbookFlowers';
 import {
   estimateYieldDistribution,
   evaluateGarden,
@@ -265,6 +267,19 @@ describe('parent quantities before solving', () => {
     expect(unchanged.affectsPlan).toBe(false);
     expect(unchanged.remaining).toBe(remaining);
     expect(draft).toEqual({ orange: 10, cream: 12, sky_blue: 0 });
+  });
+
+  it('keeps a typed trial count of a shop flower when a scan changes its stock: the trial takes it as unlimited', () => {
+    const shop = [...SHOP_FLOWER_KEYS][0];
+    const [family, color] = shop.split(':') as [FlowerFamilyId, FlowerColorId];
+    const before = { [shop]: 5 };
+    const after = { [shop]: 9 };
+    const draft = { [color]: 2 } as Partial<Record<FlowerColorId, number>>;
+    // The raw stock changed, so a raw comparison would drop the typed 2 ...
+    expect(syncParentDraft(family, [color], draft, before, after).remaining).toEqual({});
+    // ... but the trial sees a shop flower as unlimited either way, so the 2 stays.
+    const kept = syncParentDraft(family, [color], draft, withShopFlowers(before), withShopFlowers(after));
+    expect(kept).toEqual({ affectsPlan: false, remaining: draft });
   });
 
   it('caps the trial without truncating untouched inventory when saving a different parent', () => {

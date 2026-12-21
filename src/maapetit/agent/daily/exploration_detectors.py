@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import time as wall_time
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -213,7 +214,7 @@ class PickupDetector:
         self._f_tpl = self._load_bgr("interact_f.png")
         self._pickup_tpl = self._load_bgr("pickup_text.png")
         self._horizontal_scale_fn = horizontal_scale_fn
-        self._scaled_templates: dict[float, tuple[Frame | None, Frame | None]] = {}
+        self._scaled_templates: dict[tuple[float, float], tuple[Frame | None, Frame | None]] = {}
         self._exact_labels: tuple[str, ...] = ()
         self._blacklist: tuple[str, ...] = ()
         self._extra_whitelist: tuple[str, ...] = ()
@@ -233,17 +234,17 @@ class PickupDetector:
         except Exception:
             return 1.0
 
-    def _templates(self) -> tuple[Frame | None, Frame | None]:
-        """Templates re-baked for the current horizontal squeeze."""
+    def _templates(self, vertical_scale: float = 1.0) -> tuple[Frame | None, Frame | None]:
         scale = self._horizontal_scale()
-        cached = self._scaled_templates.get(scale)
+        key = (scale, vertical_scale)
+        cached = self._scaled_templates.get(key)
         if cached is not None:
             return cached
         pair = (
-            anisotropic_scale(self._f_tpl, scale_x=scale) if self._f_tpl is not None else None,
-            anisotropic_scale(self._pickup_tpl, scale_x=scale) if self._pickup_tpl is not None else None,
+            anisotropic_scale(self._f_tpl, scale_x=scale, scale_y=vertical_scale) if self._f_tpl is not None else None,
+            anisotropic_scale(self._pickup_tpl, scale_x=scale, scale_y=vertical_scale) if self._pickup_tpl is not None else None,
         )
-        self._scaled_templates[scale] = pair
+        self._scaled_templates[key] = pair
         return pair
 
     def configure_filter(
@@ -375,7 +376,34 @@ class PickupDetector:
             prev_box = box
         return pill_hits
 
+    @staticmethod
+    def _selected_pill_y(frame: Frame, h_scale: float, v_scale: float) -> int | None:
+        """Require a light key glyph next to the opaque row, never a lower pickup option."""
+        left, right = panel_x(860, h_scale), panel_x(1100, h_scale)
+        mask = cv2.inRange(frame[300:560, left:right], np.array([37, 41, 48]), np.array([48, 51, 59]))
+        rows = []
+        for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x, y, w, h = cv2.boundingRect(contour)
+            if x > 30 * h_scale or w < 100 * h_scale or not 32 * v_scale <= h <= 64 * v_scale:
+                continue
+            cy = 300 + y + h // 2
+            if not 340 <= cy <= 520 or cv2.contourArea(contour) < 0.75 * w * h:
+                continue
+            badge = frame[cy - 10:cy + 10, panel_x(830, h_scale):left + x]
+            glyph = np.all(badge >= [155, 170, 180], axis=2)
+            backing = cv2.inRange(badge, np.array([36, 50, 60]), np.array([80, 95, 105]))
+            if np.count_nonzero(glyph) >= 5 and np.count_nonzero(backing) >= 60 * h_scale * v_scale:
+                rows.append(cy)
+        return rows[0] if len(rows) == 1 else None
+
     def detect(self, frame: Frame, runtime: Runtime | None = None) -> PickupHit | None:
+        result = self.probe(frame, runtime)
+        return result if isinstance(result, PickupHit) else None
+
+    def probe(
+        self, frame: Frame, runtime: Runtime | None = None, *, allow_key_fallback: bool = False,
+    ) -> PickupHit | Literal["other"] | None:
+        """Return 'other' for a readable rejected label, None while the prompt is unresolved."""
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         if not self._exact_labels and not self._extra_whitelist:
@@ -384,17 +412,28 @@ class PickupDetector:
         fy = 445
         f_matched = False
         h_scale = self._horizontal_scale()
-        f_tpl, pickup_tpl = self._templates()
+        vertical = getattr(runtime, "capture_vertical_scale", 1.0)
+        v_scale = float(vertical) if isinstance(vertical, (int, float)) else 1.0
+        f_tpl, pickup_tpl = self._templates(v_scale)
         if f_tpl is not None:
             fx, fy0, fw, fh = INTERACT_F_ROI
             fx0 = panel_x(fx, h_scale)
             fx1 = max(fx0 + 1, panel_x(fx + fw, h_scale))
             sq_f, cc_f, _, ly = self._match_bgr(frame[fy0 : fy0 + fh, fx0:fx1], f_tpl)
-            if cc_f < INTERACT_F_CC_THRESHOLD or sq_f < INTERACT_F_SQ_THRESHOLD:
-                self.reset_cache()
+            if cc_f >= INTERACT_F_CC_THRESHOLD and sq_f >= INTERACT_F_SQ_THRESHOLD:
+                fy = fy0 + ly + f_tpl.shape[0] // 2
+                f_matched = True
+
+        if not f_matched:
+            self.reset_cache()
+            if allow_key_fallback:
+                selected = self._selected_pill_y(frame, h_scale, v_scale)
+                if selected is None:
+                    return None
+                fy = selected
+                pickup_tpl = None  # Require full-label OCR without a confirmed F.
+            elif f_tpl is not None:
                 return None
-            fy = fy0 + ly + f_tpl.shape[0] // 2
-            f_matched = True
 
         # Fast template path (<0.4ms) for bare `[F] 拾取` only; extended labels like `[F] 拾取雪球`
         # carry trailing cream ink inside the pill and must fall through to exact OCR evaluation.
@@ -415,19 +454,23 @@ class PickupDetector:
                 self.reset_cache()
                 return PickupHit("template", PICKUP_LABEL_PICK)
 
-        # Safe OCR fallback ONLY when `[F]` badge is confirmed and pill changed since last rejected prompt.
-        if f_matched and runtime is not None:
+        if (f_matched or allow_key_fallback) and runtime is not None:
             now = wall_time.monotonic()
             sig = self._pill_sig(frame, fy)
             if (
-                self._last_rejected_sig is not None
+                not allow_key_fallback
+                and self._last_rejected_sig is not None
                 and (now - self._last_rejected_at) < 1.5
                 and float(np.abs(sig - self._last_rejected_sig).mean()) < 4.5
             ):
                 return None
             ocr_y = max(0, fy - 24)
             ocr_h = min(48, 720 - ocr_y)
-            hits = runtime.ocr(roi=(875, ocr_y, 195, ocr_h), frame=frame)
+            roi = (875, ocr_y, 195, ocr_h)
+            if allow_key_fallback:
+                hits = runtime.ocr(roi=panel_roi(roi, h_scale), frame=frame, anchor="world")
+            else:
+                hits = runtime.ocr(roi=roi, frame=frame)
             row_hits = [
                 h
                 for h in hits
@@ -436,18 +479,15 @@ class PickupDetector:
             row_hits.sort(key=lambda h: h.box[0])
             pill_hits = self._pill_row_hits(row_hits)
             combined_label = _normalize_pickup_text("".join(h.text for h in pill_hits))
-            if combined_label and (
-                self.is_blacklisted(combined_label)
-                or any(self.is_blacklisted(h.text) for h in pill_hits)
+            if combined_label and self.is_whitelisted(combined_label) and not any(
+                self.is_blacklisted(h.text) for h in pill_hits
             ):
-                self._last_rejected_sig = sig
-                self._last_rejected_at = now
-                return None
-            if combined_label and self.is_whitelisted(combined_label):
                 self.reset_cache()
                 return PickupHit("ocr", combined_label)
             self._last_rejected_sig = sig
             self._last_rejected_at = now
+            if combined_label:
+                return "other"
         return None
 
 
@@ -748,7 +788,7 @@ class DialogueDetector:
 
         # 2. Standard charcoal choice pills (1-line and 2-line).
         # Tight tolerance (±5 around flat UI fill [42, 46, 53]) plus thin-bridge pruning keeps
-        # stacked choice pills cleanly separated from dark shaded 3D interiors (e.g. Glen's shop).
+        # stacked choice pills cleanly separated from dark shaded 3D interiors (e.g. Glenn's Goods).
         charcoal = ((np.abs(b - 42) <= 5) & (np.abs(g - 46) <= 5) & (np.abs(r - 53) <= 5)).astype(np.uint8)
         for x, y, w, h in cls._extract_pill_boxes(charcoal, min_h=min_h, max_h=max_h, min_w=min_w, min_row_px=min_row_px):
             patch = roi[y : y + h, x : x + w]

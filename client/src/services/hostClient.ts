@@ -15,7 +15,7 @@ export function command<T>(name: string, path: string, body?: Record<string, unk
   return apiPost<T>(path, body ?? {});
 }
 
-type CommitReceipt = SecretLockStatus & { revision: number };
+type CommitReceipt = SecretLockStatus & { revision: number; notificationChannelSlots?: number[] };
 
 export function commitConfig(body: Record<string, unknown>): Promise<CommitReceipt> {
   return isTauri() ? invoke('save_config', body) : apiPut('/config', body);

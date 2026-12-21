@@ -1,12 +1,12 @@
 use crate::{
-    automatic_targets::{Plan, Recipient, Target},
-    delivery,
-    delivery_history::{self, Source},
+    automatic_targets::{Plan, Recipient},
+    delivery::AutomaticDelivery,
+    delivery_history::Source,
 };
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, NotificationHost};
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -19,7 +19,10 @@ pub enum SubscriptionKind {
     StarOrder,
 }
 
+type Current = Arc<dyn Fn() -> bool + Send + Sync>;
+
 struct Pending {
+    current: Current,
     lifetime: Arc<()>,
     token: uuid::Uuid,
     request_id: uuid::Uuid,
@@ -31,21 +34,11 @@ struct Submission {
     plan: Plan,
     request_id: uuid::Uuid,
     source: Source,
-    lifetime: Weak<()>,
-    deadline: Instant,
-}
-
-impl Submission {
-    fn resolve(self, config: &AppConfigState) -> Vec<Target> {
-        // Cancelling or replacing this exact slot drops its sole owner.
-        self.plan.resolve(config, &config.snapshot(), move |_| {
-            self.lifetime.strong_count() > 0 && Instant::now() < self.deadline
-        })
-    }
+    current: Current,
 }
 
 #[derive(Default)]
-struct Plans(HashMap<SubscriptionKind, Pending>);
+struct Plans(HashMap<(NotificationHost, SubscriptionKind), Pending>);
 
 static PLANS: LazyLock<Mutex<Plans>> = LazyLock::new(Default::default);
 // Up to ten sequential lookups at 20s each, plus IPC and scheduling overhead.
@@ -70,17 +63,42 @@ pub fn begin_subscription_notification(
     config: &AppConfigState,
     kind: SubscriptionKind,
 ) -> Option<SubscriptionNotification> {
+    if kind == SubscriptionKind::StarOrder {
+        return None;
+    }
+    begin_current(config, kind, Arc::new(|| true))
+}
+
+pub fn begin_star_order(
+    config: &AppConfigState,
+    current: impl Fn() -> bool + Send + Sync + 'static,
+) -> Option<SubscriptionNotification> {
+    begin_current(config, SubscriptionKind::StarOrder, Arc::new(current))
+}
+
+fn begin_current(
+    config: &AppConfigState,
+    kind: SubscriptionKind,
+    current: Current,
+) -> Option<SubscriptionNotification> {
+    if !current() {
+        return None;
+    }
     let mut plans = PLANS.lock().ok()?;
     let time = Instant::now();
-    plans.0.retain(|_, pending| pending.deadline > time);
-    if plans.0.contains_key(&kind) {
+    let slot = (config.notification_host(), kind);
+    plans.0.retain(|(host, _), pending| {
+        host.is_open() && (host != &slot.0 || (pending.deadline > time && (pending.current)()))
+    });
+    if plans.0.contains_key(&slot) {
         return None;
     }
     let token = uuid::Uuid::new_v4();
     let request_id = uuid::Uuid::new_v4();
     plans.0.insert(
-        kind,
+        slot.clone(),
         Pending {
+            current,
             lifetime: Arc::new(()),
             token,
             request_id,
@@ -94,9 +112,13 @@ pub fn begin_subscription_notification(
     maapetit_notification::desktop::refresh_enabled();
     let captured = Plan::capture(config, &config.snapshot(), None);
     let mut plans = PLANS.lock().ok()?;
-    let pending = plans.0.get_mut(&kind).filter(|slot| slot.token == token)?;
-    let Some(plan) = captured.filter(|_| pending.deadline > Instant::now()) else {
-        plans.0.remove(&kind);
+    let pending = plans
+        .0
+        .get_mut(&slot)
+        .filter(|pending| pending.token == token)?;
+    let Some(plan) = captured.filter(|_| pending.deadline > Instant::now() && (pending.current)())
+    else {
+        plans.0.remove(&slot);
         return None;
     };
     let recipients = plan.recipients();
@@ -109,11 +131,17 @@ pub fn begin_subscription_notification(
 }
 
 impl Plans {
-    fn take(&mut self, token: uuid::Uuid, now: Instant) -> Option<Submission> {
-        let (kind, pending) = self
+    fn take(
+        &mut self,
+        config: &AppConfigState,
+        token: uuid::Uuid,
+        now: Instant,
+    ) -> Option<Submission> {
+        let owner = config.notification_host();
+        let ((_, kind), pending) = self
             .0
             .iter_mut()
-            .find(|(_, pending)| pending.token == token)?;
+            .find(|((host, _), pending)| *host == owner && pending.token == token)?;
         if pending.deadline <= now {
             return None;
         }
@@ -124,12 +152,18 @@ impl Plans {
             SubscriptionKind::VegetablePrice => Source::VegetablePrice,
             SubscriptionKind::StarOrder => Source::StarOrder,
         };
+        // Keep the original slot's lifetime and the producer's validity check.
+        // A replacement of the same kind never renews the old request.
+        let lifetime = Arc::downgrade(&pending.lifetime);
+        let deadline = pending.deadline;
+        let current = pending.current.clone();
         Some(Submission {
             plan,
             request_id: pending.request_id,
             source,
-            lifetime: Arc::downgrade(&pending.lifetime),
-            deadline: pending.deadline,
+            current: Arc::new(move || {
+                lifetime.strong_count() > 0 && Instant::now() < deadline && current()
+            }),
         })
     }
 }
@@ -148,27 +182,13 @@ pub async fn submit_subscription_notification(
 ) -> Vec<maapetit_notification::ChannelDeliveryResult> {
     let Some(submission) = uuid::Uuid::parse_str(token)
         .ok()
-        .and_then(|token| PLANS.lock().ok()?.take(token, Instant::now()))
+        .and_then(|token| PLANS.lock().ok()?.take(config, token, Instant::now()))
     else {
         return Vec::new();
     };
-    let (request_id, source) = (submission.request_id, submission.source);
-    let recipients = submission.plan.recipients();
-    let targets = submission.resolve(config);
-    delivery_history::track(
-        config,
-        request_id,
-        source,
-        None,
-        recipients.iter().map(|target| target.identity()),
-        async {
-            if targets.is_empty() || title.trim().is_empty() || body.trim().is_empty() {
-                return Vec::new();
-            }
-            delivery::dispatch(targets, title, body, None).await
-        },
-    )
-    .await
+    AutomaticDelivery::reserved(submission.plan, submission.source, submission.request_id)
+        .send_text(config, move |_| (submission.current)(), title, body)
+        .await
 }
 
 #[cfg(test)]
@@ -318,7 +338,8 @@ mod tests {
         // A separate slot allows the hourly reminder while a shopping lookup is pending.
         let shopping = begin_subscription_notification(&config, shopping).unwrap();
         let kind = serde_json::from_str::<SubscriptionKind>(r#""starOrder""#).unwrap();
-        let star = begin_subscription_notification(&config, kind).unwrap();
+        assert!(begin_subscription_notification(&config, kind).is_none());
+        let star = begin_star_order(&config, || true).unwrap();
         let title = "星订单已刷新";
         let body = "打开游戏查看本轮星订单。";
         let send =
@@ -338,11 +359,104 @@ mod tests {
         assert_eq!(receipt["channels"][0]["status"], "accepted");
         assert!(!history.to_string().contains(body));
         cancel_subscription_notification(&star.token);
+        let generation = Arc::new(());
+        let current = Arc::downgrade(&generation);
+        let stale = begin_star_order(&config, move || current.strong_count() > 0).unwrap();
+        drop(generation);
+        let _replacement = Arc::new(());
+        let results = submit_subscription_notification(
+            &config, &stale.token, title.into(), body.into(),
+        ).await;
+        assert!(results.is_empty());
+        cancel_subscription_notification(&stale.token);
         cancel_subscription_notification(&shopping.token);
+
+        // Invalid content is settled under the original request, without sending
+        // and without allowing a second claim after the producer changes its mind.
+        let blank =
+            begin_subscription_notification(&config, SubscriptionKind::VegetablePrice).unwrap();
+        for text in ["  ", body] {
+            assert!(
+                submit_subscription_notification(&config, &blank.token, title.into(), text.into())
+                    .await
+                    .is_empty()
+            );
+        }
+        cancel_subscription_notification(&blank.token);
+        assert!(rx.try_recv().is_err());
+        let history = serde_json::to_value(crate::notification_delivery_history(&config)).unwrap();
+        for (id, source) in [
+            (&stale.request_id, "starOrder"),
+            (&blank.request_id, "vegetablePrice"),
+        ] {
+            let mut entries = history["automatic"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry["requestId"] == *id);
+            let entry = entries.next().unwrap();
+            assert!(entries.next().is_none());
+            assert!(entry["finishedAt"].is_number());
+            assert_eq!(entry["source"], source);
+            assert_eq!(entry["channels"][0]["status"], "not_attempted");
+        }
 
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn same_kind_is_exclusive_only_for_the_host_that_owns_the_plan() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let open = |dir: &tempfile::TempDir| {
+            let host = AppConfigState::open(dir.path(), dir.path());
+            host.commit(0, json!({
+                "version":"1.0", "instances":[],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[{"id":"hook","type":"customWebhook","url":"http://127.0.0.1:1","body":"{}"}]
+                }}
+            })).unwrap();
+            host
+        };
+        let first = open(&a);
+        let second = open(&b);
+        let begin = |host: &AppConfigState| {
+            begin_subscription_notification(host, SubscriptionKind::VegetablePrice)
+        };
+        let original = begin(&first).unwrap();
+        assert!(begin(&first).is_none());
+        let other = begin(&second).expect("an independent host must have its own slot");
+        async fn claim(config: &AppConfigState, token: &str) {
+            // Blank text consumes the claim without any external delivery.
+            let results =
+                submit_subscription_notification(config, token, "title".into(), "".into()).await;
+            assert!(results.is_empty());
+        }
+        claim(&second, &original.token).await;
+        let history =
+            |config: &AppConfigState| serde_json::to_value(crate::notification_delivery_history(config)).unwrap();
+        assert_eq!(history(&second)["automatic"], json!([]));
+        claim(&first, &original.token).await;
+        assert_eq!(
+            history(&first)["automatic"][0]["requestId"],
+            original.request_id
+        );
+        let unclaimed =
+            begin_subscription_notification(&first, SubscriptionKind::Shopping).unwrap();
+        drop(first);
+        let reopened = AppConfigState::open(a.path(), a.path());
+        claim(&reopened, &unclaimed.token).await;
+        assert_eq!(history(&reopened)["automatic"].as_array().unwrap().len(), 1);
+        cancel_subscription_notification(&unclaimed.token);
+        let replacement = begin(&reopened).expect("old lease must not block a reopened host");
+        cancel_subscription_notification(&original.token);
+        assert!(begin(&reopened).is_none());
+        assert!(begin(&second).is_none());
+        cancel_subscription_notification(&other.token);
+        cancel_subscription_notification(&replacement.token);
     }
 
     #[tokio::test(start_paused = true)]
@@ -358,6 +472,7 @@ mod tests {
         })).unwrap();
         let time = Instant::now();
         let make_pending = || Pending {
+            current: Arc::new(|| true),
             lifetime: Arc::new(()),
             request_id: uuid::Uuid::new_v4(),
             token: uuid::Uuid::new_v4(),
@@ -367,32 +482,45 @@ mod tests {
         let shopping = make_pending();
         let price = make_pending();
         let (shopping_token, price_token) = (shopping.token, price.token);
+        let slot = |kind| (config.notification_host(), kind);
         let mut plans = Plans(HashMap::from([
-            (SubscriptionKind::Shopping, shopping),
-            (SubscriptionKind::VegetablePrice, price),
+            (slot(SubscriptionKind::Shopping), shopping),
+            (slot(SubscriptionKind::VegetablePrice), price),
         ]));
         // Ten sequential requests can each consume nearly 20 seconds.
         tokio::time::advance(Duration::from_secs(200)).await;
-        let first = plans.take(shopping_token, Instant::now()).unwrap();
-        assert!(plans.take(shopping_token, Instant::now()).is_none());
-        let targets = first.resolve(&config);
+        let first = plans.take(&config, shopping_token, Instant::now()).unwrap();
+        assert!(
+            plans
+                .take(&config, shopping_token, Instant::now())
+                .is_none()
+        );
+        let targets = first
+            .plan
+            .resolve(&config, &config.snapshot(), move |_| (first.current)());
         assert_eq!(targets.len(), 1);
         assert!(targets[0].1.try_start(|| true, || ()).is_some());
-        plans.0.remove(&SubscriptionKind::Shopping);
-        plans.0.insert(SubscriptionKind::Shopping, make_pending());
+        plans.0.remove(&slot(SubscriptionKind::Shopping));
+        plans
+            .0
+            .insert(slot(SubscriptionKind::Shopping), make_pending());
         assert!(targets[0].1.try_start(|| true, || ()).is_none());
-        assert!(plans.take(shopping_token, Instant::now()).is_none());
+        assert!(
+            plans
+                .take(&config, shopping_token, Instant::now())
+                .is_none()
+        );
         let star = make_pending();
         let star_token = star.token;
-        plans.0.insert(SubscriptionKind::StarOrder, star);
+        plans.0.insert(slot(SubscriptionKind::StarOrder), star);
         let tick = Duration::from_nanos(1);
         tokio::time::advance(PLAN_LIFETIME - Duration::from_secs(200) - tick).await;
-        assert!(plans.take(star_token, Instant::now()).is_some());
+        assert!(plans.take(&config, star_token, Instant::now()).is_some());
         tokio::time::advance(tick).await;
         assert_eq!(Instant::now(), time + PLAN_LIFETIME);
-        assert!(plans.take(price_token, Instant::now()).is_none());
+        assert!(plans.take(&config, price_token, Instant::now()).is_none());
         tokio::time::advance(tick).await;
-        assert!(plans.take(price_token, Instant::now()).is_none());
+        assert!(plans.take(&config, price_token, Instant::now()).is_none());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
     }

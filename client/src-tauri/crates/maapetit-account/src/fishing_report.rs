@@ -95,7 +95,8 @@ fn report_stats(
     mode: Option<&str>,
 ) -> Option<FishingReportStats> {
     let mut sessions = BTreeMap::new();
-    for doc in journals {
+    let mut matching_journals = BTreeSet::new();
+    for (journal, doc) in journals.iter().enumerate() {
         if doc["schema_version"] != 1 {
             continue;
         }
@@ -113,6 +114,7 @@ fn report_stats(
                 if meta["maa_run_id"] != run || !tasks.contains(&task) {
                     continue;
                 }
+                matching_journals.insert(journal);
                 let session = Session {
                     task,
                     mode: entry["mode"].as_str()?,
@@ -156,7 +158,13 @@ fn report_stats(
     {
         return None;
     }
-    FishingReportStats::aggregate(sessions.values().map(|s| (s.counts, &s.stats)))
+    let mut result = FishingReportStats::aggregate(sessions.values().map(|s| (s.counts, &s.stats)))?;
+    // Migrated copies can substantiate counts, but a reason belongs to one final
+    // session in one account. Never pick an owner by file order or wall time.
+    if matching_journals.len() == 1 {
+        result.set_final_reason(sessions.values().map(|s| &s.stats));
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -260,6 +268,39 @@ mod tests {
         assert_eq!(stats.sessions(), 2);
         assert_eq!(stats.metric(FishingMetric::Escaped), Some((0, 1)));
         assert_eq!(stats.metric(FishingMetric::Timeouts), Some((2, 1)));
+    }
+
+    #[test]
+    fn only_a_settled_session_in_one_matching_journal_supplies_the_final_reason() {
+        use crate::FishingStop;
+        let mut early = row("run", 7, "a", "completed", 3);
+        early["ended_at"] = json!("2026-12-15T02:03:00Z");
+        early["stop_reason"] = json!("体力耗尽");
+        let mut late = row("run", 7, "b", "completed", 4);
+        late["ended_at"] = json!("2026-12-15T02:05:00Z");
+        late["reason_code"] = json!("catch_limit");
+        late["reason_value"] = json!(1);
+        late["stop_reason"] = json!("private local diagnostic");
+        let read = |journals: &[Value]| {
+            report_stats(journals, "run", &BTreeSet::from([7]), None).unwrap()
+        };
+        let mut unrelated = early.clone();
+        unrelated["meta"]["maa_run_id"] = json!("other-run");
+        unrelated["ended_at"] = json!("2026-12-15T02:06:00Z");
+        let owned = read(&[
+            journal(vec![late.clone(), early.clone()]),
+            journal(vec![unrelated]),
+        ]);
+        assert!(matches!(owned.stop(), Some(FishingStop::CatchLimit { count }) if count.get() == 1));
+        let split = read(&[journal(vec![early.clone()]), journal(vec![late.clone()])]);
+        assert_eq!(split.counts(), (7, 2));
+        assert!(split.stop().is_none());
+        late["status"] = json!("interrupted");
+        assert!(read(&[journal(vec![early.clone(), late.clone()])]).stop().is_none());
+        late["status"] = json!("completed");
+        late.as_object_mut().unwrap().remove("reason_code");
+        late["stop_reason"] = json!("手动停止");
+        assert!(read(&[journal(vec![early, late])]).stop().is_none());
     }
 
     #[test]
