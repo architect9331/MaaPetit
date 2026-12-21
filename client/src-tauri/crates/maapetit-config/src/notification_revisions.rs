@@ -318,6 +318,34 @@ mod tests {
     }
 
     #[test]
+    fn ordered_slots_drop_all_duplicates_and_preserve_legacy_positions() {
+        for count in [0, 1, 65] {
+            let configs: Vec<_> = (0..count).map(|i| json!({"id":i.to_string()})).collect();
+            let value = json!({"configs":configs});
+            let keys: Vec<_> = channels(&value).map(|(key, _)| key).collect();
+            assert_eq!(keys, (0..count).map(|i| format!("id:{i}")).collect::<Vec<_>>());
+        }
+        let value = json!({"configs":[{"id":"a"},{"id":"b"},{},{"id":"a"},{"id":"b"},{"id":"a"},{"id":"z"}]});
+        assert_eq!(channels(&value).map(|(key, _)| key).collect::<Vec<_>>(), ["legacy:2", "id:z"]);
+    }
+
+    #[test]
+    fn initial_zero_grants_are_revoked_by_removal_and_legacy_reordering() {
+        let a = json!({"url":"a"});
+        let b = json!({"url":"b"});
+        let old = config(json!({}), vec![a.clone(), b.clone(), json!({"id":"x"})]);
+        let new = config(json!({}), vec![b, a]);
+        let initial = NotificationRevisions::initial(&old);
+        let same = initial.advance(&old, &old, "", 1);
+        assert!(same.contains_channel("id:x"));
+        assert_eq!(same.channel("id:x"), 0);
+        let changed = same.advance(&old, &new, "", 2);
+        assert!(!changed.contains_channel("id:x"));
+        assert_eq!(changed.channel("legacy:0"), 2);
+        assert_eq!(changed.channel("legacy:1"), 2);
+    }
+
+    #[test]
     fn queue_edits_do_not_restart_progress_for_a_running_task() {
         let mut data = json!({"instances":[{"id":"i","controllerName":"pc","tasks":[{
             "id":"a","taskName":"tree_chopping","enabled":true,
@@ -538,32 +566,4 @@ mod tests {
         let after_re_on = after_off.advance(&query_only, &with_control, "project", 13);
         assert_eq!(after_re_on.bot_authorization(), 13);
     }
-    #[test]
-    fn ordered_slots_drop_all_duplicates_and_preserve_legacy_positions() {
-        for count in [0, 1, 65] {
-            let configs: Vec<_> = (0..count).map(|i| json!({"id":i.to_string()})).collect();
-            let value = json!({"configs":configs});
-            let keys: Vec<_> = channels(&value).map(|(key, _)| key).collect();
-            assert_eq!(keys, (0..count).map(|i| format!("id:{i}")).collect::<Vec<_>>());
-        }
-        let value = json!({"configs":[{"id":"a"},{"id":"b"},{},{"id":"a"},{"id":"b"},{"id":"a"},{"id":"z"}]});
-        assert_eq!(channels(&value).map(|(key, _)| key).collect::<Vec<_>>(), ["legacy:2", "id:z"]);
-    }
-
-    #[test]
-    fn initial_zero_grants_are_revoked_by_removal_and_legacy_reordering() {
-        let a = json!({"url":"a"});
-        let b = json!({"url":"b"});
-        let old = config(json!({}), vec![a.clone(), b.clone(), json!({"id":"x"})]);
-        let new = config(json!({}), vec![b, a]);
-        let initial = NotificationRevisions::initial(&old);
-        let same = initial.advance(&old, &old, "", 1);
-        assert!(same.contains_channel("id:x"));
-        assert_eq!(same.channel("id:x"), 0);
-        let changed = same.advance(&old, &new, "", 2);
-        assert!(!changed.contains_channel("id:x"));
-        assert_eq!(changed.channel("legacy:0"), 2);
-        assert_eq!(changed.channel("legacy:1"), 2);
-    }
-
 }
