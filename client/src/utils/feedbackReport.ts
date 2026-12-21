@@ -2,7 +2,7 @@ import { archiveRadius, type FailureFeedback } from './taskFailureFeedback';
 import type { AppState } from '@/stores/types';
 import type { ClientConfigDiagnosticSnapshot } from './diagnosticContext';
 import { formatLocalDateTime, redactSensitiveText } from './logFormatter';
-import { notificationSecrets, sanitizeNotificationText } from './notificationText';
+import { feedbackNotificationSecrets, sanitizeNotificationText } from './notificationText';
 import { STARTUP_FREE_NOTICE_LOG_ID } from './runtimeLogPersistence';
 
 export const feedbackUrl =
@@ -44,7 +44,7 @@ export function captureFeedback(
 ) {
   const id = state.activeInstanceId;
   const active = state.instances.find((item) => item.id === id);
-  const secrets = notificationSecrets(state.externalNotification.configs, 'feedback');
+  const secrets = feedbackNotificationSecrets(state.externalNotification.configs);
   const clean = (text: string) => cleanFeedbackLine(text, 300, secrets);
   const tasks = failure
     ? [{ name: clean(failure.taskName), status: 'failed' }]

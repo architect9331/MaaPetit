@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as core from '@tauri-apps/api/core';
+import { useAppStore } from '@/stores/appStore';
 import {
+  sendQqStats,
   resolveQqStatsAccount,
   resolveQqStatsScope,
   selectQqStatsInstance,
@@ -10,6 +13,11 @@ import type {
   FishingSessionEntry,
   FishingStatsResponse,
 } from '@/utils/fishingStats';
+
+vi.mock('@tauri-apps/api/core', async original => ({
+  ...await original<typeof import('@tauri-apps/api/core')>(),
+  invoke: vi.fn(),
+}));
 
 function session(
   id: string,
@@ -207,4 +215,31 @@ describe('Bot fishing report session selection', () => {
       resolveQqStatsScope('summary', true, null, undefined, undefined, Date.parse('2026-12-17T12:00:00+08:00')),
     ).toBeNull();
   });
+});
+
+it('escapes Markdown only in the QQ stats reply after filtering the stop reason', async () => {
+  const state = useAppStore.getState();
+  const app = vi.spyOn(useAppStore, 'getState').mockReturnValue({ ...state, multiAccountStats: false });
+  const invoke = vi.mocked(core.invoke);
+  const finished = { ...session('one', 'completed', 'run'), stop_reason: '*stop* [A] https://example.org/private' };
+  invoke.mockResolvedValueOnce({
+    ...stats, stats: { ...stats.stats, days: { '2026-12-17': { sessions: [finished] } } },
+  }).mockResolvedValueOnce(undefined);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-17T12:00:00+08:00'));
+  try {
+    await sendQqStats('summary', 'stats-query');
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenNthCalledWith(1, 'get_fishing_stats_readonly', { accountKey: 'default' });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'qq_stats_reply', {
+      requestId: 'stats-query',
+      plain: expect.stringContaining('*stop* [A]'),
+      markdown: expect.stringContaining('\\*stop\\* \\[A\\]'),
+    });
+    expect(JSON.stringify(invoke.mock.calls[1])).not.toMatch(/example|private/);
+  } finally {
+    vi.useRealTimers();
+    invoke.mockReset();
+    app.mockRestore();
+  }
 });

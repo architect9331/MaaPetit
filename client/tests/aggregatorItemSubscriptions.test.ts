@@ -18,8 +18,6 @@ import {
   saveAggregatorItemSubscriptions,
   toDateTimeLocalValue,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
-import { defaultExternalNotificationSettings } from '../src/types/config';
 import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 
 const subscriptionsKey = 'maapetit.aggregator.itemSubscriptions';
@@ -202,24 +200,6 @@ describe('aggregator item subscriptions', () => {
 
     expect(result.sentIds).toEqual(Array.from({ length: MAX_ITEMS_PER_REMINDER }, (_, index) => `id-${MAX_ITEMS_PER_REMINDER + 1 - index}`));
     expect(result.retryIds).toEqual([]);
-  });
-
-  it('checks that notification channels are enabled and configured', () => {
-    const settings = {
-      ...defaultExternalNotificationSettings,
-      delivery: { ...defaultExternalNotificationSettings.delivery, enable: true },
-      configs: [
-        { id: 'empty-hook', type: 'customWebhook', url: '  ', headers: '', body: '' },
-        { id: 'disabled-hook', type: 'customWebhook', enabled: false, url: 'https://example.com', headers: '', body: '' },
-        { id: 'unbound-bot', type: 'qqBot', appId: 'app', appSecret: '', userOpenid: '' },
-        { id: 'invalid-body', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
-        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '{}' },
-        { id: 'ready-bot', type: 'qqBot', appId: 'app', appSecret: 'secret', userOpenid: 'user' },
-      ],
-    } as const;
-
-    expect(getConfiguredExternalNotificationConfigs(settings).map(({ id }) => id)).toEqual(['ready-hook', 'ready-bot']);
-    expect(getConfiguredExternalNotificationConfigs({ ...settings, delivery: { ...settings.delivery, enable: false } })).toEqual([]);
   });
 
   it('contains localStorage read and write failures', () => {

@@ -1,21 +1,16 @@
+import { channelKey, type DeliveryTarget } from '@/notifications/delivery';
 import type { AppState, ChannelDeliveryResult, DeliveryHistory, DeliverySource } from '@/stores/types';
 import type { ExternalNotificationConfig } from '@/types/config';
 import { isChannelLocked } from './lockedSecrets';
 
-type Target = Pick<ChannelDeliveryResult, 'type' | 'id'>;
-
-export function testKey({ type, id }: Target) {
-  return JSON.stringify([type, id]);
-}
-
 export function beginDelivery(
-  history: DeliveryHistory, targets: readonly Target[], source: DeliverySource, started = performance.now(),
+  history: DeliveryHistory, targets: readonly DeliveryTarget[], source: DeliverySource, started = performance.now(),
 ): DeliveryHistory {
   const generation = history.generation + 1;
   if (source !== 'test') return { ...history, generation };
   const manual = new Map(history.manual);
   for (const target of targets) {
-    manual.set(testKey(target), { generation, started, result: null });
+    manual.set(channelKey(target), { generation, started, result: null });
   }
   return { ...history, generation, manual };
 }
@@ -28,7 +23,7 @@ export function finishDelivery(
   const manual = new Map(history.manual);
   for (const [key, attempt] of manual) {
     if (attempt.generation !== generation || attempt.result) continue;
-    const matches = results.filter(result => testKey(result) === key);
+    const matches = results.filter(result => channelKey(result) === key);
     if (matches.length === 1) manual.set(key, { ...attempt, result: matches[0] });
     else manual.delete(key);
   }
@@ -58,7 +53,7 @@ export function reconcileTests(history: DeliveryHistory, before: Settings, after
   const current = after.externalNotification.configs;
   const manual = new Map(history.manual);
   for (const config of previous) {
-    const key = testKey(config);
+    const key = channelKey(config);
     if (!manual.has(key)) continue;
     const matches = current.filter(c => c.id === config.id);
     if (matches.length !== 1 || !sameDraft(config, matches[0])
