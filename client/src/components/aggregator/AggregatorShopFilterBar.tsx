@@ -1,9 +1,9 @@
+import { Button } from '@/components/ui/Button';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { catalogAttributeLabel } from './aggregatorLocale';
 import {
-  countActiveShopAttributeFilters,
   listActiveShopFilterChips,
   SHOP_COLOR_SWATCHES,
   type AggregatorShopFacets,
@@ -63,7 +63,7 @@ export function AggregatorShopFilterBar({
 }: AggregatorShopFilterBarProps) {
   const { t } = useTranslation();
   const activeChips = listActiveShopFilterChips(filters);
-  const attributeCount = countActiveShopAttributeFilters(filters);
+  const toggleLabel = t(expanded ? 'aggregator.itemFilter.collapse' : 'aggregator.itemFilter.expand');
 
   const detailRows: { group: ShopFilterGroupKey; options: string[] }[] = [];
   if (facets.showSubcategories && facets.subcategories.length > 0) {
@@ -131,25 +131,16 @@ export function AggregatorShopFilterBar({
             );
           })}
         </div>
-        <button
-          type="button"
+        <Button
           data-testid="shop-filter-expand-btn"
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<DisclosureChevron expanded={expanded} />}
           aria-expanded={expanded}
-          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            expanded || attributeCount > 0
-              ? 'mp-btn-selected'
-              : 'border-border bg-bg-canvas text-text-secondary hover:text-text-primary hover:border-border-strong'
-          }`}
+          tooltip={toggleLabel}
           onClick={onToggleExpanded}
-        >
-          <span>{expanded ? t('aggregator.itemFilter.collapse') : t('aggregator.itemFilter.expand')}</span>
-          {attributeCount > 0 && (
-            <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-cta-bg text-cta-text text-micro font-bold tabular-nums leading-none">
-              {attributeCount}
-            </span>
-          )}
-          <DisclosureChevron expanded={expanded} />
-        </button>
+        />
       </div>
 
       {/* Row 2: Dynamic hierarchical subcategories & attribute tags */}
