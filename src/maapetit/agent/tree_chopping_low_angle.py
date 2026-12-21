@@ -323,6 +323,70 @@ def observe_low_angle_route(
     return analyze_low_angle_masks(res.white_line_mask, res.soil_mask, res.chop_tile_mask)
 
 
+def classify_low_angle_route_end(
+    frame: Frame,
+    view: LowAngleRouteView,
+) -> Literal["continuation", "clear_end", "uncertain"]:
+    """Recheck a possible dead end using the original image and projected white line.
+
+    Dropped items can hide both segmentation masks while a portion of the road
+    remains visible beyond them. A road end requires visible non-road ground.
+    """
+    if view.rail_x is None or view.line_y_bounds is None:
+        return "uncertain"
+
+    hsv = cv2.cvtColor(_normalize_720p(frame), cv2.COLOR_BGR2HSV)
+    slope = math.tan(math.radians(view.rail_angle_deg))
+    consecutive_rows = 0
+    ground_rows: list[Frame] = []
+    ground_start = max(RAIL_BOTTOM_CONTINUE_Y, view.line_y_bounds[1] + 8)
+
+    for y in range(RAIL_BOTTOM_CONTINUE_Y, LOWANGLE_CANON_H):
+        center = round(view.rail_x + slope * (y - LOWANGLE_FEET_Y))
+        if center - 85 < 0 or center + 85 >= LOWANGLE_CANON_W:
+            return "uncertain"
+
+        row = hsv[y, center - 70:center + 71]
+        pale = (row[:, 1] <= 95) & (row[:, 2] >= 75)
+        edges = np.flatnonzero(np.diff(np.pad(pale.astype(np.int8), (1, 1))))
+        stripe_found = False
+        for left, right in zip(edges[::2], edges[1::2], strict=True):
+            width = int(right - left)
+            if not (10 <= width <= 76 and abs((int(left) + int(right) - 1) / 2 - 70) <= 34):
+                continue
+            if left < 10 or right + 10 > len(row):
+                continue
+            stripe = np.median(row[left:right], axis=0)
+            shoulders = (row[left - 10:left], row[right:right + 10])
+            if all(
+                float(np.median(side[:, 1])) - float(stripe[1]) >= 30.0
+                or float(stripe[2]) - float(np.median(side[:, 2])) >= 30.0
+                for side in shoulders
+            ):
+                stripe_found = True
+                break
+
+        consecutive_rows = consecutive_rows + 1 if stripe_found else 0
+        if consecutive_rows >= 8:
+            return "continuation"
+
+        if y >= ground_start:
+            ground_rows.append(hsv[y, center - 80:center + 81])
+
+    if not view.dead_end_likely or len(ground_rows) < 18:
+        return "uncertain"
+
+    # Require the same visible terrain across the projected road and both shoulders.
+    ground = np.stack(ground_rows)
+    hue, sat, val = ground[:, :, 0], ground[:, :, 1], ground[:, :, 2]
+    grass = (hue >= 26) & (hue <= 90) & (sat >= 65) & (val >= 45)
+    snow = (sat <= 55) & (val >= 95)
+    bands = (slice(0, 42), slice(59, 102), slice(119, 161))
+    if any(all(float(surface[:, band].mean()) >= 0.82 for band in bands) for surface in (grass, snow)):
+        return "clear_end"
+    return "uncertain"
+
+
 def backward_camera_turn_sign(branch_side: BranchSide) -> int:
     """Return horizontal camera rotation sign (`-1` CCW / `+1` CW) for a 90-deg turn while walking backwards.
 
