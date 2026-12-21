@@ -1541,37 +1541,51 @@ export function savePendingUpdateInfo(info: PendingUpdateInfo): void {
 }
 
 /**
- * 读取待安装更新信息（不自动清除，需要手动调用 clearPendingUpdateInfo）
- * 如果更新包文件已被删除，会自动清除待安装信息并返回 null
+ * 恢复仍适用于当前版本和频道的待安装包。异步检查只处理读取时的那条记录。
  */
 export async function getPendingUpdateInfo(
   currentVersion?: string,
+  channel?: UpdateChannel,
 ): Promise<PendingUpdateInfo | null> {
   try {
     const data = localStorage.getItem(PENDING_UPDATE_STORAGE_KEY);
     if (!data) return null;
 
-    const info = JSON.parse(data) as PendingUpdateInfo;
-
-    if (
-      currentVersion &&
-      info.versionName &&
-      compareVersions(info.versionName, currentVersion) <= 0
-    ) {
-      log.info(
-        `当前版本 (${currentVersion}) 已不低于待安装版本 (${info.versionName})，清除待安装更新信息`,
-      );
-      localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
-      if (info.downloadSavePath && (await exists(info.downloadSavePath))) {
-        await moveToOldFolder(info.downloadSavePath);
-      }
+    let info: PendingUpdateInfo;
+    try {
+      info = JSON.parse(data);
+    } catch {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    if (typeof info?.versionName !== 'string' || !info.versionName.trim()
+      || typeof info.downloadSavePath !== 'string' || !info.downloadSavePath.trim()) {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    // 旧记录可能缺少频道，正式版也要按版本标签排除预发布包。
+    const prerelease = info.channel === 'beta' || semver.prerelease(info.versionName.replace(/^v/i, ''));
+    if (channel === 'stable' && prerelease) {
+      clearPendingUpdateInfo();
       return null;
     }
 
-    // 检查更新包文件是否仍然存在
-    if (info.downloadSavePath && !(await exists(info.downloadSavePath))) {
-      log.info('更新包文件已被删除，清除待安装更新信息:', info.downloadSavePath);
-      localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
+    const present = await exists(info.downloadSavePath).catch(error => {
+      log.warn('检查待安装更新包失败:', error);
+      return false;
+    });
+    // 等待文件检查期间可能切换了频道，或另一个下载已写入新记录。
+    if (localStorage.getItem(PENDING_UPDATE_STORAGE_KEY) !== data) return null;
+    if (!present) {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    if (currentVersion && compareVersions(info.versionName, currentVersion) <= 0) {
+      log.info(
+        `当前版本 (${currentVersion}) 已不低于待安装版本 (${info.versionName})，清除待安装更新信息`,
+      );
+      clearPendingUpdateInfo();
+      await moveToOldFolder(info.downloadSavePath);
       return null;
     }
 
@@ -1579,7 +1593,6 @@ export async function getPendingUpdateInfo(
     return info;
   } catch (error) {
     log.warn('读取待安装更新信息失败:', error);
-    localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
     return null;
   }
 }
