@@ -5,6 +5,7 @@ use std::path::Path;
 use chrono::{Local, SecondsFormat};
 use serde_json::{json, Value};
 
+use super::account_rules::multi_account_stats_enabled_in;
 use super::ledger::{account_summary, Ledger::Harvest};
 use super::sessions::normalize_stale_running_sessions;
 use maapetit_storage::{get_app_data_dir, read_json};
@@ -110,6 +111,48 @@ pub fn build_harvest_stats_response_in(
     })
 }
 
+/// A cached key is a hint only. Never accept a different run or session.
+pub fn island_harvest_session(
+    preferred: Option<&str>,
+    scene: &str,
+    day: &str,
+    run: &str,
+    id: &str,
+) -> Result<Option<(String, Value)>, String> {
+    let root = get_app_data_dir()?;
+    Ok(island_session_in(&root, preferred, scene, day, run, id))
+}
+
+fn island_session_in(
+    root: &Path,
+    preferred: Option<&str>,
+    scene: &str,
+    day: &str,
+    run: &str,
+    id: &str,
+) -> Option<(String, Value)> {
+    let locate = |key: &str| {
+        let path = Harvest.path(root, key).ok()?;
+        let doc = read_stats_file(&path, key).ok()?;
+        let row = doc["kinds"][scene]["days"][day]["sessions"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|row| row["meta"]["maa_run_id"] == run && row["session_id"] == id)?;
+        Some((key.to_owned(), row.clone()))
+    };
+    if !multi_account_stats_enabled_in(root) {
+        return locate("default");
+    }
+    preferred.and_then(locate).or_else(|| {
+        Harvest
+            .keys(root)
+            .into_iter()
+            .filter(|key| Some(key.as_str()) != preferred)
+            .find_map(|key| locate(&key))
+    })
+}
+
 pub fn build_harvest_stats_response(account_key: Option<String>) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     build_harvest_stats_response_in(&root, account_key)
@@ -172,6 +215,43 @@ pub async fn clear_harvest_stats(
 mod tests {
     use super::*;
     use crate::make_temp_root;
+
+    #[test]
+    fn island_only_returns_the_requested_session_in_the_current_scope() {
+        let root = make_temp_root("island-harvest");
+        std::fs::create_dir_all(Harvest.dir(&root).join("CN")).unwrap();
+        let row = |run: &str, id: &str| json!({"meta":{"maa_run_id":run}, "session_id":id});
+        let doc = |key: &str, rows: Vec<Value>| {
+            json!({
+                "schema_version":1, "account_key":key,
+                "kinds":{"shore":{"days":{"today":{"sessions":rows}}}}
+            })
+            .to_string()
+        };
+        let target = row("run", "id");
+        let original = doc("CN:33", vec![target.clone(), row("run", "other")]);
+        for (key, body) in [
+            ("CN:11", doc("CN:11", vec![row("other", "id")])),
+            ("CN:22", doc("CN:11", vec![target.clone()])),
+            ("CN:33", original.clone()),
+        ] {
+            std::fs::write(Harvest.path(&root, key).unwrap(), body).unwrap();
+        }
+        let lookup = |key| island_session_in(&root, Some(key), "shore", "today", "run", "id");
+        assert_eq!(lookup("CN:11"), Some(("CN:33".into(), target.clone())));
+        assert_eq!(lookup("CN:33"), Some(("CN:33".into(), target)));
+        assert_eq!(
+            std::fs::read_to_string(Harvest.path(&root, "CN:33").unwrap()).unwrap(),
+            original
+        );
+        std::fs::write(
+            root.join("config/mxu-MaaPetit.json"),
+            r#"{"settings":{"multiAccountStats":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(lookup("CN:33"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn empty_response_defaults_cleanly() {

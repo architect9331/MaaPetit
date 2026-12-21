@@ -71,6 +71,23 @@ cargo test --locked
 
 `pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 
+### 灵动岛时间线与 Windows 基线
+
+诊断默认关闭。在启动桌面宿主前设置 `$env:MAAPETIT_ISLAND_DIAGNOSTICS = '1'`，退出后用 `Remove-Item Env:MAAPETIT_ISLAND_DIAGNOSTICS` 清除再重启即可关闭。诊断开启时，在数据目录的 `debug/island-timeline.jsonl` 写入时间线，启动时覆盖，单文件 4 MiB，保留一份轮转文件。队列上限 1024 条，满时丢弃，不等待写盘。仅在本机分析，分享前复核脱敏。按实际位置执行 `uv run --no-project python scripts/island_baseline.py --timeline debug/island-timeline.jsonl --source island`；统计页使用 `--source stats`。
+
+使用同机 UTC 微秒时间戳，按进程内匿名场次和版本关联。`recognition` 为收获识别阶段入口（可能含对话等待），`confirmed` 为确认点，`written` 为成功提交后返回，`sent` 为准备序列化发送，`receive` 为 Rust 取到消息，`commit` 为 React 布局提交，`frame` 为下一次动画回调，不能证明 GPU 已呈现。只统计能配对的阶段；缺失阶段显示 `null`。负时差计为无效，校时跳变、丢弃、截断均应单独核查。重复与乱序合计在 `host.duplicate`；`host.gap` 包括首包版本大于 1。`recovery` 包括兜底轮询，`read` 是逻辑刷新而非文件打开次数。未匹配到界面提交可能由隐藏、切换或合并造成，不能直接当作丢包。
+
+在仓库根目录构建原生回放程序。它使用临时账本，不连接游戏。每次运行使用新的输出目录。默认启动独立的 Win32 窗口，检查停止时的末笔、重复与乱序事件、隐藏和重建，核对读取次数、绘制次数及单进程采样。仅验证账本时使用 `--ledger-only`。原生回放不产生 React 时间线。
+
+```powershell
+uv sync --frozen
+cargo build --manifest-path client/src-tauri/Cargo.toml --release --locked --example island_baseline --features island-replay
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "client/src-tauri/target" }
+$exe = Join-Path $target 'release/examples/island_baseline.exe'
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --seconds 8 --repeat 3 --out .build/island-rust
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --ledger-only --seconds 8 --repeat 3 --out .build/island-ledger
+```
+
 ## GitHub Actions 工作流一览
 
 `.github/workflows/` 下的核心工作流如下：
@@ -138,3 +155,15 @@ GitHub Release 公开后，可通过独立的 `Sync update mirrors` 工作流（
 1. 在 SourceForge 创建项目并登记上传专用 SSH 公钥，将项目标识填入 `build/update-mirrors.json` 的 `sourceforge_project` 字段（尚未开通镜像时保持为 `null`，工作流会自动跳过）。
 2. 在 GitHub 仓库 Settings 中配置变量 `SOURCEFORGE_USERNAME`（保存上传用户名），并配置两个 Actions Secrets：`SOURCEFORGE_SSH_KEY`（SSH 私钥）与 `SOURCEFORGE_KNOWN_HOSTS`（核对过官方指纹的 `frs.sourceforge.net` 主机密钥）。
 3. 首次启用时，先在本地或工作流运行 `python scripts/sync_update_mirrors.py sourceforge --tag v<当前版本>` 完成存量版本附件同步，核对公开可访问的 `releases.json` 与附件哈希无误后，再发布内嵌了新 `build/update-mirrors.json` 的新版客户端。托管端的历史旧版本目录可按需清理，只需保留当前活跃版本目录和根目录的 `releases.json`。
+
+### Windows 原生灵动岛对照
+
+Windows 正式构建使用 Rust 原生业务和调试灵动岛。Direct2D 连续绘制失败后降级为只读 GDI 摘要，截图保护失败时安全隐藏。
+
+使用同一合成时钟交替运行纯账本和原生窗口，逐次核对可见检查点的四项指标。启动和恢复耗时包含进程通信，不能用于推断上屏延迟。空闲唤醒需另采 ETW。
+
+```powershell
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --compare --seconds 8 --repeat 3 --out .build/island-compare
+```
+
+每轮的 `samples.json` 记录 Windows 版本、分阶段进程采样 samples 与账本核对 `ledger_checks`。`cpu_core_pct` 按单核计算，`switches_per_s` 是每秒上下文切换数。输出根目录的 `summary.json` 按模式汇总多轮结果，纯账本模式只保留账本核对。`--timeline` 单独分析已有时间线，不启动回放。

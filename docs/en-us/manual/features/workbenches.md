@@ -61,6 +61,16 @@ Open **Flower Hybrid Workbench** to browse **14 flower families and 93 colors** 
   - **Edit in Custom Terrain** copies the current plants and leaves a grass margin where possible. Layouts larger than 32×32 cannot be copied. Background results never overwrite manual placements. Select **Re-solve** to resume automatic planning.
   - Switching back to a flower family restores its selected recipes, target priority mode and custom order. All families share the solver objective, terrain and obstacles. Editing a color's stock on its card updates only that color in the layout and keeps trial counts for other colors. Reopening the workbench clears hand-placed plants and unsaved counts and recalculates the layout from the stock. Switching pages keeps the strict byproduct setting, watering counts and base rate for the current session.
 
+### Hair dye
+
+- **Chart**. The default 10 × 10 chart shows flower dye colors along each axis. Select their intersection to see the resulting hair color, flowers and quantities. Use the arrow keys to move and Enter to expand. The diagonal is empty and mirrored cells share a recipe.
+- **Hair color swatches**. Each family shows six reference shades. Select a row to highlight its recipes, then select it again to clear the highlight. On narrow screens, scroll horizontally to see more columns and find the swatches below the chart.
+- **By hair color**. Select white to see all flowers that supply white dye under **Flower color**, including two-tone flowers. The recipe below shows how to get white hair by pairing red and cyan. Choose one flower per side. Each list shows the fewest blooms first. Icon borders indicate flower quality. Click a flower to view its details.
+- **By flower**. Search by flower name or pinyin. Select one flower to see compatible colors and results, then optionally select a second flower to narrow the list. **Find matching dye recipes** in a flower’s details preselects it for you. Check the dye dots, as a flower’s name may suggest a different color. Two-tone flowers can fill either color role.
+- **How many blooms to bring**. Each side has its own cost. Flowers selling for 2, 12, 48 or 240 Dough require 30, 3, 2 or 1 blooms respectively. A pair priced at 48 and 2 therefore takes 2 blooms of the first flower and 30 of the second. The lookup leaves the Breeding Board’s plant stock untouched.
+
+Community sources for flowers, recipes and reference shades include the [Gameta catalog](https://gameta.gg/petit-planet/zh-hans/flowers/), [Gameta dye chart](https://gameta.gg/petit-planet/zh-hans/flowers/hair-dye/) and [Planet Tender](https://planettender.com/zh/flowers/hair-dye). Check the current results in the game.
+
 ### Scanning stock and placing flowers
 
 The **Auto-place flowers** controls are always visible below the list of required flowers. Hover over the question mark next to the title to preview the instructions, or click it to open the help dialog.

@@ -14,8 +14,13 @@ mod stats_query;
 pub use account_state::{AlbumSyncError, get_account_state, read_album_sync};
 pub use cuisine::{get_cuisine_record, update_cuisine_record};
 pub use fishing_report::{fishing_report_stats, fishing_report_totals};
-pub use fishing_stats::{clear_fishing_stats, get_fishing_stats, get_fishing_stats_readonly};
-pub use harvest_stats::{clear_harvest_stats, get_harvest_stats};
+pub use fishing_stats::{
+    build_fishing_stats_readonly, clear_fishing_stats, get_fishing_stats,
+    get_fishing_stats_readonly, island_fishing_keys,
+};
+pub use harvest_stats::{
+    build_harvest_stats_response, clear_harvest_stats, get_harvest_stats, island_harvest_session,
+};
 pub use redeem_codes::{get_redeem_codes_state, set_redeem_code_status};
 pub use report_stats::{FishingMetric, FishingReportStats, FishingStop};
 pub use sessions::{FishingRun, track_fishing_run};

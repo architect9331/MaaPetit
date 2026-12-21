@@ -1,6 +1,5 @@
 import { useAccountStateStore } from '@/stores/accountStateStore';
 import { useIntegrityStore } from '@/stores/integrityStore';
-import { useFishingOverlaySync } from '@/hooks/useFishingOverlaySync';
 import { useWindowPinSync } from '@/hooks/useWindowPinSync';
 import { monitorExploration, useExplorationStore } from '@/services/explorationService';
 import { bindRuntimeStateResync } from '@/services/taskRuntimeSync';
@@ -47,7 +46,6 @@ export function useRuntimeMonitors(bindings: AppBindings) {
     void useIntegrityStore.getState().refresh();
     return stop;
   }, [loadingState]);
-  useFishingOverlaySync(loadingState === 'success');
   useWindowPinSync(loadingState === 'success');
   useEffect(() => {
     if (loadingState !== 'success' || !isTauri()) return;

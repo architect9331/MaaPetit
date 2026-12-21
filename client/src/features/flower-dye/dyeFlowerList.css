@@ -1,0 +1,33 @@
+.mp-dye-extra {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.mp-dye-extra[data-expanded=true] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mp-dye-expand[aria-expanded=true] svg {
+  transform: rotate(180deg);
+}
+
+@keyframes mp-dye-picker-enter {
+  from { opacity: 0.45; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion="off"]) .mp-dye-picker {
+    animation: mp-dye-picker-enter 220ms var(--mp-ease);
+  }
+
+  html:not([data-mp-motion="off"]) .mp-dye-extra {
+    transition: grid-template-rows 300ms var(--mp-ease), opacity 190ms ease;
+  }
+
+  html:not([data-mp-motion="off"]) .mp-dye-expand svg {
+    transition: transform 240ms var(--mp-ease);
+  }
+}

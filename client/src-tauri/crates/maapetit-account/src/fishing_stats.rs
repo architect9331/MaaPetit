@@ -421,6 +421,7 @@ fn read_stats_file_with_cleanup(root: &Path, path: &Path, key: &str) -> Result<V
 #[derive(serde::Deserialize)]
 struct LedgerSummary {
     schema_version: u64,
+    #[serde(default)]
     migrations: Vec<String>,
     #[serde(default)]
     account_key: Value,
@@ -536,6 +537,39 @@ fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Resul
         accounts,
         doc,
     ))
+}
+
+/// Newest first. Unlike the statistics page, island refreshes must never run
+/// cleanup, even when inspecting an old ledger just to sort its account.
+pub fn island_fishing_keys() -> Result<Vec<String>, String> {
+    island_fishing_keys_in(&get_app_data_dir()?)
+}
+
+fn island_fishing_keys_in(root: &Path) -> Result<Vec<String>, String> {
+    if !multi_account_stats_enabled_in(root) {
+        return Ok(vec!["default".into()]);
+    }
+    let mut entries = Vec::new();
+    for key in Fishing.keys(root) {
+        let path = Fishing.path(root, &key)?;
+        let stamp = match read_json_with(&path, |text| serde_json::from_str::<LedgerSummary>(text))
+        {
+            Ok(Some(header))
+                if header.schema_version == 1
+                    && Fishing.matches(&key, &header.account_key, &header.scope) =>
+            {
+                header
+                    .updated_at
+                    .as_str()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            }
+            Ok(None) if key == "default" => None,
+            _ => continue,
+        };
+        entries.push((std::cmp::Reverse(stamp), key == "default", key));
+    }
+    entries.sort();
+    Ok(entries.into_iter().map(|(_, _, key)| key).collect())
 }
 
 pub fn build_fishing_stats_readonly(account_key: &str) -> Result<Value, String> {
@@ -726,6 +760,38 @@ mod tests {
         assert_eq!(sessions[0]["status"], "completed");
         assert_eq!(sessions[1]["status"], "running");
         assert!(sessions[1]["ended_at"].is_null());
+    }
+
+    #[test]
+    fn island_sort_and_read_never_migrate_a_legacy_ledger() {
+        let root = make_temp_root("island-readonly");
+        assert_eq!(island_fishing_keys_in(&root).unwrap(), ["default"]);
+        let path = Fishing.path(&root, "default").unwrap();
+        std::fs::create_dir_all(Fishing.dir(&root).join("CN")).unwrap();
+        let original = r#"{"schema_version":1,"updated_at":"2026-12-20T14:00:00+08:00","days":{}}"#;
+        std::fs::write(&path, original).unwrap();
+        for (key, owner, hour) in [
+            ("CN:11", "CN:11", 12),
+            ("CN:22", "CN:22", 16),
+            ("CN:33", "CN:11", 18),
+        ] {
+            let doc = json!({"schema_version":1, "account_key":owner,
+                "updated_at": format!("2026-12-20T{hour}:00:00+08:00"), "days":{}});
+            std::fs::write(Fishing.path(&root, key).unwrap(), doc.to_string()).unwrap();
+        }
+        assert_eq!(
+            island_fishing_keys_in(&root).unwrap(),
+            ["CN:22", "default", "CN:11"]
+        );
+        build_fishing_stats_readonly_in_root(&root, "default").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::write(
+            root.join("config/mxu-MaaPetit.json"),
+            r#"{"settings":{"multiAccountStats":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(island_fishing_keys_in(&root).unwrap(), ["default"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn count_backups(dir: &Path, prefix: &str) -> usize {
