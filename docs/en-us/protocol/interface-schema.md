@@ -239,7 +239,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AssistCooking` | Cooking Assist | `"No"` | `MaaPetit_Assist_Cooking` |
 | `AssistCrafting` | Crafting Assist | `"No"` | `MaaPetit_Assist_Crafting` |
 | `AssistFootprints` | Footprints Auto-Claim | `"No"` | `MaaPetit_Assist_Footprints` |
-| `AssistEncyclopedia` | Encyclopedia Auto-Claim | `"No"` | `MaaPetit_Assist_Encyclopedia` |
+| `AssistEncyclopedia` | Auto-Claim Omnidex Rewards | `"No"` | `MaaPetit_Assist_Encyclopedia` |
 
 ## Task-Specific Options Reference
 
@@ -312,8 +312,8 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
-| `glen_auto_select_daily_fish` | Glen Shop Auto-Select Today's Fish | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
-| `shop_item_scan` | Glenn Shop Item Recognition | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
+| `glen_auto_select_daily_fish` | Select Today's Catch at Glenn's Goods | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
+| `shop_item_scan` | Scan Items at Glenn's Goods | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
 | `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
@@ -362,7 +362,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `CoastalFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
 | `CoastalFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
 | `CoastalFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
-| `CoastalFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `CoastalFishing_AutoClaimFootprints` | Auto-Claim Loomix Footprints | switch | No | `Yes`, `No` |
 | `CoastalFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled`, `periodic` |
 | `CoastalFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
 | `CoastalFishing_AutoClaimFootprintsInterval` | Claim Interval (UTC+8) | select | hourly | `hourly`, `half_hourly` |
@@ -386,14 +386,14 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `InlandLakeFishing_RouteEndMode` | Route Dead-End Behavior | select | turnaround | `turnaround`, `stop` |
 | `InlandLakeFishing_EnableSprint` | Auto-Sprint on Patrol | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
-| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_RecordHarvest` | Log Caught Fish Names | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
 | `InlandLakeFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSound` | Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout) | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSoundWait` | Knock-Sound Wait Time (Seconds) | input | — | `seconds` |
-| `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomix Footprints | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled`, `periodic` |
 | `InlandLakeFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
 | `InlandLakeFishing_AutoClaimFootprintsInterval` | Claim Interval (UTC+8) | select | hourly | `hourly`, `half_hourly` |
@@ -440,7 +440,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
-| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
 | `TreeChopping_BlindTiming` | Key holds (ms) | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |

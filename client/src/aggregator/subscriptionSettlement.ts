@@ -1,20 +1,38 @@
-/** Retry a known result before checking for more work. The persisted in-flight
- * marker still protects against duplicates if the process exits during a storage failure.
- */
+/** A lost reply must keep the existing marker until the producer's next distinct event. */
+export type SubscriptionResult = boolean | 'unconfirmed';
+
+// A late receipt and its successor may both need to retry a failed write.
+// Each write re-reads storage and changes only its own request's markers.
 export function subscriptionSettlement() {
-  let pending: (() => boolean) | undefined;
+  const pending: (() => boolean)[] = [];
 
   function flush(): boolean {
-    if (pending && !pending()) return false;
-    pending = undefined;
+    while (pending.length) {
+      if (!pending[0]()) return false;
+      pending.shift();
+    }
     return true;
   }
 
-  return {
-    flush,
-    save(write: () => boolean) {
-      pending = write;
-      flush();
-    },
-  };
+  async function dispatch(
+    current: () => boolean,
+    mark: () => boolean,
+    send: () => Promise<SubscriptionResult>,
+    settle: (accepted: boolean) => boolean,
+  ): Promise<SubscriptionResult> {
+    if (!current() || !mark()) return false;
+    let result: SubscriptionResult;
+    try {
+      // Writing the marker can run listeners that change the market or unmount the view.
+      result = current() ? await send() : false;
+    } catch {
+      return 'unconfirmed';
+    }
+    if (result === 'unconfirmed') return result;
+    pending.push(() => settle(result));
+    flush();
+    return result;
+  }
+
+  return { flush, dispatch };
 }

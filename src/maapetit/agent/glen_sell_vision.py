@@ -1,8 +1,8 @@
-"""Computer-vision & OCR recognition helpers for Glen Shop daily fish auto-selection.
+"""Computer-vision & OCR recognition helpers for Glenn's Goods daily fish auto-selection.
 
 All coordinates are defined in MaaPetit's canonical 1280x720 reference frame
 (`Runtime.capture()` normalizes 16:9 / 16:10 / ultrawide captures to 1280x720).
-Calibrated against 4 real 16:9 Glen Shop captures:
+Calibrated against 4 real 16:9 Glenn's Goods captures:
   0. Main creature sell grid (4 columns x 8 visible rows, warning badges, stack counts)
   1. Selected `黑带软棘鱼` (3 stars, `水生生物·海鱼`, qty 1, orange `-` cancel button)
   2. Selected `彩虹鱊` (1 star, `水生生物·河鱼`, qty 1, green `未捐赠` capsule + tile `⚠️`)
@@ -565,7 +565,7 @@ def parse_positive_int_from_texts(texts: Iterable[str]) -> int | None:
 
 
 def is_glen_sell_screen(runtime: _OcrRuntime, frame: Frame) -> bool:
-    """Verify the game is on Glen Shop's sell screen (works for both 0-selected and N-selected states).
+    """Verify the game is on Glenn's Goods sell screen (works for both 0-selected and N-selected states).
 
     Requires:
     1. Top-left header matches `格连商店`.

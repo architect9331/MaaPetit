@@ -143,6 +143,7 @@ export function useAppStartup(
         config.settings.externalNotification?.delivery?.enable === true ||
         config.settings.exploration?.AssistStarOrder === true ||
         config.settings.exploration?.starOrderMuted === true ||
+        !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];

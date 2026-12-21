@@ -82,6 +82,7 @@ jobs:
               - 'rust-toolchain.toml'
               - 'build/update-mirrors.json'
               - 'resource/data/diagnostic_images.json'
+              - 'src/maapetit/agent/no_catch_minutes.json'
               - 'client/src/data/aggregatorWikiIcons.json'
               - '.github/workflows/ci.yml'
             docs:

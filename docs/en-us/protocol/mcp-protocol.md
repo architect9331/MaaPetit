@@ -30,6 +30,8 @@
 
 All successful `tools/call` responses serialize their payload as pretty-printed UTF-8 JSON inside `content[0].text` with `isError: false`. Domain validation failures (`ToolError`), missing required keys (`KeyError`), or file errors (`OSError`, `ValueError`) return human-readable explanation text in `content[0].text` with `isError: true`.
 
+Every top-level key in `params.arguments` must appear in the tool's `inputSchema.properties`. An unknown key, even with a `null` value, returns `isError: true` before the tool runs. The server leaves the configuration unchanged and creates no backup. For example, use `mode: "append"` to append a preset. The server rejects a misspelled `mod` key. Declared optional arguments still accept `null` to use their defaults.
+
 ### Read Tools (Always Available)
 
 #### 1. `get_setup_status`

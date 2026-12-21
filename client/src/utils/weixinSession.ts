@@ -31,7 +31,7 @@ export function useWeixinSession() {
   return {
     ...session, locked, problem,
     error: session.error === 'unknown' ? 'recover' : session.error,
-    canReceiveAutomatically: recipientFor(session, true) !== null,
+    canReceiveAutomatically: automaticWeixin(session) !== null,
   };
 }
 export function setWeixinSession(id: string, automatic = false, recipient = '') {
@@ -40,16 +40,15 @@ export function setWeixinSession(id: string, automatic = false, recipient = '') 
 export function isWeixinLab() {
   return import.meta.env.VITE_CLAWBOT_LAB === '1';
 }
-function recipientFor(session: typeof state, automatic: boolean) {
+function recipientFor(session: typeof state) {
   if (isWeixinLab() || !session.id) return null;
-  if (automatic && (session.busy || !session.automatic)) return null;
   return { type: 'clawbotLive', id: session.id };
 }
 export function currentWeixin() {
-  return recipientFor(state, false);
+  return recipientFor(state);
 }
-export function automaticWeixin() {
-  return recipientFor(state, true);
+export function automaticWeixin(session = state) {
+  return session.busy || !session.automatic ? null : recipientFor(session);
 }
 
 // A binding can retain its public ID across off/on cycles. A late receipt

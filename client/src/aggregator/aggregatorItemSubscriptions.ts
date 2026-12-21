@@ -1,7 +1,7 @@
 import type { AggregatorItem } from '@/market/contract';
 import { normalizeAlertStarCode } from '@/market/listingRules';
 import { loadAggregatorFavorites } from '@/aggregator/aggregatorFavorites';
-import { subscriptionSettlement } from './subscriptionSettlement';
+import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorItemSubscription {
   id: string;
@@ -89,9 +89,9 @@ export async function persistShoppingDispatch(
   items: readonly AggregatorItemSubscription[],
   requestId: string,
   now: number,
-  send: () => Promise<boolean | 'unconfirmed'>,
+  send: () => Promise<SubscriptionResult>,
   currentBatch: () => boolean = () => true,
-): Promise<boolean | 'unconfirmed'> {
+): Promise<SubscriptionResult> {
   if (!settlement.flush()) return false;
   const current = loadAggregatorItemSubscriptions();
   const eligible = new Map(items.map(item => [item.id, item]));
@@ -99,24 +99,13 @@ export async function persistShoppingDispatch(
     && eligible.get(item.id)?.itemName === item.itemName
     ? { ...item, sentAt: now, unconfirmed: true as const, pendingRequestId: requestId }
     : item);
-  if (marked.filter(item => item.pendingRequestId === requestId).length !== items.length
-      || !currentBatch() || !saveAggregatorItemSubscriptions(marked)) return false;
-
-  let result: boolean | 'unconfirmed';
-  try {
-    result = currentBatch() ? await send() : false;
-  } catch {
-    result = 'unconfirmed';
-  }
-  if (result === 'unconfirmed') return result;
-
-  settlement.save(() => {
+  if (marked.filter(item => item.pendingRequestId === requestId).length !== items.length) return false;
+  return settlement.dispatch(currentBatch, () => saveAggregatorItemSubscriptions(marked), send, accepted => {
     const settled = loadAggregatorItemSubscriptions().map(item => item.pendingRequestId === requestId
-      ? { ...item, sentAt: result ? item.sentAt : undefined, unconfirmed: undefined, pendingRequestId: undefined }
+      ? { ...item, sentAt: accepted ? item.sentAt : undefined, unconfirmed: undefined, pendingRequestId: undefined }
       : item);
     return saveAggregatorItemSubscriptions(settled);
   });
-  return result;
 }
 
 function createSubscriptionId(): string {
@@ -281,7 +270,7 @@ export async function dispatchDueAggregatorItemSubscriptions(
   subscriptions: readonly AggregatorItemSubscription[],
   now: number,
   lookup: (itemName: string) => Promise<readonly AggregatorItem[]>,
-  notify: (content: string, items: readonly AggregatorItemSubscription[]) => Promise<boolean | 'unconfirmed'>,
+  notify: (content: string, items: readonly AggregatorItemSubscription[]) => Promise<SubscriptionResult>,
   formatItem = buildAggregatorReminderItemText,
   filterPending: (items: readonly AggregatorItemSubscription[]) => readonly AggregatorItemSubscription[] = (items) => items,
 ): Promise<DueSubscriptionDispatchResult> {
@@ -307,7 +296,7 @@ export async function dispatchDueAggregatorItemSubscriptions(
   const sendItems = ready.filter(({ subscription }) => pendingKeys.has(`${subscription.id}\u0000${subscription.remindAt}`));
   if (!sendItems.length) return { sentIds: [], retryIds };
 
-  let delivered: boolean | 'unconfirmed';
+  let delivered: SubscriptionResult;
   try {
     delivered = await notify(sendItems.map(({ text }) => text).join('\n\n'), sendItems.map(({ subscription }) => subscription));
   } catch {
@@ -315,7 +304,7 @@ export async function dispatchDueAggregatorItemSubscriptions(
   }
   if (!delivered) return { sentIds: [], retryIds: [...new Set([...retryIds, ...sendItems.map(({ subscription }) => subscription.id)])] };
   return {
-    sentIds: sendItems.map(({ subscription }) => subscription.id),
+    sentIds: delivered === true ? sendItems.map(({ subscription }) => subscription.id) : [],
     retryIds,
     unconfirmed: delivered === 'unconfirmed',
   };

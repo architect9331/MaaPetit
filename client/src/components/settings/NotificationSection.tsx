@@ -32,7 +32,7 @@ import { reportPreview } from '@/services/reportPreview';
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
-import { testKey } from '@/utils/notificationDeliveryHistory';
+import { channelKey } from '@/notifications/delivery';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
 function scanning(phase?: BindingView['phase']) {
@@ -452,7 +452,7 @@ export function NotificationSection() {
             ))}
           </div>
         );
-        const channelDelivery = notificationHistory.manual.get(testKey(config));
+        const channelDelivery = notificationHistory.manual.get(channelKey(config));
         const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' && binding?.id === config.id ? binding : undefined;
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);

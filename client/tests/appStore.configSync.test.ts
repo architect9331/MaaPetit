@@ -332,6 +332,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       AssistHarvestStats: false,
       AssistStarOrder: true,
       starOrderMuted: muted,
+      starOrderOptions: { fishing: true, minimum: 750, quiet: true, from: 23, until: 8 },
     };
     config.settings.exploration = exploration;
     config.settings.explorationEnabled = true;
@@ -347,6 +348,34 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.getState().importConfig(saved, { preserveLocalState: true });
     expect(useAppStore.getState().explorationEnabled).toBe(true);
     expect(useAppStore.getState().explorationSettings).toEqual(exploration);
+  });
+
+  it('keeps at most four valid quiet periods including the original one', () => {
+    const config = makeConfig();
+    const extraQuiet = [25, 9, 11, 13, 15].map(from => ({ from, until: from + 1 }));
+    config.settings.exploration = { ...initialState.explorationSettings,
+      starOrderOptions: {fishing: true, minimum: 600, quiet: true, from: 23, until: 8, extraQuiet} };
+    useAppStore.getState().importConfig(config);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions?.extraQuiet).toEqual(extraQuiet.slice(1,4));
+  });
+
+  it('keeps additional Star Orders quiet hours when toggled off, saved and reloaded', async () => {
+    setTauriEnv(true);
+    const config = makeConfig();
+    const options = {
+      fishing: true, minimum: 600, quiet: true, from: 23, until: 8,
+      extraQuiet: [{ from: 12, until: 14 }, { from: 22, until: 2 }],
+    };
+    config.settings.exploration = { ...initialState.explorationSettings, starOrderOptions: options };
+    useAppStore.getState().importConfig(config);
+    const current = useAppStore.getState().explorationSettings.starOrderOptions!;
+    expect(current).toEqual(options);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    useAppStore.getState().setStarOrderOptions({ ...current, quiet: false });
+    await flushSaveConfigAsync();
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    useAppStore.getState().importConfig(saved);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions).toEqual({ ...options, quiet: false });
   });
 
   it('persists interface motion preference and keeps legacy defaults enabled', async () => {

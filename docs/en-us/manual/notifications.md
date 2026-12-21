@@ -30,7 +30,7 @@ Expand the card to check permission, send a test or delete the card. Check Windo
 
 ## Choose when to receive alerts
 
-- **Run reports**. Choose completion with no recorded failures, a failed task or scheduled start, and manual stop separately. If an earlier task failed, check the failure option. Resident Assist itself sends no run report. Windows users can enable hourly Star Orders reminders separately.
+- **Run reports**. Choose completion with no recorded failures, a failed task or scheduled start, and manual stop separately. If an earlier task failed, check the failure option. Resident Assist itself sends no run report. Windows users can enable hourly StarDash reminders separately.
 - **Interval notifications**. Under Fishing, use the task number to open the advanced options for the matching Coastal Patrol, Pond or Galactic Bazaar Bridge task. Only time running that task counts. A shorter run produces no progress alert. Progress covers the current session. Run totals include only sessions linked to that run. Turning off fishing statistics keeps the main report.
 - **[Auto Tree Chopping](features/tree-chopping.md)**. Enable interval notifications in each task's advanced options (off by default, 30 minutes when enabled, range 1–9999). Changing the interval restarts the timer but keeps cumulative counts. Time includes waiting. Blind chopping counts action points, so it cannot tell you how much wood you earned. Fishing statistics do not affect these alerts.
 - **Special catch alerts**. Coastal Patrol and Pond send an immediate alert for a confirmed Radiant catch by default. Disabling this leaves screenshots, window effects and interval timing unchanged. See [Fishing](features/fishing.md).

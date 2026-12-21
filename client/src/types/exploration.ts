@@ -36,7 +36,7 @@ export const agentExplorationFeatures = [
     key: 'AssistAutoEat',
     category: 'explore' as ExplorationCategory,
     label: '自动吃食物',
-    description: '饥饿值为 0 且已配置快捷食物时自动按 Z 吃食物，未配置食物时自动跳过。',
+    description: '力气为 0 且已配置快捷食物时自动按 Z 吃食物，未配置食物时自动跳过。',
     defaultValue: false,
   },
   {
@@ -91,8 +91,8 @@ export const agentExplorationFeatures = [
   {
     key: 'AssistFootprints',
     category: 'claim' as ExplorationCategory,
-    label: '足迹手册自动领取',
-    description: '手动打开足迹手册时自动领取可见常驻卡片与每日绕圈奖励，领完不强制关闭页面。',
+    label: '络米足迹自动领取',
+    description: '手动打开络米足迹时自动领取可见常驻卡片与每日绕圈奖励，领完不强制关闭页面。',
     defaultValue: false,
   },
   {
@@ -117,7 +117,45 @@ const allExplorationFeatures = [
 export const explorationFeatures = canRemindStarOrder ? allExplorationFeatures : agentExplorationFeatures;
 
 export type ExplorationFeature = typeof explorationFeatures[number]['key'];
-export type ExplorationSettings = Record<ExplorationFeature, boolean> & { starOrderMuted?: boolean };
+export interface QuietPeriod {
+  from: number;
+  until: number;
+}
+
+// Keep the first period in the original fields so single-period settings round-trip.
+export interface StarOrderOptions extends QuietPeriod {
+  fishing: boolean;
+  minimum: number;
+  quiet: boolean;
+  extraQuiet?: QuietPeriod[];
+}
+
+export const maxStarOrderQuietPeriods = 4;
+export const starOrderPrices = [150, 200, 300, 400, 450, 600, 750, 800, 1000];
+export const defaultStarOrderOptions: StarOrderOptions = {
+  fishing: false, minimum: 600, quiet: false, from: 23, until: 8,
+};
+
+function normalizeOrderOptions(value: Partial<StarOrderOptions>): StarOrderOptions {
+  const validHour = (hour: unknown) => typeof hour === 'number' && Number.isInteger(hour) && hour >= 0 && hour < 24;
+  const extraQuiet = Array.isArray(value.extraQuiet)
+    ? value.extraQuiet.filter(period => validHour(period?.from) && validHour(period?.until))
+      .slice(0, maxStarOrderQuietPeriods - 1)
+    : [];
+  return {
+    fishing: value.fishing === true,
+    minimum: typeof value.minimum === 'number' && starOrderPrices.includes(value.minimum) ? value.minimum : 600,
+    quiet: value.quiet === true,
+    from: validHour(value.from) ? value.from! : 23,
+    until: validHour(value.until) ? value.until! : 8,
+    ...(extraQuiet.length ? { extraQuiet } : {}),
+  };
+}
+
+export type ExplorationSettings = Record<ExplorationFeature, boolean> & {
+  starOrderMuted?: boolean;
+  starOrderOptions?: StarOrderOptions;
+};
 export const EXPLORATION_INSTANCE_ID = 'maapetit-exploration';
 
 export function hasAgentExploration(settings: ExplorationSettings): boolean {
@@ -128,13 +166,14 @@ export function normalizeExplorationSettings(
   saved?: Partial<ExplorationSettings>,
   legacy?: Record<string, OptionValue>,
 ): ExplorationSettings {
-  const settings = Object.fromEntries(allExplorationFeatures.map(({ key, defaultValue }) => {
+  const settings: ExplorationSettings = Object.fromEntries(allExplorationFeatures.map(({ key, defaultValue }) => {
     const old = legacy?.[key];
     const value = typeof saved?.[key] === 'boolean' ? saved[key]
       : old?.type === 'switch' ? old.value
       : old?.type === 'select' ? old.caseName === 'Yes' : defaultValue;
     return [key, value];
-  })) as ExplorationSettings;
+  })) as Record<ExplorationFeature, boolean>;
   settings.starOrderMuted = saved?.starOrderMuted === true;
+  if (saved?.starOrderOptions) settings.starOrderOptions = normalizeOrderOptions(saved.starOrderOptions);
   return settings;
 }

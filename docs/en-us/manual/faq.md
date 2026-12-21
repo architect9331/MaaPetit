@@ -40,11 +40,11 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
   - Use **[Pond Auto-Fishing](features/pond-fishing.md)** for ponds and inland lakes with a prepared white-line route.
   - Use **Galactic Bazaar Bridge Auto-Fishing** for the Galactic Bazaar canal arch bridge.
 
-## Auto-Fishing Stops for Out-of-Food or Does Not Eat at 0 Stamina
+## Auto-Fishing Stops for Out-of-Food or Does Not Eat at 0 Strength
 
-- **Slot food onto `Z` beforehand**: Equip stamina dishes in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` stamina, MaaPetit stops by design instead of dry-casting indefinitely.
+- **Slot food onto `Z` beforehand**: Equip food that restores Strength in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` Strength, MaaPetit stops by design instead of dry-casting indefinitely.
 - **Keep HUD overlays closed**: Before pressing `Z`, MaaPetit checks that no tool is mid-use and no map, dialogue, or popup covers the HUD so `Z` inputs are never swallowed.
-- **Batch-cook easy rations**: Open **Cooking Recipe Workbench**, turn on **Normal Ingredients Only** under **Advanced filters** on the Recipes tab and sort by stamina to pick a zero-rare stamina dish, then batch-cook it with [Auto-Cooking](features/cooking.md).
+- **Batch-cook easy rations**: Open **Cooking Recipe Workbench**, turn on **Normal Ingredients Only** under **Advanced filters** on the Recipes tab and sort by Strength to pick a dish that uses no rare ingredients, then batch-cook it with [Auto-Cooking](features/cooking.md).
 
 ## Antivirus Alerts or Windows Smart App Control Blocks the Agent
 

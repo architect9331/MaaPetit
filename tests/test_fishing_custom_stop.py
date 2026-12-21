@@ -751,6 +751,26 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                      for n, active in [(1, True), (1, False), (2, True)]],
                 )
 
+    def test_alert_uses_product_minutes_and_resets_only_on_a_catch(self) -> None:
+        with patch("maapetit.agent.client_events.NO_CATCH_MINUTES", 2), patch(
+            "maapetit.agent.client_events._write_event_line"
+        ) as emit:
+            watch = fishing_stop.FishingCatchWatch(101, 0)
+            watch.patrol(119)
+            emit.assert_not_called()
+            watch.patrol(120)
+            watch.patrol(240)
+            watch.caught(241)
+            watch.patrol(360)
+            self.assertEqual(emit.call_count, 2)
+            watch.patrol(361)
+            self.assertEqual(
+                [json.loads(call.args[0].removeprefix("__MAAPETIT_FISHING_NO_CATCH_V2__"))
+                 for call in emit.call_args_list],
+                [{"task": 101, "cycle": cycle, "active": active}
+                 for cycle, active in [(1, True), (1, False), (2, True)]],
+            )
+
     def test_coastal_alert_boundary_and_missing_task(self) -> None:
         with patch("maapetit.agent.client_events._write_event_line") as emit:
             fishing_stop.FishingCatchWatch(None, 0).patrol(300)
