@@ -11,7 +11,7 @@ pub(super) struct Plan {
     event_at: Option<u64>,
     channels: HashMap<String, (u64, String)>,
     desktop: Option<NotificationConfig>,
-    weixin: Option<String>,
+    weixin: Option<NotificationConfig>,
 }
 
 #[derive(serde::Serialize)]
@@ -45,7 +45,7 @@ impl Plan {
         config: &AppConfigState,
         snapshot: &Snapshot,
         preference: Option<&'static str>,
-        weixin: impl FnOnce() -> Option<String>,
+        weixin: impl FnOnce() -> Option<NotificationConfig>,
     ) -> Option<Self> {
         let notification = notification(snapshot);
         if !allows(notification, preference) {
@@ -80,14 +80,15 @@ impl Plan {
                 id: channel_id(key),
                 kind: kind.clone(),
             })
-            .chain(self.desktop.iter().map(|target| Recipient {
-                id: target.id.clone(),
-                kind: target.kind.clone(),
-            }))
-            .chain(self.weixin.as_deref().map(|id| Recipient {
-                id: receipt_weixin_id(id),
-                kind: "clawbotLive".into(),
-            }))
+            .chain(
+                self.desktop
+                    .iter()
+                    .chain(&self.weixin)
+                    .map(|target| Recipient {
+                        id: target.id.clone(),
+                        kind: target.kind.clone(),
+                    }),
+            )
             .collect()
     }
 
@@ -109,7 +110,7 @@ impl Plan {
         self,
         config: &AppConfigState,
         snapshot: &Snapshot,
-        weixin: impl FnOnce() -> Option<String>,
+        weixin: impl FnOnce() -> Option<NotificationConfig>,
         current: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> Vec<Target> {
         if !self.enabled(snapshot) {
@@ -124,8 +125,11 @@ impl Plan {
                 Some((key, target))
             })
             .collect();
-        let binding = weixin().filter(|id| Some(id) == self.weixin.as_ref());
-        let desktop = self.desktop.clone().filter(maapetit_notification::desktop::current);
+        let binding = weixin().filter(|target| Some(target) == self.weixin.as_ref());
+        let desktop = self
+            .desktop
+            .clone()
+            .filter(maapetit_notification::desktop::current);
         let latest = config.snapshot();
         if !self.enabled(&latest) {
             return Vec::new();
@@ -139,14 +143,7 @@ impl Plan {
             .filter(|(key, _)| plan.unchanged(&latest, key))
             .map(|(key, target)| (Some(key), target))
             .chain(desktop.map(|target| (None, target)))
-            .chain(binding.and_then(|id| {
-                let target = serde_json::from_value(serde_json::json!({
-                    "type": "clawbotLive",
-                    "id": id,
-                }))
-                .ok()?;
-                Some((None, target))
-            }))
+            .chain(binding.map(|target| (None, target)))
             .map(|(key, target)| {
                 let plan = Arc::clone(&plan);
                 let current = Arc::clone(&current);
@@ -220,17 +217,18 @@ fn channel_id(key: &str) -> String {
     }
 }
 
-pub(super) fn receipt_weixin_id(handle: &str) -> String {
-    handle.split(':').next().unwrap_or_default().to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    // App tests can model receipt identity but cannot mint an automatic grant.
+    fn weixin_fixture(id: &str) -> NotificationConfig {
+        serde_json::from_value(json!({"id":id,"type":"clawbotLive"})).unwrap()
+    }
+
     #[test]
-    fn weixin_only_accepts_each_event_and_rejects_later_consent_generations() {
+    fn weixin_plans_preserve_opaque_ids_and_reject_missing_or_replaced_targets() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = AppConfigState::open(&root, &root);
         config
@@ -249,17 +247,20 @@ mod tests {
             Some("sendWhenComplete"),
             Some("sendWhenError"),
         ] {
-            let collect = |before: &str, after: &str| {
-                Plan::capture_with_weixin(&config, &snapshot, preference, || Some(before.into()))
-                    .unwrap()
-                    .resolve_with_weixin(&config, &snapshot, || Some(after.into()), |_| true)
+            let collect = |after: Option<&str>| {
+                let plan = Plan::capture_with_weixin(&config, &snapshot, preference, || {
+                    Some(weixin_fixture("bound:b"))
+                })
+                .unwrap();
+                assert_eq!(plan.recipients()[0].identity(), ("bound:b", "clawbotLive"));
+                plan.resolve_with_weixin(&config, &snapshot, || after.map(weixin_fixture), |_| true)
             };
-            let accepted = collect("bound-b:0", "bound-b:0");
+            let accepted = collect(Some("bound:b"));
             assert_eq!(accepted.len(), 1);
             assert_eq!(accepted[0].0.kind, "clawbotLive");
-            assert_eq!(receipt_weixin_id(&accepted[0].0.id), "bound-b");
-            assert!(collect("bound-a:0", "bound-b:0").is_empty());
-            assert!(collect("bound-a:0", "bound-a:2").is_empty());
+            assert_eq!(accepted[0].0.id, "bound:b");
+            assert!(collect(Some("bound:a")).is_empty());
+            assert!(collect(None).is_empty());
         }
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
@@ -351,7 +352,7 @@ mod tests {
         });
         let rev = config.commit(0, settings.clone()).unwrap();
         let mut plan = Plan::capture_with_weixin(&config, &config.snapshot(), None, || {
-            Some("private-wx:1".into())
+            Some(weixin_fixture("private-wx"))
         })
         .unwrap();
         // A test permit must never authorize automatic delivery. The actual desktop
@@ -372,7 +373,7 @@ mod tests {
         let targets = plan.resolve_with_weixin(
             &config,
             &config.snapshot(),
-            || Some("private-wx:2".into()),
+            || Some(weixin_fixture("replacement-wx")),
             |_| true,
         );
         assert_eq!(targets.len(), 1);

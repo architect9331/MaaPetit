@@ -6,7 +6,7 @@ The game is only looked at and scrolled; no ingredient is selected or used.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -224,6 +224,26 @@ class FailurePictures:
         return (self.relative / name).as_posix()
 
 
+def explain_gaps(gaps: Iterable[tuple[int, int]], spans: Mapping[int, tuple[int, int]]) -> list[str]:
+    """One log line per list row with slots no page found a stack in, saying which pages' range
+    of recognised rows takes that row in (``spans``: page → first and last row of its stacks; a
+    whole first or last row a page missed is outside its range). In a page's range: its ring was
+    not found there. In none: the rows between two pages were likely miscounted, or a page missed
+    its first or last row whole."""
+    lines = []
+    by_row: dict[int, list[int]] = {}
+    for row, column in gaps:
+        by_row.setdefault(row, []).append(column + 1)
+    for row, columns in sorted(by_row.items()):
+        where = f"第 {row + 1} 行第 {'、'.join(map(str, sorted(columns)))} 格没有找到格子"
+        pages = sorted(page for page, (low, high) in spans.items() if low <= row <= high)
+        if pages:
+            lines.append(f"{where}：第 {'、'.join(map(str, pages))} 屏认出的行范围包括这一行，可能是格子的外圈没认出来。")
+        else:
+            lines.append(f"{where}：没有哪一屏认出的行范围包括这一行，可能是翻页时行数算错了，也可能是某一屏首尾整行都没认出来。")
+    return lines
+
+
 def _progress(tally: InventoryTally, page: int | None = None) -> str:
     head = "扫描料理库存" + (f" · 第 {page} 屏" if page else " · 完成")
     text = f"{head}\n已识别 {tally.named} 格 · 未识别 {tally.failed} 格"
@@ -260,7 +280,11 @@ def scan_inventory(macros: CookingMacros, show: Callable[..., None], materials: 
     macros.open_all_category()
     tally = InventoryTally()
     walk = macros.inventory_pages()
+    spans: dict[int, tuple[int, int]] = {}  # page → first and last row of the stacks it showed
     for reading in walk:
+        rows = [row for row, _ in reading.slots]
+        if rows:
+            spans[reading.page] = (min(rows), max(rows))
         for failure in tally.add(reading):
             path = save(reading.page, failure) if save else None
             macros.log(f"第 {reading.page} 屏：{failure.label}" + (f"，截图：{path}" if path else "") + "。")
@@ -269,6 +293,8 @@ def scan_inventory(macros: CookingMacros, show: Callable[..., None], materials: 
         stars_text = f"（{_stars(stars)}）" if stars else ""
         macros.log(f"按这次扫描读到的数字形状补读：{name}{stars_text}的数量为 {value}。")
     show(_progress(tally), tally.open_pictures())
+    for line in explain_gaps(tally.gaps(), spans):
+        macros.log(line)
     items, unresolved, unknown = tally.items(materials)
     warnings = _warnings(tally, unknown)
     if not walk.complete:

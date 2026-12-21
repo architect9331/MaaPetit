@@ -3357,6 +3357,8 @@ export default {
     proficiencyNone: "未入力",
     proficiencyTooltip: "解放済み · 熟練度：{{tier}}",
     levelFilter: "解放レベル",
+    neighborFilter: "おとなり",
+    neighborReaction: "贈り物の反応",
     levelOther: "その他の入手",
     syncStation: "調理台を同期",
     syncStationTooltip: "エージェントがゲーム内の調理台でレシピ一覧を開き、タブごとに各料理の解放状況と熟練度を読み取って料理記録に書き込みます。レシピを見て選ぶだけで、調理はしません。実行中はゲームを前面に置いてください。",

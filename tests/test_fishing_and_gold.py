@@ -533,7 +533,11 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
 
         root = Path(__file__).resolve().parents[1]
         cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
-        alias = {"CoastalFishing_SprintMode": "always_sprint"}
+        alias = {
+            "CoastalFishing_SprintMode": "always_sprint",
+            "CoastalFishing_AutoClaimFootprintsInterval": "auto_claim_footprints_interval_minutes",
+            "InlandLakeFishing_AutoClaimFootprintsInterval": "auto_claim_footprints_interval_minutes",
+        }
         cast_strategy_owners = {"CoastalFishing_CastStrategy", "InlandLakeFishing_CastStrategy"}
         checked = 0
         for option_name, option in cfg["option"].items():
@@ -2409,6 +2413,223 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             hdr_guard=hdr_guard,
         )
 
+    def test_pond_reel_requires_positive_catch_evidence_before_counting_success(self) -> None:
+        """Returning to idle is shared by a landed fish and a broken line.
+
+        Pond fishing must not turn the latter into ``CastCaught`` merely because the
+        Tab HUD came back.  A toast/dialogue is the positive harvest evidence; this
+        test exercises the no-toast path used by a line-break return.
+        """
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: adapter.now >= 3.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+            require_catch_evidence=True,
+        )
+
+        self.assertEqual(res.outcome, "line_snapped")
+        self.assertFalse(res.toast_detected)
+        self.assertNotIn(0, adapter.buttons)
+
+    def test_pond_reel_accepts_idle_return_with_catch_toast_evidence(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: adapter.now >= 3.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+
+        with patch.object(
+            fv_mod,
+            "score_catch_toast_frame",
+            side_effect=lambda _frame, *, center_y: 100.0 if adapter.now >= 1.5 else 0.0,
+        ):
+            res = fv_mod.run_reel_loop(
+                adapter,
+                vision,
+                capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+                sleep_fn=_sleep,
+                is_stopped=lambda: False,
+                now_fn=lambda: adapter.now,
+                reel_timeout=10.0,
+                hdr_guard=False,
+                require_catch_evidence=True,
+            )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertTrue(res.toast_detected)
+        self.assertNotIn(0, adapter.buttons)
+
+    def test_pond_reel_accepts_a_delayed_catch_toast_during_idle_grace(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: adapter.now >= 3.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+
+        def _score(frame: np.ndarray, *, center_y: int) -> float:
+            self.assertEqual(frame.shape[1], round(1280 / 0.75))
+            # Simulate the game showing the catch toast just after the idle HUD.
+            return 100.0 if adapter.now >= 3.10 and center_y == fv_mod.CATCH_TOAST_UPPER_BADGE_CY else 0.0
+
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=_score):
+            res = fv_mod.run_reel_loop(
+                adapter,
+                vision,
+                capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+                sleep_fn=_sleep,
+                is_stopped=lambda: False,
+                now_fn=lambda: adapter.now,
+                reel_timeout=10.0,
+                hdr_guard=False,
+                horizontal_scale=0.75,
+                require_catch_evidence=True,
+            )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertTrue(res.toast_detected)
+        self.assertGreaterEqual(adapter.now, 3.10)
+        self.assertNotIn(0, adapter.buttons)
+
+    def test_pond_hdr_reticle_path_keeps_existing_toast_as_success(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: False,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, center_y: 100.0 if adapter.now >= 1.0 else 0.0):
+            res = fv_mod.run_reel_loop(
+                adapter, vision,
+                capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+                sleep_fn=_sleep, is_stopped=lambda: False, now_fn=lambda: adapter.now,
+                detect_reticle=lambda _f: object(), reel_timeout=10.0, hdr_guard=True,
+                require_catch_evidence=True,
+            )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertTrue(res.toast_detected)
+        self.assertEqual([kind for _, kind in adapter.events], ["down", "up"])
+
+    def test_pond_hdr_reticle_path_waits_for_delayed_toast(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: False,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, center_y: 100.0 if adapter.now >= 1.2 else 0.0):
+            res = fv_mod.run_reel_loop(
+                adapter, vision,
+                capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+                sleep_fn=_sleep, is_stopped=lambda: False, now_fn=lambda: adapter.now,
+                detect_reticle=lambda _f: object(), reel_timeout=10.0, hdr_guard=True,
+                require_catch_evidence=True,
+            )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertTrue(res.toast_detected)
+        self.assertEqual(len([kind for _, kind in adapter.events if kind == "down"]), 1)
+
+    def test_pond_hdr_reticle_path_marks_line_snapped_after_grace_without_toast(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: False,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        res = fv_mod.run_reel_loop(
+            adapter, vision,
+            capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep_fn=_sleep, is_stopped=lambda: False, now_fn=lambda: adapter.now,
+            detect_reticle=lambda _f: object(), reel_timeout=10.0, hdr_guard=True,
+            require_catch_evidence=True,
+        )
+
+        self.assertEqual(res.outcome, "line_snapped")
+        self.assertFalse(res.toast_detected)
+        self.assertEqual(len([kind for _, kind in adapter.events if kind == "down"]), 1)
+
+    def test_pond_reel_accepts_delayed_new_catch_dialogue_during_idle_grace(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _f: adapter.now >= 3.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        dialogue_frame = np.full((720, 1280, 3), 17, dtype=np.uint8)
+        with patch.object(
+            fv_mod,
+            "score_catch_toast_frame",
+            return_value=0.0,
+        ):
+            res = fv_mod.run_reel_loop(
+                adapter, vision,
+                capture_frame=lambda: dialogue_frame,
+                sleep_fn=_sleep, is_stopped=lambda: False, now_fn=lambda: adapter.now,
+                detect_dialogue=lambda _f: object() if adapter.now >= 3.10 else None,
+                reel_timeout=10.0, hdr_guard=False, require_catch_evidence=True,
+            )
+
+        self.assertEqual(res.outcome, "new_catch")
+        self.assertIs(res.dialogue_frame, dialogue_frame)
+        self.assertEqual(len([kind for _, kind in adapter.events if kind == "down"]), 1)
+
     def test_sdr_high_duty_red_pulse_flushes_promptly_and_resumes_immediately(self) -> None:
         adapter = self._FakeClockAdapter()
         # Red segment active during t in [1.40, 2.40); catch completes at t >= 3.00.
@@ -2653,6 +2874,39 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(res2.outcome, "caught")
         downs2 = [ts for ts, kind in adapter2.events if kind == "down"]
         self.assertEqual(len(downs2), 1, f"must exit inside flush without re-holding on idle: {adapter2.events}")
+
+    def test_pond_idle_during_heartbeat_flush_waits_without_reholding_and_can_stop(self) -> None:
+        for stop, expected in ((False, "line_snapped"), (True, "stopped")):
+            with self.subTest(stop=stop):
+                adapter = self._FakeClockAdapter()
+                frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+                def sleep(sec: float) -> bool:
+                    adapter.now += sec
+                    return True
+
+                # Idle first becomes visible on the capture taken with LMB released.
+                vision = SimpleNamespace(
+                    tool_tab_ready=True,
+                    rod_action_ready=False,
+                    is_tool_visible=lambda _f: 0 not in adapter.buttons,
+                    detect_red_line=lambda _f, region=None: None,
+                )
+                result = fv_mod.run_reel_loop(
+                    adapter, vision,
+                    capture_frame=lambda: frame,
+                    sleep_fn=sleep,
+                    is_stopped=lambda: stop and adapter.now >= 1.5,
+                    now_fn=lambda: adapter.now,
+                    hdr_guard=True,
+                    require_catch_evidence=True,
+                )
+                self.assertEqual(result.outcome, expected)
+                self.assertEqual([kind for _, kind in adapter.events], ["down", "up"])
+                if stop:
+                    self.assertLess(adapter.now, 1.6)
+                else:
+                    self.assertGreaterEqual(adapter.now - adapter.events[1][0], fv_mod.CATCH_EVIDENCE_GRACE_S)
 
     def test_accidental_aim_reticle_aborts_reel_loop_immediately(self) -> None:
         """If a cast-aiming reticle appears while holding LMB in run_reel_loop, abort immediately."""

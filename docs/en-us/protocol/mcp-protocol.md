@@ -24,7 +24,7 @@
 | Mode | Command | Exposed Tools | Config Mutation |
 | --- | --- | --- | --- |
 | Read-only (default) | `./python/python.exe -m maapetit.mcp` (`./python/bin/python3` on Linux) | 5 read tools (`READ_TOOLS`) | Blocked (`WRITE_TOOLS` omitted from `tools/list` and rejected by `writable_config()`) |
-| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Allowed only when the client (`MaaPetit.exe` on Windows, `MaaPetit`/`mxu` on Linux) is not running and `config/mxu-MaaPetit.json` already exists |
+| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Requires an existing `config/mxu-MaaPetit.json`, a closed desktop client and exclusive access to the data directory's writer lock |
 
 ## Tool Reference (All 12 Tools)
 
@@ -39,12 +39,12 @@ Call first before inspecting or modifying tasks.
 - **Arguments**: `{}` (no properties)
 - **Returns**:
   - `version` (`string`): project version from `interface.json`.
-  - `app_running` (`boolean`): `true` if the client (`MaaPetit.exe` on Windows or `MaaPetit`/`mxu` on Linux) is running, or if detection fails / platform is unsupported.
+  - `app_running` (`boolean`) is `true` if the desktop client is running, the current configuration's writer lock is busy, or detection fails. A status check neither creates a lock file nor reserves a later write.
   - `config_exists` (`boolean`): whether `config/mxu-MaaPetit.json` exists.
   - `write_enabled` (`boolean`): whether `--allow-write` was passed on startup.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
   - `first_run_notice_confirmed` (`boolean`): `bool(config["settings"]["setupVersion"])`.
-  - `pages` (`array`): `[{"name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}]`.
+  - `pages` (`array`) lists each page in configuration order as `{"id": "<instance ID>", "name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}`. When pages share a name, confirm the intended page and pass its `id` as `page`. Tools reject reads and writes if a value matches more than one page by name or ID.
   - `requirements` (`string[]`): four pre-flight checks to confirm with the user (`16:9` windowed display, matching Administrator elevation, game keybinds in settings, and unlocked in-game menus).
 
 #### 2. `list_tasks`
@@ -75,9 +75,13 @@ Lists all user-visible task presets declared in `interface.json` (including impo
 
 Returns the recursive option tree (including child options nested under `cases[].option`) for one visible task, plus current saved values when `page` is supplied.
 
+If a task name matches several entries on a page, `get_task_options`, `set_task_enabled` and `set_task_option` report the matching IDs and positions. Confirm which copy to use, keep `page` and `task`, and pass `task_id` or `index`. Count from zero in the visible queue returned by `get_setup_status`. Hidden tasks do not count. All supplied selectors must match the same task. A failed match leaves the configuration and backups untouched.
+
 - **Arguments**:
   - `task` (`string`, **required**): task name from `list_tasks`.
-  - `page` (`string`, optional): config page `name` or `id` from `get_setup_status`.
+  - `page` (`string`) accepts a page name or ID. It is required only when using `task_id` or `index`.
+  - `task_id` (`string`, optional) identifies the saved task by ID.
+  - `index` (`integer`, optional) selects its zero-based position in the visible queue.
 - **Returns**:
   - `options` (`array`): each item includes `key`, `type` (`select`, `switch`, `checkbox`, `input`, or `hotkey`), `label`, `description`, plus `cases` and `default` (for `select`/`checkbox`), `default` (for `switch`), or `fields` (`name`, `label`, `default`, `format`, and `"password": true` for secret inputs).
   - `current` (`object`, present when `page` is passed): saved `optionValues` entries for this task on that page, with `encryptedValues` stripped, configured secret fields masked as `"[REDACTED]"` in `values`, and a `configuredSecrets` boolean map attached.
@@ -107,6 +111,7 @@ Enables or disables an existing task entry on a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): `taskName` already present on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `enabled` (`boolean`, **required**): `true` or `false` (non-booleans raise `ToolError`).
 - **Returns**: `{"task": "<task>", "enabled": true|false, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
@@ -176,6 +181,7 @@ Updates one option value on a task within a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): task name on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `option` (`string`, **required**): option key belonging to `task` (including nested `cases[].option` keys).
   - `value` (`boolean | string | string[] | object`, **required**): plain JSON value converted by `checked_value()`:
     - `switch`: `true` or `false` -> stored as `{"type": "switch", "value": bool}`.
@@ -198,7 +204,7 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
 1. **Permission gate**: `ALLOW_WRITE` must be `True` (`--allow-write` CLI flag). Otherwise the tool aborts and instructs the user to enable write access under `Settings -> AI Assistant`.
-2. **Process lock check**: `running()` executes `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` (requiring exit code 0) on Windows and inspects `/proc` for `MaaPetit` / `mxu` on Linux. Because the desktop client holds configuration in memory and flushes on exit, any running client instance (or any unsupported platform / detection error where state cannot be proven stopped) blocks writes immediately.
+2. **Exclusive access**. MCP checks for a desktop client using `tasklist` on Windows, `/proc` on Linux or `ps` on macOS. Before loading the configuration for a change, MCP also tries to hold the current data directory's `config/host.lock` through backup and atomic replacement. If the desktop client, headless service (`maapetitd`) or another writer holds the lock, the write fails immediately. Detection or locking errors also block writes. Read tools remain available. The lock file may remain after exit and does not need to be deleted.
 3. **Initialized config check**: `config/mxu-MaaPetit.json` must already exist from at least one normal app launch so first-run defaults and instance IDs are intact.
 4. **Rolling backup + atomic replace**:
    - Copies the exact bytes of `config/mxu-MaaPetit.json` to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`.

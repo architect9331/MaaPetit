@@ -1,30 +1,16 @@
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useSyncExternalStore } from 'react';
+import { recoveryMessage, sessionError } from './weixinProtocol';
 
-// The masked recipient is display-only. Delivery uses the opaque process handle.
+// The public ID correlates receipts. Automatic grants never cross IPC.
 type Session = { id: string; automatic: boolean; recipient: string };
-// Convert only known host errors to UI keys. Never display raw IPC failures.
-const recoveryMessages = new Map([
-  ['微信会话已失效，请解除本地绑定后重新扫码。', 'revoked'],
-  ['微信绑定状态无法读写，请检查数据目录权限。', 'recover'],
-  ['其他进程正在使用此目录的微信绑定，请退出另一实例后重试。', 'occupied'],
-  ['系统凭据库不可用或保存失败，已暂停微信通知。请解锁凭据库后重试。', 'storage'],
-  ['微信凭据缺失或版本不兼容，已暂停发送。请检查系统凭据库或清除后重新绑定。', 'repair'],
-  ['上次微信凭据操作未完成，已暂停发送。请清理后重新绑定。', 'repair'],
-  ['微信绑定已变更，请重新读取。', 'changed'],
-]);
-
-function recoveryMessage(error: unknown) {
-  return typeof error === 'string' ? recoveryMessages.get(error) : undefined;
-}
-
 const empty = { recipient: '', id: '', automatic: false, error: '', busy: false };
 let state = empty;
 type ExpiredCandidate = { code: 'candidate_expired' };
-type HostView = { host: string; version: number; binding: Session | null; error: string | null };
+type HostView = { host: string; version: number; binding: Session | null; error: string | null; errorCode?: string | null };
 let latest: HostView | undefined;
-let inFlight: { snapshot: typeof empty; invalidation?: string; view?: HostView } | undefined;
+let inFlight: { previous: typeof empty; snapshot: typeof empty; invalidation?: string; view?: HostView } | undefined;
 const listeners = new Set<() => void>();
 
 function publish(next: typeof state) {
@@ -38,11 +24,15 @@ export function subscribeWeixin(listener: () => void) {
 const snapshot = () => state;
 export function useWeixinSession() {
   const session = useSyncExternalStore(subscribeWeixin, snapshot, snapshot);
-  const locked = session.error === 'occupied' || session.error === 'changed';
+  const locked = session.error === 'occupied' || session.error === 'changed' || session.error === 'unknown';
   const problem = session.error === 'revoked' ? 'expired'
     : locked ? 'sessionLocked'
     : session.busy || session.error ? 'unavailable' : null;
-  return { ...session, locked, problem, canReceiveAutomatically: recipientFor(session, true) !== null };
+  return {
+    ...session, locked, problem,
+    error: session.error === 'unknown' ? 'recover' : session.error,
+    canReceiveAutomatically: recipientFor(session, true) !== null,
+  };
 }
 export function setWeixinSession(id: string, automatic = false, recipient = '') {
   publish({ ...empty, id, automatic, recipient });
@@ -62,19 +52,25 @@ export function automaticWeixin() {
   return recipientFor(state, true);
 }
 
-export function handleWeixinResult(result: { id: string; type: string; safeErrorCode: string | null }) {
-  if (result.type !== 'clawbotLive' || result.id !== state.id) return;
-  const error = result.safeErrorCode === 'weixin_revoked' ? 'revoked'
-    : result.safeErrorCode === 'weixin_changed' ? 'changed' : undefined;
-  if (!error) return;
-  // A completed write can reach the UI after the old channel's last delivery result.
-  if (inFlight?.snapshot === state) inFlight.invalidation = error;
-  else publish({ ...empty, error });
+// A binding can retain its public ID across off/on cycles. A late receipt
+// belongs to the captured view, even if its replacement shows the same ID.
+export function trackWeixinDelivery() {
+  const captured = state;
+  return (result: { id: string; type: string; safeErrorCode: string | null }) => {
+    if (result.type !== 'clawbotLive' || !captured.id || result.id !== captured.id) return;
+    if (captured !== state && captured !== inFlight?.previous) return;
+    const error = result.safeErrorCode === 'weixin_revoked' ? 'revoked'
+      : result.safeErrorCode === 'weixin_changed' ? 'changed' : undefined;
+    if (!error) return;
+    if (inFlight?.snapshot === state) inFlight.invalidation = error;
+    else publish({ ...empty, error });
+  };
 }
 
 export function handleWeixinStartError(reason: unknown, replaceId?: string) {
   const error = recoveryMessage(reason);
-  if (!error || state.busy || state.id !== (replaceId ?? '')) return false;
+  // An interrupted QR request does not by itself invalidate an existing binding.
+  if (!error || error === 'unknown' || state.busy || state.id !== (replaceId ?? '')) return false;
   publish({ ...empty, error });
   return true;
 }
@@ -82,7 +78,7 @@ export function handleWeixinStartError(reason: unknown, replaceId?: string) {
 async function update(operation: () => Promise<Session | ExpiredCandidate | null>, onExpired?: () => void) {
   if (state.busy || isWeixinLab()) return false;
   const previous = state;
-  const pending: NonNullable<typeof inFlight> = { snapshot: { ...state, busy: true } };
+  const pending: NonNullable<typeof inFlight> = { previous, snapshot: { ...state, busy: true } };
   inFlight = pending;
   publish(pending.snapshot);
   try {
@@ -94,8 +90,8 @@ async function update(operation: () => Promise<Session | ExpiredCandidate | null
         onExpired?.();
         return false;
       }
-      const { binding, error } = pending.view;
-      return !error && binding?.id === saved?.id && binding?.automatic === saved?.automatic;
+      const { binding } = pending.view;
+      return !sessionError(pending.view) && binding?.id === saved?.id && binding?.automatic === saved?.automatic;
     }
     if (saved && 'code' in saved) {
       publish(pending.invalidation ? { ...empty, error: pending.invalidation } : previous);
@@ -129,8 +125,9 @@ export function acceptWeixinView(view: HostView, read = false) {
   else applyView(view);
 }
 
-function applyView({ binding, error }: HostView) {
-  publish(error ? { ...empty, error: recoveryMessage(error) ?? 'recover' } : { ...empty, ...binding });
+function applyView(view: HostView) {
+  const error = sessionError(view);
+  publish(error ? { ...empty, error } : { ...empty, ...view.binding });
 }
 
 let watching: Promise<boolean> | undefined;

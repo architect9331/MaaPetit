@@ -3390,6 +3390,8 @@ export default {
     proficiencyNone: "Not set",
     proficiencyTooltip: "Unlocked · Proficiency: {{tier}}",
     levelFilter: "Unlock level",
+    neighborFilter: "Neighbor",
+    neighborReaction: "Gift reaction",
     levelOther: "Other ways",
     syncStation: "Sync cooking station",
     syncStationTooltip: "The agent opens the recipe list at the in-game cooking station and reads each dish's unlock status and proficiency, tab by tab, into the cooking record. It only views and selects recipes and never cooks. Keep the game in the foreground while it runs.",

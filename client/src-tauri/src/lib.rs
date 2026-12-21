@@ -269,7 +269,9 @@ pub fn run() {
             let timeout = if init_cli().wait_for_host {
                 std::time::Duration::from_secs(20)
             } else {
-                std::time::Duration::from_secs(1)
+                // The previous desktop releases its wake listener before telemetry,
+                // but retains the configuration writer until process exit.
+                maapetit_telemetry::TELEMETRY_EXIT_TIMEOUT + std::time::Duration::from_secs(1)
             };
             let app_config = match AppConfigState::acquire_with_timeout(&base, &data_dir, timeout) {
                 Ok(config) => Arc::new(config),

@@ -3345,6 +3345,8 @@ export default {
     proficiencyNone: "미입력",
     proficiencyTooltip: "해금됨 · 숙련도: {{tier}}",
     levelFilter: "해금 레벨",
+    neighborFilter: "이웃",
+    neighborReaction: "선물 반응",
     levelOther: "기타 경로",
     syncStation: "조리대 동기화",
     syncStationTooltip: "에이전트가 게임 조리대에서 레시피 목록을 열고, 탭별로 각 요리의 해금 상태와 숙련도를 읽어 요리 기록에 저장합니다. 레시피를 보고 선택만 하며 요리는 하지 않습니다. 실행 중에는 게임을 앞에 두세요.",

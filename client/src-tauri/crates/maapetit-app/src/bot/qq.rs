@@ -60,7 +60,7 @@ async fn run_reply_worker(
     mut rx: mpsc::Receiver<QqReplyJob>,
     config: Arc<AppConfigState>,
     target: Target,
-    mut token: String,
+    mut token: std::sync::Arc<str>,
 ) {
     let mut seq = 0u64;
     while let Some(job) = rx.recv().await {
@@ -151,7 +151,7 @@ async fn run_gateway(
     on_stats: &StatNotifier,
 ) -> Result<(), String> {
     let token = channel::token_for(target).await?;
-    let gateway = qq_command_api::qq_gateway_url(&target.app_id, &token).await?;
+    let gateway = qq_command_api::qq_gateway_url(&token).await?;
 
     let mut request = gateway
         .as_str()
@@ -290,7 +290,7 @@ async fn run_gateway(
                             }
                             Some(7) => return Err("QQ 网关要求重连".into()),
                             Some(9) => {
-                                qq_command_api::qq_invalidate_token(&target.app_id, &token);
+                                qq_command_api::qq_invalidate_token(&token);
                                 return Err("QQ 网关会话无效".into());
                             }
                             _ => {}

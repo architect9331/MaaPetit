@@ -1,3 +1,5 @@
+import { availableChannels } from '@/components/settings/notification/channelLabels';
+import { SettingFilter } from '@/components/settings/settingFilter';
 import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
 import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
@@ -20,6 +22,7 @@ const settings = vi.hoisted(() => ({
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
+  qqSecret: '',
   detailLevel: 'detailed' as 'detailed' | 'compact',
   serverchan: '' as '' | 'valid' | 'invalid',
 }));
@@ -62,8 +65,8 @@ vi.mock('@/stores/appStore', async () => {
         ] },
       ] : [],
       lockedSecrets: settings.locked ? [{
-        field: 'headers', reason: 'keyMissing',
-        scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
+        field: settings.markdown ? 'appSecret' : 'headers', reason: 'keyMissing',
+        scope: { kind: 'externalNotification', channelId: settings.markdown ? 'sample' : 'second', index: settings.markdown ? 0 : 1 },
       }] : [],
       notificationDeliveryHistory: {
         generation: 0, manual: new Map(),
@@ -74,7 +77,7 @@ vi.mock('@/stores/appStore', async () => {
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
         }] : settings.markdown ? [
-          { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
+          { id: 'sample', type: 'qqBot', appId: '123', appSecret: settings.qqSecret, userOpenid: 'receiver', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
           id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
           url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
@@ -561,4 +564,53 @@ it('renders resolved preview data independently of UI settings', async () => {
   }, 'detailed', true, 'progress');
   expect(example.title).toContain('02-29');
   expect(example.content).toContain('gold');
+});
+
+it.each([
+  { desktop: true, secret: '' },
+  { desktop: true, secret: '   ' },
+  { desktop: false, secret: '' },
+])('does not claim a QQ binding with a missing, blank or hidden secret ($desktop)', ({ desktop, secret }) => {
+  settings.desktop = desktop;
+  settings.markdown = true;
+  settings.qqSecret = secret;
+  try {
+    const html = renderToStaticMarkup(createElement(NotificationSection));
+    expect(html).toContain(i18n.t('notification.qqBindButton'));
+    expect(html).not.toContain(i18n.t('notification.qqRebind'));
+    expect(html).not.toContain('AppID 123');
+  } finally {
+    settings.desktop = true;
+    settings.markdown = false;
+    settings.qqSecret = '';
+  }
+});
+
+it('shows the actual format controls in filtered results without unlocking a channel', () => {
+  const render = () => renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notification.qqFormat'),
+  }, createElement(NotificationSection))).match(/<article.*?<\/article>/s)?.[0];
+  settings.markdown = true;
+  settings.qqSecret = 'test-only';
+  try {
+    expect(render()).not.toContain(i18n.t('notification.qqMarkdownHint'));
+    expect(render()).toMatch(/aria-pressed="true"[^>]*>Markdown</);
+    settings.locked = true;
+    const locked = render();
+    expect(locked).toContain(i18n.t('notification.lockedChannelSummary'));
+    expect(locked).not.toMatch(/aria-pressed|AppID 123|test-only/);
+  } finally {
+    settings.markdown = settings.locked = false;
+    settings.qqSecret = '';
+  }
+});
+
+it('indexes notification aliases only on supported platforms', () => {
+  const terms = (desktop: boolean, windows: boolean) => availableChannels(key => key, desktop, windows)
+    .flatMap(({ label, aliases }) => [label, ...aliases]);
+  expect(terms(true, true)).toContain('操作系统通知');
+  expect(terms(true, false)).not.toContain('操作系统通知');
+  expect(terms(true, false)).toContain('ClawBot');
+  expect(terms(false, true)).not.toContain('ClawBot');
+  expect(terms(false, true)).toContain('notification.channelServerChanMax');
 });
