@@ -1,0 +1,246 @@
+//! Own ETW sessions only for the measurement window. Preserve raw inputs for re-export.
+use crate::cdp::Page;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::Path,
+    process::{Child, Command},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        WindowsAndMessaging::{
+            GetWindowRect, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+            SetWindowPos,
+        },
+    },
+};
+
+#[derive(Serialize, Deserialize)]
+pub struct Target {
+    pub hwnd: isize,
+    pub app: u32,
+    pub renderer: u32,
+    pub gpu: u32,
+    pub browser: u32,
+    pub dwm: u32,
+    pub edge: String,
+}
+
+impl Target {
+    /// Resolve one MaaPetit dev process and its own WebView subprocesses.
+    fn find() -> Result<Self> {
+        let query = r#"
+$ErrorActionPreference='Stop'
+$apps=@(Get-Process mxu | Where-Object {$_.SessionId -eq (Get-Process -Id $PID).SessionId -and $_.MainWindowHandle})
+if($apps.Count -ne 1){throw 'Expected one mxu window'}
+$a=$apps[0]
+$all=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
+$b=$all|Where-Object ParentProcessId -eq $a.Id|Select-Object -First 1
+$child=$all|Where-Object ParentProcessId -eq $b.ProcessId
+$gpu=$child|Where-Object CommandLine -match 'type=gpu-process'|Select-Object -First 1
+$r=$child|Where-Object CommandLine -match 'type=renderer'|Sort-Object WorkingSetSize -Descending|Select-Object -First 1
+$d=Get-CimInstance Win32_Process -Filter "Name='dwm.exe'"|Where-Object SessionId -eq $a.SessionId|Sort-Object WorkingSetSize -Descending|Select-Object -First 1
+@{hwnd=$a.MainWindowHandle.ToInt64();app=$a.Id;browser=$b.ProcessId;gpu=$gpu.ProcessId;renderer=$r.ProcessId;dwm=$d.ProcessId;edge=(Join-Path (Split-Path $b.ExecutablePath) msedge.dll)}|ConvertTo-Json -Compress
+"#;
+        let out = Command::new("pwsh")
+            .args(["-NoProfile", "-Command", query])
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    }
+}
+
+/// Microseconds on the Windows performance counter clock.
+fn now() -> i64 {
+    let (mut ticks, mut freq) = (0, 0);
+    // SAFETY: both output pointers point to initialized i64 locals.
+    unsafe {
+        QueryPerformanceCounter(&mut ticks);
+        QueryPerformanceFrequency(&mut freq);
+    }
+    (i128::from(ticks) * 1_000_000 / i128::from(freq)) as i64
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Run {
+    pub target: Target,
+    pub epoch_us: i64,
+    pub start: i64,
+    pub end: i64,
+    pub inputs: Vec<(i64, i32)>,
+    pub scenario: String,
+}
+
+struct Session(&'static str);
+impl Session {
+    fn start(name: &'static str, args: &[&str], file: &Path) -> Result<Self> {
+        let status = Command::new("sudo")
+            .arg("xperf")
+            .args(args)
+            .arg("-f")
+            .arg(file)
+            .status()?;
+        ensure!(status.success(), "could not start {name} ETW session");
+        Ok(Self(name))
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        let mut stop = Command::new("sudo");
+        stop.args(["xperf", "-stop"]);
+        if !self.0.is_empty() {
+            stop.arg(self.0);
+        }
+        if !stop.status().is_ok_and(|s| s.success()) {
+            eprintln!("Check ETW session {}", self.0)
+        }
+    }
+}
+fn present(dir: &Path, name: &str, pid: u32, seconds: u64) -> Result<Child> {
+    let exe = std::env::var_os("PRESENTMON")
+        .context("set PRESENTMON to the PresentMon console executable")?;
+    Ok(Command::new(exe)
+        .arg("--process_id")
+        .arg(pid.to_string())
+        .args(["--v1_metrics", "--qpc_time_ms", "--timed"])
+        .arg(seconds.to_string())
+        .args(["--terminate_after_timed", "--session_name"])
+        .arg(format!("Maa-{name}-{}", std::process::id()))
+        .arg("--output_file")
+        .arg(dir.join(format!("{name}.csv")))
+        .arg("--no_console_stats")
+        .spawn()?)
+}
+
+/// Validated native window. Restore the original dimensions even on capture failure.
+struct Window(HWND, RECT);
+impl Window {
+    fn open(t: &Target) -> Result<Self> {
+        let h = t.hwnd as HWND;
+        let mut r = RECT::default();
+        let mut owner = 0;
+        // SAFETY: validate the OS-provided HWND and use live output buffers.
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            GetWindowThreadProcessId(h, &mut owner);
+            ensure!(
+                owner == t.app && GetWindowRect(h, &mut r) != 0,
+                "MaaPetit window changed"
+            )
+        }
+        Ok(Self(h, r))
+    }
+    fn set(&self, w: i32) -> Result<()> {
+        // SAFETY: the HWND was checked above. Do not move, focus or reorder windows.
+        ensure!(
+            unsafe {
+                SetWindowPos(
+                    self.0,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    w,
+                    self.1.bottom - self.1.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE,
+                )
+            } != 0,
+            "resize failed"
+        );
+        Ok(())
+    }
+}
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = self.set(self.1.right - self.1.left);
+    }
+}
+
+pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
+    ensure!(
+        matches!(scenario.as_str(), "resize" | "step" | "sidebar" | "manual"),
+        "expected resize, step, sidebar or manual"
+    );
+    let target = Target::find()?;
+    let mut page = Page::open(port)?;
+    let scale: f64 = page.eval("devicePixelRatio")?;
+    ensure!(
+        page.eval::<bool>("location.hostname==='localhost' && !!window.__TAURI__")?,
+        "wrong page"
+    );
+    fs::create_dir(dir)?;
+    let window = Window::open(&target)?;
+    let mut gpu = present(dir, "app", target.gpu, 9)?;
+    let mut dwm = present(dir, "desktop", target.dwm, 9)?;
+    let cpu = Session::start(
+        "",
+        &["-on", "PROC_THREAD+LOADER+PROFILE", "-stackwalk", "Profile"],
+        &dir.join("cpu.etl"),
+    )?;
+    let dx = Session::start(
+        "MaaDx",
+        &[
+            "-start",
+            "MaaDx",
+            "-on",
+            "Microsoft-Windows-DxgKrnl:0xFFFF:5",
+        ],
+        &dir.join("gpu.etl"),
+    )?;
+    page.start()?;
+    let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
+    let start = now();
+    let mut inputs = Vec::new();
+    match scenario.as_str() {
+        "manual" => sleep(Duration::from_secs(4)),
+        "sidebar" => {
+            page.eval::<()>(r#"(async()=>{for(let i=0;i<8;i++){document.querySelector('button[aria-label$="侧边栏"]').click();await new Promise(r=>setTimeout(r,440))}})()"#)?;
+        }
+        _ => {
+            let isolated = scenario == "step";
+            let (count, period, lo, span) = if isolated {
+                (40, 93000, 1110., 130.)
+            } else {
+                (160, 16667, 950., 530.)
+            };
+            window.set((lo * scale).round() as i32)?;
+            sleep(Duration::from_millis(550));
+            let timer = Instant::now();
+            for i in 1..=count {
+                let width = ((lo + span * (1. - ((i % 80) as f64 / 40. - 1.).abs())) * scale)
+                    .round() as i32;
+                inputs.push((now(), width));
+                window.set(width)?;
+                sleep(Duration::from_micros(i * period).saturating_sub(timer.elapsed()));
+            }
+        }
+    }
+    sleep(Duration::from_millis(250));
+    let run = Run {
+        target,
+        epoch_us,
+        start,
+        end: now(),
+        scenario,
+        inputs,
+    };
+    fs::write(dir.join("run.json"), serde_json::to_vec_pretty(&run)?)?;
+    drop(dx);
+    drop(cpu);
+    page.stop(dir)?;
+    drop(window);
+    ensure!(
+        gpu.wait()?.success() && dwm.wait()?.success(),
+        "PresentMon failed"
+    );
+    Ok(())
+}
