@@ -8,8 +8,8 @@ import { Segmented } from './ui/Segmented';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Button } from './ui/Button';
-import { useOptionalShell } from './shell/ShellContext';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useOptionalShell, type ShellContextValue } from './shell/ShellContext';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
@@ -81,6 +81,17 @@ const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_ou
 const EMPTY_OWNERS: Record<string, string> = {};
 
 export default function AggregatorPage() {
+  const shell = useOptionalShell();
+  return <MarketContent initialSearch={shell?.aggregatorInitialSearch ?? ''}
+    initialPanel={shell?.aggregatorInitialPanel} clearInitialSearch={shell?.clearAggregatorInitialSearch} />;
+}
+
+// Keep shell-only changes (especially automatic sidebar collapse) out of the catalog.
+const MarketContent = memo(function MarketContent({ initialSearch, initialPanel, clearInitialSearch }: {
+  initialSearch: string;
+  initialPanel?: ShellContextValue['aggregatorInitialPanel'];
+  clearInitialSearch?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
   const isDesktopRuntime = isTauri();
@@ -111,10 +122,7 @@ export default function AggregatorPage() {
       }),
     [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
   );
-  const shell = useOptionalShell();
   // 从花朵图鉴「去聚合站搜」跳来时，格连商店频道直接带着种子名搜索
-  const initialSearch = shell?.aggregatorInitialSearch ?? '';
-  const clearInitialSearch = shell?.clearAggregatorInitialSearch;
   const initialQuery = initialSearch ? marketItemName(initialSearch, i18n.language) : '';
   const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
   const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
@@ -133,7 +141,6 @@ export default function AggregatorPage() {
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const addingReminder = overlay?.type === 'reminder';
-  const initialPanel = shell?.aggregatorInitialPanel;
   const [shoppingList, setShoppingList] = useState(loadShoppingList), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
     if (!isDesktopRuntime || (!addingReminder && activePanel !== 'shoppingList' && activePanel !== 'priceSubscriptions')) return;
@@ -1158,7 +1165,7 @@ export default function AggregatorPage() {
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), { targetLabel: getItemAuthorName(item) || itemName(item), active: activeStatus(item) }) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}
   </PageFrame>;
-}
+});
 
 function HelpDialog({ item, onClose, onSuccess }: { item: AggregatorItem; onClose: () => void; onSuccess: (id: string) => void }) {
   const { t } = useTranslation(); const [identityStore] = useState(getAggregatorIdentityStore); const [identity, setIdentity] = useState(getAggregatorIdentity), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''); const lock = useRef(false);
