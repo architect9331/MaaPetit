@@ -472,7 +472,7 @@ export default function AggregatorPage() {
         };
         const add = t('aggregator.addShoppingItem');
         actions.push(
-          <div key="cart" className={view === 'list' ? 'flex w-[106px] justify-center' : 'flex'}>
+          <div key="cart" className={view === 'list' ? 'flex w-[94px] justify-center' : 'flex'}>
             {quantity > 0
               ? <QuantityControl item={{ ...product, quantity }} allowRemoval
                   onChange={value => changeQuantity(product, value)} />
@@ -620,9 +620,9 @@ export default function AggregatorPage() {
   };
   const codeControl = (code: string, targetLabel?: string, active = true) => (
     <span className="inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden">
-      <button type="button" className={codeActionClass + ' min-w-0 font-mono tabular-nums'}
+      <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
         data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
-        <Copy className="size-3 shrink-0" /><span className="truncate">{code}</span>
+        <Copy className="size-3 shrink-0" /><span className="font-mono truncate">{code}</span>
       </button>
       <StarVisitButton rawCode={code} targetLabel={targetLabel} active={active}
         starVisit={starVisit} availability={starVisitAvailability} />
@@ -1177,7 +1177,7 @@ export function StarVisitButton({
       }}
       data-mp-tooltip={title}
       aria-label={`${label} ${visitCode}`}
-      className={codeActionClass + ' shrink-0 border-s border-[var(--mp-selected-border)]'}
+      className={codeActionClass + ' shrink-0 min-w-7 border-s border-[var(--mp-selected-border)]'}
     >
       {isVisitingThis ? <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> : <Navigation className="size-3.5 shrink-0" />}
     </button>

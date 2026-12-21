@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Ellipsis } from 'lucide-react';
+import { ChevronRight, Ellipsis } from 'lucide-react';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { Button } from '../ui/Button';
@@ -25,11 +25,10 @@ export function sampleCodes(items: AggregatorItem[]) {
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
 
-export function SellerButton({ item, itemName, source, capacity, card = false, renderCode, renderSeller }: {
+export function SellerButton({ item, itemName, source, card = false, renderCode, renderSeller }: {
   item?: AggregatorItem;
   itemName: string;
   source: AggregatorSource;
-  capacity: number;
   card?: boolean;
   renderCode: CodeRenderer;
   renderSeller?: SellerRenderer;
@@ -97,27 +96,32 @@ export function SellerButton({ item, itemName, source, capacity, card = false, r
     }
   }
 
-  function activate() {
-    cancelHover();
-    if (open) return close();
-    setOpen(true);
-    if (!rows.length) void loadMore();
-  }
-
-  const preview = sample.slice(0, card ? 2 : capacity);
-  const inline = preview.length > 0;
-  const label = t('aggregator.viewSellers');
+  const label = t('aggregator.moreStarCodes');
+  const viewLabel = t(error ? 'aggregator.retrySync' : 'aggregator.viewSellers');
   return <>
-    <div className={card ? 'w-full flex items-center justify-between gap-1' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end'}>
-      {inline && <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        {preview.map(code => <span key={code} className="flex">{renderCode(code)}</span>)}
-      </div>}
-      <Button ref={anchor} variant="quiet" iconOnly={inline} ariaLabel={label}
-        icon={inline ? <Ellipsis size={16} /> : undefined}
-        trailing={!inline && <ChevronDown size={14} className={open ? 'rotate-180' : undefined} />}
-        tooltip={inline ? label : undefined} aria-haspopup="dialog" aria-expanded={open}
-        onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
-        onFocus={scheduleHover} onBlur={cancelHover} onClick={activate}>{label}</Button>
+    <div className={card ? '@container/sellers w-full' : '@container/sellers w-[182px] @[910px]:w-[340px] max-w-full'}>
+      <div className="flex min-h-9 items-center gap-1">
+        {sample.length ? <>
+          <div className="flex min-w-0 items-center gap-1.5 [&_button]:gap-0.5 [&_button]:px-1.5 [&_[data-aggregator-visit-btn]]:px-1">
+            {sample.map((code, index) => (
+              <span key={code} className={`min-w-0 ${index ? 'hidden @[306px]/sellers:flex' : 'flex'}`}>
+                {renderCode(code)}
+              </span>
+            ))}
+          </div>
+          <Button ref={anchor} variant="quiet" size="sm" iconOnly
+            icon={<Ellipsis size={16} />} tooltip={label} aria-haspopup="dialog" aria-expanded={open}
+            onClick={() => setOpen(value => !value)} />
+        </> : nextOffset === null ? (
+          <span role="status" className="text-xs text-text-muted">{t('aggregator.noCode')}</span>
+        ) : (
+          <Button variant="quiet" size="sm" loading={loading} tooltip={error ? t(error) : undefined}
+            trailing={!loading && <ChevronRight size={14} />}
+            onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
+            onFocus={scheduleHover} onBlur={cancelHover}
+            onClick={() => { cancelHover(); void loadMore(); }}>{viewLabel}</Button>
+        )}
+      </div>
     </div>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}
       className="w-[480px] max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2">
@@ -138,19 +142,4 @@ export function SellerButton({ item, itemName, source, capacity, card = false, r
       </div>
     </AnchoredPopover>}
   </>;
-}
-
-export function useSellerCapacity(card = false) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const [capacity, setCapacity] = useState(0);
-  useEffect(() => {
-    if (card || !listRef.current) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry.contentRect.width;
-      setCapacity(width >= 910 ? 2 : width >= 710 ? 1 : 0);
-    });
-    observer.observe(listRef.current);
-    return () => observer.disconnect();
-  }, [card]);
-  return { listRef, capacity: card ? 0 : capacity };
 }

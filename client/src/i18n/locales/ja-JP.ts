@@ -355,6 +355,7 @@ export default {
     retrySync: "同期を再試行",
     catalogSort: "商品の並べ替え",
     moreSellerCodes: "スターコードをさらに表示",
+    moreStarCodes: "その他のスターコード",
     viewSellers: "スターコードを見る",
     publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
     moreTabs: "その他のタブ",

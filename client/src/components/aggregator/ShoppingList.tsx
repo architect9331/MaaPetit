@@ -3,7 +3,7 @@ import { Bell, BellRing, Minus, Plus, ShoppingCart, Trash2, X } from 'lucide-rea
 import { useTranslation } from 'react-i18next';
 import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingList';
 import type { AggregatorSource } from '@/types/config';
-import { SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
+import { SellerButton, type CodeRenderer } from './SellerCodes';
 import { toast } from 'sonner';
 import { uiLanguage } from '@/i18n';
 import { removeAggregatorItemSubscription, type AggregatorItemSubscription } from '@/aggregator/aggregatorItemSubscriptions';
@@ -21,11 +21,11 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
   const label = t('aggregator.quantity') + ' · ' + item.itemName;
   const removing = allowRemoval && item.quantity === 1;
   const minusLabel = removing ? t('aggregator.removeShoppingItem') : '− ' + label;
-  return <div className="mp-segmented shrink-0">
+  return <div className="mp-segmented shrink-0 [&_.mp-action]:[--mp-action-size:var(--mp-control-xs)]">
     <Button size="sm" iconOnly icon={<Minus size={14} />} ariaLabel={minusLabel} tooltip={removing ? minusLabel : undefined}
       disabled={!allowRemoval && item.quantity <= 1} onClick={() => onChange(item.quantity - 1)} />
     <input aria-label={label} inputMode="numeric" value={draft ?? item.quantity}
-      className="w-10 min-w-0 bg-transparent text-center tabular-nums text-body font-semibold text-accent"
+      className="w-7 min-w-0 bg-transparent text-center tabular-nums text-body font-semibold text-accent"
       onFocus={e => e.currentTarget.select()}
       onChange={e => {
         const value = e.target.value;
@@ -54,7 +54,6 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, on
   onSaveReminders: (items: AggregatorItemSubscription[]) => boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const { listRef, capacity } = useSellerCapacity();
   const rows = new Map<string, { item: ShoppingItem; alerts: AggregatorItemSubscription[] }>();
   for (const item of items) rows.set(normalizeShoppingName(item.itemName), { item, alerts: [] });
   // Reminders created separately or left after removing a product never increase the cart total.
@@ -72,7 +71,7 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, on
       toast.error(t('aggregator.subscriptions.saveFailed'));
     }
   };
-  return <div ref={listRef} className="@container">
+  return <div className="@container">
     {!rows.size ? <p className="min-h-56 grid place-items-center text-center text-text-secondary">
       {t('aggregator.shoppingEmpty')}
     </p> : <section aria-label={t('aggregator.shoppingList')} className="mp-card divide-y divide-border">
@@ -98,9 +97,9 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, on
             </div>
           </div>
           <div className={item.quantity ? "flex flex-wrap items-center gap-1 ml-auto" : "flex flex-wrap items-center gap-1 ml-auto pe-9"}>
-            <SellerButton key={source} itemName={name} source={source} capacity={capacity}
+            <SellerButton key={source} itemName={name} source={source}
               renderCode={renderCode} />
-            <div className="flex w-[106px] justify-center">
+            <div className="flex w-[94px] justify-center">
               {item.quantity > 0 ? <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
                 : <Button iconOnly icon={<ShoppingCart size={16} />} ariaLabel={t('aggregator.addShoppingItem')}
                     tooltip={t('aggregator.addShoppingItem')} onClick={() => onQuantity(item, 1)} />}

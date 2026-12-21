@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { shopCardGrid, getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
-import { SellerButton, useSellerCapacity, type CodeRenderer, type SellerRenderer } from './SellerCodes';
+import { SellerButton, type CodeRenderer, type SellerRenderer } from './SellerCodes';
 import type { ReactNode } from 'react';
 
 export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderSeller }: {
@@ -18,8 +18,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
 }) {
   const { t, i18n } = useTranslation();
   const card = view === 'card';
-  const { listRef, capacity } = useSellerCapacity(card);
-  return <div ref={listRef} className={card
+  return <div className={card
     ? shopCardGrid
     : 'mp-card divide-y divide-border shrink-0 @container'}>
     {items.map(item => {
@@ -27,9 +26,9 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
       return <article key={item.id ?? item.item_name} data-aggregator-card={card ? 'shop' : undefined}
         data-aggregator-list-row={!card ? 'shop' : undefined}
         className={card
-          ? 'mp-card p-3 flex flex-col gap-3'
+          ? 'mp-card min-w-0 p-3 flex flex-col gap-3'
           : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
-        <div className="flex flex-1 items-center gap-2 min-w-0">
+        <div className={`flex flex-1 items-center gap-2 min-w-0 ${card ? 'min-h-[50px]' : 'min-h-9'}`}>
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
           <div className={card ? 'flex-1 min-w-0 space-y-1' : 'flex-1 min-w-0 @[560px]:flex items-center gap-4'}>
             <h3 className="font-semibold flex-1 min-w-0 truncate" data-mp-tooltip={nameOf(item)}>{nameOf(item)}</h3>
@@ -41,7 +40,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
           {card && actions(item)}
         </div>
         <div className={card ? 'flex items-center gap-1 min-w-0' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
-          <SellerButton key={source} item={item} itemName={nameOf(item)} capacity={capacity}
+          <SellerButton key={source} item={item} itemName={nameOf(item)}
             card={card} source={source} renderSeller={renderSeller} renderCode={renderCode} />
           {!card && actions(item)}
         </div>

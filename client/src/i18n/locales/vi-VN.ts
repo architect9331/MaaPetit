@@ -358,6 +358,7 @@ export default {
     retrySync: "Thử đồng bộ lại",
     catalogSort: "Sắp xếp sản phẩm",
     moreSellerCodes: "Tải thêm mã sao",
+    moreStarCodes: "Thêm mã sao",
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",
     moreTabs: "Mục khác",
