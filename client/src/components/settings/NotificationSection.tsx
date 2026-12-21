@@ -19,6 +19,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
+import { availableChannels, channelLabels } from './notification/channelLabels';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
@@ -291,14 +292,7 @@ export function NotificationSection() {
   };
 
   const channelName = (config: ExternalNotificationConfig) => {
-    switch (config.type) {
-      case 'customWebhook':
-        return t('notification.channelCustomWebhook');
-      case 'qqBot':
-        return t('notification.channelQqBot');
-      case 'serverChanMax':
-        return t('notification.channelServerChanMax');
-    }
+    return t(channelLabels[config.type]);
   };
 
   const { detailLevel, includeFishingStats } = delivery;
@@ -311,15 +305,15 @@ export function NotificationSection() {
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
   const showDesktop = desktop && local.visible;
-  const destinations = [
-    ...(desktop && !showDesktop && local.supported ? [{
-      id: 'systemNotification', label: t('notification.desktop.name'), onSelect: local.add,
-    }] : []),
-    ...(desktop && weixin.add ? [weixin.add] : []),
-    { id: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, onSelect: handleAdd },
-    { id: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, onSelect: handleAddQq },
-    { id: 'serverChanMax', label: t('notification.channelServerChanMax'), disabled: hasLocked, onSelect: handleAddServerChanMax },
-  ];
+  const formatOnly = !show('notification.addDestination') && show('notification.qqFormat');
+  const addChannel = { customWebhook: handleAdd, qqBot: handleAddQq, serverChanMax: handleAddServerChanMax };
+  const destinations = availableChannels(t, desktop, local.supported).flatMap(({ kind, label }) => {
+    if (kind === 'systemNotification') {
+      return showDesktop ? [] : [{ id: kind, label, onSelect: local.add }];
+    }
+    if (kind === 'clawbotLive') return weixin.add ? [weixin.add] : [];
+    return [{ id: kind, label, disabled: hasLocked, onSelect: addChannel[kind] }];
+  });
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
     { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
@@ -328,7 +322,8 @@ export function NotificationSection() {
   const duplicates = duplicateChannelIds(configs);
   const channels = configs.map((config, index) => {
     const repeated = configs.some(other => other !== config && other.type === config.type);
-    const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
+    const name = channelName(config);
+    const label = repeated ? `${name} #${index + 1}` : name;
     const channelLocked = isChannelLocked(lockedSecrets, config.id, index);
     const { issue, summary } = channelLocked
       ? { issue: undefined, summary: t('notification.lockedChannelSummary') }
@@ -339,7 +334,7 @@ export function NotificationSection() {
     return { config, label, summary, channelLocked, configured, issue, active, duplicate };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
-  if (delivery.enable && local.active) targets.push(t('notification.desktop.name'));
+  if (delivery.enable && local.active) targets.push(t(channelLabels.systemNotification));
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
 
   return (
@@ -565,7 +560,24 @@ export function NotificationSection() {
       {show('notification.addDestination') && desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
+      {show('notification.addDestination', 'notification.qqFormat') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
+        if (formatOnly && config.type !== 'qqBot') return null;
+        const formatControls = config.type === 'qqBot' && !duplicate && !channelLocked && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('notification.qqFormat')}>
+            <span className="text-xs text-text-secondary">{t('notification.qqFormat')}</span>
+            {(['plain', 'markdown'] as const).map((format) => (
+              <button
+                key={format}
+                type="button"
+                aria-pressed={(config.format ?? 'plain') === format}
+                className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
+                onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
+              >
+                {format === 'plain' ? t('notification.qqPlain') : 'Markdown'}
+              </button>
+            ))}
+          </div>
+        );
         const channelDelivery = notificationHistory.manual.get(testKey(config));
         const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
@@ -643,6 +655,9 @@ export function NotificationSection() {
               </div>
             </div>
 
+            {formatOnly && !expanded && formatControls && (
+              <div className="px-4 py-4 border-t border-border space-y-3">{formatControls}</div>
+            )}
             {expanded && (
               <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-3">
                 {config.type === 'customWebhook' && (
@@ -762,23 +777,11 @@ export function NotificationSection() {
                 )}
 
                 {config.type === 'qqBot' && (() => {
-                  const bound = Boolean(config.appId && config.userOpenid);
+                  // A new Web binding has complete credentials until the next redacted reload.
+                  const bound = configured && !channelLocked;
                   return (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('notification.qqFormat')}>
-                        <span className="text-xs text-text-secondary">{t('notification.qqFormat')}</span>
-                        {(['plain', 'markdown'] as const).map((format) => (
-                          <button
-                            key={format}
-                            type="button"
-                            aria-pressed={(config.format ?? 'plain') === format}
-                            className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
-                            onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
-                          >
-                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown'}
-                          </button>
-                        ))}
-                      </div>
+                      {formatControls}
                       {config.format === 'markdown' && (
                         <p className="text-xs leading-5 text-text-secondary">{t('notification.qqMarkdownHint')}</p>
                       )}
@@ -905,9 +908,9 @@ export function NotificationSection() {
         );
       })}
 
-      {show() && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
-      {show() && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
-      {show() && deliveryHistory.status === 'unavailable' && (
+      {show('notification.historyTitle') && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show('notification.historyTitle') && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
+      {show('notification.historyTitle') && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
       )}
 
