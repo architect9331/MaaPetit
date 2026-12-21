@@ -332,7 +332,9 @@ def set_task_option(args, config):
     task = task_of(page, task_name, definitions, task_id=args.get("task_id"), index=args.get("index"))
     option_def = interface["options"][args["option"]]
     existing = task.get("optionValues", {}).get(args["option"])
-    value = checked_value(args["option"], option_def, args["value"], existing=existing)
+    value = checked_value(
+        args["option"], option_def, args["value"], existing=existing, merge=args.get("merge") is True,
+    )
     task.setdefault("optionValues", {})[args["option"]] = value
     return {
         "option": args["option"],
@@ -350,7 +352,7 @@ def set_game_keys(args, config):
     raw_value = args["value"] if "value" in args else args["values"]
     option_def = interface["options"][args["option"]]
     existing = config.get("globalOptionValues", {}).get(args["option"])
-    value = checked_value(args["option"], option_def, raw_value, existing=existing)
+    value = checked_value(args["option"], option_def, raw_value, existing=existing, merge=args.get("merge") is True)
     config.setdefault("globalOptionValues", {})[args["option"]] = value
     return {
         "option": args["option"],

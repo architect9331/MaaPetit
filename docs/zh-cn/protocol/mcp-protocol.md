@@ -64,7 +64,9 @@
    - `switch`：只接受布尔值 `true` / `false`，转换为 `{"type": "switch", "value": <bool>}`。
    - `select`：只接受 `cases` 中声明的 `name` 字符串，转换为 `{"type": "select", "caseName": "<name>"}`。
    - `checkbox`：只接受由合法 `case.name` 组成的字符串数组，转换为 `{"type": "checkbox", "caseNames": [...]}`。
-   - `input` / `hotkey`：只接受 `{字段名: 字符串}` 对象，逐字段校验字段名存在且满足 `verify` 正则表达式（如 `StartGameTimeout.seconds` 要求 `30` 至 `900`），未传入的同组字段自动补齐 `default` 值，转换为 `{"type": "input", "values": {...}}`。声明 `"password": true` 的加密敏感字段禁止通过 MCP 写入或清空（会直接返回提示请在桌面客户端内手动设置）；修改同组其他普通字段时，会自动保留原有的 `encryptedValues` 密文与敏感字段状态，且返回值同样脱敏，不泄露密文。
+   - `input` / `hotkey` 只接受 `{字段名: 字符串}` 对象，逐字段校验字段名和 `verify` 正则表达式。省略的普通字段默认恢复为 `default`。要保留同组其他值，先确认 `tools/list` 在对应工具的 `inputSchema.properties` 中声明了 `merge`，再传 `merge: true`。旧服务端可能忽略这个参数。
+   - 局部更新至少要指定一个字段。未指定的字段沿用同类型选项已保存的字符串，缺失时使用默认值。显式传入空字符串表示清空该字段，仍需通过字段校验和整组的 `min_filled` 检查。若保留的非空值不符合现有规则，请一并更正。
+   - 声明 `"password": true` 的敏感字段只能在桌面客户端内设置或清空。两种写入方式均保留原有的 `encryptedValues` 和敏感字段状态，返回值会脱敏。
 5. **备份轮转与原子替换**：每次写入前先将原 `config/mxu-MaaPetit.json` 原样复制到 `config/ai-backups/mxu-MaaPetit-<YYYYMMDD-HHMMSS>-<6位hex>.json`，按文件名排序清理超出 `MAX_BACKUPS = 20` 的旧备份；随后在同一目录下写入临时文件 `.mxu-ai-*.json` 并调用 `os.replace()` 原子替换目标文件，写入中途异常时自动清理临时文件，原配置不受损。返回字段 `backup` 优先展示相对 `ROOT` 的路径；当配置目录位于 `MAAPETIT_DATA_DIR` 或 macOS `.app` 外部数据目录时，自动回退为相对 `DATA_DIR` 或完整备份路径，不再在落盘后抛出 `ValueError`。
 
 ## 全部 12 个工具定义
@@ -218,7 +220,8 @@
   - `task`（`string`，必填）：任务名。
   - `task_id`（`string`，可选）或 `index`（`integer`，从 `0` 开始）用于指定可见队列中的一项。同名时至少提供一个，所有条件必须一致。
   - `option`（`string`，必填）：该任务（含嵌套子选项）关联的选项键名，如 `"CoastalFishing_TargetQuality"`。
-  - `value`（`boolean | string | string[] | object`，必填）：普通 JSON 值（`switch` 传布尔值，`select` 传 `case` 名，`checkbox` 传 `case` 名数组，`input` 传 `{字段名: 字符串}` 对象）。
+  - `value`（`boolean | string | string[] | object`，必填）：普通 JSON 值（`switch` 传布尔值，`select` 传 `case` 名，`checkbox` 传 `case` 名数组，`input` / `hotkey` 传 `{字段名: 字符串}` 对象）。
+  - `merge`（`boolean`，可选，默认 `false`）仅限 `input` / `hotkey` 设为 `true`。例如更新 `CoastalFishing_CustomStopLimits` 时，传入 `"value": {"target_catches": "50"}, "merge": true` 可保留已设的最长钓鱼时间。
 - **返回字段**：`{"option": "<option>", "stored": <脱敏后的落盘对象>, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。
 - **常见报错**：选项不属于该任务、枚举值不在 `cases` 中、输入文本未通过 `verify` 正则校验、尝试写入或修改 `"password": true` 加密敏感字段。
 
@@ -229,5 +232,6 @@
 - **请求参数**：
   - `option`（`string`，必填）：仅限 `global_option` 中以 `"GameKey"` 开头的键（当前在 `options/GameKeys.json` 的 `global_option` 中注册为 `"GameKey_Skip"`；其余任务级键位如 `GameKey_Phone`、`GameKey_Map` 如挂载在任务 `option` 下则通过 `set_task_option` 修改）。
   - `value`（任意 JSON，可选）或 `values`（`object`，可选）：二选一传入；`select` 类型传 `case` 名到 `value`（如 `"space"`），`input` / `hotkey` 类型可传字段对象到 `value` 或 `values`。
+  - `merge`（`boolean`，可选，默认 `false`）与 `set_task_option` 相同。对 `GameKey_Skip` 等 `select` 选项传 `true` 会报错。
 - **返回字段**：`{"option": "<option>", "stored": <转换后的落盘对象>, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。
 - **常见报错**：`option` 不是以 `"GameKey"` 开头的全局选项，或取值不在允许的按键枚举内。

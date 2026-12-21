@@ -528,9 +528,11 @@ def task_of(page, task_name, definitions=None, *, task_id=None, index=None):
     return task
 
 
-def checked_value(key, definition, value, existing=None):
+def checked_value(key, definition, value, existing=None, *, merge=False):
     """Convert a plain JSON value to the app's stored form, or explain what is wrong."""
     kind = definition.get("type", "select")
+    if merge and kind not in ("input", "hotkey"):
+        raise ToolError(f"选项 {key} 的类型是 {kind}，只有 input 和 hotkey 支持 merge。")
     if kind == "switch":
         if not isinstance(value, bool):
             raise ToolError(f"选项 {key} 需要 true 或 false。")
@@ -549,8 +551,16 @@ def checked_value(key, definition, value, existing=None):
         password_fields = _password_field_names(definition) if kind == "input" else set()
         if not isinstance(value, dict) or any(not isinstance(item, str) for item in value.values()):
             raise ToolError(f"选项 {key} 需要字段名到字符串的对象：{[item['name'] for item in entries]}")
+        if merge and not value:
+            raise ToolError(f"合并选项 {key} 时至少需要指定一个字段。")
         allowed = {item["name"]: item for item in entries}
         min_filled = int(definition.get("min_filled") or 0)
+
+        def verify_field(name, cleaned):
+            pattern = allowed[name].get("verify")
+            if pattern and (cleaned or min_filled <= 0) and not re.search(pattern, cleaned):
+                raise ToolError(f"{key}.{name} 的值不符合要求：{allowed[name].get('pattern_msg') or pattern}")
+
         normalized = {}
         for name, text in value.items():
             if name not in allowed:
@@ -558,9 +568,7 @@ def checked_value(key, definition, value, existing=None):
             if name in password_fields:
                 raise ToolError(f"选项 {key}.{name} 是加密敏感字段，不能通过 MCP 修改；请在 MaaPetit 桌面客户端内手动设置。")
             cleaned = text.strip()
-            pattern = allowed[name].get("verify")
-            if pattern and (cleaned or min_filled <= 0) and not re.search(pattern, cleaned):
-                raise ToolError(f"{key}.{name} 的值不符合要求：{allowed[name].get('pattern_msg') or pattern}")
+            verify_field(name, cleaned)
             normalized[name] = cleaned
         if password_fields and entries and all(item["name"] in password_fields for item in entries):
             raise ToolError(f"选项 {key} 仅包含加密敏感字段，不能通过 MCP 修改；请在 MaaPetit 桌面客户端内手动设置。")
@@ -577,18 +585,17 @@ def checked_value(key, definition, value, existing=None):
                 }
 
         merged = {}
-        for item in entries:
-            field_name = item["name"]
-            if field_name in password_fields:
-                merged[field_name] = (
-                    existing_values[field_name]
-                    if isinstance(existing_values.get(field_name), str)
-                    else item.get("default", "")
-                )
-            elif field_name in normalized:
-                merged[field_name] = normalized[field_name]
+        for name, item in allowed.items():
+            previous = existing_values.get(name)
+            if name in normalized:
+                merged[name] = normalized[name]
+            elif (merge or name in password_fields) and isinstance(previous, str):
+                # Invalid saved limits must not count towards min_filled.
+                if name not in password_fields and previous.strip():
+                    verify_field(name, previous.strip())
+                merged[name] = previous
             else:
-                merged[field_name] = item.get("default", "")
+                merged[name] = item.get("default", "")
 
         if min_filled > 0:
             filled = sum(

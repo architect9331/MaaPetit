@@ -187,7 +187,10 @@ Updates one option value on a task within a configuration page.
     - `switch`: `true` or `false` -> stored as `{"type": "switch", "value": bool}`.
     - `select`: valid `case["name"]` string -> stored as `{"type": "select", "caseName": str}`.
     - `checkbox`: array of valid `case["name"]` strings -> stored as `{"type": "checkbox", "caseNames": [...]}`.
-    - `input` / `hotkey`: `{field_name: string}` object verified against each field's `verify` regex and merged over field defaults -> stored as `{"type": "input"|"hotkey", "values": {...}}`. Secret fields marked `"password": true` cannot be written or cleared via MCP (the tool returns an error directing the user to set them in the desktop client); updating sibling non-secret fields automatically preserves existing `encryptedValues` on disk and returns a redacted `stored` view.
+    - `input` / `hotkey` takes a `{field_name: string}` object. The server checks field names and `verify` patterns. Omitted non-secret fields revert to their defaults. Only the desktop client can set or clear fields marked `"password": true`. Both write modes preserve `encryptedValues` on disk and redact secrets in `stored`.
+  - `merge` (optional boolean, default `false`) can be `true` only for `input` and `hotkey`. First check that `tools/list` includes `merge` in this tool's `inputSchema.properties`. Older servers may ignore the argument.
+    - Supply at least one field. Omitted fields keep their saved strings for the same option type and otherwise use their defaults. An explicit empty string clears a field if validation and the group's `min_filled` rule allow it. Correct any invalid non-empty saved values in the same call.
+    - To change the catch target in `CoastalFishing_CustomStopLimits` and keep the saved time limit, pass `"value": {"target_catches": "50"}, "merge": true`.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 #### 12. `set_game_keys`
@@ -197,6 +200,7 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 - **Arguments**:
   - `option` (`string`, **required**): must be a key in `interface["global_options"]` starting with `"GameKey"` (currently `"GameKey_Skip"`).
   - `value` (any) or `values` (`object`): plain value validated by `checked_value()` (`"f"`, `"space"`, or `"mouse_left"` for `GameKey_Skip`).
+  - `merge` (optional boolean, default `false`) follows the same rules as `set_task_option`. Passing `true` for a `select` option such as `GameKey_Skip` returns an error.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 ## Write Safeguards & Atomic Backups
