@@ -68,6 +68,9 @@ impl DeliveryProgress {
     /// replay that request. Preserve legacy webhook tests and direct callers.
     fn client_builder(&self, operation: NotificationOperation) -> reqwest::ClientBuilder {
         let builder = reqwest::Client::builder();
+        // Loopback fixtures need the original disconnects and partial replies.
+        #[cfg(test)]
+        let builder = builder.no_proxy();
         if self.guard.is_some()
             || matches!(
                 operation,
