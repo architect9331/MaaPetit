@@ -203,7 +203,11 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     const consHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(consHtml).toContain('data-aggregator-card="consignment"');
     expect(consHtml).toContain(i18n.t('aggregator.mine'));
-    expect(consHtml).toContain(i18n.t('aggregator.soldOut'));
+    const [activeCard, closedCard] = consHtml.split('</article>');
+    for (const key of ['aggregator.soldOut', 'aggregator.soldOutRule'] as const) {
+      expect(activeCard).toContain(i18n.t(key));
+      expect(closedCard).not.toContain(i18n.t(key));
+    }
     expect(consHtml).toContain(i18n.t('common.delete'));
     expect(consHtml).toContain(i18n.t('aggregator.hide'));
     // Closed card surfaces status pill in header cleanly without duplicating completed text inline

@@ -29,6 +29,7 @@ export interface HarvestLastCatch {
 export interface HarvestSessionEntry {
   id: string;
   session_id: string;
+  revision?: number;
   kind: HarvestKind | string;
   mode?: string;
   started_at: string;

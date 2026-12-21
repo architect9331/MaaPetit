@@ -18,5 +18,6 @@ pub(crate) mod window_hold;
 mod task_power;
 #[cfg(windows)]
 mod uid_mask;
+mod uid_mask_style;
 
 pub mod shop_ocr;

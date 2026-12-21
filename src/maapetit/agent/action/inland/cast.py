@@ -310,7 +310,7 @@ def _fish_confirmed_target(
             skip_zones.append((cur_target.cx, cur_target.cy, action.task_time.monotonic() + skip_ttl))
             return _FishAttemptOutcome("cancelled", cancel_reason=reason)
 
-        bite_probe = BiteProbe(fast_bite, aim_res.drop_xy)
+        bite_probe = BiteProbe(fast_bite, aim_res.drop_xy, session=counters.bite_stats)
         loop_outcome: CastReelOutcome
         if aim_res.status == "stamina":
             loop_outcome = CastStamina(frame=aim_res.frame)
@@ -370,6 +370,8 @@ def _fish_confirmed_target(
                 network_guard=network_guard,
                 check_escape=check_escape,
                 reset_escape=reset_escape,
+                # A broken line also restores the idle HUD; require a toast or dialogue.
+                require_catch_evidence=True,
                 knock_gate=knock_gate,
             )
             if (
@@ -477,13 +479,17 @@ def _fish_confirmed_target(
             if footprints_vision is not None and footprints_vision.ready and not runtime.stopped:
                 acct: object = getattr(stats_tracker, "account_key", None)
                 fp_account = acct if (isinstance(acct, str) and acct and acct != "default") else None
+                is_timed_fp = bool(
+                    getattr(footprints_state, "is_scheduled_mode", False)
+                    or getattr(footprints_state, "is_periodic_mode", False)
+                )
                 fp_due = (
                     action.is_scheduled_footprints_claim_due(
                         footprints_state,
                         now_fn=action.task_time.monotonic,
                         account_key=fp_account,
                     )
-                    if footprints_state.is_scheduled_mode
+                    if is_timed_fp
                     else action.task_time.monotonic() >= footprints_state.cooldown_until
                 )
                 if fp_due:
