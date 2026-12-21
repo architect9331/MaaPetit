@@ -38,7 +38,6 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent.stamina import engine as food_mod
 from maapetit.agent.game_keys import GameKeys
-from maapetit.agent.stamina.engine import perform_safe_eat
 from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
@@ -815,7 +814,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
             ),
         )
         with patch.object(food_mod.task_time, "monotonic", side_effect=lambda: clock[0]):
-            ok, eaten, latest = perform_safe_eat(
+            ok, eaten, latest = food_mod.perform_safe_eat(
                 rt,
                 fv,
                 "hud_toast",

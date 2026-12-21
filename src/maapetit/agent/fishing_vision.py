@@ -132,7 +132,6 @@ if TYPE_CHECKING:
     from maapetit.agent.stamina.vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
     from maapetit.agent.protocols import (
-        DialogueDetectorProtocol,
         FishingVisionProtocol,
         ForegroundInputProtocol,
         RuntimeProtocol,

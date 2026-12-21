@@ -149,7 +149,7 @@
     },
     {
       "title": "自定义识别",
-      "purpose": "说明 agent/recognition/ 下的自定义识别实现及其与视觉模块（fishing_vision.py、coastal_vision.py、cooking_vision.py、crafting_vision.py、food_vision.py、jump_vision.py、rhythm_vision.py、game_view.py、ort_ctypes.py）的配合方式。",
+      "purpose": "说明 agent/recognition/ 下的自定义识别实现及其与视觉模块（fishing_vision.py、coastal_vision.py、cooking_vision.py、crafting_vision.py、stamina/vision.py、jump_vision.py、rhythm_vision.py、game_view.py、ort_ctypes.py）的配合方式。",
       "parent": "Agent 运行时",
       "page_notes": [
         {

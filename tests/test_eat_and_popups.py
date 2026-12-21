@@ -12,7 +12,6 @@ import numpy as np
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
 from maapetit.agent.fishing_shared import _perform_fishing_eat
 from maapetit.agent import fishing_shared as fs_mod
-from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent.stamina.recovery import RecoveryGuard
 from maapetit.agent.fishing_vision import (
     BLOCKING_MODAL_ROI,
@@ -1520,7 +1519,9 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             detect_red_line=lambda *_a, **_kw: None,
         )
         policy = fs_mod._fishing_policy(vision, None, None, None, "")
-        guard = RecoveryGuard(SimpleNamespace(), SimpleNamespace(), policy)
+        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
+
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
         self.assertTrue(guard.ready(clean_frame))
         self.assertFalse(guard.ready(popup_frame))
 

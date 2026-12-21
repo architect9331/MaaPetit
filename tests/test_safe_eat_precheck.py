@@ -649,11 +649,14 @@ class TestRecoveryGuardReady(unittest.TestCase):
         )
         dlg = SimpleNamespace(detect=lambda _f: state["dlg"])
         policy = fs_mod._fishing_policy(vision, dlg, None, None, "")
-        guard = RecoveryGuard(SimpleNamespace(), SimpleNamespace(), policy)
+        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
+
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
 
         with (
             patch.object(overlays, "is_map_overlay_frame", side_effect=lambda _f: state["map"]),
             patch.object(overlays, "detect_incoming_call_popup", side_effect=lambda _f: state["call"]),
+            # blocking popup cue is covered by the friend-summary integration test below.
             patch.object(overlays, "has_blocking_popup_cue", return_value=None),
         ):
             self.assertTrue(guard.ready(frame))
@@ -663,6 +666,23 @@ class TestRecoveryGuardReady(unittest.TestCase):
                 self.assertFalse(guard.ready(frame), f"should reject when {key}={bad_val!r}")
                 state[key] = orig
             self.assertTrue(guard.ready(frame))
+
+    def test_overlays_without_hud_templates(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+        policy = fs_mod._fishing_policy(vision, None, None, None, "")
+        from tests._fishing_fakes import FakeFoodVision, FakeRuntime
+
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
+        state = {"map": False}
+        with (
+            patch.object(overlays, "is_map_overlay_frame", side_effect=lambda _f: state["map"]),
+            patch.object(overlays, "detect_incoming_call_popup", return_value=None),
+            patch.object(overlays, "has_blocking_popup_cue", return_value=None),
+        ):
+            self.assertTrue(guard.ready(frame))
+            state["map"] = True
+            self.assertFalse(guard.ready(frame))
 
 
 class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
@@ -685,9 +705,9 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         with (
             patch.object(food_mod, "task_time", SimpleNamespace(monotonic=lambda: rt.now)),
             patch.object(fv_mod, "retract_cast_and_wait") as retract,
-            patch.object(fv_mod, "is_map_overlay_frame", return_value=False),
-            patch.object(fv_mod, "detect_incoming_call_popup", return_value=None),
-            patch.object(fv_mod, "has_fishing_blocking_popup_cue", return_value=False),
+            patch.object(overlays, "is_map_overlay_frame", return_value=False),
+            patch.object(overlays, "detect_incoming_call_popup", return_value=None),
+            patch.object(overlays, "has_blocking_popup_cue", return_value=False),
         ):
             for frame, expected in (("cast", "cast"), ("zero", "full")):
                 result = fs_mod.ensure_stamina(
