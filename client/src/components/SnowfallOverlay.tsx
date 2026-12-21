@@ -88,7 +88,8 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
       if (document.hidden || reducedMotion.matches) return;
       frame = requestAnimationFrame(paint);
       if (timestamp < nextPaint) return;
-      if (pendingSize && (!width || timestamp >= resizeAfter)) {
+      if (pendingSize && width && timestamp < resizeAfter) return;
+      if (pendingSize) {
         resize(pendingSize);
         pendingSize = undefined;
       }
@@ -132,7 +133,7 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
         }
       }
     };
-    // Changing the backing store clears it. Scale the live canvas during a drag,
+    // Changing the backing store clears it. Reuse the last snow frame during a drag,
     // then resize and redraw together on the next snow frame after it settles.
     const observer = new ResizeObserver(([entry]) => {
       pendingSize = entry.contentRect;
