@@ -19,16 +19,16 @@ import { maskUid } from '@/utils/uid';
 import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, parseCropsData, type CropPrice } from '@/services/aggregatorService';
-import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
-import { marketCardGrid, AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, isLocalSearchChannel, formatCountdownHMS, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, isGametaSource, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
+import { marketCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, formatCountdownHMS, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
-import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
+import { responseBelongsToWindow } from './aggregator/useAggregatorFeed';
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import type { TabRailItem } from './ui/TabRail';
-import { catalogAttributeLabel, catalogTagLabel, marketItemName, resolvePrimaryChineseSearch } from './aggregator/aggregatorLocale';
+import { catalogAttributeLabel, catalogTagLabel, marketItemName } from './aggregator/aggregatorLocale';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import {
   clearShopFilterGroup,
@@ -61,7 +61,7 @@ import type { AggregatorVegetablePriceSubscription } from '@/aggregator/aggregat
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
-import { isPinyinSearchQuery } from '@/utils/pinyinSearch';
+import { marketFor, useMarketFeed } from './aggregator/useMarketFeed';
 import {
   getStarVisitAvailability,
   getStarVisitUnavailableHintKey,
@@ -87,7 +87,9 @@ export default function AggregatorPage() {
   const isDesktopRuntime = isTauri();
   const externalNotification = useAppStore((state) => state.externalNotification);
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
-  const isExternalSource = isGametaSource(aggregatorSource);
+  const market = marketFor(aggregatorSource);
+  const visibleChannels = market.channels;
+  const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
   const openSourceSettings = () => {
     const store = useAppStore.getState();
     store.setSettingsTargetSection('aggregator');
@@ -124,7 +126,7 @@ export default function AggregatorPage() {
   const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
-    if (isExternalSource) {
+    if (!market.canPost) {
       void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed')));
       return;
     }
@@ -169,12 +171,12 @@ export default function AggregatorPage() {
     setOverlay(null);
   }, [aggregatorSource]);
   useEffect(() => {
-    if (isExternalSource && channel === 'featured_flower') {
+    if (!visibleChannels.includes(channel)) {
       setChannel('shop');
       setFlower('');
       setPage(1);
     }
-  }, [isExternalSource, channel]);
+  }, [visibleChannels, channel]);
   const useShopCatalog = channel === 'shop';
   const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
   const byName: SortField<LocalItemOrder> = {
@@ -186,7 +188,7 @@ export default function AggregatorPage() {
     fields.push(byName, { label: t('aggregator.price'), value: 'priceAsc', direction: 'asc', reverse: 'priceDesc' });
   } else {
     fields.push({ label: t('sorting.published'), value: 'recent', direction: 'desc', reverse: 'oldest' }, byName);
-    if (!isExternalSource) fields.push({ label: t('sorting.likes'), value: 'likes', direction: 'desc', reverse: 'likesAsc' });
+    if (market.canPost) fields.push({ label: t('sorting.likes'), value: 'likes', direction: 'desc', reverse: 'likesAsc' });
   }
   const localOrder = selectedSort(fields, selectedOrder) ? selectedOrder : fields[0].value;
   const pending = useRef(new Set<string>());
@@ -212,41 +214,11 @@ export default function AggregatorPage() {
     searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); setPage(1); }, 350);
     return cancelSearchDebounce;
   }, [search, debounced]);
-  const isZhLanguage = i18n.language.toLowerCase().startsWith('zh');
-  const activeExactTarget = exactShopTarget && exactShopTarget.display === debounced ? exactShopTarget.canonical : null;
-  const externalLocalSearch = isExternalSource && Boolean(debounced);
-  const localSearchActive = (!isExternalSource && isLocalSearchChannel(channel) && Boolean(debounced)) || externalLocalSearch;
-  const localPinyinSearch = !isExternalSource && isZhLanguage && isPinyinSearchQuery(debounced) && !serverSearchFallback;
-  const hasServerSearch = ['shop', 'consignment', 'wanted'].includes(channel) && !externalLocalSearch;
-  const habitatLocalPinyin = !isExternalSource && channel === 'shop' && habitat && localPinyinSearch;
-  // Browse the first CN batch immediately. Only request the remaining pages for
-  // a global operation or when navigation goes beyond the cached batch.
-  const fullCatalog = useShopCatalog && (isExternalSource || shopFilterOpen || hasShopFilters || localPinyinSearch
-    || selectedOrder !== 'recent' || page * limit > 100);
-  const aggregateAllPages = localSearchActive || fullCatalog;
-  const localSearchPaginated = aggregateAllPages || habitatLocalPinyin;
-  const fetchPage = useShopCatalog || localSearchPaginated ? 1 : page;
-  const fetchLimit = useShopCatalog ? (isExternalSource ? 1000 : 100)
-    : aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : limit;
-  const sendServerSearch = hasServerSearch && !localPinyinSearch && Boolean(debounced);
-  const fetchSearch = sendServerSearch
-    ? (activeExactTarget || resolvePrimaryChineseSearch(debounced, i18n.language) || debounced)
-    : '';
-  const query = useMemo<AggregatorFetchRequest>(() => ({
-    endpoint: CHANNEL_ENDPOINT_MAP[channel],
-    page: fetchPage,
-    limit: fetchLimit,
-    ...(sendServerSearch ? { search: fetchSearch } : {}),
-    ...(channel === 'shop' && !isExternalSource ? { habitat } : {}),
-    ...(useShopCatalog && !isExternalSource ? { shop: { kind: 'products' as const } } : {}),
-    ...(channel === 'vegetable_price' ? { crop, sort: 'price' as const, order } : {}),
-    ...(channel === 'featured_flower' ? { flower } : {}),
-    ...(isExternalSource ? { source: aggregatorSource } : {}),
-  }), [channel, fetchPage, fetchLimit, sendServerSearch, fetchSearch, habitat, crop, order, flower, isExternalSource, aggregatorSource, useShopCatalog]);
-  const feed = useAggregatorFeed(query, {
-    aggregateAllPages,
-    maxPages: externalLocalSearch && !useShopCatalog ? 80 : LOCAL_SEARCH_MAX_PAGES,
-    preserveSearch: channel === 'shop' && sendServerSearch,
+  const { query, feed, aggregateAllPages, localSearchActive, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
+    source: aggregatorSource, channel, page, limit, language: i18n.language, search: debounced,
+    exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
+    serverSearchFallback, fullShop: shopFilterOpen || hasShopFilters || selectedOrder !== 'recent',
+    habitat, crop, order, flower,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
   const shopScopeKey = `${aggregatorSource}|${channel}|${debounced}|${habitat ? '1' : '0'}`;
@@ -256,8 +228,7 @@ export default function AggregatorPage() {
     items: AggregatorItem[];
     aggregated: boolean;
   }>({ scopeKey: '', response: null, items: [], aggregated: false });
-  const keepShopDisplayDuringScan = !isExternalSource
-    && channel === 'shop'
+  const keepShopDisplayDuringScan = channel === 'shop'
     && !response
     && !hasShopFilters
     && !feed.error
@@ -266,8 +237,7 @@ export default function AggregatorPage() {
     && shopSnapshot.response !== null
     && responseBelongsToWindow(shopSnapshot.response, feed.now);
   const displayResponse = response ?? (keepShopDisplayDuringScan ? shopSnapshot.response : null);
-  const effectiveLocalSearchPaginated = keepShopDisplayDuringScan ? shopSnapshot.aggregated : localSearchPaginated;
-  const clientSearch = isExternalSource && useShopCatalog ? (activeExactTarget || debounced) : localSearchActive ? (search.trim() || debounced) : localPinyinSearch ? debounced : '';
+  const effectiveLocalSearchPaginated = keepShopDisplayDuringScan ? shopSnapshot.aggregated : aggregateAllPages;
   // Rebuild the catalog on window rollover, not on every countdown tick.
   const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now);
   const { baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
@@ -284,7 +254,7 @@ export default function AggregatorPage() {
     [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   useEffect(() => {
-    if (channel !== 'shop' || isExternalSource) {
+    if (channel !== 'shop') {
       setShopSnapshot(prev => (prev.scopeKey === '' && prev.response === null && prev.items.length === 0
         ? prev
         : { scopeKey: '', response: null, items: [], aggregated: false }));
@@ -297,7 +267,7 @@ export default function AggregatorPage() {
         ? prev
         : { scopeKey: shopScopeKey, response: null, items: [], aggregated: false }));
     }
-  }, [channel, isExternalSource, shopScopeKey, response, baseItems, feed.aggregated]);
+  }, [channel, shopScopeKey, response, baseItems, feed.aggregated]);
   const facetSourceItems = useShopCatalog
     ? (response ? baseItems : shopSnapshot.scopeKey === shopScopeKey ? shopSnapshot.items : [])
     : [];
@@ -333,9 +303,9 @@ export default function AggregatorPage() {
     setPage(1);
   };
   useEffect(() => { if (response && page > totalPages) setPage(totalPages); }, [response, page, totalPages]);
-  const owners = isExternalSource ? EMPTY_OWNERS : getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now);
+  const owners = market.canPost ? getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now) : EMPTY_OWNERS;
   const cooldown = Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000));
-  const nextReset = nextChannelResetMs(channel, feed.now);
+  const nextReset = market.hasResetSchedule ? nextChannelResetMs(channel, feed.now) : null;
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
     cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setCrop(''); setFlower(''); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
@@ -390,10 +360,6 @@ export default function AggregatorPage() {
     clearInitialSearch?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSearch, clearInitialSearch]);
-  const visibleChannels = useMemo(
-    () => (isExternalSource ? AGGREGATOR_CHANNELS.filter(name => name !== 'featured_flower') : AGGREGATOR_CHANNELS),
-    [isExternalSource],
-  );
   const desktopTabs = useMemo<TabRailItem<string>[]>(() => {
     return [
       {
@@ -487,7 +453,8 @@ export default function AggregatorPage() {
     const id = String(item.id), ownerToken = owners[id], isBusy = busyKeys.some(key => key.endsWith(`:${id}`));
     const closeAction = channel === 'shop' ? 'close_shop_item' : channel === 'vegetable_price' ? 'delete_vegetable_price' : channel === 'consignment' ? 'delete_consignment_item' : 'close_wanted_item';
     const actions: ReactNode[] = [];
-    if (!isExternalSource && channel !== 'featured_flower' && !item.codes) {
+    const writable = market.canPost && channel !== 'featured_flower' && !item.codes;
+    if (writable) {
       const isLiked = liked.has(aggregatorLikeKey(channel, id));
       const itemLabel = String(item.item_name ?? item.title ?? '');
       actions.push(
@@ -515,24 +482,24 @@ export default function AggregatorPage() {
         );
       }
     }
-    if (!isExternalSource && channel === 'vegetable_price' && !ownerToken && activeStatus(item)) {
+    if (writable && channel === 'vegetable_price' && !ownerToken && activeStatus(item)) {
       actions.push(
         <Button key="report-risk" variant="quiet" size="sm" iconOnly icon={<Flag size={15} />}
           ariaLabel={t('aggregator.reportRiskAction')} tooltip={t('aggregator.reportRiskAction')}
           onClick={() => setOverlay({ type: 'report_risk', item })} />,
       );
     }
-    if (!isExternalSource && ownerToken && channel !== 'featured_flower' && activeStatus(item)) {
+    if (writable && ownerToken && activeStatus(item)) {
       actions.push(
         <button key="close" type="button" className={compactBtn} onClick={() => setOverlay({ type: 'confirm', item, action: { action: closeAction, id, data: { ownerToken } } })}>{channel === 'vegetable_price' || channel === 'consignment' ? t('common.delete') : t('aggregator.closePost')}</button>,
       );
     }
-    if (channel === 'consignment' && !isExternalSource && activeStatus(item)) {
+    if (writable && channel === 'consignment' && activeStatus(item)) {
       actions.push(
         <button key="sold-out" type="button" disabled={isBusy} className={compactBtn} onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}>{t('aggregator.soldOut')}</button>,
       );
     }
-    if (!isExternalSource && channel === 'wanted') {
+    if (writable && channel === 'wanted') {
       if (ownerToken) {
         actions.push(
           <button key="offers" type="button" className={`${compactBtn} mp-btn-selected`} onClick={() => setOverlay({ type: 'offers', item })}>{t('aggregator.viewHelpers')} ({getItemOfferCount(item)})</button>,
@@ -733,7 +700,7 @@ export default function AggregatorPage() {
     <SortControl ariaLabel={t(useShopCatalog ? 'aggregator.catalogSort' : 'aggregator.pageSort')} value={localOrder}
       options={fields} onChange={next => { setLocalOrder(next); if (useShopCatalog) setPage(1); }} />
   );
-  const habitatFilter = !isExternalSource && channel === 'shop' && (
+  const habitatFilter = market.groupedProducts && channel === 'shop' && (
     <button type="button" className="mp-dex-chip shrink-0" aria-pressed={habitat}
       onClick={() => { setHabitat(value => !value); setPage(1); }}>
       <House size={14} />{t('aggregator.habitatOnly')}
@@ -798,7 +765,7 @@ export default function AggregatorPage() {
   );
   const sourceLabel = t(`settings.aggregatorSource.short.${aggregatorSource}`);
   const accountMenuItems: ActionMenuItem[] = [
-    ...(!isExternalSource
+    ...(market.canPost
       ? [
           {
             label: t('aggregator.identityTitle'),
@@ -818,7 +785,7 @@ export default function AggregatorPage() {
       onSelect: () => {
         void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed')));
       },
-      separatorBefore: !isExternalSource,
+      separatorBefore: market.canPost,
     },
   ];
 
@@ -865,9 +832,9 @@ export default function AggregatorPage() {
           ) : (
             <Button
               variant="primary"
-              icon={isExternalSource ? <ExternalLink className="size-4" /> : <Plus className="size-4" />}
+              icon={publishIcon}
               collapseLabel
-              tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}
+              tooltip={market.canPost ? t('aggregator.publish') : t('aggregator.publishExternalHint')}
               onClick={handlePublishClick}
               className="aggregator-primary"
             >
@@ -924,7 +891,7 @@ export default function AggregatorPage() {
           {clearFiltersButton}
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-auto">
-          {!isExternalSource && nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {formatCountdownHMS(nextReset - feed.now)}</span>}
+          {nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {formatCountdownHMS(nextReset - feed.now)}</span>}
           {viewModeControl}
           <Button
             variant="quiet"
@@ -946,7 +913,7 @@ export default function AggregatorPage() {
           facets={shopFacets}
           expanded={shopFilterOpen}
           isMobile={isMobile}
-          loading={fullCatalog && (feed.loading || !feed.aggregated)}
+          loading={aggregateAllPages && (feed.loading || !feed.aggregated)}
           aggregated={Boolean(response && feed.aggregated)}
           scannedCount={shopScannedCount}
           upstreamTotal={shopUpstreamTotal}
@@ -959,12 +926,12 @@ export default function AggregatorPage() {
         />
       )}
 
-      {localPinyinSearch && !localSearchActive && <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-border bg-bg-elevated text-xs text-text-secondary">
+      {localPinyinSearch && <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-border bg-bg-elevated text-xs text-text-secondary">
         <span>{habitatLocalPinyin ? t('aggregator.pinyinSearchHabitatHint') : t('aggregator.pinyinSearchPageHint')}</span>
-        {hasServerSearch && !habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
+        {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {!isExternalSource && channel === 'vegetable_price' && (
+      {market.canPost && channel === 'vegetable_price' && (
         <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-panel border border-warning/40 bg-warning/10 text-xs text-text-primary">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert className="w-4 h-4 shrink-0 text-warning" />
@@ -1016,7 +983,7 @@ export default function AggregatorPage() {
               <h2 className="text-base font-bold text-text-primary">{t('aggregator.emptyTitle')}</h2>
               <p role={feed.reset ? 'status' : undefined} className="text-reading text-text-muted max-w-md">{feed.reset && !feed.error && !response?.stale ? t('aggregator.resetNotice') : t('aggregator.emptyHint')}</p>
               <div className="flex items-center gap-2 pt-1">
-                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" onClick={handlePublishClick}>{isExternalSource ? <ExternalLink className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}{t('aggregator.publishFirst')}</button>
+                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" onClick={handlePublishClick}>{publishIcon}{t('aggregator.publishFirst')}</button>
               </div>
             </section>
           )
