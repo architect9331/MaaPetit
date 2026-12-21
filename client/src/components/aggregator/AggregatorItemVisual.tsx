@@ -51,16 +51,13 @@ export function AggregatorItemVisual({
   const localLabel = (label: string) => marketItemName(label, language);
   const title = available.map((icon) => localLabel(icon.label)).join(sep);
 
-  // Artideck spec sizing: 72×72 box for cards; 50/54/58px container-responsive box for list rows
   const size =
     variant === 'compact'
       ? 'size-9 p-0.5 rounded-md grid grid-cols-[repeat(auto-fit,minmax(13px,1fr))] auto-rows-fr [&>:only-child]:col-span-full [&>*]:size-full'
       : variant === 'list'
-      ? count === 1
-        ? 'w-[50px] h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] rounded-md p-[3px] flex items-center justify-center'
-        : count === 2
-          ? 'w-[50px] h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] rounded-md p-[3px] grid grid-cols-2 items-center justify-items-center gap-0.5'
-          : 'w-[50px] h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] rounded-md p-[3px] grid grid-cols-2 grid-rows-2 items-center justify-items-center gap-0.5'
+      ? 'size-[50px] rounded-md p-[3px] ' + (count === 1
+        ? 'flex items-center justify-center'
+        : 'grid grid-cols-2 items-center justify-items-center gap-0.5' + (count > 2 ? ' grid-rows-2' : ''))
       : count === 1
         ? 'w-[72px] h-[72px] rounded-panel p-1 flex items-center justify-center'
         : count === 2
@@ -90,8 +87,8 @@ export function AggregatorItemVisual({
               ? count === 1
                 ? 'w-full h-full'
                 : count === 2
-                  ? 'w-5 h-5 @[1120px]:w-[22px] @[1120px]:h-[22px] @[1400px]:w-6 @[1400px]:h-6'
-                  : `w-[19px] h-[19px] @[1120px]:w-5 @[1120px]:h-5 @[1400px]:w-[22px] @[1400px]:h-[22px] ${count === 3 && index === 2 ? 'col-span-2 justify-self-center' : ''}`
+                  ? 'size-5'
+                  : `size-[19px] ${count === 3 && index === 2 ? 'col-span-2 justify-self-center' : ''}`
               : count === 1
                 ? 'w-full h-full'
                 : `w-7 h-7 ${count === 3 && index === 2 ? 'col-span-2 justify-self-center' : ''}`
@@ -122,7 +119,7 @@ export function AggregatorItemVisual({
         <span
           className={`flex items-center justify-center font-semibold tabular-nums rounded-xs bg-bg-panel border border-border text-text-secondary leading-none ${
             variant === 'list'
-              ? 'w-[19px] h-[19px] @[1120px]:w-5 @[1120px]:h-5 @[1400px]:w-[22px] @[1400px]:h-[22px] text-micro @[1400px]:text-caption'
+              ? 'size-[19px] text-micro'
               : 'w-7 h-7 text-caption'
           }`}
           data-mp-tooltip={title}

@@ -29,11 +29,11 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
         className={card
           ? 'mp-card p-3 flex flex-col gap-3'
           : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
-        <div className="flex flex-1 items-center gap-3 min-w-0">
+        <div className="flex flex-1 items-center gap-2 min-w-0">
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
           <div className={card ? 'flex-1 min-w-0 space-y-1' : 'flex-1 min-w-0 @[560px]:flex items-center gap-4'}>
             <h3 className="font-semibold flex-1 min-w-0 truncate" data-mp-tooltip={nameOf(item)}>{nameOf(item)}</h3>
-            <div className="flex flex-wrap items-baseline gap-x-3 text-body text-text-secondary tabular-nums">
+            <div className="flex flex-wrap items-baseline gap-x-2 text-body text-text-secondary tabular-nums">
               {price !== null && <span><strong className="text-accent">{price}</strong> {t('aggregator.currency')}</span>}
               {(item.seller_count != null || item.item_count != null) && <span>{t('aggregator.planetCount', { count: item.seller_count ?? item.item_count ?? 0 })}</span>}
             </div>
