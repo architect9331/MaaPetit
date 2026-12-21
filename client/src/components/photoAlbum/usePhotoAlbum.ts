@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAppStore } from '@/stores/appStore';
@@ -27,6 +27,11 @@ export interface ExportProgressState {
   done: number;
   total: number;
   currentName: string;
+}
+
+interface AlbumExport {
+  controller: AbortController;
+  running: boolean;
 }
 
 function collectConfiguredGameHints(): string[] {
@@ -96,15 +101,48 @@ export function usePhotoAlbum(open: boolean) {
   const lastClickedIdRef = useRef<string | null>(null);
   const scanSeqRef = useRef(0);
 
-  const [exporting, setExporting] = useState(false);
-  const [exportProgress, setExportProgress] = useState<ExportProgressState | null>(null);
+  // The toolbar picker shares the export lock but has no photo progress to display.
+  const [exportState, setExportState] = useState<ExportProgressState | 'picking' | null>(null);
   const [lastExportResult, setLastExportResult] = useState<PhotoAlbumExportResult | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
+  const activeExportRef = useRef<AlbumExport | null>(null);
 
   const [previewEntryId, setPreviewEntryId] = useState<string | null>(null);
   const [previewQuality, setPreviewQuality] = useState<'preview' | 'original'>('preview');
 
-  useEffect(() => () => exportAbortRef.current?.abort(), []);
+  const beginExport = useCallback((state: ExportProgressState | 'picking') => {
+    if (!open || activeExportRef.current) return null;
+    const task: AlbumExport = { controller: new AbortController(), running: false };
+    activeExportRef.current = task;
+    setExportState(state);
+    return task;
+  }, [open]);
+
+  const finishExport = useCallback((task: AlbumExport) => {
+    if (activeExportRef.current !== task) return;
+    activeExportRef.current = null;
+    setExportState(null);
+  }, []);
+
+  const cancelExport = useCallback(() => {
+    const task = activeExportRef.current;
+    if (!task) return;
+    task.controller.abort();
+    // Native directory requests cannot be aborted. Only a running writer must settle first.
+    if (!task.running) finishExport(task);
+  }, [finishExport]);
+
+  useLayoutEffect(() => {
+    return () => {
+      const task = activeExportRef.current;
+      activeExportRef.current = null;
+      task?.controller.abort();
+    };
+  }, []);
+
+  // The desktop shell keeps the album mounted while another page is visible.
+  useLayoutEffect(() => {
+    if (!open && !activeExportRef.current?.running) cancelExport();
+  }, [open, cancelExport]);
 
   // Close lightbox when user switches away from the album page.
   useEffect(() => {
@@ -118,9 +156,12 @@ export function usePhotoAlbum(open: boolean) {
   useEffect(() => {
     if (!tauriRuntime || exportDir) return;
     let cancelled = false;
-    void getDefaultExportDir().then((dir) => {
-      if (!cancelled && dir) setExportDir(dir);
-    });
+    // A failed initial lookup can be retried when the user starts an export.
+    void getDefaultExportDir()
+      .catch(() => '')
+      .then((dir) => {
+        if (!cancelled && !activeExportRef.current && dir) setExportDir(dir);
+      });
     return () => {
       cancelled = true;
     };
@@ -351,18 +392,28 @@ export function usePhotoAlbum(open: boolean) {
   }, [gameDir, sortOrder, runScan, t]);
 
   const handlePickExportDir = useCallback(async () => {
-    const picked = await pickAlbumDirectory(t('photoAlbum.pickExportDirTitle'), exportDir);
-    if (!picked) return;
-    if (
-      activeAccount &&
-      isForbiddenExportTarget(picked, { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir })
-    ) {
-      toast.error(t('photoAlbum.errorExportInsideGameDir'));
-      return;
+    const task = beginExport('picking');
+    if (!task) return;
+    try {
+      const picked = await pickAlbumDirectory(t('photoAlbum.pickExportDirTitle'), exportDir);
+      if (!picked || activeExportRef.current !== task) return;
+      if (
+        activeAccount &&
+        isForbiddenExportTarget(picked, { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir })
+      ) {
+        toast.error(t('photoAlbum.errorExportInsideGameDir'));
+        return;
+      }
+      setExportDir(picked);
+      savePhotoAlbumPref('exportDir', picked);
+    } catch (err) {
+      if (activeExportRef.current !== task) return;
+      const error = err instanceof Error ? err.message : String(err);
+      toast.error(t('photoAlbum.exportFailedToast', { error }));
+    } finally {
+      finishExport(task);
     }
-    setExportDir(picked);
-    savePhotoAlbumPref('exportDir', picked);
-  }, [exportDir, activeAccount, phDataDir, gameDir, t]);
+  }, [beginExport, finishExport, exportDir, activeAccount, phDataDir, gameDir, t]);
 
   const handleQualityChange = useCallback((next: PhotoExportQuality) => {
     setQuality(next);
@@ -387,36 +438,35 @@ export function usePhotoAlbum(open: boolean) {
 
   const executeExport = useCallback(
     async (entriesToExport: readonly PhotoAlbumEntry[]) => {
-      if (!activeAccount || entriesToExport.length === 0 || exporting) return;
-      let targetDir = exportDir.trim();
-      if (!targetDir) {
-        targetDir = await getDefaultExportDir();
-        if (targetDir) {
+      if (!activeAccount || entriesToExport.length === 0) return;
+      const task = beginExport({ done: 0, total: entriesToExport.length, currentName: '' });
+      if (!task) return;
+      setLastExportResult(null);
+
+      try {
+        const configuredDir = exportDir.trim();
+        let targetDir = configuredDir;
+        if (!targetDir) {
+          targetDir = await getDefaultExportDir();
+          if (activeExportRef.current !== task) return;
+        }
+        if (!targetDir) {
+          const picked = await pickAlbumDirectory(t('photoAlbum.pickExportDirTitle'));
+          if (activeExportRef.current !== task || !picked) return;
+          targetDir = picked;
+        }
+
+        const guardPaths = { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir };
+        if (isForbiddenExportTarget(targetDir, guardPaths)) {
+          toast.error(t('photoAlbum.errorExportInsideGameDir'));
+          return;
+        }
+        if (!configuredDir) {
           setExportDir(targetDir);
           savePhotoAlbumPref('exportDir', targetDir);
         }
-      }
-      if (!targetDir) {
-        const picked = await pickAlbumDirectory(t('photoAlbum.pickExportDirTitle'));
-        if (!picked) return;
-        targetDir = picked;
-        setExportDir(picked);
-        savePhotoAlbumPref('exportDir', picked);
-      }
 
-      const guardPaths = { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir };
-      if (isForbiddenExportTarget(targetDir, guardPaths)) {
-        toast.error(t('photoAlbum.errorExportInsideGameDir'));
-        return;
-      }
-
-      const controller = new AbortController();
-      exportAbortRef.current = controller;
-      setExporting(true);
-      setLastExportResult(null);
-      setExportProgress({ done: 0, total: entriesToExport.length, currentName: '' });
-
-      try {
+        task.running = true;
         const result = await exportLocalPhotos({
           uid: activeAccount.uid,
           uidDir: activeAccount.uidDir,
@@ -427,9 +477,12 @@ export function usePhotoAlbum(open: boolean) {
           quality,
           incremental,
           createUidSubfolder,
-          signal: controller.signal,
-          onProgress: (done, total, currentName) => setExportProgress({ done, total, currentName }),
+          signal: task.controller.signal,
+          onProgress: (done, total, currentName) => {
+            if (activeExportRef.current === task) setExportState({ done, total, currentName });
+          },
         });
+        if (activeExportRef.current !== task) return;
         setLastExportResult(result);
         if (result.cancelled) {
           toast.info(t('photoAlbum.exportCancelledToast', { exported: result.exported, skipped: result.skipped }));
@@ -447,6 +500,7 @@ export function usePhotoAlbum(open: boolean) {
           toast.success(t('photoAlbum.exportSuccessToast', { exported: result.exported, skipped: result.skipped }));
         }
       } catch (err) {
+        if (activeExportRef.current !== task) return;
         const code = err instanceof Error ? err.message : String(err);
         if (code === 'PHOTO_ALBUM_EXPORT_INSIDE_GAME_DIR') {
           toast.error(t('photoAlbum.errorExportInsideGameDir'));
@@ -454,14 +508,13 @@ export function usePhotoAlbum(open: boolean) {
           toast.error(t('photoAlbum.exportFailedToast', { error: code }));
         }
       } finally {
-        exportAbortRef.current = null;
-        setExporting(false);
-        setExportProgress(null);
+        finishExport(task);
       }
     },
     [
+      beginExport,
       activeAccount,
-      exporting,
+      finishExport,
       exportDir,
       phDataDir,
       gameDir,
@@ -471,8 +524,6 @@ export function usePhotoAlbum(open: boolean) {
       t,
     ],
   );
-
-  const cancelExport = useCallback(() => exportAbortRef.current?.abort(), []);
 
   const selectedEntries = useMemo(
     () => visibleEntries.filter((entry) => selectedIds.has(entry.id)),
@@ -507,8 +558,8 @@ export function usePhotoAlbum(open: boolean) {
     exportTargets,
     thumbMap,
     thumbFailedMap,
-    exporting,
-    exportProgress,
+    exporting: exportState !== null,
+    exportProgress: exportState === 'picking' ? null : exportState,
     lastExportResult,
     setLastExportResult,
     previewEntry,
