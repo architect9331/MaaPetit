@@ -468,6 +468,17 @@ class CastAimReachMap:
             return ellipse.contains(x, y, margin=outer_margin)
         return self._inside_polygon(x, y, margin=outer_margin)
 
+    def is_inside_inner_hole(self, x: float, y: float, *, margin: float = 0.0) -> bool:
+        """Whether a point lies strictly inside the unreachable centre hole.
+
+        The outer boundary describes where the cast reticle is known to reach
+        a fish, not a movement obstacle: the reticle can be moved beyond it.
+        Route planning must therefore avoid only this centre hole.
+        """
+        if not self.valid:
+            return False
+        return math.hypot(x - self.player_center[0], y - self.player_center[1]) < self.inner_radius + margin
+
     def to_dict(self) -> dict[str, object]:
         return {
             "version": REACH_CACHE_VERSION,
@@ -772,14 +783,22 @@ class CastAimReachStore:
 
 
 class CastAimPathPlanner:
-    """Shortest safe path on a coarse grid inside the calibrated reachable fan."""
+    """Shortest safe path around the centre hole; the outer reach is not a wall."""
 
     def __init__(self, reach: CastAimReachMap, *, step_px: float = GRID_STEP_PX) -> None:
         self.reach = reach
         self.step_px = max(6.0, float(step_px))
 
+    def _in_bounds(self, x: float, y: float) -> bool:
+        width, height = self.reach.content_size
+        return 0.0 <= x <= width and 0.0 <= y <= height
+
     def _walkable(self, x: float, y: float) -> bool:
-        return self.reach.is_reachable(x, y, inner_margin=GRID_MARGIN_PX, outer_margin=GRID_MARGIN_PX)
+        return (
+            self.reach.valid
+            and self._in_bounds(x, y)
+            and not self.reach.is_inside_inner_hole(x, y, margin=GRID_MARGIN_PX)
+        )
 
     def _segment_safe(self, a: Point, b: Point) -> bool:
         length = math.hypot(b[0] - a[0], b[1] - a[1])
@@ -788,7 +807,9 @@ class CastAimPathPlanner:
             t = index / samples
             x = a[0] + (b[0] - a[0]) * t
             y = a[1] + (b[1] - a[1]) * t
-            if not self.reach.is_reachable(x, y, inner_margin=1.0, outer_margin=0.0):
+            if not self.reach.valid or not self._in_bounds(x, y):
+                return False
+            if self.reach.is_inside_inner_hole(x, y, margin=1.0):
                 return False
         return True
 
@@ -870,8 +891,8 @@ class CastAimPathPlanner:
         reach = self.reach
         if not reach.valid:
             return None
-        if not reach.is_reachable(start[0], start[1], inner_margin=0.0) or not reach.is_reachable(
-            goal[0], goal[1], inner_margin=0.0
+        if reach.is_inside_inner_hole(start[0], start[1]) or reach.is_inside_inner_hole(
+            goal[0], goal[1]
         ):
             return None
         if self._segment_safe(start, goal):

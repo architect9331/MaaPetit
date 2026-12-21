@@ -570,6 +570,10 @@ class _CastAimReticleServo:
         self.move_seq = 0
         self.chunk_budget = 1.0
         self._last_route_detoured = False
+        # (start, goal, waypoint, detoured) for logging/audit of the last move.
+        self.last_route: tuple[
+            tuple[float, float], tuple[float, float], tuple[float, float] | None, bool
+        ] | None = None
         self._used_local = False
         self._direct_fraction_cap = direct_fraction_cap
         # A long or short first move alone does not prove that sensitivity changed.
@@ -1030,9 +1034,13 @@ class _CastAimReticleServo:
         center: bool = False,
     ) -> tuple[int, int]:
         self._last_route_detoured = False
+        self.last_route = None
         if self._planner is not None:
-            waypoint, detoured = self._planner.route((ret.cx, ret.cy), (aim_x, aim_y))
+            start = (float(ret.cx), float(ret.cy))
+            goal = (float(aim_x), float(aim_y))
+            waypoint, detoured = self._planner.route(start, goal)
             self._last_route_detoured = detoured
+            self.last_route = (start, goal, waypoint if detoured else goal, detoured)
             if detoured:
                 aim_x, aim_y = waypoint
                 dist = math.hypot(aim_x - ret.cx, aim_y - ret.cy)
@@ -1103,12 +1111,16 @@ class _CastAimReticleServo:
         self._local_observation_xy = None
         self._local_observation_gain = None
         self._last_route_detoured = False
+        self.last_route = None
         off_x, off_y = _MICRO_SWEEP_OFFSETS[phase.step - 1]
         probe_x = phase.anchor[0] + off_x * phase.scale
         probe_y = phase.anchor[1] + off_y * phase.scale
         if self._planner is not None:
-            waypoint, detoured = self._planner.route((ret.cx, ret.cy), (probe_x, probe_y))
+            start = (float(ret.cx), float(ret.cy))
+            goal = (float(probe_x), float(probe_y))
+            waypoint, detoured = self._planner.route(start, goal)
             self._last_route_detoured = detoured
+            self.last_route = (start, goal, waypoint if detoured else goal, detoured)
             if detoured:
                 probe_x, probe_y = waypoint
         dx = int(max(-320, min(320, round((probe_x - ret.cx) * self.gain_x))))
@@ -2002,6 +2014,39 @@ def _log_steering_move(
         f"距离 {math.hypot(target.x - ret.cx, target.y - ret.cy):.0f}px，"
         f"输入 {move_delta}，倍率 ({servo.gain_x:.2f},{servo.gain_y:.2f})。", detail=True,
     )
+    route = getattr(servo, "last_route", None)
+    if route is not None and route[3] and route[2] is not None:
+        start, goal, waypoint, _detoured = route
+        runtime.log(
+            f"绕行中心不可达区：({start[0]:.0f},{start[1]:.0f}) → 路点 "
+            f"({waypoint[0]:.0f},{waypoint[1]:.0f}) → 鱼影 ({goal[0]:.0f},{goal[1]:.0f})。",
+            detail=True,
+        )
+
+
+def _emit_route_audit(
+    audit: _AimAudit | None,
+    servo: _CastAimReticleServo,
+    *,
+    direct: bool,
+    phase: _AimPhase,
+    previous: object,
+) -> object:
+    """Emit one audit record when the executed aim route changes to a detour."""
+    route = getattr(servo, "last_route", None)
+    if route is None or route == previous:
+        return previous
+    if route[3] and audit is not None:
+        start, goal, waypoint, _detoured = route
+        audit.emit(
+            "aim_route_detour",
+            start=[round(start[0], 1), round(start[1], 1)],
+            goal=[round(goal[0], 1), round(goal[1], 1)],
+            waypoint=[round(waypoint[0], 1), round(waypoint[1], 1)] if waypoint is not None else None,
+            direct=bool(direct),
+            phase=type(phase).__name__,
+        )
+    return route
 
 
 @dataclass(frozen=True)
@@ -2977,6 +3022,7 @@ def _aim_and_cast_reticle_v2_core(
     cached_ocean: Frame | None = None
     missing_ret_streak = 0
     center_nudges_done = 0
+    last_route_audit: object = None
     # Fixed feed-forward lead is a second-verification tool: the first aim and
     # first pre-release check stay direct.  Only after that check has been
     # attempted and did not finish the cast may steering add the fixed lead.
@@ -3414,6 +3460,9 @@ def _aim_and_cast_reticle_v2_core(
                     runtime, phase, ret, target, move_delta, servo,
                     direct=step_outcome.direct,
                 )
+            last_route_audit = _emit_route_audit(
+                audit, servo, direct=step_outcome.direct, phase=phase, previous=last_route_audit,
+            )
             if trial_active:
                 active_tracker.aim_trial_motion(
                     direct=step_outcome.direct,
