@@ -70,6 +70,8 @@ export interface OpenConfigResponse {
 }
 
 export interface SaveConfigResult {
+  /** Persisted indices in visible channel order, when hidden slots shift them. */
+  notificationChannelSlots?: number[];
   ok: boolean;
   lockedSecrets?: LockedSecretEntry[];
   storeError?: string | null;

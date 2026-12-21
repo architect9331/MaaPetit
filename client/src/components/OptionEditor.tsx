@@ -1,6 +1,8 @@
 import { SearchInput } from '@/components/ui/SearchInput';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import {
+  lazy,
+  Suspense,
   useState,
   useMemo,
   useEffect,
@@ -50,11 +52,13 @@ import {
 import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
-import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
+import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput, ColorInput } from './FormControls';
 import { FlickResetButton } from './FlickResetButton';
 import { CastAimResetButton } from './CastAimResetButton';
 import { GameKeyInput } from './GameKeyInput';
+import { DirectMLDevicePicker } from './DirectMLDevicePicker';
 import { MovementStepsEditor } from './MovementStepsEditor';
+import { cookingOptionKind, cookingOptionParams } from '@/utils/cookingPlanOption';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -62,6 +66,11 @@ import {
 import { RichLabel } from './RichLabel';
 import { Tooltip } from './ui/Tooltip';
 import { HelpTip } from './ui/HelpTip';
+
+// 自动做菜的菜谱清单 / 保留数量编辑器带着菜谱和食材资料，用到时再加载
+const CookingPlanOptionEditor = lazy(() =>
+  import('./CookingPlanOptionEditor').then((module) => ({ default: module.CookingPlanOptionEditor })),
+);
 
 /** 判断 switch 类型的选项是否有子选项 */
 export function switchHasNestedOptions(optionDef: OptionDefinition): boolean {
@@ -494,6 +503,15 @@ function InputField({
             {...fieldProps}
             directory={input.input_type === 'directory'}
             defaultDirectory={defaultDirectory}
+            value={value}
+            onChange={onChange}
+            placeholder={inputPlaceholder}
+            disabled={disabled}
+            className={controlClassName}
+          />
+        ) : input.input_type === 'color' ? (
+          <ColorInput
+            {...fieldProps}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -961,6 +979,46 @@ export function OptionEditor({
                 }
               : input;
           const isHotkey = optionDef.type === 'hotkey';
+          const cookingKind = inline ? cookingOptionKind(input) : null;
+          if (globalScope && inline && optionKey === 'DirectMLDevice' && input.name === 'device') {
+            return (
+              <DirectMLDevicePicker
+                key={input.name}
+                label={labelContent}
+                ariaLabel={optionLabel}
+                value={inputValue}
+                disabled={fieldDisabled}
+                onChange={device => commitOptionValue({ type: 'input', values: { device } })}
+              />
+            );
+          }
+          if (cookingKind) {
+            const task = instance?.selectedTasks.find((item) => item.id === taskId);
+            const node = Object.keys(optionDef.pipeline_override ?? {})[0];
+            return (
+              <Suspense key={input.name} fallback={<div className="min-w-0">{labelContent}</div>}>
+                <CookingPlanOptionEditor
+                  kind={cookingKind}
+                  label={labelContent}
+                  value={inputValue}
+                  error={resolveI18nText(input.pattern_msg, langKey)}
+                  disabled={effectiveDisabled}
+                  params={cookingOptionParams(
+                    globalScope ? undefined : task,
+                    projectInterface,
+                    node,
+                    currentControllerName,
+                    currentResourceName,
+                  )}
+                  onChange={(next) => {
+                    if (!effectiveDisabled) {
+                      commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: next } });
+                    }
+                  }}
+                />
+              </Suspense>
+            );
+          }
           if (inline && input.input_type === 'movement_steps') {
             return (
               <MovementStepsEditor
@@ -1032,6 +1090,12 @@ export function OptionEditor({
     : optionKey === 'CoastalFishing_CastStrategy' ? 'coastal'
     : optionKey === 'InlandLakeFishing_CastStrategy' ? 'pond' : null;
   const SelectComponent = useComboBox ? OptionSelectComboBox : OptionSelectDropdown;
+  // 选中项自带的说明（cases[].description）显示在下拉框下面；标了 caution 的是风险提醒，用红字
+  const selectedCaseNote = selectedCase?.description
+    ? isMxuOption
+      ? t(selectedCase.description)
+      : resolveI18nText(selectedCase.description, langKey)
+    : '';
 
   return (
     <div
@@ -1097,6 +1161,15 @@ export function OptionEditor({
           }}
         />
       </div>
+      {selectedCaseNote && (
+        <p role="note" data-option-case-note={selectedCaseName} data-caution={selectedCase?.caution ? 'yes' : undefined}
+          className={selectedCase?.caution
+            ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
+            : 'text-caption text-text-muted'}>
+          {selectedCase?.caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          <RichLabel text={selectedCaseNote} />
+        </p>
+      )}
       {/* 渲染嵌套选项（可折叠，复用任务标题的 grid 展开动画） */}
       {nestedOptionKeys.length > 0 && (
         <div

@@ -250,7 +250,7 @@ pub(super) fn matches_search_terms(haystack: &str, search: &str) -> bool {
     terms.iter().any(|term| hay.contains(term.as_str()))
 }
 
-/// Rank a Glenn shop item against search terms:
+/// Rank a Glenn's Goods item against search terms:
 /// 0 = exact name or `#id` / `id` match, 1 = prefix match, 2 = substring match.
 pub(super) fn glenn_search_rank(id: u64, name: &str, terms: &[String]) -> Option<u8> {
     if terms.is_empty() {

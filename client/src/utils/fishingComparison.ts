@@ -3,7 +3,7 @@ import type {
   FishingSessionEntry,
   FishingStatsResponse,
 } from '@/utils/fishingStats';
-import { calcCatchesPerHour, calculateCatchRatePct } from '@/utils/fishingStats';
+import { calcCatchesPerHour, calculateCatchRatePct, isHourlyCatchSample } from '@/utils/fishingStats';
 import { getFishRarity } from '@/utils/fishRarity';
 import {
   ESTIMATED_PRICE_FACTOR,
@@ -306,23 +306,15 @@ export function extractComparableSessions(
       ? rawList.slice(0, options.limit)
       : rawList;
 
-  // Weighted average CPH across valid sessions (>=30s and catches > 0)
-  let validCatches = 0;
-  let validSecs = 0;
+  const weightedAvgCph = computeWeightedAverageCph(sliced);
   let bestCph = 0;
   let validCount = 0;
-
   for (const item of sliced) {
-    if (item.cph > 0 && item.durationSecs >= 30) {
-      validCatches += item.catches;
-      validSecs += item.durationSecs;
+    if (item.cph > 0) {
       validCount += 1;
-      if (item.cph > bestCph) bestCph = item.cph;
+      bestCph = Math.max(bestCph, item.cph);
     }
   }
-
-  const weightedAvgCph =
-    validSecs >= 30 && validCatches > 0 ? round1(validCatches / (validSecs / 3600)) : 0;
 
   let bestMarked = false;
   for (const item of sliced) {
@@ -341,12 +333,12 @@ export function computeWeightedAverageCph(sessions: readonly ComparableFishingSe
   let catches = 0;
   let secs = 0;
   for (const s of sessions) {
-    if (s.durationSecs >= 30 && s.catches > 0) {
+    if (isHourlyCatchSample(s.catches, s.durationSecs)) {
       catches += s.catches;
       secs += s.durationSecs;
     }
   }
-  return secs >= 30 && catches > 0 ? round1(catches / (secs / 3600)) : 0;
+  return calcCatchesPerHour(catches, secs);
 }
 
 export type SessionComparisonMetricKey =
@@ -509,7 +501,7 @@ export function buildVersionComparison(
     acc.radiantCount += s.radiantCount;
     acc.goldCount += s.goldCount;
     if (s.startedMs > acc.latestStartedMs) acc.latestStartedMs = s.startedMs;
-    if (s.durationSecs >= 30 && s.catches > 0) {
+    if (isHourlyCatchSample(s.catches, s.durationSecs)) {
       acc.validCphCatches += s.catches;
       acc.validCphSecs += s.durationSecs;
       if (s.cph > acc.bestCph) acc.bestCph = s.cph;
@@ -523,10 +515,7 @@ export function buildVersionComparison(
   const rows: VersionComparisonRow[] = [...groups.values()]
     .sort((a, b) => compareAppVersionDesc(a.versionKey, b.versionKey))
     .map((acc) => {
-      const avgCph =
-        acc.validCphSecs >= 30 && acc.validCphCatches > 0
-          ? round1(acc.validCphCatches / (acc.validCphSecs / 3600))
-          : 0;
+      const avgCph = calcCatchesPerHour(acc.validCphCatches, acc.validCphSecs);
       const catchRatePct = calculateCatchRatePct(acc.totalCatches, acc.totalCasts, 1);
       const failRatePct =
         acc.totalCasts > 0 ? Math.min(100, round1((acc.totalFailures / acc.totalCasts) * 100)) : 0;

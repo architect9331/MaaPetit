@@ -22,7 +22,7 @@ import numpy as np
 from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_onnx_net, _net_backend_name, _net_ready
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame
-from maapetit.agent.ort_ctypes import OrtCtypesSession
+from maapetit.agent.ort_ctypes import DmlCacheKey, OrtCtypesSession
 from maapetit.agent.tree_chopping_vision import build_chop_hud_mask, build_player_sprite_mask
 
 CHOP_TILE_SEG_MODEL_PATH = RESOURCE / "model" / "tree" / "chop_tile_seg.onnx"
@@ -127,7 +127,7 @@ class ChopTileSegmenterAI:
         )
 
 
-_chop_tile_seg_singletons: dict[bool, ChopTileSegmenterAI | None] = {}
+_chop_tile_seg_singletons: dict[DmlCacheKey, ChopTileSegmenterAI | None] = {}
 
 
 def get_chop_tile_segmenter() -> ChopTileSegmenterAI | None:
