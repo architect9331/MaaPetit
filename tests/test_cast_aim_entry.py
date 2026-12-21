@@ -965,6 +965,61 @@ class MappingDiagnosticTests(TestCase):
         self.assertLess(moves[0][0], 0)
         self.assertTrue(result.samples)
 
+    def test_late_startup_anchor_is_confirmed_without_camera_search(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 640.0
+        moves: list[tuple[int, int]] = []
+        logs: list[str] = []
+        detect_calls = {"n": 0}
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            moves.append((dx, dy))
+            x = max(400.0, min(880.0, x + dx / 3.2))
+            return True
+
+        def detect(*_args, **_kwargs):
+            detect_calls["n"] += 1
+            if detect_calls["n"] < 18:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda message, *a, **kw: logs.append(str(message)),
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                auto_range=True,
+                range_directions=("right",),
+                range_only=True,
+                step_px=80,
+            )
+        self.assertFalse(result.cancelled, (result.reason, logs))
+        self.assertEqual(result.reason, "")
+        self.assertEqual(result.range_anchor, (640.0, 300.0))
+        self.assertEqual(
+            {(name, round(px), round(py)) for name, px, py in result.range_endpoints},
+            {("right", 880, 300)},
+        )
+        self.assertTrue(moves)
+        self.assertEqual(moves[0], (300, 0))
+        self.assertFalse(any("放弃该锚点并重新搜索" in line for line in logs), logs)
+        self.assertFalse(any("初始准星仍未找到" in line for line in logs), logs)
+        self.assertFalse(any("尝试向海面方向搜索" in line for line in logs), logs)
+
     def test_recovery_search_recovers_from_camouflaged_reticle(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         x = 500.0
