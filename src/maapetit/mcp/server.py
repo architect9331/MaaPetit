@@ -100,7 +100,7 @@ WRITE_TOOLS = {
         {"page": PAGE, "task": TASK, **TASK_SELECTORS, "option": {"type": "string"}, "value": {}, "merge": MERGE},
         ["page", "task", "option", "value"],
     ),
-    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 传 case 名到 value，input/hotkey 传字段对象到 value 或 values。需要先取得用户同意。",
+    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 用 value 传 case 名，input/hotkey 用 value 或 values 其中一项传字段对象。需要先取得用户同意。",
                       {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}, "merge": MERGE}, ["option"]),
 }
 
