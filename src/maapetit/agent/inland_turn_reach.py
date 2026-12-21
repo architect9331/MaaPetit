@@ -386,6 +386,59 @@ def turn_to_forward_view(
             guard.close()
 
 
+def recenter_for_aim(
+    runtime: Any,
+    fishing_vision: Any,
+    target: FishShadow,
+    frame: Any,
+    *,
+    guard_status: str,
+    scan_view: Callable[[], TurnScan | None],
+    px_per_deg: float | None = None,
+    center: tuple[float, float] = DEFAULT_PLAYER_CENTER,
+    move_fn: Callable[[int], bool] | None = None,
+    clock_fn: Callable[[], float] | None = None,
+    max_steps: int = TURN_MAX_STEPS,
+    max_elapsed_s: float = TURN_MAX_ELAPSED_S,
+    tolerance_deg: float = TURN_ALIGN_TOLERANCE_DEG,
+    turn_fn: Callable[..., TurnResult] | None = None,
+) -> TurnResult | None:
+    """Center an off-axis confirmed fish forward again before aiming.
+
+    The measured forward-reach band is radial and was calibrated with the fish
+    straight ahead.  A water-edge approach strafes the character sideways, so
+    a confirmed fish can sit far left/right while its radius still fits the
+    band; aiming at that off-axis fish makes the reticle clamp against the
+    middle of the screen and ends in ``out_of_range``.  Turn the camera yaw
+    back toward the fish instead of guessing a different radial reach.
+
+    ``None`` means the target was already within ``tolerance_deg`` of forward
+    or the camera must not be moved because the idle HUD cannot be verified:
+    no extra capture or camera move was made, and the caller keeps the
+    original aiming path instead of losing the cast opportunity.
+    """
+    if abs(bearing_from_up_deg(target.cx, target.cy, center=center)) <= float(tolerance_deg):
+        return None
+    if not safe_idle_for_turn(runtime, fishing_vision, frame, guard_status):
+        return None
+    turn = turn_fn or turn_to_forward_view
+    return turn(
+        runtime,
+        fishing_vision,
+        target,
+        frame,
+        guard_status=guard_status,
+        scan_view=scan_view,
+        px_per_deg=px_per_deg,
+        center=center,
+        move_fn=move_fn,
+        clock_fn=clock_fn,
+        max_steps=max_steps,
+        max_elapsed_s=max_elapsed_s,
+        tolerance_deg=tolerance_deg,
+    )
+
+
 SIDE_POSTURE_PULSE_S = 0.10
 SIDE_POSTURE_SETTLE_S = 0.12
 

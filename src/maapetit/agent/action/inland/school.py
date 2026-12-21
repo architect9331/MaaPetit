@@ -34,6 +34,7 @@ from maapetit.agent.inland_fishing_vision import (
     within_pond_cast_reach,
 )
 from maapetit.agent.inland_turn_reach import (
+    TurnResult,
     TurnScan,
     apply_side_posture,
     side_posture_key,
@@ -116,6 +117,7 @@ def _run_confirmed_school_session(
     reach_direction: str = "",
     forward_reach_store: ForwardReachStore | None = None,
     posture_scan_view: Callable[[], TurnScan | None] | None = None,
+    preaim_recenter: Callable[[FishShadow, Frame], TurnResult | None] | None = None,
     guard_status: str = "ok",
     audit: _FishAudit | None = None,
     target_reach_filter: Callable[[FishShadow], bool] | None = None,
@@ -331,6 +333,54 @@ def _run_confirmed_school_session(
                     )
                 )
                 return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
+        if ring is None and preaim_recenter is not None:
+            recentered = preaim_recenter(cur_target, cur_frame)
+            if recentered is not None:
+                recentered_status = getattr(recentered, "status", "")
+                recentered_reason = getattr(recentered, "reason", "")
+                recentered_target = getattr(recentered, "target", None)
+                recentered_frame = getattr(recentered, "frame", None)
+                recentered_water = getattr(recentered, "water_mask", None)
+                recentered_elapsed = float(getattr(recentered, "elapsed_s", 0.0) or 0.0)
+                if audit is not None:
+                    audit.emit(
+                        "preaim_recenter",
+                        status=recentered_status,
+                        reason=recentered_reason,
+                        direction=getattr(recentered, "direction", ""),
+                        target=audit.fish_ref(recentered_target or cur_target),
+                        elapsed_s=round(recentered_elapsed, 3),
+                    )
+                if recentered_status == "aligned":
+                    if recentered_target is not None:
+                        cur_target = recentered_target
+                    cur_frame = _fresh_frame_or(cur_frame, recentered_frame)
+                    cur_water = recentered_water
+                    cur_water_frame = cur_frame if cur_water is not None else None
+                    runtime.log(
+                        "抛竿前重新对焦完成：目标已回到正前方"
+                        f"（{cur_target.cx:.0f},{cur_target.cy:.0f}），"
+                        f"耗时 {recentered_elapsed:.2f}s。",
+                        detail=True,
+                    )
+                elif recentered_status == "deferred":
+                    if recentered_reason == "stopped" or runtime.stopped:
+                        return ("stopped", next_skip_until)
+                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.12))
+                else:
+                    runtime.log(
+                        f"抛竿前重新对焦失败（{recentered_reason}），放弃当前鱼影并继续巡逻。",
+                        detail=True,
+                    )
+                    lost = recentered_target or cur_target
+                    skip_zones.append(
+                        (
+                            lost.cx,
+                            lost.cy,
+                            task_time.monotonic() + SKIP_ZONE_TTL_S,
+                        )
+                    )
+                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
         last_standing_frame = None
         last_standing_seg = None
         outcome = action._fish_confirmed_target(

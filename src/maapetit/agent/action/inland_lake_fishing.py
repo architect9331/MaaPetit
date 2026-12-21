@@ -74,6 +74,7 @@ from maapetit.agent.inland_turn_reach import (
     idle_hud_checkable,
     make_forward_reach_store,
     reacquire_pending_target,
+    recenter_for_aim,
     safe_idle_for_turn,
     side_posture_key,
     turn_to_forward_view,
@@ -2358,6 +2359,21 @@ def _run_inland_session(
                             reach_direction=pending_ready_direction,
                             forward_reach_store=forward_store,
                             posture_scan_view=_scan_turn_view,
+                            preaim_recenter=(
+                                (
+                                    lambda target, frame: recenter_for_aim(
+                                        runtime,
+                                        f_vision,
+                                        target,
+                                        frame,
+                                        guard_status=guard_status,
+                                        scan_view=_scan_turn_view,
+                                        turn_fn=turn_to_forward_view,
+                                    )
+                                )
+                                if (approach_shore or water_edge_patrol)
+                                else None
+                            ),
                             guard_status=guard_status,
                             approach_shore=(
                                 approach_shore and not water_edge_patrol and not direct_escape
