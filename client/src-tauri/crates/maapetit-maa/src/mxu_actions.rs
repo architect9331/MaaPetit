@@ -442,18 +442,26 @@ fn queue_actions_keep_payload_out_of_logs() {
         }
         fn flush(&self) {}
     }
+    const CHILD_OK: &str = "queue log assertions passed";
     if std::env::var_os("MAA_QUEUE_LOG_CHILD").is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["queue_actions_keep_payload_out_of_logs", "--nocapture"])
+            .args([
+                "--exact",
+                "mxu_actions::queue_actions_keep_payload_out_of_logs",
+                "--nocapture",
+            ])
             .env("MAA_QUEUE_LOG_CHILD", "1")
             .env("NO_PROXY", "127.0.0.1")
-            .status()
+            .env("no_proxy", "127.0.0.1")
+            .output()
             .unwrap();
-        assert!(result.success());
+        assert!(result.status.success(), "{result:?}");
+        // An unmatched --exact filter also exits successfully.
+        assert!(String::from_utf8_lossy(&result.stdout).contains(CHILD_OK));
         return;
     }
     log::set_logger(&LOG).unwrap();
-    log::set_max_level(log::LevelFilter::Info);
+    log::set_max_level(log::LevelFilter::Trace);
     assert!(!send_notification(
         "private-marker-invalid",
         |_, _| unreachable!()
@@ -471,13 +479,17 @@ fn queue_actions_keep_payload_out_of_logs() {
             accepted
         );
     }
+    assert!(!send_webhook("private-marker-invalid"));
     assert!(!send_webhook(r#"{"url":"private-marker-invalid"}"#));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut lines = BufReader::new(&stream).lines();
-        assert_eq!(lines.next().unwrap().unwrap(), "GET /private-marker-url HTTP/1.1");
+        assert_eq!(
+            lines.next().unwrap().unwrap(),
+            "GET /private-marker-url HTTP/1.1"
+        );
         assert!(lines.any(|line| line.unwrap().is_empty()));
         stream
             .write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
@@ -490,6 +502,7 @@ fn queue_actions_keep_payload_out_of_logs() {
     let logs = LOG.0.lock().unwrap().join("\n");
     assert!(logs.contains("503") && logs.contains("Failed to send notification"));
     assert!(!logs.contains("private-marker"));
+    println!("{CHILD_OK}");
 }
 
 // ============================================================================

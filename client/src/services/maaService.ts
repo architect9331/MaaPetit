@@ -15,6 +15,7 @@ import type {
   InstanceRuntimeInfo,
   ReleaseControllerOutcome,
 } from '@/types/maa';
+import { MXU_LAUNCH_ENTRY, MXU_NOTIFY_ENTRY, MXU_WEBHOOK_ENTRY } from '@/types/specialTasks';
 import { loggers } from '@/utils/logger';
 import { redactSecretsInText } from '@/utils/passwordOptionValues';
 import { isTauri } from '@/utils/paths';
@@ -24,6 +25,8 @@ import * as wsService from '@/services/wsService';
 import { useAppStore } from '@/stores/appStore';
 
 const log = loggers.maa;
+// 这些入口的参数可能包含命令行、通知正文或带凭据的 URL，只记录入口。
+const privateQueueEntries = new Set([MXU_LAUNCH_ENTRY, MXU_NOTIFY_ENTRY, MXU_WEBHOOK_ENTRY]);
 
 export interface MacOSPermissions {
   screen_capture: boolean;
@@ -656,7 +659,7 @@ export const maaService = {
         throw new Error('请先停止正在运行的任务组，再启动日常或辅助功能。');
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
-      if (task.entry === 'MXU_LAUNCH' || task.entry === 'MXU_WEBHOOK') {
+      if (privateQueueEntries.has(task.entry)) {
         log.debug(`  任务[${i}]: entry=${task.entry}`);
         return;
       }
