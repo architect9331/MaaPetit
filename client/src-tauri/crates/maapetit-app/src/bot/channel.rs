@@ -44,9 +44,10 @@ impl ReplyTarget {
 
 fn resolve_qq(snapshot: &Snapshot, project: &str) -> Result<Target, &'static str> {
     const INCOMPLETE: &str = "首个启用的 QQ 机器人配置不完整，请检查应用凭据和私聊收件人";
-    let raw = snapshot.qq_command_channel().ok_or(
-        "未找到具有唯一渠道 ID 的首选 QQ 机器人，请检查是否启用、ID 是否缺失或重复",
-    )?;
+    let raw = snapshot
+        .notification_channels()
+        .qq_command()
+        .ok_or("未找到具有唯一渠道 ID 的首选 QQ 机器人，请检查是否启用、ID 是否缺失或重复")?;
     let opened = maapetit_config::notification(project, raw)
         .map_err(|_| "无法读取首个启用的 QQ 机器人凭据，请检查凭据库")?;
     let channel: NotificationConfig = serde_json::from_value(opened).map_err(|_| INCOMPLETE)?;
@@ -631,9 +632,7 @@ mod tests {
     }
 
     fn snapshot(configs: Vec<Value>) -> Snapshot {
-        let mut snapshot = Snapshot::default();
-        snapshot.value = json!({"settings":{"externalNotification":{"configs":configs}}}).into();
-        snapshot
+        Snapshot::from(json!({"settings":{"externalNotification":{"configs":configs}}}))
     }
 
     #[test]

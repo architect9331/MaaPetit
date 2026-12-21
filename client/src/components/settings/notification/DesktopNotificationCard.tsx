@@ -33,7 +33,7 @@ export function DesktopNotificationCard({
         <div className="min-w-0 flex-1 basis-48 flex flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold text-text-primary">{name}</span>
-            <span role="status" className={ready ? 'mp-pill mp-pill-ok' : 'mp-pill mp-pill-warn'}>
+            <span role="status" className={`mp-pill mp-pill-wrap ${ready ? 'mp-pill-ok' : 'mp-pill-warn'}`}>
               {t(`notification.desktop.${capability}`)}
             </span>
           </div>

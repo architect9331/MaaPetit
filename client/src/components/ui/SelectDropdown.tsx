@@ -530,8 +530,9 @@ export function SelectDropdown({
                 // and a dialog opened inside `onChange` is never fought over focus.
                 event.preventDefault();
               }}
-              onMouseEnter={() => {
-                if (!opt.disabled) setActiveIndex(index);
+              onMouseMove={() => {
+                // Opening or scrolling the list can fire mouseenter under a stationary pointer.
+                if (!opt.disabled && !isActive) setActiveIndex(index);
               }}
               onClick={() => commitOption(opt)}
               className={clsx(
@@ -542,7 +543,7 @@ export function SelectDropdown({
                     ? 'mp-btn-selected'
                     : isActive
                       ? 'bg-bg-hover text-text-primary'
-                      : 'text-text-primary hover:bg-bg-hover',
+                      : 'text-text-primary',
               )}
             >
               <span className="flex items-start gap-2 min-w-0 flex-1">

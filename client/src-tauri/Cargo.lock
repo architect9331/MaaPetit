@@ -2652,6 +2652,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png 0.18.0",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3133,6 +3135,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "indexmap 2.13.0",
  "log",
  "maapetit-credentials",
  "maapetit-storage",
@@ -3150,6 +3153,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "image",
  "libc",
  "log",
  "maapetit-config",
@@ -3207,6 +3211,16 @@ dependencies = [
  "libloading 0.8.9",
  "log",
  "maa-framework",
+ "serde",
+ "serde_json",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "maapetit-island"
+version = "2.7.1-maapetit.34"
+dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "windows 0.61.3",
@@ -3543,6 +3557,7 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",
  "maapetit-platform",
@@ -8428,6 +8443,21 @@ checksum = "91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

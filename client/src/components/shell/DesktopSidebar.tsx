@@ -62,6 +62,7 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     icon: Images,
     desktopOnly: true,
   },
+  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '地砖设计图', iconSrc: GAME_ICONS.tileArt },
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
 
@@ -307,6 +308,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
 
+        <span aria-hidden="true" className="winter-drift">
+          <span className="winter-friends">
+            <span className="winter-snowman"><span /></span>
+            <span className="winter-snowman"><span /></span>
+          </span>
+        </span>
       </FloatingScroll>
 
       {/* Keep the footer out of its own stacking context so the selection highlight can sweep

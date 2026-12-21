@@ -74,7 +74,21 @@ pub struct Snapshot {
     notification: crate::notification_revisions::NotificationRevisions,
 }
 
+impl From<Value> for Snapshot {
+    fn from(value: Value) -> Self {
+        Self {
+            revision: 0,
+            notification: crate::notification_revisions::NotificationRevisions::initial(&value),
+            value: Arc::new(value),
+        }
+    }
+}
+
 impl Snapshot {
+    pub fn notification_channels(&self) -> crate::NotificationChannels<'_> {
+        self.notification.channels(&self.value)
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }
@@ -83,18 +97,8 @@ impl Snapshot {
         self.notification.progress_interval(instance, task)
     }
 
-    pub fn notification_channel_revision(&self, key: &str) -> u64 {
-        self.notification.channel(key)
-    }
-
     pub fn notification_switch_revision(&self, key: &str) -> u64 {
         self.notification.switch(key)
-    }
-
-    /// An automatic delivery slot is not necessarily a command owner.
-    pub fn qq_command_channel(&self) -> Option<&Value> {
-        crate::notification_revisions::primary_qq(&self.value["settings"]["externalNotification"])
-            .map(|(_, channel)| channel)
     }
 
     pub fn qq_binding_revision(&self) -> u64 {
@@ -146,10 +150,36 @@ pub struct ConfigRecoveryNotice {
     pub backup_time: Option<String>,
 }
 
+/// Process-local identity of a single open configuration, independent of the
+/// data directory and revision. A weak reference cannot prolong the host lifetime.
+#[derive(Clone)]
+pub struct NotificationHost(std::sync::Weak<Mutex<Snapshot>>);
+
+impl NotificationHost {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl PartialEq for NotificationHost {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for NotificationHost {}
+
+impl std::hash::Hash for NotificationHost {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The allocation is reserved while any weak key exists.
+        std::ptr::hash(self.0.as_ptr(), state);
+    }
+}
+
 /// Read-only permission for one prepared recipient. Holding a queued operation
 /// must not keep its host (or its configuration) alive.
 pub struct NotificationGuard {
-    state: std::sync::Weak<Mutex<Snapshot>>,
+    host: NotificationHost,
     allowed: Box<dyn Fn(&Snapshot) -> bool + Send + Sync>,
 }
 
@@ -161,7 +191,7 @@ impl NotificationGuard {
         within_deadline: impl Fn() -> bool,
         mark: impl FnOnce() -> T,
     ) -> Option<T> {
-        let state = self.state.upgrade()?;
+        let state = self.host.0.upgrade()?;
         // Retry a concurrent save against the latest snapshot. An unrelated
         // edit (including a rename) must not invalidate the original recipient.
         while within_deadline() {
@@ -436,10 +466,8 @@ impl AppConfigState {
                                     }
                                 }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
-                                self.config
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .value = Arc::new(config);
+                                *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+                                    Snapshot::from(config);
                                 return;
                             }
                             Ok(_) => {
@@ -461,10 +489,8 @@ impl AppConfigState {
             if let Some(recovered) =
                 self.try_recover_config(data_dir, &config_filename, &config_path)
             {
-                self.config
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .value = Arc::new(recovered);
+                *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Snapshot::from(recovered);
                 return;
             }
         } else {
@@ -475,10 +501,8 @@ impl AppConfigState {
         }
 
         // 默认配置（第一次使用时）
-        self.config
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .value = Arc::new(default_config());
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+            Snapshot::from(default_config());
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -773,12 +797,16 @@ impl AppConfigState {
         Ok(config)
     }
 
+    pub fn notification_host(&self) -> NotificationHost {
+        NotificationHost(Arc::downgrade(&self.config))
+    }
+
     pub fn notification_guard(
         &self,
         allowed: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> NotificationGuard {
         NotificationGuard {
-            state: Arc::downgrade(&self.config),
+            host: self.notification_host(),
             allowed: Box::new(allowed),
         }
     }
@@ -1238,12 +1266,9 @@ mod transaction_tests {
 
     #[test]
     fn sealed_snapshot_survives_reopen_and_rejects_corrupt_envelopes() {
-        let root = temp_dir().join(format!(
-            "mp-sealed-{}-{}",
-            process_id(),
-            Local::now().timestamp_micros()
-        ));
-        let state = AppConfigState::acquire(&root, &root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::acquire(root, root).unwrap();
         let mut config = default_config();
         config["settings"]["externalNotification"] = serde_json::json!({"configs":[{"id":"demo","type":"customWebhook","url":"private-sample"}]});
         state.commit(0, config).unwrap();
@@ -1252,8 +1277,13 @@ mod transaction_tests {
         assert!(sealed.value.to_string().contains("enc:v2:"));
         assert!(!state.web_config().to_string().contains("enc:v2:"));
         drop(state);
-        let state = AppConfigState::acquire(&root, &root).unwrap();
-        assert_eq!(state.snapshot().value, sealed.value);
+        let state = AppConfigState::acquire(root, root).unwrap();
+        let reopened = state.snapshot();
+        assert_eq!(reopened.value, sealed.value);
+        let channels = reopened.notification_channels();
+        let (grant, raw) = channels.grants().next().unwrap();
+        assert_eq!(grant.receipt_id(), "demo");
+        assert_eq!(channels.resolve(&grant), Some(raw));
         assert_eq!(
             state.desktop_config().unwrap()["config"]["settings"]["externalNotification"]
                 ["configs"][0]["url"],
@@ -1262,13 +1292,15 @@ mod transaction_tests {
         let mut tampered = (*sealed.value).clone();
         tampered["settings"]["externalNotification"]["configs"][0]["id"] = "other".into();
         assert!(state.commit(0, tampered.clone()).is_err());
-        assert_eq!(state.snapshot().revision, 0);
+        let unchanged = state.snapshot();
+        assert_eq!(unchanged.revision, 0);
+        assert_eq!(unchanged.notification_channels().resolve(&grant), Some(raw));
         drop(state);
         let path = root.join("config").join(make_config_filename(None));
         use serde_json::to_vec;
         let bytes = to_vec(&tampered).unwrap();
         write(&path, &bytes).unwrap();
-        let blocked = AppConfigState::acquire(&root, &root).unwrap();
+        let blocked = AppConfigState::acquire(root, root).unwrap();
         let view = blocked.desktop_config().unwrap();
         assert_eq!(view["lockedSecrets"].as_array().unwrap().len(), 1);
         assert!(!view.to_string().contains("enc:v2:"));
@@ -1286,22 +1318,21 @@ mod transaction_tests {
         assert!(blocked.backup_names().len() > backups);
         assert!(!blocked.snapshot().value.to_string().contains("enc:v2:"));
         drop(blocked);
-        remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn concurrent_edits_commit_only_one_generation() {
-        let root = temp_dir().join(format!(
-            "maapetit-config-{}-{}",
-            process_id(),
-            Local::now().timestamp_micros()
-        ));
-        let state = AppConfigState::open(&root, &root);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::open(root, root);
         use std::thread::scope;
         scope(|scope| {
             let edit = |v| {
                 let mut config = default_config();
                 config["marker"] = serde_json::json!(v);
+                config["settings"]["externalNotification"] = serde_json::json!({
+                    "configs":[{"type":"qqBot","id":format!("channel-{v}")}]
+                });
                 state.save_config(0, config)
             };
             let a = scope.spawn(move || edit(1));
@@ -1310,11 +1341,17 @@ mod transaction_tests {
         });
         let current = state.snapshot();
         assert_eq!(current.revision, 1);
-        assert_eq!(
-            current.value,
-            AppConfigState::open(&root, &root).snapshot().value
-        );
-        remove_dir_all(root).unwrap();
+        let reopened = AppConfigState::open(root, root).snapshot();
+        assert_eq!(current.value, reopened.value);
+        let winner = format!("channel-{}", current.value["marker"]);
+        for snapshot in [&current, &reopened] {
+            let channels = snapshot.notification_channels();
+            let mut grants = channels.grants();
+            let (grant, raw) = grants.next().unwrap();
+            assert_eq!(grant.receipt_id(), winner);
+            assert_eq!(channels.qq_command(), Some(raw));
+            assert!(grants.next().is_none());
+        }
     }
 }
 

@@ -1,0 +1,17 @@
+{
+  "MaaPetit_Beachcombing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.beachcombing",
+    "custom_action_param": {
+      "max_catches": 20,
+      "patrol_direction": "auto",
+      "auto_eat": true,
+      "record_harvest": true,
+      "confidence_percent": 25,
+      "rechase_confidence_percent": 18,
+      "debug": false
+    },
+    "timeout": 7200000
+  }
+}

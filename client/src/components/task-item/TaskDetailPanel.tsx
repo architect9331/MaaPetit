@@ -27,6 +27,7 @@ import { canEditTaskOptions } from './taskState';
 import { TaskMedallion } from './TaskMedallion';
 import { DescriptionContent } from './DescriptionContent';
 import { OptionListRenderer } from './OptionListRenderer';
+import { BeachcombingTaskSummary } from '../BeachcombingSummary';
 
 /**
  * 桌面端右侧内联任务详情面板（与 TaskItem 共用 OptionListRenderer / DescriptionContent，
@@ -338,6 +339,8 @@ export function TaskDetailPanel({
             <span>{incompatibleReasons.join(', ')}</span>
           </div>
         )}
+
+        {task.taskName === 'beachcombing' && <BeachcombingTaskSummary />}
 
         {/* Chapter 8 Mode 1: Zero-indent elevated white option card (.mp-card) */}
         {hasOptions ? (

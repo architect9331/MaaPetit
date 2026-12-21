@@ -40,7 +40,7 @@ from maapetit.agent.game_view import (
 )
 from maapetit.agent.img_types import Frame
 
-# Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
+# Calibrated 1280x720 ROIs for 足迹手册 (Loomix Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
 FOOTPRINTS_HEADER_KEYWORDS = ("足迹手册", "络米足迹", "常驻")
 FOOTPRINTS_TOP_TABS_ROI = (25, 10, 425, 68)
@@ -71,7 +71,7 @@ FOOTPRINTS_SCROLL_DURATION_MS = 160
 FOOTPRINTS_SCROLL_END_HOLD_MS = 300
 FOOTPRINTS_SCROLL_POST_DELAY = 0.25
 
-# Calibrated 1280x720 ROIs for 万象收藏 (Encyclopedia).
+# Calibrated 1280x720 ROIs for 万象收藏 (Omnidex).
 ENCYCLOPEDIA_HEADER_ROI = (20, 15, 220, 75)
 ENCYCLOPEDIA_MAIN_BADGE_ROI = (10, 80, 1250, 620)
 ENCYCLOPEDIA_MAIN_TARGETS: tuple[tuple[str, int, int], ...] = (
@@ -119,7 +119,7 @@ REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得")
 REWARD_POPUP_PROMPT_ROI = (420, 560, 440, 150)
 REWARD_POPUP_TITLE_ROI = (480, 110, 320, 95)
 
-# Union ROI covering all Footprints and Encyclopedia orange gift badges in one pass.
+# Union ROI covering all Footprints and Omnidex orange gift badges in one pass.
 BADGE_SCAN_ROI = (10, 0, 1250, 706)
 _ORANGE_BADGE_PRE_LOWER = np.array([2, 105, 145], dtype=np.uint8)
 _ORANGE_BADGE_PRE_UPPER = np.array([18, 255, 255], dtype=np.uint8)

@@ -733,6 +733,16 @@ class McpApplyPresetTests(unittest.TestCase):
                     mcp_server.apply_preset({"page": "不存在的页", "preset": "DailyClaims"})
                 with self.assertRaisesRegex(mcp_server.ToolError, "mode"):
                     mcp_server.apply_preset({"page": "默认配置", "preset": "DailyClaims", "mode": "merge"})
+                for value in ("append", None):
+                    with self.subTest(mod=value):
+                        result = mcp_server.handle({
+                            "method": "tools/call",
+                            "params": {"name": "apply_preset", "arguments": {
+                                "page": "默认配置", "preset": "DailyClaims", "mod": value,
+                            }},
+                        })
+                        self.assertTrue(result["isError"], result)
+                        self.assertIn("mod", result["content"][0]["text"])
 
             self.assertEqual(cfg_path.read_bytes(), original_bytes)
             self.assertFalse(backups.exists())
@@ -842,6 +852,18 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         result = mcp_server.checked_value(key, definition, {"max_duration_minutes": " 10 "}, saved, merge=True)
         self.assertEqual(result["values"], {"target_catches": "12", "max_duration_minutes": "10"})
 
+    def test_game_keys_rejects_ambiguous_or_mistyped_values_before_saving(self):
+        before = self.path.read_bytes()
+        for args in ({"value": "g", "values": {"key": "tab"}}, {"values": "g"}):
+            with self.subTest(args=args):
+                result = mcp_server.handle({"method": "tools/call", "params": {
+                    "name": "set_game_keys", "arguments": {"option": "GameKey_Map", **args},
+                }})
+                self.assertTrue(result["isError"], result)
+                self.assertIn("values", result["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.backups.exists())
+
     def test_merge_game_keys_keeps_saved_hotkeys_and_fills_missing_defaults(self):
         with self.assertRaisesRegex(mcp_server.ToolError, "merge"):
             mcp_server.set_game_keys({"option": "GameKey_Skip", "value": "space", "merge": True})
@@ -854,7 +876,7 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         self.config["globalOptionValues"] = {key: {"type": "hotkey", "values": {"first": "x", "obsolete": "z"}}}
         self.path.write_text(json.dumps(self.config), encoding="utf-8")
         with mock.patch.object(mcp_server, "load_interface", return_value=interface):
-            result = mcp_server.set_game_keys({"option": key, "values": {"second": "y"}, "merge": True})
+            result = mcp_server.set_game_keys({"option": key, "value": None, "values": {"second": "y"}, "merge": True})
         self.assertEqual(result["stored"]["values"], {"first": "x", "second": "y", "third": "c"})
         self.assertEqual(mcp_server.read_json(self.path)["globalOptionValues"][key], result["stored"])
 

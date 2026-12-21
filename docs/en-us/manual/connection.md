@@ -67,7 +67,7 @@ Control what happens when you click into another window while tasks are running 
 | --- | --- | --- |
 | `Auto-Pause` (default) | Pauses task input and launch timeout timers as soon as the game loses focus; resumes automatically when you return to the game window | All tasks (recommended for everyday use) |
 | `Refocus Game` | Periodically brings the *Petit Planet* window back to the foreground every few seconds to keep running | All tasks (useful for unattended runs where background popups steal focus) |
-| `Background Mode (briefly borrows cursor on click)` | Leaves the game unfocused; locks and borrows the mouse cursor for a split second during UI clicks, then restores the cursor position immediately | UI-only claim tasks (Mailbox, Event Center, Loomi Footprints, Encyclopedia) |
+| `Background Mode (briefly borrows cursor on click)` | Leaves the game unfocused; locks and borrows the mouse cursor for a split second during UI clicks, then restores the cursor position immediately | UI-only claim tasks (Mailbox, Event Center, Loomix Footprints, Omnidex) |
 
 > [!WARNING]
 > Tasks that require continuous foreground camera movement or character steering (3D Auto-Navigation, Galactic Bazaar Daily Social when departing from your home planet, and all Auto-Fishing modes) are marked **Foreground only** and skipped automatically while `Background Mode` is selected. Switch back to `Auto-Pause` or `Refocus Game` before running them.
@@ -125,7 +125,7 @@ gamescope -W 1280 -H 720 -w 1280 -h 720 --expose-wayland -- flatpak run moe.laun
 
 | Environment / Flow | Status | Notes |
 | --- | --- | --- |
-| **GNOME Wayland + `anime-games-launcher` (Flatpak) + `petit_linux_portal` (ScreenCast + `/dev/uinput`, 16:10 Fullscreen)** | **Live-verified** | Verified client launch/config persistence, Python Agent IPC handshake and native `libonnxruntime.so.1` inference, capture + OCR (including fish catch names), Coastal Patrol Auto-Fishing (3/3 cast-and-reel cycles with red-line release and 3D top-down aiming), Resident Assist (auto-reel, pickup, jump, beachcombing, bug catching), and Daily Claims (Mailbox, Event Center, Loomi Footprints, Encyclopedia) |
+| **GNOME Wayland + `anime-games-launcher` (Flatpak) + `petit_linux_portal` (ScreenCast + `/dev/uinput`, 16:10 Fullscreen)** | **Live-verified** | Verified client launch/config persistence, Python Agent IPC handshake and native `libonnxruntime.so.1` inference, capture + OCR (including fish catch names), Coastal Patrol Auto-Fishing (3/3 cast-and-reel cycles with red-line release and 3D top-down aiming), Resident Assist (auto-reel, pickup, jump, beachcombing, bug catching), and Daily Claims (Mailbox, Event Center, Loomix Footprints, Omnidex) |
 | **`petit_linux_gamescope` (PipeWire + `libei`)** | **Discovery API verified; full game run pending** | Verified `maa_find_gamescope_instances` calls and unit tests; full in-game session verification pending |
 | **KDE Plasma / wlroots (Sway / Hyprland) / X11 / SteamOS / `TwintailLauncher` / Steam, Heroic & Lutris native Proton** | **Not live-tested** | Not yet verified on these desktop compositors or launcher setups |
 | **`Start Game` and `Close Game` on Linux** | **Unsupported (hidden by design)** | Rely on Windows launcher paths and Win32 window/process APIs; hidden from Linux task lists |

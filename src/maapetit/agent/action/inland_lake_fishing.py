@@ -34,7 +34,7 @@ import numpy as np
 import numpy.typing as npt
 from maa.custom_action import CustomAction
 
-from maapetit.agent import debug_hud, video_annotations
+from maapetit.agent import debug_hud, star_orders, video_annotations
 from maapetit.agent.adaptive_flick import bank_offset, raw_size, scene_sample
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
@@ -1002,6 +1002,7 @@ def _track_pond_scans(
     return scan, scan_water
 
 
+@star_orders.patrol
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1307,6 +1308,15 @@ def _run_inland_session(
                 if fp_res.triggered:
                     patrol.restore_pitch_quick(runtime, adapter)
                     continue
+
+            if star_orders.pending() and is_idle_hud(f_vision, frame):
+                patrol.stop_walk(adapter)
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                adapter.release()
+                if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
+                    patrol.restore_pitch_quick(runtime, adapter)
+                    skip_zones.clear()
+                continue
 
             if not runtime.stopped:
                 stop_ctrl.patrol()

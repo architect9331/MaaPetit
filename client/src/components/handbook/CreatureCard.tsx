@@ -4,7 +4,7 @@ import { handbookName } from '@/utils/handbook';
 import type { Creature } from '@/utils/handbookCreatures';
 import { creatureCardInfo, creatureRankTagClass, creatureThumbClass } from './creatureCardInfo';
 import { HandbookItemIcon } from './HandbookItemIcon';
-import { Check } from 'lucide-react';
+import { CollectIcon } from './CollectIcon';
 
 interface Props {
   item: Creature;
@@ -39,42 +39,37 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
         album ? 'pt-4 pb-2.5 px-2.5 @[1400px]:px-3.5' : 'py-3.5 px-[clamp(14px,5cqi,18px)]',
       )}
     >
-      <button
-        type="button"
-        aria-pressed={checked}
-        aria-label={markLabel}
-        data-mp-tooltip={markLabel}
-        onClick={() => onToggle(item.id)}
-        className={clsx(
-          'absolute -top-[7px] -right-[7px] z-10 w-[26px] h-[26px] rounded-full inline-flex items-center justify-center transition-colors cursor-pointer',
-          checked
-            ? 'bg-accent text-on-accent shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
-            : 'bg-bg-elevated border border-border-strong text-text-muted hover:border-accent hover:text-text-primary shadow-[0_1px_3px_rgba(15,23,42,0.08)]',
-        )}
-      >
-        {album && !checked ? (
-          <span className="absolute right-full mr-0.5 max-w-[calc(100cqi-38px)] truncate rounded bg-bg-elevated px-1 text-caption font-semibold text-accent">
-            {label('missing')}
-          </span>
-        ) : <Check size={14} strokeWidth={2.6} />}
-      </button>
+      {/* 图鉴里没收集的标「缺失」；收集状态看图标亮不亮，点图标切换 */}
+      {album && !checked && (
+        <span className="absolute -top-2 right-2 max-w-[calc(100cqi-38px)] truncate rounded-xs border border-border bg-bg-elevated px-1.5 text-caption font-semibold text-accent">
+          {label('missing')}
+        </span>
+      )}
       {compact ? (
-        <button type="button" onClick={() => onOpen(item.id)} className="flex flex-1 flex-col items-center gap-1 text-sm font-semibold text-text-primary [overflow-wrap:anywhere]">
-          {number}
-          <HandbookItemIcon name={item.names['zh-CN']} size={64} className="!bg-transparent" />
-          {name}
-          <span className="text-xs font-normal text-text-secondary">{label(item.habitat)}</span>
-        </button>
+        <div className="flex flex-1 flex-col items-center gap-1">
+          <CollectIcon checked={checked} label={markLabel} onToggle={() => onToggle(item.id)} className="inline-flex rounded-panel">
+            <HandbookItemIcon name={item.names['zh-CN']} size={64} className="!bg-transparent" />
+          </CollectIcon>
+          <button type="button" onClick={() => onOpen(item.id)} className="flex flex-col items-center gap-1 text-sm font-semibold text-text-primary [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-panel">
+            {number}{name}
+            <span className="text-xs font-normal text-text-secondary">{label(item.habitat)}</span>
+          </button>
+        </div>
       ) : (
         <>
           <div className="flex flex-col items-center gap-1.5 min-w-0 @[145px]:flex-row @[145px]:items-start @[145px]:gap-2 @[190px]:gap-2.5 @[250px]:gap-[clamp(16px,5.5cqi,20px)]">
-            <div className={clsx(
-              'w-[72px] h-[72px] rounded-panel p-1 border shrink-0 inline-flex items-center justify-center overflow-hidden',
-              '@[145px]:@max-[190px]:size-[52px]',
-              creatureThumbClass(item.rank),
-            )}>
+            <CollectIcon
+              checked={checked}
+              label={markLabel}
+              onToggle={() => onToggle(item.id)}
+              className={clsx(
+                'w-[72px] h-[72px] rounded-panel p-1 border shrink-0 inline-flex items-center justify-center overflow-hidden',
+                '@[145px]:@max-[190px]:size-[52px]',
+                creatureThumbClass(item.rank),
+              )}
+            >
               <HandbookItemIcon name={item.names['zh-CN']} size={64} className="max-h-full max-w-full" />
-            </div>
+            </CollectIcon>
             <div className="flex-1 min-w-0 max-w-full min-h-[72px] pt-[1px] flex flex-col gap-[5px] items-center @[145px]:items-start [overflow-wrap:anywhere]">
               <button
                 type="button"

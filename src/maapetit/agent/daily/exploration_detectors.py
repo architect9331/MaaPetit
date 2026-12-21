@@ -788,7 +788,7 @@ class DialogueDetector:
 
         # 2. Standard charcoal choice pills (1-line and 2-line).
         # Tight tolerance (±5 around flat UI fill [42, 46, 53]) plus thin-bridge pruning keeps
-        # stacked choice pills cleanly separated from dark shaded 3D interiors (e.g. Glen's shop).
+        # stacked choice pills cleanly separated from dark shaded 3D interiors (e.g. Glenn's Goods).
         charcoal = ((np.abs(b - 42) <= 5) & (np.abs(g - 46) <= 5) & (np.abs(r - 53) <= 5)).astype(np.uint8)
         for x, y, w, h in cls._extract_pill_boxes(charcoal, min_h=min_h, max_h=max_h, min_w=min_w, min_row_px=min_row_px):
             patch = roi[y : y + h, x : x + w]

@@ -1,4 +1,5 @@
 import { availableChannels } from './notification/channelLabels';
+import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -13,13 +14,14 @@ import { filterSettings, searchable, type Entry, type SettingsIndex } from './se
 
 // Index labels without mounting every settings section
 // (several of them start native requests or subscriptions on mount).
-function settingsKeys(desktop: boolean, windows: boolean): Record<string, string[]> {
+function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Record<string, string[]> {
   const { fishingOverlay, devMode, projectInterface } = useAppStore.getState();
   const debugBuild = import.meta.env.DEV || isDebugVersion(projectInterface?.version);
   const island = fishingOverlay.uiMode === 'dynamic-island';
   return {
     appearance: [
       'settings.language', 'settings.theme', 'settings.accentColor', 'settings.backgroundImage',
+      ...(inSeason ? ['settings.winterSnow'] : []),
       'settings.interfaceMotionEnabled', 'settings.showOptionPreview', 'settings.confirmBeforeDelete',
       ...(desktop ? ['settings.uiScale', 'settings.resetWindowLayout'] : []),
     ],
@@ -82,11 +84,11 @@ function settingsKeys(desktop: boolean, windows: boolean): Record<string, string
   };
 }
 
-function buildIndex(pages: TocItem[], t: (key: string) => string) {
+function buildIndex(pages: TocItem[], t: (key: string) => string, inSeason: boolean) {
   const { backendOS, projectInterface, language, resolveI18nText, instances, activeInstanceId } = useAppStore.getState();
   const windows = isWindowsOS(backendOS);
   const desktop = isTauri();
-  const labels = settingsKeys(desktop, windows);
+  const labels = settingsKeys(desktop, windows, inSeason);
   const index: SettingsIndex = new Map();
   const controller = instances.find(i => i.id === activeInstanceId)?.controllerName ?? projectInterface?.controller[0]?.name;
   for (const { id: section, labelKey } of pages) {
@@ -132,7 +134,8 @@ export function useSettingsSearch(pages: TocItem[], query: string) {
     s.backendOS, s.projectInterface, s.language, s.interfaceTranslations, s.devMode,
     s.fishingOverlay, s.instances.find(i => i.id === s.activeInstanceId)?.controllerName,
   ]));
-  const index = useMemo(() => buildIndex(pages, t), [pages, t, dependencies]);
+  const inSeason = useWinterSnowSeason();
+  const index = useMemo(() => buildIndex(pages, t, inSeason), [pages, t, dependencies, inSeason]);
   return useMemo(() => query.trim() ? filterSettings(index, query) : null, [index, query]);
 }
 

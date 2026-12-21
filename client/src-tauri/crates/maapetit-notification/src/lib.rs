@@ -17,13 +17,13 @@ pub mod desktop;
 mod executor;
 mod qq;
 mod qq_binding;
+mod qq_protocol;
 mod serverchan_max;
 mod submission;
 mod webhook;
 pub use qq::{
     qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
 };
-use qq::QqReceipt;
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
 

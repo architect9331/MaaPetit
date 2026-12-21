@@ -6,6 +6,8 @@ import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { CropWorkbenchModal } from '@/components/CropWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
+import { FlowerHandbookDetail } from '@/components/handbook/FlowerHandbookDetail';
+import { flowerTargets } from '@/utils/handbookFlowers';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
 import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
@@ -56,6 +58,142 @@ describe('handbook layout navigation', () => {
   }
 
   const matches = (attr: string) => dom.document.body.elements().filter(el => el.getAttribute(attr) !== null);
+
+  it('keeps the original handbook usage text without the optional hair dye panel', async () => {
+    const flower = flowerTargets.get('lily-bai')!;
+    await act(async () => root.render(createElement(FlowerHandbookDetail, {
+      ...flower, owned: false, onToggle: vi.fn(), onFlower: vi.fn(), onSimulate: vi.fn(),
+    })));
+    expect(dom.document.body.textContent).toContain(i18n.t('handbook.hairDye'));
+  });
+
+  async function click(label: string) {
+    const button = dom.document.body.elements('button').find(el =>
+      el.textContent.trimStart().startsWith(label) || el.getAttribute('aria-label') === label);
+    expect(button, label).toBeDefined();
+    await act(async () => button!.click());
+  }
+
+  it('keeps the recipe search and family when inspecting a different dye ingredient', async () => {
+    const body = dom.document.body;
+    await act(async () => root.render(createElement(FlowerWorkbenchModal, { ...props, variant: 'modal' })));
+    const search = () => body.elements('input').find(el =>
+      el.getAttribute('placeholder') === i18n.t('flowerWorkbench.searchPlaceholder'))!;
+    await act(async () => search().input('百合'));
+    const cards = () => matches('data-flower-card').map(card => card.textContent);
+    const before = cards();
+    expect(before).toHaveLength(6);
+    await click('染发速查');
+    await click('按发色查');
+    await click('展开全部（23）');
+    await click('青夏朱顶红');
+    await click('返回列表');
+    await click(i18n.t('flowerWorkbench.tabRecipes'));
+    expect(search().value).toBe('百合');
+    expect(cards()).toEqual(before);
+  });
+
+  it('discards the initial lookup after the workbench closes or receives a new jump', async () => {
+    const body = dom.document.body;
+    const target = flowerTargets.get('lily-bai')!;
+    const render = async (open: boolean, jumpSeq: number) => {
+      await act(async () => root.render(createElement(FlowerWorkbenchModal, {
+        ...props, open, jumpSeq, initialTarget: { ...target, openDetail: jumpSeq === 1 },
+      })));
+    };
+    await render(true, 1);
+    await click('查看可搭配的染发配方');
+    await click('清空鲜花 1');
+    await render(false, 1);
+    await render(true, 1);
+    expect(body.elements('table')).toHaveLength(1);
+    await click('按发色查');
+    await click('白百合');
+    await click('查看可搭配的染发配方');
+    await render(true, 2);
+    await click('染发速查');
+    expect(body.elements('table')).toHaveLength(1);
+  });
+
+  it('keeps the dye selection through detail navigation and preselects a flower for lookup', async () => {
+    const body = dom.document.body;
+    await act(async () => root.render(createElement(FlowerWorkbenchModal, { ...props, variant: 'modal' })));
+    await click('染发速查');
+    expect(body.textContent).not.toContain('Gameta');
+    expect(body.elements('table')).toHaveLength(1);
+    expect(body.elements('td')).toHaveLength(100);
+    const home = body.elements('td')[0];
+    expect(home.elements('span')[0].getAttribute('data-cell')).toBe('white-white');
+    expect(home.elements('button')).toHaveLength(0);
+    expect(body.elements('td')[1].elements('button')[0].getAttribute('tabindex')).toBe('0');
+    expect(body.elements('td').flatMap(td => td.elements('button'))).toHaveLength(90);
+    const palette = body.elements('button').find(button => button.textContent === '蓝色' && button.getAttribute('aria-pressed') !== null);
+    expect(palette).toBeDefined();
+    await act(async () => palette!.click());
+    expect(body.elements('button').filter(el => el.getAttribute('data-match') === 'true')).toHaveLength(8);
+    const ingredients = () => body.elements('th').filter(el => el.getAttribute('data-ingredient') === 'true');
+    for (const scope of ['row', 'col']) {
+      expect(ingredients().filter(el => el.getAttribute('scope') === scope).map(el => el.textContent))
+        .toEqual(['白色', '紫色', '青色', '绿色', '黑色']);
+    }
+    expect(body.textContent).toContain('蓝色系 · 4 种配方');
+    await click('紫色 + 青色 → 蓝色');
+    expect(body.elements('th').filter(el => el.getAttribute('data-active') === 'true').map(el => el.textContent))
+      .toEqual(['青色', '紫色']);
+    expect(body.textContent).toContain('展开全部（15）');
+    expect(body.textContent).toContain('展开全部（6）');
+    await click('紫色 + 青色 → 蓝色');
+    expect(body.textContent).not.toContain('展开全部（15）');
+    await act(async () => palette!.click());
+    expect(matches('data-match')).toHaveLength(0);
+    expect(ingredients()).toHaveLength(0);
+    await click('按发色查');
+    expect(body.textContent).toContain('双色花可用于两种颜色。');
+    expect(body.textContent).toContain('白色系 · 1 种配方');
+    expect(body.textContent).toContain('原花色');
+    expect(body.textContent).toContain('白百合');
+    expect(body.textContent).not.toContain('青夏朱顶红');
+    await click('展开全部（23）');
+    expect(body.textContent).toContain('青夏朱顶红');
+    expect(body.textContent).toContain('雾绒紫罗兰');
+    expect(body.textContent).toContain('白色系 · 1 种配方');
+    await click('收起');
+    expect(body.textContent).not.toContain('雾绒紫罗兰');
+    expect(body.textContent).toContain('白百合');
+    await click('展开全部（23）');
+    await click('蓝色');
+    expect(body.textContent).toContain('展开全部（10）');
+    expect(body.textContent).toContain('蓝色系 · 4 种配方');
+    await click('展开全部（23）');
+    await click('青夏朱顶红');
+    expect(body.textContent).toContain('每次 2 朵');
+    await click('返回列表');
+    expect(body.textContent).toContain('收起');
+    await click('青夏朱顶红');
+    await click('查看可搭配的染发配方');
+    expect(body.textContent).toContain('可用组合与发色');
+    await click('选择鲜花 2');
+    await click('选择鲜花 1');
+    const slots = () => body.elements('button').filter(el => el.textContent.startsWith('选择鲜花'));
+    expect(slots().map(el => el.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    await click('选择鲜花 1');
+    expect(slots().map(el => el.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    await click('选择鲜花 2');
+    await click('黑绒百合');
+    expect(dom.document.activeElement).toBe(slots()[1]);
+    expect(slots().map(el => el.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    expect(body.textContent).toContain('黑绒百合');
+    expect(body.textContent).toContain('绿色+红色橙色');
+    await click('交换鲜花');
+    expect(body.textContent).toContain('红色+绿色橙色');
+    await click('清空鲜花 1');
+    expect(dom.document.activeElement).toBe(slots()[0]);
+    expect(body.textContent).toContain('青夏朱顶红');
+    expect(body.elements('input').length).toBeGreaterThan(0);
+    await click(i18n.t('flowerWorkbench.tabRecipes'));
+    await click('染发速查');
+    expect(body.elements('td')).toHaveLength(100);
+  });
 
   it.each(cases)('switches %s between a grid and unique list rows', { timeout: 15000 }, async (name, page, detail) => {
     await act(async () => root.render(page));

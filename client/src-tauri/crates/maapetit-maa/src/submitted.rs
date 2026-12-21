@@ -31,14 +31,14 @@ const ORDINARY: &[BuiltinTask] = &[
     BuiltinTask {
         key: "claim_footprints",
         entry: "MaaPetit_ClaimFootprints",
-        zh: "领取足迹手册",
-        en: "Claim Loomi Footprints",
+        zh: "领取络米足迹",
+        en: "Claim Loomix Footprints",
     },
     BuiltinTask {
         key: "claim_encyclopedia",
         entry: "MaaPetit_ClaimEncyclopedia",
         zh: "领取万象收藏",
-        en: "Claim Encyclopedia",
+        en: "Claim Omnidex Rewards",
     },
     BuiltinTask {
         key: "claim_bazaar_daily",
@@ -164,19 +164,25 @@ const ORDINARY: &[BuiltinTask] = &[
         key: "shop_item_scan",
         entry: "MaaPetit_ShopItemScan",
         zh: "格连商店物品识别",
-        en: "Glenn Shop Item Recognition",
+        en: "Scan Items at Glenn's Goods",
     },
     BuiltinTask {
         key: "glen_auto_select_daily_fish",
         entry: "MaaPetit_GlenAutoSelectDailyFish",
         zh: "格连自动勾选当日钓获鱼",
-        en: "Glen Shop Auto-Select Today's Fish",
+        en: "Select Today's Catch at Glenn's Goods",
     },
     BuiltinTask {
         key: "tree_chopping",
         entry: "MaaPetit_TreeChopping",
         zh: "自动砍树",
         en: "Auto Tree Chopping",
+    },
+    BuiltinTask {
+        key: "beachcombing",
+        entry: "MaaPetit_Beachcombing",
+        zh: "海岸巡逻自动赶海",
+        en: "Coastal Patrol Auto-Beachcombing",
     },
 ];
 
@@ -330,6 +336,9 @@ mod tests {
             (2, "MaaPetit_ClaimMail", "custom-private"),
             (3, "MaaPetit_ClaimEvents", "claim_mail"),
             (4, "MaaPetit_ClaimMail", "batch/claim_mail"),
+            (5, "MaaPetit_ClaimMail\nhttps://example.invalid", "claim_mail"),
+            (6, "MaaPetit_ClaimMail", "claim_mail\ntoken=secret123456"),
+            (7, "C:\\Private\\MaaPetit_ClaimMail", "claim_mail"),
         ] {
             first.accepted(id, 1, entry, Some(key));
             assert_eq!(first.lookup(id), Some((1, None)));

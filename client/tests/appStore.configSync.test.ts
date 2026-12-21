@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { computeNextScheduleLabel } from '@/components/toolbar/schedule';
 import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -332,6 +333,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       AssistHarvestStats: false,
       AssistStarOrder: true,
       starOrderMuted: muted,
+      starOrderOptions: { fishing: true, minimum: 750, quiet: true, from: 23, until: 8 },
     };
     config.settings.exploration = exploration;
     config.settings.explorationEnabled = true;
@@ -347,6 +349,34 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.getState().importConfig(saved, { preserveLocalState: true });
     expect(useAppStore.getState().explorationEnabled).toBe(true);
     expect(useAppStore.getState().explorationSettings).toEqual(exploration);
+  });
+
+  it('keeps at most four valid quiet periods including the original one', () => {
+    const config = makeConfig();
+    const extraQuiet = [25, 9, 11, 13, 15].map(from => ({ from, until: from + 1 }));
+    config.settings.exploration = { ...initialState.explorationSettings,
+      starOrderOptions: {fishing: true, minimum: 600, quiet: true, from: 23, until: 8, extraQuiet} };
+    useAppStore.getState().importConfig(config);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions?.extraQuiet).toEqual(extraQuiet.slice(1,4));
+  });
+
+  it('keeps additional Star Orders quiet hours when toggled off, saved and reloaded', async () => {
+    setTauriEnv(true);
+    const config = makeConfig();
+    const options = {
+      fishing: true, minimum: 600, quiet: true, from: 23, until: 8,
+      extraQuiet: [{ from: 12, until: 14 }, { from: 22, until: 2 }],
+    };
+    config.settings.exploration = { ...initialState.explorationSettings, starOrderOptions: options };
+    useAppStore.getState().importConfig(config);
+    const current = useAppStore.getState().explorationSettings.starOrderOptions!;
+    expect(current).toEqual(options);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    useAppStore.getState().setStarOrderOptions({ ...current, quiet: false });
+    await flushSaveConfigAsync();
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    useAppStore.getState().importConfig(saved);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions).toEqual({ ...options, quiet: false });
   });
 
   it('persists interface motion preference and keeps legacy defaults enabled', async () => {
@@ -383,6 +413,40 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
   const policy = { id: 'p', name: 'daily', enabled: true, weekdays: [1], times: ['08:00'] };
   const spot = { id: 'spot', taskName: 'fishing_spot', enabled: true, optionValues: {} };
   const close = { id: 'close', taskName: 'close_game', enabled: true, optionValues: {} };
+
+  it('keeps only executable schedule slots when loading mixed local data', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { schedulePolicies: [{
+      ...policy, weekdays: [1, '2', 1.5, -1, 7, 1],
+      times: [null, 700, '7:00', ' 07:30', '24:00', '07:60', '08:00', '08:00'],
+    }] });
+    expect(useAppStore.getState().importConfig(config)).toEqual([]);
+    const policies = useAppStore.getState().instances[0].schedulePolicies;
+    expect(computeNextScheduleLabel(policies, new Date(2026, 11, 21, 6))).toBe('08:00');
+    expect(policies).toEqual([policy]);
+  });
+
+  it('keeps usable schedules next to malformed rows when reopening a closed flow', () => {
+    const config = makeConfig();
+    const closed = { ...config.instances[0], id: 'closed', closedAt: 1 };
+    Object.assign(closed, { schedulePolicies: [
+      null, { ...policy, name: {} }, policy, { name: 'Legacy', enabled: 'false', weekdays: '1', hours: [7] },
+    ] });
+    config.recentlyClosed = [closed];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.reopenRecentlyClosed('closed');
+    expect(store.getActiveInstance()?.schedulePolicies).toEqual([
+      policy, { id: expect.any(String), name: 'Legacy', enabled: false, weekdays: [], times: [] },
+    ]);
+  });
+
+  it('ignores a malformed schedule list before retiring a spot-only flow', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { tasks: [spot, close], schedulePolicies: {} });
+    expect(useAppStore.getState().importConfig(config)).toEqual([config.instances[0].name]);
+    expect(useAppStore.getState().instances[0].schedulePolicies).toBeUndefined();
+  });
 
   it('persists a safe one-time migration of scheduled spot-only flows', async () => {
     setTauriEnv(true);
@@ -478,6 +542,37 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(mixed.schedulePolicies).toEqual([policy]);
   });
 
+  it.each([
+    { savedSpot: false, spotOn: true, workOn: false, keep: false },
+    { savedSpot: true, spotOn: true, workOn: true, keep: true },
+    { savedSpot: true, spotOn: false, workOn: false, keep: true },
+  ])('migrates schedules using the active controller (spot=$spotOn, work=$workOn)', ({ savedSpot, spotOn, workOn, keep }) => {
+    useAppStore.setState({ projectInterface: {
+      ...TEST_INTERFACE,
+      task: [...TEST_INTERFACE.task, { name: 'close_game', entry: 'MaaPetit_CloseGame' }],
+    } });
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.tasks = [
+      { ...spot, enabled: savedSpot, enabledByController: { win32_ctrl: spotOn } },
+      { ...flow.tasks[0], enabled: false, enabledByController: { win32_ctrl: workOn } },
+      { ...close, enabledByController: { win32_ctrl: true } },
+    ];
+    flow.schedulePolicies = [policy];
+    config.recentlyClosed = [{ ...flow, id: 'old', controllerName: undefined, closedAt: 1 }];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const reopened = store.reopenRecentlyClosed('old');
+    const tabs = useAppStore.getState().instances;
+    for (const id of [flow.id, reopened]) {
+      const tab = tabs.find((item) => item.id === id)!;
+      expect(tab.schedulePolicies?.[0].enabled).toBe(keep);
+      expect(tab.selectedTasks.map((task) => [task.taskName, task.enabled])).toEqual([
+        ['daily_reward', workOn], ['close_game', keep],
+      ]);
+    }
+  });
+
   it('leaves independent schedules unchanged when spot fishing was already unchecked', () => {
     const config = makeConfig();
     config.instances[0].tasks = [{ ...spot, enabled: false }, close];
@@ -531,6 +626,14 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       expect(result.schedulePolicies?.[0].enabled).toBe(id ? false : undefined);
     }
     expect(payload.selectedTasks[1].enabled).toBe(true);
+  });
+
+  it('pauses a shared spot queue when its remaining work is disabled on the selected controller', () => {
+    const work = { ...makeConfig().instances[0].tasks[0], enabledByController: { win32_ctrl: false, other: true } };
+    const result = migrateSharedTab({ selectedTasks: [spot, work, close] }, useAppStore.getState());
+    expect(result.payload.selectedTasks.map((t) => t.enabled)).toEqual([false, false]);
+    expect(result.payload.selectedTasks[0].enabledByController).toEqual(work.enabledByController);
+    expect(work.enabled).toBe(true);
   });
 
   it('keeps runnable work in shared tabs and does not touch unrelated imports', () => {
