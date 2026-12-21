@@ -2086,7 +2086,10 @@ def run_rhythm_session(
                                         vision_chart.banner(t_play, "PLAY", rounds)
                                     chart_notes = vision_chart.plan_round(rounds + 1, t_listen, t_play, bar_dur, parsed)
                                     if chart_notes is not None:
-                                        pending_notes = chart_notes
+                                        # The chart gives the notes and their grid: a slow
+                                        # song's first round needs no calibration of its
+                                        # parsed notes, and the log shows them as parsed.
+                                        pending_notes, seen_notes, cal_bar_dur = chart_notes, parsed, bar_dur
                                 if raw_bar_dur > 0.1:
                                     report.fps.append(eff_fps)
                                 if cal_bar_dur > bar_dur:

@@ -751,6 +751,8 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         play_end: float,
         note_windows: list[tuple[float, float, str]],
         capture_lag: float | None = None,
+        charts: rc.ChartLibrary | None = None,
+        log_fn: Callable[[str], None] | None = None,
     ) -> tuple[rv.RhythmSessionResult, list[tuple[str, int, float]]]:
         clock = [100.0]
         key_events: list[tuple[str, int, float]] = []
@@ -840,6 +842,8 @@ class TestRhythmSessionScheduler(unittest.TestCase):
                 initial_ts=100.0,
                 replay_bias=-0.055,
                 capture_lag=capture_lag,
+                charts=charts,
+                log_fn=log_fn,
             )
         finally:
             rv._compute_fps_invariant_motion_metrics = orig_metrics
@@ -868,6 +872,35 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         # t_play is ~102.808, calibrated delta is +0.40s, replay_bias=-0.055s -> 1st key ~103.58s (NOT 103.18s)
         self.assertAlmostEqual(downs[0][1] - 102.808, 0.775, delta=0.03)
         self.assertAlmostEqual(downs[3][1] - 102.808, 2.375, delta=0.03)
+        self.assertTrue(res.report.first_round_calibrated)
+
+    def test_a_first_round_pressed_from_the_chart_is_not_calibrated(self) -> None:
+        # The same truncated slow round 1, pressed from a chart plan: the plan gives the notes
+        # and their grid, so neither the parsed notes nor the bar are calibrated, and the log
+        # shows the poses as parsed.
+        chart_notes = [rv.RhythmNote(offset=off, key=key, kind="CHART")
+                       for off, key in ((0.83, "W"), (1.63, "D"), (2.03, "A"), (2.43, "W"))]
+        logs: list[str] = []
+        with mock.patch.object(rv._VisionChart, "plan_round", return_value=chart_notes):
+            res, events = self._run_scheduler_scenario(
+                initial_phase="LISTEN",
+                listen_start=100.0,
+                listen_end=102.80,
+                play_end=106.00,
+                note_windows=[(0.43, 0.70, "W"), (1.23, 1.50, "D"), (1.63, 1.90, "A"), (2.03, 2.30, "W")],
+                charts=_LIBRARY,
+                log_fn=logs.append,
+            )
+        self.assertEqual(res.notes_played, 4)
+        self.assertFalse(res.report.first_round_calibrated)
+        self.assertAlmostEqual(res.avg_bar_sec, 2.80, delta=0.04)
+        line = next(text for text in logs if text.startswith("节奏挑战第 1 轮"))
+        self.assertNotIn("首轮校准", line)
+        first = re.search(r"\[W@(\d+\.\d+)", line)
+        assert first is not None, line
+        self.assertAlmostEqual(float(first.group(1)), 0.43, delta=0.05)
+        downs = [ts for kind, _vk, ts in events if kind == "down"]
+        self.assertAlmostEqual(downs[0] - 102.808, 0.83 - 0.055, delta=0.03)
 
     def test_replayed_poses_lead_by_the_capture_lag(self) -> None:
         # A live frame is older than its time stamp: every replayed pose is pressed that much
