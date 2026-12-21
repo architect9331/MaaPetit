@@ -193,6 +193,7 @@ class I18nIntegrityTests(unittest.TestCase):
         usages = {
             "glenn_goods": (
                 "aggregator.channels.shop", "flowerWorkbench.seedShopGlenn",
+                "flowerWorkbench.cardHint", "flowerWorkbench.shopUnlimited",
                 "task.shop_item_scan.label", "task.shop_item_scan.description",
             ),
             "greenmarket": (
