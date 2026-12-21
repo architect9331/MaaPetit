@@ -30,7 +30,7 @@ from maapetit.agent.creature_catalog import (
 )
 from maapetit.agent.client_events import CatchTiming, emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
-from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.file_io import write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
 from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
@@ -42,7 +42,7 @@ from maapetit.agent.stats_accounts import (
 )
 from maapetit.agent.img_types import Frame
 from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path
+from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path, read_ledger_for_update
 from maapetit.agent.stats_sessions import SessionProgress, next_revision, reconcile_running_sessions, run_plan_id
 from maapetit.paths import app_root
 
@@ -412,23 +412,18 @@ def _recompute_kind_totals(days: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return totals
 
 
-def _ensure_ledger_shape(doc: Any, account_key: str) -> dict[str, Any]:
-    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+def _load_harvest_ledger(path: Path, account_key: str) -> dict[str, Any]:
+    doc = read_ledger_for_update(path, "harvest_stats", SCHEMA_VERSION)
+    if doc is None:
         return _blank_ledger(account_key)
     doc["account_key"] = account_key
-    kinds = doc.get("kinds")
-    if not isinstance(kinds, dict):
-        kinds = {}
-        doc["kinds"] = kinds
+    kinds = doc["kinds"]
     for kind in VALID_KINDS:
         kdoc = kinds.get(kind)
-        if not isinstance(kdoc, dict):
+        if kdoc is None:
             kinds[kind] = _blank_kind_ledger()
-        else:
-            if not isinstance(kdoc.get("days"), dict):
-                kdoc["days"] = {}
-            if not isinstance(kdoc.get("totals"), dict):
-                kdoc["totals"] = _empty_kind_totals()
+        elif not isinstance(kdoc.get("totals"), dict):
+            kdoc["totals"] = _empty_kind_totals()
     return doc
 
 
@@ -487,13 +482,15 @@ def _migrate_legacy_default_locked(
     # Only auto-migrate when there are no other CN accounts yet (or only this target exists).
     if any(p.resolve() != target_path.resolve() for p in existing_cn):
         return False
-    legacy_doc = read_json(default_path, default=None)
-    if not isinstance(legacy_doc, dict) or legacy_doc.get("schema_version") != SCHEMA_VERSION:
+    try:
+        legacy_doc = read_ledger_for_update(default_path, "harvest_stats", SCHEMA_VERSION)
+    except (OSError, ValueError):
+        # Defer migration without blocking writes to an independent, healthy account.
         return False
-    legacy_kinds = legacy_doc.get("kinds")
-    if not isinstance(legacy_kinds, dict):
+    if legacy_doc is None:
         return False
-    target_doc = _ensure_ledger_shape(read_json(target_path, default=None), normalized)
+    legacy_kinds = legacy_doc["kinds"]
+    target_doc = _load_harvest_ledger(target_path, normalized)
     for kind in VALID_KINDS:
         src_k = legacy_kinds.get(kind)
         if isinstance(src_k, dict):
@@ -605,7 +602,7 @@ def upsert_harvest_session(
     with ledger_lock(harvest_stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
             _migrate_legacy_default_locked(root, normalized_account_key, now_iso)
-        doc = _ensure_ledger_shape(read_json(path, default=None), normalized_account_key)
+        doc = _load_harvest_ledger(path, normalized_account_key)
         kind_doc = doc["kinds"][kind]
         days = kind_doc["days"]
         day_doc = days.get(day_key)

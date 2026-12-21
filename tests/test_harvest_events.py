@@ -65,6 +65,80 @@ def test_commit_after_failure_and_terminal_status(tmp_path, lines, mode):
     assert data[-1]['stats']['new_catches'] == 1 and data[-1]['status'] == 'stopped'
 
 
+@pytest.mark.parametrize('scene', ['fish', 'shore', 'insect'])
+def test_failed_ledger_read_preserves_history_and_pending_catch(tmp_path, lines, scene):
+    account = 'CN:100000003'
+    path = (fishing_stats.stats_path if scene == 'fish' else harvest_stats.harvest_stats_path)(tmp_path, account)
+
+    def new_session():
+        if scene == 'fish':
+            return fishing_stats.FishingSessionTracker('assist', root=tmp_path, account_key=account)
+        return harvest_stats.HarvestSessionTracker(scene, root=tmp_path, account_key=account)
+
+    previous = new_session()
+    previous.record_catch('first')
+    assert previous.finish()
+    original = path.read_bytes()
+    saved = json.loads(original)
+    lines.clear()
+    tracker = new_session()
+    with patch.object(Path, 'read_text', side_effect=PermissionError):
+        tracker.record_catch('second')
+    assert path.read_bytes() == original
+    damaged = json.loads(original)
+    section = damaged if scene == 'fish' else damaged['kinds'][scene]
+    section['days'][previous.day_key]['sessions'] = {'unrecognized': 1}
+    for incompatible in (
+        b'{"schema_version":',
+        json.dumps(damaged).encode(),
+        json.dumps({**saved, 'schema_version': 2}).encode(),
+        json.dumps({**saved, 'account_key': 'CN:100000004'}).encode(),
+        json.dumps({**saved, 'scope': 'harvest_stats' if scene == 'fish' else 'fishing_stats'}).encode(),
+    ):
+        path.write_bytes(incompatible)
+        assert not tracker.flush(force=True)
+        assert path.read_bytes() == incompatible
+    assert not lines
+
+    # Old V1 files may lack both identity fields and have a UTF-8 BOM.
+    saved.pop('scope')
+    saved.pop('account_key')
+    path.write_text(json.dumps(saved), encoding='utf-8-sig')
+    assert tracker.finish()
+    assert [event['data']['revision'] for event in lines] == [1]
+    doc = json.loads(path.read_bytes())
+    ledger = doc if scene == 'fish' else doc['kinds'][scene]
+    assert {s['session_id'] for day in ledger['days'].values() for s in day['sessions']} == {
+        previous.session_id, tracker.session_id,
+    }
+
+
+@pytest.mark.parametrize('scene', ['fish', 'shore'])
+def test_migration_keeps_both_files_when_the_destination_is_unreadable(tmp_path, lines, scene):
+    account = 'CN:100000003'
+    if scene == 'fish':
+        tracker = fishing_stats.FishingSessionTracker('assist', root=tmp_path)
+        path = fishing_stats.stats_path
+        migrate = fishing_stats.try_migrate_legacy_default_ledger
+    else:
+        tracker = harvest_stats.HarvestSessionTracker(scene, root=tmp_path)
+        path = harvest_stats.harvest_stats_path
+        migrate = harvest_stats.try_migrate_legacy_default_harvest_ledger
+    tracker.record_catch('first')
+    assert tracker.finish()
+    source, target = path(tmp_path), path(tmp_path, account)
+    before = source.read_bytes()
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(b'{"schema_version":')
+    assert not migrate(account, root=tmp_path)
+    assert source.read_bytes() == before
+    assert target.read_bytes() == b'{"schema_version":'
+    target.unlink()
+    assert migrate(account, root=tmp_path)
+    assert not source.exists()
+    assert json.loads(target.read_bytes())['legacy_sources'] == ['default']
+
+
 @pytest.mark.parametrize('mode', ['coastal', 'shore', 'insect'])
 def test_correction_requires_a_matching_catch_in_a_live_session(tmp_path, lines, mode):
     if mode == 'coastal':

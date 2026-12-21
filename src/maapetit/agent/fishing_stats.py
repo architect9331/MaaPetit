@@ -47,7 +47,7 @@ from maapetit.agent.stats_accounts import (
     list_known_account_uids as list_known_account_uids,
     normalize_account_key,
 )
-from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path
+from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path, read_ledger_for_update
 from maapetit.agent.stats_sessions import (
     SessionProgress,
     next_revision,
@@ -764,17 +764,20 @@ def _clean_polluted_new_catches_in_doc(doc: dict[str, Any]) -> int:
 def _cleanup_polluted_new_catches_file_locked(
     path: Path,
     *,
+    doc: dict[str, Any] | None = None,
     now_dt: datetime | None = None,
 ) -> int:
     """Backup and clean #268-polluted `new_catches` in one ledger file once.
 
     Caller MUST hold `ledger_lock(stats_dir(root))`.
     """
-    if not path.is_file():
-        return 0
-    doc = read_json(path, default=None)
-    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
-        return 0
+    if doc is None:
+        try:
+            doc = read_ledger_for_update(path, "fishing_stats", SCHEMA_VERSION)
+        except (OSError, ValueError):
+            return 0
+        if doc is None:
+            return 0
     if _has_migration_marker(doc, POLLUTED_NEW_CATCHES_MIGRATION_ID):
         return 0
     cleaned = _clean_polluted_new_catches_in_doc(doc)
@@ -945,7 +948,10 @@ def _migrate_legacy_default_locked(
     if any(base.glob("default.migrated-*.json")):
         return False
 
-    legacy_doc = read_json(legacy_path, default=None)
+    try:
+        legacy_doc = read_ledger_for_update(legacy_path, "fishing_stats", SCHEMA_VERSION)
+    except (OSError, ValueError):
+        return False
     if _ledger_session_count(legacy_doc) <= 0:
         return False
     assert isinstance(legacy_doc, dict)
@@ -957,7 +963,11 @@ def _migrate_legacy_default_locked(
             cn_key = normalize_account_key(f"CN:{cn_path.stem}")
             if not cn_key.startswith("CN:"):
                 continue
-            cn_doc = read_json(cn_path, default=None)
+            try:
+                cn_doc = read_ledger_for_update(cn_path, "fishing_stats", SCHEMA_VERSION)
+            except (OSError, ValueError):
+                # Do not guess which account was first when its history is unavailable.
+                return False
             if has_legacy_default_marker(cn_doc):
                 return False
             if _ledger_session_count(cn_doc) > 0 and isinstance(cn_doc, dict):
@@ -970,7 +980,7 @@ def _migrate_legacy_default_locked(
     if not existing_cn:
         dest_key = target_key
         dest_path = stats_path(root, target_key)
-        dest_doc = read_json(dest_path, default=None)
+        dest_doc = read_ledger_for_update(dest_path, "fishing_stats", SCHEMA_VERSION)
     else:
         earliest_ts, _mtime, dest_key, dest_path, dest_doc = min(
             existing_cn,
@@ -981,9 +991,8 @@ def _migrate_legacy_default_locked(
         if legacy_ts[0] == 0 and earliest_ts[0] == 0 and legacy_ts > earliest_ts:
             return False
 
-    if dest_path.is_file():
-        _cleanup_polluted_new_catches_file_locked(dest_path)
-        dest_doc = read_json(dest_path, default=None)
+    if dest_doc is not None:
+        _cleanup_polluted_new_catches_file_locked(dest_path, doc=dest_doc)
     _clean_polluted_new_catches_in_doc(legacy_doc)
     merged_doc = _merge_ledger_docs(dest_doc, legacy_doc, dest_key, now_iso)
     write_json(dest_path, merged_doc)
@@ -1105,16 +1114,14 @@ def upsert_fishing_session(
     with ledger_lock(stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
             _migrate_legacy_default_locked(root, normalized_account_key, now_iso)
-        _cleanup_polluted_new_catches_file_locked(path)
-        doc = read_json(path, default=None)
-        if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+        doc = read_ledger_for_update(path, "fishing_stats", SCHEMA_VERSION)
+        if doc is None:
             doc = _blank_ledger(normalized_account_key)
+        else:
+            _cleanup_polluted_new_catches_file_locked(path, doc=doc)
         doc["account_key"] = normalized_account_key
         _add_migration_marker(doc, POLLUTED_NEW_CATCHES_MIGRATION_ID)
-        days = doc.get("days")
-        if not isinstance(days, dict):
-            days = {}
-            doc["days"] = days
+        days = doc["days"]
         day_doc = days.get(day_key)
         if not isinstance(day_doc, dict):
             day_doc = {"summary": {}, "fish": {}, "sessions": []}
