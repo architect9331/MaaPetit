@@ -47,6 +47,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Galactic Bazaar · Daily Social",
     },
     BuiltinTask {
+        key: "open_meteors",
+        entry: "MaaPetit_OpenMeteors",
+        zh: "自动打开流星",
+        en: "Auto Open Meteors",
+    },
+    BuiltinTask {
         key: "auto_recovery",
         entry: "MaaPetit_AutoRecovery",
         zh: "自动复位",
