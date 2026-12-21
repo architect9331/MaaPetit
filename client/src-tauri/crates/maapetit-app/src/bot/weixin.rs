@@ -7,8 +7,8 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use maapetit_notification::weixin::{self, CommandUpdate};
 
-use super::auth;
-use super::channel::{commands_enabled, ReplyTarget};
+use super::auth::{Grant, Purpose};
+use super::channel::{self, commands_enabled, ReplyTarget};
 use super::command::{self, CommandAction};
 use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
@@ -71,6 +71,7 @@ pub async fn run(
             tokio::time::sleep(DISABLED_POLL_INTERVAL).await;
             continue;
         }
+        let grant = Grant::weixin(&config.snapshot());
         let expected_binding = state.binding.clone();
         match weixin::poll_commands(&state.cursor, expected_binding.as_deref()).await {
             Ok(None) => {
@@ -79,7 +80,7 @@ pub async fn run(
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
             Ok(Some(update)) => {
-                if !commands_enabled(&config) {
+                if !grant.retained(Grant::weixin(&config.snapshot()), Purpose::Query) || !commands_enabled(&config) {
                     state.reset();
                     connected_noted = false;
                     continue;
@@ -114,13 +115,19 @@ pub async fn run(
                         continue;
                     }
                     note(&format!("weixin received command: {}", command::command_kind(text)));
-                    if !weixin::binding_valid(&update.binding_id) {
+                    let target = ReplyTarget::Weixin {
+                        binding_id: update.binding_id.clone(),
+                        context_token: message.context_token.clone(),
+                        grant,
+                    };
+                    if channel::target_valid(&config, &target).is_err() {
                         state.reset();
                         connected_noted = false;
                         break;
                     }
-                    let check = || commands_enabled(&config);
-                    match command::plan(text, &config, &maa_state) {
+                    // Avoid re-entering the session lock inside the transport guard.
+                    let check = || grant.retained(Grant::weixin(&config.snapshot()), Purpose::Query);
+                    match command::plan(text, &config, &maa_state, &target) {
                         CommandAction::Reply { text: reply, .. } => {
                             if let Err(error) = weixin::reply_command_checked(
                                 &update.binding_id,
@@ -134,15 +141,10 @@ pub async fn run(
                             }
                         }
                         CommandAction::Start { id, name } => {
-                            let auth_epoch = auth::current_epoch(&config);
                             let reply = start::queue_start(
                                 Arc::clone(&config),
                                 Arc::clone(&maa_state),
-                                ReplyTarget::Weixin {
-                                    binding_id: update.binding_id.clone(),
-                                    context_token: message.context_token.clone(),
-                                    auth_epoch,
-                                },
+                                target,
                                 &id,
                                 &name,
                                 &on_start,
@@ -160,15 +162,10 @@ pub async fn run(
                             }
                         }
                         CommandAction::Stats(kind) => {
-                            let auth_epoch = auth::current_epoch(&config);
                             stats::request_stats(
                                 Arc::clone(&config),
                                 kind.as_str(),
-                                ReplyTarget::Weixin {
-                                    binding_id: update.binding_id.clone(),
-                                    context_token: message.context_token.clone(),
-                                    auth_epoch,
-                                },
+                                target,
                                 &on_stats,
                             )
                             .await;

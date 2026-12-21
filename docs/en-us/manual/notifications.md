@@ -53,7 +53,9 @@ Open **Settings → Notifications & Connections → Remote Access**. Both permis
 2. **Check fishing statistics.** `/fish` covers the current run of the active auto-flow. `/summary` uses the game day starting at 06:00 server time. Both use the notification detail setting. A query captures the account, running auto-flow and game day when sent. If live detection fails, the bot uses a non-default account explicitly selected on the statistics page. If neither is available, it asks for clarification.
 3. **Start and stop remotely.** Keep queries enabled and turn on **Allow Bot remote start/stop**. Use `/start [number]` and `/stop`. Remote start uses the same preflight and administrator checks as the desktop **Start** button. After the acknowledgement, wait for the start, failure or timeout message.
 
-If several QQ Bots are enabled, only the first handles commands. Turning off queries disconnects the QQ gateway and pauses WeChat polling. Changing permissions or bindings invalidates pending starts and unsent replies, even if you restore the previous settings.
+Only the first enabled QQ Bot handles commands. If its channel ID is missing or duplicated, or its credentials are incomplete or locked, QQ commands pause. Check the channel and bind it again, or disable it explicitly to select a different account. Other valid channels can still receive automatic notifications.
+
+Turning off queries disconnects the QQ gateway and pauses WeChat polling. Revoking queries or replacing the active binding invalidates its pending requests and unsent replies, even if you restore the previous settings. Turning off remote control cancels pending control requests only. Changes to a secondary QQ account leave replies to the current account and WeChat unaffected.
 
 ## Report examples
 

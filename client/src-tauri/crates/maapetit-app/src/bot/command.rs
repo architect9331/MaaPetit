@@ -310,7 +310,12 @@ fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState, lang:
 
 /// Parse and plan a command. Start commands return a `Start` action only after
 /// the host-side checks pass; the channel layer then queues the actual request.
-pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaState>) -> CommandAction {
+pub(super) fn plan(
+    content: &str,
+    config: &Arc<AppConfigState>,
+    maa_state: &Arc<MaaState>,
+    requester: &super::channel::ReplyTarget,
+) -> CommandAction {
     let lang = Lang::from_config(config);
     let (name, arg) = split_command(content);
     match parse_name(&name) {
@@ -323,7 +328,7 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             keyboard: true,
         },
         Command::Start => {
-            if !super::channel::control_enabled(config) {
+            if super::channel::target_valid_for_control(config, requester).is_err() {
                 return CommandAction::Reply {
                     text: lang.control_disabled().to_string(),
                     keyboard: false,
@@ -352,7 +357,7 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             }
         }
         Command::Stop => {
-            if !super::channel::control_enabled(config) {
+            if super::channel::target_valid_for_control(config, requester).is_err() {
                 return CommandAction::Reply {
                     text: lang.control_disabled().to_string(),
                     keyboard: false,
@@ -473,21 +478,26 @@ mod tests {
             )
             .unwrap();
         let maa_state = Arc::new(MaaState::default());
-        match plan("/start 1", &store, &maa_state) {
+        let requester = crate::bot::channel::ReplyTarget::Weixin {
+            binding_id: "test".into(),
+            context_token: "context".into(),
+            grant: crate::bot::auth::Grant::weixin(&store.snapshot()),
+        };
+        match plan("/start 1", &store, &maa_state, &requester) {
             CommandAction::Reply { text, keyboard } => {
                 assert!(text.contains("远程启停控制未开启"), "{text}");
                 assert!(!keyboard);
             }
             _ => panic!("expected start to be blocked when botControl is false"),
         }
-        match plan("/stop", &store, &maa_state) {
+        match plan("/stop", &store, &maa_state, &requester) {
             CommandAction::Reply { text, keyboard } => {
                 assert!(text.contains("远程启停控制未开启"), "{text}");
                 assert!(!keyboard);
             }
             _ => panic!("expected stop to be blocked when botControl is false"),
         }
-        assert!(matches!(plan("/钓鱼小结", &store, &maa_state), CommandAction::Stats(StatsKind::Summary)));
+        assert!(matches!(plan("/钓鱼小结", &store, &maa_state, &requester), CommandAction::Stats(StatsKind::Summary)));
         let kb = keyboard(&store).to_string();
         assert!(!kb.contains("/开始自动流"), "{kb}");
         assert!(!kb.contains("/停止自动流"), "{kb}");

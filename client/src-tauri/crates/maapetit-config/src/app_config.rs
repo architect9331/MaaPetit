@@ -88,6 +88,24 @@ impl Snapshot {
         self.notification.switch(key)
     }
 
+    /// An automatic delivery slot is not necessarily a command owner.
+    pub fn qq_command_channel(&self) -> Option<&Value> {
+        crate::notification_revisions::primary_qq(&self.value["settings"]["externalNotification"])
+            .map(|(_, channel)| channel)
+    }
+
+    pub fn qq_binding_revision(&self) -> u64 {
+        self.notification.primary_qq()
+    }
+
+    pub fn bot_query_revision(&self) -> u64 {
+        self.notification.query()
+    }
+
+    pub fn bot_control_revision(&self) -> u64 {
+        self.notification.control()
+    }
+
     pub fn bot_authorization_revision(&self) -> u64 {
         self.notification.bot_authorization()
     }

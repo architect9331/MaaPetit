@@ -326,17 +326,23 @@ pub fn report_markdown(title: &str, body: &str) -> String {
 }
 
 impl NotificationConfig {
+    /// Credential completeness only. The caller separately checks consent for
+    /// the intended operation (automatic delivery or incoming commands).
+    pub fn has_qq_credentials(&self) -> bool {
+        self.kind == "qqBot"
+            && [&self.app_id, &self.app_secret, &self.user_openid]
+                .into_iter()
+                .all(|field| field.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
     pub fn valid_automatic_destination(&self) -> bool {
-        let present = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
         match self.kind.as_str() {
             "customWebhook" => webhook::valid_destination(
                 self.url.as_deref().unwrap_or_default(),
                 self.headers.as_deref().unwrap_or_default(),
                 self.body.as_deref().unwrap_or_default(),
             ),
-            "qqBot" => present(self.app_id.as_deref())
-                && present(self.app_secret.as_deref())
-                && present(self.user_openid.as_deref()),
+            "qqBot" => self.has_qq_credentials(),
             "serverChanMax" => {
                 serverchan_max::server_chan_max_uid(self.send_key.as_deref().unwrap_or("")).is_ok()
             }
