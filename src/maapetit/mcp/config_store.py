@@ -1,3 +1,4 @@
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 import errno
 import json
@@ -179,12 +180,49 @@ def save_config(config):
     return _display_backup_path(backup)
 
 
+@contextmanager
+def _host_lock(*, create):
+    """Share AppConfigState's nonblocking writer lock, even across config replacement."""
+    path = mcp.CONFIG.with_name("host.lock")
+    with ExitStack() as stack:
+        try:
+            handle = stack.enter_context(path.open("a+b" if create else "r+b"))
+            if os.name == "nt":
+                import msvcrt
+                # Rust locks the entire file, including byte zero of an empty file.
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            # Probing an unused data directory must not create a lock file.
+            if create:
+                raise ToolError("配置目录不存在，请先完成首次设置。") from None
+        except (OSError, ImportError) as exc:
+            raise ToolError("无法锁定配置。请确认桌面端、无头服务或其他写入操作未占用该目录，并检查目录权限。") from exc
+        # Only translate lock failures above. Propagate errors from the tool itself.
+        yield
+
+
+def config_in_use():
+    try:
+        with _host_lock(create=False):
+            return False
+    except ToolError:
+        return True
+
+
+@contextmanager
 def writable_config():
     if not mcp.ALLOW_WRITE:
         raise ToolError("当前是只读模式。请让用户在「设置 → 远程与外部接入 → AI 助手」开启写入，并用新命令重新添加 MCP。")
     if mcp.running():
         raise ToolError("MaaPetit 正在运行，它保存时会覆盖修改。请让用户先关闭软件，然后重试。")
-    config = mcp.load_config()
-    if config is None:
+    if not mcp.CONFIG.is_file():
         raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
-    return config
+    with _host_lock(create=True):
+        config = mcp.load_config()
+        if not isinstance(config, dict):
+            raise ToolError("配置文件不存在或格式不正确，请先用 MaaPetit 检查配置。")
+        yield config

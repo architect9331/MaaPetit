@@ -95,6 +95,10 @@ export interface ShellContextValue {
   popBackEntry: () => void;
   clearBackStack: () => void;
   aggregatorInitialPanel: 'channel' | SubscriptionPanel;
+  /** Search the aggregator's shop channel starts with once (a 格连商店 seed from the flower handbook). */
+  aggregatorInitialSearch: string;
+  openAggregatorSearch: (query: string) => void;
+  clearAggregatorInitialSearch: () => void;
   navigateRootPage: (page: PageView, panel?: SubscriptionPanel) => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
@@ -221,9 +225,12 @@ export function ShellProvider({
   }, [setCurrentPage]);
 
   const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | SubscriptionPanel>('channel');
+  const [aggregatorInitialSearch, setAggregatorInitialSearch] = useState('');
+  const clearAggregatorInitialSearch = useCallback(() => setAggregatorInitialSearch(''), []);
   const navigateRootPage = useCallback(
     (page: PageView, panel?: SubscriptionPanel) => {
       setAggregatorInitialPanel(panel ?? 'channel');
+      setAggregatorInitialSearch('');
       backStackRef.current = [];
       setBackStack([]);
       setFlowerJumpTarget(null);
@@ -234,6 +241,14 @@ export function ShellProvider({
       setCurrentPage(page);
     },
     [setCurrentPage],
+  );
+
+  const openAggregatorSearch = useCallback(
+    (query: string) => {
+      navigateRootPage('aggregator');
+      setAggregatorInitialSearch(query);
+    },
+    [navigateRootPage],
   );
 
   const openCropPage = useCallback(
@@ -348,6 +363,9 @@ export function ShellProvider({
       popBackEntry,
       clearBackStack,
       aggregatorInitialPanel,
+      aggregatorInitialSearch,
+      openAggregatorSearch,
+      clearAggregatorInitialSearch,
       navigateRootPage,
       toolbarSlotEl,
       setToolbarSlotEl,
@@ -396,6 +414,9 @@ export function ShellProvider({
       popBackEntry,
       clearBackStack,
       aggregatorInitialPanel,
+      aggregatorInitialSearch,
+      openAggregatorSearch,
+      clearAggregatorInitialSearch,
       navigateRootPage,
       toolbarSlotEl,
       connectionSlotEl,

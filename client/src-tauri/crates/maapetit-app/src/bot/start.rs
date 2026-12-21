@@ -292,7 +292,7 @@ mod tests {
             target: ReplyTarget::Weixin {
                 binding_id: "b".into(),
                 context_token: "c".into(),
-                auth_epoch: 0,
+                grant: crate::bot::auth::Grant::weixin(&maapetit_config::Snapshot::default()),
             },
             name: "n".into(),
             created_at,
@@ -324,7 +324,6 @@ mod tests {
 
     #[test]
     fn validate_rejects_expired_or_missing_instance_requests() {
-        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-start-check-{}", Uuid::new_v4()));
         let store = AppConfigState::open(&dir, &dir);
         store
@@ -340,11 +339,11 @@ mod tests {
                 }),
             )
             .unwrap();
-        let epoch = auth::current_epoch(&store);
+        let epoch = auth::Grant::weixin(&store.snapshot());
         let target = ReplyTarget::Weixin {
             binding_id: "b".into(),
             context_token: "c".into(),
-            auth_epoch: epoch,
+            grant: epoch,
         };
         let expired = Uuid::new_v4().simple().to_string();
         let missing = Uuid::new_v4().simple().to_string();
@@ -425,7 +424,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let control_off_epoch = auth::current_epoch(&store);
+        let control_off_epoch = auth::Grant::weixin(&store.snapshot());
         let control_off_id = Uuid::new_v4().simple().to_string();
         PENDING_STARTS.lock().unwrap().insert(
             control_off_id.clone(),
@@ -434,7 +433,7 @@ mod tests {
                 target: ReplyTarget::Weixin {
                     binding_id: "b".into(),
                     context_token: "c".into(),
-                    auth_epoch: control_off_epoch,
+                    grant: control_off_epoch,
                 },
                 name: "Flow".into(),
                 created_at: Instant::now(),

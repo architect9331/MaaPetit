@@ -1,13 +1,18 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod channel_fields;
 mod error;
+mod future_channels;
 mod keychain;
 mod redact;
 pub use error::CommitError;
+mod progress;
+pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};
 mod notification_revisions;
 pub use notification_revisions::{
-    channels as notification_channels, preference as notification_preference, progress_options,
+    channels as notification_channels, preference as notification_preference,
 };
+pub use notification_revisions::bot_commands_enabled;
 mod config_secrets;
 mod credential;
 

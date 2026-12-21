@@ -49,8 +49,10 @@ def load_interface():
         presets += part.get("preset", [])
         pretasks += part.get("pretask", [])
         global_options += part.get("global_option", [])
+    controllers = data.get("controller")
     return {
         "version": data.get("version"),
+        "default_controller": controllers[0].get("name") if controllers else None,
         "tasks": resolve_tree(tasks),
         "options": resolve_tree(options),
         "presets": resolve_tree(presets),
@@ -122,13 +124,26 @@ def _visible_task_entries(page, definitions):
     ]
 
 
-def _summarize_page_tasks(page, definitions):
+def _page_controller(page, interface):
+    name = page.get("controllerName")
+    return name if isinstance(name, str) and name else interface.get("default_controller")
+
+
+def _task_enabled(task, controller):
+    """Match the native startup and scheduled queues, including explicit false overrides."""
+    overrides = task.get("enabledByController")
+    if isinstance(overrides, dict) and isinstance(overrides.get(controller), bool):
+        return overrides[controller]
+    return task.get("enabled") is True
+
+
+def _summarize_page_tasks(page, definitions, controller=None):
     return [
         {
             "index": vis_idx,
             "id": entry.get("id"),
             "task": canonical_task_name(entry.get("taskName")),
-            "enabled": bool(entry.get("enabled", False)),
+            "enabled": _task_enabled(entry, controller),
         }
         for vis_idx, (_, entry) in enumerate(_visible_task_entries(page, definitions))
     ]
@@ -474,22 +489,63 @@ def page_of(config, page):
         raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
     instances = config.get("instances", [])
     matches = [item for item in instances if item.get("name") == page or item.get("id") == page]
-    if len(matches) != 1:
+    if len(matches) > 1:
+        raise ToolError(f"「{page}」匹配多个配置页。请查看 get_setup_status，使用能唯一定位目标的配置页 ID 或名称。")
+    if not matches:
         raise ToolError(f"找不到配置页「{page}」。现有配置页：{[item.get('name') for item in instances]}")
     return matches[0]
 
 
-def task_of(page, task_name):
+def _locate_task(page, definitions, task_name, task_id, index):
+    """Return the visible index, stored index and entry for one unambiguous selection."""
+    if task_id is not None and (not isinstance(task_id, str) or not task_id.strip()):
+        raise ToolError("task_id 需要是非空字符串。")
+    if index is not None and (isinstance(index, bool) or not isinstance(index, int)):
+        raise ToolError("index 需要是整数。")
+
+    entries = _visible_task_entries(page, definitions)
+    if not entries:
+        raise ToolError(f"配置页「{page.get('name')}」没有可见任务。")
+    if index is not None and not 0 <= index < len(entries):
+        raise ToolError(
+            f"index {index} 越界，配置页「{page.get('name')}」共有 {len(entries)} 个可见任务"
+            f"（合法范围 0..{len(entries) - 1}）。"
+        )
+
     target = canonical_task_name(task_name)
-    tasks = [task for task in page.get("tasks", []) if canonical_task_name(task.get("taskName")) == target]
-    if not tasks:
-        raise ToolError(f"配置页「{page.get('name')}」没有任务 {target}，可以用 add_task 添加。")
-    return tasks[0]
+    matches = [
+        (position, raw_index, task)
+        for position, (raw_index, task) in enumerate(entries)
+        if (index is None or position == index)
+        and (task_id is None or task.get("id") == task_id)
+        and (target is None or canonical_task_name(task.get("taskName")) == target)
+    ]
+    if not matches:
+        if target is not None and task_id is None and index is None:
+            raise ToolError(f"配置页「{page.get('name')}」没有任务 {target}。")
+        raise ToolError(f"在配置页「{page.get('name')}」中找不到匹配条件的任务，请核对当前任务队列后再重试。")
+    if len(matches) > 1:
+        choices = [
+            {"index": position, "id": task.get("id"), "task": canonical_task_name(task.get("taskName"))}
+            for position, _, task in matches
+        ]
+        reason = f"多个同名任务 {target}" if target is not None else "多个匹配的任务"
+        raise ToolError(f"配置页「{page.get('name')}」存在{reason}，请改用 task_id 或 index 精确定位。可选任务 {choices}")
+    return matches[0]
 
 
-def checked_value(key, definition, value, existing=None):
+def task_of(page, task_name, definitions=None, *, task_id=None, index=None):
+    if definitions is None:
+        definitions = task_definitions(mcp.load_interface())
+    _, _, task = _locate_task(page, definitions, task_name, task_id, index)
+    return task
+
+
+def checked_value(key, definition, value, existing=None, *, merge=False):
     """Convert a plain JSON value to the app's stored form, or explain what is wrong."""
     kind = definition.get("type", "select")
+    if merge and kind not in ("input", "hotkey"):
+        raise ToolError(f"选项 {key} 的类型是 {kind}，只有 input 和 hotkey 支持 merge。")
     if kind == "switch":
         if not isinstance(value, bool):
             raise ToolError(f"选项 {key} 需要 true 或 false。")
@@ -508,8 +564,16 @@ def checked_value(key, definition, value, existing=None):
         password_fields = _password_field_names(definition) if kind == "input" else set()
         if not isinstance(value, dict) or any(not isinstance(item, str) for item in value.values()):
             raise ToolError(f"选项 {key} 需要字段名到字符串的对象：{[item['name'] for item in entries]}")
+        if merge and not value:
+            raise ToolError(f"合并选项 {key} 时至少需要指定一个字段。")
         allowed = {item["name"]: item for item in entries}
         min_filled = int(definition.get("min_filled") or 0)
+
+        def verify_field(name, cleaned):
+            pattern = allowed[name].get("verify")
+            if pattern and (cleaned or min_filled <= 0) and not re.search(pattern, cleaned):
+                raise ToolError(f"{key}.{name} 的值不符合要求：{allowed[name].get('pattern_msg') or pattern}")
+
         normalized = {}
         for name, text in value.items():
             if name not in allowed:
@@ -517,9 +581,7 @@ def checked_value(key, definition, value, existing=None):
             if name in password_fields:
                 raise ToolError(f"选项 {key}.{name} 是加密敏感字段，不能通过 MCP 修改；请在 MaaPetit 桌面客户端内手动设置。")
             cleaned = text.strip()
-            pattern = allowed[name].get("verify")
-            if pattern and (cleaned or min_filled <= 0) and not re.search(pattern, cleaned):
-                raise ToolError(f"{key}.{name} 的值不符合要求：{allowed[name].get('pattern_msg') or pattern}")
+            verify_field(name, cleaned)
             normalized[name] = cleaned
         if password_fields and entries and all(item["name"] in password_fields for item in entries):
             raise ToolError(f"选项 {key} 仅包含加密敏感字段，不能通过 MCP 修改；请在 MaaPetit 桌面客户端内手动设置。")
@@ -536,18 +598,17 @@ def checked_value(key, definition, value, existing=None):
                 }
 
         merged = {}
-        for item in entries:
-            field_name = item["name"]
-            if field_name in password_fields:
-                merged[field_name] = (
-                    existing_values[field_name]
-                    if isinstance(existing_values.get(field_name), str)
-                    else item.get("default", "")
-                )
-            elif field_name in normalized:
-                merged[field_name] = normalized[field_name]
+        for name, item in allowed.items():
+            previous = existing_values.get(name)
+            if name in normalized:
+                merged[name] = normalized[name]
+            elif (merge or name in password_fields) and isinstance(previous, str):
+                # Invalid saved limits must not count towards min_filled.
+                if name not in password_fields and previous.strip():
+                    verify_field(name, previous.strip())
+                merged[name] = previous
             else:
-                merged[field_name] = item.get("default", "")
+                merged[name] = item.get("default", "")
 
         if min_filled > 0:
             filled = sum(

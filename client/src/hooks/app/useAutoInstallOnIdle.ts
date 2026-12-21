@@ -26,21 +26,13 @@ export function useAutoInstallOnIdle(bindings: AppBindings) {
       return;
     }
 
-    return scheduleAutoUpdateChecks(
+    // useAppStartup 先处理缓存包，再决定是否领取一次性的桌面启动队列。
+    // 提前订阅会在恢复 completed 时抢先安装，让启动流程跳过等待。
+    const stopChecks = scheduleAutoUpdateChecks(
       () => checkForSilentUpdate(),
       MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES,
     );
-  }, [
-    updateStartupReady,
-    loadingState,
-    projectInterface?.version,
-  ]);
 
-  // 监听任务 / 常驻辅助空闲与更新下载完成，空闲后自动安装并重启
-  useEffect(() => {
-    if (!isTauri() || import.meta.env.DEV || isDebugVersion(projectInterface?.version)) {
-      return;
-    }
     const unsubApp = useAppStore.subscribe((state, prev) => {
       const wasRunning = prev.instances.some((i) => i.isRunning);
       const nowRunning = state.instances.some((i) => i.isRunning);
@@ -65,10 +57,11 @@ export function useAutoInstallOnIdle(bindings: AppBindings) {
       }
     }, 3000);
     return () => {
+      stopChecks();
       unsubApp();
       unsubExploration();
       window.clearInterval(idlePoll);
     };
-  }, [projectInterface?.version]);
+  }, [updateStartupReady, loadingState, projectInterface?.version]);
   return setUpdateStartupReady;
 }

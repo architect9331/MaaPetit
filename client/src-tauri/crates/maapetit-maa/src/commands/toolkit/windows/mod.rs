@@ -13,6 +13,19 @@ use window_diagnostics::mismatch_reason;
 #[cfg(windows)]
 mod win32;
 mod window_diagnostics;
+/// The first visible top-level window matching both patterns, from Win32 alone (no
+/// MaaToolkit): cheap enough for the UID cover to look for the game once a second.
+#[cfg(windows)]
+pub(in crate::commands) fn first_desktop_window(
+    class_re: &Regex,
+    window_re: &Regex,
+) -> Option<u64> {
+    let candidates = enumerate_all_windows().ok()?;
+    select_matching_desktop_windows(&candidates, Some(class_re), Some(window_re))
+        .first()
+        .map(|(_, window)| window.handle)
+}
+
 #[cfg(windows)]
 pub(in crate::commands) fn describe_target(handle: u64) -> String {
     format!("{} ({})", describe_hwnd(handle), describe_monitors())

@@ -195,10 +195,12 @@ export function Toolbar({
             setIsStarting(true);
             setAutoConnectError(null);
             try {
-              const latestTarget =
-                useAppStore.getState().instances.find((item) => item.id === targetInstance.id) ??
-                targetInstance;
-              return await startTasksForInstance(latestTarget, {
+              const current = useAppStore.getState().instances.find((item) => item.id === targetInstance.id);
+              if (options?.desktopStartup && !current) return 'cancelled';
+              // A desktop launch has already been filtered and checked against the host's queue.
+              const target = options?.desktopStartup ? targetInstance : (current ?? targetInstance);
+              return await startTasksForInstance(target, {
+                desktopStartup: options?.desktopStartup,
                 onPhaseChange: setAutoConnectPhase,
               });
             } catch (err) {

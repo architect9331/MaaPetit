@@ -114,7 +114,12 @@ export default function AggregatorPage() {
       }),
     [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
   );
-  const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
+  const shell = useOptionalShell();
+  // 从花朵图鉴「去聚合站搜」跳来时，格连商店频道直接带着种子名搜索
+  const initialSearch = shell?.aggregatorInitialSearch ?? '';
+  const clearInitialSearch = shell?.clearAggregatorInitialSearch;
+  const initialQuery = initialSearch ? marketItemName(initialSearch, i18n.language) : '';
+  const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
   const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
@@ -131,7 +136,7 @@ export default function AggregatorPage() {
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const addingReminder = overlay?.type === 'reminder';
-  const initialPanel = useOptionalShell()?.aggregatorInitialPanel;
+  const initialPanel = shell?.aggregatorInitialPanel;
   const [shoppingList, setShoppingList] = useState(loadShoppingList), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
     if (!isDesktopRuntime || (!addingReminder && activePanel !== 'shoppingList' && activePanel !== 'priceSubscriptions')) return;
@@ -389,6 +394,17 @@ export default function AggregatorPage() {
     store.setSettingsTargetSection('notification');
     store.setCurrentPage('settings');
   };
+  // 页面已经开着时也要换到格连商店频道搜：每次跳来都按当前语言的物品名精确搜这种种子
+  useEffect(() => {
+    if (!initialSearch) return;
+    switchChannel('shop');
+    setHabitat(false);
+    clearShopFiltersOnly();
+    setShopFilterOpen(false);
+    applySearchImmediate(initialQuery, initialSearch);
+    clearInitialSearch?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSearch, clearInitialSearch]);
   const visibleChannels = useMemo(
     () => (isExternalSource ? AGGREGATOR_CHANNELS.filter(name => name !== 'featured_flower') : AGGREGATOR_CHANNELS),
     [isExternalSource],

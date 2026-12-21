@@ -1,5 +1,6 @@
+import { reportLanguage } from '@/services/reportPreview';
 import { command } from '@/services/hostClient';
-import { automaticWeixin, currentWeixin, handleWeixinResult } from '@/utils/weixinSession';
+import { automaticWeixin, currentWeixin, trackWeixinDelivery } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -10,7 +11,7 @@ import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
 import { loggers } from '@/utils/logger';
-import { normalizeDeliveryResult, type LegacyChannelResult } from '@/notifications/receipts';
+import { normalizeDeliveryResult, unknownReceipt, type LegacyChannelResult } from '@/notifications/receipts';
 import { testKey } from '@/utils/notificationDeliveryHistory';
 import { isChannelLocked } from '@/utils/lockedSecrets';
 
@@ -20,13 +21,14 @@ async function deliver(
   send: () => Promise<(ChannelDeliveryResult | LegacyChannelResult)[]>,
 ): Promise<boolean> {
   if (!configs.length) return false;
+  const handleWeixinResult = trackWeixinDelivery();
   const generation = useAppStore.getState().beginNotificationDispatch(configs.map(({ id, type }) => ({ id, type })), source);
   let results: ChannelDeliveryResult[];
   try {
     results = (await send()).map(normalizeDeliveryResult);
   } catch {
     // The IPC response may have been lost after the backend started sending.
-    results = configs.map(({ id, type }) => normalizeDeliveryResult({ id, type, success: false }));
+    results = configs.map(unknownReceipt);
   }
   const history = useAppStore.getState().notificationDeliveryHistory;
   for (const result of results) {
@@ -120,6 +122,6 @@ async function testChannel(config: { id: string; type: string }, locale?: string
   const attempt = useAppStore.getState().notificationDeliveryHistory.manual.get(testKey(config));
   if (attempt && (!attempt.result || performance.now() - attempt.started < TEST_CLICK_WINDOW_MS)) return;
   return deliver([config], 'test', async () => [
-    await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config, locale }),
+    await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config, locale: reportLanguage(locale) }),
   ]);
 }

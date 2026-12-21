@@ -628,6 +628,97 @@ impl ReconnectContext {
     }
 }
 
+/// Only send task identities to the desktop. Compare the local action parameters
+/// again after preflight, before handing over a reservation.
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopStartupQueue {
+    pub instance_id: String,
+    selected: Vec<(String, String)>,
+    #[serde(skip)]
+    controller: Value,
+    #[serde(skip)]
+    resource: Value,
+    #[serde(skip)]
+    pre_actions: Vec<Value>,
+    #[serde(skip)]
+    builtin_options: Vec<Value>,
+}
+
+/// Keep the snapshot stable when configImport.restoreMxuSwitches fills a missing
+/// switch. Only the exact defaults declared in specialTasks.ts are equivalent.
+fn desktop_builtin_options(name: &str, task: &Value) -> Value {
+    let mut values = task["optionValues"].clone();
+    if values.is_null() {
+        values = json!({});
+    }
+    let switches: &[(&str, bool)] = match name {
+        "__MXU_KILLPROC__" => &[("__MXU_KILLPROC_SELF_OPTION__", true)],
+        "__MXU_LAUNCH__" => &[
+            ("__MXU_LAUNCH_WAIT_OPTION__", false),
+            ("__MXU_LAUNCH_SKIP_OPTION__", false),
+            ("__MXU_LAUNCH_CMD_OPTION__", false),
+        ],
+        _ => &[],
+    };
+    if let Some(map) = values.as_object_mut() {
+        for &(key, default) in switches {
+            if map
+                .get(key)
+                .is_some_and(|v| v.is_null() || *v == json!({"type":"switch","value":default}))
+            {
+                map.remove(key);
+            }
+        }
+    }
+    values
+}
+
+/// Only the desktop can assemble the built-in overrides in specialTasks.ts.
+/// Keep unknown entries on the host error path, including unknown MXU names.
+pub fn desktop_startup_queue(
+    store: &AppConfigState,
+    snapshot: &Snapshot,
+    id: &str,
+) -> Option<DesktopStartupQueue> {
+    let saved = Saved::resolve(store, snapshot, id).ok()?;
+    let mut selected = Vec::new();
+    let mut builtin_options = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    for task in items(&saved.instance["tasks"]) {
+        let task_id = task["id"].as_str()?;
+        if task_id.is_empty() || !ids.insert(task_id) {
+            return None;
+        }
+        if !saved.options.enabled(task) {
+            continue;
+        }
+        let name = super::options::canonical_task_name(task["taskName"].as_str()?);
+        match name {
+            "__MXU_SLEEP__" | "__MXU_WAITUNTIL__" | "__MXU_NOTIFY__" | "__MXU_KILLPROC__"
+            | "__MXU_LAUNCH__" | "__MXU_POWER__" | "__MXU_WEBHOOK__" => {
+                builtin_options.push(desktop_builtin_options(name, task));
+            }
+            _ if saved
+                .options
+                .project
+                .tasks
+                .iter()
+                .any(|def| def["name"] == name) => {}
+            _ => return None,
+        }
+        selected.push((task_id.to_owned(), name.to_owned()));
+    }
+    (!builtin_options.is_empty()).then(|| DesktopStartupQueue {
+        instance_id: id.to_owned(),
+        selected,
+        controller: saved.options.controller["name"].clone(),
+        resource: saved.options.resource["name"].clone(),
+        pre_actions: items(&saved.instance["preActions"]).to_vec(),
+        builtin_options,
+    })
+}
+
 /// A browser or desktop selects tasks by ID. Paths and arguments stay on the host.
 pub async fn saved(
     store: &AppConfigState,
@@ -806,6 +897,122 @@ mod tests {
                 "expected error for {bad}"
             );
         }
+    }
+
+    #[test]
+    fn desktop_startup_only_defers_enabled_builtin_tasks() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(&root, data.path());
+        let mut cfg = json!({
+            "version":"1.0",
+            "settings":{"autoStartInstanceId":"mixed", "autoRunOnLaunch":true},
+            "instances":[
+                {"id":"regular", "name":"A", "tasks":[{"id":"r","taskName":"claim_mail","enabled":true}]},
+                {"id":"mixed", "name":"B", "controllerName":"petit_windows","resourceName":"default",
+                 "tasks":[{"id":"a","taskName":"claim_mail","enabled":true},
+                          {"id":"b","taskName":"__MXU_KILLPROC__","enabled":true}]}
+            ]
+        });
+        let target = crate::schedule::startup(&cfg, false, None).unwrap();
+        assert_eq!(&*target, "mixed");
+        for (name, enabled, override_value, expected) in [
+            ("__MXU_KILLPROC__", true, None, true),
+            ("__MXU_KILLPROC__", false, None, false),
+            ("__MXU_KILLPROC__", true, Some(false), false),
+            ("__MXU_SLEEP__", false, Some(true), true),
+            ("__MXU_WAITUNTIL__", true, None, true),
+            ("__MXU_NOTIFY__", true, None, true),
+            ("__MXU_LAUNCH__", true, None, true),
+            ("__MXU_POWER__", true, None, true),
+            ("__MXU_WEBHOOK__", true, None, true),
+            ("__MXU_PRETASK__start_game", true, None, false),
+            ("__MXU_UNKNOWN__", true, None, false),
+        ] {
+            cfg["instances"][1]["tasks"][1] = json!({
+                "id":"b","taskName":name,"enabled":enabled,
+                "enabledByController":{"petit_windows":override_value}
+            });
+            let mut snapshot = store.snapshot();
+            snapshot.value = Arc::new(cfg.clone());
+            let queue = desktop_startup_queue(&store, &snapshot, &target);
+            assert_eq!(queue.is_some(), expected, "{name}");
+            assert!(desktop_startup_queue(&store, &snapshot, "regular").is_none());
+            assert!(desktop_startup_queue(&store, &snapshot, "removed").is_none());
+            if let Some(queue) = queue {
+                assert_eq!(
+                    serde_json::to_value(&queue).unwrap(),
+                    json!({"instanceId":"mixed","selected":[["a","claim_mail"],["b",name]]})
+                );
+                // A desktop handoff must not admit a built-in to the unattended compiler.
+                let saved = Saved::resolve(&store, &snapshot, &target).unwrap();
+                assert!(saved.queue(None).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_startup_compares_saved_actions_across_desktop_and_web() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(&root, data.path());
+        let queue = |actions: Value| {
+            let mut snapshot = store.snapshot();
+            snapshot.value = Arc::new(json!({"instances": [{
+                "id":"i", "tasks":[{"id":"t", "taskName":"__MXU_SLEEP__", "enabled":true}],
+                "preActions":actions
+            }]}));
+            desktop_startup_queue(&store, &snapshot, "i").unwrap()
+        };
+        let web = queue(json!([]));
+        assert!(web == queue(Value::Null));
+        let saved = queue(json!([{"id":"a","enabled":true}]));
+        assert!(web != saved);
+        assert!(saved != queue(json!([{"id":"a","enabled":false}])));
+    }
+
+    #[test]
+    fn desktop_startup_accepts_only_the_implicit_builtin_switch_values() {
+        for (task, key, default) in [
+            ("__MXU_KILLPROC__", "__MXU_KILLPROC_SELF_OPTION__", true),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_WAIT_OPTION__", false),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_SKIP_OPTION__", false),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_CMD_OPTION__", false),
+        ] {
+            let options = |value| {
+                desktop_builtin_options(
+                    task,
+                    &json!({"optionValues":{(key):{"type":"switch","value":value}}}),
+                )
+            };
+            let missing = desktop_builtin_options(task, &json!({"optionValues":{}}));
+            assert_eq!(missing, options(default));
+            assert_ne!(missing, options(!default));
+        }
+    }
+
+    #[test]
+    fn desktop_startup_rejects_ambiguous_tasks_and_rechecks_local_action_options() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(&root, data.path());
+        let snapshot = store.snapshot();
+        let queue = |first: &str, name: &str, target: &str| {
+            let tasks = json!([
+                {"id":first, "taskName":name, "enabled":true},
+                {"id":"b", "taskName":"__MXU_KILLPROC__", "enabled":true,
+                 "optionValues":{"process":target}}
+            ]);
+            let mut input = snapshot.clone();
+            input.value = Arc::new(json!({"instances":[{"id":"i", "tasks":tasks}]}));
+            desktop_startup_queue(&store, &input, "i")
+        };
+        let launch = queue("a", "__MXU_PRETASK__start_game", "original").unwrap();
+        assert_eq!(launch.selected[0].1, "start_game");
+        assert!(Some(&launch) == queue("a", "start_game", "original").as_ref());
+        assert!(Some(&launch) != queue("a", "start_game", "changed").as_ref());
+        assert!(queue("a", "__MXU_UNKNOWN__", "original").is_none());
+        assert!(queue("b", "claim_mail", "original").is_none());
     }
 
     #[test]

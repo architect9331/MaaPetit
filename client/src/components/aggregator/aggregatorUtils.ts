@@ -1,3 +1,4 @@
+import { fillShopCatalogTags } from './shopCatalogFallback';
 import {
   CROP_PRICE_RANGES,
   aggregatorWindowKey,
@@ -469,7 +470,10 @@ export function buildAggregatorPageView(
   const rawItems = data?.grouped && channel === 'shop'
     ? data.items.map(item => ({ ...item, id: `product:${item.item_name}` }))
     : data?.items ?? [];
-  const baseItems = filterClientItems(channel, rawItems, {
+  // The CN shop supplies shopFilters even when no tag is selected. Enrich before
+  // keyword matching so cards, facets, filtered totals and pagination agree.
+  const viewItems = channel === 'shop' && options.shopFilters ? rawItems.map(fillShopCatalogTags) : rawItems;
+  const baseItems = filterClientItems(channel, viewItems, {
     search: options.search,
     now: options.now,
     language: options.language,

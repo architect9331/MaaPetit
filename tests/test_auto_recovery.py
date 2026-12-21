@@ -457,15 +457,17 @@ class AutoRecoveryPhoneTests(TestCase):
         self.assertIn("等待拜访结果超时", runtime.log.call_args.args[0])
 
     def test_task_moves_only_after_two_ready_frames_and_a_stable_second(self):
-        home = OCRHit("回家", (785, 64, 27, 15))
         question = OCRHit("确认回家吗？", (585, 326, 98, 18))
         confirm = OCRHit("确认", (746, 438, 44, 21))
         runtime = self.make_runtime([
             self.phone_grid + [self.friend], [self.friends_tab], *self._start_rows(), [self.interact], [self.visit],
-            [self.arrived], [], [home], [confirm], [question, confirm],
-            [question], [], [home], [], [],
-            *([[]] * 8),  # Four stable home frames over 1.05 seconds.
+            [self.arrived], [confirm], [question, confirm],
+            [question], [], [],
+            *([[]] * 4),  # Four stable home frames over 1.05 seconds.
         ])
+        self.enterContext(patch.object(auto_recovery, "return_home_icon", side_effect=[
+            None, (798, 41), (798, 41), None, None, None, None, None,
+        ]))
         # Still on the friend's planet, then one false-positive frame, then loading.
         runtime.ui.is_main_hud.side_effect = [True, True, True, False, True, True, True, True]
         inputs = Mock()
@@ -535,20 +537,20 @@ class AutoRecoveryPhoneTests(TestCase):
         self.assertGreaterEqual(runtime.capture.call_count, 3)
 
     def test_mac_home_icons_do_not_override_return_button(self):
-        home = OCRHit("回家", (785, 64, 27, 15))
-        runtime = self.make_runtime([[], [home]] * 12)
+        runtime = self.make_runtime([[]] * 12)
+        self.enterContext(patch.object(auto_recovery, "return_home_icon", return_value=(798, 41)))
         runtime.controller = Mock(spec=auto_recovery.MacController)
         with patch.object(auto_recovery, "_mac_world_hud", return_value=True), patch.object(auto_recovery, "_HOME_LOAD_TIMEOUT_S", 2):
             self.assertFalse(auto_recovery._wait_for_home_loaded(runtime))
 
     def test_task_does_not_move_if_home_never_finishes_loading(self):
-        home = OCRHit("回家", (785, 64, 27, 15))
         question = OCRHit("确认回家吗？", (585, 326, 98, 18))
         confirm = OCRHit("确认", (746, 438, 44, 21))
         runtime = self.make_runtime([
             self.phone_grid + [self.friend], [self.friends_tab], *self._start_rows(), [self.interact], [self.visit],
-            [self.arrived], [home], [question, confirm],
+            [self.arrived], [question, confirm],
         ])
+        self.enterContext(patch.object(auto_recovery, "return_home_icon", return_value=(798, 41)))
         with patch.object(auto_recovery, "Runtime", return_value=runtime),              patch.object(auto_recovery, "_HOME_LOAD_TIMEOUT_S", 1.0):
             action = auto_recovery.AutoRecoveryAction()
             self.assertFalse(action.run.__wrapped__(action, None, None))
@@ -740,13 +742,17 @@ class AutoRecoveryPhoneTests(TestCase):
         self.assertEqual(runtime.hold_key.call_args_list, [call("backward", 2.0), call("right", 0.7)])
 
     def test_return_home_never_confirms_an_unrelated_dialog(self):
-        home = OCRHit("回家", (785, 64, 27, 15))
         unrelated = [OCRHit("确认退出游戏吗？", (585, 326, 98, 18)),
                      OCRHit("确认", (746, 438, 44, 21))]
-        runtime = self.make_runtime([[home]] + [unrelated] * 6)
+        runtime = self.make_runtime([unrelated] * 6)
+        frame = runtime.capture()
+        icon = auto_recovery.load_resource_bgr("ui/return_home.png")
+        h, w = icon.shape[:2]
+        frame[12:12+h, 773:773+w] = icon
+        runtime.capture.side_effect = lambda: frame
         with patch.object(auto_recovery, "_HOME_DIALOG_TIMEOUT_S", 1.0):
             self.assertFalse(auto_recovery.return_to_own_planet(runtime))
-        runtime.click.assert_called_once_with(798, 41, post_delay=0.65, hold_alt=True)
+        runtime.click.assert_called_once_with(798, 35, post_delay=0.65, hold_alt=True)
         self.assertIn("等待「确认回家」超时", runtime.log.call_args.args[0])
 
     def test_return_home_does_not_click_when_hud_button_never_appears(self):

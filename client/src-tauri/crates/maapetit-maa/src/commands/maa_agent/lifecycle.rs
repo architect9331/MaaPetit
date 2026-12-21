@@ -21,6 +21,7 @@ pub(in super::super) struct Jobs {
 pub(in super::super) async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
+    harvest: std::sync::Weak<crate::harvest_events::Run>,
     start: TaskStart,
 ) -> Result<Jobs, String> {
     #[cfg(windows)]
@@ -176,6 +177,7 @@ pub(in super::super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let started = start_single_agent(AgentLaunch {
+            harvest: harvest.clone(),
             tree_counts: tree_tx.clone(),
             timeouts: timeout_tx.clone(),
             events: Arc::clone(&events),
