@@ -392,6 +392,36 @@ class ForwardReachStore:
             raise OSError("forward reach measurement could not be persisted")
         return measurement
 
+    def replace_measured(
+        self,
+        direction: str,
+        *,
+        anchor: object,
+        endpoint: object,
+        player_center: object = DEFAULT_PLAYER_CENTER,
+    ) -> ForwardReachMeasurement:
+        """Replace an existing measurement with new real evidence.
+
+        Used by verified-catch reach learning.  The previous measurement is
+        restored when the atomic save fails, so memory never outruns disk.
+        """
+        if direction not in CARDINAL_DIRECTIONS:
+            raise ValueError(f"Unsupported reach direction: {direction!r}")
+        existing = self._measurements.get(direction)
+        if existing is None:
+            raise ValueError("forward reach direction is not measured")
+        measurement = ForwardReachMeasurement(
+            direction=direction,
+            anchor=_finite_point(anchor, label="anchor"),
+            endpoint=_finite_point(endpoint, label="endpoint"),
+            player_center=_finite_point(player_center, label="player_center"),
+        )
+        self._measurements[direction] = measurement
+        if not self.save():
+            self._measurements[direction] = existing
+            raise OSError("forward reach measurement could not be persisted")
+        return measurement
+
     def mark_failure(self, direction: str, *, reason: str = "") -> int:
         """Record one failed calibration attempt, even when it cannot persist."""
         if direction not in CARDINAL_DIRECTIONS:

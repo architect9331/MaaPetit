@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
+from maapetit.agent.cast_aim_forward_reach import ForwardReachStore
 from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent import video_annotations
 from maapetit.agent.adaptive_flick import bank_offset
@@ -112,6 +113,8 @@ def _run_confirmed_school_session(
     initial_water_mask_ready: bool = False,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
     side_posture: str = "",
+    reach_direction: str = "",
+    forward_reach_store: ForwardReachStore | None = None,
     posture_scan_view: Callable[[], TurnScan | None] | None = None,
     guard_status: str = "ok",
     audit: _FishAudit | None = None,
@@ -380,6 +383,8 @@ def _run_confirmed_school_session(
             at_shore=at_shore_now,
             bank_aware=bank_aware,
             planner_reach_map=planner_reach_map,
+            reach_direction=reach_direction,
+            forward_reach_store=forward_reach_store,
             audit=audit,
         )
         retrying_range = False

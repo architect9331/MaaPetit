@@ -8,6 +8,11 @@ from typing import Any
 from maapetit.agent.adaptive_flick import raw_size, scene_sample
 from maapetit.agent.claim_assist import CollectionAssistVision, HudFootprintsClaimState
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
+from maapetit.agent.cast_aim_forward_learning import (
+    describe_learning_update,
+    learn_from_verified_catch,
+)
+from maapetit.agent.cast_aim_forward_reach import ForwardReachStore
 from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_vision import (
     AimResult,
@@ -117,6 +122,8 @@ def _fish_confirmed_target(
     at_shore: bool = False,
     bank_aware: bool = False,
     planner_reach_map: CastAimReachMap | None = None,
+    reach_direction: str = "",
+    forward_reach_store: ForwardReachStore | None = None,
     audit: _FishAudit | None = None,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
@@ -597,6 +604,22 @@ def _fish_confirmed_target(
                 eats=counters.eats,
                 timeouts=counters.misses,
             )
+            if forward_reach_store is not None:
+                try:
+                    update = learn_from_verified_catch(
+                        forward_reach_store,
+                        reach_direction,
+                        (cur_target.cx, cur_target.cy),
+                        audit=audit,
+                    )
+                    line = describe_learning_update(update)
+                    if line:
+                        runtime.log(line, detail=True)
+                except Exception as exc:
+                    runtime.log(
+                        f"前向可达自学习异常：{type(exc).__name__}: {exc}",
+                        detail=True,
+                    )
             if loop_outcome.stopped or runtime.stopped:
                 counters.stop_reason = "手动停止"
                 return _end(

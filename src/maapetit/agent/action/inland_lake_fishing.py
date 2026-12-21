@@ -45,6 +45,7 @@ from maapetit.agent.claim_assist import (
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.client_events import emit_radiant_catch
 from maapetit.agent.cast_aim_forward_calibration import run_forward_reach_calibration
+from maapetit.agent.cast_aim_forward_learning import sync_learning_export
 from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_ai import get_fish_detector
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
@@ -1573,6 +1574,7 @@ def _run_inland_session(
                 f"失败次数={failed or '无'}；只接受真实标定，缺失方向不筛选。",
                 detail=True,
             )
+            sync_learning_export(forward_store, audit=audit)
         elif hud_checkable:
             runtime.log("无法读取画面尺寸，前向可达实测本次不可用；缺失数据不参与筛选。", detail=True)
 
@@ -1587,7 +1589,7 @@ def _run_inland_session(
 
         def _calibrate_forward_reach():
             try:
-                return run_forward_reach_calibration(
+                result = run_forward_reach_calibration(
                     runtime,
                     adapter,
                     f_vision,
@@ -1598,6 +1600,9 @@ def _run_inland_session(
             finally:
                 if not runtime.stopped:
                     patrol.restore_pitch_quick(runtime, adapter)
+            if forward_store is not None:
+                sync_learning_export(forward_store, audit=audit)
+            return result
 
         turn_gate = (
             InlandTurnReachGate(
@@ -1848,6 +1853,7 @@ def _run_inland_session(
             approaching_fish = counters.range_retry is not None
             pending_ready_fish: FishShadow | None = None
             pending_ready_side = ""
+            pending_ready_direction = ""
             if pending_turn is not None:
                 if turn_gate is None:
                     pending_turn = None
@@ -1899,6 +1905,7 @@ def _run_inland_session(
                                 pending_ready_side = side_posture_key(
                                     pending_turn.direction
                                 )
+                                pending_ready_direction = pending_turn.direction
                                 pending_turn = None
                                 pending_ready_fish = fresh_target
                             else:
@@ -1914,6 +1921,7 @@ def _run_inland_session(
                             pending_ready_side = side_posture_key(
                                 pending_turn.direction
                             )
+                            pending_ready_direction = pending_turn.direction
                             pending_turn = None
                             pending_ready_fish = fresh_target
             if pending_ready_fish is not None:
@@ -2276,6 +2284,8 @@ def _run_inland_session(
                             water_mask=confirmed_water,
                             initial_water_mask_ready=confirmed_water_ready,
                             side_posture=pending_ready_side,
+                            reach_direction=pending_ready_direction,
+                            forward_reach_store=forward_store,
                             posture_scan_view=_scan_turn_view,
                             guard_status=guard_status,
                             approach_shore=(approach_shore and not water_edge_patrol),
