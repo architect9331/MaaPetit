@@ -4,6 +4,17 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 
 ![Expanded Resident Assist configuration panel](../../../images/resident-assist-en.png)
 
+## Story auction (Windows desktop)
+
+Open **Story auction** in the activities group on the **Resident Assist** sidebar page. It has its own start and pause controls, independent of the master toggle and `F9`.
+
+1. Paste your stories, one per line. Blank lines are skipped. Order and duplicates are preserved. Optionally expand **Chinese story prompt**, copy it to your own AI chat, send a theme and style, and paste the results back. MaaPetit makes no AI calls.
+2. Choose a shortcut and click **Start**. With the game in front, press `Ctrl+F7` (default) once to copy the next story to the Windows clipboard. The assistant checks the foreground window only. It cannot identify the activity or the input field. Save anything you need from the clipboard first.
+3. Check the two-second progress and story preview, paste with `Ctrl+V`, review and submit manually. Pasting again keeps the same story. The preview can be disabled and may be hidden in exclusive fullscreen.
+4. Closing the panel or switching pages keeps an active session running. Reopen it to copy the current story again or go back one. Pause to change the shortcut. Copying the last story releases the shortcut. **End and clear** removes the list and leaves the last copied text on the clipboard.
+
+The app keeps stories in memory for this session only. You control Windows clipboard history, cross-device sync and any external AI service you use.
+
 ## Master Toggle & Manager
 
 - **Instant Hotkey Control**: Toggle all selected helpers at once with the master switch on the card or the global hotkey (default **`F9`**). Under **Settings → Runtime & Hotkeys -> Toggle Resident Assist**, you can rebind it to any keyboard key, modifier combination, or mouse button (`Mouse Side 1 (MouseX1)`, `Mouse Side 2 (MouseX2)`, or `Middle Click (MouseMiddle)`).
