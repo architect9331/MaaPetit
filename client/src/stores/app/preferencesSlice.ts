@@ -286,6 +286,9 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     explorationEnabled: false,
     setExplorationEnabledPreference: (enabled) => set({ explorationEnabled: enabled }),
     explorationSettings: normalizeExplorationSettings(),
+    setStarOrderOptions: (value) => set((state) => ({
+      explorationSettings: { ...state.explorationSettings, starOrderOptions: value },
+    })),
     setExplorationFeature: (key, enabled) => set((state) => ({
       explorationSettings: { ...state.explorationSettings, [key]: enabled },
     })),

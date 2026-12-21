@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
+import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
 import { creatures } from '@/utils/handbookCreatures';
 import { flowerKey, getFamilyColorTiers } from '@/utils/flowerHybrid';
 import { neighbors } from '@/utils/handbookNeighbors';
@@ -314,6 +315,16 @@ describe('handbook batch mark/clear guard (#996)', () => {
     dom.flushFrames();
     expect(batchButton().getAttribute('disabled')).not.toBeNull();
     expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+  });
+
+  it('marks the visible Starsea islets visited without marking their creatures collected', async () => {
+    await render(React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }));
+    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    await click(batchButton());
+    expect(readStoredList('maapetit-starsea-visited-v1').length).toBeGreaterThan(0);
+    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    // Visiting an islet says nothing about catching what lives there.
+    expect(readStoredList('maapetit-creature-owned-v1')).toEqual([]);
   });
 
   it('works identically across locales using the real i18n instance', async () => {

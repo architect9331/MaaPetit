@@ -1,0 +1,62 @@
+[
+  {
+    "input": {},
+    "expected": {
+      "enable": false,
+      "sendWhenComplete": true,
+      "sendWhenError": true,
+      "sendWhenStopped": false,
+      "sendOnRadiantCatch": true,
+      "botCommands": false
+    }
+  },
+  {
+    "input": {
+      "enable": null,
+      "sendWhenComplete": null,
+      "qqCommands": true
+    },
+    "expected": {
+      "enable": false,
+      "sendWhenComplete": true,
+      "sendWhenError": true,
+      "sendWhenStopped": false,
+      "sendOnRadiantCatch": true,
+      "botCommands": true
+    }
+  },
+  {
+    "input": {
+      "enable": "false",
+      "sendWhenError": "false",
+      "sendWhenStopped": "true",
+      "futureFlag": true,
+      "botCommands": "false",
+      "qqCommands": true
+    },
+    "expected": {
+      "enable": false,
+      "sendWhenComplete": true,
+      "sendWhenError": true,
+      "sendWhenStopped": false,
+      "sendOnRadiantCatch": true,
+      "botCommands": true
+    }
+  },
+  {
+    "input": {
+      "enable": true,
+      "sendOnRadiantCatch": false,
+      "botCommands": false,
+      "qqCommands": true
+    },
+    "expected": {
+      "enable": true,
+      "sendWhenComplete": true,
+      "sendWhenError": true,
+      "sendWhenStopped": false,
+      "sendOnRadiantCatch": false,
+      "botCommands": false
+    }
+  }
+]

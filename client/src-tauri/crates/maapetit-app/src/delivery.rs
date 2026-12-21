@@ -1,59 +1,18 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, receipt_weixin_id, Plan, Target},
-    delivery_history::{self, Source},
+    automatic_targets::{notification, Plan},
+    delivery_history::Source,
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
 };
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, FishingScene};
 use maapetit_maa::TaskStatus;
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FishingMode {
-    Coastal,
-    InlandLake,
-    BazaarBridge,
-}
-
-impl FishingMode {
-    pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
-        let mode = match task["taskName"].as_str()? {
-            "fishing_coastal" => Self::Coastal,
-            "fishing_inland_lake" => Self::InlandLake,
-            "fishing_bazaar_bridge" => Self::BazaarBridge,
-            _ => return None,
-        };
-        let (toggle, input) = maapetit_config::progress_options(task)?;
-        if toggle["value"] != true {
-            return None;
-        }
-        let raw = input.and_then(|input| input["values"].get("minutes"));
-        let minutes = match raw {
-            Some(value) => value.as_str()?.parse::<u64>().ok()?,
-            None => 30,
-        };
-        (1..=9999)
-            .contains(&minutes)
-            .then(|| (mode, std::time::Duration::from_secs(60 * minutes)))
-    }
-
-    pub(super) fn entry(self) -> &'static str {
-        match self {
-            Self::Coastal => "MaaPetit_CoastalFishing",
-            Self::InlandLake => "MaaPetit_InlandLakeFishing",
-            Self::BazaarBridge => "MaaPetit_BazaarBridgeFishing",
-        }
-    }
-
-    fn journal(self) -> &'static str {
-        match self {
-            Self::Coastal => "coastal",
-            Self::InlandLake => "inland_lake",
-            Self::BazaarBridge => "bazaar_bridge",
-        }
-    }
-}
+mod automatic;
+pub(super) use automatic::AutomaticDelivery;
+#[cfg(test)]
+pub(super) use automatic::dispatch;
 
 struct FishingEvidence {
     run: String,
@@ -63,7 +22,7 @@ struct FishingEvidence {
 #[derive(Clone, Copy)]
 enum Report {
     Final(Outcome),
-    Progress(FishingMode),
+    Progress(FishingScene),
     TreeChopping,
 }
 
@@ -147,7 +106,7 @@ impl Summary {
 
     /// A progress timer belongs to one running fishing task.
     pub(super) fn progress(
-        mode: FishingMode,
+        mode: FishingScene,
         start: i64,
         run: &crate::history::Run,
         task: Option<i64>,
@@ -155,9 +114,9 @@ impl Summary {
         Self {
             report: Some(RunReport::new(
                 match mode {
-                    FishingMode::Coastal => ReportOutcome::Coastal,
-                    FishingMode::InlandLake => ReportOutcome::InlandLake,
-                    FishingMode::BazaarBridge => ReportOutcome::BazaarBridge,
+                    FishingScene::Coast => ReportOutcome::Coastal,
+                    FishingScene::Pond => ReportOutcome::InlandLake,
+                    FishingScene::Bazaar => ReportOutcome::BazaarBridge,
                 },
                 run.trigger,
                 start,
@@ -207,6 +166,9 @@ impl Summary {
     }
 
     pub(super) fn plan(&self, config: &AppConfigState) -> Option<Plan> {
+        if matches!(self.result, Report::Final(Outcome::Skipped)) {
+            return None;
+        }
         self.report.as_ref()?;
         Plan::capture(config, &config.snapshot(), self.preference())
     }
@@ -214,7 +176,10 @@ impl Summary {
     fn preference(&self) -> Option<&'static str> {
         match self.result {
             Report::Progress(_) | Report::TreeChopping => None,
-            Report::Final(outcome) => Some(outcome.preference()),
+            Report::Final(Outcome::Completed) => Some("sendWhenComplete"),
+            Report::Final(Outcome::Stopped) => Some("sendWhenStopped"),
+            Report::Final(Outcome::Failed | Outcome::Rejected) => Some("sendWhenError"),
+            Report::Final(Outcome::Skipped) => None,
         }
     }
 
@@ -261,88 +226,27 @@ impl Summary {
         let Some(report) = self.report.as_ref() else {
             return;
         };
-        let recipients = plan.recipients();
-        delivery_history::track(
-            config,
-            uuid::Uuid::new_v4(),
-            self.source(),
-            self.run_id,
-            recipients.iter().map(|target| target.identity()),
-            async {
-                let snapshot = config.snapshot();
-                let stats = match self.result {
-                    Report::TreeChopping => None,
-                    _ => load(&self, config.data(), &notification(&snapshot)["delivery"]).await,
-                };
-                let current = config.snapshot();
-                let settings = &current.value["settings"];
-                let delivery = &notification(&current)["delivery"];
-                if !is_current(&current) {
-                    return Vec::new();
-                }
-                let targets = plan.resolve(config, &current, is_current);
-                if targets.is_empty() {
-                    return Vec::new();
-                }
-                let (title, body, qq_markdown) = report.render_delivery(
+        let stats = async {
+            let snapshot = config.snapshot();
+            match self.result {
+                Report::TreeChopping => None,
+                _ => load(&self, config.data(), &notification(&snapshot)["delivery"]).await,
+            }
+        };
+        AutomaticDelivery::new(plan, self.source(), self.run_id)
+            .submit(config, is_current, stats, |stats, snapshot, markdown| {
+                let delivery = &notification(snapshot)["delivery"];
+                report.render_delivery(
                     &chrono::Local,
-                    settings["language"].as_str(),
+                    snapshot.value["settings"]["language"].as_str(),
                     delivery["detailLevel"] != "compact",
                     delivery["includeFishingStats"] != false,
                     stats.as_ref(),
-                    targets.iter().any(|(target, _)| uses_qq_markdown(target)),
-                );
-                dispatch(targets, title, body, qq_markdown).await
-            },
-        )
-        .await;
+                    markdown,
+                )
+            })
+            .await;
     }
-}
-
-fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool {
-    target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
-}
-
-fn prepare_qq_markdown<'a>(
-    channels: impl IntoIterator<Item = &'a mut maapetit_notification::NotificationConfig>,
-    title: &str,
-    body: &str,
-    mut markdown: Option<String>,
-) {
-    for target in channels
-        .into_iter()
-        .filter(|target| uses_qq_markdown(target))
-    {
-        let rendered = markdown.get_or_insert_with(|| {
-            maapetit_notification::report_markdown(&format!("🔔 {title}"), body)
-        });
-        target.qq_markdown = Some(rendered.clone());
-    }
-}
-
-pub(super) async fn dispatch(
-    mut channels: Vec<Target>,
-    title: String,
-    body: String,
-    qq_markdown: Option<String>,
-) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    prepare_qq_markdown(
-        channels.iter_mut().map(|(target, _)| target),
-        &title,
-        &body,
-        qq_markdown,
-    );
-    maapetit_notification::send_automatic_notifications(channels, title, body)
-        .await
-        .into_iter()
-        .map(|receipt| {
-            if receipt.kind() == "clawbotLive" {
-                receipt.with_recipient_id(receipt_weixin_id)
-            } else {
-                receipt
-            }
-        })
-        .collect()
 }
 
 #[derive(Default)]
@@ -420,12 +324,29 @@ pub(super) async fn radiant(
     config: &AppConfigState,
     events: &mut tokio::sync::broadcast::Receiver<maapetit_maa::AgentEventPayload>,
 ) {
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    tokio::join!(collect_catches(config, events, tx), deliver_catches(config, rx));
+}
+
+struct PendingCatch {
+    plan: Plan,
+    title: String,
+    body: String,
+}
+
+async fn collect_catches(
+    config: &AppConfigState,
+    events: &mut tokio::sync::broadcast::Receiver<maapetit_maa::AgentEventPayload>,
+    queue: tokio::sync::mpsc::Sender<PendingCatch>,
+) -> u64 {
+    use tokio::sync::mpsc::error::TrySendError;
+    let mut dropped = 0;
     use tokio::sync::broadcast::error::RecvError;
     let mut catches = Catches::default();
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
-            Err(RecvError::Closed) => return,
+            Err(RecvError::Closed) => return dropped,
             Err(RecvError::Lagged(count)) => {
                 log::warn!("Missed {count} agent notifications");
                 continue;
@@ -437,24 +358,35 @@ pub(super) async fn radiant(
             continue;
         };
         if let Some(plan) = Plan::capture(config, &snapshot, Some("sendOnRadiantCatch")) {
-            let recipients = plan.recipients();
-            let targets = plan.resolve(config, &config.snapshot(), |_| true);
-            delivery_history::track(
-                config,
-                uuid::Uuid::new_v4(),
-                Source::RadiantCatch,
-                None,
-                recipients.iter().map(|target| target.identity()),
-                async {
-                    // The radiant catch title already includes its own decoration.
-                    let markdown = targets
-                        .iter()
-                        .any(|(target, _)| uses_qq_markdown(target))
-                        .then(|| maapetit_notification::report_markdown(&title, &body));
-                    dispatch(targets, title, body, markdown).await
-                },
-            ).await;
+            match queue.try_send(PendingCatch { plan, title, body }) {
+                Ok(()) => {}
+                Err(TrySendError::Closed(_)) => return dropped,
+                Err(TrySendError::Full(_)) => {
+                    dropped += 1;
+                    log::warn!("Radiant catch queue full, dropped total={dropped}");
+                }
+            }
         }
+    }
+}
+
+async fn deliver_catches(
+    config: &AppConfigState,
+    mut queue: tokio::sync::mpsc::Receiver<PendingCatch>,
+) {
+    while let Some(PendingCatch { plan, title, body }) = queue.recv().await {
+        AutomaticDelivery::new(plan, Source::RadiantCatch, None)
+            .submit(
+                config,
+                |_| true,
+                std::future::ready((title, body)),
+                |(title, body), _, markdown| {
+                    // Radiant titles already carry their own decoration.
+                    let qq = markdown.then(|| maapetit_notification::report_markdown(&title, &body));
+                    (title, body, qq)
+                },
+            )
+            .await;
     }
 }
 
@@ -463,35 +395,6 @@ mod tests {
     use super::*;
     use crate::history::{Run, Trigger};
     use serde_json::json;
-
-    #[test]
-    fn only_markdown_targets_receive_decorated_notices_once() {
-        let mut channels: Vec<maapetit_notification::NotificationConfig> =
-            serde_json::from_value(json!([
-                {"type":"qqBot","format":"markdown","id":"first"},
-                {"type":"qqBot","format":"markdown","id":"second"},
-                {"type":"qqBot","format":"plain","id":"plain"},
-                {"type":"customWebhook","id":"hook"}
-            ]))
-            .unwrap();
-        for (title, supplied, expected) in [
-            ("[Alert]", None, "**🔔 \\[Alert\\]**\n\nJob #1"),
-            (
-                "✨ Catch ✨",
-                Some(maapetit_notification::report_markdown("✨ Catch ✨", "Job #1")),
-                "**✨ Catch ✨**\n\nJob #1",
-            ),
-            ("Run", Some("**✅ Run**".to_string()), "**✅ Run**"),
-        ] {
-            prepare_qq_markdown(&mut channels, title, "Job #1", supplied);
-            for target in &channels[..2] {
-                assert_eq!(target.qq_markdown.as_deref(), Some(expected));
-            }
-            assert!(channels[2..]
-                .iter()
-                .all(|target| target.qq_markdown.is_none()));
-        }
-    }
 
     #[tokio::test]
     async fn headless_catches_deduplicate() {
@@ -790,6 +693,26 @@ mod tests {
         );
         assert!(rx.try_recv().is_err());
 
+        // Stall the consumer until after the original channel has been replaced.
+        let (queue, pending) = tokio::sync::mpsc::channel(1);
+        let bus = EventBus::new(8);
+        let mut events = bus.agent_events();
+        let mut second = event.clone();
+        second.event_id = "second".into();
+        for item in [event.clone(), event.clone(), second] {
+            bus.emit(CoreEvent::AgentEvent(item));
+        }
+        drop(bus);
+        assert_eq!(collect_catches(&config, &mut events, queue).await, 1);
+        let snapshot = config.snapshot();
+        let mut next = snapshot.value.as_ref().clone();
+        next["settings"]["externalNotification"]["configs"][0] = json!({
+            "type":"customWebhook", "id":"replacement", "url":url, "body":"{}"
+        });
+        config.commit(snapshot.revision, next).unwrap();
+        deliver_catches(&config, pending).await;
+        assert!(rx.try_recv().is_err());
+
         commit(false);
         let mut events = emit();
         radiant(&config, &mut events).await;
@@ -933,12 +856,12 @@ mod tests {
     #[test]
     fn bazaar_interval_is_opt_in_and_bounded() {
         let mut task = json!({"taskName":"fishing_bazaar_bridge","optionValues":{}});
-        assert!(FishingMode::interval(&task).is_none());
+        assert!(maapetit_config::progress_interval(&task).is_none());
         task["optionValues"]["BazaarFishing_IntervalNotify"]["value"] = json!(true);
         assert_eq!(
-            FishingMode::interval(&task),
+            maapetit_config::progress_interval(&task),
             Some((
-                FishingMode::BazaarBridge,
+                maapetit_config::ProgressKind::Fishing(FishingScene::Bazaar),
                 std::time::Duration::from_secs(1800)
             ))
         );
@@ -951,21 +874,21 @@ mod tests {
             Value::Null,
         ] {
             task["optionValues"]["BazaarFishing_IntervalMinutes"]["values"]["minutes"] = input;
-            assert!(FishingMode::interval(&task).is_none());
+            assert!(maapetit_config::progress_interval(&task).is_none());
         }
         for minutes in [1, 9999] {
             task["optionValues"]["BazaarFishing_IntervalMinutes"]["values"]["minutes"] =
                 json!(minutes.to_string());
             assert_eq!(
-                FishingMode::interval(&task),
+                maapetit_config::progress_interval(&task),
                 Some((
-                    FishingMode::BazaarBridge,
+                    maapetit_config::ProgressKind::Fishing(FishingScene::Bazaar),
                     std::time::Duration::from_secs(60 * minutes)
                 ))
             );
         }
         task["optionValues"]["BazaarFishing_IntervalNotify"]["value"] = json!(false);
-        assert!(FishingMode::interval(&task).is_none());
+        assert!(maapetit_config::progress_interval(&task).is_none());
     }
 
     #[tokio::test]
@@ -1150,7 +1073,7 @@ mod tests {
         };
         let revision = config.commit(0, settings(true)).unwrap();
         let progress =
-            |job| Summary::progress(FishingMode::BazaarBridge, run.started_at, &run, job);
+            |job| Summary::progress(FishingScene::Bazaar, run.started_at, &run, job);
         let heading = "Galactic Bazaar Bridge fishing progress";
         write_ledger("running", 4);
         let summary = progress(Some(7));
@@ -1240,16 +1163,16 @@ mod tests {
         let config = AppConfigState::open(&root, &root);
         let save = |value| config.commit(config.snapshot().revision, value).unwrap();
         for (name, prefix, mode) in [
-            ("fishing_coastal", "CoastalFishing", FishingMode::Coastal),
+            ("fishing_coastal", "CoastalFishing", FishingScene::Coast),
             (
                 "fishing_inland_lake",
                 "InlandLakeFishing",
-                FishingMode::InlandLake,
+                FishingScene::Pond,
             ),
             (
                 "fishing_bazaar_bridge",
                 "BazaarFishing",
-                FishingMode::BazaarBridge,
+                FishingScene::Bazaar,
             ),
         ] {
             let toggle = format!("{prefix}_IntervalNotify");
@@ -1371,7 +1294,7 @@ mod tests {
         };
         let revision = config.commit(0, config_value(false)).unwrap();
         let run = Run::new("test", Trigger::Manual);
-        let summary = Summary::progress(FishingMode::InlandLake, run.started_at, &run, Some(1));
+        let summary = Summary::progress(FishingScene::Pond, run.started_at, &run, Some(1));
         let plan = summary.plan(&config).unwrap();
         summary
             .send_using(

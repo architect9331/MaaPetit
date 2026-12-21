@@ -88,7 +88,7 @@ describe('handbook layout navigation', () => {
     await click('展开全部（23）');
     await click('青夏朱顶红');
     await click('返回列表');
-    await click('配方与反查');
+    await click(i18n.t('flowerWorkbench.tabRecipes'));
     expect(search().value).toBe('百合');
     expect(cards()).toEqual(before);
   });
@@ -190,7 +190,7 @@ describe('handbook layout navigation', () => {
     expect(dom.document.activeElement).toBe(slots()[0]);
     expect(body.textContent).toContain('青夏朱顶红');
     expect(body.elements('input').length).toBeGreaterThan(0);
-    await click('配方与反查');
+    await click(i18n.t('flowerWorkbench.tabRecipes'));
     await click('染发速查');
     expect(body.elements('td')).toHaveLength(100);
   });

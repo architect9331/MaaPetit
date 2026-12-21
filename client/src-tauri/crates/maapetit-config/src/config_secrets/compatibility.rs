@@ -549,6 +549,33 @@ mod multi_account_tests {
     }
 
     #[test]
+    fn hidden_future_channel_preserves_locked_legacy_slot() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let mut stored = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
+            "configs":[{"type":"future","url":"enc:v2:opaque"},
+                       {"id":"","type":"customWebhook","url":"https://example.invalid"}]
+        }}});
+        transform_with_store(&owner, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        let mut previous = stored.clone();
+        let mut slot = 1;
+        for _ in 0..2 {
+            let mut edit = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
+                "configs":[{"id":"","legacyChannelIndex":slot,"type":"customWebhook","url":""}]
+            }}});
+            crate::future_channels::preserve(&previous, &mut edit).unwrap();
+            let result = seal_preserving_locked_with_store(
+                &other, "MaaPetit", &previous, edit, Operation::Seal, true,
+            ).unwrap();
+            assert_eq!(result.config, stored);
+            assert_eq!(result.status.locked_secrets.len(), 1);
+            assert!(!result.deleted_locked_secrets);
+            slot = crate::future_channels::visible_slots(&result.config).unwrap()[0];
+            previous = result.config;
+        }
+    }
+
+    #[test]
     fn synthetic_legacy_channel_id_preserves_ciphertext_after_deleting_preceding_channel() {
         let store_a = MemStore::default();
         let store_b = MemStore::default();

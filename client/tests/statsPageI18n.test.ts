@@ -11,6 +11,9 @@ const fixture = vi.hoisted(() => ({
   accounts: [] as unknown[],
   multiAccountStats: true,
   backendMultiAccountEnabled: true,
+  running: false,
+  realDay: false,
+  fishingRun: false,
   isMobile: false,
 }));
 
@@ -33,9 +36,17 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 vi.mock('@/utils/backendApi', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: { instances: unknown[]; multiAccountStats: boolean }) => unknown) =>
-    select({ instances: [], multiAccountStats: fixture.multiAccountStats }),
+    select({
+      instances: fixture.fishingRun ? [{ id: 'one', isRunning: true, activeRunId: 'run-a',
+        selectedTasks: [{ taskName: 'fishing', enabled: true }] }] :
+        fixture.running ? [{ id: 'one', isRunning: true, selectedTasks: [] }] : [],
+      multiAccountStats: fixture.multiAccountStats,
+    }),
 }));
-vi.mock('@/stores/accountStateStore', () => ({ petitServerDayKey: () => '2026-12-10' }));
+vi.mock('@/stores/accountStateStore', () => ({
+  gameDay: () => new Date(Date.now() + 2 * 3600_000),
+  petitServerDayKey: () => fixture.realDay ? new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10) : '2026-12-10',
+}));
 vi.mock('@/services/explorationService', () => ({
   useExplorationStore: (select: (state: { enabled: boolean; status: string }) => unknown) =>
     select({ enabled: false, status: 'idle' }),
@@ -100,6 +111,7 @@ async function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 
   const dom = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
+  Object.assign(dom.document.defaultView, { setInterval, clearInterval });
   if (storage) Object.assign(dom.document.defaultView, { localStorage: storage });
   vi.stubGlobal('window', Object.assign(dom.document.defaultView, { setTimeout, clearTimeout }));
   const { createRoot } = await import('react-dom/client');
@@ -135,6 +147,7 @@ function allCopy(dom: Dom): string {
 
 beforeEach(() => {
   fixture.multiAccountStats = true;
+  fixture.fishingRun = false;
   fixture.backendMultiAccountEnabled = true;
   fixture.isMobile = false;
   fixture.fish = {
@@ -213,6 +226,69 @@ afterEach(async () => {
 });
 
 describe('TaskStatsPage background reads', () => {
+  it('scans desktop candidates read-only without replacing the account list', async () => {
+    fixture.fishingRun = true;
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string }) => {
+      if (command !== 'get_fishing_stats_readonly') return original(command, args);
+      const candidate = await original('get_fishing_stats', args);
+      candidate.accounts = candidate.accounts.filter((a: { key: string }) => a.key === args?.accountKey);
+      candidate.stats.days['2026-12-10'].sessions[0] = { status: 'running', meta: { maa_run_id: 'run-a' } };
+      return candidate;
+    });
+    const dom = await renderPage('zh-CN');
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats_readonly', { accountKey: 'default' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'default' });
+    expect(allCopy(dom)).toContain('UID');
+  });
+
+  it.each([0, 2])('rearms the service day timer if it fires %i ms early', async early => {
+    vi.useFakeTimers();
+    fixture.realDay = true;
+    try {
+      vi.setSystemTime(new Date('2026-12-11T05:59:59+08:00'));
+      await renderPage('zh-CN');
+      invokeMock.mockClear();
+      vi.setSystemTime(Date.now() - early);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      if (early) {
+        expect(invokeMock).not.toHaveBeenCalled();
+        await React.act(async () => { await vi.advanceTimersByTimeAsync(early); });
+      }
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+      await React.act(async () => root!.unmount());
+      root = undefined;
+    } finally {
+      fixture.realDay = false;
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads immediately on stop, retries a lost final commit and cancels retries on restart', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.running = true;
+      await renderPage('zh-CN');
+      invokeMock.mockClear();
+      const rerender = () => React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+      fixture.running = false;
+      await rerender();
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(301); });
+      expect(invokeMock).toHaveBeenCalledTimes(4);
+      fixture.running = true;
+      await rerender();
+      expect(invokeMock).toHaveBeenCalledTimes(6);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(invokeMock).toHaveBeenCalledTimes(6);
+      await React.act(async () => root!.unmount());
+      root = undefined;
+    } finally {
+      fixture.running = false;
+      vi.useRealTimers();
+    }
+  });
+
   it('merges journal bursts without invalidating a slow read or refreshing after unmount', async () => {
     await renderPage('zh-CN');
     const fishing = journalHandlers.get('fishing-stats-changed')!;
@@ -474,5 +550,61 @@ describe('TaskStatsPage localization', () => {
     for (const command of ['delete_stats_account', 'clear_fishing_stats', 'clear_harvest_stats']) {
       expect(commands).not.toContain(command);
     }
+  });
+
+  it('filters overview all-time species ranking by habitat/area, recalculates shares, and isolates unclassified fish', async () => {
+    fixture.fish = {
+      金翅雀鲷: { count: 70, last_caught_at: '2026-12-10T12:00:00+08:00' },
+      鳇鱼: { count: 2, radiant_count: 1, rarity: 'gold', last_caught_at: '2026-12-10T11:00:00+08:00' },
+      红纹刺鳅: { count: 8, rarity: 'purple', last_caught_at: '2026-12-10T10:00:00+08:00' },
+      [UNKNOWN_FISH]: { count: 20, last_caught_at: '2026-12-09T12:00:00+08:00' },
+    };
+
+    const dom = await renderPage('zh-CN');
+    await React.act(async () => buttonByName(dom, '总览')!.click());
+
+    const lowlakeBtn = dom.document.body
+      .elements('button')
+      .find((b) => b.getAttribute('data-habitat-option') === 'lowlake')!;
+    expect(lowlakeBtn).toBeDefined();
+    await React.act(async () => lowlakeBtn.click());
+
+    const summary = dom.document.body
+      .elements('div')
+      .find((el) => el.getAttribute('data-water-rarity-summary') === 'true')!;
+    expect(summary.textContent).toContain('低处湖泊已钓 2 种');
+    expect(summary.textContent).toContain('普通 0');
+    expect(summary.textContent).toContain('紫 1');
+    expect(summary.textContent).toContain('金 1');
+
+    const rows = () => dom.document.body.elements('tbody')[0].elements('tr').map((tr) => tr.textContent);
+    expect(rows()).toHaveLength(2);
+    expect(rows().some((row) => row.includes('红纹刺鳅') && row.includes('80%'))).toBe(true);
+    expect(rows().some((row) => row.includes('鳇鱼') && row.includes('20%'))).toBe(true);
+    expect(rows().some((row) => row.includes('金翅雀鲷'))).toBe(false);
+
+    const unclassifiedBtn = dom.document.body
+      .elements('button')
+      .find((b) => b.getAttribute('data-habitat-option') === 'unclassified')!;
+    await React.act(async () => unclassifiedBtn.click());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain(UNKNOWN_FISH);
+    expect(rows()[0]).toContain('100%');
+  });
+
+  it('links Traditional Chinese variants and radiant-prefixed fish names to clickable handbook previews in overview', async () => {
+    fixture.fish = {
+      玫瑰斑馬魚: { count: 4, rarity: 'purple', last_caught_at: '2026-12-10T12:00:00+08:00' },
+      焕彩红纹刺鳅: { count: 3, radiant_count: 1, rarity: 'purple', last_caught_at: '2026-12-10T11:00:00+08:00' },
+      [UNKNOWN_FISH]: { count: 2, last_caught_at: '2026-12-09T12:00:00+08:00' },
+    };
+
+    const dom = await renderPage('zh-CN');
+    await React.act(async () => buttonByName(dom, '总览')!.click());
+
+    const tableButtons = dom.document.body.elements('tbody')[0].elements('button').map((b) => b.textContent);
+    expect(tableButtons.some((text) => text.includes('玫瑰斑馬魚'))).toBe(true);
+    expect(tableButtons.some((text) => text.includes('焕彩红纹刺鳅'))).toBe(true);
+    expect(tableButtons.some((text) => text.includes(UNKNOWN_FISH))).toBe(false);
   });
 });

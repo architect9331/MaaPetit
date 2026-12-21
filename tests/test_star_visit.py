@@ -222,6 +222,16 @@ def test_main_menu_to_multiplayer_to_use_tab():
     assert rt.click.call_args_list[-1].args == (552, 170)
 
 
+def home_screen(view, x=798):
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    template, mask = star._door_template()
+    door = cv2.resize(np.where(mask, template, np.uint8(235)), None, fx=view.horizontal_scale, fy=view.vertical_scale / .9)
+    h, w = door.shape
+    left = view.hud_x(x) - w // 2
+    frame[12:12+h, left:left+w] = cv2.cvtColor(door, cv2.COLOR_GRAY2BGR)
+    return frame
+
+
 @pytest.mark.parametrize("marker", ["回家", "phone"])
 @pytest.mark.parametrize("width", [1920, 2560])
 def test_visit_from_guest_hud_after_closing_nested_menus(marker, width):
@@ -231,18 +241,16 @@ def test_visit_from_guest_hud_after_closing_nested_menus(marker, width):
     blank = screen()
     rt.capture.side_effect = [overlay, phone, guest, loading, blank]
 
-    def find(pattern, *, frame, roi, anchor="auto", **kwargs):
-        if frame is guest and anchor == "hud" and roi == star._RETURN_HOME_ROI and pattern == marker == "回家":
-            return OCRHit(marker, (855, 60, 32, 18))
-        return None
+    if marker == "回家":
+        guest[:] = home_screen(viewport)
 
     def phone_labels(*, frame, **kwargs):
         hits = [OCRHit("Esc", (20, 5, 38, 20))]
-        if frame is guest:
+        if frame is guest and marker == "phone":
             hits.append(OCRHit("267 ms", (30, 65, 45, 15)))
         return hits
 
-    rt.find_text.side_effect = find
+    rt.find_text.return_value = None
     rt.ocr.side_effect = phone_labels
     assert star.open_panel(rt) is blank
     assert [c.args for c in rt.press_key.call_args_list] == [("menu",), ("menu",)]
@@ -327,14 +335,27 @@ def test_star_visit_unknown_prompt_times_out_without_input():
     rt.press_key.assert_not_called()
 
 
-@pytest.mark.parametrize("label", ["回家", "Return Home", "Go Home"])
-def test_star_visit_home_requires_two_consecutive_frames(label):
-    rt = Mock(stopped=False)
-    rt.capture.return_value = np.zeros_like(screen())
-    home = [OCRHit(label, (770, 55, 55, 24))]
-    rt.ocr.side_effect = [home, [], home, home]
+@pytest.mark.parametrize("size", [(1152, 720), (1920, 1080), (2560, 1080)])
+@pytest.mark.parametrize("x", [798, 868])
+def test_star_visit_home_requires_two_consecutive_frames(size, x):
+    view = GameViewport(size, 0, size[1])
+    rt = Mock(stopped=False, frame_viewport=view)
+    home = home_screen(view, x)
+    assert star.return_home_icon(rt, home)[0] == view.hud_x(x)
+    rt.capture.side_effect = [home, np.zeros_like(home), home, home]
+    rt.ocr.return_value = []
     assert star._wait_for_arrival(rt)
     assert rt.capture.call_count == 4
+    assert rt.ocr.call_count == 4
+    rt.press_key.assert_not_called()
+
+
+def test_old_home_icon_does_not_hide_visit_rejection():
+    rt = Mock(stopped=False)
+    rt.capture.return_value = home_screen(star.REFERENCE_VIEWPORT)
+    rt.ocr.side_effect = [[], [OCRHit("该星球正在建设中暂时无法拜访。", (445, 175, 250, 25))]]
+    assert not star._wait_for_arrival(rt)
+    assert rt.log.call_args.kwargs["kind"] == "failure"
     rt.press_key.assert_not_called()
 
 
@@ -351,14 +372,12 @@ def test_local_code_check_rejects_wrong_or_uncertain_characters():
         assert not star._matches_target(cells, "ABCD1234")
 
 
-def test_star_visit_home_adapts_to_ultrawide_viewport():
-    rt = Mock(stopped=False, frame_viewport=GameViewport((2560, 1080), 0, 1080))
-    rt.capture.return_value = np.zeros_like(screen())
-    home = [OCRHit("回家", (910, 55, 55, 24))]
-    rt.ocr.side_effect = [home, home]
-    assert star._wait_for_arrival(rt)
-    assert rt.capture.call_count == 2
-    rt.press_key.assert_not_called()
+def test_wrong_position_and_plain_orange_do_not_match():
+    rt = Mock(stopped=False)
+    frame = np.roll(home_screen(star.REFERENCE_VIEWPORT), 180, axis=0)
+    frame[20:65, 847:889] = (80, 180, 248)
+    assert star.return_home_icon(rt, frame) is None
+    assert star.return_home_icon(rt, home_screen(star.REFERENCE_VIEWPORT) // 2) is None
 
 
 def test_macos_visit_restores_private_pasteboard_before_submit():

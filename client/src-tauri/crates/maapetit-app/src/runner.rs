@@ -1,12 +1,11 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
-    delivery::{external_notifications, FishingMode, Summary},
+    delivery::{external_notifications, Summary},
     history::{Outcome, Run, RunEvidence, Trigger},
-    options::items,
     prepare::Saved,
     schedule, ContinuationPlan, RunPlan,
 };
-use maapetit_config::{AppConfigState, Snapshot};
+use maapetit_config::{AppConfigState, FishingScene, ProgressKind, Snapshot};
 use maapetit_maa::{self as maa, EventBus, MaaState};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -28,38 +27,6 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
     Outcome::Rejected
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProgressKind {
-    Fishing(FishingMode),
-    Tree,
-}
-
-fn unique_item<'a>(list: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
-    let mut matches = items(list).iter().filter(|item| item["id"] == id);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
-
-// Queue checkboxes govern future submissions. A manual run can start an unchecked task.
-fn tree_interval(task: &serde_json::Value) -> Option<Duration> {
-    let (toggle, input) = maapetit_config::progress_options(task)?;
-    if task["taskName"] != "tree_chopping" || toggle["value"] != true {
-        return None;
-    }
-    let minutes = match input {
-        None => 30,
-        Some(input) => {
-            let values = input["values"].as_object()?;
-            let raw = values.get("minutes").map_or(Some("30"), |v| v.as_str())?;
-            if raw.len() > 4 || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            raw.parse::<u64>().ok()?
-        }
-    };
-    Some(Duration::from_secs(minutes * 60))
-}
-
 type ProgressGuard = Box<dyn Fn(&Snapshot) -> bool + Send + Sync>;
 
 /// Timer identity and dispatch eligibility must observe the same task options.
@@ -79,14 +46,8 @@ impl ProgressInterval {
         {
             return None;
         }
-        let selected = unique_item(&data["instances"], instance)?;
-        let task = unique_item(&selected["tasks"], key)?;
-        let (kind, period) = if task["taskName"] == "tree_chopping" {
-            (ProgressKind::Tree, tree_interval(task)?)
-        } else {
-            let (mode, period) = FishingMode::interval(task)?;
-            (ProgressKind::Fishing(mode), period)
-        };
+        let task = maapetit_config::notification_task(data, instance, key)?;
+        let (kind, period) = maapetit_config::progress_interval(task)?;
         Some(Self {
             kind,
             period,
@@ -182,7 +143,7 @@ impl Runner {
                     return None;
                 }
             }
-            ProgressKind::Fishing(FishingMode::BazaarBridge) if native_id.is_none() => return None,
+            ProgressKind::Fishing(FishingScene::Bazaar) if native_id.is_none() => return None,
             _ => {}
         }
         *timer = previous;
@@ -422,12 +383,7 @@ impl Runner {
                     evidence.stopped |= group.stopped();
                     evidence.exit_requested |= group.exit_requested();
                     if group.expected() == ids.len() {
-                        let entries = [
-                            FishingMode::Coastal,
-                            FishingMode::InlandLake,
-                            FishingMode::BazaarBridge,
-                        ]
-                        .map(FishingMode::entry);
+                        let entries = FishingScene::ALL.map(FishingScene::entry);
                         match group.ids_for_entries(&entries) {
                             Some(found) => evidence.fishing_tasks.extend(found),
                             None => evidence.fishing_complete = false,
@@ -565,7 +521,7 @@ impl Runner {
                 Ok(evidence)
             }
         };
-        let record = run.finish_evidence(evidence_result.as_ref().map_err(|&outcome| outcome));
+        let record = run.finish(evidence_result.as_ref().map_err(|&outcome| outcome));
         let exit = evidence_result
             .as_ref()
             .is_ok_and(|evidence| evidence.exit_requested);
@@ -587,9 +543,9 @@ impl Runner {
         };
         drop(fishing);
         drop(active_reservation);
-        let outcome = record.outcome.preference();
+        let outcome = record.outcome;
         record.save(self.config.data()).await;
-        log::info!("Finished {id}: {outcome}");
+        log::info!("Finished {id}: {outcome:?}");
         maa::emit_state_changed(&self.events, id, "run-finished");
         if exit {
             self.events.emit(maa::CoreEvent::ExitAfterRun {
@@ -635,7 +591,26 @@ pub async fn unattended(
 ) {
     super::apply_capture_settings(&config);
     #[cfg(windows)]
-    maa.watch_uid_mask(&config);
+    {
+        maa.watch_uid_mask(&config);
+        // A change of the settings (from the desktop or the LAN WebUI) reaches the UID cover at
+        // once, so it never polls the switch while off.
+        let mut changes = events.subscribe();
+        let cover = Arc::downgrade(&maa);
+        tokio::spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match changes.recv().await {
+                    Ok(maa::CoreEvent::ConfigChanged { .. }) | Err(RecvError::Lagged(_)) => {
+                        let Some(cover) = cover.upgrade() else { break };
+                        cover.wake_uid_mask();
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
     let runner = Runner {
         config: config.clone(),
         maa,
@@ -677,6 +652,8 @@ pub async fn unattended(
     clock.await;
 }
 
+const PREPARATION_TIMEOUT: Duration = Duration::from_secs(1800);
+
 /// Reserve the run before the desktop or browser starts discovery and preparation.
 /// A dropped client cannot leave the host reserved indefinitely.
 pub async fn begin_manual(
@@ -686,7 +663,7 @@ pub async fn begin_manual(
     id: String,
 ) -> Result<String, String> {
     begin_manual_until(config, events, maa, id, |_| {
-        tokio::time::sleep(Duration::from_secs(1800))
+        tokio::time::sleep(PREPARATION_TIMEOUT)
     })
     .await
 }
@@ -699,7 +676,40 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
     id: String,
     expires: impl FnOnce(String) -> F + Send + 'static,
 ) -> Result<String, String> {
+    begin_preparation(config, events, maa, id, Trigger::Manual, expires, || {}).await
+}
+
+/// The desktop supplies the overrides but the host retains startup history and exit semantics.
+pub async fn begin_desktop_startup(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+    finished: impl FnOnce() + Send + 'static,
+) -> Result<String, String> {
+    begin_preparation(
+        config,
+        events,
+        maa,
+        id,
+        Trigger::Startup,
+        |_| tokio::time::sleep(PREPARATION_TIMEOUT),
+        finished,
+    )
+    .await
+}
+
+async fn begin_preparation<F: std::future::Future<Output = ()> + Send + 'static>(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+    trigger: Trigger,
+    expires: impl FnOnce(String) -> F + Send + 'static,
+    finished: impl FnOnce() + Send + 'static,
+) -> Result<String, String> {
     if id.trim().is_empty() {
+        finished();
         return Err("缺少实例".into());
     }
     let runner = Runner {
@@ -709,7 +719,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
     };
     let (ready, started) = tokio::sync::oneshot::channel();
     maa.runs.spawn(async move {
-        let run = Run::new(&id, Trigger::Manual);
+        let run = Run::new(&id, trigger);
         let active = run.active(None);
         let run_id = active.id.clone();
         let reservation = maa::Reservation::acquire(&runner.maa, &id, active, &runner.events)
@@ -719,6 +729,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
             Ok(pair) => pair,
             Err(error) => {
                 let _ = ready.send(Err(error));
+                finished();
                 return;
             }
         };
@@ -772,6 +783,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
             }
         };
         runner.report(&id, run, result, fishing).await;
+        finished();
     });
     started.await.map_err(|_| "启动准备中断".to_string())?
 }
@@ -840,11 +852,11 @@ mod tests {
     #[test]
     fn every_tree_route_uses_the_task_interval() {
         let mut task = json!({"taskName":"tree_chopping","enabled":true,"optionValues":{}});
-        assert_eq!(tree_interval(&task), None);
+        assert_eq!(maapetit_config::progress_interval(&task), None);
         task["optionValues"]["TreeChopping_IntervalNotify"] = json!({"value":true});
         for route in ["line", "low_angle_backward", "blind", "orchard_select"] {
             task["optionValues"]["TreeChopping_Route"] = json!({"value": route});
-            assert_eq!(tree_interval(&task), Some(Duration::from_secs(1800)));
+            assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(1800))));
         }
         for bad in [
             json!("0"),
@@ -857,14 +869,14 @@ mod tests {
         ] {
             task["optionValues"]["TreeChopping_IntervalMinutes"] =
                 json!({"values":{"minutes":bad}});
-            assert_eq!(tree_interval(&task), None);
+            assert_eq!(maapetit_config::progress_interval(&task), None);
         }
         task["optionValues"]["TreeChopping_IntervalMinutes"] = json!({"values":{"minutes":"9999"}});
-        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(599940))));
         task["enabled"] = json!(false);
-        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(599940))));
         task["optionValues"]["TreeChopping_IntervalNotify"]["value"] = json!(false);
-        assert_eq!(tree_interval(&task), None);
+        assert_eq!(maapetit_config::progress_interval(&task), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -905,12 +917,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn inland_progress_uses_its_own_deadline_and_never_bursts_after_sleep() {
         let coastal = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::Coastal),
+            kind: ProgressKind::Fishing(FishingScene::Coast),
             period: Duration::from_secs(60),
             revision: 0,
         };
         let inland = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::InlandLake),
+            kind: ProgressKind::Fishing(FishingScene::Pond),
             ..coastal
         };
         let mut timer = None;
@@ -959,9 +971,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fishing_restarts_after_edits_even_if_the_period_was_restored_between_polls() {
         for mode in [
-            FishingMode::Coastal,
-            FishingMode::InlandLake,
-            FishingMode::BazaarBridge,
+            FishingScene::Coast,
+            FishingScene::Pond,
+            FishingScene::Bazaar,
         ] {
             let mut timer = None;
             let mut tick = |revision, seconds| {
@@ -990,7 +1002,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bazaar_progress_runs_once_before_minute_35_and_restarts_with_the_native_task() {
         let interval = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::BazaarBridge),
+            kind: ProgressKind::Fishing(FishingScene::Bazaar),
             period: Duration::from_secs(30 * 60),
             revision: 0,
         };
@@ -1006,6 +1018,51 @@ mod tests {
         assert!(tick(8).is_none());
         tokio::time::advance(interval.period).await;
         assert!(tick(8).is_some());
+    }
+
+    #[tokio::test]
+    async fn desktop_startup_holds_one_reservation_and_finishes_after_history() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&dir, &dir));
+        let state = Arc::new(MaaState::default());
+        let events = Arc::new(EventBus::new(8));
+        let (send, mut done) = tokio::sync::oneshot::channel();
+        let history = dir.clone();
+        let run = begin_desktop_startup(&config, events.clone(), &state, "i".into(), move || {
+            let _ = send.send(crate::history::records(&history).unwrap());
+        })
+        .await
+        .unwrap();
+        // The competing launch must finish even though it never acquired a reservation.
+        let (rejected, rejected_done) = tokio::sync::oneshot::channel();
+        assert!(
+            begin_desktop_startup(&config, events.clone(), &state, "i".into(), move || {
+                let _ = rejected.send(());
+            })
+            .await
+            .is_err()
+        );
+        tokio::time::timeout(Duration::from_secs(5), rejected_done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(begin_manual(&config, events, &state, "i".into())
+            .await
+            .is_err());
+        assert!(matches!(
+            done.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        maa::request_stop(&state, "i", &run, maa::StopReason::PreparationCancelled).unwrap();
+        let records = tokio::time::timeout(Duration::from_secs(5), done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].run.id(), run);
+        assert!(matches!(records[0].run.trigger, Trigger::Startup));
+        assert_eq!(records[0].outcome, Outcome::Stopped);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
@@ -1097,14 +1154,14 @@ mod tests {
 
     #[tokio::test]
     async fn every_claim_in_a_large_minute_reaches_admission() {
-        use chrono::{Datelike, Local};
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = Arc::new(AppConfigState::open(&dir, &dir));
-        let now = Local::now();
-        let next = now + chrono::TimeDelta::minutes(1);
+        // This is an admission test. Every local minute must be eligible.
+        let times: Vec<_> = (0..1440)
+            .map(|minute| format!("{:02}:{:02}", minute / 60, minute % 60))
+            .collect();
         let policy = json!({"enabled":true,"name":"batch",
-            "weekdays":[now.weekday().num_days_from_sunday(),next.weekday().num_days_from_sunday()],
-            "times":[now.format("%H:%M").to_string(),next.format("%H:%M").to_string()]});
+            "weekdays":[0,1,2,3,4,5,6],"times":times});
         let instances: Vec<_> = (0..65)
             .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
             .collect();

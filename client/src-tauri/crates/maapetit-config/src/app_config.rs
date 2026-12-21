@@ -42,6 +42,9 @@ use ConfigRecoveryKind::{Reset, Restored};
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
     pub revision: u64,
+    /// Persisted positions in editor order. Omitted for a contiguous list.
+    #[serde(rename = "notificationChannelSlots", skip_serializing_if = "Option::is_none")]
+    notification_channel_slots: Option<Vec<usize>>,
     #[serde(flatten)]
     pub(crate) status: SecretLockStatus,
 }
@@ -88,6 +91,24 @@ impl Snapshot {
         self.notification.switch(key)
     }
 
+    /// An automatic delivery slot is not necessarily a command owner.
+    pub fn qq_command_channel(&self) -> Option<&Value> {
+        crate::notification_revisions::primary_qq(&self.value["settings"]["externalNotification"])
+            .map(|(_, channel)| channel)
+    }
+
+    pub fn qq_binding_revision(&self) -> u64 {
+        self.notification.primary_qq()
+    }
+
+    pub fn bot_query_revision(&self) -> u64 {
+        self.notification.query()
+    }
+
+    pub fn bot_control_revision(&self) -> u64 {
+        self.notification.control()
+    }
+
     pub fn bot_authorization_revision(&self) -> u64 {
         self.notification.bot_authorization()
     }
@@ -125,10 +146,36 @@ pub struct ConfigRecoveryNotice {
     pub backup_time: Option<String>,
 }
 
+/// Process-local identity of a single open configuration, independent of the
+/// data directory and revision. A weak reference cannot prolong the host lifetime.
+#[derive(Clone)]
+pub struct NotificationHost(std::sync::Weak<Mutex<Snapshot>>);
+
+impl NotificationHost {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl PartialEq for NotificationHost {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for NotificationHost {}
+
+impl std::hash::Hash for NotificationHost {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The allocation is reserved while any weak key exists.
+        std::ptr::hash(self.0.as_ptr(), state);
+    }
+}
+
 /// Read-only permission for one prepared recipient. Holding a queued operation
 /// must not keep its host (or its configuration) alive.
 pub struct NotificationGuard {
-    state: std::sync::Weak<Mutex<Snapshot>>,
+    host: NotificationHost,
     allowed: Box<dyn Fn(&Snapshot) -> bool + Send + Sync>,
 }
 
@@ -140,7 +187,7 @@ impl NotificationGuard {
         within_deadline: impl Fn() -> bool,
         mark: impl FnOnce() -> T,
     ) -> Option<T> {
-        let state = self.state.upgrade()?;
+        let state = self.host.0.upgrade()?;
         // Retry a concurrent save against the latest snapshot. An unrelated
         // edit (including a rename) must not invalidate the original recipient.
         while within_deadline() {
@@ -708,6 +755,7 @@ impl AppConfigState {
         };
         Ok(CommitReceipt {
             revision: next,
+            notification_channel_slots: crate::future_channels::visible_slots(&current.value),
             status,
         })
     }
@@ -751,12 +799,16 @@ impl AppConfigState {
         Ok(config)
     }
 
+    pub fn notification_host(&self) -> NotificationHost {
+        NotificationHost(Arc::downgrade(&self.config))
+    }
+
     pub fn notification_guard(
         &self,
         allowed: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> NotificationGuard {
         NotificationGuard {
-            state: Arc::downgrade(&self.config),
+            host: self.notification_host(),
             allowed: Box::new(allowed),
         }
     }

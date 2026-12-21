@@ -10,6 +10,7 @@ import {
   MAX_STAR_CODES_PER_PRICE_ALERT,
   MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
   persistVegetablePriceDispatch,
+  retryVegetablePriceSettlement,
   sanitizeAggregatorVegetablePriceSubscriptions,
   selectAggregatorVegetablePriceAlertBatch,
   saveAggregatorVegetablePriceSubscriptions,
@@ -321,13 +322,53 @@ it('keeps a price high after an uncertain send and restores the previous high af
     [{ id: 1, related_name: crop.crop, related_value: price }], now);
   saveAggregatorVegetablePriceSubscriptions([crop]);
   const first = prices(11);
+  let checks = 0;
+  const stale = vi.fn(async () => true);
+  expect(await persistVegetablePriceDispatch(first, 'stale', stale, () => ++checks === 1)).toBe(false);
+  expect(stale).not.toHaveBeenCalled();
+  expect(loadAggregatorVegetablePriceSubscriptions()[0].pendingRequestId).toBeUndefined();
   expect(first).toHaveLength(1);
-  expect(await persistVegetablePriceDispatch(first, 'one', async () => 'unconfirmed')).toBe(true);
+  expect(await persistVegetablePriceDispatch(first, 'one', async () => 'unconfirmed')).toBe('unconfirmed');
   expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
   expect(prices(11)).toHaveLength(0);
+  expect(findAggregatorVegetablePriceAlerts(loadAggregatorVegetablePriceSubscriptions(),
+    [{ id: 1, related_name: crop.crop, related_value: 11 }], now, 'gameta_us')).toHaveLength(1);
   const higher = prices(12);
   expect(higher).toHaveLength(1);
   expect(await persistVegetablePriceDispatch(higher, 'two', async () => false)).toBe(false);
   expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
   expect(prices(12)).toHaveLength(1);
+});
+
+it('keeps uncertain price alerts out of both the delivered and failed sets', async () => {
+  const subscriptions = [{ id: 'watch', crop: '小麦' }];
+  const now = Date.parse('2026-12-14T09:00:00+08:00');
+  const result = await dispatchAggregatorVegetablePriceSubscriptions(
+    subscriptions, now,
+    async () => ({
+      items: [{ id: 1, crops_data: '小麦:17' }],
+      windowKey: aggregatorWindowKey('vegetable_prices', now),
+    }),
+    async () => 'unconfirmed', () => 'message', () => subscriptions,
+  );
+  expect(result).toEqual({ delivered: [], hadFailures: false, hasMore: false, sendFailed: false, unconfirmed: true });
+});
+
+it('retries a declined price settlement after a storage failure without replacing a newer request', async () => {
+  let saved = JSON.stringify([{ id: 'price', crop: '小麦' }]);
+  const write = vi.fn((_key: string, value: string) => { saved = value; });
+  vi.stubGlobal('localStorage', { getItem: () => saved, setItem: write });
+  const now = Date.parse('2026-12-14T09:00:00+08:00');
+  const alerts = findAggregatorVegetablePriceAlerts(
+    loadAggregatorVegetablePriceSubscriptions(), [{ id: 1, crops_data: '小麦:18' }], now,
+  );
+  expect(await persistVegetablePriceDispatch(alerts, 'old', async () => {
+    write.mockImplementationOnce(() => { throw new Error('quota'); });
+    return false;
+  })).toBe(false);
+  expect(loadAggregatorVegetablePriceSubscriptions()[0].pendingRequestId).toBe('old');
+  const newer = { ...loadAggregatorVegetablePriceSubscriptions()[0], pendingRequestId: 'new', lastNotifiedPrice: 20 };
+  saved = JSON.stringify([newer]);
+  expect(retryVegetablePriceSettlement()).toBe(true);
+  expect(loadAggregatorVegetablePriceSubscriptions()).toEqual([newer]);
 });

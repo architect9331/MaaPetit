@@ -59,7 +59,8 @@ function credentialValue(value: string): string {
   return value.trim().replace(/^(?:Bearer|Basic)\s+/i, '');
 }
 
-export function notificationSecrets(configs: readonly ExternalNotificationConfig[]): string[] {
+// Feedback can include complete requests, serialized settings and isolated values.
+export function feedbackNotificationSecrets(configs: readonly ExternalNotificationConfig[]): string[] {
   const secrets = new Set<string>();
   for (const config of configs) {
     if (config.type === 'qqBot') {
@@ -70,15 +71,17 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       secrets.add(config.sendKey);
       continue;
     }
-    if (config.type === 'customWebhook') {
-      for (const line of config.headers?.split(/\r?\n/) ?? []) {
-        const colon = line.indexOf(':');
-        if (colon < 0) continue;
-        const name = line.slice(0, colon).trim();
-        const value = line.slice(colon + 1).trim();
-        if (isSensitiveName(name) || CREDENTIAL_VALUE.test(value)) {
-          secrets.add(credentialValue(value));
-        }
+    secrets.add(config.url);
+    secrets.add(config.headers);
+    secrets.add(config.body);
+    for (const line of config.headers?.split(/\r?\n/) ?? []) {
+      const colon = line.indexOf(':');
+      if (colon < 0) continue;
+      const name = line.slice(0, colon).trim();
+      const value = line.slice(colon + 1).trim();
+      secrets.add(value);
+      if (isSensitiveName(name) || CREDENTIAL_VALUE.test(value)) {
+        secrets.add(credentialValue(value));
       }
     }
     try {
@@ -93,6 +96,10 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
     } catch {
       // Invalid or incomplete templates can still be edited in settings.
     }
+  }
+  // Escaped quotes, backslashes and line breaks survive JSON serialization.
+  for (const secret of Array.from(secrets)) {
+    if (secret) secrets.add(JSON.stringify(secret).slice(1, -1));
   }
   return Array.from(secrets).filter(Boolean).sort((a, b) => b.length - a.length);
 }

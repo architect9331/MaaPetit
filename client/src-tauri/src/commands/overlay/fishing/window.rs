@@ -10,7 +10,7 @@ use super::super::{
 use super::{
     model::{
         begin_drag, cancel_drag, claim_coordinator, create_failed, created, desktop_anchor_request,
-        destroyed, finish_drag, may_focus_game, measure, shutdown, snapshot, sync,
+        destroyed, drag_id, finish_drag, may_focus_game, measure, shutdown, snapshot, sync,
         Effect::{Create, Destroy, Hide, Idle, Place},
         Plan, Poll, DEFAULT_HEIGHT_LOGICAL, DEFAULT_WIDTH_LOGICAL,
     },
@@ -26,7 +26,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent::Destroyed,
 };
 
-pub const OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
+pub const OVERLAY_WINDOW_LABEL: &str = super::super::FISHING_OVERLAY_WINDOW_LABEL;
 const OVERLAY_LAYOUT_EVENT: &str = "fishing-overlay-layout";
 static NEXT_SYNC_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -369,21 +369,72 @@ pub async fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// Tao posts WM_NCLBUTTONDOWN. startDragging can return before Windows even
+// enters the move loop. Never hold the overlay state lock across an await.
+#[cfg(windows)]
+async fn wait_for_drag_end(window: &WebviewWindow, id: u64) -> bool {
+    use std::time::Duration;
+    use winsafe::{co, GetAsyncKeyState, GetGUIThreadInfo, GetSystemMetrics, HWND};
+
+    let hwnd = match window.hwnd() {
+        // SAFETY: Tauri owns this HWND. We only query its thread and compare handles.
+        Ok(raw) => unsafe { HWND::from_ptr(raw.0) },
+        Err(_) => return false,
+    };
+    let (thread, _) = hwnd.GetWindowThreadProcessId();
+    if thread == 0 {
+        return false;
+    }
+    // GetAsyncKeyState uses physical buttons even when Windows swaps them.
+    let primary = if GetSystemMetrics(co::SM::SWAPBUTTON) != 0 {
+        co::VK::RBUTTON
+    } else {
+        co::VK::LBUTTON
+    };
+    let mut last_active = Instant::now();
+    while drag_id() == Some(id) {
+        let pressed = GetAsyncKeyState(primary);
+        let Ok(info) = GetGUIThreadInfo(thread) else {
+            return false;
+        };
+        if pressed || info.hwndMoveSize == hwnd {
+            last_active = Instant::now();
+        } else if info.hwndCapture != hwnd {
+            return true;
+        } else if last_active.elapsed() >= Duration::from_secs(2) {
+            // Capture can precede the move loop. If capture alone sticks after
+            // a failed start, abandon the gesture without saving a partial move.
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(16)).await;
+    }
+    false
+}
+
 /// 结束鼠标拖动：仅起止均属于同一生命周期的有效游戏锚点拖动才持久化游戏相对偏移；预览拖动仅保留临时偏移
 #[tauri::command]
 pub async fn fishing_overlay_finish_drag(
     app: AppHandle,
 ) -> Result<Option<FishingOverlayDragResult>, String> {
-    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        cancel_drag();
+    let Some(id) = drag_id() else {
         return Ok(None);
     };
+    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+        cancel_drag(id);
+        return Ok(None);
+    };
+
+    #[cfg(windows)]
+    if !wait_for_drag_end(&window, id).await {
+        cancel_drag(id);
+        return Ok(None);
+    }
 
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
     let (origin_x, origin_y) = match window_origin_px(&window) {
         Ok(pos) => pos,
         Err(err) => {
-            cancel_drag();
+            cancel_drag(id);
             return Err(err);
         }
     };
@@ -398,7 +449,7 @@ pub async fn fishing_overlay_finish_drag(
         .unwrap_or((origin_x, origin_y));
     let anchor_state = resolve_anchor_for_fishing(Some(&window), Some(drop_center));
 
-    let (persist_result, layout_event) = finish_drag(anchor_state, scale, (origin_x, origin_y));
+    let (persist_result, layout_event) = finish_drag(id, anchor_state, scale, (origin_x, origin_y));
     if let Some(event) = layout_event {
         let _ = window.emit(OVERLAY_LAYOUT_EVENT, &event);
     }

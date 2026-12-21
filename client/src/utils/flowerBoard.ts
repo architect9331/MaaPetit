@@ -1,4 +1,4 @@
-/** 种花看板与排阵计算器共用的库存和配方判定。 */
+/** 花卡片上的手头数量与排阵计算器共用的库存和配方判定。 */
 import {
   FLOWER_FAMILIES,
   FLOWER_RECIPES,
@@ -105,6 +105,12 @@ export function getParentStockUpdate(
   return { pending: pending === inventory ? null : pending, exceedsStockLimit: false };
 }
 
+/**
+ * 商店花不限量，没手填时按这么多株试算：两种商店花各 40 株的阵型约 11×11，放得进自动摆阵的
+ * 15×15；按数量上限（默认 99）试算会排出 18×18，摆不了。
+ */
+export const SHOP_FLOWER_TRIAL = 40;
+
 /** 输入区保留全部亲本，求解器只接收满足数量要求的配方和对应亲本。 */
 export function getInventoryLayoutInputs(
   recipes: readonly FlowerRecipe[],
@@ -120,8 +126,9 @@ export function getInventoryLayoutInputs(
   const missing: FlowerRecipe[] = [];
   const count = (family: FlowerFamilyId, color: FlowerColorId) => {
     const stock = inventory[flowerKey(family, color)] ?? 0;
-    const value = Math.min(limit, draft[color] ?? stock);
-    if (draft[color] === undefined && stock > limit) cappedStock.set(color, stock);
+    const value = Math.min(limit, draft[color] ?? (Number.isFinite(stock) ? stock : SHOP_FLOWER_TRIAL));
+    // 商店花是无限的，不算「库存超过上限」
+    if (draft[color] === undefined && stock > limit && Number.isFinite(stock)) cappedStock.set(color, stock);
     // 上限只约束试算，未手动修改的库存不能因截断而被写回。
     if (draft[color] !== undefined && draft[color] !== stock) editedCounts[color] = value;
     return value;

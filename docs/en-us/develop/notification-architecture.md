@@ -32,6 +32,8 @@ Bot command → Reply to the originating private chat
 > [!NOTE]
 > The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives Star Order reminders. Muting the chime affects only local sound.
 
+Optional automatic checks open the order list only between casts on inland and coastal fishing patrols. They reuse the controller capture and read Simplified or Traditional Chinese game text. Manual play keeps the hourly reminder. The filter compares base pay without express fees and requires an Accept button. Missing stock and hidden dishes do not exclude an order. The assistant never accepts orders. Results must return within 53 seconds of the hour. Delivery still uses the existing single-use 60-second grant. Up to four quiet periods use local device time. The bell lasts 60 seconds from display and returns as a static badge when the game regains focus.
+
 Two other entry points have their own delivery rules.
 
 - The `System Notification` and `Webhook` queue actions run at their position in the queue. `maapetit-maa/src/mxu_actions.rs` calls `notify_rust` or requests the configured URL with GET. Both retain the outcome semantics of queue actions.
