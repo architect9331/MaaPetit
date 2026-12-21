@@ -540,7 +540,9 @@ pub fn run() {
                             builder.data_directory(data_dir.join("cache").join("webview_data"));
                     }
                     // Windows 下移除系统标题栏（使用自定义标题栏）
-                    builder = builder.decorations(false).transparent(resize::supports_mica());
+                    // A transparent native window makes Tauri fill and present a full
+                    // software surface on every redraw. Only the WebView needs alpha for Mica.
+                    builder = builder.decorations(false).transparent(false);
                 }
                 #[cfg(target_os = "macos")]
                 {

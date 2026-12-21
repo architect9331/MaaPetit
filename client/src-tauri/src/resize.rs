@@ -27,13 +27,13 @@ pub(crate) fn set_main_canvas(
         return Ok(false);
     }
     if supports_mica() {
+        window.as_ref().set_background_color(Some(Color(0, 0, 0, 0)))?;
         let effect = if dark {
             Effect::MicaDark
         } else {
             Effect::MicaLight
         };
         window.set_effects(EffectsBuilder::new().effect(effect).build())?;
-        // set_background_color would also make WebView2 opaque, hiding the backdrop.
         return Ok(true);
     }
     *canvas.0.lock().unwrap() = Some(color);
