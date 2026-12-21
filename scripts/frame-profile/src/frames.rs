@@ -29,6 +29,8 @@ struct Pipeline {
 
 #[derive(Deserialize)]
 struct Present {
+    #[serde(rename = "SwapChainAddress")]
+    chain: String,
     #[serde(rename = "QPCTime")]
     qpc: f64,
     #[serde(rename = "Dropped")]
@@ -132,7 +134,8 @@ pub fn present_tracks(dir: &Path, run: &Run, out: &mut Timeline) -> Result<()> {
             out.span("PresentMon / Submission", p.time(), p.time(), "Displayed");
         }
     }
-    for t in dropped {
+    for p in dropped {
+        let t = p.time();
         if (run.start..=run.end).contains(&t) {
             out.span("PresentMon / Submission", t, t, "Dropped");
         }
@@ -152,7 +155,7 @@ pub fn present_tracks(dir: &Path, run: &Run, out: &mut Timeline) -> Result<()> {
 }
 /// Adjacent physical display reports, including those without a Chromium link.
 /// A missed refresh can reflect both skipped submissions and a change in queue time.
-fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) -> Result<()> {
+fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[Present]) -> Result<()> {
     let (Some(&(start, _)), Some(&(end, _))) = (run.inputs.first(), run.inputs.last()) else {
         return Ok(());
     };
@@ -161,6 +164,32 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) ->
         .filter(|p| (start..=end).contains(&p.display()))
         .collect();
     shown.sort_by_key(|p| p.display());
+    let mut chains = std::collections::BTreeMap::new();
+    for &p in &shown {
+        chains.entry(&p.chain).or_insert_with(Vec::new).push(p);
+    }
+    let mut separate = csv::Writer::from_path(dir.join("chain-intervals.csv"))?;
+    separate.write_record([
+        "chain",
+        "display_us",
+        "interval_us",
+        "dropped_between",
+        "max_present_gap_us",
+    ])?;
+    for (chain, events) in chains {
+        for pair in events.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let detail = submissions(a, b, dropped);
+            separate.serialize((
+                chain,
+                b.display(),
+                b.display() - a.display(),
+                detail.map(|d| d.0),
+                detail.map(|d| d.1),
+            ))?;
+        }
+    }
+    separate.flush()?;
     let mut out = csv::Writer::from_path(dir.join("intervals.csv"))?;
     out.write_record([
         "display_us",
@@ -168,6 +197,9 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) ->
         "present_spacing_us",
         "queue_delta_us",
         "dropped_between",
+        "previous_chain",
+        "chain",
+        "latest_requested_width_px",
     ])?;
     let mut groups = shown.chunk_by(|a, b| a.display() == b.display());
     let Some(mut prev) = groups.next() else {
@@ -177,14 +209,10 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) ->
         let gap = next[0].display() - prev[0].display();
         // Multiple swaps on one refresh cannot be assigned to one submission.
         let detail = match (prev, next) {
-            ([a], [b]) if b.time() > a.time() => {
+            ([a], [b]) => submissions(a, b, dropped).map(|(skipped, _)| {
                 let spacing = b.time() - a.time();
-                let skipped = dropped
-                    .iter()
-                    .filter(|&&t| a.time() < t && t < b.time())
-                    .count();
-                Some((spacing, gap - spacing, skipped))
-            }
+                (spacing, gap - spacing, skipped)
+            }),
             _ => None,
         };
         out.serialize((
@@ -193,6 +221,9 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) ->
             detail.map(|d| d.0),
             detail.map(|d| d.1),
             detail.map(|d| d.2),
+            unique(prev.iter().map(|p| &p.chain)),
+            unique(next.iter().map(|p| &p.chain)),
+            run.inputs[run.inputs.partition_point(|(t, _)| *t <= next[0].display()) - 1].1,
         ))?;
         prev = next;
     }
@@ -200,20 +231,31 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) ->
     Ok(())
 }
 
-fn load(path: &Path) -> Result<(Vec<Present>, Vec<i64>)> {
+fn submissions(a: &Present, b: &Present, dropped: &[Present]) -> Option<(usize, i64)> {
+    if a.chain != b.chain || a.time() >= b.time() {
+        return None;
+    }
+    let mut last = a.time();
+    let mut count = 0;
+    let mut longest = 0;
+    for p in dropped
+        .iter()
+        .filter(|p| p.chain == a.chain && a.time() < p.time() && p.time() < b.time())
+    {
+        longest = longest.max(p.time() - last);
+        last = p.time();
+        count += 1;
+    }
+    Some((count, longest.max(b.time() - last)))
+}
+
+fn load(path: &Path) -> Result<(Vec<Present>, Vec<Present>)> {
     let mut reader = csv::Reader::from_path(path)?;
     let rows: Vec<Present> = reader.deserialize().collect::<csv::Result<_>>()?;
-    let dropped = rows
-        .iter()
-        .filter(|p| p.dropped != 0)
-        .map(Present::time)
-        .collect();
-    Ok((
-        rows.into_iter()
-            .filter(|p| p.dropped == 0 && p.shown > 0.)
-            .collect(),
-        dropped,
-    ))
+    let (mut dropped, mut shown): (Vec<_>, Vec<_>) = rows.into_iter().partition(|p| p.dropped != 0);
+    dropped.sort_by_key(Present::time);
+    shown.retain(|p| p.shown > 0.);
+    Ok((shown, dropped))
 }
 
 pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
@@ -440,6 +482,23 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
 mod tests {
     use super::*;
     #[test]
+    fn interleaved_chains_do_not_mask_submission_gaps() {
+        let event = |chain: &str, ms: f64| Present {
+            chain: chain.into(),
+            qpc: ms / 1000.,
+            gpu: 0.,
+            shown: 1.,
+            active: 0.,
+            dropped: 0,
+        };
+        let a = event("a", 0.);
+        let b = event("a", 50.);
+        let drops = [event("b", 10.), event("a", 30.), event("b", 40.)];
+        assert_eq!(submissions(&a, &b, &drops), Some((1, 30_000)));
+        assert_eq!(submissions(&a, &event("b", 50.), &drops), None);
+        assert_eq!(submissions(&b, &a, &drops), None);
+    }
+    #[test]
     fn ambiguous_presents_are_excluded() {
         assert_eq!(unique([100, 101].into_iter()), None);
         assert_eq!(unique([100].into_iter()), Some(100));
@@ -448,6 +507,7 @@ mod tests {
     #[test]
     fn presentmon_v1_clock_has_seconds_and_millisecond_offsets() {
         let p = Present {
+            chain: "a".into(),
             qpc: 1036420.0303507,
             gpu: 1.0622,
             shown: 32.2576,

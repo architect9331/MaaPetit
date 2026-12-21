@@ -15,6 +15,10 @@ fn main() -> Result<()> {
             .context("usage: frame-profile OUTPUT SCENARIO [PORT]")?,
     );
     let action = args.next().context("missing scenario")?;
+    if action == "intervals" {
+        let run = serde_json::from_slice(&std::fs::read(dir.join("run.json"))?)?;
+        return frames::cadence(&dir, &run);
+    }
     if matches!(action.as_str(), "cadence" | "cadence60") {
         return capture::cadence(&dir, if action == "cadence60" { 1 } else { 4 }, false);
     }
