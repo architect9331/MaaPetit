@@ -36,6 +36,7 @@ from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_
 from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
+from maapetit.agent.fishing_stop import settled_reason
 from maapetit.agent.img_types import Frame
 from maapetit.paths import app_root
 
@@ -1542,6 +1543,7 @@ def upsert_fishing_session(
         "duration_secs": max(0, int(duration_secs or 0)),
         "status": str(status or "running"),
         "stop_reason": str(stop_reason or ""),
+        **(settled_reason(status, stop_reason) if ended_at and status != "running" else {}),
         "casts": max(0, int(casts or 0)),
         "catches": safe_catches,
         "gold_catches": max(0, int(gold_catches or 0)),

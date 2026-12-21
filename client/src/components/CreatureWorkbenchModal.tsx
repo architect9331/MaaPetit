@@ -1,4 +1,4 @@
-import { CollectionCheck } from './handbook/CollectionCheck';
+import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
@@ -799,17 +799,18 @@ export function CreatureWorkbenchModal({
                 </div>
               </div>
 
+              <CollectIconHint>{t('handbook.collectIconHint', { state: label('owned') })}</CollectIconHint>
+
               {visible.length ? (
                 inAlbum ? (
                   <CreatureAlbum detailed={albumMode === 'detailed'} visible={visible} owned={owned} onOpen={setId} onToggle={toggle} />
                 ) : layout === 'list' ? (
                   <div className="@container w-full" data-creature-list-stage="true">
-                    <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px_38px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px_40px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px_44px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
+                    <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
                       <span>{t('handbook.creatures')}</span>
                       <span>{label('habitat')}</span>
                       <span>{t('handbook.conditions')}</span>
                       <span className="text-right">{t('handbook.creatureColPrice')}</span>
-                      <span className="text-center">{label('owned')}</span>
                     </div>
                     <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
                       {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => {
@@ -823,22 +824,20 @@ export function CreatureWorkbenchModal({
                           <article
                             key={item.id}
                             data-creature-list-row={item.id}
-                            className="relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px_38px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px_40px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px_44px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5"
+                            className="relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5"
                           >
-                            <CollectionCheck
-                              checked={isOwned}
-                              label={`${t('handbook.markOwned')} · ${displayName}`}
-                              onToggle={() => toggle(item.id)}
-                              className="absolute -top-[7px] -right-[7px] z-10 @[940px]:hidden"
-                            />
-
                             <div className="flex items-start gap-4 @[940px]:gap-3 min-w-0">
-                              <div className={clsx(
-                                'w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 border inline-flex items-center justify-center overflow-hidden',
-                                creatureThumbClass(item.rank),
-                              )}>
+                              <CollectIcon
+                                checked={isOwned}
+                                label={`${t('handbook.markOwned')} · ${displayName}`}
+                                onToggle={() => toggle(item.id)}
+                                className={clsx(
+                                  'w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 border inline-flex items-center justify-center overflow-hidden',
+                                  creatureThumbClass(item.rank),
+                                )}
+                              >
                                 <HandbookItemIcon name={item.names['zh-CN']} size={64} className="!w-full !h-full" />
-                              </div>
+                              </CollectIcon>
                               <div className="flex-1 min-w-0 pt-[1px] flex flex-col gap-[5px]">
                                 <button
                                   type="button"
@@ -895,14 +894,6 @@ export function CreatureWorkbenchModal({
 
                             <div className="hidden @[940px]:block text-right text-body font-semibold text-text-primary tabular-nums whitespace-nowrap">
                               {item.price !== null ? t('handbook.coinsAmount', { price: item.price }) : '—'}
-                            </div>
-
-                            <div className="hidden @[940px]:flex items-center justify-end relative z-10">
-                              <CollectionCheck
-                                checked={isOwned}
-                                label={`${t('handbook.markOwned')} · ${displayName}`}
-                                onToggle={() => toggle(item.id)}
-                              />
                             </div>
 
                             <div className="mt-auto pt-1.5 flex @[940px]:hidden items-center justify-between gap-2 text-caption leading-4 text-text-muted tabular-nums">

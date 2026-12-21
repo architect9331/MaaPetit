@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { calculateCatchRatePct, type FishingStatsResponse } from '@/utils/fishingStats';
+import { calcCatchesPerHour, calculateCatchRatePct, type FishingStatsResponse } from '@/utils/fishingStats';
 import {
   buildSessionPairComparison,
   buildVersionComparison,
   compareAppVersionDesc,
+  computeWeightedAverageCph,
   extractComparableSessions,
   formatAppVersionTag,
   LEGACY_VERSION_KEY,
   normalizeAppVersionTag,
 } from '@/utils/fishingComparison';
 import { buildFishingOverlayViewModelForScope } from '@/utils/fishingOverlayStats';
+import rates from './fishingRates.json';
 
 function buildMultiVersionStats(): FishingStatsResponse {
   return {
@@ -232,6 +234,64 @@ describe('fishingComparison & single-session overlay scope', () => {
     expect(versions[1].deltaCphPctVsPrev).toBeCloseTo(-5.6, 1);
     expect(versions[2].deltaCphPctVsPrev).toBeNull();
   });
+});
+
+it.each(rates)('rounds %s catches in %s seconds to %s tenths per hour', (count, seconds, tenths) => {
+  expect(calcCatchesPerHour(count!, seconds ?? NaN)).toBe(tenths! / 10);
+});
+
+it('rounds the same half-tenth for the session, version, overall and overlay rates', () => {
+  const stats = buildMultiVersionStats();
+  const day = stats.stats.days['2026-12-16'];
+  const live = day.sessions!.find(s => s.status === 'running')!;
+  Object.assign(live, {
+    catches: 3, duration_secs: 192, casts: 4,
+    hourly: { '11': { catches: 3, active_secs: 192 } },
+  });
+  stats.stats.days = { '2026-12-16': { sessions: [live] } };
+  const sessions = extractComparableSessions(stats, { modeFilter: 'coastal' });
+  expect(sessions[0].cph).toBe(56.3);
+  expect(computeWeightedAverageCph(sessions)).toBe(56.3);
+  expect(buildVersionComparison(sessions)[0].avgCph).toBe(56.3);
+  const now = new Date('2026-12-16T11:05:00+08:00');
+  for (const scope of ['session', 'today'] as const) {
+    const vm = buildFishingOverlayViewModelForScope(stats, scope, now);
+    expect(vm.primaryModeCph).toBe(56.3);
+    expect(vm.hourlySlots[0].cph).toBe(56.3);
+    expect(vm.hourlySlots[0].estimatedCph).toBe(56.3);
+    expect(vm.curHour?.cph).toBe(56.3);
+    const later = buildFishingOverlayViewModelForScope(stats, scope, new Date('2026-12-16T12:05:00+08:00'));
+    expect(later.prevHour?.cph).toBe(56.3);
+    expect(later.curHour?.cph).toBe(scope === 'session' ? 56.3 : undefined);
+  }
+});
+
+it('orders the cumulative rate across midnight and respects historical sessions', () => {
+  const stats = buildMultiVersionStats();
+  const day = stats.stats.days['2026-12-16'];
+  const session = day.sessions!.find(s => s.status === 'running')!;
+  Object.assign(session, {
+    catches: 3, duration_secs: 192, casts: 4, status: 'completed',
+    hourly: { '00': { catches: 2, active_secs: 96 }, '23': { catches: 1, active_secs: 96 } },
+  });
+  stats.stats.days = { '2026-12-16': { sessions: [session] } };
+  const now = new Date('2026-12-17T00:10:00+08:00');
+  const vm = buildFishingOverlayViewModelForScope(stats, 'today', now);
+  expect(vm.hourlySlots.map(hour => hour.hour)).toEqual([23, 0]);
+  expect(vm.hourlySlots.map(hour => hour.estimatedCph)).toEqual([37.5, 56.3]);
+  expect(vm.prevHour?.cph).toBe(37.5);
+  expect(vm.curHour?.cph).toBe(75);
+  const past = buildFishingOverlayViewModelForScope(stats, 'session', new Date('2026-12-18T00:10:00+08:00'));
+  expect(past.hourlySlots.some(slot => slot.isCurrent)).toBe(false);
+  expect(past.prevHour).toBeNull();
+  expect(past.curHour?.cph).toBe(75);
+});
+
+it('does not construct big integers from invalid journal values', () => {
+  for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(calcCatchesPerHour(value, 60)).toBe(0);
+    expect(calcCatchesPerHour(3, value)).toBe(0);
+  }
 });
 
 describe('calculateCatchRatePct', () => {

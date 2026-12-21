@@ -1,6 +1,6 @@
 # Planning Workbenches
 
-The **Petit Planet · Quick Assist** panel on the right provides six handbook workbenches for flowers, crops, cooking, Neighbors, creatures, and Starsea exploration. The expanded sidebar has a two-row, three-column launcher; when the sidebar is collapsed, use the **Petit Planet Handbooks** menu in the top bar.
+The **Petit Planet · Quick Assist** panel on the right provides six handbook workbenches for flowers, crops, cooking, Neighbors, creatures, and Starsea exploration. The expanded sidebar has a two-row, three-column launcher; when the sidebar is collapsed, use the **Petit Planet Handbooks** menu in the top bar. On Neighbor, crop, creature and Starsea cards, a bright icon means met, planted, collected or visited and a grey one means not yet; click the icon to switch (the checkmark in the card's top right corner is gone).
 
 Handbook data and planning calculations work offline without a connected game window. Item icons reuse the existing icon cache; uncached icons may require a network connection, and unavailable images fall back to text or a symbol while the data remains readable. Switch between grid and list cards and click a card for its detail view. Press `Escape` in a detail view to return to the list, then press it again to close the workbench. Related entries can open the matching detail in another workbench, with only one workbench visible at a time.
 
@@ -105,7 +105,7 @@ After choosing dishes for proficiency or stamina, use [Auto-Cooking](cooking.md)
 
 Open **Neighbor Handbook** to browse ten Neighbors, switch between all, unmet, and met entries, search names, nicknames, or specialties, and use grid/list views or bulk marking for the current results.
 
-Details include gift preferences and tag previews, signature recipes, birthdays, schedules, best-friend outfits, level abilities, bond tasks, and growth rewards. Birthday countdowns use the local calendar date and identify birthdays happening today. Missing schedules are labeled as pending. Open a signature recipe in the cooking workbench, follow a friend relationship to another Neighbor, or open an encounter islet in Starsea exploration.
+Details include gift preferences and tag previews, signature recipes, birthdays, schedules, best-friend outfits, level abilities, bond tasks, and growth rewards. Click a gift tag card to see every item in that category. Fish, shore creatures, flowers, and dish tags come from the local handbook data. Furniture and clothing colors, materials, styles, subtypes (including headwear and glasses), and beetles come from a player-compiled BWIKI filter table, which is unofficial and may be incomplete; the list shows how many items it has (the BWIKI list plus the previews in the Neighbor data) next to the count recorded in the Neighbor data, which is also third-party data and unverified. Color tags also list flowers of the same color as a separate group marked as a guess. Tags without a reliable list (such as dolls, fridges, or bathtubs) keep showing only the preview. Birthday countdowns use the local calendar date and identify birthdays happening today. Missing schedules are labeled as pending. Open a signature recipe in the cooking workbench, follow a friend relationship to another Neighbor, or open an encounter islet in Starsea exploration.
 
 ## Creature Handbook
 

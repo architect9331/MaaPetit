@@ -1,15 +1,18 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, Plan, Target},
-    delivery_history::{self, Source},
+    automatic_targets::{notification, Plan},
+    delivery_history::Source,
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
 };
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, FishingScene};
 use maapetit_maa::TaskStatus;
 use serde_json::Value;
 
-use maapetit_config::FishingScene;
+mod automatic;
+pub(super) use automatic::AutomaticDelivery;
+#[cfg(test)]
+pub(super) use automatic::dispatch;
 
 struct FishingEvidence {
     run: String,
@@ -223,78 +226,27 @@ impl Summary {
         let Some(report) = self.report.as_ref() else {
             return;
         };
-        let recipients = plan.recipients();
-        delivery_history::track(
-            config,
-            uuid::Uuid::new_v4(),
-            self.source(),
-            self.run_id,
-            recipients.iter().map(|target| target.identity()),
-            async {
-                let snapshot = config.snapshot();
-                let stats = match self.result {
-                    Report::TreeChopping => None,
-                    _ => load(&self, config.data(), &notification(&snapshot)["delivery"]).await,
-                };
-                let current = config.snapshot();
-                let settings = &current.value["settings"];
-                let delivery = &notification(&current)["delivery"];
-                if !is_current(&current) {
-                    return Vec::new();
-                }
-                let targets = plan.resolve(config, &current, is_current);
-                if targets.is_empty() {
-                    return Vec::new();
-                }
-                let (title, body, qq_markdown) = report.render_delivery(
+        let stats = async {
+            let snapshot = config.snapshot();
+            match self.result {
+                Report::TreeChopping => None,
+                _ => load(&self, config.data(), &notification(&snapshot)["delivery"]).await,
+            }
+        };
+        AutomaticDelivery::new(plan, self.source(), self.run_id)
+            .submit(config, is_current, stats, |stats, snapshot, markdown| {
+                let delivery = &notification(snapshot)["delivery"];
+                report.render_delivery(
                     &chrono::Local,
-                    settings["language"].as_str(),
+                    snapshot.value["settings"]["language"].as_str(),
                     delivery["detailLevel"] != "compact",
                     delivery["includeFishingStats"] != false,
                     stats.as_ref(),
-                    targets.iter().any(|(target, _)| uses_qq_markdown(target)),
-                );
-                dispatch(targets, title, body, qq_markdown).await
-            },
-        )
-        .await;
+                    markdown,
+                )
+            })
+            .await;
     }
-}
-
-fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool {
-    target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
-}
-
-fn prepare_qq_markdown<'a>(
-    channels: impl IntoIterator<Item = &'a mut maapetit_notification::NotificationConfig>,
-    title: &str,
-    body: &str,
-    mut markdown: Option<String>,
-) {
-    for target in channels
-        .into_iter()
-        .filter(|target| uses_qq_markdown(target))
-    {
-        let rendered = markdown.get_or_insert_with(|| {
-            maapetit_notification::report_markdown(&format!("🔔 {title}"), body)
-        });
-        target.qq_markdown = Some(rendered.clone());
-    }
-}
-
-pub(super) async fn dispatch(
-    mut channels: Vec<Target>,
-    title: String,
-    body: String,
-    qq_markdown: Option<String>,
-) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    prepare_qq_markdown(
-        channels.iter_mut().map(|(target, _)| target),
-        &title,
-        &body,
-        qq_markdown,
-    );
-    maapetit_notification::send_automatic_notifications(channels, title, body).await
 }
 
 #[derive(Default)]
@@ -423,23 +375,18 @@ async fn deliver_catches(
     mut queue: tokio::sync::mpsc::Receiver<PendingCatch>,
 ) {
     while let Some(PendingCatch { plan, title, body }) = queue.recv().await {
-        let recipients = plan.recipients();
-        let targets = plan.resolve(config, &config.snapshot(), |_| true);
-        delivery_history::track(
-            config,
-            uuid::Uuid::new_v4(),
-            Source::RadiantCatch,
-            None,
-            recipients.iter().map(|target| target.identity()),
-            async {
-                // The radiant catch title already includes its own decoration.
-                let markdown = targets
-                    .iter()
-                    .any(|(target, _)| uses_qq_markdown(target))
-                    .then(|| maapetit_notification::report_markdown(&title, &body));
-                dispatch(targets, title, body, markdown).await
-            },
-        ).await;
+        AutomaticDelivery::new(plan, Source::RadiantCatch, None)
+            .submit(
+                config,
+                |_| true,
+                std::future::ready((title, body)),
+                |(title, body), _, markdown| {
+                    // Radiant titles already carry their own decoration.
+                    let qq = markdown.then(|| maapetit_notification::report_markdown(&title, &body));
+                    (title, body, qq)
+                },
+            )
+            .await;
     }
 }
 
@@ -448,35 +395,6 @@ mod tests {
     use super::*;
     use crate::history::{Run, Trigger};
     use serde_json::json;
-
-    #[test]
-    fn only_markdown_targets_receive_decorated_notices_once() {
-        let mut channels: Vec<maapetit_notification::NotificationConfig> =
-            serde_json::from_value(json!([
-                {"type":"qqBot","format":"markdown","id":"first"},
-                {"type":"qqBot","format":"markdown","id":"second"},
-                {"type":"qqBot","format":"plain","id":"plain"},
-                {"type":"customWebhook","id":"hook"}
-            ]))
-            .unwrap();
-        for (title, supplied, expected) in [
-            ("[Alert]", None, "**🔔 \\[Alert\\]**\n\nJob #1"),
-            (
-                "✨ Catch ✨",
-                Some(maapetit_notification::report_markdown("✨ Catch ✨", "Job #1")),
-                "**✨ Catch ✨**\n\nJob #1",
-            ),
-            ("Run", Some("**✅ Run**".to_string()), "**✅ Run**"),
-        ] {
-            prepare_qq_markdown(&mut channels, title, "Job #1", supplied);
-            for target in &channels[..2] {
-                assert_eq!(target.qq_markdown.as_deref(), Some(expected));
-            }
-            assert!(channels[2..]
-                .iter()
-                .all(|target| target.qq_markdown.is_none()));
-        }
-    }
 
     #[tokio::test]
     async fn headless_catches_deduplicate() {

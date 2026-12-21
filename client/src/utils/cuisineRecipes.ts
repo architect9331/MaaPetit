@@ -13,6 +13,7 @@ import recipeData from '@resource-data/cuisine_recipes.json';
 import { isVietnameseLanguage, localizedPackName, matchesHandbookQuery, vietnameseName } from './handbook';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale, type CookingLocaleTables } from './cuisineRecipesLocales';
 import {
+  JUICER_BANNED_TAGS,
   calculateRecipeMaterialCost,
   type RecipeSlotSelections,
   type SlotPriceDetail,
@@ -578,18 +579,12 @@ export function formatStaminaPerCoin(ratio: number): string {
   return ratio.toFixed(2);
 }
 
-const FISH_INGREDIENT_IDS: ReadonlySet<IngredientId> = new Set([
-  'any_fish',
-  'freshwater_fish',
-  'sea_fish',
-]);
-
-/** 判断某食材标签是否允许放入指定厨具（榨汁机排除鱼类，贝类/海鲜及其他厨具不受限） */
+/** 判断某食材标签是否允许放入指定厨具（榨汁机不收鱼类、肉和贝类以外的海鲜；「任意海鲜」不保证是贝类，也不算） */
 export function isIngredientAllowedForAppliance(
   id: IngredientId,
   appliance?: CookingApplianceId,
 ): boolean {
-  if (appliance === 'juicer' && FISH_INGREDIENT_IDS.has(id)) {
+  if (appliance === 'juicer' && JUICER_BANNED_TAGS.has(id)) {
     return false;
   }
   return true;

@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { Check, ChevronRight, Map as MapIcon, MapPin, X } from 'lucide-react';
-import { CollectionCheck } from './handbook/CollectionCheck';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
+import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { handbookName, isVietnameseLanguage, localizedItemName, neighborText } from '@/utils/handbook';
@@ -959,6 +959,10 @@ export function StarseaWorkbenchModal({
               </div>
             )}
 
+            {effectiveView !== 'map' && (
+              <CollectIconHint>{t('handbook.collectIconHint', { state: t('handbook.visited') })}</CollectIconHint>
+            )}
+
             {map && effectiveView === 'map' ? (
               <StarseaMap
                 map={map}
@@ -995,13 +999,6 @@ export function StarseaWorkbenchModal({
 
                     return (
                       <div key={item.id} className="relative @container min-w-0 flex flex-col">
-                        <CollectionCheck
-                          checked={isVisited}
-                          label={`${t('handbook.markVisited')} · ${displayName}`}
-                          onToggle={() => toggle(item.id)}
-                          className="absolute -top-[7px] -right-[7px] z-20"
-                        />
-
                         <article
                           data-starsea-card={item.id}
                           className={clsx(
@@ -1015,14 +1012,17 @@ export function StarseaWorkbenchModal({
                           }}
                         >
                           <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-                            <div
+                            <CollectIcon
+                              checked={isVisited}
+                              label={`${t('handbook.markVisited')} · ${displayName}`}
+                              onToggle={() => toggle(item.id)}
                               className={clsx(
                                 'w-[72px] h-[72px] rounded-panel p-1 border shrink-0 inline-flex items-center justify-center overflow-hidden',
                                 starseaThumbClass(item.plus, isHl),
                               )}
                             >
                               <HandbookItemIcon name={iconName} size={64} className="!bg-transparent" />
-                            </div>
+                            </CollectIcon>
                             <div className="flex-1 min-w-0 min-h-[72px] pt-[1px] flex flex-col gap-[5px]">
                               <button
                                 type="button"
@@ -1103,12 +1103,11 @@ export function StarseaWorkbenchModal({
                 </div>
               ) : (
                 <div className="@container w-full" data-starsea-list-stage="true">
-                  <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_110px_92px_38px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_124px_104px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_140px_116px_44px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
+                  <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_110px_92px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_124px_104px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_140px_116px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
                     <span>{t('handbook.starsea')}</span>
                     <span>{t('handbook.specialties')}</span>
                     <span className="text-right">{t('handbook.creatures')}</span>
                     <span className="text-right">{t('handbook.starseaColStatus')}</span>
-                    <span className="text-center">{t('handbook.visited')}</span>
                   </div>
                   <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
                     {visible.map((item) => {
@@ -1132,26 +1131,22 @@ export function StarseaWorkbenchModal({
                           key={item.id}
                           data-starsea-list-row={item.id}
                           className={clsx(
-                            'relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_110px_92px_38px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_124px_104px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_140px_116px_44px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5',
+                            'relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_110px_92px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_124px_104px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_140px_116px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5',
                             isHl && '!border-accent ring-1 ring-accent/35',
                           )}
                         >
-                          <CollectionCheck
-                            checked={isVisited}
-                            label={`${t('handbook.markVisited')} · ${displayName}`}
-                            onToggle={() => toggle(item.id)}
-                            className="absolute -top-[7px] -right-[7px] z-10 @[940px]:hidden"
-                          />
-
                           <div className="flex items-start gap-4 @[940px]:gap-3 min-w-0">
-                            <div
+                            <CollectIcon
+                              checked={isVisited}
+                              label={`${t('handbook.markVisited')} · ${displayName}`}
+                              onToggle={() => toggle(item.id)}
                               className={clsx(
                                 'w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 border inline-flex items-center justify-center overflow-hidden',
                                 starseaThumbClass(item.plus, isHl),
                               )}
                             >
                               <HandbookItemIcon name={iconName} size={64} className="!w-full !h-full !bg-transparent" />
-                            </div>
+                            </CollectIcon>
                             <div className="flex-1 min-w-0 pt-[1px] flex flex-col gap-[5px]">
                               <button
                                 type="button"
@@ -1229,14 +1224,6 @@ export function StarseaWorkbenchModal({
                             >
                               {isVisited ? t('handbook.visited') : t('handbook.notVisited')}
                             </span>
-                          </div>
-
-                          <div className="hidden @[940px]:flex items-center justify-end relative z-10">
-                            <CollectionCheck
-                              checked={isVisited}
-                              label={`${t('handbook.markVisited')} · ${displayName}`}
-                              onToggle={() => toggle(item.id)}
-                            />
                           </div>
 
                           <div className="mt-auto pt-1.5 flex @[940px]:hidden items-center justify-between gap-2 text-caption leading-4 text-text-secondary tabular-nums">
@@ -1451,28 +1438,31 @@ export function StarseaWorkbenchModal({
               />
             </>
           ) : (
-            <div className={effectiveView === 'grid' ? handbookGrid : 'space-y-2'}>
-              {visible.map((item) => (
-                <HandbookCard
-                  key={item.id}
-                  name={handbookName(item.names, locale)}
-                  icon={starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN']}
-                  layout={effectiveView === 'list' ? 'list' : 'grid'}
-                  badge={
-                    highlighted.has(item.id)
-                      ? t('handbook.highlightMap')
-                      : t(`handbook.labels.${item.type}`, { defaultValue: item.type })
-                  }
-                  subtitle={caughtLabel(item)}
-                  onOpen={() => setSelected(item.id)}
-                  mark={{
-                    checked: owned.has(item.id),
-                    label: `${t('handbook.markVisited')} · ${handbookName(item.names, locale)}`,
-                    onToggle: () => toggle(item.id),
-                  }}
-                />
-              ))}
-            </div>
+            <>
+              <CollectIconHint>{t('handbook.collectIconHint', { state: t('handbook.visited') })}</CollectIconHint>
+              <div className={effectiveView === 'grid' ? handbookGrid : 'space-y-2'}>
+                {visible.map((item) => (
+                  <HandbookCard
+                    key={item.id}
+                    name={handbookName(item.names, locale)}
+                    icon={starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN']}
+                    layout={effectiveView === 'list' ? 'list' : 'grid'}
+                    badge={
+                      highlighted.has(item.id)
+                        ? t('handbook.highlightMap')
+                        : t(`handbook.labels.${item.type}`, { defaultValue: item.type })
+                    }
+                    subtitle={caughtLabel(item)}
+                    onOpen={() => setSelected(item.id)}
+                    mark={{
+                      checked: owned.has(item.id),
+                      label: `${t('handbook.markVisited')} · ${handbookName(item.names, locale)}`,
+                      onToggle: () => toggle(item.id),
+                    }}
+                  />
+                ))}
+              </div>
+            </>
           ))}
         {!detailMode && !visible.length && (
           <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>
