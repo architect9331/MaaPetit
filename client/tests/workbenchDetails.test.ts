@@ -208,7 +208,7 @@ describe('workbench detail navigation', () => {
   it('marks shop flowers unlimited and searches their seed in the aggregator', async () => {
     const onSearchAggregator = vi.fn();
     await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose, onSearchAggregator }));
-    // 粉月季 is sold at Glenn's Market: its corner shows ∞ and has no stock to fill in.
+    // 粉月季 is sold at Glenn's Goods: its corner shows ∞ and has no stock to fill in.
     const card = dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'pink')!;
     const badge = card.elements('span').find((entry) => entry.getAttribute('data-flower-stock') === 'unlimited');
     expect(text(badge!)).toBe('∞');

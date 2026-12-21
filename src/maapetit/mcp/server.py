@@ -144,9 +144,11 @@ def handle(message):
             return text_result("工具参数 arguments 需要是 JSON 对象。", True)
         handler, _, properties, required = entry
         for key, value in arguments.items():
+            if key not in properties:
+                return text_result(f"工具 {name} 不支持参数 {key!r}，请通过 tools/list 查看可用参数。", True)
             if value is None and key not in required:
                 continue  # Optional arguments accept null as their default.
-            expected_type = properties.get(key, {}).get("type")
+            expected_type = properties[key].get("type")
             if expected_type == "string" and not isinstance(value, str):
                 return text_result(f"{key} 需要是字符串。", True)
             if expected_type == "integer" and (isinstance(value, bool) or not isinstance(value, int)):

@@ -1,7 +1,13 @@
 import { aggregatorWindowKey } from '@/market/listingRules';
 import { useAppStore } from '@/stores/appStore';
 
-export function captureMarketBatch(endpoint: 'shop_items' | 'vegetable_prices', checkedAt: number) {
+type MarketEndpoint = 'shop_items' | 'vegetable_prices';
+
+export function marketWindow(endpoint: MarketEndpoint, now = Date.now()) {
+  return useAppStore.getState().aggregatorSource + ':' + aggregatorWindowKey(endpoint, now);
+}
+
+export function captureMarketBatch(endpoint: MarketEndpoint, checkedAt: number) {
   const source = useAppStore.getState().aggregatorSource;
   const windowKey = aggregatorWindowKey(endpoint, checkedAt);
   let changed = false;
