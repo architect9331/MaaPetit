@@ -29,7 +29,7 @@ export function createFishingOverlayLoader(
   let settled: { day: string; preferred?: string } | undefined;
   let pairedScope: string | undefined;
   let journalTimer: ReturnType<typeof setTimeout> | undefined;
-  let target: SessionCommit['data'] | undefined;
+  let target: Pick<SessionCommit['data'], 'day_key' | 'session_id' | 'revision'> | undefined;
   const accept = commitCursor();
   let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -83,7 +83,8 @@ export function createFishingOverlayLoader(
 
   async function scopedRead(id: string, current: () => boolean) {
     const day = petitServerDayKey();
-    const wanted = target?.day_key === day ? target : undefined;
+    if (target?.day_key !== day) target = undefined;
+    const wanted = target;
     const first = await read(hint);
     if (!current()) return;
     // Keep the stopped run for late commits, not across a service day or
@@ -134,6 +135,11 @@ export function createFishingOverlayLoader(
     const old = runSession(previous?.stats.days[day]?.sessions, id);
     if (old?.session_id === entry.session_id && previous?.selected_key === found.selected_key &&
         (old.revision ?? 0) > (entry.revision ?? 0)) return;
+    // A poll can discover a new live session before its first notification.
+    // Bind settlement to that row without overwriting a newer in-flight hint.
+    if (target === wanted && entry.status === 'running' && entry.meta?.maa_run_id === id && entry.revision) {
+      target = { day_key: day, session_id: entry.session_id, revision: entry.revision };
+    }
     return found === first ? found : { ...found, accounts: first.accounts };
   }
 

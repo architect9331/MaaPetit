@@ -195,6 +195,44 @@ describe('committed snapshot recovery', () => {
     loader.invalidate();
   });
 
+  it.each([false, true])('keeps the recovered account through settlement (finish=%s)', async finish => {
+    const switched = 'coastal-1234567890';
+    let phase: 'initial' | 'switched' | 'stopped' = 'initial';
+    const publish = vi.fn();
+    const loader = createFishingOverlayLoader(async key => {
+      const ledger = fish(key === 'b' ? (phase === 'stopped' ? 104 : 103) : 101, key ?? 'a');
+      const entry = ledger.stats.days[day].sessions![0];
+      if (key === 'b') entry.session_id = switched;
+      if (phase === 'stopped' || (phase === 'switched' && key !== 'b')) entry.status = 'completed';
+      ledger.accounts.find(a => a.key === (phase === 'initial' ? 'a' : 'b'))!.updated_at = start;
+      return ledger;
+    }, publish);
+    loader.start(true, run);
+    await tick();
+    loader.committed(commit(101));
+    await tick();
+    phase = 'switched'; // No notification for the first catch on B.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(publish.mock.calls.at(-1)![0].selected_key).toBe('b');
+    phase = 'stopped';
+    loader.start(false);
+    await tick();
+    if (finish) {
+      const event = commit(104, 'fish', 'finish');
+      event.event_id = `${switched}:104`;
+      event.data.session_id = switched;
+      event.data.account_ref = 'acct-b';
+      loader.committed(event);
+      loader.notify(`${run}:acct-b:${day}:${switched}`);
+    }
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(publish.mock.calls.map(([res]) => res.selected_key)).toEqual(['a', 'b', 'b']);
+    expect(publish.mock.calls.at(-1)![0].stats.days[day].sessions[0]).toMatchObject({
+      session_id: switched, revision: 104, status: 'completed',
+    });
+    loader.invalidate();
+  });
+
   it('ignores another run’s paired hint without reading or delaying polling', async () => {
     const read = vi.fn(async () => fish(101));
     const loader = createFishingOverlayLoader(read, vi.fn());
