@@ -176,6 +176,21 @@ def match_pending_target(
     return matched, ""
 
 
+def reacquire_pending_target(
+    pending: PendingTurnTarget,
+    detected: list[FishShadow] | tuple[FishShadow, ...],
+    *,
+    now: float,
+) -> tuple[FishShadow | None, str]:
+    """Match the post-turn target in raw detections, not the cast-filtered list.
+
+    Skip zones and reach-envelope filters avoid repeating bad casts, but they
+    must not hide the fish whose fresh reach is about to be judged.  Reach
+    judgment runs after this identity match and owns the skip-zone decision.
+    """
+    return match_pending_target(pending, detected, now=now)
+
+
 def bearing_from_up_deg(
     x: float,
     y: float,

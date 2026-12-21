@@ -13,6 +13,7 @@ from maapetit.agent.cast_aim_forward_reach import (
     direction_for_point,
 )
 from maapetit.agent.coastal_vision import FishShadow
+from maapetit.agent.inland_fishing_vision import filter_castable_inland_fishes
 from maapetit.agent.inland_turn_reach import (
     InlandTurnReachGate,
     PendingTurnTarget,
@@ -21,6 +22,7 @@ from maapetit.agent.inland_turn_reach import (
     bearing_from_up_deg,
     idle_hud_checkable,
     match_pending_target,
+    reacquire_pending_target,
     safe_idle_for_turn,
     side_posture_key,
     turn_to_forward_view,
@@ -396,6 +398,23 @@ class TurnToForwardViewTests(unittest.TestCase):
         self.assertEqual(match_pending_target(pending, [make_fish(500.0, 300.0)], now=200.0)[1], "pending_expired")
         matched, reason = match_pending_target(pending, [make_fish(500.0, 300.0)], now=101.0)
         self.assertIsNotNone(matched)
+        self.assertEqual(reason, "")
+
+    def test_reacquire_pending_target_uses_raw_detection_not_cast_filtered(self) -> None:
+        target = make_fish(668.0, 204.0)
+        pending = PendingTurnTarget("right", target, 100.0)
+        self.assertEqual(
+            filter_castable_inland_fishes([target], skip_zones=[], now=50.0),
+            [target],
+        )
+        self.assertEqual(
+            filter_castable_inland_fishes(
+                [target], skip_zones=[(668.0, 204.0, 100.0)], now=50.0,
+            ),
+            [],
+        )
+        matched, reason = reacquire_pending_target(pending, [target], now=101.0)
+        self.assertIs(matched, target)
         self.assertEqual(reason, "")
 
 

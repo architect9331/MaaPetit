@@ -70,7 +70,7 @@ from maapetit.agent.inland_turn_reach import (
     fresh_turn_scan,
     idle_hud_checkable,
     make_forward_reach_store,
-    match_pending_target,
+    reacquire_pending_target,
     safe_idle_for_turn,
     side_posture_key,
     turn_to_forward_view,
@@ -1845,8 +1845,8 @@ def _run_inland_session(
                     castable = []
                     skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
                 else:
-                    fresh_target, lost_reason = match_pending_target(
-                        pending_turn, castable, now=now_t,
+                    fresh_target, lost_reason = reacquire_pending_target(
+                        pending_turn, detected, now=now_t,
                     )
                     if fresh_target is None:
                         turn_gate.note_skip_lost(lost_reason)
@@ -1905,6 +1905,8 @@ def _run_inland_session(
                             )
                             pending_turn = None
                             pending_ready_fish = fresh_target
+            if pending_ready_fish is not None:
+                castable = [pending_ready_fish]
             bank_ready: list[FishShadow] = []
             if pending_ready_fish is None and bank is not None and can_scan_fish and water_mask is not None:
                 careful = bank.anticipate(detected, now_t)
