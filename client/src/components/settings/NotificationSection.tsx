@@ -769,7 +769,14 @@ export function NotificationSection() {
         );
       })}
 
-      {show('notification.historyTitle') && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show('notification.historyTitle') && 'snapshot' in deliveryHistory && (
+        <>
+          {deliveryHistory.status === 'stale' && (
+            <p className="text-xs text-text-muted" role="status">{t('notification.historyStale')}</p>
+          )}
+          <NotificationHistory snapshot={deliveryHistory.snapshot} />
+        </>
+      )}
       {show('notification.historyTitle') && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
       {show('notification.historyTitle') && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
