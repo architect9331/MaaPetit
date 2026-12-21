@@ -1,0 +1,57 @@
+{
+  "option": {
+    "FlowerPicking_SunHours": {
+      "type": "input",
+      "advanced": true,
+      "label": "$option.FlowerPicking_SunHours.label",
+      "description": "$option.FlowerPicking_SunHours.description",
+      "inputs": [
+        {
+          "name": "sunrise",
+          "label": "$option.FlowerPicking_SunHours.input.sunrise.label",
+          "default": "07:00",
+          "placeholder": "07:00",
+          "verify": "^\\s*([01]?[0-9]|2[0-3])(:[0-5][0-9])?\\s*$",
+          "pattern_msg": "$option.FlowerPicking_SunHours.pattern_msg"
+        },
+        {
+          "name": "sunset",
+          "label": "$option.FlowerPicking_SunHours.input.sunset.label",
+          "default": "16:00",
+          "placeholder": "16:00",
+          "verify": "^\\s*([01]?[0-9]|2[0-3])(:[0-5][0-9])?\\s*$",
+          "pattern_msg": "$option.FlowerPicking_SunHours.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_FlowerPicking": {
+          "custom_action_param": {
+            "sunrise": "{sunrise}",
+            "sunset": "{sunset}"
+          }
+        }
+      }
+    }
+  },
+  "task": [
+    {
+      "name": "flower_picking",
+      "label": "$task.flower_picking.label",
+      "description": "$task.flower_picking.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_FlowerPicking",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "FlowerPicking_SunHours"
+      ]
+    }
+  ]
+}
