@@ -31,7 +31,10 @@ import numpy as np
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
-from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
+from maapetit.agent.ort_ctypes import (
+    DmlCacheKey, ManualDevice, OrtCtypesSession, _dml_enabled, create_ort_session, dml_cache_key,
+    record_cv_fallback,
+)
 from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 from maapetit.agent.time_budget import timed_fn
 
@@ -114,6 +117,7 @@ class _Cv2ModelNet:
 
     def run(self, blob: Frame) -> Frame:
         cold = self._cold.consume()
+        record_cv_fallback(self.model_id)
         with self._lock:
             return run_with_metrics(self.model_id, "cv2", lambda: self._forward(blob), cold=cold)
 
@@ -598,9 +602,9 @@ class ReticleClassifierAI:
 _SINGLETON_LOCK = threading.Lock()
 # Separate caches so changing the setting cannot reuse the other backend or
 # close a model that another task is still using.
-_FISH_DETECTORS: dict[bool, FishDetectorAI | None] = {}
-_COASTAL_SEGMENTERS: dict[bool, CoastalSegmenterAI | None] = {}
-_RETICLE_CLASSIFIERS: dict[bool, ReticleClassifierAI | None] = {}
+_FISH_DETECTORS: dict[DmlCacheKey, FishDetectorAI | None] = {}
+_COASTAL_SEGMENTERS: dict[DmlCacheKey, CoastalSegmenterAI | None] = {}
+_RETICLE_CLASSIFIERS: dict[DmlCacheKey, ReticleClassifierAI | None] = {}
 
 
 class _CachedModel(Protocol):
@@ -608,9 +612,14 @@ class _CachedModel(Protocol):
     def ready(self) -> bool: ...
 
 
-def _get_model[T: _CachedModel](cache: dict[bool, T | None], factory: Callable[[], T]) -> T | None:
-    use_dml = _dml_enabled()
+def _get_model[T: _CachedModel](cache: dict[DmlCacheKey, T | None], factory: Callable[[], T]) -> T | None:
+    use_dml = dml_cache_key(_dml_enabled())
     with _SINGLETON_LOCK:
+        # Bound manual caches to one task. Other live callers retain their own references.
+        if isinstance(use_dml, ManualDevice) and use_dml not in cache:
+            for key in list(cache):
+                if isinstance(key, ManualDevice):
+                    del cache[key]
         if use_dml in cache:
             cached = cache[use_dml]
             # Missing weights stay negatively cached. A failed runtime rebuild

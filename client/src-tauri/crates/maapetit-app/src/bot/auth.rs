@@ -1,90 +1,95 @@
-//! Authorization epoch for pending Bot requests.
-//!
-//! Comparing the full config revision would make an active-instance switch
-//! invalidate its own start result. The two direct source revisions only move
-//! when the command switch / QQ channels or the WeChat binding really change,
-//! so a rapid off→on cycle or rebind-back cannot revive old work even between
-//! two samples.
+//! A command retains the grant of its own source. Weixin rebinds cannot
+//! revoke QQ replies and an unrelated QQ edit cannot revoke Weixin replies.
 
-use std::sync::{LazyLock, Mutex};
+use maapetit_config::Snapshot;
 
-use maapetit_config::AppConfigState;
-
-#[derive(Clone, PartialEq, Eq)]
-struct AuthorizationSources {
-    bot: u64,
-    weixin: u64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Grant {
+    query: u64,
+    control: u64,
+    binding: Binding,
 }
 
-#[derive(Default)]
-struct AuthState {
-    sources: Option<AuthorizationSources>,
-    epoch: u64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    Qq(u64),
+    Weixin(u64),
 }
 
-static AUTH: LazyLock<Mutex<AuthState>> = LazyLock::new(|| Mutex::new(AuthState::default()));
-
-#[cfg(test)]
-static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-/// Serialize tests that mutate the process-wide authorization state.
-#[cfg(test)]
-pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    ClaimedReceipt,
+    Query,
+    Control,
 }
 
-fn sources(config: &AppConfigState) -> AuthorizationSources {
-    AuthorizationSources {
-        bot: config.snapshot().bot_authorization_revision(),
-        weixin: maapetit_notification::weixin::binding_epoch(),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Denial {
+    ControlDisabled,
+    QueryDisabled,
+    GrantChanged,
+    QqChanged,
+    WeixinChanged,
+}
+
+impl Denial {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::ControlDisabled => "Bot 远程启停控制已关闭",
+            Self::QueryDisabled => "Bot 指令查询已关闭",
+            Self::GrantChanged => "Bot 指令授权已变更",
+            Self::QqChanged => "QQ 机器人绑定已变更",
+            Self::WeixinChanged => "微信绑定已变更",
+        }
     }
 }
 
-fn advance(state: &mut AuthState, sources: AuthorizationSources) -> u64 {
-    if state.sources.as_ref() != Some(&sources) {
-        state.epoch = state.epoch.wrapping_add(1);
-        state.sources = Some(sources);
+impl Grant {
+    fn capture(snapshot: &Snapshot, binding: Binding) -> Self {
+        Self {
+            query: snapshot.bot_query_revision(),
+            control: snapshot.bot_control_revision(),
+            binding,
+        }
     }
-    state.epoch
-}
 
-/// Observe the latest authorization state and return its epoch.
-pub fn current_epoch(config: &AppConfigState) -> u64 {
-    let sources = sources(config);
-    let Ok(mut state) = AUTH.lock() else {
-        return 0;
-    };
-    advance(&mut state, sources)
+    pub(super) fn qq(snapshot: &Snapshot) -> Self {
+        Self::capture(snapshot, Binding::Qq(snapshot.qq_binding_revision()))
+    }
+
+    pub(super) fn weixin(snapshot: &Snapshot) -> Self {
+        Self::capture(snapshot, Binding::Weixin(maapetit_notification::weixin::binding_epoch()))
+    }
+
+    pub(super) fn retained(self, now: Self, purpose: Purpose) -> bool {
+        self.binding == now.binding
+            && match purpose {
+                Purpose::ClaimedReceipt => true,
+                Purpose::Query => self.query == now.query,
+                Purpose::Control => self.query == now.query && self.control == now.control,
+            }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn source(bot: u64, weixin: u64) -> AuthorizationSources {
-        AuthorizationSources { bot, weixin }
-    }
-
     #[test]
-    fn epoch_advances_on_monotonic_source_changes_even_without_intermediate_reads() {
-        let mut state = AuthState::default();
-        let first = advance(&mut state, source(0, 0));
-        assert_eq!(advance(&mut state, source(0, 0)), first);
-
-        // Off then on happened between two observations. The config revision
-        // is already 2, so the stored epoch from 0 must not be reused.
-        let after_off_on = advance(&mut state, source(2, 0));
-        assert_ne!(after_off_on, first);
-        let after_next_change = advance(&mut state, source(3, 0));
-        assert_ne!(after_next_change, after_off_on);
-
-        // An unrelated config save keeps the bot revision stable.
-        assert_eq!(advance(&mut state, source(3, 0)), after_next_change);
-
-        // WeChat rebind generations are independent and monotonic too.
-        let rebound = advance(&mut state, source(3, 1));
-        assert_ne!(rebound, after_off_on);
+    fn only_the_originating_session_can_reuse_a_grant() {
+        let original = Grant { query: 2, control: 3, binding: Binding::Weixin(1) };
+        let rebound = Grant { binding: Binding::Weixin(2), ..original };
+        let qq = Grant { binding: Binding::Qq(1), ..original };
+        let another_control = Grant { control: 4, ..original };
+        assert!(!original.retained(rebound, Purpose::Query));
+        assert!(!original.retained(qq, Purpose::Query));
+        assert!(original.retained(another_control, Purpose::Query));
+        assert!(!original.retained(another_control, Purpose::Control));
+        let reenabled = Grant { query: 5, ..original };
+        assert!(!original.retained(reenabled, Purpose::Query));
+        assert!(!original.retained(reenabled, Purpose::Control));
+        let all_disabled = Grant { control: 5, ..reenabled };
+        assert!(original.retained(all_disabled, Purpose::ClaimedReceipt));
+        assert!(!original.retained(rebound, Purpose::ClaimedReceipt));
     }
 }

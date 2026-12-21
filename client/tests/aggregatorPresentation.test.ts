@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AggregatorPage from '../src/components/AggregatorPage';
 import { marketItemName } from '../src/components/aggregator/aggregatorLocale';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
-import { getItemDisplayPrice } from '../src/components/aggregator/aggregatorUtils';
+import { getItemDisplayPrice, getVegetableReportTarget } from '../src/components/aggregator/aggregatorUtils';
 import { mergeVegetablePlayers } from '../src/services/aggregatorService';
 import type { AggregatorItem } from '../src/market/contract';
 
@@ -210,4 +210,10 @@ describe('Market theme integration', () => {
       await i18n.changeLanguage(prevLang);
     }
   });
+});
+
+it('names vegetable listings using crops_data with related_name and caller fallback', () => {
+  expect(getVegetableReportTarget({ id: '1', crops_data: '[{"crop":"草莓","price":150},{"crop":"水稻","price":10}]' }, '未命名')).toBe('草莓、水稻');
+  expect(getVegetableReportTarget({ id: '2', related_name: '胡萝卜' }, '未命名')).toBe('胡萝卜');
+  expect(getVegetableReportTarget({ id: '3', crops_data: 'invalid' }, '未命名')).toBe('未命名');
 });

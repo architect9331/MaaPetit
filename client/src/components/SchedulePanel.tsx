@@ -21,6 +21,7 @@ import { ModalPortal } from './ui/Modal';
 import { SwitchButton } from './FormControls';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ScheduleReset } from './ScheduleReset';
+import { resolveSchedulePanel, type SchedulePanelTarget } from './toolbar/schedule';
 import { SelectDropdown, isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
 import { MobileSheet } from './shell/MobileSheet';
 
@@ -331,39 +332,33 @@ export function ScheduleQuickPopover({
 }
 
 interface SchedulePanelProps {
-  instanceId: string;
+  target: SchedulePanelTarget;
   onClose: () => void;
-  /** When set (desktop 02e flow), opens Artideck hairline single-policy editor modal. */
-  editingPolicyId?: string | 'new' | null;
 }
 
 /** Artideck 02e single-policy hairline edit modal */
-function SinglePolicyEditorModal({
-  instanceId,
-  editingPolicyId,
-  onClose,
-}: {
-  instanceId: string;
-  editingPolicyId: string | 'new';
-  onClose: () => void;
-}) {
+function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
   const { t } = useTranslation();
-  const { instances, updateInstance, confirmBeforeDelete } = useAppStore();
-  const instance = instances.find((i) => i.id === instanceId);
-  const policies = instance?.schedulePolicies || [];
-  const existing =
-    editingPolicyId === 'new' ? null : policies.find((p) => p.id === editingPolicyId) ?? null;
+  const { getActiveInstance, updateInstance, confirmBeforeDelete } = useAppStore();
+  const instance = getActiveInstance();
+  const panel = resolveSchedulePanel(instance, target);
+  const existing = panel?.existing;
 
   const [name, setName] = useState(
-    existing ? existing.name : `${t('schedule.defaultPolicyName')} ${policies.length + 1}`,
+    existing ? existing.name : `${t('schedule.defaultPolicyName')} ${(panel?.policies.length ?? 0) + 1}`,
   );
   const [weekdays, setWeekdays] = useState<number[]>(
     existing ? [...existing.weekdays] : [1, 2, 3, 4, 5],
   );
   const [times, setTimes] = useState<string[]>(existing ? [...existing.times] : ['06:15']);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  if (!panel) return null;
 
   const handleSave = () => {
+    // A sync can remove the target while the editor or its confirmation is open.
+    const current = resolveSchedulePanel(getActiveInstance(), target);
+    if (!current) return onClose();
+    const { policies, existing } = current;
     const cleanName = name.trim() || t('schedule.defaultPolicyName');
     const nextPolicy: SchedulePolicy = {
       id: existing ? existing.id : generateId(),
@@ -375,17 +370,15 @@ function SinglePolicyEditorModal({
     const nextList = existing
       ? policies.map((p) => (p.id === existing.id ? nextPolicy : p))
       : [...policies, nextPolicy];
-    updateInstance(instanceId, { schedulePolicies: nextList });
+    updateInstance(target.instanceId, { schedulePolicies: nextList });
     onClose();
   };
 
   const performDelete = () => {
-    if (!existing) {
-      onClose();
-      return;
-    }
-    updateInstance(instanceId, {
-      schedulePolicies: policies.filter((p) => p.id !== existing.id),
+    const current = resolveSchedulePanel(getActiveInstance(), target);
+    if (!current?.existing) return onClose();
+    updateInstance(target.instanceId, {
+      schedulePolicies: current.policies.filter((p) => p.id !== target.editingPolicyId),
     });
     onClose();
   };
@@ -698,15 +691,9 @@ function SchedulePolicyListModal({
   );
 }
 
-export function SchedulePanel({ instanceId, onClose, editingPolicyId }: SchedulePanelProps) {
-  if (editingPolicyId) {
-    return (
-      <SinglePolicyEditorModal
-        instanceId={instanceId}
-        editingPolicyId={editingPolicyId}
-        onClose={onClose}
-      />
-    );
+export function SchedulePanel({ target, onClose }: SchedulePanelProps) {
+  if (target.editingPolicyId !== undefined) {
+    return <SinglePolicyEditorModal target={target} onClose={onClose} />;
   }
-  return <SchedulePolicyListModal instanceId={instanceId} onClose={onClose} />;
+  return <SchedulePolicyListModal instanceId={target.instanceId} onClose={onClose} />;
 }

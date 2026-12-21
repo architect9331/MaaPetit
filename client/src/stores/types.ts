@@ -531,7 +531,8 @@ export interface AppState {
   explorationEnabled: boolean;
   setExplorationEnabledPreference: (enabled: boolean) => void;
   explorationSettings: import('@/types/exploration').ExplorationSettings;
-  setExplorationFeature: (key: keyof import('@/types/exploration').ExplorationSettings, enabled: boolean) => void;
+  setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature | 'starOrderMuted', enabled: boolean) => void;
+  setStarOrderOptions: (value: import('@/types/exploration').StarOrderOptions) => void;
   setTcpCompatMode: (enabled: boolean) => void;
 
   /** Web 服务器是否启用（默认 true，重启生效） */

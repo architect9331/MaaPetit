@@ -101,6 +101,8 @@ async fn desktop_is_local_revocable_and_independent() {
         .unwrap();
     assert!(!subscription_notification_available(&config));
     desktop::settings(Some(true), false).unwrap();
+    assert!(desktop::current(&desktop::automatic().unwrap()));
+    assert!(!desktop::current(&desktop::sample()));
     let batch = maapetit_notification::send_external_notifications_v2(
         vec![imported()],
         "private-title".into(),
@@ -156,6 +158,15 @@ async fn desktop_is_local_revocable_and_independent() {
     assert!(!desktop::settings(None, false).unwrap().0);
     assert!(desktop::automatic().is_none());
     server.abort();
-    let history = serde_json::to_string(&notification_delivery_history(&config)).unwrap();
-    assert!(history.contains("systemNotification") && !history.contains("private-"));
+    let history = serde_json::to_value(notification_delivery_history(&config)).unwrap();
+    let automatic = history["automatic"].as_array().unwrap();
+    for (entry, desktop_status) in [(&automatic[0], "not_attempted"), (&automatic[1], "failed")] {
+        let channels = entry["channels"].as_array().unwrap();
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0]["type"], "customWebhook");
+        assert_eq!(channels[0]["status"], "accepted");
+        assert_eq!(channels[1]["type"], "systemNotification");
+        assert_eq!(channels[1]["status"], desktop_status);
+    }
+    assert!(!history.to_string().contains("private-"));
 }

@@ -541,7 +541,7 @@ class KnockOptionWiringTests(unittest.TestCase):
         self.assertIn("InlandLakeFishing_KnockSound", task["option"])
         option = fishing_cfg["option"]["InlandLakeFishing_KnockSound"]
         self.assertEqual(option["type"], "switch")
-        self.assertEqual(option["default_case"], "No")
+        self.assertEqual(option["default_case"], "Yes")
         for case, expected in (("Yes", True), ("No", False)):
             case_cfg = next(c for c in option["cases"] if c["name"] == case)
             override = case_cfg["pipeline_override"]["MaaPetit_InlandLakeFishing"]["custom_action_param"]
@@ -581,7 +581,7 @@ class KnockOptionWiringTests(unittest.TestCase):
             (root / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8")
         )
         default = pipeline["MaaPetit_InlandLakeFishing"]["custom_action_param"]
-        self.assertIs(default["knock_sound_gate"], False)
+        self.assertIs(default["knock_sound_gate"], True)
         self.assertEqual(default["knock_silence_seconds"], 8.0)
         # The runtime fallback constant must match the UI/pipeline default.
         self.assertEqual(fa.KNOCK_SILENCE_SECONDS, 8.0)

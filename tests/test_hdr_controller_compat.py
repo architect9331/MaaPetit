@@ -62,7 +62,7 @@ class TestHdrControllerInfoCompat(unittest.TestCase):
         )
         with (
             mock.patch.object(ctypes, "WinDLL", return_value=fake_dll, create=True),
-            mock.patch("os.name", "nt"),
+            mock.patch("maapetit.agent.navigation.controller.os", SimpleNamespace(name="nt")),
             mock.patch.dict(
                 "sys.modules",
                 {"maa.define": SimpleNamespace(MaaWin32ScreencapMethodEnum=fake_win32_enum)},
@@ -84,7 +84,7 @@ class TestHdrControllerInfoCompat(unittest.TestCase):
         )
         rt_invalid = SimpleNamespace(controller=SimpleNamespace(info={"type": "custom"}))
         with (
-            mock.patch("os.name", "nt"),
+            mock.patch.object(sg_mod, "os", SimpleNamespace(name="nt")),
             mock.patch.object(ctypes, "WinDLL", return_value=fake_u32, create=True),
         ):
             # CustomController with valid hwnd MUST query IsWindow (returns False when closed).
@@ -95,6 +95,9 @@ class TestHdrControllerInfoCompat(unittest.TestCase):
             self.assertTrue(sg_mod._is_hwnd_alive(rt_invalid))
             fake_u32.IsWindow.assert_not_called()
 
+    # Keep pathlib on the host OS when the action wrapper resolves its profiling paths.
+    @mock.patch.object(cg_mod, "os", SimpleNamespace(name="nt"))
+    @mock.patch.object(cg_mod, "sys", SimpleNamespace(platform="win32"))
     def test_close_game_accepts_custom_proxy_and_skips_invalid_custom(self) -> None:
         action = cg_mod.CloseGameAction()
         argv = SimpleNamespace(node_name="MaaPetit_CloseGame", custom_action_param="{}")
@@ -104,10 +107,7 @@ class TestHdrControllerInfoCompat(unittest.TestCase):
             controller=SimpleNamespace(info={"type": "custom", "hwnd": 0}),
             log=logs_bad.append,
         )
-        with (
-            mock.patch("os.name", "nt"),
-            mock.patch.object(cg_mod, "Runtime", return_value=rt_bad),
-        ):
+        with mock.patch.object(cg_mod, "Runtime", return_value=rt_bad):
             self.assertTrue(action.run(SimpleNamespace(), argv))
         self.assertTrue(any("跳过关闭" in m for m in logs_bad))
 
@@ -121,7 +121,6 @@ class TestHdrControllerInfoCompat(unittest.TestCase):
             log=logs_ok.append,
         )
         with (
-            mock.patch("os.name", "nt"),
             mock.patch.object(cg_mod, "Runtime", return_value=rt_ok),
             mock.patch.object(
                 ctypes,

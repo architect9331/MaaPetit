@@ -1,4 +1,4 @@
-"""Offline unit tests for Glen Shop daily fish record loading, planner, and action safety."""
+"""Offline unit tests for Glenn's Goods daily fish record loading, planner, and action safety."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

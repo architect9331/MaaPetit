@@ -507,6 +507,7 @@ def collect_dependency_licenses(output: Path):
 CLIENT_EMBEDDED_INPUTS = (
     "build/update-mirrors.json",
     "resource/data/diagnostic_images.json",
+    "src/maapetit/agent/no_catch_minutes.json",
 )
 
 

@@ -8,7 +8,7 @@ Click `+` on the top bar to create a tab from a built-in preset:
 
 | Preset Tab | Default Tasks Included | Typical Use |
 | --- | --- | --- |
-| **Daily Claims** | `Claim Mailbox`, `Event Center Check-In & Rewards`, `Claim Loomi Footprints`, `Claim Encyclopedia`, plus `Close Game` (unchecked by default) | One-click daily check-ins after the `06:00` server reset |
+| **Daily Claims** | `Claim Mailbox`, `Event Center Check-In & Rewards`, `Claim Loomix Footprints`, `Claim Omnidex Rewards`, plus `Close Game` (unchecked by default) | One-click daily check-ins after the `06:00` server reset |
 | **Pond Auto-Fishing** | `Pond Auto-Fishing` | Follow a [white line along the pond bank](pond-fishing.md) and cast at fish shadows |
 | **Auto-Cooking** | `Auto-Cooking` | Cook common ingredients in batches at a stove |
 | **Coastal Patrol Fishing** | `Coastal Patrol Auto-Fishing` | Hands-free shoreline patrol along home-planet or island beaches |
@@ -72,13 +72,13 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 ## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings → Startup & General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings → Startup & General**.
-- For run reports, fishing alerts, subscriptions and bot permissions, see [Notifications and Troubleshooting](../notifications.md).
+- Run reports, progress updates and subscriptions share the five targets in [Notifications](../notifications.md). Choose QQ, WeChat, ServerChan Max, a custom webhook or the Windows desktop. System notifications and Webhook GET actions in the task queue run independently at their queue positions.
 - **[Auto tree chopping interval notifications](tree-chopping.md)** are off by default. Enable automatic notifications and configure a channel, then set the interval in each task’s advanced options (default 30 minutes). Use **Open task** beside the numbered entry in notification settings to edit tasks with the same name. Reports show elapsed time and the task’s cumulative progress independently of fishing statistics.
 
 
 ## Feature Guides
 
-- [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
+- [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
 - [Auto-Fishing](fishing.md): Coastal Patrol, Pond Auto-Fishing, and Bazaar Bridge fishing modes, golden-rim filters, radiant catch tracking, and safe auto-eat.
 - [Pond Auto-Fishing](pond-fishing.md): Pondside white-line patrol track layout, closed-loop best practices, options, and troubleshooting.
 - [Auto-Cooking](cooking.md): Batch stovetop cooking with configurable ingredient quality ranges and confirmation handling.

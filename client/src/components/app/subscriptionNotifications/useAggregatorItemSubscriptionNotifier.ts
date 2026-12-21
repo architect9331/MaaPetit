@@ -1,10 +1,7 @@
-import { useEffect, useRef } from 'react';
-import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
+import { useMarketPolling, type MarketPolicy } from './useMarketPolling';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';
-import { isTauri } from '@/utils/paths';
-import { useAppStore } from '@/stores/appStore';
 
 import {
   buildAggregatorReminderItemText,
@@ -15,106 +12,64 @@ import {
 } from '@/aggregator/aggregatorItemSubscriptions';
 import { expandLocalizedMarketSearch, marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 import { isGametaSource } from '@/components/aggregator/aggregatorUtils';
-import { loggers } from '@/utils/logger';
 
-const CHECK_INTERVAL_MS = 30_000;
-const RETRY_INTERVAL_MS = 5 * 60_000;
+const shopping: MarketPolicy<ReturnType<typeof loadAggregatorItemSubscriptions>> = {
+  kind: 'shopping',
+  intervalMs: 30_000,
+  due(now) {
+    if (!retryShoppingSettlement()) return;
+    const items = loadAggregatorItemSubscriptions();
+    if (items.some(item => !item.sentAt && item.remindAt <= now)) return items;
+  },
+  async run(subscriptions, { source, checkedAt, current, requestId, submit }) {
+    const external = isGametaSource(source);
+    const result = await dispatchDueAggregatorItemSubscriptions(
+      subscriptions,
+      checkedAt,
+      async (itemName) => {
+        if (!current()) return [];
+        const search = external
+          ? expandLocalizedMarketSearch(itemName, i18n.language)
+          : (resolvePrimaryChineseSearch(itemName, i18n.language) || itemName);
+        const response = await aggregatorFetch<AggregatorListData>({
+          endpoint: 'shop_items',
+          search,
+          page: 1,
+          limit: 50,
+          ...(external ? { source } : {}),
+        });
+        if (!current() || response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
+          throw new Error('Shop item data is stale');
+        }
+        return response.data.items ?? [];
+      },
+      (content, items) => persistShoppingDispatch(items, requestId, Date.now(),
+        () => submit(i18n.t('aggregator.subscriptions.notificationTitle'), content), current),
+      (itemName, listings) => {
+        const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+        return buildAggregatorReminderItemText(itemName, listings, {
+          noListings: i18n.t('aggregator.subscriptions.notificationNoListings'),
+          noStarCodes: i18n.t('aggregator.subscriptions.notificationNoStarCodes'),
+          starCodes: i18n.t('aggregator.subscriptions.notificationStarCodes'),
+          formatItemName: (name) => marketItemName(name, i18n.language),
+          resolveCanonical: (token) => resolvePrimaryChineseSearch(token, i18n.language),
+          listSeparator: isCjkLang ? '、' : ', ',
+        });
+      },
+      (items) => {
+        if (!current()) return [];
+        const latest = loadAggregatorItemSubscriptions();
+        return items.filter((snapshot) => latest.some((item) =>
+          item.id === snapshot.id && item.itemName === snapshot.itemName
+            && item.remindAt === snapshot.remindAt && !item.sentAt
+            && item.remindAt <= Date.now(),
+        ));
+      },
+    );
+    return result.retryIds.length ? 'retry' : 'done';
+  },
+};
 
 export function useAggregatorItemSubscriptionNotifier(): void {
-  const running = useRef(false);
-  const retryAt = useRef(0);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-
-    const checkSubscriptions = async () => {
-      if (!active || running.current || Date.now() < retryAt.current) return;
-
-      if (!retryShoppingSettlement()) return;
-      const subscriptions = loadAggregatorItemSubscriptions();
-      if (!subscriptions.some((item) => !item.sentAt && item.remindAt <= Date.now())) return;
-
-      running.current = true;
-      let notification: Awaited<ReturnType<typeof beginSubscriptionNotification>> = null;
-      try {
-        notification = await beginSubscriptionNotification('shopping');
-        if (!notification || !active) return;
-        const plan = notification;
-        const source = useAppStore.getState().aggregatorSource;
-        const external = isGametaSource(source);
-        const result = await dispatchDueAggregatorItemSubscriptions(
-          subscriptions,
-          Date.now(),
-          async (itemName) => {
-            const search = external
-              ? expandLocalizedMarketSearch(itemName, i18n.language)
-              : (resolvePrimaryChineseSearch(itemName, i18n.language) || itemName);
-            const response = await aggregatorFetch<AggregatorListData>({
-              endpoint: 'shop_items',
-              search,
-              page: 1,
-              limit: 50,
-              ...(external ? { source } : {}),
-            });
-            if (response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
-              throw new Error('Shop item data is stale');
-            }
-            return response.data.items ?? [];
-          },
-          (content, items) => active
-            ? persistShoppingDispatch(items, plan.requestId, Date.now(), () =>
-              plan.submit(i18n.t('aggregator.subscriptions.notificationTitle'), content).then(({ outcome }) =>
-                outcome === 'unconfirmed' ? outcome : outcome === 'accepted'))
-            : Promise.resolve(false),
-          (itemName, listings) => {
-            const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
-            return buildAggregatorReminderItemText(itemName, listings, {
-              noListings: i18n.t('aggregator.subscriptions.notificationNoListings'),
-              noStarCodes: i18n.t('aggregator.subscriptions.notificationNoStarCodes'),
-              starCodes: i18n.t('aggregator.subscriptions.notificationStarCodes'),
-              formatItemName: (name) => marketItemName(name, i18n.language),
-              resolveCanonical: (token) => resolvePrimaryChineseSearch(token, i18n.language),
-              listSeparator: isCjkLang ? '、' : ', ',
-            });
-          },
-          (items) => {
-            const current = loadAggregatorItemSubscriptions();
-            return items.filter((snapshot) => current.some((item) =>
-              item.id === snapshot.id && item.remindAt === snapshot.remindAt && !item.sentAt
-                && item.remindAt <= Date.now(),
-            ));
-          },
-        );
-
-        retryAt.current = result.retryIds.length ? Date.now() + RETRY_INTERVAL_MS : 0;
-      } catch (error) {
-        retryAt.current = Date.now() + RETRY_INTERVAL_MS;
-        loggers.app.warn('聚合站购物提醒暂时无法发送:', error);
-      } finally {
-        try {
-          await notification?.cancel();
-        } catch (error) {
-          loggers.app.warn('聚合站通知计划暂时无法释放:', error);
-        } finally {
-          running.current = false;
-        }
-      }
-    };
-
-    const onWake = () => { void checkSubscriptions(); };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void checkSubscriptions();
-    };
-    void checkSubscriptions();
-    const timer = window.setInterval(() => void checkSubscriptions(), CHECK_INTERVAL_MS);
-    window.addEventListener('focus', onWake);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', onWake);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, []);
+  useMarketPolling(shopping);
 }

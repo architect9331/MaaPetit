@@ -1,7 +1,17 @@
-//! One desktop UID cover for the host's exclusive task reservation, including preparation.
+//! One desktop UID cover over the game window: the one a task holds (including preparation),
+//! or, with no task running, the game window found on the desktop, so the UID stays covered
+//! the whole time the game is open. It is a solid colour or a mosaic (`uid_mask_style`), as
+//! the settings ask.
+use super::toolkit::first_desktop_window;
 use super::types::{ControllerConfig, MaaState};
+use super::uid_mask_style::{
+    cover_style, mosaic_grid, mosaic_tiles, CoverStyle, Rgb, BLACK, GAME_CLASS_REGEX,
+    GAME_WINDOW_REGEX,
+};
 use maapetit_config::AppConfigState;
+use regex::Regex;
 use std::{
+    cell::RefCell,
     sync::{mpsc, Arc, LazyLock},
     time::{Duration, Instant},
 };
@@ -10,7 +20,12 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
-        Graphics::Gdi::{ClientToScreen, GetStockObject, BLACK_BRUSH, HBRUSH},
+        Graphics::Gdi::{
+            BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
+            DeleteDC, DeleteObject, EndPaint, FillRect, GetDC, GetPixel, GetStockObject,
+            InvalidateRect, ReleaseDC, SelectObject, SetDCBrushColor, BLACK_BRUSH, CLR_INVALID,
+            DC_BRUSH, HBRUSH, HDC, PAINTSTRUCT, SRCCOPY,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -23,6 +38,13 @@ const FRAME: Duration = Duration::from_millis(32);
 // Resident Assist checks for the end of a queue once a second. Keep the same
 // popup while it hands off the window or resumes after a short queue.
 const HANDOFF: Duration = Duration::from_millis(1500);
+// How often the mosaic looks again at the colours beside the cover: every frame, so it follows
+// the scene without a visible lag (a few pixels copied off the screen each time).
+const MOSAIC_SAMPLE: Duration = FRAME;
+// The mosaic's colours are read this far outside the cover, never inside it.
+const EDGE_GAP: i32 = 3;
+// With no task running, how often to look for the game window on the desktop.
+const GAME_SEARCH: Duration = Duration::from_secs(1);
 
 fn enabled(config: &serde_json::Value) -> bool {
     config["globalOptionValues"]["TaskUidMask"]["value"]
@@ -45,6 +67,7 @@ impl MaaState {
                 // SAFETY: DPI awareness and the message queue belong to this dedicated thread.
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
                 let mut mask = Mask::default();
+                let mut game = GameFinder::default();
                 let mut last_error = None;
                 loop {
                     let Some(state) = state.upgrade() else { break };
@@ -54,11 +77,19 @@ impl MaaState {
                     if state.runs.is_closed() {
                         break;
                     }
-                    let show = enabled(&config.snapshot().value);
-                    let target = state.uid_target(show);
+                    let snapshot = config.snapshot();
+                    let show = enabled(&snapshot.value);
+                    let style = cover_style(&snapshot.value);
+                    drop(snapshot);
+                    let target = match state.uid_target(show) {
+                        // No task holds the game: cover it wherever it is open on the desktop.
+                        Target::Idle if show => {
+                            game.find(Instant::now()).map_or(Target::Idle, Target::Game)
+                        }
+                        target => target,
+                    };
                     let mut delay = FRAME;
                     if !show {
-                        delay = Duration::from_millis(200);
                         mask = Mask::default();
                         last_error = None;
                     } else if let Err(error) = mask.sync(target, Instant::now()) {
@@ -67,13 +98,22 @@ impl MaaState {
                             log::warn!("Cannot display UID cover: {error}");
                         }
                         mask = Mask::default();
-                    } else if target != Target::Busy {
-                        last_error = None;
+                    } else {
+                        mask.paint(style, Instant::now());
+                        if target != Target::Busy {
+                            last_error = None;
+                        }
                     }
                     // Do not keep the host or its configuration lock file alive while asleep.
                     drop(state);
                     drop(config);
-                    if mask.window.is_some() {
+                    if !show {
+                        // The cover is off: sleep until the settings change (every save wakes
+                        // the cover) or a task starts.
+                        if rx.recv().is_err() {
+                            break;
+                        }
+                    } else if mask.window.is_some() {
                         // A window thread must service synchronous messages even between frames.
                         // SAFETY: No kernel handles, only this thread's message queue.
                         unsafe {
@@ -86,7 +126,11 @@ impl MaaState {
                         }
                         pump_messages();
                     } else if target == Target::Idle {
-                        if rx.recv().is_err() {
+                        // The game is not open: look for it again a second later, or at a task's
+                        // start or a change of the settings.
+                        if let Err(mpsc::RecvTimeoutError::Disconnected) =
+                            rx.recv_timeout(GAME_SEARCH)
+                        {
                             break;
                         }
                     } else if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(delay)
@@ -100,7 +144,7 @@ impl MaaState {
         }
     }
 
-    pub(super) fn wake_uid_mask(&self) {
+    pub fn wake_uid_mask(&self) {
         if let Some(tx) = self.uid_mask.get() {
             // Coalesce notifications. The worker always reads the latest reservation.
             let _ = tx.try_send(());
@@ -133,6 +177,44 @@ impl MaaState {
         } else {
             Target::Preparing
         }
+    }
+}
+
+/// The game window on the desktop, for when no task holds it: kept while it lives, otherwise
+/// looked for at most once per `GAME_SEARCH`.
+#[derive(Default)]
+struct GameFinder {
+    handle: Option<u64>,
+    searched: Option<Instant>,
+}
+
+impl GameFinder {
+    fn find(&mut self, now: Instant) -> Option<u64> {
+        if let Some(handle) = self.handle {
+            // SAFETY: IsWindow accepts stale handles, including a game closed since.
+            if unsafe { IsWindow(Some(HWND(handle as _))) }.as_bool() {
+                return Some(handle);
+            }
+            self.handle = None;
+        }
+        if self
+            .searched
+            .is_some_and(|at| now.duration_since(at) < GAME_SEARCH)
+        {
+            return None;
+        }
+        self.searched = Some(now);
+        // The patterns are compiled once, not on every search.
+        static GAME: LazyLock<Option<(Regex, Regex)>> = LazyLock::new(|| {
+            Some((
+                Regex::new(GAME_CLASS_REGEX).ok()?,
+                Regex::new(GAME_WINDOW_REGEX).ok()?,
+            ))
+        });
+        self.handle = GAME
+            .as_ref()
+            .and_then(|(class, window)| first_desktop_window(class, window));
+        self.handle
     }
 }
 
@@ -192,6 +274,127 @@ impl Mask {
         }
         Ok(())
     }
+
+    /// Give the shown cover the style the settings ask for.
+    fn paint(&mut self, style: CoverStyle, now: Instant) {
+        if let Some(window) = &mut self.window {
+            window.refresh(style, now);
+        }
+    }
+}
+
+/// What the cover paints, read by `window_proc` on the cover's own thread.
+#[derive(Default)]
+struct Paint {
+    style: CoverStyle,
+    columns: usize,
+    rows: usize,
+    tiles: Vec<Rgb>,
+}
+
+thread_local! {
+    static PAINT: RefCell<Paint> = RefCell::new(Paint::default());
+}
+
+fn colorref([red, green, blue]: Rgb) -> COLORREF {
+    COLORREF(u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16)
+}
+
+/// Fill the cover's client area: one colour, or the mosaic's tiles.
+fn paint(hwnd: HWND, hdc: HDC) {
+    let mut area = RECT::default();
+    // SAFETY: Our own window and a local RECT.
+    if unsafe { GetClientRect(hwnd, &mut area) }.is_err() {
+        return;
+    }
+    // The DC's own brush takes each colour in turn: no brush is made or deleted per tile.
+    // SAFETY: A stock object, never deleted.
+    let brush = HBRUSH(unsafe { GetStockObject(DC_BRUSH) }.0);
+    let fill = |rect: &RECT, color: Rgb| {
+        // SAFETY: This paint's DC, and the stock DC brush.
+        unsafe {
+            if SetDCBrushColor(hdc, colorref(color)).0 != CLR_INVALID {
+                FillRect(hdc, rect, brush);
+            }
+        }
+    };
+    PAINT.with_borrow(|paint| match paint.style {
+        CoverStyle::Solid(color) => fill(&area, color),
+        CoverStyle::Mosaic
+            if paint.tiles.len() != paint.columns * paint.rows || paint.tiles.is_empty() =>
+        {
+            fill(&area, BLACK)
+        }
+        CoverStyle::Mosaic => {
+            let (width, height) = (area.right - area.left, area.bottom - area.top);
+            let (columns, rows) = (paint.columns as i32, paint.rows as i32);
+            for (index, &color) in paint.tiles.iter().enumerate() {
+                let (column, row) = (index as i32 % columns, index as i32 / columns);
+                let tile = RECT {
+                    left: area.left + width * column / columns,
+                    top: area.top + height * row / rows,
+                    right: area.left + width * (column + 1) / columns,
+                    bottom: area.top + height * (row + 1) / rows,
+                };
+                fill(&tile, color);
+            }
+        }
+    });
+}
+
+/// Colours just left of the cover, one per mosaic row, read off the screen `EDGE_GAP` pixels
+/// outside its `bounds`: never a pixel under the cover, nor the key hints just above it.
+fn sample_edges(bounds: (i32, i32, i32, i32), rows: usize) -> Option<Vec<Rgb>> {
+    let (x, y, _, height) = bounds;
+    let (copy_width, copy_height) = (EDGE_GAP + 1, height);
+    // SAFETY: Every DC and bitmap made here is released here; only the screen is read.
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, copy_width, copy_height);
+        let mut edge = None;
+        if !memory.is_invalid() && !bitmap.is_invalid() {
+            let previous = SelectObject(memory, bitmap.into());
+            // The copy starts one pixel further left, so its column 1 is EDGE_GAP left of it.
+            if BitBlt(
+                memory,
+                0,
+                0,
+                copy_width,
+                copy_height,
+                Some(screen),
+                x - EDGE_GAP - 1,
+                y,
+                SRCCOPY,
+            )
+            .is_ok()
+            {
+                let pixel = |px: i32, py: i32| {
+                    let value = GetPixel(memory, px, py).0;
+                    (value != CLR_INVALID).then_some([
+                        (value & 0xff) as u8,
+                        (value >> 8 & 0xff) as u8,
+                        (value >> 16 & 0xff) as u8,
+                    ])
+                };
+                edge = (0..rows as i32)
+                    .map(|row| pixel(1, (2 * row + 1) * height / (2 * rows as i32)))
+                    .collect();
+            }
+            let _ = SelectObject(memory, previous);
+        }
+        if !bitmap.is_invalid() {
+            let _ = DeleteObject(bitmap.into());
+        }
+        if !memory.is_invalid() {
+            let _ = DeleteDC(memory);
+        }
+        ReleaseDC(None, screen);
+        edge
+    }
 }
 
 fn pump_messages() {
@@ -213,13 +416,18 @@ fn visible_above(game: HWND) -> Result<Option<HWND>> {
     // SAFETY: The destination is a local RECT, and the game may close at any time.
     unsafe { GetWindowRect(game, &mut area)? };
     let mut current = game;
-    // Bound the walk in case the Z order changes under us.
-    for _ in 0..512 {
+    // Bound even a constantly changing Z order by the session's USER handle limit.
+    // A stable desktop can have thousands of hidden windows above the game.
+    let mut checkpoint = game;
+    for step in 1u32..=65_536 {
         // SAFETY: These window queries accept handles from other processes.
         unsafe {
             let Ok(next) = GetWindow(current, GW_HWNDPREV) else {
                 return Ok(None);
             };
+            if next == game || next == checkpoint {
+                break;
+            }
             let mut rect = RECT::default();
             if IsWindowVisible(next).as_bool()
                 && !IsIconic(next).as_bool()
@@ -230,6 +438,11 @@ fn visible_above(game: HWND) -> Result<Option<HWND>> {
                 && rect.bottom > area.top
             {
                 return Ok(Some(next));
+            }
+            // Brent's cycle detection: check progressively longer stretches
+            // without allocating or making additional Win32 calls per frame.
+            if step.is_power_of_two() {
+                checkpoint = next;
             }
             current = next;
         }
@@ -243,11 +456,30 @@ struct Window {
     game: HWND,
     hwnd: HWND,
     bounds: Option<(i32, i32, i32, i32)>,
+    style: Option<CoverStyle>,
+    // When and where the mosaic last read the colours around the cover.
+    sampled: Option<(Instant, (i32, i32, i32, i32))>,
 }
 
 // The windows crate wraps DefWindowProcW in a Rust ABI function.
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, w, l) }
+    match msg {
+        // WM_PAINT fills every pixel: skip the class brush, which would flash black first.
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            // SAFETY: Our own window, painted on its own thread with a local PAINTSTRUCT.
+            unsafe {
+                let hdc = BeginPaint(hwnd, &mut ps);
+                if !hdc.is_invalid() {
+                    paint(hwnd, hdc);
+                }
+                let _ = EndPaint(hwnd, &ps);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, w, l) },
+    }
 }
 
 impl Window {
@@ -287,10 +519,15 @@ impl Window {
                 Some(GetModuleHandleW(None)?.into()),
                 None,
             )?;
+            // A new cover paints black until it reads the settings: never a previous cover's
+            // tiles (the paint state belongs to this thread, not to the window).
+            PAINT.with_borrow_mut(|paint| *paint = Paint::default());
             let window = Self {
                 game,
                 hwnd,
                 bounds: None,
+                style: None,
+                sampled: None,
             };
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
             Ok(window)
@@ -325,7 +562,7 @@ impl Window {
             GetClientRect(self.game, &mut area)?;
             ClientToScreen(self.game, &mut origin).ok()?;
         }
-        let [x, y, right, bottom] = maapetit_telemetry::uid_mask_bounds(
+        let [x, y, right, bottom] = maapetit_telemetry::uid_cover_bounds(
             area.right.max(0) as u32,
             area.bottom.max(0) as u32,
         )
@@ -393,6 +630,42 @@ impl Window {
             self.bounds = Some(bounds);
         }
         Ok(())
+    }
+
+    /// Follow the style in the settings; for the mosaic, re-read the colours around the cover
+    /// now and then and when it moves, and repaint when anything changed.
+    fn refresh(&mut self, style: CoverStyle, now: Instant) {
+        let Some(bounds) = self.bounds else { return };
+        let mut changed = self.style != Some(style);
+        self.style = Some(style);
+        let mut tiles = None;
+        if style == CoverStyle::Mosaic
+            && (changed
+                || self.sampled.is_none_or(|(at, area)| {
+                    area != bounds || now.duration_since(at) >= MOSAIC_SAMPLE
+                }))
+        {
+            self.sampled = Some((now, bounds));
+            let (columns, rows) = mosaic_grid(bounds.2, bounds.3);
+            if let Some(left) = sample_edges(bounds, rows) {
+                tiles = Some((columns, rows, mosaic_tiles(&left, columns, rows)));
+            }
+        }
+        PAINT.with_borrow_mut(|paint| {
+            paint.style = style;
+            if let Some((columns, rows, tiles)) = tiles {
+                if (paint.columns, paint.rows) != (columns, rows) || paint.tiles != tiles {
+                    (paint.columns, paint.rows, paint.tiles) = (columns, rows, tiles);
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            // SAFETY: Our own window, on its own thread.
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
     }
 
     fn hide(&mut self) {
@@ -494,16 +767,18 @@ mod tests {
             assert_eq!(visible_above(game)?, Some(bar));
             let styles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             assert_eq!(GetWindowLongW(bar, GWL_EXSTYLE) as u32 & styles.0, styles.0);
-            for (width, height, w, h) in [
-                (1280, 720, 140, 20),
-                (1920, 1080, 210, 30),
-                (3840, 2160, 420, 60),
-                (1920, 1200, 210, 30),
-                (2560, 1080, 210, 30),
-                (3440, 1440, 280, 40),
-                (5120, 1440, 280, 40),
-                (1600, 1200, 175, 25),
-                (2160, 1440, 236, 34),
+            // The bar sits on the cover the policy gives for the client area (its own numbers are
+            // pinned by the telemetry tests); here only the placement on the window is checked.
+            for (width, height) in [
+                (1280, 720),
+                (1920, 1080),
+                (3840, 2160),
+                (1920, 1200),
+                (2560, 1080),
+                (3440, 1440),
+                (5120, 1440),
+                (1600, 1200),
+                (2160, 1440),
             ] {
                 let (x, y) = (-14000 + height, -10000);
                 SetWindowPos(
@@ -519,9 +794,16 @@ mod tests {
                 pump_messages();
                 let mut rect = RECT::default();
                 GetWindowRect(bar, &mut rect)?;
+                let [left, top, right, bottom] =
+                    maapetit_telemetry::uid_cover_bounds(width as u32, height as u32).unwrap();
                 assert_eq!(
                     (rect.left, rect.top, rect.right, rect.bottom),
-                    (x + width - w, y + height - h, x + width, y + height)
+                    (
+                        x + left as i32,
+                        y + top as i32,
+                        x + right as i32,
+                        y + bottom as i32
+                    )
                 );
                 assert!(IsWindowVisible(bar).as_bool());
             }
@@ -570,6 +852,22 @@ mod tests {
             assert_eq!(visible_above(game)?, Some(bar));
             let mut cover_rect = RECT::default();
             GetWindowRect(bar, &mut cover_rect)?;
+            // Keep a long chain of hidden helpers between the visible window and
+            // the game. The cover still belongs immediately below that window.
+            let mut helpers = Vec::new();
+            for _ in 0..512 {
+                let helper = Window::new(game)?;
+                SetWindowPos(
+                    helper.hwnd,
+                    Some(other),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )?;
+                helpers.push(helper);
+            }
             SetWindowPos(
                 other,
                 Some(bar),
@@ -580,8 +878,10 @@ mod tests {
                 SWP_NOACTIVATE,
             )?;
             mask.sync(target, now)?;
+            assert!(IsWindowVisible(bar).as_bool());
             assert_eq!(visible_above(game)?, Some(bar));
             assert_eq!(visible_above(bar)?, Some(other));
+            drop(helpers);
             DestroyWindow(other)?;
             for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
                 SetWindowPos(

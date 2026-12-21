@@ -1,11 +1,6 @@
 import { useEffect, useState } from 'react';
-import { query } from '@/services/hostClient';
+import { readHistory, staleHistory, type HistoryRead } from '@/services/notificationHistory';
 import { onConnectionStatus } from '@/services/wsService';
-import type { NotificationHistorySnapshot } from '@/notifications/delivery';
-
-type HistoryRead =
-  | { status: 'loading' | 'legacy' | 'unavailable' }
-  | { status: 'ready'; snapshot: NotificationHistorySnapshot };
 
 export function useNotificationHistory(lastTest?: object | null, desktopTestRevision = 0): HistoryRead {
   const [read, setRead] = useState<HistoryRead>({ status: 'loading' });
@@ -15,29 +10,23 @@ export function useNotificationHistory(lastTest?: object | null, desktopTestRevi
     const refresh = () => {
       if (!active || document.visibilityState === 'hidden') return;
       const current = ++generation;
-      void query<NotificationHistorySnapshot>('notification_delivery_history', '/notifications/history')
-        .then(snapshot => {
-          if (active && current === generation) setRead({ status: 'ready', snapshot });
-        })
-        .catch((error: unknown) => {
-          if (!active || current !== generation) return;
-          const text = String(error);
-          const legacy = text.includes('failed (404)') || /command .* not found/i.test(text);
-          const authorizationLost = /failed \((401|403)\)/.test(text);
-          setRead(previous => {
-            if (legacy) return { status: 'legacy' };
-            if (!authorizationLost && previous.status === 'ready') return previous;
-            return { status: 'unavailable' };
-          });
-        });
+      void readHistory().then(result => {
+        if (active && current === generation) setRead(result ?? staleHistory);
+      });
     };
     const unsubscribe = onConnectionStatus(connected => {
+      if (!active) return;
       if (connected) refresh();
+      else {
+        ++generation;
+        setRead(staleHistory);
+      }
     });
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     const timer = window.setInterval(refresh, 15_000);
-    refresh();
+    // The connection subscription may have already replayed its current status.
+    if (generation === 0) refresh();
     return () => {
       active = false;
       unsubscribe();

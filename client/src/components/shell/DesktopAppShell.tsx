@@ -87,6 +87,7 @@ export function DesktopAppShell({
     flowerJumpSeq,
     openFlowerPage,
     clearFlowerJumpTarget,
+    openAggregatorSearch,
     cookingJumpRecipeId,
     cookingJumpSeq,
     openCookingPage,
@@ -303,6 +304,7 @@ export function DesktopAppShell({
                   onClose={returnToMain}
                   initialTarget={flowerJumpTarget}
                   jumpSeq={flowerJumpSeq}
+                  onSearchAggregator={openAggregatorSearch}
                   onJumpToNeighbor={(id) =>
                     openNeighborPage(id, {
                       fromPage: 'flower',
