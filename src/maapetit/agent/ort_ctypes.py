@@ -992,12 +992,17 @@ def _adapter_id(desc) -> str | None:
             ("path", ctypes.c_wchar * 128),
         ]
 
-    info = AdapterName(type=4, size=ctypes.sizeof(AdapterName))  # GET_ADAPTER_NAME
-    info.luid[:] = desc.AdapterLuid & 0xffffffff, desc.AdapterLuid >> 32
-    if ctypes.windll.user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) != 0 or not info.path:
+    try:
+        info = AdapterName(type=4, size=ctypes.sizeof(AdapterName))  # GET_ADAPTER_NAME
+        info.luid[:] = desc.AdapterLuid & 0xffffffff, desc.AdapterLuid >> 32
+        if ctypes.windll.user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) != 0 or not info.path:
+            return None
+        prefix = f"{desc.VendorId:08x}:{desc.DeviceId:08x}:{desc.SubSysId:08x}:"
+        return hashlib.sha256(prefix.encode() + info.path.encode().lower()).hexdigest()
+    except Exception as exc:
+        # Keep the adapter available for automatic selection without logging its PnP path.
+        _LOG.debug("读取 DirectML 适配器指纹失败: %s", type(exc).__name__)
         return None
-    prefix = f"{desc.VendorId:08x}:{desc.DeviceId:08x}:{desc.SubSysId:08x}:"
-    return hashlib.sha256(prefix.encode() + info.path.encode().lower()).hexdigest()
 
 
 def _dxgi_hardware_adapters() -> list[_Adapter]:

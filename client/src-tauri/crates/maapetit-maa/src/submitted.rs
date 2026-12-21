@@ -107,20 +107,20 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Custom Movement",
     },
     BuiltinTask {
-        key: "fishing_coastal",
-        entry: "MaaPetit_CoastalFishing",
+        key: crate::FishingScene::Coast.task_name(),
+        entry: crate::FishingScene::Coast.entry(),
         zh: "海岸巡逻自动钓鱼",
         en: "Coastal Patrol Auto-Fishing",
     },
     BuiltinTask {
-        key: "fishing_bazaar_bridge",
-        entry: "MaaPetit_BazaarBridgeFishing",
+        key: crate::FishingScene::Bazaar.task_name(),
+        entry: crate::FishingScene::Bazaar.entry(),
         zh: "星空街市绕桥自动钓鱼",
         en: "Galactic Bazaar Bridge Auto-Fishing",
     },
     BuiltinTask {
-        key: "fishing_inland_lake",
-        entry: "MaaPetit_InlandLakeFishing",
+        key: crate::FishingScene::Pond.task_name(),
+        entry: crate::FishingScene::Pond.entry(),
         zh: "鱼塘自动钓鱼",
         en: "Pond Auto-Fishing",
     },
@@ -330,6 +330,9 @@ mod tests {
             (2, "MaaPetit_ClaimMail", "custom-private"),
             (3, "MaaPetit_ClaimEvents", "claim_mail"),
             (4, "MaaPetit_ClaimMail", "batch/claim_mail"),
+            (5, "MaaPetit_ClaimMail\nhttps://example.invalid", "claim_mail"),
+            (6, "MaaPetit_ClaimMail", "claim_mail\ntoken=secret123456"),
+            (7, "C:\\Private\\MaaPetit_ClaimMail", "claim_mail"),
         ] {
             first.accepted(id, 1, entry, Some(key));
             assert_eq!(first.lookup(id), Some((1, None)));

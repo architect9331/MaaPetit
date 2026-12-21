@@ -7,8 +7,8 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use maapetit_notification::weixin::{self, CommandUpdate};
 
-use super::auth;
-use super::channel::{commands_enabled, ReplyTarget};
+use super::auth::{Grant, Purpose};
+use super::channel::{self, commands_enabled, ReplyTarget};
 use super::command::{self, CommandAction};
 use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
@@ -51,6 +51,15 @@ fn binding_lost(state: &CursorState, valid: impl Fn(&str) -> bool) -> bool {
     state.binding.as_deref().is_some_and(|binding| !valid(binding))
 }
 
+// The poll may outlive a control setting change. Its query permission and
+// binding must survive, but control belongs to the batch at receipt time.
+fn received_grant(poll: Grant, snapshot: &maapetit_config::Snapshot) -> Option<Grant> {
+    let current = Grant::weixin(snapshot);
+    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
+    (poll.retained(current, Purpose::Query) && channel::commands_enabled_value(delivery))
+        .then_some(current)
+}
+
 pub async fn run(
     config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
@@ -71,6 +80,7 @@ pub async fn run(
             tokio::time::sleep(DISABLED_POLL_INTERVAL).await;
             continue;
         }
+        let poll = Grant::weixin(&config.snapshot());
         let expected_binding = state.binding.clone();
         match weixin::poll_commands(&state.cursor, expected_binding.as_deref()).await {
             Ok(None) => {
@@ -79,11 +89,11 @@ pub async fn run(
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
             Ok(Some(update)) => {
-                if !commands_enabled(&config) {
+                let Some(grant) = received_grant(poll, &config.snapshot()) else {
                     state.reset();
                     connected_noted = false;
                     continue;
-                }
+                };
                 if !state.accept(&update) {
                     connected_noted = false;
                     continue;
@@ -114,13 +124,20 @@ pub async fn run(
                         continue;
                     }
                     note(&format!("weixin received command: {}", command::command_kind(text)));
-                    if !weixin::binding_valid(&update.binding_id) {
+                    let target = ReplyTarget::Weixin {
+                        binding_id: update.binding_id.clone(),
+                        context_token: message.context_token.clone(),
+                        grant,
+                    };
+                    if channel::target_valid(&config, &target).is_err() {
                         state.reset();
                         connected_noted = false;
                         break;
                     }
-                    let check = || commands_enabled(&config);
-                    match command::plan(text, &config, &maa_state) {
+                    // Avoid re-entering the session lock inside the transport guard.
+                    let check = || grant.retained(Grant::weixin(&config.snapshot()), Purpose::Query);
+                    let authorize = || channel::control_permission(&config, &target);
+                    match command::plan(text, &config, &maa_state, authorize) {
                         CommandAction::Reply { text: reply, .. } => {
                             if let Err(error) = weixin::reply_command_checked(
                                 &update.binding_id,
@@ -134,15 +151,10 @@ pub async fn run(
                             }
                         }
                         CommandAction::Start { id, name } => {
-                            let auth_epoch = auth::current_epoch(&config);
                             let reply = start::queue_start(
                                 Arc::clone(&config),
                                 Arc::clone(&maa_state),
-                                ReplyTarget::Weixin {
-                                    binding_id: update.binding_id.clone(),
-                                    context_token: message.context_token.clone(),
-                                    auth_epoch,
-                                },
+                                target,
                                 &id,
                                 &name,
                                 &on_start,
@@ -160,15 +172,10 @@ pub async fn run(
                             }
                         }
                         CommandAction::Stats(kind) => {
-                            let auth_epoch = auth::current_epoch(&config);
                             stats::request_stats(
                                 Arc::clone(&config),
                                 kind.as_str(),
-                                ReplyTarget::Weixin {
-                                    binding_id: update.binding_id.clone(),
-                                    context_token: message.context_token.clone(),
-                                    auth_epoch,
-                                },
+                                target,
                                 &on_stats,
                             )
                             .await;
@@ -199,6 +206,72 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::super::auth::Denial;
+    use super::super::i18n::Lang;
+    use serde_json::json;
+
+    fn settings(query: bool, control: bool) -> serde_json::Value {
+        json!({
+            "version": "1.0",
+            "instances": [],
+            "settings": {
+                "language": "en-US",
+                "externalNotification": {
+                    "delivery": {"botCommands": query, "botControl": control},
+                    "configs": []
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn control_enabled_during_poll_applies_to_both_commands_but_never_renews_a_queued_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        let first = config.save_config(0, settings(true, false)).unwrap();
+        let poll = Grant::weixin(&config.snapshot());
+        let enabled = config.save_config(first, settings(true, true)).unwrap();
+        let target = ReplyTarget::Weixin {
+            binding_id: "owner".into(),
+            context_token: "context".into(),
+            grant: received_grant(poll, &config.snapshot()).unwrap(),
+        };
+        let state = Arc::new(MaaState::default());
+        let permission = |owner: &str| {
+            channel::authorize(&config, &target, Purpose::Control, |id| id == owner)
+        };
+        let check_reply = |owner: &str, expected: &str| {
+            for text in ["/start", "/stop"] {
+                let CommandAction::Reply { text: reply, keyboard } =
+                    command::plan(text, &config, &state, || permission(owner))
+                else {
+                    panic!("unexpected action for {text}");
+                };
+                assert_eq!(reply, expected, "{text}");
+                assert!(!keyboard);
+            }
+        };
+        // Empty flows reach instance selection without operating the client.
+        check_reply("owner", &format!("❌ {}", Lang::En.no_instances()));
+        check_reply("new-owner", Lang::En.authorization_changed());
+        let off = config.save_config(enabled, settings(true, false)).unwrap();
+        config.save_config(off, settings(true, true)).unwrap();
+        assert_eq!(permission("owner"), Err(Denial::GrantChanged));
+        check_reply("owner", Lang::En.authorization_changed());
+    }
+
+    #[test]
+    fn toggling_queries_discards_the_outstanding_poll_even_after_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(dir.path(), dir.path());
+        let first = config.save_config(0, settings(true, true)).unwrap();
+        let poll = Grant::weixin(&config.snapshot());
+        let off = config.save_config(first, settings(false, true)).unwrap();
+        assert!(received_grant(poll, &config.snapshot()).is_none());
+        config.save_config(off, settings(true, true)).unwrap();
+        assert!(received_grant(poll, &config.snapshot()).is_none());
+    }
 
     fn update(binding: &str, cursor: &str) -> CommandUpdate {
         CommandUpdate {

@@ -1,7 +1,7 @@
 use super::{
     automatic_targets::Plan,
-    delivery::dispatch,
-    delivery_history::{self, Source},
+    delivery::AutomaticDelivery,
+    delivery_history::Source,
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
@@ -16,27 +16,10 @@ struct TaskPreference {
 
 impl TaskPreference {
     fn enabled(&self, data: &serde_json::Value) -> bool {
-        use serde_json::Value;
-        fn unique<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
-            if id.is_empty() {
-                return None;
-            }
-            let mut matches = super::options::items(list).iter().filter(|v| v["id"] == id);
-            let first = matches.next()?;
-            matches.next().is_none().then_some(first)
-        }
-        let Some(instance) = unique(&data["instances"], &self.instance) else {
+        let Some(task) = maapetit_config::notification_task(data, &self.instance, &self.key) else {
             return false;
         };
-        let Some(task) = unique(&instance["tasks"], &self.key) else {
-            return false;
-        };
-        let name = match self.scene {
-            FishingScene::Coast => "fishing_coastal",
-            FishingScene::Pond => "fishing_inland_lake",
-            FishingScene::Bazaar => "fishing_bazaar_bridge",
-        };
-        task["taskName"] == name
+        task["taskName"] == self.scene.task_name()
             && task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true
     }
 }
@@ -148,21 +131,13 @@ fn prepare(
             && current()
     };
     Some(async move {
-        let recipients = plan.recipients();
         let latest = config.snapshot();
         if !permitted(&latest) {
             return;
         }
-        let targets = plan.resolve(&config, &latest, permitted);
-        delivery_history::track(
-            &config,
-            Uuid::new_v4(),
-            Source::FishingNoCatch,
-            Some(run),
-            recipients.iter().map(|r| r.identity()),
-            dispatch(targets, title, body.into(), None),
-        )
-        .await;
+        AutomaticDelivery::new(plan, Source::FishingNoCatch, Some(run))
+            .send_text(&config, permitted, title, body.into())
+            .await;
     })
 }
 
@@ -341,7 +316,7 @@ mod tests {
             assert!(rx.try_recv().is_err());
         }
         let history =
-            serde_json::to_value(delivery_history::notification_delivery_history(&config)).unwrap();
+            serde_json::to_value(crate::delivery_history::notification_delivery_history(&config)).unwrap();
         let entries = history["automatic"].as_array().unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0]["source"], "fishingNoCatch");

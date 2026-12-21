@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
 import { AlbumControls } from './handbook/AlbumControls';
-import { CollectionCheck } from './handbook/CollectionCheck';
+import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
@@ -123,6 +123,23 @@ function formatDuration(minutes: number, t: (key: string, opts?: Record<string, 
   if (h > 0 && m > 0) return t('cropWorkbench.durationHoursMinutes', { h, m });
   if (h > 0) return t('cropWorkbench.durationHours', { h });
   return t('cropWorkbench.durationMinutes', { m });
+}
+
+/** 作物图标：有普通果实的作物点图标切换「已种植」，没有的只显示图标 */
+function CropIcon({ fruitId, planted, label, onToggle, className, children }: {
+  fruitId: number | undefined;
+  planted: boolean;
+  label: string;
+  onToggle: (fruitId: number) => void;
+  className: string;
+  children: ReactNode;
+}) {
+  if (fruitId === undefined) return <div className={className}>{children}</div>;
+  return (
+    <CollectIcon checked={planted} label={label} onToggle={() => onToggle(fruitId)} className={className}>
+      {children}
+    </CollectIcon>
+  );
 }
 
 function CropBadges({ crop, owned }: { crop: (typeof CROP_CATALOG)[number]; owned: number }) {
@@ -569,15 +586,16 @@ export function CropWorkbenchModal({
                 <HandbookLayoutToggle value={layout} onChange={setLayout} />
               </div>
 
+              <CollectIconHint>{t('handbook.collectIconHint', { state: t('handbook.planted') })}</CollectIconHint>
+
               {visibleCrops.length ? (
                 layout === 'list' ? (
                   <div className="@container w-full" data-crop-list-stage="true">
-                    <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px_40px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px_44px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
+                    <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
                       <span>{t('handbook.crops')}</span>
                       <span>{t('cropWorkbench.listColCycle')}</span>
                       <span className="text-right">{t('cropWorkbench.listColBasePrice')}</span>
                       <span className="text-right">{t('cropWorkbench.listColKingPrice')}</span>
-                      <span className="text-center">{t('handbook.labels.owned')}</span>
                     </div>
                     <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
                       {visibleCrops.map((crop) => {
@@ -592,20 +610,18 @@ export function CropWorkbenchModal({
                           <article
                             key={crop.seedId}
                             data-crop-list-row={crop.seedId}
-                            className="relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px_40px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px_44px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5"
+                            className="relative min-w-0 mp-surface hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5"
                           >
-                            {fruitId !== undefined && (
-                              <CollectionCheck
-                                checked={planted}
-                                label={`${t('handbook.markPlanted')} · ${name}`}
-                                onToggle={() => toggleOwnedFruit(fruitId)}
-                                className="absolute -top-[7px] -right-[7px] z-10 @[940px]:hidden"
-                              />
-                            )}
                             <div className="flex items-start gap-4 @[940px]:gap-3 min-w-0">
-                              <div className="w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 bg-bg-panel border border-border/70 inline-flex items-center justify-center overflow-hidden">
+                              <CropIcon
+                                fruitId={fruitId}
+                                planted={planted}
+                                label={`${t('handbook.markPlanted')} · ${name}`}
+                                onToggle={toggleOwnedFruit}
+                                className="w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 bg-bg-panel border border-border/70 inline-flex items-center justify-center overflow-hidden"
+                              >
                                 <HandbookItemIcon name={crop.name} size={64} className="!w-full !h-full" />
-                              </div>
+                              </CropIcon>
                               <div className="flex-1 min-w-0 pt-[1px] flex flex-col gap-[5px]">
                                 <button
                                   type="button"
@@ -630,16 +646,6 @@ export function CropWorkbenchModal({
 
                             <div className="hidden @[940px]:block text-right text-body font-medium text-text-secondary tabular-nums whitespace-nowrap">
                               {t('handbook.coinsAmount', { price: crop.kingPrice })}
-                            </div>
-
-                            <div className="hidden @[940px]:flex items-center justify-end relative z-10">
-                              {fruitId !== undefined && (
-                                <CollectionCheck
-                                  checked={planted}
-                                  label={`${t('handbook.markPlanted')} · ${name}`}
-                                  onToggle={() => toggleOwnedFruit(fruitId)}
-                                />
-                              )}
                             </div>
 
                             <div
@@ -679,19 +685,16 @@ export function CropWorkbenchModal({
                           data-crop-card={crop.seedId}
                           className="relative @container min-w-0 mp-surface py-3.5 px-[clamp(14px,5cqi,18px)] hover:border-border-strong transition-colors flex flex-col gap-3"
                         >
-                          {fruitId !== undefined && (
-                            <CollectionCheck
-                              checked={planted}
-                              label={`${t('handbook.markPlanted')} · ${name}`}
-                              onToggle={() => toggleOwnedFruit(fruitId)}
-                              className="absolute -top-[7px] -right-[7px] z-10"
-                            />
-                          )}
-
                           <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-                            <div className="w-[72px] h-[72px] rounded-panel p-1 bg-bg-panel border border-border/70 shrink-0 inline-flex items-center justify-center overflow-hidden">
+                            <CropIcon
+                              fruitId={fruitId}
+                              planted={planted}
+                              label={`${t('handbook.markPlanted')} · ${name}`}
+                              onToggle={toggleOwnedFruit}
+                              className="w-[72px] h-[72px] rounded-panel p-1 bg-bg-panel border border-border/70 shrink-0 inline-flex items-center justify-center overflow-hidden"
+                            >
                               <HandbookItemIcon name={crop.name} size={64} />
-                            </div>
+                            </CropIcon>
                             <div className="flex-1 min-w-0 min-h-[72px] pt-[1px] flex flex-col gap-[5px]">
                               <button
                                 type="button"

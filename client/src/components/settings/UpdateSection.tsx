@@ -36,7 +36,7 @@ import { detectPlatform, isTauri } from '@/utils/paths';
 import { InstallErrorAlert, ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
 import {
   installMacUpdate, cancelMacUpdate, retryUpdateWithCdk, switchUpdateChannel,
-  startUpdateDownload,
+  retryUpdateDownload,
   applyUpdateAndRestart,
   checkForUpdateNow,
   updateStatusTranslationKey,
@@ -70,7 +70,6 @@ export function UpdateSection() {
     downloadStatus,
     downloadProgress,
     downloadError,
-    resetDownloadState,
     installStatus,
     installError,
     installFallbackDir,
@@ -96,7 +95,6 @@ export function UpdateSection() {
       downloadStatus: state.downloadStatus,
       downloadProgress: state.downloadProgress,
       downloadError: state.downloadError,
-      resetDownloadState: state.resetDownloadState,
       installStatus: state.installStatus,
       installError: state.installError,
       installFallbackDir: state.installFallbackDir,
@@ -386,6 +384,7 @@ export function UpdateSection() {
   }
 
   const macUpdating = installStatus === 'installing';
+  const readyToInstall = downloadStatus === 'completed' && installStatus === 'idle';
   const currentPlatform = detectPlatform(backendOS || undefined);
   const platformCanInstall = platformHasInstallableUpdate(backendOS || undefined);
 
@@ -444,9 +443,9 @@ export function UpdateSection() {
                 <span>{t('silentUpdate.autoUpdate')}</span>
                 <HelpTip alwaysVisible content={t('silentUpdate.autoUpdateHint')} />
               </div>
-              {downloadStatus === 'completed' && updateInfo?.versionName && (
+              {readyToInstall && updateInfo?.versionName && (
                 <span className="mp-pill mp-pill-accent font-mono">
-                  更新已就绪 {updateInfo.versionName}
+                  {t('mirrorChyan.downloadComplete')} {updateInfo.versionName}
                 </span>
               )}
               {downloadStatus === 'downloading' && (
@@ -475,7 +474,7 @@ export function UpdateSection() {
                 <button
                   type="button"
                   onClick={handleCheckUpdate}
-                  disabled={updateCheckLoading || macUpdating}
+                  disabled={updateCheckLoading || macUpdating || downloadStatus === 'completed'}
                   className="mp-btn mp-btn-sm disabled:opacity-50"
                 >
                   {updateCheckLoading ? (
@@ -488,7 +487,7 @@ export function UpdateSection() {
                   </span>
                 </button>
               )}
-              {downloadStatus === 'completed' && installStatus === 'idle' && (
+              {readyToInstall && (
                 <button
                   type="button"
                   onClick={handleInstallNow}
@@ -550,10 +549,7 @@ export function UpdateSection() {
               <InstallErrorAlert
                 error={installError}
                 fallbackDir={installFallbackDir}
-                onRedownload={() => {
-                  resetDownloadState();
-                  void startUpdateDownload();
-                }}
+                onRedownload={retryUpdateDownload}
               />
             )}
 
@@ -627,23 +623,16 @@ export function UpdateSection() {
                 )}
 
                 {platformCanInstall && !updateInfo.downloadUrl && !updateInfo.errorCode && (
+                  downloadStatus !== 'completed' || githubErrorText
+                ) && (
                   <div
                     className={clsx(
                       'flex items-start gap-2 text-xs',
-                      updateInfo.githubError?.code === 'rate_limited' ||
-                        updateInfo.githubError?.code === 'unauthorized'
-                        ? 'text-warning'
-                        : 'text-text-muted',
+                      githubErrorText ? 'text-warning' : 'text-text-muted',
                     )}
                   >
                     <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                    <span>
-                      {updateInfo.githubError?.code === 'rate_limited'
-                        ? t('mirrorChyan.githubRateLimited')
-                        : updateInfo.githubError?.code === 'unauthorized'
-                          ? t('mirrorChyan.githubTokenInvalid')
-                          : t('mirrorChyan.noDownloadUrl')}
-                    </span>
+                    <span>{githubErrorText ?? t('mirrorChyan.noDownloadUrl')}</span>
                   </div>
                 )}
 
@@ -656,10 +645,7 @@ export function UpdateSection() {
                     downloadSource={updateInfo.downloadSource}
                     onInstallClick={handleInstallNow}
                     showActions={installStatus !== 'failed'}
-                    onRetryClick={() => {
-                      resetDownloadState();
-                      void startUpdateDownload();
-                    }}
+                    onRetryClick={retryUpdateDownload}
                     progressBgClass="bg-bg-canvas"
                     onSlowDownloadHintClick={handleScrollToCdkInput}
                   />

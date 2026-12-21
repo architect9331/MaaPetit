@@ -438,7 +438,7 @@ impl LinuxToolkit {
 }
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::describe_target;
+pub(super) use windows::{describe_target, first_desktop_window};
 pub use windows::Win32Window;
 pub(super) use windows::{diagnose_windows, find_windows};
 #[cfg(test)]

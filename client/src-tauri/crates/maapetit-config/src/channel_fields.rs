@@ -4,6 +4,20 @@ use serde_json::Value;
 
 pub(crate) const SECRET_FIELDS: [&str; 5] = ["url", "headers", "body", "appSecret", "sendKey"];
 
+/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
+pub(crate) const DELIVERY_FIELDS: &[&str] = &[
+    "enable",
+    "sendWhenComplete",
+    "sendWhenError",
+    "sendWhenStopped",
+    "sendOnRadiantCatch",
+    "radiantWhale",
+    "detailLevel",
+    "includeFishingStats",
+    "botCommands",
+    "botControl",
+];
+
 pub(crate) struct Fields {
     pub primary: &'static str,
     pub editable: &'static [&'static str],

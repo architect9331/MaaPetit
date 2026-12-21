@@ -110,7 +110,12 @@ export default function AggregatorPage() {
       }),
     [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
   );
-  const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
+  const shell = useOptionalShell();
+  // 从花朵图鉴「去聚合站搜」跳来时，格连商店频道直接带着种子名搜索
+  const initialSearch = shell?.aggregatorInitialSearch ?? '';
+  const clearInitialSearch = shell?.clearAggregatorInitialSearch;
+  const initialQuery = initialSearch ? marketItemName(initialSearch, i18n.language) : '';
+  const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
   const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
@@ -125,7 +130,7 @@ export default function AggregatorPage() {
   const [shopFilters, setShopFilters] = useState<AggregatorShopFilters>(EMPTY_SHOP_FILTERS);
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [hiddenIds, setHiddenIds] = useState(getHiddenConsignmentIds), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
-  const initialPanel = useOptionalShell()?.aggregatorInitialPanel;
+  const initialPanel = shell?.aggregatorInitialPanel;
   const [favorites, setFavorites] = useState(loadAggregatorFavorites), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
     if (!isDesktopRuntime || (activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
@@ -378,6 +383,13 @@ export default function AggregatorPage() {
     const displayName = marketItemName(itemName, i18n.language);
     cancelSearchDebounce(); setChannel('shop'); setActivePanel('channel'); setPage(1); setSearch(displayName); setDebounced(displayName); setExactShopTarget({ display: displayName, canonical: itemName }); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent');
   };
+  // 页面已经开着时也要换到格连商店频道搜：每次跳来都按当前语言的物品名精确搜这种种子
+  useEffect(() => {
+    if (!initialSearch) return;
+    searchFavoriteInShop(initialSearch);
+    clearInitialSearch?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSearch, clearInitialSearch]);
   const activeSubscriptionCount = subscriptions.filter(item => !item.sentAt).length;
   const visibleChannels = useMemo(
     () => (isExternalSource ? AGGREGATOR_CHANNELS.filter(name => name !== 'featured_flower') : AGGREGATOR_CHANNELS),
@@ -493,6 +505,7 @@ export default function AggregatorPage() {
     applySearchImmediate(search, preserved);
   };
   const published = (matches: AggregatorItem[]) => { setOverlay(matches.length ? { type: 'matches', items: matches } : null); void feed.load(true); };
+  const markingSoldOut = overlay?.type === 'confirm' && overlay.action.action === 'mark_consignment_sold_out';
   const compactBtn = `${buttonClass} mp-btn-sm`;
   const itemActions = (item: AggregatorItem, showCompletedInline = true) => {
     const id = String(item.id), ownerToken = owners[id], isBusy = busyKeys.some(key => key.endsWith(`:${id}`));
@@ -538,8 +551,19 @@ export default function AggregatorPage() {
     }
     if (channel === 'consignment') {
       if (!isExternalSource && activeStatus(item)) {
+        const ruleId = `consignment-sold-out-${id}`;
         actions.push(
-          <button key="sold-out" type="button" disabled={isBusy} className={compactBtn} onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}>{t('aggregator.soldOut')}</button>,
+          <button
+            key="sold-out"
+            type="button"
+            disabled={isBusy}
+            className={compactBtn}
+            aria-describedby={ruleId}
+            onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}
+          >{t('aggregator.soldOut')}</button>,
+          <p key="sold-out-rule" id={ruleId} className="order-last basis-full min-w-0 whitespace-normal text-xs leading-5 text-text-secondary">
+            {t('aggregator.soldOutRule')}
+          </p>,
         );
       }
       actions.push(
@@ -1122,7 +1146,28 @@ export default function AggregatorPage() {
         </div>
       </AggregatorDialog>
     )}
-    {overlay?.type === 'confirm' && <AggregatorDialog title={t('aggregator.confirmTitle')} busy={busyKeys.length > 0} onClose={() => setOverlay(null)} footer={<><button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => { const id = String(overlay.item.id); if (await run(`confirm:${id}`, overlay.action)) { if (overlay.action.action !== 'mark_consignment_sold_out') setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null); setOverlay(null); } }}>{t('common.confirm')}</button></>}><p className="text-sm text-text-secondary">{t('aggregator.confirmMessage', { name: itemName(overlay.item) })}</p></AggregatorDialog>}
+    {overlay?.type === 'confirm' && (
+      <AggregatorDialog
+        title={markingSoldOut ? t('aggregator.soldOut') : t('aggregator.confirmTitle')}
+        busy={busyKeys.length > 0}
+        onClose={() => setOverlay(null)}
+        footer={<>
+          <button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button>
+          <button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => {
+            const id = String(overlay.item.id);
+            if (await run(`confirm:${id}`, overlay.action)) {
+              if (!markingSoldOut) setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null);
+              setOverlay(null);
+            }
+          }}>{t('common.confirm')}</button>
+        </>}
+      >
+        <p className="text-sm text-text-secondary break-words">
+          {t(markingSoldOut ? 'aggregator.confirmSoldOut' : 'aggregator.confirmMessage', { name: itemName(overlay.item) })}
+        </p>
+        {markingSoldOut && <p className="text-sm text-text-secondary">{t('aggregator.soldOutRule')}</p>}
+      </AggregatorDialog>
+    )}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0"><button type="button" className={buttonClass} onClick={() => void copy(getItemStarCode(item) || getItemAuthorUid(item))}><Copy className="w-3.5 h-3.5" />{getItemStarCode(item) || maskUid(getItemAuthorUid(item)) || t('aggregator.noCode')}</button>{renderVisitButton(getItemStarCode(item), getItemAuthorName(item) || itemName(item), activeStatus(item))}</div></div>)}</AggregatorDialog>}

@@ -64,10 +64,12 @@ it('does not adopt another writer’s revision while saving a locked form', asyn
   const lockedSecrets = [{ field: 'url' }];
   invoke.mockResolvedValueOnce({ revision: base, config, lockedSecrets });
   await refreshConfiguration(() => true);
-  invoke.mockResolvedValueOnce({ revision: base + 1, lockedSecrets })
+  invoke.mockResolvedValueOnce({ revision: base + 1, lockedSecrets, notificationChannelSlots: [1] })
     .mockResolvedValueOnce({ revision: base + 2, config, lockedSecrets });
   const before = invoke.mock.calls.length;
-  expect(await saveConfig('/data', config)).toMatchObject({ ok: true, lockedSecrets });
+  expect(await saveConfig('/data', config)).toMatchObject({
+    ok: true, lockedSecrets, notificationChannelSlots: [1],
+  });
   expect(invoke.mock.calls.length - before).toBe(1);
   expect(configChange(config).revision).toBe(base + 1);
   expect(needsConfigRefresh({ revision: base + 2, change: 'other' })).toBe(true);

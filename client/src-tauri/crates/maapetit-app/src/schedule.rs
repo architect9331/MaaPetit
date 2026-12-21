@@ -39,7 +39,18 @@ pub fn startup(config: &Value, autostart: bool, requested: Option<&str>) -> Opti
         return None;
     }
     let instances = config["instances"].as_array()?;
-    let named = requested.and_then(|name| instances.iter().find(|i| i["name"] == name));
+    let named = if let Some(name) = requested {
+        let mut matches = instances.iter().filter(|i| i["name"] == name);
+        let first = matches.next();
+        if matches.next().is_some() {
+            // Neither tab order nor the saved fallback identifies the requested queue.
+            log::warn!("Multiple instances match --instance. Skipping automatic startup.");
+            return None;
+        }
+        first
+    } else {
+        None
+    };
     let target = named.or_else(|| {
         instances
             .iter()
@@ -135,14 +146,36 @@ pub async fn run(config: Arc<AppConfigState>, mut dispatch: impl FnMut(Trigger))
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn startup_never_uses_tab_order_or_the_default_to_break_a_name_tie() {
+        let mut config = json!({
+            "settings": {"autoRunOnLaunch": true, "autoStartInstanceId": "b"},
+            "instances": [
+                {"id": "a", "name": "日常"},
+                {"id": "b", "name": "日常"},
+                {"id": "c", "name": "日常 2"}
+            ]
+        });
+        for _ in 0..2 {
+            assert_eq!(startup(&config, true, Some("日常")), None);
+            assert_eq!(startup(&config, true, Some("日常 2")).as_deref(), Some("c"));
+            assert_eq!(
+                startup(&config, true, Some("missing")).as_deref(),
+                Some("b")
+            );
+            assert_eq!(startup(&config, false, None).as_deref(), Some("b"));
+            config["instances"].as_array_mut().unwrap().reverse();
+        }
+        config["settings"] = json!({});
+        assert_eq!(startup(&config, true, Some("日常")), None);
+        assert_eq!(startup(&config, false, None), None);
+    }
+
     #[test]
     fn first_policy_wins_across_restarts_and_expired_claims_are_pruned() {
-        let now = Local::now();
-        let root = std::env::temp_dir().join(format!(
-            "maapetit-schedule-{}-{}",
-            std::process::id(),
-            now.timestamp_micros()
-        ));
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap().with_timezone(&Local);
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut policy = json!({"enabled":true,"name":"first","weekdays":[now.weekday().num_days_from_sunday()],"times":[now.format("%H:%M").to_string()]});
         let first = policy.clone();
         policy["name"] = json!("second");

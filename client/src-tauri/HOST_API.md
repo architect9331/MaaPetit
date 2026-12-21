@@ -59,6 +59,10 @@
 - IPC　`config_backups`、`config_backup`、`config_export`、`config_import`、`read_config`、`save_config`、`take_config_recovery_notice`
 - HTTP　`GET /config/backups`、`POST /config/backups`、`POST /config/export`、`GET /config`、`PUT /config`、`POST /config`
 
+`read_config` 和 `GET /config` 用 `null` 占位，隐藏当前版本不认识的通知渠道。无 ID 的旧渠道用 `legacyChannelIndex` 指向读取时的原始位置。保存成功后，若可见渠道在磁盘上没有从零连续排列，`save_config` 和 `PUT /config` 的回执会带 `notificationChannelSlots`。数组按可见渠道顺序给出从零起算的实际下标。字段缺省时沿用提交顺序。
+
+客户端只按本次确认的快照更新旧渠道标识，后续编辑照常排队。宿主从同一配置修订恢复未知渠道和未知通知选项。已知开关的修改独立生效，包括关闭自动发送、Bot 查询和远程控制。
+
 ### 外观
 
 - IPC　`import_background`、`read_background`
