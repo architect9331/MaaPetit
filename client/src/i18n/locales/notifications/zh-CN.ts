@@ -247,6 +247,7 @@ export default {
     qqBindWaiting: '等待扫码…',
     qqBindScanned: '已扫码，请在手机上确认',
     qqBindExpired: '二维码已过期，请重新生成。',
+    qqBindChanged: '渠道设置已更改，请重新扫码绑定。',
     qqBindFailed: '绑定失败：{{error}}',
     qqBoundInfo: '已绑定机器人 {{appId}}（接收人 …{{tail}}）',
     qqRebind: '重新绑定',

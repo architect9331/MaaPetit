@@ -247,6 +247,7 @@ export default {
     qqBindWaiting: '等待掃碼…',
     qqBindScanned: '已掃碼，請在手機上確認',
     qqBindExpired: 'QR 碼已過期，請重新產生。',
+    qqBindChanged: '管道設定已變更，請重新掃碼綁定。',
     qqBindFailed: '綁定失敗：{{error}}',
     qqBoundInfo: '已綁定機器人 {{appId}}（接收人 …{{tail}}）',
     qqRebind: '重新綁定',

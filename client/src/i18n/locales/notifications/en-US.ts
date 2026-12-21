@@ -247,6 +247,7 @@ export default {
     qqBindWaiting: 'Waiting for scan…',
     qqBindScanned: 'Scanned — confirm on your phone',
     qqBindExpired: 'The QR code has expired. Please generate a new one.',
+    qqBindChanged: 'Channel settings changed. Scan a new code to bind.',
     qqBindFailed: 'Binding failed: {{error}}',
     qqBoundInfo: 'Bound to bot {{appId}} (recipient …{{tail}})',
     qqRebind: 'Rebind',

@@ -298,35 +298,51 @@ export function HandbookChoice<T extends string>({
   );
 }
 
+/**
+ * 网格/列表切换，只显示图标。别的视图（星海的地图、生物的游戏图鉴）用 `leading` 放在前面或
+ * `children` 放在后面，也只放图标（`HandbookViewButton`）。
+ */
 export function HandbookLayoutToggle({
   value,
   onChange,
+  leading,
   children,
 }: {
   value: HandbookLayout | null;
+  leading?: ReactNode;
   children?: ReactNode;
   onChange: (layout: HandbookLayout) => void;
 }) {
   const { t } = useTranslation();
   return (
     <div role="group" aria-label={t('handbook.layout')} className="mp-segmented">
+      {leading}
       {(
         [
           ['grid', Grid2X2],
           ['list', List],
         ] as const
       ).map(([mode, Icon]) => (
-        <SegmentedButton
-          key={mode}
-          aria-label={t(`handbook.${mode}`)}
-          active={value === mode} className="!px-2"
-          onClick={() => onChange(mode)}
-        >
+        <HandbookViewButton key={mode} label={t(`handbook.${mode}`)} active={value === mode} onClick={() => onChange(mode)}>
           <Icon size={14} />
-        </SegmentedButton>
+        </HandbookViewButton>
       ))}
       {children}
     </div>
+  );
+}
+
+/** 视图切换里的一个只有图标的按钮，名字放在无障碍标签和悬停提示里 */
+export function HandbookViewButton({ label, active, onClick, children }: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <SegmentedButton aria-label={label} data-mp-tooltip={label} active={active} className="!px-2" onClick={onClick}>
+      {children}
+    </SegmentedButton>
   );
 }
 

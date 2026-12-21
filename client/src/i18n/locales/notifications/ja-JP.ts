@@ -247,6 +247,7 @@ export default {
     qqBindWaiting: 'スキャン待ち…',
     qqBindScanned: 'スキャン済み — スマートフォンで確認してください',
     qqBindExpired: 'QR コードの有効期限が切れました。再生成してください。',
+    qqBindChanged: 'チャンネル設定が変更されました。新しいコードを読み取って再度連携してください。',
     qqBindFailed: '連携に失敗しました：{{error}}',
     qqBoundInfo: 'ボット {{appId}} に連携済み（受信者 …{{tail}}）',
     qqRebind: '再連携',

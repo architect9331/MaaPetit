@@ -198,6 +198,7 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
+          "option": ["DirectMLDevice"],
           "pipeline_override": {
             "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "enabled": true } }
           }
@@ -210,6 +211,17 @@
           }
         }
       ]
+    },
+    "DirectMLDevice": {
+      "type": "input",
+      "label": "$option.DirectMLDevice.label",
+      "description": "$option.DirectMLDevice.description",
+      "inputs": [
+        { "name": "device", "default": "auto", "pipeline_type": "string" }
+      ],
+      "pipeline_override": {
+        "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "device": "{device}" } }
+      }
     },
     "NetworkReconnect": {
       "type": "switch",

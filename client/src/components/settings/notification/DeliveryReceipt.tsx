@@ -1,3 +1,4 @@
+import { channelLabels as historyChannelLabels } from './channelLabels';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -85,15 +86,6 @@ export function LatestDelivery({ latest }: Pick<DeliveryHistory, 'latest'>) {
     </div>
   );
 }
-
-const historyChannelLabels = {
-  customWebhook: 'notification.channelCustomWebhook',
-  qqBot: 'notification.channelQqBot',
-  systemNotification: 'notification.desktop.name',
-  serverChanMax: 'notification.channelServerChanMax',
-  clawbotLive: 'notification.channelWeixin',
-  other: 'notification.historyOtherChannel',
-} as const;
 
 function RequestList({ requests }: { requests: NotificationRequest[] }) {
   const { t } = useTranslation();

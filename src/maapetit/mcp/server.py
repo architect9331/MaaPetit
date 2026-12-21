@@ -18,13 +18,22 @@ from .mutations import (
 )
 
 
-PAGE = {"type": "string", "description": "配置页名称，来自 get_setup_status"}
+PAGE = {"type": "string", "description": "来自 get_setup_status 的配置页名称或 ID。同名时请使用唯一的配置页 ID。"}
 TASK = {"type": "string", "description": "任务名，来自 list_tasks"}
+TASK_SELECTORS = {
+    "task_id": {"type": "string", "description": "可选。配置页内的任务 ID，用于区分同名任务。"},
+    "index": {"type": "integer", "minimum": 0, "description": "可选。任务在当前可见队列中的位置，从 0 开始。"},
+}
 READ_TOOLS = {
     "get_setup_status": (get_setup_status, "首先调用。返回版本、软件是否运行、能否写入、现有配置页和任务，以及开始前要向用户确认的事项。", {}, []),
     "list_tasks": (list_tasks, "列出面向用户的全部任务及其说明和选项。", {}, []),
     "list_presets": (list_presets, "列出 interface.json 中面向用户的全部任务预设（名称、显示名、简介及包含的任务概要，加密敏感字段自动脱敏）。", {}, []),
-    "get_task_options": (get_task_options, "返回任务的选项、可选值和默认值；提供 page 时同时返回当前值。", {"task": TASK, "page": PAGE}, ["task"]),
+    "get_task_options": (
+        get_task_options,
+        "返回任务的选项、可选值和默认值。提供 page 时同时返回当前值，遇到同名任务请加 task_id 或 index。",
+        {"task": TASK, "page": PAGE, **TASK_SELECTORS},
+        ["task"],
+    ),
     "read_manual": (
         read_manual,
         "读取中文用户手册（优先读取 docs/zh-cn/manual/ 分页目录，不存在时回退 docs/manual.md）。不带 section 时返回章节列表与页面索引；带 section 时依次按页面 slug/文件名、页面标题或二级标题（精确或前缀）返回正文。",
@@ -33,7 +42,12 @@ READ_TOOLS = {
     ),
 }
 WRITE_TOOLS = {
-    "set_task_enabled": (set_task_enabled, "勾选或取消勾选任务。需要先取得用户同意。", {"page": PAGE, "task": TASK, "enabled": {"type": "boolean"}}, ["page", "task", "enabled"]),
+    "set_task_enabled": (
+        set_task_enabled,
+        "勾选或取消勾选任务。遇到同名任务请加 task_id 或 index。需要先取得用户同意。",
+        {"page": PAGE, "task": TASK, **TASK_SELECTORS, "enabled": {"type": "boolean"}},
+        ["page", "task", "enabled"],
+    ),
     "add_task": (add_task, "把任务添加到配置页末尾。需要先取得用户同意。", {"page": PAGE, "task": TASK}, ["page", "task"]),
     "remove_task": (
         remove_task,
@@ -41,8 +55,7 @@ WRITE_TOOLS = {
         {
             "page": PAGE,
             "task": {"type": "string", "description": "可选。任务名，来自 list_tasks 或 get_setup_status。"},
-            "task_id": {"type": "string", "description": "可选。任务唯一 ID，用于在存在同名任务时精确定位。"},
-            "index": {"type": "integer", "minimum": 0, "description": "可选。任务在当前可见队列中的 0-based 位置索引。"},
+            **TASK_SELECTORS,
         },
         ["page"],
     ),
@@ -75,8 +88,13 @@ WRITE_TOOLS = {
         },
         ["page", "preset"],
     ),
-    "set_task_option": (set_task_option, "修改任务选项。switch 传布尔值，select 传 case 名，checkbox 传 case 名数组，input 传字段对象（加密敏感字段不能通过 MCP 修改，修改同组普通字段时会自动保留原有密文）。需要先取得用户同意。",
-                        {"page": PAGE, "task": TASK, "option": {"type": "string"}, "value": {}}, ["page", "task", "option", "value"]),
+    "set_task_option": (
+        set_task_option,
+        "修改任务选项。遇到同名任务请加 task_id 或 index。switch 传布尔值，select 传 case 名，checkbox 传 case 名数组，"
+        "input 传字段对象（加密敏感字段不能通过 MCP 修改，修改同组普通字段时会自动保留原有密文）。需要先取得用户同意。",
+        {"page": PAGE, "task": TASK, **TASK_SELECTORS, "option": {"type": "string"}, "value": {}},
+        ["page", "task", "option", "value"],
+    ),
     "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 传 case 名到 value，input/hotkey 传字段对象到 value 或 values。需要先取得用户同意。",
                       {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}}, ["option"]),
 }

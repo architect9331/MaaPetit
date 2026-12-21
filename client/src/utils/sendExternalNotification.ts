@@ -1,5 +1,5 @@
 import { command } from '@/services/hostClient';
-import { automaticWeixin, currentWeixin, handleWeixinResult } from '@/utils/weixinSession';
+import { automaticWeixin, currentWeixin, trackWeixinDelivery } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -20,6 +20,7 @@ async function deliver(
   send: () => Promise<(ChannelDeliveryResult | LegacyChannelResult)[]>,
 ): Promise<boolean> {
   if (!configs.length) return false;
+  const handleWeixinResult = trackWeixinDelivery();
   const generation = useAppStore.getState().beginNotificationDispatch(configs.map(({ id, type }) => ({ id, type })), source);
   let results: ChannelDeliveryResult[];
   try {

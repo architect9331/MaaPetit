@@ -47,8 +47,7 @@ pub fn is_command_message(content: &str) -> bool {
 
 /// Normalize a command message into its command name and argument remainder.
 fn split_command(content: &str) -> (String, String) {
-    let text = content.trim().replace('／', "/");
-    let text = text.trim_start_matches('/');
+    let text = content.trim().trim_start_matches(['/', '／']);
     let mut parts = text.splitn(2, char::is_whitespace);
     let name = parts.next().unwrap_or("").to_lowercase();
     let arg = parts.next().unwrap_or("").trim().to_string();
@@ -146,10 +145,12 @@ fn pick_instance(config: &AppConfigState, arg: &str, lang: Lang) -> Result<(Stri
         if let Some(result) = resolve_instance_index(arg, list.len(), lang) {
             return result.map(|index| list[index].clone());
         }
-        if let Some(found) = list.iter().find(|(id, name)| id == arg || name == arg) {
-            return Ok(found.clone());
+        let mut matches = list.into_iter().filter(|(id, name)| id == arg || name == arg);
+        let found = matches.next().ok_or_else(|| lang.instance_not_found(arg))?;
+        if matches.next().is_some() {
+            return Err(lang.instance_ambiguous().into());
         }
-        return Err(lang.instance_not_found(arg));
+        return Ok(found);
     }
     let snapshot = config.snapshot();
     if let Some(active) = snapshot.value["lastActiveInstanceId"].as_str() {
@@ -412,6 +413,68 @@ mod tests {
     fn split_command_keeps_spaces_in_instance_names() {
         assert_eq!(split_command("/开始自动流 钓鱼 一号"), ("开始自动流".into(), "钓鱼 一号".into()));
         assert_eq!(split_command("／start   2"), ("start".into(), "2".into()));
+    }
+
+    #[test]
+    fn fullwidth_slashes_in_flow_names_are_literal() {
+        assert_eq!(
+            split_command("／start 日常／一"),
+            ("start".into(), "日常／一".into())
+        );
+    }
+
+    #[test]
+    fn control_commands_require_an_unambiguous_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        config
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [
+                        {"id": "a", "name": "Daily copy"},
+                        {"id": "b", "name": "Daily copy"},
+                        {"id": "c", "name": "a"},
+                        {"id": "d", "name": "Night shift"},
+                        {"id": "solo", "name": "solo"},
+                        {"id": "numeric", "name": "1"}
+                    ],
+                    "lastActiveInstanceId": "b",
+                    "settings": {
+                        "language": "en-US",
+                        "externalNotification": {
+                            "delivery": {"botCommands": true, "botControl": true}
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        let state = Arc::new(MaaState::default());
+        for command in ["/start", "/stop"] {
+            for arg in ["Daily copy", "a"] {
+                let input = format!("{command} {arg}");
+                let CommandAction::Reply { text, keyboard } = plan(&input, &config, &state) else {
+                    panic!("expected a disambiguation reply for {input}");
+                };
+                assert_eq!(text, format!("❌ {}", Lang::En.instance_ambiguous()));
+                assert!(!keyboard);
+            }
+        }
+        for (arg, id) in [
+            ("1", "a"),
+            ("2", "b"),
+            ("b", "b"),
+            ("Night shift", "d"),
+            ("solo", "solo"),
+            ("", "b"),
+        ] {
+            assert_eq!(pick_instance(&config, arg, Lang::En).unwrap().0, id);
+        }
+        assert_eq!(
+            pick_instance(&config, "missing", Lang::En).unwrap_err(),
+            Lang::En.instance_not_found("missing")
+        );
     }
 
     #[test]

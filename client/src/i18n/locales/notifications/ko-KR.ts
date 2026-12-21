@@ -247,6 +247,7 @@ export default {
     qqBindWaiting: '스캔 대기 중…',
     qqBindScanned: '스캔됨 — 휴대폰에서 확인하세요',
     qqBindExpired: 'QR 코드가 만료되었습니다. 다시 생성하세요.',
+    qqBindChanged: '채널 설정이 변경되었습니다. 새 코드를 스캔하여 다시 연결하세요.',
     qqBindFailed: '연동 실패: {{error}}',
     qqBoundInfo: '봇 {{appId}} 연동됨 (수신자 …{{tail}})',
     qqRebind: '다시 연동',
