@@ -17,6 +17,7 @@ pub mod desktop;
 mod executor;
 mod qq;
 mod qq_binding;
+mod qq_protocol;
 mod serverchan_max;
 mod submission;
 mod webhook;
