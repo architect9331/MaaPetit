@@ -54,7 +54,7 @@ pub struct FishingReportStats {
     metrics: BTreeMap<&'static str, (Option<u64>, usize)>,
     names: [BTreeMap<String, u64>; 3],
     recognition: (usize, usize),
-    stop: Option<(DateTime<Utc>, FishingStop)>,
+    stop: Option<FishingStop>,
 }
 
 impl<'a> SessionStats<'a> {
@@ -102,9 +102,6 @@ impl FishingReportStats {
             recognition: (0, 0),
             stop: None,
         };
-        let mut latest = None;
-        let mut last_session = None;
-        let mut complete = true;
         for ((casts, catches), stats) in sessions {
             result.counts.0 = result.counts.0.checked_add(casts)?;
             result.counts.1 = result.counts.1.checked_add(catches)?;
@@ -129,22 +126,15 @@ impl FishingReportStats {
                 Some(false) => result.recognition.1 += 1,
                 None => (),
             }
-            // Unknown, unfinished or tied last sessions must never revive an earlier reason.
-            let Some(end) = end_time(stats) else {
-                complete = false;
-                continue;
-            };
-            if latest.is_none_or(|prior| end > prior) {
-                latest = Some(end);
-                last_session = Some(stats);
-            } else if latest == Some(end) {
-                last_session = None;
-            }
-        }
-        if complete {
-            result.stop = last_session.and_then(confirmed_stop);
         }
         Some(result)
+    }
+
+    pub(super) fn set_final_reason<'a>(
+        &mut self,
+        sessions: impl IntoIterator<Item = &'a SessionStats<'a>>,
+    ) {
+        self.stop = final_reason(sessions);
     }
 
     fn add_names(&mut self, stats: &SessionStats<'_>, catches: u64) -> Option<()> {
@@ -195,7 +185,7 @@ impl FishingReportStats {
         self.recognition
     }
     pub fn stop(&self) -> Option<FishingStop> {
-        self.stop.map(|(_, stop)| stop)
+        self.stop
     }
 
     pub fn rare_names(&self, tier: FishingMetric) -> Vec<(&str, u64)> {
@@ -222,19 +212,42 @@ fn is_safe_fish_name(name: &str) -> bool {
         && name.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
 }
 
-fn end_time(stats: &SessionStats<'_>) -> Option<DateTime<Utc>> {
-    stats.agreed("ended_at")?.as_str()?.parse().ok()
+fn final_reason<'a>(
+    sessions: impl IntoIterator<Item = &'a SessionStats<'a>>,
+) -> Option<FishingStop> {
+    let mut latest = None;
+    let mut last = None;
+    for session in sessions {
+        // An end time can also be synthesized when a stale live session is
+        // reconciled. Only an actual settlement can establish the final order.
+        if !matches!(session.agreed("status")?.as_str()?, "completed" | "stopped") {
+            return None;
+        }
+        let end = session.agreed("ended_at")?.as_str()?.parse::<DateTime<Utc>>().ok()?;
+        if latest.is_none_or(|prior| end > prior) {
+            latest = Some(end);
+            last = Some(session);
+        } else if latest == Some(end) {
+            last = None;
+        }
+    }
+    confirmed_stop(last?)
 }
 
-fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingStop)> {
-    let ended = end_time(stats)?;
+fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
     if stats
         .copies
         .iter()
-        .any(|copy| copy.get("reason_code").is_some())
+        .any(|copy| copy.get("reason_code").is_some() || copy.get("reason_value").is_some())
     {
         let parameter = || std::num::NonZeroU64::new(stats.agreed("reason_value")?.as_u64()?);
-        let reason = match stats.agreed("reason_code")?.as_str()? {
+        let code = stats.agreed("reason_code")?.as_str()?;
+        if !matches!(code, "catch_limit" | "time_limit")
+            && stats.copies.iter().any(|copy| copy.get("reason_value").is_some())
+        {
+            return None;
+        }
+        let reason = match code {
             "manual" => FishingStop::Manual,
             "stamina" => FishingStop::Stamina,
             "coop_energy" => FishingStop::CoopEnergy,
@@ -246,7 +259,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingSto
             },
             _ => return None,
         };
-        return Some((ended, reason));
+        return Some(reason);
     }
     let stop = match stats.agreed("stop_reason")?.as_str()? {
         "手动停止" => FishingStop::Manual,
@@ -263,7 +276,7 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingSto
             }
         }
     };
-    Some((ended, stop))
+    Some(stop)
 }
 
 #[cfg(test)]
@@ -273,15 +286,13 @@ mod tests {
 
     #[test]
     fn only_an_unambiguous_last_session_can_supply_a_reason() {
-        let early = json!({"ended_at":"2026-12-16T01:00:00Z","stop_reason":"体力耗尽"});
-        let mut late = json!({"ended_at":"2026-12-16T02:00:00Z","stop_reason":"changed",
+        let early = json!({"status":"completed","ended_at":"2026-12-16T01:00:00Z","stop_reason":"体力耗尽"});
+        let mut late = json!({"status":"completed","ended_at":"2026-12-16T02:00:00Z","stop_reason":"changed",
             "reason_code":"catch_limit","reason_value":7});
         let read = |a: &Value, b: &Value| {
             let first = SessionStats::new(a);
             let second = SessionStats::new(b);
-            FishingReportStats::aggregate([((1, 1), &first), ((7, 7), &second)])
-                .unwrap()
-                .stop()
+            final_reason([&first, &second])
         };
         for result in [read(&early, &late), read(&late, &early)] {
             assert!(matches!(result, Some(FishingStop::CatchLimit { count }) if count.get() == 7));
@@ -300,17 +311,27 @@ mod tests {
     }
 
     #[test]
+    fn malformed_structured_values_never_fall_back_to_the_legacy_label() {
+        for value in [json!("3"), json!(false), json!(-1), json!(0), json!(1.5), Value::Null] {
+            for code in ["catch_limit", "time_limit", "manual", "stamina", "coop_energy"] {
+                let entry = json!({"reason_code": code, "reason_value": value, "stop_reason":"手动停止"});
+                assert!(confirmed_stop(&SessionStats::new(&entry)).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn time_limit_requires_a_positive_integer_and_confirmed_settlement() {
         let entry = |reason: &str| {
             json!({
-                "ended_at":"2026-12-16T10:21:56+08:00",
+                "status":"completed", "ended_at":"2026-12-16T10:21:56+08:00",
                 "stop_reason":reason,
             })
         };
         let recorded = entry("已达到 3 分钟");
         let mut stats = SessionStats::new(&recorded);
         assert!(
-            matches!(confirmed_stop(&stats), Some((_, FishingStop::TimeLimit { minutes })) if minutes.get() == 3)
+            matches!(confirmed_stop(&stats), Some(FishingStop::TimeLimit { minutes }) if minutes.get() == 3)
         );
 
         let conflicting = entry("已达到 4 分钟");
@@ -324,8 +345,8 @@ mod tests {
         ] {
             assert!(confirmed_stop(&SessionStats::new(&entry(reason))).is_none());
         }
-        let unfinished = json!({"stop_reason":"已达到 3 分钟"});
-        assert!(confirmed_stop(&SessionStats::new(&unfinished)).is_none());
+        let unfinished = json!({"status":"completed","stop_reason":"已达到 3 分钟"});
+        assert!(final_reason([&SessionStats::new(&unfinished)]).is_none());
     }
 
     #[test]

@@ -823,6 +823,37 @@ class FishingStatsLedgerTests(unittest.TestCase):
             self.assertEqual(session["reason_value"], 3)
             self.assertEqual(session["stop_reason"], "已钓够 3 条")
 
+    def test_only_a_confirmed_duration_limit_produces_a_numeric_reason(self) -> None:
+        from maapetit.agent.fishing_stop import FishingStopController, FishingStopPolicy
+
+        clock = [0.0]
+        policy = FishingStopPolicy("inland_lake", custom_enabled=True, max_duration_minutes=2)
+        control = FishingStopController(policy, now_fn=lambda: clock[0])
+        control.start()
+        pending = control.duration_reason_label()
+        clock[0] = 120.0
+        reached = control.check(0)
+        assert reached is not None
+        for reason, status, code in [
+            (pending, "completed", "unknown"),
+            (reached, "completed", "time_limit"),
+            (reached, "interrupted", "unknown"),
+            ("已钓够 12 条", "completed", "unknown"),
+            ("手动停止", "stopped", "manual"),
+            ("体力耗尽", "completed", "stamina"),
+            ("联机生机值已耗尽", "completed", "coop_energy"),
+            ("private local diagnostic", "failed", "unknown"),
+        ]:
+            with self.subTest(reason=reason, status=status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                tracker = fs_mod.FishingSessionTracker("inland_lake", root=root)
+                tracker.finish(status=status, casts=2, catches=1, stop_reason=reason)
+                doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+                session = next(iter(doc["days"].values()))["sessions"][0]
+                self.assertEqual(session["reason_code"], code)
+                self.assertEqual(session.get("reason_value"), 2 if code == "time_limit" else None)
+                self.assertEqual(session["stop_reason"], str(reason))
+
     def test_empty_session_is_not_written(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
