@@ -802,13 +802,20 @@ def run_inland_lake_fishing(
         sunset_h=sunset_h,
         dead_end_confirm_ticks=2 if active_line_model == "v4" else DEAD_END_CONFIRM_TICKS,
     )
-    patrol.water_edge_mode = water_edge_patrol
-    patrol.legacy_white_line = (not water_edge_patrol) and bank is None and patrol_strategy == "white_line_legacy"
-    patrol.inner_bank = bank
+    legacy_white_line = (
+        (not water_edge_patrol)
+        and bank is None
+        and patrol_strategy == "white_line_legacy"
+    )
+    patrol.configure_route(
+        water_edge_mode=water_edge_patrol,
+        legacy_white_line=legacy_white_line,
+        inner_bank=bank,
+    )
     if fish_detector_fn is None:
         saved_ppd = _load_saved_yaw_px_per_deg()
         if saved_ppd is not None:
-            patrol._cam_px_per_deg_samples = [saved_ppd] * CAM_CALIBRATION_MIN_SAMPLES
+            patrol.seed_cam_calibration(saved_ppd)
     patrol_ref.append(patrol)
     try:
         return _run_inland_session(
