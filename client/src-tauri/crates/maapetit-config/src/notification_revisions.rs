@@ -1,5 +1,6 @@
+use crate::{channel_index::ChannelIndex, progress_options};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 // Only registered automatic delivery switches may authorize a plan.
 const SWITCHES: [(&str, bool); 5] = [
@@ -23,37 +24,11 @@ pub fn bot_commands_enabled(delivery: &Value) -> bool {
         .unwrap_or(false)
 }
 
-pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> {
-    let configs = notification["configs"].as_array().into_iter().flatten();
-    // Index the physical slots once. Project from the borrowed snapshot in
-    // source order, retaining gaps for invalid and ambiguous channel IDs.
-    let mut counts = HashMap::new();
-    let slots: Vec<_> = configs.inspect(|channel| {
-        if let Some(id) = channel["id"].as_str().filter(|id| !id.is_empty()) {
-            *counts.entry(id).or_insert(0usize) += 1;
-        }
-    }).collect();
-    slots.into_iter()
-        .enumerate()
-        .filter_map(move |(index, channel)| {
-            channel.as_object()?;
-            let id = channel["id"].as_str().filter(|id| !id.is_empty());
-            let key = match id {
-                Some(id) if counts.get(id) == Some(&1) => {
-                    format!("id:{id}")
-                }
-                Some(_) => return None,
-                None => format!("legacy:{index}"),
-            };
-            channel.as_object().map(|_| (key, channel))
-        })
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct NotificationRevisions {
-    tasks: HashMap<(String, String), TaskRevisions>,
+    tasks: Arc<HashMap<(String, String), TaskRevisions>>,
     switches: [u64; SWITCHES.len()],
-    channels: HashMap<String, u64>,
+    channels: Arc<ChannelIndex>,
     query: u64,
     control: u64,
     primary_qq: u64,
@@ -64,8 +39,6 @@ struct TaskRevisions {
     interval: u64,
     no_catch: u64,
 }
-
-use crate::progress_options;
 
 // Ambiguous keys have no owner. Restoring uniqueness starts a fresh revision
 // even if the runner never observed the duplicate between configuration writes.
@@ -133,15 +106,17 @@ impl NotificationRevisions {
 
     pub(crate) fn initial(value: &Value) -> Self {
         Self {
-            channels: channels(&value["settings"]["externalNotification"])
-                .map(|(key, _)| (key, 0))
-                .collect(),
+            channels: Arc::new(ChannelIndex::build(
+                &value["settings"]["externalNotification"]["configs"],
+                0,
+            )),
             ..Self::default()
         }
     }
 
-    pub(crate) fn contains_channel(&self, key: &str) -> bool {
-        self.channels.contains_key(key)
+    pub(crate) fn channels<'a>(&'a self, value: &'a Value) -> crate::NotificationChannels<'a> {
+        self.channels
+            .view(&value["settings"]["externalNotification"]["configs"])
     }
 
     pub(crate) fn advance(
@@ -152,58 +127,33 @@ impl NotificationRevisions {
         revision: u64,
     ) -> Self {
         // Preserve off/on and period changes even between runner polls.
-        let old = notification_tasks(previous);
-        let tasks = notification_tasks(next)
-            .into_iter()
-            .map(|(key, task)| {
-                let revisions = self.tasks.get(&key).copied().unwrap_or_default();
-                let updated = revisions.advance(old.get(&key).copied(), task, revision);
-                (key, updated)
-            })
-            .collect();
-        // Compare the persisted configuration without keeping a second copy of credentials.
+        let tasks = if previous["instances"] == next["instances"] {
+            self.tasks.clone()
+        } else {
+            let old = notification_tasks(previous);
+            Arc::new(
+                notification_tasks(next)
+                    .into_iter()
+                    .map(|(key, task)| {
+                        let revisions = self.tasks.get(&key).copied().unwrap_or_default();
+                        let updated = revisions.advance(old.get(&key).copied(), task, revision);
+                        (key, updated)
+                    })
+                    .collect(),
+            )
+        };
         let previous = &previous["settings"]["externalNotification"];
         let next = &next["settings"]["externalNotification"];
-        // Task revisions still advance on non-notification saves. Avoid
-        // reopening credentials or recomputing any unchanged grants.
-        if previous == next {
-            let mut retained = self.clone();
-            retained.tasks = tasks;
-            return retained;
-        }
-        let before: HashMap<_, _> = channels(previous).collect();
-        let same_fields = |a: &Value, b: &Value| {
-            if let (Some(a), Some(b)) = (a.as_object(), b.as_object()) {
-                a.iter()
-                    .filter(|(key, _)| key.as_str() != "name")
-                    .eq(b.iter().filter(|(key, _)| key.as_str() != "name"))
-            } else {
-                a == b
-            }
+        let (channels, owner_changed) = if previous["configs"] == next["configs"] {
+            (self.channels.clone(), false)
+        } else {
+            let (index, changed) =
+                self.channels
+                    .advance(&previous["configs"], &next["configs"], revision, |item| {
+                        crate::notification(project, item)
+                    });
+            (Arc::new(index), changed)
         };
-        let channels: HashMap<_, _> = channels(next)
-            .map(|(key, value)| {
-                let unchanged = before.get(&key).is_some_and(|old| {
-                    if same_fields(old, value) {
-                        return true;
-                    }
-                    // Re-encryption can change the nonce without changing the destination.
-                    match (
-                        crate::notification(project, old),
-                        crate::notification(project, value),
-                    ) {
-                        (Ok(old), Ok(new)) => same_fields(&old, &new),
-                        _ => false,
-                    }
-                });
-                let version = if unchanged {
-                    self.channel(&key)
-                } else {
-                    revision
-                };
-                (key, version)
-            })
-            .collect();
         let switches = std::array::from_fn(|index| {
             let (key, _) = SWITCHES[index];
             if preference(&previous["delivery"], key) == preference(&next["delivery"], key) {
@@ -229,20 +179,17 @@ impl NotificationRevisions {
         } else {
             self.control
         };
-        // Use the same stable key and effective credential revision as automatic
-        // delivery. Changing an unrelated backup account does not revoke a reply.
-        let changed = match (primary_qq(previous), primary_qq(next)) {
-            (Some((old, _)), Some((new, _))) => old != new || channels.get(&new) == Some(&revision),
-            (None, None) => first_qq_slot(previous) != first_qq_slot(next),
-            _ => true,
-        };
         Self {
             tasks,
             switches,
             channels,
             query,
             control,
-            primary_qq: if changed { revision } else { self.primary_qq },
+            primary_qq: if owner_changed {
+                revision
+            } else {
+                self.primary_qq
+            },
         }
     }
 
@@ -251,10 +198,6 @@ impl NotificationRevisions {
             .iter()
             .position(|(candidate, _)| *candidate == key)
             .map_or(0, |index| self.switches[index])
-    }
-
-    pub(crate) fn channel(&self, key: &str) -> u64 {
-        self.channels.get(key).copied().unwrap_or_default()
     }
 
     pub(crate) fn bot_authorization(&self) -> u64 {
@@ -272,24 +215,6 @@ impl NotificationRevisions {
     pub(crate) fn primary_qq(&self) -> u64 {
         self.primary_qq
     }
-}
-
-fn first_qq_slot(notification: &Value) -> Option<&Value> {
-    notification["configs"]
-        .as_array()?
-        .iter()
-        .find(|item| item["type"] == "qqBot" && item["enabled"] != false)
-}
-
-// Choose the command owner before validation. A duplicate, missing ID, locked
-// secret or incomplete draft must never route commands to the next account.
-pub(crate) fn primary_qq(notification: &Value) -> Option<(String, &Value)> {
-    let first = first_qq_slot(notification)?;
-    if first.get("enabled").is_some_and(|v| !v.is_boolean()) {
-        return None;
-    }
-    let id = first["id"].as_str().filter(|id| !id.trim().is_empty())?;
-    channels(notification).find(|(_, item)| item["id"] == id)
 }
 
 #[cfg(test)]
@@ -322,13 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_slots_do_not_renumber_legacy_channels() {
-        let notification = json!({"configs":[42, "bad", [], null, {}, {"id":"ok"}]});
-        let keys: Vec<_> = channels(&notification).map(|(key, _)| key).collect();
-        assert_eq!(keys, ["legacy:4", "id:ok"]);
-    }
-
-    #[test]
     fn channel_grant_survives_equivalent_secrets_but_not_key_rotation_and_undo() {
         let target = |url: &str, secret: &str| {
             config(
@@ -342,24 +260,24 @@ mod tests {
         let original = target("https://example.invalid", "mock-original");
         let sealed = target("enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA=", "mock-original");
         let changed = target("https://example.invalid", "mock-replacement");
-        let state = NotificationRevisions::default()
+        let state = NotificationRevisions::initial(&original)
             .advance(&original, &sealed, "MaaPetit", 1)
             .advance(&sealed, &changed, "MaaPetit", 2)
             .advance(&changed, &original, "MaaPetit", 3);
-        assert_eq!(state.channel("id:hook"), 0);
-        assert_eq!(state.channel("id:qq"), 3);
+        assert_eq!(state.channels.revision("id:hook"), Some(0));
+        assert_eq!(state.channels.revision("id:qq"), Some(3));
     }
 
     #[test]
-    fn ordered_slots_drop_all_duplicates_and_preserve_legacy_positions() {
-        for count in [0, 1, 65] {
-            let configs: Vec<_> = (0..count).map(|i| json!({"id":i.to_string()})).collect();
-            let value = json!({"configs":configs});
-            let keys: Vec<_> = channels(&value).map(|(key, _)| key).collect();
-            assert_eq!(keys, (0..count).map(|i| format!("id:{i}")).collect::<Vec<_>>());
-        }
-        let value = json!({"configs":[{"id":"a"},{"id":"b"},{},{"id":"a"},{"id":"b"},{"id":"a"},{"id":"z"}]});
-        assert_eq!(channels(&value).map(|(key, _)| key).collect::<Vec<_>>(), ["legacy:2", "id:z"]);
+    fn saving_a_switch_reuses_indexes_without_skipping_its_revision() {
+        let original = config(json!({"enable":true}), vec![json!({"id":"x"})]);
+        let mut changed = original.clone();
+        changed["settings"]["externalNotification"]["delivery"]["enable"] = json!(false);
+        let before = NotificationRevisions::initial(&original);
+        let current = before.advance(&original, &changed, "", 4);
+        assert!(Arc::ptr_eq(&before.channels, &current.channels));
+        assert!(Arc::ptr_eq(&before.tasks, &current.tasks));
+        assert_eq!(current.switch("enable"), 4);
     }
 
     #[test]
@@ -370,12 +288,12 @@ mod tests {
         let new = config(json!({}), vec![b, a]);
         let initial = NotificationRevisions::initial(&old);
         let same = initial.advance(&old, &old, "", 1);
-        assert!(same.contains_channel("id:x"));
-        assert_eq!(same.channel("id:x"), 0);
+        assert!(Arc::ptr_eq(&initial.channels, &same.channels));
+        assert_eq!(same.channels.revision("id:x"), Some(0));
         let changed = same.advance(&old, &new, "", 2);
-        assert!(!changed.contains_channel("id:x"));
-        assert_eq!(changed.channel("legacy:0"), 2);
-        assert_eq!(changed.channel("legacy:1"), 2);
+        assert_eq!(changed.channels.revision("id:x"), None);
+        assert_eq!(changed.channels.revision("legacy:0"), Some(2));
+        assert_eq!(changed.channels.revision("legacy:1"), Some(2));
     }
 
     #[test]
@@ -568,7 +486,8 @@ mod tests {
         let b = json!({"type":"qqBot","enabled":true,"appId":"b","appSecret":"secret","userOpenid":"ub"});
         let first = config(json!({"botCommands":true}), vec![a.clone(), b.clone()]);
         let reordered = config(json!({"botCommands":true}), vec![b, a]);
-        let after_reorder = NotificationRevisions::default().advance(&first, &reordered, "project", 8);
+        let after_reorder =
+            NotificationRevisions::initial(&first).advance(&first, &reordered, "project", 8);
         assert_eq!(after_reorder.bot_authorization(), 8);
         let back = after_reorder.advance(&reordered, &first, "project", 9);
         assert_eq!(back.bot_authorization(), 9);
@@ -601,24 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn command_owner_must_be_the_first_enabled_qq_with_an_unambiguous_explicit_id() {
-        let fallback = json!({"type":"qqBot","id":"other"});
-        for invalid in [
-            json!({"type":"qqBot"}),
-            json!({"type":"qqBot","id":""}),
-            json!({"type":"qqBot","id":" "}),
-            json!({"type":"qqBot","id":"other"}),
-            json!({"type":"qqBot","id":"hook"}),
-            json!({"type":"qqBot","id":"malformed","enabled":"false"}),
-        ] {
-            let value = json!({"configs":[42, {"type":"customWebhook","id":"hook"},invalid,fallback]});
-            assert!(primary_qq(&value).is_none());
-        }
-        let value = json!({"configs":[{"type":"qqBot","enabled":false},fallback]});
-        assert_eq!(primary_qq(&value).unwrap().0, "id:other");
-    }
-
-    #[test]
     fn independent_commands_and_automatic_delivery_keep_only_their_actual_grants() {
         let qq = |id: &str, secret: &str| json!({
             "type":"qqBot","name":"same","id":id,"appId":"a","appSecret":secret,"userOpenid":"user"
@@ -629,15 +530,17 @@ mod tests {
         let edited = settings(qq("a", "first"), qq("b", "new"));
         let changed = settings(qq("a", "replaced"), qq("b", "new"));
         let swapped = settings(qq("b", "new"), qq("a", "first"));
-        let after = NotificationRevisions::default().advance(&before, &edited, "", 1);
+        let after = NotificationRevisions::initial(&before).advance(&before, &edited, "", 1);
         assert_eq!(after.bot_authorization(), 0);
-        assert_eq!(after.channel("id:b"), 1);
-        let rotated = after.advance(&edited, &changed, "", 2).advance(&changed, &edited, "", 3);
+        assert_eq!(after.channels.revision("id:b"), Some(1));
+        let rotated = after
+            .advance(&edited, &changed, "", 2)
+            .advance(&changed, &edited, "", 3);
         assert_eq!(rotated.primary_qq(), 3);
         assert_eq!(rotated.control(), 0);
         let moved = rotated.advance(&edited, &swapped, "", 4).advance(&swapped, &edited, "", 5);
         assert_eq!(moved.primary_qq(), 5);
-        assert_eq!(moved.channel("id:a"), 3);
+        assert_eq!(moved.channels.revision("id:a"), Some(3));
         let mut query = edited.clone();
         query["settings"]["externalNotification"]["delivery"]["botControl"] = json!(false);
         let only = moved.advance(&edited, &query, "", 6).advance(&query, &edited, "", 7);
@@ -648,7 +551,7 @@ mod tests {
         duplicate["settings"]["externalNotification"]["configs"][1] = json!({"type":"customWebhook","id":"a"});
         let revoked = only.advance(&edited, &duplicate, "", 8).advance(&duplicate, &edited, "", 9);
         assert_eq!(revoked.primary_qq(), 9);
-        assert_eq!(revoked.channel("id:a"), 9);
+        assert_eq!(revoked.channels.revision("id:a"), Some(9));
         assert_eq!(revoked.control(), 7);
     }
 
