@@ -678,7 +678,7 @@ export default function AggregatorPage() {
           {stacked && code && uid && <span className="ms-auto shrink-0">{copyUid(uid)}</span>}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <div className="flex flex-wrap items-center gap-2 min-w-0 min-h-[var(--mp-control-sm)]">
         {code ? codeControl(code, author || itemName(item), canVisit)
           : uid ? copyUid(uid) : <span className="text-xs text-text-muted">{t('aggregator.noCode')}</span>}
         {!stacked && code && uid && copyUid(uid)}
