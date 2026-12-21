@@ -34,10 +34,15 @@ import { useNotificationHistory } from './notification/useNotificationHistory';
 import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
+function scanning(phase?: BindingView['phase']) {
+  return phase === 'waiting' || phase === 'scanned';
+}
+
 const bindingLabels = {
   scanned: 'notification.qqBindScanned',
   waiting: 'notification.qqBindWaiting',
   expired: 'notification.qqBindExpired',
+  changed: 'notification.qqBindChanged',
   error: 'notification.failedBind',
 };
 
@@ -93,7 +98,7 @@ export function NotificationSection() {
 
   const isChannelExpanded = (config: ExternalNotificationConfig, configured: boolean): boolean => {
     const bindPhase = binding?.id === config.id ? binding.phase : undefined;
-    if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
+    if (scanning(bindPhase)) return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
     return !configured && (
       config.type === 'qqBot'
@@ -439,8 +444,9 @@ export function NotificationSection() {
         const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' && binding?.id === config.id ? binding : undefined;
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
+        const awaitingScan = scanning(bindState?.phase);
         const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
-          : bindState ? t(bindingLabels[bindState.phase])
+          : bindState ? (expanded && !awaitingScan ? null : t(bindingLabels[bindState.phase]))
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
           : !desktop ? t('notification.unavailable') : null;
 
@@ -461,9 +467,9 @@ export function NotificationSection() {
                       configured && 'font-mono',
                     )}
                   >
-                    {bindState && !channelLocked
+                    {awaitingScan && !channelLocked
                       ? t('notification.qqScanTip')
-                      : summary ?? t(desktop ? 'notification.setup' : 'notification.desktopStatus')}
+                      : summary ?? (!bindState && t(desktop ? 'notification.setup' : 'notification.desktopStatus'))}
                   </div>
                 </div>
               </div>
@@ -690,7 +696,7 @@ export function NotificationSection() {
 
                       {bindState && (
                         <div className="flex flex-wrap items-start gap-5">
-                          {(bindState.phase === 'waiting' || bindState.phase === 'scanned') &&
+                          {awaitingScan &&
                             bindState.qrImage && (
                               <div className="w-[144px] h-[144px] p-2 rounded-md border border-border-strong bg-white shrink-0 flex items-center justify-center">
                                 <img
@@ -701,7 +707,7 @@ export function NotificationSection() {
                               </div>
                             )}
                           <div className="flex-1 min-w-[220px] space-y-2">
-                            {(bindState.phase === 'waiting' || bindState.phase === 'scanned') && (
+                            {awaitingScan && (
                               <>
                                 <div className="text-sm font-semibold text-text-primary">
                                   {t('notification.qqScanTip')} ·{' '}
@@ -723,27 +729,12 @@ export function NotificationSection() {
                                 )}
                               </>
                             )}
-                            {bindState.phase === 'expired' && (
+                            {!awaitingScan && (
                               <>
-                                <p className="text-xs text-error">
-                                  {t('notification.qqBindExpired')}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => void startBind(config)}
-                                  className="mp-btn mp-btn-sm"
-                                >
-                                  <QrCode className="w-3.5 h-3.5" />
-                                  <span>{t('notification.qqBindButton')}</span>
-                                </button>
-                              </>
-                            )}
-                            {bindState.phase === 'error' && (
-                              <>
-                                <p className="text-xs text-error">
-                                  {t('notification.qqBindFailed', {
-                                    error: bindState.message ?? '',
-                                  })}
+                                <p role="status" className="text-xs text-error">
+                                  {bindState.phase === 'error' && bindState.message
+                                    ? t('notification.qqBindFailed', { error: bindState.message })
+                                    : t(bindingLabels[bindState.phase])}
                                 </p>
                                 <button
                                   type="button"

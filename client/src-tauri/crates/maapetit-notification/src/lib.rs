@@ -383,18 +383,14 @@ fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
         })
 }
 
-fn qq_business_message(value: &serde_json::Value) -> String {
-    for name in ["message", "msg", "errmsg", "error_description"] {
-        if let Some(text) = value.get(name).and_then(|v| v.as_str()) {
-            if !text.trim().is_empty() {
-                return text.trim().to_string();
-            }
-        }
+// Portal messages may echo session or credential data. Keep the code and local guidance.
+fn qq_binding_error(action: &str, code: i64) -> String {
+    match code {
+        401 | 403 => format!("QQ 拒绝了绑定请求（错误码 {code}），请重新扫码"),
+        _ => format!("{action}失败（错误码 {code}），请稍后重试"),
     }
-    "未知错误".to_string()
 }
 
-/// 调用 q.qq.com lite 接口；错误只提取业务码与描述，不回显完整响应（轮询响应含加密凭据）。
 async fn qq_portal_request(
     operation: NotificationOperation,
     path: &str,
@@ -439,10 +435,7 @@ async fn qq_portal_request(
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| status_error(status))?;
     if !status.is_success() {
         return Err(match qq_business_code(&value) {
-            Some(code) => format!(
-                "QQ 服务请求失败（错误码 {code}）：{}",
-                qq_business_message(&value)
-            ),
+            Some(code) => qq_binding_error("QQ 服务请求", code),
             None => status_error(status),
         });
     }
@@ -530,10 +523,7 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
     )
     .await?;
     if let Some(code) = qq_business_code(&value).filter(|code| *code != 0) {
-        return Err(format!(
-            "QQ 二维码创建失败（错误码 {code}）：{}",
-            qq_business_message(&value)
-        ));
+        return Err(qq_binding_error("QQ 二维码创建", code));
     }
     let task_id = value
         .get("data")
@@ -596,10 +586,7 @@ fn parse_bound(value: serde_json::Value, aes_key: [u8; 32]) -> QqBindPollResult 
     if let Some(code) = qq_business_code(&value).filter(|code| *code != 0) {
         return qq_poll_result(
             "error",
-            Some(format!(
-                "查询 QQ 登录状态失败（错误码 {code}）：{}",
-                qq_business_message(&value)
-            )),
+            Some(qq_binding_error("查询 QQ 登录状态", code)),
         );
     }
     let empty = serde_json::json!({});

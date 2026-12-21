@@ -31,6 +31,17 @@ const qr = { sessionId: 'one', qrImage: 'qr', qrUrl: 'url' };
 const bound = { state: 'bound', appId: 'app', appSecret: 'fake', userOpenid: 'recipient' };
 const tick = () => vi.advanceTimersByTimeAsync(2500);
 
+it('exposes the HTTP status separately from a failed Web response body', async () => {
+  const { apiPost } = await vi.importActual<typeof import('@/utils/backendApi')>('@/utils/backendApi');
+  vi.stubGlobal('window', { location: { host: 'test.invalid' } });
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('private-response', { status: 502 })));
+  try {
+    await expect(apiPost('/notifications/qq/start')).rejects.toMatchObject({ status: 502 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe.each(['desktop', 'web'])('%s QQ binding', transport => {
   const desktop = transport === 'desktop';
   const request = desktop ? mock.invoke : mock.post;
@@ -89,11 +100,61 @@ describe.each(['desktop', 'web'])('%s QQ binding', transport => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('stops after persistent transport failures', async () => {
-    request.mockResolvedValueOnce(qr).mockRejectedValue(new Error('403'));
+  it.each([
+    ['请求超时，请检查网络后重试。', '请求超时，请检查网络后重试。'],
+    [new Error('Connection failed'), 'Connection failed'],
+    [Object.assign(new Error('private-response'), { status: 502 }), 'HTTP 502'],
+    [new Error('  '), undefined],
+    [new SyntaxError('private-response is not JSON'), undefined],
+    [{ appSecret: 'private-response' }, undefined],
+  ] as const)('reports a safe start failure (%#)', async (error, message) => {
+    request.mockRejectedValueOnce(error);
     await binding.start(a);
-    await vi.advanceTimersByTimeAsync(15000);
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'error', message }));
+    expect(mock.listeners.size).toBe(0);
+  });
+
+  it('keeps the last poll failure after three consecutive attempts and stops', async () => {
+    request.mockResolvedValueOnce(qr)
+      .mockRejectedValueOnce(new Error('first'))
+      .mockRejectedValueOnce(new Error('second'))
+      .mockRejectedValue(Object.assign(new Error('private-response'), { status: 403 }));
+    await binding.start(a);
+    await tick();
+    await tick();
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'waiting' }));
+    await tick();
     expect(request).toHaveBeenCalledTimes(4);
-    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'error' }));
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({
+      phase: 'error', message: 'HTTP 403', qrImage: '', qrUrl: '',
+    }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ignores a late start failure without replacing the next QR code', async () => {
+    const first = Promise.withResolvers<typeof qr>();
+    request.mockReturnValueOnce(first.promise).mockResolvedValueOnce(qr);
+    const old = binding.start(a);
+    await binding.start(b);
+    first.reject(new Error('stale'));
+    await old;
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b', phase: 'waiting' }));
+  });
+
+  it.each([{ format: 'markdown' }, { enabled: false }])('explains interrupted scanning after a preference change (%#)', async change => {
+    const result = Promise.withResolvers<typeof bound>();
+    request.mockResolvedValueOnce(qr).mockReturnValueOnce(result.promise);
+    await binding.start(a);
+    await tick();
+    mock.configs = [{ ...a, ...change }, b];
+    mock.listeners.forEach(fn => fn());
+    mock.configs = [a, b]; // Even restoring the same object cannot revive its pending poll.
+    result.resolve(bound);
+    await result.promise;
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: 'a', phase: 'changed', qrImage: '', qrUrl: '',
+    }));
+    expect(mock.update).not.toHaveBeenCalled();
+    expect(mock.listeners.size).toBe(0);
   });
 });

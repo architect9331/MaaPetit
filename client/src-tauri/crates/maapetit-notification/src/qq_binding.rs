@@ -102,14 +102,15 @@ pub(super) fn complete(
     let Some(active) = slot.as_mut() else {
         return Ok(qq_poll_result("expired", None));
     };
-    let Some(session) = active.current(id, tokio::time::Instant::now()) else {
+    let now = tokio::time::Instant::now();
+    let Some(session) = active.current(id, now) else {
         return Ok(qq_poll_result("expired", None));
     };
     let reply = response.map(|value| {
         super::reset_poll_error_log_throttle(&session.poll_error_log);
         super::parse_bound(value, session.aes_key)
     });
-    Ok(active.finish(id, reply, tokio::time::Instant::now()))
+    Ok(active.finish(id, reply, now))
 }
 
 #[cfg(test)]
@@ -147,6 +148,7 @@ mod tests {
         assert!(poll("second").unwrap().is_some());
         let denied = complete("second", Ok(serde_json::json!({"code":403}))).unwrap();
         assert_eq!(denied.state, "error");
+        assert!(denied.message.unwrap().contains("重新扫码"));
         assert!(poll("second").unwrap().is_none());
     }
 
@@ -164,6 +166,20 @@ mod tests {
         assert!(active.finish("a", success(), now).app_secret.is_none());
         assert_eq!(active.finish("b", success(), now).state, "bound");
         assert!(active.finish("b", success(), now).app_secret.is_none());
+    }
+
+    #[test]
+    fn authorization_denials_have_actionable_messages_without_server_content() {
+        for code in [401, 403] {
+            let denied = super::super::parse_bound(
+                serde_json::json!({"code": code, "message": "private-response"}),
+                [0; 32],
+            );
+            let message = denied.message.unwrap();
+            assert!(message.contains(&code.to_string()));
+            assert!(message.contains("重新扫码"));
+            assert!(!message.contains("private-response"));
+        }
     }
 
     #[tokio::test(start_paused = true)]
