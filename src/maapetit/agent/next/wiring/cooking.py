@@ -40,7 +40,8 @@ class Kitchen:
     """What auto cook works with, over one adapter. The cooking screen is built at once; the
     recipe list, the slot picker (with the ingredient pictures) and free cooking are built the
     first time they are needed, so cooking the selected dish loads none of them. One stove
-    vision serves the cooking screen, the slot macros and free cooking."""
+    vision serves the cooking screen, the slot macros and free cooking; one dish atlas the recipe
+    list and free cooking (which tells a dish by its picture on 获得物品)."""
 
     def __init__(self, ops: BasicOps, atlas_path: Path = ATLAS):
         self._ops = ops
@@ -50,12 +51,18 @@ class Kitchen:
         self._picker: list[IngredientPicker | None] = []  # empty until built; None without pictures
         self._catalog: RecipeCatalogMacros | None = None
         self._free: FreeCookMacros | None = None
+        self._dishes: list[DishAtlas | None] = []  # empty until loaded; None when it cannot be read
         self.stove = StoveMacros(self._vision, slots=self._slot_macros)
 
     def _inventory_vision(self) -> CookingInventoryVision:
         if self._inventory is None:
             self._inventory = inventory_vision(self._ops, self._atlas_path)
         return self._inventory
+
+    def _dish_atlas(self) -> DishAtlas | None:
+        if not self._dishes:
+            self._dishes.append(DishAtlas.load())
+        return self._dishes[0]
 
     def _slot_picker(self) -> IngredientPicker | None:
         # The slot picker needs the ingredient pictures; without them chosen ingredients are refused.
@@ -72,7 +79,7 @@ class Kitchen:
     @property
     def catalog(self) -> RecipeCatalogMacros:
         if self._catalog is None:
-            self._catalog = RecipeCatalogMacros(CookingCatalogVision(self._ops, DishAtlas.load()),
+            self._catalog = RecipeCatalogMacros(CookingCatalogVision(self._ops, self._dish_atlas()),
                                                 self._inventory_vision())
         return self._catalog
 
@@ -80,7 +87,7 @@ class Kitchen:
     def free(self) -> FreeCookMacros:
         if self._free is None:
             self._free = FreeCookMacros(FreeCookingVision(self._ops, self._inventory_vision(), self._vision,
-                                                          self._slot_picker()))
+                                                          self._slot_picker(), self._dish_atlas()))
         return self._free
 
 

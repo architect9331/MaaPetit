@@ -285,6 +285,30 @@ export function checkForUpdateNow(onFailure?: () => void): Promise<void> {
   return checkForSilentUpdate(true, onFailure);
 }
 
+/** A restored package has a local path but no reusable download URL. */
+export async function retryUpdateDownload(): Promise<void> {
+  const state = useAppStore.getState();
+  const fallback = state.installStatus === 'failed' && Boolean(state.installFallbackDir);
+  if (
+    !isTauri() || !platformHasInstallableUpdate() || applying || state.updateCheckLoading
+    || (state.downloadStatus !== 'failed' && !fallback)
+    || state.downloadStatus === 'downloading'
+    || ['installing', 'completed'].includes(state.installStatus)
+  ) {
+    return;
+  }
+  // The fallback installer moved the archive to old/. Keep its recovery directory
+  // and error visible until a replacement download actually starts.
+  if (fallback) clearPendingUpdateInfo();
+  state.setDownloadStatus('idle');
+  state.setDownloadSavePath(null);
+  if (state.updateInfo?.downloadUrl) {
+    return startUpdateDownload();
+  }
+  state.setUpdateInfo(null);
+  await checkForUpdateNow(() => toast.error(i18n.t('mirrorChyan.checkFailed')));
+}
+
 // Switching back to the same channel must not revive its first, possibly still pending, check.
 async function restartUpdateCheck(): Promise<void> {
   const state = useAppStore.getState();

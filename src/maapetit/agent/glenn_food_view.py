@@ -1,4 +1,4 @@
-"""Map the independently anchored panels in Glenn's shop to reference pixels."""
+"""Map the independently anchored panels in Glenn's Goods to reference pixels."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass

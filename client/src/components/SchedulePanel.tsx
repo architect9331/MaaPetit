@@ -344,13 +344,15 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
   const panel = resolveSchedulePanel(instance, target);
   const existing = panel?.existing;
 
-  const [name, setName] = useState(
-    existing ? existing.name : `${t('schedule.defaultPolicyName')} ${(panel?.policies.length ?? 0) + 1}`,
-  );
-  const [weekdays, setWeekdays] = useState<number[]>(
-    existing ? [...existing.weekdays] : [1, 2, 3, 4, 5],
-  );
-  const [times, setTimes] = useState<string[]>(existing ? [...existing.times] : ['06:15']);
+  const [defaults] = useState(() => ({
+    name: `${t('schedule.defaultPolicyName')} ${(panel?.policies.length ?? 0) + 1}`,
+    weekdays: [1, 2, 3, 4, 5],
+    times: ['06:15'],
+  }));
+  // Only locally edited fields override updates synced while the dialog is open.
+  const [edits, setEdits] = useState<Partial<typeof defaults>>({});
+  const edit = (patch: Partial<typeof defaults>) => setEdits(prev => ({ ...prev, ...patch }));
+  const { name, weekdays, times } = { ...(existing ?? defaults), ...edits };
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   if (!panel) return null;
 
@@ -359,13 +361,13 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
     const current = resolveSchedulePanel(getActiveInstance(), target);
     if (!current) return onClose();
     const { policies, existing } = current;
-    const cleanName = name.trim() || t('schedule.defaultPolicyName');
+    const latest = existing ?? defaults;
     const nextPolicy: SchedulePolicy = {
       id: existing ? existing.id : generateId(),
-      name: cleanName,
+      name: edits.name === undefined ? latest.name : edits.name.trim() || t('schedule.defaultPolicyName'),
       enabled: existing?.enabled ?? true,
-      weekdays,
-      times: [...times].sort(),
+      weekdays: edits.weekdays ?? latest.weekdays,
+      times: edits.times ? [...edits.times].sort() : latest.times,
     };
     const nextList = existing
       ? policies.map((p) => (p.id === existing.id ? nextPolicy : p))
@@ -432,7 +434,7 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
                 id="schedule-policy-name"
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => edit({ name: e.target.value })}
                 className="mp-input mp-control-sm w-full"
               />
             </div>
@@ -441,10 +443,10 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
           {/* 重复日期 */}
           <div className="mp-s-row">
             <div className="mp-s-label">{t('schedule.repeatDays')}</div>
-            <WeekdayPicker value={weekdays} onChange={setWeekdays} />
+            <WeekdayPicker value={weekdays} onChange={(weekdays) => edit({ weekdays })} />
           </div>
 
-          <ScheduleTimes times={times} onChange={setTimes} />
+          <ScheduleTimes times={times} onChange={(times) => edit({ times })} />
         </div>
       </DialogFrame>
 

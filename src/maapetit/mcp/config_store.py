@@ -95,10 +95,32 @@ def running():
     return True
 
 
+def _check_config_type(value, expected, field):
+    if not isinstance(value, expected):
+        raise ToolError(f"配置文件中的 {field} 格式不正确，请先用 MaaPetit 检查配置。")
+
+
 def load_config():
     if not mcp.CONFIG.is_file():
         return None
-    return read_json(mcp.CONFIG)
+    config = read_json(mcp.CONFIG)
+    # Keep missing fields compatible with older files, but never edit a malformed queue.
+    _check_config_type(config, dict, "根节点")
+    _check_config_type(config.get("settings", {}), dict, "settings")
+    _check_config_type(config.get("globalOptionValues", {}), dict, "globalOptionValues")
+    pages = config.get("instances", [])
+    _check_config_type(pages, list, "instances")
+    for i, page in enumerate(pages):
+        path = f"instances[{i}]"
+        _check_config_type(page, dict, path)
+        tasks = page.get("tasks", [])
+        _check_config_type(tasks, list, f"{path}.tasks")
+        for j, task in enumerate(tasks):
+            entry = f"{path}.tasks[{j}]"
+            _check_config_type(task, dict, entry)
+            _check_config_type(task.get("taskName", ""), str, f"{entry}.taskName")
+            _check_config_type(task.get("optionValues", {}), dict, f"{entry}.optionValues")
+    return config
 
 
 _BACKUP_SECRETS = {"cdk", "cdkEncrypted", "githubPat", "githubPatEncrypted"}
@@ -166,8 +188,12 @@ def save_config(config):
     _remove_legacy_webhooks(previous)
     _prepare_backup(previous)
     backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
-    for old in sorted(mcp.BACKUPS.glob("mxu-MaaPetit-*.json"))[:-mcp.MAX_BACKUPS]:
-        old.unlink(missing_ok=True)
+    # Same-second suffixes are random. Reserve the current rollback even if the clock went back.
+    history = [p for p in mcp.BACKUPS.glob("mxu-MaaPetit-*.json") if p != backup]
+    if len(history) >= mcp.MAX_BACKUPS:
+        history.sort(key=lambda p: (p.lstat().st_mtime_ns, p.name), reverse=True)
+        for old in history[mcp.MAX_BACKUPS - 1:]:
+            old.unlink(missing_ok=True)
     handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:

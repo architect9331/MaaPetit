@@ -18,8 +18,6 @@ import {
   saveAggregatorItemSubscriptions,
   toDateTimeLocalValue,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
-import { defaultExternalNotificationSettings } from '../src/types/config';
 import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 
 const subscriptionsKey = 'maapetit.aggregator.itemSubscriptions';
@@ -204,24 +202,6 @@ describe('aggregator item subscriptions', () => {
     expect(result.retryIds).toEqual([]);
   });
 
-  it('checks that notification channels are enabled and configured', () => {
-    const settings = {
-      ...defaultExternalNotificationSettings,
-      delivery: { ...defaultExternalNotificationSettings.delivery, enable: true },
-      configs: [
-        { id: 'empty-hook', type: 'customWebhook', url: '  ', headers: '', body: '' },
-        { id: 'disabled-hook', type: 'customWebhook', enabled: false, url: 'https://example.com', headers: '', body: '' },
-        { id: 'unbound-bot', type: 'qqBot', appId: 'app', appSecret: '', userOpenid: '' },
-        { id: 'invalid-body', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
-        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '{}' },
-        { id: 'ready-bot', type: 'qqBot', appId: 'app', appSecret: 'secret', userOpenid: 'user' },
-      ],
-    } as const;
-
-    expect(getConfiguredExternalNotificationConfigs(settings).map(({ id }) => id)).toEqual(['ready-hook', 'ready-bot']);
-    expect(getConfiguredExternalNotificationConfigs({ ...settings, delivery: { ...settings.delivery, enable: false } })).toEqual([]);
-  });
-
   it('contains localStorage read and write failures', () => {
     vi.stubGlobal('localStorage', {
       getItem: () => { throw new Error('read denied'); },
@@ -295,4 +275,31 @@ it('restores eligibility after a definite rejection and temporary storage failur
   expect(loadAggregatorItemSubscriptions()[0].pendingRequestId).toBe('rejected');
   expect(retryShoppingSettlement()).toBe(true);
   expect(loadAggregatorItemSubscriptions()).toEqual([item]);
+});
+
+it('holds uncertain shopping reminders without counting them as sent or ready for retry', async () => {
+  const item = { id: 'pending', itemName: '小麦', remindAt: 10 };
+  const result = await dispatchDueAggregatorItemSubscriptions(
+    [item], 20, async () => [], async () => 'unconfirmed',
+  );
+  expect(result).toEqual({ sentIds: [], retryIds: [], unconfirmed: true });
+});
+
+it('retries each outstanding receipt if two generations finish while storage is full', async () => {
+  const a = { id: 'a', itemName: '小麦', remindAt: 1 };
+  const b = { id: 'b', itemName: '土豆', remindAt: 2 };
+  saveAggregatorItemSubscriptions([a, b]);
+  const old = Promise.withResolvers<boolean>();
+  const fresh = Promise.withResolvers<boolean>();
+  const first = persistShoppingDispatch([a], 'first', 10, () => old.promise);
+  const second = persistShoppingDispatch([b], 'second', 20, () => fresh.promise);
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  fresh.resolve(true);
+  await second;
+  old.resolve(false);
+  await first;
+  expect(retryShoppingSettlement()).toBe(false);
+  write.mockRestore();
+  expect(retryShoppingSettlement()).toBe(true);
+  expect(loadAggregatorItemSubscriptions()).toEqual([a, { ...b, sentAt: 20 }]);
 });

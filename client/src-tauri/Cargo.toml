@@ -8,6 +8,7 @@ members = [
     "crates/maapetit-config",
     "crates/maapetit-core",
     "crates/maapetit-daemon",
+    "crates/maapetit-island",
     "crates/maapetit-maa",
     "crates/maapetit-notification",
     # Leaf adapters for OS facilities and native SDKs. They do not depend on host policy.
@@ -31,6 +32,7 @@ maapetit-config = { path = "crates/maapetit-config" }
 maapetit-core = { path = "crates/maapetit-core" }
 maapetit-credentials = { path = "crates/system/credentials" }
 maapetit-hdr = { path = "crates/system/hdr" }
+maapetit-island = { path = "crates/maapetit-island" }
 maapetit-maa = { path = "crates/maapetit-maa" }
 maapetit-notification = { path = "crates/maapetit-notification" }
 maapetit-platform = { path = "crates/system/platform" }
@@ -66,7 +68,7 @@ winsafe = "0.0.28"
 zip = "7.2.0"
 
 [workspace.package]
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 
 [package]
 name = "mxu"
@@ -84,6 +86,13 @@ edition = "2021"
 name = "mxu_lib"
 # Desktop Windows only links the binary against mxu_lib; skip unused mobile staticlib/cdylib outputs.
 crate-type = ["rlib"]
+
+[features]
+island-replay = ["maapetit-island/island-replay", "maapetit-maa/island-replay"]
+
+[[example]]
+name = "island_baseline"
+required-features = ["island-replay"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["codegen"] }
@@ -145,8 +154,11 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 
 [target.'cfg(windows)'.dependencies]
+maapetit-island.workspace = true
 windows-version = "0.1.7"
-windows = { workspace = true, features = ["UI_Notifications", "Data_Xml_Dom", "Win32_System_WinRT", "Win32_Foundation"] }
+windows = { workspace = true, features = ["UI_Notifications", "Data_Xml_Dom", "Win32_System_WinRT", "Win32_System_Threading", "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi",
+] }
 winreg = "0.55.0"
 sha2.workspace = true
 webview2-com = "0.38.2"

@@ -1,9 +1,9 @@
+import { channelKey } from '@/notifications/delivery';
 import { currentWeixin, subscribeWeixin } from '@/utils/weixinSession';
 import {
   beginDelivery,
   finishDelivery,
   reconcileTests,
-  testKey,
 } from '@/utils/notificationDeliveryHistory';
 import { defaultExternalNotificationSettings } from '@/types/config';
 import type { AppState } from '../types';
@@ -77,6 +77,6 @@ export function subscribeNotifications(store: AppStore) {
     if (!old || old.id === boundWeixin?.id) return;
     const history = store.getState().notificationDeliveryHistory;
     const manual = new Map(history.manual);
-    if (manual.delete(testKey(old))) store.setState({ notificationDeliveryHistory: { ...history, manual } });
+    if (manual.delete(channelKey(old))) store.setState({ notificationDeliveryHistory: { ...history, manual } });
   });
 }

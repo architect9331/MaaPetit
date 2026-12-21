@@ -106,6 +106,11 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             self.assertEqual(properties["index"]["minimum"], 0)
         self.assertEqual(rw_by_name["remove_task"]["inputSchema"]["required"], ["page"])
         self.assertEqual(rw_by_name["reorder_tasks"]["inputSchema"]["required"], ["page"])
+        for name in ("set_task_option", "set_game_keys"):
+            schema = rw_by_name[name]["inputSchema"]
+            self.assertNotIn("merge", schema["required"])
+            self.assertEqual(schema["properties"]["merge"]["type"], "boolean")
+            self.assertIs(schema["properties"]["merge"]["default"], False)
 
     def test_read_only_mode_blocks_new_write_tools(self):
         with mock.patch.object(mcp_server, "ALLOW_WRITE", False):
@@ -128,6 +133,8 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             ("apply_preset", {"page": "默认配置", "preset": "DailyClaims", "mode": ["replace"]}, "mode"),
             ("set_task_enabled", {"page": "默认配置", "task": "claim_mail", "index": False, "enabled": True}, "index"),
             ("set_task_option", {"page": "默认配置", "task": "start_game", "task_id": 42}, "task_id"),
+            ("set_task_option", {"merge": "true"}, "merge"),
+            ("set_game_keys", {"merge": 1}, "merge"),
             ("remove_task", {"page": "默认配置", "index": True}, "index"),
             ("remove_task", {"page": "默认配置", "index": "0"}, "index"),
             ("remove_task", {"page": "默认配置", "task_id": 42}, "task_id"),
@@ -158,6 +165,7 @@ class McpTaskEnabledTests(unittest.TestCase):
         (root / "interface.json").write_text(json.dumps({
             "controller": [{"name": "first"}, {"name": "second"}],
             "task": [{"name": "claim_mail"}],
+            "preset": [{"name": "mail", "task": [{"name": "claim_mail"}]}],
         }), encoding="utf-8")
         self.enterContext(mock.patch.multiple(
             mcp_server, ROOT=root, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.path.parent / "ai-backups",
@@ -181,6 +189,49 @@ class McpTaskEnabledTests(unittest.TestCase):
         self.assertEqual(mcp_server.read_json(mcp_server.ROOT / result["backup"]), config)
         page["tasks"][0] = {"id": "mail", "taskName": "claim_mail", **after}
         self.assertEqual(mcp_server.read_json(self.path), config)
+
+    def test_status_reports_controller_selection_per_page_without_saving(self):
+        config = _base_config()
+        config["instances"] = []
+        tasks = [
+            {"taskName": "claim_mail", "enabled": False, "enabledByController": {"first": True, "second": False}},
+            {"taskName": "claim_mail", "enabled": True, "enabledByController": {"second": False}},
+            {"taskName": "claim_mail", "enabled": True, "enabledByController": {"first": "false", "second": 0}},
+            {"taskName": "claim_mail", "enabled": False, "enabledByController": ["first"]},
+            {"taskName": "claim_mail", "enabled": True},
+        ]
+        for controller in ("second", "", None):
+            page = {"name": str(controller), "tasks": tasks}
+            if controller is not None:
+                page["controllerName"] = controller
+            config["instances"].append(page)
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        before = self.path.read_bytes()
+        pages = mcp_server.get_setup_status({})["pages"]
+        self.assertEqual([[task["enabled"] for task in page["tasks"]] for page in pages], [
+            [False, False, True, False, True],
+            [True, True, True, False, True],
+            [True, True, True, False, True],
+        ])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(mcp_server.BACKUPS.exists())
+
+    def test_queue_summaries_use_the_selected_controller_without_changing_saved_flags(self):
+        tasks = [
+            {"id": "a", "taskName": "claim_mail", "enabled": True, "enabledByController": {"second": False}},
+            {"id": "b", "taskName": "claim_mail", "enabled": False, "enabledByController": {"second": True}},
+        ]
+        config = _base_config(tasks)
+        config["instances"][0]["controllerName"] = "second"
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        reordered = mcp_server.reorder_tasks({"page": "默认配置", "order": ["b", "a"]})
+        appended = mcp_server.apply_preset({"page": "默认配置", "preset": "mail", "mode": "append"})
+        for reply in (reordered, appended):
+            self.assertEqual([(t["id"], t["enabled"]) for t in reply["tasks"]], [("b", True), ("a", False)])
+        removed = mcp_server.remove_task({"page": "默认配置", "task_id": "b"})
+        self.assertTrue(removed["removed"]["enabled"])
+        self.assertFalse(removed["tasks"][0]["enabled"])
+        self.assertEqual(mcp_server.read_json(self.path)["instances"][0]["tasks"], tasks[:1])
 
     def test_updates_only_current_controller_when_enabling_or_disabling(self):
         for enabled in (False, True):
@@ -682,6 +733,16 @@ class McpApplyPresetTests(unittest.TestCase):
                     mcp_server.apply_preset({"page": "不存在的页", "preset": "DailyClaims"})
                 with self.assertRaisesRegex(mcp_server.ToolError, "mode"):
                     mcp_server.apply_preset({"page": "默认配置", "preset": "DailyClaims", "mode": "merge"})
+                for value in ("append", None):
+                    with self.subTest(mod=value):
+                        result = mcp_server.handle({
+                            "method": "tools/call",
+                            "params": {"name": "apply_preset", "arguments": {
+                                "page": "默认配置", "preset": "DailyClaims", "mod": value,
+                            }},
+                        })
+                        self.assertTrue(result["isError"], result)
+                        self.assertIn("mod", result["content"][0]["text"])
 
             self.assertEqual(cfg_path.read_bytes(), original_bytes)
             self.assertFalse(backups.exists())
@@ -749,11 +810,81 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         self.assertEqual(mcp_server.read_json(self.path), self.config)
         self.assertEqual(len(list(self.backups.glob("*.json"))), 2)
 
+    def test_partial_update_preserves_the_other_stop_limit_and_can_clear_one(self):
+        key = "CoastalFishing_CustomStopLimits"
+        previous = {"target_catches": "30", "max_duration_minutes": "45"}
+        self.path.write_text(json.dumps(_base_config([{
+            "id": "coast", "taskName": "fishing_coastal", "enabled": True,
+            "optionValues": {key: {"type": "input", "values": previous}},
+        }])), encoding="utf-8")
+
+        def update(value, **kwargs):
+            return self.call("set_task_option", task="fishing_coastal", option=key, value=value, **kwargs)
+
+        def current():
+            result = self.call("get_task_options", task="fishing_coastal")
+            self.assertFalse(result["isError"], result)
+            return json.loads(result["content"][0]["text"])["current"][key]["values"]
+
+        result = update({"target_catches": "50"}, merge=True)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(current(), {**previous, "target_catches": "50"})
+        self.assertFalse(update({"target_catches": ""}, merge=True)["isError"])
+        self.assertEqual(current(), {**previous, "target_catches": ""})
+
+        before = self.path.read_bytes()
+        backups = set(self.backups.iterdir())
+        for value in ({}, {"max_duration_minutes": ""}, {"target_catches": "0"}, {"unknown": "2"}):
+            self.assertTrue(update(value, merge=True)["isError"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(set(self.backups.iterdir()), backups)
+
+        # Existing callers replace the entire group and get defaults for omitted fields.
+        self.assertFalse(update({"target_catches": "20"})["isError"])
+        self.assertEqual(current(), {"target_catches": "20", "max_duration_minutes": ""})
+
+    def test_merge_rejects_invalid_retained_limit_until_corrected(self):
+        key = "CoastalFishing_CustomStopLimits"
+        definition = mcp_server.load_interface()["options"][key]
+        saved = {"type": "input", "values": {"target_catches": "12", "max_duration_minutes": "0"}}
+        with self.assertRaisesRegex(mcp_server.ToolError, "max_duration_minutes"):
+            mcp_server.checked_value(key, definition, {"target_catches": ""}, saved, merge=True)
+        result = mcp_server.checked_value(key, definition, {"max_duration_minutes": " 10 "}, saved, merge=True)
+        self.assertEqual(result["values"], {"target_catches": "12", "max_duration_minutes": "10"})
+
+    def test_game_keys_rejects_ambiguous_or_mistyped_values_before_saving(self):
+        before = self.path.read_bytes()
+        for args in ({"value": "g", "values": {"key": "tab"}}, {"values": "g"}):
+            with self.subTest(args=args):
+                result = mcp_server.handle({"method": "tools/call", "params": {
+                    "name": "set_game_keys", "arguments": {"option": "GameKey_Map", **args},
+                }})
+                self.assertTrue(result["isError"], result)
+                self.assertIn("values", result["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.backups.exists())
+
+    def test_merge_game_keys_keeps_saved_hotkeys_and_fills_missing_defaults(self):
+        with self.assertRaisesRegex(mcp_server.ToolError, "merge"):
+            mcp_server.set_game_keys({"option": "GameKey_Skip", "value": "space", "merge": True})
+        self.assertFalse(self.backups.exists())
+        key = "GameKey_Test"
+        definition = {"type": "hotkey", "hotkeys": [
+            {"name": "first", "default": "a"}, {"name": "second", "default": "b"}, {"name": "third", "default": "c"},
+        ]}
+        interface = {"global_options": [key], "options": {key: definition}}
+        self.config["globalOptionValues"] = {key: {"type": "hotkey", "values": {"first": "x", "obsolete": "z"}}}
+        self.path.write_text(json.dumps(self.config), encoding="utf-8")
+        with mock.patch.object(mcp_server, "load_interface", return_value=interface):
+            result = mcp_server.set_game_keys({"option": key, "value": None, "values": {"second": "y"}, "merge": True})
+        self.assertEqual(result["stored"]["values"], {"first": "x", "second": "y", "third": "c"})
+        self.assertEqual(mcp_server.read_json(self.path)["globalOptionValues"][key], result["stored"])
+
     def test_duplicate_options_keep_each_tasks_private_fields_separate(self):
         key = "ShopItemScan_PublishIdentity"
         tasks = [
             {"id": name, "taskName": "shop_item_scan", "enabled": True, "optionValues": {key: {
-                "type": "input", "values": {"author_name": name, "star_code": ""},
+                "type": "input", "values": {"author_name": name, "star_code": "", "author_uid": "123456789"},
                 "encryptedValues": {"star_code": f"enc:v2:fixture-{name}"},
             }}}
             for name in ("a", "b")
@@ -764,12 +895,18 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         current = json.loads(query["content"][0]["text"])["current"][key]
         self.assertEqual(current["values"]["author_name"], "b")
         self.assertEqual(current["values"]["star_code"], "[REDACTED]")
-        edit = self.call("set_task_option", task="shop_item_scan", index=1, option=key, value={"author_name": "C"})
+        edit = self.call("set_task_option", task="shop_item_scan", index=1, option=key,
+                         value={"author_name": "C"}, merge=True)
         self.assertFalse(edit["isError"], edit)
+        blocked = self.call("set_task_option", task="shop_item_scan", index=1, option=key,
+                            value={"star_code": ""}, merge=True)
+        self.assertTrue(blocked["isError"])
+        self.assertEqual(len(list(self.backups.iterdir())), 1)
         self.assertNotIn("enc:v2:", json.dumps([query, edit]))
         saved = mcp_server.read_json(self.path)["instances"][0]["tasks"]
         self.assertEqual(saved[0], tasks[0])
         self.assertEqual(saved[1]["optionValues"][key]["values"]["author_name"], "C")
+        self.assertEqual(saved[1]["optionValues"][key]["values"]["author_uid"], "123456789")
         self.assertEqual(
             saved[1]["optionValues"][key]["encryptedValues"],
             tasks[1]["optionValues"][key]["encryptedValues"],

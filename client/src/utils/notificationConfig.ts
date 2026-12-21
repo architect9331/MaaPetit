@@ -126,7 +126,10 @@ function normalizeSettings(
   }
   return {
     delivery: {
-      enable: configs.length === 0 && raw.configs?.length ? false : flag('enable'),
+      // Host-masked slots carry no editable channel, but runtime targets
+      // still share this switch. Retired or malformed entries stay disabled.
+      enable: configs.length === 0 && Array.isArray(raw.configs) && raw.configs.some(c => c !== null)
+        ? false : flag('enable'),
       sendWhenComplete: flag('sendWhenComplete'),
       sendWhenError: flag('sendWhenError'),
       sendWhenStopped: flag('sendWhenStopped'),
@@ -152,6 +155,23 @@ export function loadExternalNotificationSettings(
     return normalizeSettings(undefined, (v) => v);
   }
   return normalizeSettings(raw, (v) => decryptField(v, projectName), true);
+}
+
+/** Update only the snapshot acknowledged by the host. The live form may have changed in flight. */
+export function reconcileLegacyChannelSlots(
+  uploaded: ExternalNotificationConfig[],
+  slots?: readonly number[],
+): Map<string, string> {
+  const remap = new Map<string, string>();
+  for (const [index, channel] of uploaded.entries()) {
+    if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+    // Older hosts and lists without gaps persist the submitted order.
+    const slot = slots?.[index] ?? index;
+    if (slot === channel.legacyChannelIndex) continue;
+    remap.set(makeLegacyChannelId(channel.legacyChannelIndex), makeLegacyChannelId(slot));
+    channel.legacyChannelIndex = slot;
+  }
+  return remap;
 }
 
 /** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */

@@ -1,32 +1,26 @@
 import { webhookIssue, type WebhookFields } from './webhook';
 
-// Local completeness only. No transport checks or saved message templates are needed.
-type Destination =
+type ChannelFields =
   | { type: 'qqBot'; appId: string; appSecret: string; userOpenid: string }
   | { type: 'serverChanMax'; sendKey: string }
-  | { type: 'customWebhook'; url: string };
-
-export function isChannelConfigured(config: Destination): boolean {
-  if (config.type === 'serverChanMax') return /^scx-\d{1,20}-[A-Za-z0-9]{24}$/.test(config.sendKey.trim());
-  return config.type === 'qqBot'
-    ? Boolean(config.appId.trim() && config.appSecret.trim() && config.userOpenid.trim())
-    : Boolean(config.url.trim());
-}
-
-type ChannelFields =
-  | Extract<Destination, { type: 'qqBot' | 'serverChanMax' }>
   | (WebhookFields & { type: 'customWebhook' });
 
+// Local editor feedback only. The host decides automatic eligibility.
 export function inspectChannel(config: ChannelFields) {
-  if (!isChannelConfigured(config)) {
-    if (config.type === 'serverChanMax' && config.sendKey.trim()) return { issue: 'badSendKey' } as const;
-    return { issue: 'missing' } as const;
+  if (config.type === 'serverChanMax') {
+    const key = config.sendKey.trim();
+    if (!key) return { issue: 'missing' } as const;
+    if (!/^scx-\d{1,20}-[A-Za-z0-9]{24}$/.test(key)) return { issue: 'badSendKey' } as const;
+    // Neither the numeric UID nor a suffix of the key belongs in the summary.
+    return { summary: undefined };
   }
-  // Neither the numeric UID nor a suffix of the key belongs in the summary.
-  if (config.type === 'serverChanMax') return { summary: undefined };
   if (config.type === 'qqBot') {
+    if (!config.appId.trim() || !config.appSecret.trim() || !config.userOpenid.trim()) {
+      return { issue: 'missing' } as const;
+    }
     return { summary: `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}` };
   }
+  if (!config.url.trim()) return { issue: 'missing' } as const;
   const issue = webhookIssue(config);
   if (issue) return { issue };
   return { summary: new URL(config.url.trim()).origin };
@@ -40,13 +34,4 @@ export function duplicateChannelIds(configs: readonly { id: string }[]) {
     seen.add(id);
   }
   return duplicates;
-}
-
-/** Channels eligible for user initiated reminders and other direct notifications. */
-export function getConfiguredExternalNotificationConfigs<T extends ChannelFields & { id: string; enabled?: boolean }>(
-  settings: { delivery: { enable: boolean }; configs: readonly T[] },
-): T[] {
-  if (!settings.delivery.enable) return [];
-  const duplicates = duplicateChannelIds(settings.configs);
-  return settings.configs.filter(config => !duplicates.has(config.id) && config.enabled !== false && !inspectChannel(config).issue);
 }

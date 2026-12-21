@@ -20,6 +20,11 @@ from .mutations import (
 
 PAGE = {"type": "string", "description": "来自 get_setup_status 的配置页名称或 ID。同名时请使用唯一的配置页 ID。"}
 TASK = {"type": "string", "description": "任务名，来自 list_tasks"}
+MERGE = {
+    "type": "boolean",
+    "default": False,
+    "description": "仅 input/hotkey 可传 true，只修改指定字段，保留同组其余字段。默认 false，省略的普通字段会恢复默认值。",
+}
 TASK_SELECTORS = {
     "task_id": {"type": "string", "description": "可选。配置页内的任务 ID，用于区分同名任务。"},
     "index": {"type": "integer", "minimum": 0, "description": "可选。任务在当前可见队列中的位置，从 0 开始。"},
@@ -91,12 +96,12 @@ WRITE_TOOLS = {
     "set_task_option": (
         set_task_option,
         "修改任务选项。遇到同名任务请加 task_id 或 index。switch 传布尔值，select 传 case 名，checkbox 传 case 名数组，"
-        "input 传字段对象（加密敏感字段不能通过 MCP 修改，修改同组普通字段时会自动保留原有密文）。需要先取得用户同意。",
-        {"page": PAGE, "task": TASK, **TASK_SELECTORS, "option": {"type": "string"}, "value": {}},
+        "input/hotkey 传字段对象，局部更新时传 merge=true（加密敏感字段不可修改，自动保留原有密文）。需要先取得用户同意。",
+        {"page": PAGE, "task": TASK, **TASK_SELECTORS, "option": {"type": "string"}, "value": {}, "merge": MERGE},
         ["page", "task", "option", "value"],
     ),
-    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 传 case 名到 value，input/hotkey 传字段对象到 value 或 values。需要先取得用户同意。",
-                      {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}}, ["option"]),
+    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 用 value 传 case 名，input/hotkey 用 value 或 values 其中一项传字段对象。需要先取得用户同意。",
+                      {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}, "merge": MERGE}, ["option"]),
 }
 
 
@@ -139,9 +144,11 @@ def handle(message):
             return text_result("工具参数 arguments 需要是 JSON 对象。", True)
         handler, _, properties, required = entry
         for key, value in arguments.items():
+            if key not in properties:
+                return text_result(f"工具 {name} 不支持参数 {key!r}，请通过 tools/list 查看可用参数。", True)
             if value is None and key not in required:
                 continue  # Optional arguments accept null as their default.
-            expected_type = properties.get(key, {}).get("type")
+            expected_type = properties[key].get("type")
             if expected_type == "string" and not isinstance(value, str):
                 return text_result(f"{key} 需要是字符串。", True)
             if expected_type == "integer" and (isinstance(value, bool) or not isinstance(value, int)):

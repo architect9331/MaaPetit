@@ -1,7 +1,8 @@
+import { channelKey } from '@/notifications/delivery';
 import { describe, expect, it } from 'vitest';
 import type { ChannelDeliveryResult, DeliveryHistory } from '@/stores/types';
-import { normalizeDeliveryResult } from '@/notifications/receipts';
-import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
+import { receiptFor } from '@/notifications/receipts';
+import { beginDelivery, finishDelivery, reconcileTests } from '@/utils/notificationDeliveryHistory';
 
 const initial: DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
 
@@ -15,7 +16,7 @@ function accepted(id: string): ChannelDeliveryResult {
 
 describe('delivery history', () => {
   const qq = accepted('qq');
-  const key = testKey(qq);
+  const key = channelKey(qq);
 
   it('keeps the latest global receipt separate from the manual result in both reply orders', () => {
     const uncertain = { ...qq, success: false, status: 'unknown' as const };
@@ -40,29 +41,45 @@ describe('delivery history', () => {
     history = beginDelivery(history, [hook], 'test');
     history = finishDelivery(history, 1, [hook], 'test', 1);
     expect(history.manual.has(key)).toBe(false);
-    expect(history.manual.get(testKey(hook))?.result).toBeNull();
+    expect(history.manual.get(channelKey(hook))?.result).toBeNull();
     history = finishDelivery(history, 2, [], 'test', 2);
     expect(history.manual.size).toBe(0);
   });
 
   it('supports legacy results without guessing segment totals or exposing arbitrary errors', () => {
-    expect(normalizeDeliveryResult({ id: 'qq', type: 'qqBot', success: true })).toMatchObject({
+    expect(receiptFor(qq, { id: 'qq', type: 'qqBot', success: true })).toMatchObject({
       status: 'accepted', totalSegments: null, acceptedSegments: 0,
     });
-    expect(normalizeDeliveryResult({ id: 'qq', type: 'qqBot', success: false, error: 'secret' })).toMatchObject({
+    expect(receiptFor(qq, { id: 'qq', type: 'qqBot', success: false, error: 'secret' })).toMatchObject({
       status: 'unknown', phase: null, error: null,
     });
     const partial = { ...accepted('qq'), success: false, status: 'partial' as const, totalSegments: 2 };
-    expect(normalizeDeliveryResult(partial)).toEqual(partial);
+    expect(receiptFor(qq, partial)).toEqual(partial);
   });
+});
+
+it('keeps only the target identity when segment evidence is missing', () => {
+  const channel = { id: 'q', type: 'qqBot', appSecret: 'private', success: true };
+  const lost = receiptFor(channel, null);
+  expect(lost).toEqual(receiptFor(channel, { id: 'q', type: 'qqBot', success: false }));
+  expect(lost).not.toHaveProperty('appSecret');
+  expect(receiptFor(channel, channel)).not.toHaveProperty('appSecret');
 });
 
 it('normalizes v2 flags from evidence and removes free-form text', () => {
   for (const status of ['accepted', 'failed', 'unknown', 'partial', 'not_attempted'] as const) {
-    const result = normalizeDeliveryResult({ ...accepted('id'), status, success: status !== 'accepted', error: 'private' });
+    const reply = { ...accepted('id'), status, success: status !== 'accepted', error: 'private', appSecret: 'private' };
+    const result = receiptFor(accepted('id'), reply);
+    expect(result).not.toHaveProperty('appSecret');
     expect(result.success).toBe(status === 'accepted');
     expect(result.error).toBeNull();
   }
+});
+
+it('does not keep arbitrary IPC fields in segment evidence', () => {
+  const target = accepted('q');
+  const reply = { ...target, currentSegment: { ...target.currentSegment, url: 'private' } };
+  expect(receiptFor(target, reply)).toEqual(target);
 });
 
 it('revokes a ServerChan Max manual receipt when its SendKey changes', () => {
@@ -78,17 +95,17 @@ it('revokes a ServerChan Max manual receipt when its SendKey changes', () => {
   const scm = { ...accepted('scm'), type: 'serverChanMax' };
   const started = beginDelivery(initial, [scm], 'test');
   const finished = finishDelivery(started, 1, [scm], 'test', 10);
-  expect(finished.manual.has(testKey(scm))).toBe(true);
+  expect(finished.manual.has(channelKey(scm))).toBe(true);
   // Changing only non-secret metadata preserves the slot.
-  expect(reconcileTests(finished, makeSettings(keyA), makeSettings(keyA)).manual.has(testKey(scm))).toBe(true);
+  expect(reconcileTests(finished, makeSettings(keyA), makeSettings(keyA)).manual.has(channelKey(scm))).toBe(true);
   // Editing sendKey revokes it immediately, even if reverted later (A -> B -> A).
   const afterEdit = reconcileTests(finished, makeSettings(keyA), makeSettings(keyB));
-  expect(afterEdit.manual.has(testKey(scm))).toBe(false);
+  expect(afterEdit.manual.has(channelKey(scm))).toBe(false);
   const afterRevert = reconcileTests(afterEdit, makeSettings(keyB), makeSettings(keyA));
-  expect(afterRevert.manual.has(testKey(scm))).toBe(false);
+  expect(afterRevert.manual.has(channelKey(scm))).toBe(false);
   // A late response to A cannot revalidate a reverted draft either.
   const editedWhileSending = reconcileTests(started, makeSettings(keyA), makeSettings(keyB));
   const revertedWhileSending = reconcileTests(editedWhileSending, makeSettings(keyB), makeSettings(keyA));
   const late = finishDelivery(revertedWhileSending, 1, [scm], 'test', 10);
-  expect(late.manual.has(testKey(scm))).toBe(false);
+  expect(late.manual.has(channelKey(scm))).toBe(false);
 });

@@ -11,7 +11,6 @@ import {
   setLastSeenAppVersion,
   resolveUpdateCompletion,
   getPendingUpdateInfo,
-  clearPendingUpdateInfo,
   isDebugVersion,
 } from '@/services/updateService';
 import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
@@ -144,6 +143,7 @@ export function useAppStartup(
         config.settings.externalNotification?.delivery?.enable === true ||
         config.settings.exploration?.AssistStarOrder === true ||
         config.settings.exploration?.starOrderMuted === true ||
+        !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
@@ -510,7 +510,6 @@ export function useAppStartup(
         if (complete) {
           setJustUpdatedInfo(complete);
           setShowInstallConfirmModal(true);
-          clearPendingUpdateInfo();
         } else if (currentVersionNow && !isDebugVersion(currentVersionNow)) {
           setLastSeenAppVersion(currentVersionNow);
         }
@@ -518,16 +517,14 @@ export function useAppStartup(
 
       // 检查是否有待安装的更新（上次下载完成但未安装）
       // 调试版本跳过待安装更新检测
-      let pendingUpdatePath: string | null = null;
       let hasPendingUpdate = false;
       if (!isDebugVersion(result.interface.version)) {
-        const pendingUpdate = await getPendingUpdateInfo(result.interface.version);
-        if (pendingUpdate) {
-          pendingUpdatePath = pendingUpdate.downloadSavePath ?? null;
+        const { channel } = useAppStore.getState().mirrorChyanSettings;
+        const pendingUpdate = await getPendingUpdateInfo(result.interface.version, channel);
+        const current = useAppStore.getState();
+        if (pendingUpdate && current.mirrorChyanSettings.channel === channel
+          && current.downloadStatus === 'idle' && current.installStatus === 'idle') {
           hasPendingUpdate = true;
-          if (isTauri()) {
-            void cleanupOrphanCache(pendingUpdatePath);
-          }
           log.info('检测到待安装更新:', pendingUpdate.versionName);
           // 恢复更新状态
           setUpdateInfo({
@@ -547,7 +544,8 @@ export function useAppStartup(
       }
 
       if (isTauri()) {
-        void cleanupOrphanCache(pendingUpdatePath);
+        const { downloadStatus, downloadSavePath } = useAppStore.getState();
+        void cleanupOrphanCache(downloadStatus === 'completed' ? downloadSavePath : null);
       }
 
       // 启动时若已有下载好的待安装包，先自动安装并重启到新版本再执行任务；失败或外部安装程序时再继续启动任务。
@@ -607,6 +605,7 @@ export function useAppStartup(
           language: localAppearance.language,
           backgroundImage: localAppearance.backgroundImage,
           backgroundOpacity: localAppearance.backgroundOpacity,
+          winterSnowEnabled: localAppearance.winterSnowEnabled ?? true,
           backgroundBlur: localAppearance.backgroundBlur,
           customAccents: localAppearance.customAccents || [],
         });

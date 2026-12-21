@@ -272,6 +272,8 @@ interface CatalogCardProps {
   onOpen: () => void;
   /** 当前账号下的菜谱状态（解锁、熟练度），可点击修改 */
   statusSlot?: ReactNode;
+  /** 网格卡片右下角的按钮（如「+自动探索」） */
+  actionSlot?: ReactNode;
 }
 
 /** Artideck 定稿网格卡 */
@@ -279,6 +281,7 @@ export function CookingCatalogGridCard({
   recipe,
   onOpen,
   statusSlot,
+  actionSlot,
 }: CatalogCardProps) {
   const displayName = getRecipeName(recipe);
 
@@ -335,8 +338,9 @@ export function CookingCatalogGridCard({
           <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
         </div>
         <StaminaReadout stamina={recipe.stamina} className="h-[24px]" />
-        <div className="flex min-w-0 items-center">
+        <div className="flex min-w-0 items-center gap-2">
           <CatalogBuffBadge recipe={recipe} />
+          {actionSlot && <span className="ml-auto shrink-0">{actionSlot}</span>}
         </div>
       </div>
 

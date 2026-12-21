@@ -42,8 +42,23 @@ function aggregatorLocalIcons(): Plugin {
 }
 
 // https://vite.dev/config/
+function checkNativeIslands(): Plugin {
+  return {
+    name: 'check-native-island-bundle',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'chunk') continue;
+        const legacy = Object.keys(file.modules).find(id =>
+          /\/components\/(?:fishing\/(?:ReferenceIsland|FishingDynamicIsland)|DebugIsland)\.(?:tsx|css)(?:\?|$)/.test(id));
+        if (legacy) this.error(`Windows native build includes legacy island module: ${legacy}`);
+      }
+    },
+  };
+}
+
 export default defineConfig(async () => ({
-  plugins: [devProjectFiles(path.resolve(__dirname, "..")), aggregatorLocalIcons(), react(), tailwindcss()],
+  plugins: [checkNativeIslands(), devProjectFiles(path.resolve(__dirname, "..")), aggregatorLocalIcons(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

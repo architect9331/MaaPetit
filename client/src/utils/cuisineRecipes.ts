@@ -1,9 +1,9 @@
 /**
- * 《星布谷地》（Petit Planet）料理食谱数据、体力性价比与手头食材反查引擎。
+ * 《星布谷地》（Petit Planet）料理食谱数据、力气性价比与手头食材反查引擎。
  *
  * 收录全量 165 道料理（简单菜 / 招牌菜 / 宴客菜 / 自由烹饪 / 秘制菜 / 奇迹盛宴 / 神秘料理），涵盖：
  * - 厨具分类：煮锅、烤箱、榨汁机及随原菜/特殊触发
- * - 恢复力气（体力）、按各槽位合规候选最低价之和计算的菜品材料价及力气/碎钱性价比
+ * - 恢复力气、按各槽位合规候选最低价之和计算的菜品材料价及力气/碎钱性价比
  * - 劳作与探索增益 Buff：钓鱼之力、轻盈潜行、大力敲伐、大力播洒、快速翻土、快乐传递及神秘的味道
  * - 手头食材反查（支持父类隐含匹配与普通/特优/顶级品质模式）
  */
@@ -13,6 +13,7 @@ import recipeData from '@resource-data/cuisine_recipes.json';
 import { isVietnameseLanguage, localizedPackName, matchesHandbookQuery, vietnameseName } from './handbook';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale, type CookingLocaleTables } from './cuisineRecipesLocales';
 import {
+  JUICER_BANNED_TAGS,
   calculateRecipeMaterialCost,
   type RecipeSlotSelections,
   type SlotPriceDetail,
@@ -244,7 +245,7 @@ export const BUFF_FAMILIES: ReadonlyArray<{
   { id: 'chop', label: '大力敲伐', summary: '提升砍树、敲矿等采集敲伐效率' },
   { id: 'sow', label: '大力播洒', summary: '提升农田播种、浇水与照料效率' },
   { id: 'till', label: '快速翻土', summary: '加快开垦与翻土节奏，适合大片种田' },
-  { id: 'happy', label: '快乐传递', summary: '赠送有趣的食物给他人可恢复体力并共享部分效果' },
+  { id: 'happy', label: '快乐传递', summary: '赠送有趣的食物给他人可恢复力气并共享部分效果' },
   { id: 'mystery', label: '神秘的味道', summary: '神秘料理附带的趣味负面状态（持续 180 秒，上厕所可缓解）' },
   { id: 'none', label: '纯回体', summary: '专注回复力气，常用于日常挂机自动吃食物' },
 ];
@@ -323,7 +324,7 @@ export const QUICK_PANTRY_PRESETS: ReadonlyArray<PantryPreset> = [
   {
     id: 'beachcombing_loop',
     label: '赶海巡逻自给',
-    description: '仅用普通海鲜/虾蟹贝即可做出的体力补给菜',
+    description: '仅用普通海鲜/虾蟹贝即可做出的力气补给菜',
     ingredients: ['any_seafood', 'shrimp', 'crab', 'shellfish', 'lobster', 'sea_urchin'],
     qualityMode: 'normal_only',
   },
@@ -522,10 +523,10 @@ function selectionCacheKey(selections?: SlotSelections): string {
 }
 
 function getRecipeMaterialCostResult(recipe: CuisineRecipe, selections?: SlotSelections) {
-  const cacheKey = `${recipe.id}|${selectionCacheKey(selections)}`;
+  const cacheKey = `${recipe.id}|${recipe.appliance}|${selectionCacheKey(selections)}`;
   let cached = recipeCostCache.get(cacheKey);
   if (!cached) {
-    cached = calculateRecipeMaterialCost(recipe.ingredients, selections);
+    cached = calculateRecipeMaterialCost(recipe.ingredients, selections, recipe.appliance);
     // 简单的 FIFO 上限：正常使用组合数远小于该值，防止极端交互下无限增长
     if (recipeCostCache.size >= RECIPE_COST_CACHE_LIMIT) {
       const oldestKey = recipeCostCache.keys().next().value;
@@ -562,7 +563,7 @@ export function formatMaterialCost(cost: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
 }
 
-/** 单位碎钱恢复的力气值（恢复体力 / 材料价之和，用于性价比排序） */
+/** 单位碎钱恢复的力气值（恢复力气 / 材料价之和，用于性价比排序） */
 export function getStaminaPerCoin(
   recipe: CuisineRecipe,
   selections?: SlotSelections,
@@ -578,15 +579,32 @@ export function formatStaminaPerCoin(ratio: number): string {
   return ratio.toFixed(2);
 }
 
-/** 展开用户勾选的手头食材集合，包含所有隐含父类标签（如海鱼 -> 鱼类 + 荤菜） */
-export function expandPantrySelection(selected: Iterable<IngredientId>): Set<IngredientId> {
+/** 判断某食材标签是否允许放入指定厨具（榨汁机不收鱼类、肉和贝类以外的海鲜；「任意海鲜」不保证是贝类，也不算） */
+export function isIngredientAllowedForAppliance(
+  id: IngredientId,
+  appliance?: CookingApplianceId,
+): boolean {
+  if (appliance === 'juicer' && JUICER_BANNED_TAGS.has(id)) {
+    return false;
+  }
+  return true;
+}
+
+/** 展开用户勾选的手头食材集合，包含所有隐含父类标签（如海鱼 -> 鱼类 + 荤菜）；传入厨具时跳过不合规食材 */
+export function expandPantrySelection(
+  selected: Iterable<IngredientId>,
+  appliance?: CookingApplianceId,
+): Set<IngredientId> {
   const expanded = new Set<IngredientId>();
   for (const id of selected) {
+    if (!isIngredientAllowedForAppliance(id, appliance)) continue;
     expanded.add(id);
     const opt = PANTRY_OPTION_MAP.get(id);
     if (opt) {
       for (const parent of opt.implies) {
-        expanded.add(parent);
+        if (isIngredientAllowedForAppliance(parent, appliance)) {
+          expanded.add(parent);
+        }
       }
     }
   }
@@ -683,10 +701,12 @@ export function findCraftableRecipes(
   appliance: CookingApplianceId | 'all' = 'all',
   slotSelections?: RecipeSlotSelections,
 ): PantryMatchResult {
-  const expanded = expandPantrySelection(selected);
-  if (expanded.size === 0) {
+  const selectedList = [...selected];
+  const expandedDefault = expandPantrySelection(selectedList);
+  if (expandedDefault.size === 0) {
     return { craftable: [], almostReady: [] };
   }
+  const expandedJuicer = expandPantrySelection(selectedList, 'juicer');
 
   const craftable: CuisineRecipe[] = [];
   const almostReady: Array<{ recipe: CuisineRecipe; missingSlots: IngredientSlot[] }> = [];
@@ -695,6 +715,9 @@ export function findCraftableRecipes(
     if (appliance !== 'all' && recipe.appliance !== appliance) continue;
     if (!matchesQualityMode(recipe, qualityMode)) continue;
     if (recipe.ingredients.length === 0) continue;
+
+    const expanded = recipe.appliance === 'juicer' ? expandedJuicer : expandedDefault;
+    if (expanded.size === 0) continue;
 
     const missingSlots: IngredientSlot[] = [];
     for (const slot of recipe.ingredients) {

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, RefreshCw, Settings, X } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
-import { applyUpdateAndRestart, checkForUpdateNow, startUpdateDownload } from '@/services/silentUpdater';
+import { applyUpdateAndRestart, checkForUpdateNow, retryUpdateDownload } from '@/services/silentUpdater';
 import { platformHasInstallableUpdate } from '@/services/updateService';
 import { DownloadProgressBar, InstallErrorAlert, useOpenUpdateSettings } from './UpdateInfoCard';
 import { computeAnchoredPopoverStyle } from './shell/popoverPosition';
@@ -99,7 +99,7 @@ export function UpdatePanel({
         ? t('mirrorChyan.githubRateLimited')
         : updateInfo?.githubError?.code === 'unauthorized'
           ? t('mirrorChyan.githubTokenInvalid')
-          : updateInfo?.hasUpdate && !updateInfo.downloadUrl && platformCanInstall
+          : updateInfo?.hasUpdate && !updateInfo.downloadUrl && platformCanInstall && downloadStatus !== 'completed'
             ? t('mirrorChyan.noDownloadUrl')
             : '';
   const attention = Boolean(attentionReason);
@@ -108,11 +108,6 @@ export function UpdatePanel({
   if (!updateInfo?.hasUpdate && !attention && !hasInstallError && downloadStatus !== 'failed') {
     return null;
   }
-
-  const retryDownload = () => {
-    useAppStore.getState().resetDownloadState();
-    void startUpdateDownload();
-  };
 
   return (
     <ModalPortal>
@@ -178,7 +173,7 @@ export function UpdatePanel({
             <InstallErrorAlert
               error={installError!}
               fallbackDir={installFallbackDir}
-              onRedownload={retryDownload}
+              onRedownload={retryUpdateDownload}
             />
           )}
 
@@ -199,7 +194,7 @@ export function UpdatePanel({
                 onClose();
                 void applyUpdateAndRestart();
               }}
-              onRetryClick={retryDownload}
+              onRetryClick={retryUpdateDownload}
               onSlowDownloadHintClick={() => {
                 openUpdateSettings();
                 onClose();

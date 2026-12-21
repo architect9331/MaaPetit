@@ -6,7 +6,6 @@ import { defaultWebhookBody } from '@/notifications/webhook';
 import { NotificationPreview } from './notification/NotificationPreview';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
@@ -28,12 +27,12 @@ import { useDesktopNotification } from './notification/useDesktopNotification';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportMarkdownPreview, reportPreview } from '@/services/reportPreview';
+import { reportPreview } from '@/services/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
-import { testKey } from '@/utils/notificationDeliveryHistory';
+import { channelKey } from '@/notifications/delivery';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
 function scanning(phase?: BindingView['phase']) {
@@ -54,7 +53,7 @@ const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold tex
 
 export function NotificationSection() {
   const show = useSettingMatch();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const {
     language,
     externalNotification,
@@ -361,7 +360,7 @@ export function NotificationSection() {
               <figcaption className="sr-only">{label}</figcaption>
               <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
                 {previewFormat === 'markdown' ? (
-                  <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+                  <QqMarkdownPreview markdown={example.markdown} />
                 ) : (
                   <pre className="whitespace-pre-wrap break-words font-sans">
                     {previewFormat === 'json'
@@ -453,7 +452,7 @@ export function NotificationSection() {
             ))}
           </div>
         );
-        const channelDelivery = notificationHistory.manual.get(testKey(config));
+        const channelDelivery = notificationHistory.manual.get(channelKey(config));
         const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' && binding?.id === config.id ? binding : undefined;
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
@@ -498,7 +497,7 @@ export function NotificationSection() {
                   <button
                     hidden={!expanded}
                     type="button"
-                    onClick={() => void testExternalNotification(config, uiLanguage(i18n.resolvedLanguage))}
+                    onClick={() => void testExternalNotification(config, language)}
                     disabled={testing || channelLocked}
                     className="mp-btn mp-btn-sm disabled:opacity-60 [&[hidden]]:!hidden"
                   >
@@ -769,7 +768,14 @@ export function NotificationSection() {
         );
       })}
 
-      {show('notification.historyTitle') && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show('notification.historyTitle') && 'snapshot' in deliveryHistory && (
+        <>
+          {deliveryHistory.status === 'stale' && (
+            <p className="text-xs text-text-muted" role="status">{t('notification.historyStale')}</p>
+          )}
+          <NotificationHistory snapshot={deliveryHistory.snapshot} />
+        </>
+      )}
       {show('notification.historyTitle') && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
       {show('notification.historyTitle') && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>

@@ -72,8 +72,8 @@
               "file": "manual/features/daily.md",
               "title": { "zh-cn": "日常领奖与自动寻路", "en-us": "Daily Claims & Auto-Navigation" },
               "description": {
-                "zh-cn": "飞件箱、活动中心、足迹手册、万象收藏、星空街市交游、兑换码与 3D 自动寻路。",
-                "en-us": "Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar, gift codes, and 3D navigation."
+                "zh-cn": "飞件箱、活动中心、络米足迹、万象收藏、星空街市交游、兑换码与 3D 自动寻路。",
+                "en-us": "Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar, gift codes, and 3D navigation."
               }
             },
             {
@@ -83,6 +83,15 @@
               "description": {
                 "zh-cn": "海岸巡逻、鱼塘沿线、星空街市绕桥三种模式，以及鱼影筛选、焕彩鱼获与自动进食。",
                 "en-us": "Coastal patrol, pond line-route, and Bazaar bridge fishing modes, plus target filters, radiant catches, and auto-eat."
+              }
+            },
+            {
+              "slug": "manual/features/beachcombing",
+              "file": "manual/features/beachcombing.md",
+              "title": { "zh-cn": "海岸巡逻自动赶海", "en-us": "Coastal Patrol Auto-Beachcombing" },
+              "description": {
+                "zh-cn": "沿浅滩外沿巡逻，捕捉虾、蟹、海胆、贝壳和龙虾，查看收获与停止原因。",
+                "en-us": "Patrol the outer edge of the shallows for shrimp, crabs, sea urchins, shells and lobsters. Review catches and stop reasons."
               }
             },
             {
@@ -348,6 +357,7 @@
       "日常领奖与福利": "manual/features/daily",
       "3d-自动寻路": "manual/features/daily",
       "自动钓鱼": "manual/features/fishing",
+      "自动赶海": "manual/features/beachcombing",
       "三种模式如何选择": "manual/features/fishing",
       "通用钓鱼保护与选项": "manual/features/fishing",
       "自动做菜": "manual/features/cooking",
@@ -370,6 +380,7 @@
       "daily-claims--rewards": "manual/features/daily",
       "3d-auto-navigation": "manual/features/daily",
       "auto-fishing": "manual/features/fishing",
+      "auto-beachcombing": "manual/features/beachcombing",
       "auto-cooking": "manual/features/cooking",
       "safe-auto-cooking": "manual/features/cooking",
       "resident-assist": "manual/features/resident-assist",

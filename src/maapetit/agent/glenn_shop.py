@@ -1,4 +1,4 @@
-"""Shared foreground actions on the Glenn shop sell screen."""
+"""Shared foreground actions on the sell screen at Glenn's Goods."""
 
 from __future__ import annotations
 

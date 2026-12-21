@@ -132,7 +132,7 @@ export function prepareConfigImport(
     ? initializeAllOptionValues(pi.global_option, pi.option, { ...restoredGlobals })
     : restoredGlobals;
   function migrateFlow<T extends SavedInstance>(flow: T): T {
-    const normalized = { ...flow, tasks: flow.tasks.map(migrateSavedTask) };
+    const normalized = { ...flow, tasks: flow.tasks.map(migrateSavedTask), schedulePolicies: normalizeSchedulePolicies(flow) };
     const migrated = migrateSpotFlow(normalized, {
       projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
     });
@@ -284,7 +284,7 @@ export function prepareConfigImport(
       activeRunId: previous?.activeRunId,
       activeRunStartedAt: previous?.activeRunStartedAt,
       runFrameSize: previous?.runFrameSize,
-      schedulePolicies: normalizeSchedulePolicies(inst),
+      schedulePolicies: inst.schedulePolicies,
       preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
     };
   });
@@ -349,6 +349,8 @@ export function prepareConfigImport(
     : config.settings.backgroundImage;
   const effectiveBgOpacity =
     localAppearance?.backgroundOpacity ?? config.settings.backgroundOpacity ?? 50;
+  const effectiveWinterSnow =
+    (isWebUI ? localAppearance : config.settings)?.winterSnowEnabled ?? true;
   const effectiveBgBlur = clampBackgroundBlur(
     localAppearance?.backgroundBlur ?? config.settings.backgroundBlur,
   );
@@ -395,6 +397,7 @@ export function prepareConfigImport(
     language: effectiveLanguage,
     backgroundImage: effectiveBgImage,
     backgroundOpacity: effectiveBgOpacity,
+    winterSnowEnabled: effectiveWinterSnow,
     backgroundBlur: effectiveBgBlur,
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,

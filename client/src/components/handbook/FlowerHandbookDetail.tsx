@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { handbookName } from '@/utils/handbook';
-import { flowerGuide, flowerIsletName, getFlowerDetails, localizeFlowerText, readsFlowerDataText } from '@/utils/handbookFlowers';
+import { flowerGuide, flowerIsletName, getFlowerDetails, localizeFlowerText, readsFlowerDataText, shopSeedName } from '@/utils/handbookFlowers';
 import { neighborById } from '@/utils/handbookNeighbors';
 import {
   flowerRoutes, trialRecipe, getFlowerIconName, WATER_BONUS_INFO,
@@ -32,11 +33,12 @@ interface Props {
   onToggle: () => void;
   onFlower: (color: FlowerColorId) => void;
   onSimulate: (recipe: FlowerRecipe) => void;
+  renderHairDye?: (sourceId: string) => ReactNode;
   onNeighbor?: (id: string) => void;
   onStarsea?: (id: string) => void;
 }
 
-export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, onNeighbor, onStarsea }: Props) {
+export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, renderHairDye, onNeighbor, onStarsea }: Props) {
   const { t, i18n } = useTranslation();
   const details = getFlowerDetails(family, color);
   const familyRecipes = flowerRoutes(family);
@@ -46,6 +48,7 @@ export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower,
   const readsChinese = readsFlowerDataText(i18n.language);
   const text = (value: string) => localizeFlowerText(value, t, i18n.language);
   const seedSources = (details?.seed?.sources ?? []).map(text).filter((value): value is string => !!value);
+  const shopFlower = !!shopSeedName(family, color);
   return (
     <div className="space-y-4">
       <HandbookHero name={getFlowerDisplayName(family, color)} icon={getFlowerIconName(family, color)} caption={getFamilyName(family)}>
@@ -59,6 +62,7 @@ export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower,
         {details?.seed?.shops?.map((shop) => <p key={shop.name} className="text-sm">
           {[text(shop.name), [shop.prices.join(' / '), text(shop.currency)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
         </p>)}
+        {shopFlower && <p className="text-xs text-text-secondary">{t('flowerWorkbench.shopUnlimited')}</p>}
         {seedSources.map((source) => <p key={source} className="text-sm">{source}</p>)}
         {details?.acquisition.length ? <div className="flex flex-wrap gap-2">
           {details.acquisition.map((islet) => <HandbookLink key={islet.id} onClick={onStarsea && (() => onStarsea(islet.id))}>{flowerIsletName(islet, i18n.language)} ›</HandbookLink>)}
@@ -104,7 +108,9 @@ export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower,
           </div>;
         })}
         {readsChinese && details?.uses.diy.length ? <p className="text-sm">DIY · {details.uses.diy.join(' · ')}</p> : null}
-        <p className="text-sm text-text-secondary">{t('handbook.hairDye')}</p>
+        {(details && renderHairDye?.(details.sourceId)) ?? (
+          <p className="text-sm text-text-secondary">{t('handbook.hairDye')}</p>
+        )}
       </HandbookSection>
       {downstream.length > 0 && <HandbookSection title={t('handbook.downstream')}>
         {downstream.map((recipe) => <div key={recipe.id} className="flex flex-wrap items-center gap-2">

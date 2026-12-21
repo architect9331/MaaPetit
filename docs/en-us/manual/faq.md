@@ -40,11 +40,11 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
   - Use **[Pond Auto-Fishing](features/pond-fishing.md)** for ponds and inland lakes with a prepared white-line route.
   - Use **Galactic Bazaar Bridge Auto-Fishing** for the Galactic Bazaar canal arch bridge.
 
-## Auto-Fishing Stops for Out-of-Food or Does Not Eat at 0 Stamina
+## Auto-Fishing Stops for Out-of-Food or Does Not Eat at 0 Strength
 
-- **Slot food onto `Z` beforehand**: Equip stamina dishes in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` stamina, MaaPetit stops by design instead of dry-casting indefinitely.
+- **Slot food onto `Z` beforehand**: Equip food that restores Strength in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` Strength, MaaPetit stops by design instead of dry-casting indefinitely.
 - **Keep HUD overlays closed**: Before pressing `Z`, MaaPetit checks that no tool is mid-use and no map, dialogue, or popup covers the HUD so `Z` inputs are never swallowed.
-- **Batch-cook easy rations**: Open **Cooking Recipe Workbench**, turn on **Normal Ingredients Only** under **Advanced filters** on the Recipes tab and sort by stamina to pick a zero-rare stamina dish, then batch-cook it with [Auto-Cooking](features/cooking.md).
+- **Batch-cook easy rations**: Open **Cooking Recipe Workbench**, turn on **Normal Ingredients Only** under **Advanced filters** on the Recipes tab and sort by Strength to pick a dish that uses no rare ingredients, then batch-cook it with [Auto-Cooking](features/cooking.md).
 
 ## Antivirus Alerts or Windows Smart App Control Blocks the Agent
 
@@ -72,7 +72,7 @@ When a task fails, click **Report this failure** next to its status in the task 
 For other issues, follow the steps below. If the report page is already open, continue at step 2.
 
 1. Keep your logs, select the affected tab and open **Settings → Report a bug**. Describe what happened, when and where, how to reproduce it, the expected result and the stage of failure. Add the game resolution, window mode and system HDR status under **Game display**. `HDR capture` only describes the capture setting.
-2. Check the preview for your UID, nickname, island name and credentials, then click **Copy text**. On desktop, **Export Logs** creates a diagnostic archive up to `24.5 MB`. It excludes screenshots. Review the logs before sharing.
+2. Check the preview for your UID, nickname, island name and credentials, then click **Copy text**. On desktop, **Export Logs** creates a diagnostic archive up to `24.5 MB`. It may include up to three error or debug screenshots with the lower-right UID region masked. Check the logs and screenshots for personal information before sharing.
 3. Click **Save as image** to save the preview as a PNG, even without screenshots. To include screenshots, add or paste them first and open each thumbnail to hide private details. The PNG combines the preview and screenshots. You can also use **Copy as image** to paste the result into QQ. For GitHub, attach individual files from **Save screenshot** or use **Export report ZIP** to include the preview, redacted screenshots and any selected logs. Only select **Include full diagnostics** on desktop if a developer asks for the logs. If the ZIP exceeds 25 MB, extract it and attach the diagnostic archive and screenshots separately.
 4. Click **Open GitHub form** to open the [bug report form](https://github.com/architect9331/MaaPetit/issues/new?template=bug_report.yml). Fill in the version, paste your report into **Steps & Behavior**, optionally attach the archive and submit. The client does not submit reports automatically. You can also share the report in user QQ groups 1 through 5 (`1131051992`, `1139251633`, `1129074063`, `1140330401`, `633120135`).
 

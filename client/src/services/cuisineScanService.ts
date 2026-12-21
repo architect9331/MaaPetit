@@ -106,6 +106,8 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
   if (useCuisineScan.getState().active || !cuisineScanAvailable()) return;
   const scan = SCANS[kind];
   const active = new AbortController();
+  let startedRecordTask = false;
+  let reloaded = false;
   useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: kind });
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
@@ -139,6 +141,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       if (state.request === params.request) return state;
     }
     const { runWorkbenchTask } = await import('./workbenchTask');
+    startedRecordTask = !shop;
     await runWorkbenchTask({
       instanceId: INSTANCE_ID,
       taskName: scan.taskName,
@@ -163,6 +166,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
           const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
           useCuisineScan.setState({ food: parseDishScan(raw, String(params.scan)) });
         } else if (kind !== 'foodSelect') {
+          reloaded = true;
           await showCurrentAccount();
         }
         const message = i18n.t(scan.done);
@@ -181,6 +185,8 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
   } finally {
     document.removeEventListener('mxu-stop-tasks', stopCuisineScan);
     useCuisineScan.setState({ active: null, kind: null, stopping: false });
+    // 停止或出错时，智能体已经写进记录的（比如探索成功的菜）也要显示出来；看的账号不变
+    if (startedRecordTask && !reloaded) await useCuisineRecordStore.getState().load().catch(() => undefined);
   }
 }
 

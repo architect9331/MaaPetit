@@ -71,6 +71,7 @@ export const PAGE_VIEWS = [
   'settings',
   'statistics',
   'aggregator',
+  'tileArt',
   'crop',
   'flower',
   'cooking',
@@ -201,6 +202,7 @@ export interface AppState {
   language: Language;
   backgroundImage?: string;
   backgroundOpacity: number;
+  winterSnowEnabled: boolean;
   backgroundBlur: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
@@ -231,6 +233,7 @@ export interface AppState {
   setLanguage: (lang: Language) => void;
   setBackgroundImage: (path?: string) => void;
   setBackgroundEffects: (opacity: number, blur: number) => void;
+  setWinterSnowEnabled: (enabled: boolean) => void;
   setConfirmBeforeDelete: (enabled: boolean) => void;
   setMaxLogsPerInstance: (value: number) => void;
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;
@@ -531,7 +534,8 @@ export interface AppState {
   explorationEnabled: boolean;
   setExplorationEnabledPreference: (enabled: boolean) => void;
   explorationSettings: import('@/types/exploration').ExplorationSettings;
-  setExplorationFeature: (key: keyof import('@/types/exploration').ExplorationSettings, enabled: boolean) => void;
+  setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature | 'starOrderMuted', enabled: boolean) => void;
+  setStarOrderOptions: (value: import('@/types/exploration').StarOrderOptions) => void;
   setTcpCompatMode: (enabled: boolean) => void;
 
   /** Web 服务器是否启用（默认 true，重启生效） */

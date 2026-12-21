@@ -8,8 +8,8 @@ vi.mock('@/services/hostClient', async original => ({
 }));
 import { useAppStore } from '@/stores/appStore';
 import { setWeixinSession } from '@/utils/weixinSession';
-import { normalizeDeliveryResult } from '@/notifications/receipts';
-import { testKey } from '@/utils/notificationDeliveryHistory';
+import { receiptFor } from '@/notifications/receipts';
+import { channelKey } from '@/notifications/delivery';
 
 const hook = { type: 'customWebhook', id: 'hook', url: 'https://example.org', headers: 'X-Key: private', body: '{}' } as const;
 const qq = { type: 'qqBot', id: 'qq', appId: 'app', userOpenid: 'recipient', appSecret: 'private' } as const;
@@ -17,7 +17,7 @@ const store = useAppStore.getState;
 const history = () => store().notificationDeliveryHistory;
 const start = (target: { type: string; id: string }) => store().beginNotificationDispatch([target], 'test');
 const finish = (generation: number, { type, id }: { type: string; id: string }) =>
-  store().finishNotificationDispatch(generation, [normalizeDeliveryResult({ type, id, success: true })], 'test');
+  store().finishNotificationDispatch(generation, [receiptFor({ type, id }, { type, id, success: true })], 'test');
 
 it.each([
   [hook, { ...hook, url: 'https://other.example.org' }],
@@ -28,7 +28,7 @@ it.each([
   [qq, { ...qq, userOpenid: 'other' }],
   [qq, { ...qq, format: 'markdown' as const }],
 ] as const)('invalidates edits before and after replies for %o', (original, changed) => {
-  const key = testKey(original);
+  const key = channelKey(original);
   const edit = store().updateExternalNotificationConfig;
   useAppStore.setState({ externalNotification: { ...store().externalNotification, configs: [original] } });
   finish(start(original), original);
@@ -60,7 +60,7 @@ it('does not resurrect a receipt when an opaque Weixin handle returns', () => {
   setWeixinSession('next');
   setWeixinSession('first');
   finish(generation, target);
-  expect(history().manual.has(testKey(target))).toBe(false);
+  expect(history().manual.has(channelKey(target))).toBe(false);
   setWeixinSession('');
 });
 
@@ -73,12 +73,12 @@ it('invalidates on lock, even when the unlocked values are equal', () => {
     storeError: null,
   });
   store().setLockedSecretStatus({ lockedSecrets: [], storeError: null });
-  expect(history().manual.has(testKey(hook))).toBe(false);
+  expect(history().manual.has(channelKey(hook))).toBe(false);
   store().removeExternalNotificationConfig(hook.id, 0);
 });
 
 it('separates draft changes from the click window and keeps the newer request pending', async () => {
-  const key = testKey(hook);
+  const key = channelKey(hook);
   const changed = { ...hook, headers: 'X-Key: rotated' };
   const old = Promise.withResolvers<unknown>();
   const next = Promise.withResolvers<unknown>();
@@ -98,3 +98,21 @@ it('separates draft changes from the click window and keeps the newer request pe
   expect(history().manual.get(key)?.result?.success).toBe(false);
   store().removeExternalNotificationConfig(hook.id, 0);
 });
+
+it.each([{ type: qq.type, id: hook.id }, { type: hook.type, id: 'other' }])(
+  'treats a manual receipt for a different $type/$id as unknown for the original channel', async ({ id, type }) => {
+    store().addExternalNotificationConfig(hook);
+    try {
+      vi.mocked(command).mockResolvedValueOnce({ id, type, success: true });
+      const calls = vi.mocked(command).mock.calls.length;
+      await testExternalNotification(hook);
+      expect(command).toHaveBeenCalledTimes(calls + 1);
+      const result = history().manual.get(channelKey(hook))?.result;
+      expect(result).toMatchObject({ id: hook.id, type: hook.type, success: false, status: 'unknown' });
+      expect(history().latest?.results).toEqual([result]);
+      expect(JSON.stringify(result)).not.toMatch(/private|example.org|recipient/);
+    } finally {
+      store().removeExternalNotificationConfig(hook.id, 0);
+    }
+  },
+);

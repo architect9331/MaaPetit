@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { computeNextScheduleLabel } from '@/components/toolbar/schedule';
 import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +15,7 @@ const h = vi.hoisted(() => ({
         | {
             ok: boolean;
             lockedSecrets?: unknown[];
+            notificationChannelSlots?: number[];
             storeError?: string | null;
             errorKind?: string;
             errorMessage?: string;
@@ -90,6 +92,7 @@ vi.mock('@/services/credentialService', () => ({
   getCredentialStatus: vi.fn(),
 }));
 
+import { invoke } from '@tauri-apps/api/core';
 import { loadWebUILayout } from '../src/services/appearanceStorage';
 import {
   flushPendingConfig,
@@ -98,6 +101,7 @@ import {
   useAppStore,
 } from '@/stores/appStore';
 import { pinnedOpacity, type MxuConfig } from '@/types/config';
+import { makeLegacyChannelId } from '@/utils/lockedSecrets';
 import type { ProjectInterface } from '@/types/interface';
 import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
@@ -291,6 +295,55 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(edited.instances[1].tasks[1].enabledByController).toEqual({ win32_ctrl: false, other: false });
   });
 
+  it.each([
+    [undefined, 'toggle', true, false],
+    ['', 'all', false, true],
+    [undefined, 'once', true, false],
+    ['', 'none', true, false],
+  ] as const)('keeps edits after reload with controller %s (%s)', async (controllerName, edit, before, after) => {
+    setTauriEnv(edit === 'toggle' || edit === 'none');
+    // The UI filters controllers by platform. The host's unfiltered list may start with Win32.
+    useAppStore.setState({
+      projectInterface: { ...TEST_INTERFACE, controller: [{ name: 'linux_ctrl', type: 'Linux' }] },
+    });
+    const config = makeConfig();
+    config.instances[1].controllerName = undefined;
+    const flow = config.instances[0];
+    flow.controllerName = controllerName;
+    flow.tasks[0].enabledByController = { linux_ctrl: before, win32_ctrl: before };
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setConfigPersistenceReady(true);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(before);
+    if (edit === 'all' || edit === 'none') store.selectAllTasks(flow.id, edit === 'all');
+    else if (edit === 'once') store.setTaskRunOnce(flow.id, 'task-1', true);
+    else store.toggleTaskEnabled(flow.id, 'task-1');
+    await flushSaveConfigAsync();
+
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    const task = saved.instances[0].tasks[0];
+    expect(saved.instances[0].controllerName).toBe('linux_ctrl');
+    expect(saved.instances[1].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBe('linux_ctrl');
+    expect(task.enabled).toBe(after);
+    expect(task.enabledByController).toEqual({ linux_ctrl: after, win32_ctrl: before });
+    store.importConfig(saved);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(after);
+  });
+
+  it('leaves the controller implicit until an existing task is edited', () => {
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.controllerName = undefined;
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.toggleTaskEnabled(flow.id, 'removed');
+    store.setTaskRunOnce(flow.id, 'task-1', false);
+    store.toggleTaskExpanded(flow.id, 'task-1');
+    expect(useAppStore.getState().instances[0].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBeUndefined();
+  });
+
   it('uses the default controller only when none is specified', () => {
     const config = makeConfig();
     config.instances[0].controllerName = '';
@@ -329,6 +382,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       AssistHarvestStats: false,
       AssistStarOrder: true,
       starOrderMuted: muted,
+      starOrderOptions: { fishing: true, minimum: 750, quiet: true, from: 23, until: 8 },
     };
     config.settings.exploration = exploration;
     config.settings.explorationEnabled = true;
@@ -344,6 +398,34 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.getState().importConfig(saved, { preserveLocalState: true });
     expect(useAppStore.getState().explorationEnabled).toBe(true);
     expect(useAppStore.getState().explorationSettings).toEqual(exploration);
+  });
+
+  it('keeps at most four valid quiet periods including the original one', () => {
+    const config = makeConfig();
+    const extraQuiet = [25, 9, 11, 13, 15].map(from => ({ from, until: from + 1 }));
+    config.settings.exploration = { ...initialState.explorationSettings,
+      starOrderOptions: {fishing: true, minimum: 600, quiet: true, from: 23, until: 8, extraQuiet} };
+    useAppStore.getState().importConfig(config);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions?.extraQuiet).toEqual(extraQuiet.slice(1,4));
+  });
+
+  it('keeps additional Star Orders quiet hours when toggled off, saved and reloaded', async () => {
+    setTauriEnv(true);
+    const config = makeConfig();
+    const options = {
+      fishing: true, minimum: 600, quiet: true, from: 23, until: 8,
+      extraQuiet: [{ from: 12, until: 14 }, { from: 22, until: 2 }],
+    };
+    config.settings.exploration = { ...initialState.explorationSettings, starOrderOptions: options };
+    useAppStore.getState().importConfig(config);
+    const current = useAppStore.getState().explorationSettings.starOrderOptions!;
+    expect(current).toEqual(options);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    useAppStore.getState().setStarOrderOptions({ ...current, quiet: false });
+    await flushSaveConfigAsync();
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    useAppStore.getState().importConfig(saved);
+    expect(useAppStore.getState().explorationSettings.starOrderOptions).toEqual({ ...options, quiet: false });
   });
 
   it('persists interface motion preference and keeps legacy defaults enabled', async () => {
@@ -380,6 +462,40 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
   const policy = { id: 'p', name: 'daily', enabled: true, weekdays: [1], times: ['08:00'] };
   const spot = { id: 'spot', taskName: 'fishing_spot', enabled: true, optionValues: {} };
   const close = { id: 'close', taskName: 'close_game', enabled: true, optionValues: {} };
+
+  it('keeps only executable schedule slots when loading mixed local data', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { schedulePolicies: [{
+      ...policy, weekdays: [1, '2', 1.5, -1, 7, 1],
+      times: [null, 700, '7:00', ' 07:30', '24:00', '07:60', '08:00', '08:00'],
+    }] });
+    expect(useAppStore.getState().importConfig(config)).toEqual([]);
+    const policies = useAppStore.getState().instances[0].schedulePolicies;
+    expect(computeNextScheduleLabel(policies, new Date(2026, 11, 21, 6))).toBe('08:00');
+    expect(policies).toEqual([policy]);
+  });
+
+  it('keeps usable schedules next to malformed rows when reopening a closed flow', () => {
+    const config = makeConfig();
+    const closed = { ...config.instances[0], id: 'closed', closedAt: 1 };
+    Object.assign(closed, { schedulePolicies: [
+      null, { ...policy, name: {} }, policy, { name: 'Legacy', enabled: 'false', weekdays: '1', hours: [7] },
+    ] });
+    config.recentlyClosed = [closed];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.reopenRecentlyClosed('closed');
+    expect(store.getActiveInstance()?.schedulePolicies).toEqual([
+      policy, { id: expect.any(String), name: 'Legacy', enabled: false, weekdays: [], times: [] },
+    ]);
+  });
+
+  it('ignores a malformed schedule list before retiring a spot-only flow', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { tasks: [spot, close], schedulePolicies: {} });
+    expect(useAppStore.getState().importConfig(config)).toEqual([config.instances[0].name]);
+    expect(useAppStore.getState().instances[0].schedulePolicies).toBeUndefined();
+  });
 
   it('persists a safe one-time migration of scheduled spot-only flows', async () => {
     setTauriEnv(true);
@@ -475,6 +591,37 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(mixed.schedulePolicies).toEqual([policy]);
   });
 
+  it.each([
+    { savedSpot: false, spotOn: true, workOn: false, keep: false },
+    { savedSpot: true, spotOn: true, workOn: true, keep: true },
+    { savedSpot: true, spotOn: false, workOn: false, keep: true },
+  ])('migrates schedules using the active controller (spot=$spotOn, work=$workOn)', ({ savedSpot, spotOn, workOn, keep }) => {
+    useAppStore.setState({ projectInterface: {
+      ...TEST_INTERFACE,
+      task: [...TEST_INTERFACE.task, { name: 'close_game', entry: 'MaaPetit_CloseGame' }],
+    } });
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.tasks = [
+      { ...spot, enabled: savedSpot, enabledByController: { win32_ctrl: spotOn } },
+      { ...flow.tasks[0], enabled: false, enabledByController: { win32_ctrl: workOn } },
+      { ...close, enabledByController: { win32_ctrl: true } },
+    ];
+    flow.schedulePolicies = [policy];
+    config.recentlyClosed = [{ ...flow, id: 'old', controllerName: undefined, closedAt: 1 }];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const reopened = store.reopenRecentlyClosed('old');
+    const tabs = useAppStore.getState().instances;
+    for (const id of [flow.id, reopened]) {
+      const tab = tabs.find((item) => item.id === id)!;
+      expect(tab.schedulePolicies?.[0].enabled).toBe(keep);
+      expect(tab.selectedTasks.map((task) => [task.taskName, task.enabled])).toEqual([
+        ['daily_reward', workOn], ['close_game', keep],
+      ]);
+    }
+  });
+
   it('leaves independent schedules unchanged when spot fishing was already unchecked', () => {
     const config = makeConfig();
     config.instances[0].tasks = [{ ...spot, enabled: false }, close];
@@ -528,6 +675,14 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       expect(result.schedulePolicies?.[0].enabled).toBe(id ? false : undefined);
     }
     expect(payload.selectedTasks[1].enabled).toBe(true);
+  });
+
+  it('pauses a shared spot queue when its remaining work is disabled on the selected controller', () => {
+    const work = { ...makeConfig().instances[0].tasks[0], enabledByController: { win32_ctrl: false, other: true } };
+    const result = migrateSharedTab({ selectedTasks: [spot, work, close] }, useAppStore.getState());
+    expect(result.payload.selectedTasks.map((t) => t.enabled)).toEqual([false, false]);
+    expect(result.payload.selectedTasks[0].enabledByController).toEqual(work.enabledByController);
+    expect(work.enabled).toBe(true);
   });
 
   it('keeps runnable work in shared tabs and does not touch unrelated imports', () => {
@@ -638,6 +793,64 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(copy.activeRunId).toBeUndefined();
     expect(copy.activeRunStartedAt).toBeUndefined();
     expect(copy.runFrameSize).toBeUndefined();
+  });
+
+  it('deep-clones schedulePolicies with fresh ids and disabled state when duplicating a flow', () => {
+    const store = useAppStore.getState();
+    const config = makeConfig();
+    config.instances[0].schedulePolicies = [
+      { id: 'policy-1', name: 'Morning', enabled: true, weekdays: [1, 3, 5], times: ['08:00', '09:30'] },
+      { id: 'policy-2', name: 'Evening', enabled: true, weekdays: [0, 6], times: ['20:00'] },
+    ];
+    store.importConfig(config);
+
+    const copyId = store.duplicateInstance('tab-1');
+    const source = useAppStore.getState().instances.find((inst) => inst.id === 'tab-1')!;
+    const copy = useAppStore.getState().instances.find((inst) => inst.id === copyId)!;
+
+    expect(copy.schedulePolicies).toHaveLength(2);
+    expect(copy.schedulePolicies).not.toBe(source.schedulePolicies);
+    const sourceIds = new Set(source.schedulePolicies!.map((p) => p.id));
+    const copyIds = new Set(copy.schedulePolicies!.map((p) => p.id));
+    expect(copyIds.size).toBe(2);
+
+    copy.schedulePolicies!.forEach((copiedPolicy, index) => {
+      const sourcePolicy = source.schedulePolicies![index];
+      expect(copiedPolicy).not.toBe(sourcePolicy);
+      expect(sourceIds.has(copiedPolicy.id)).toBe(false);
+      expect(copiedPolicy.enabled).toBe(false);
+      expect(sourcePolicy.enabled).toBe(true);
+      expect(copiedPolicy.name).toBe(sourcePolicy.name);
+      expect(copiedPolicy.weekdays).toEqual(sourcePolicy.weekdays);
+      expect(copiedPolicy.weekdays).not.toBe(sourcePolicy.weekdays);
+      expect(copiedPolicy.times).toEqual(sourcePolicy.times);
+      expect(copiedPolicy.times).not.toBe(sourcePolicy.times);
+    });
+
+    copy.schedulePolicies![0].name = 'Changed';
+    copy.schedulePolicies![0].weekdays.push(2);
+    copy.schedulePolicies![0].times.push('12:00');
+    expect(source.schedulePolicies![0]).toEqual({
+      id: 'policy-1',
+      name: 'Morning',
+      enabled: true,
+      weekdays: [1, 3, 5],
+      times: ['08:00', '09:30'],
+    });
+  });
+
+  it('keeps schedulePolicies undefined when duplicating a flow without schedule policies', () => {
+    const store = useAppStore.getState();
+    const config = makeConfig();
+    delete config.instances[0].schedulePolicies;
+    store.importConfig(config);
+
+    const copyId = store.duplicateInstance('tab-1');
+    const source = useAppStore.getState().instances.find((inst) => inst.id === 'tab-1')!;
+    const copy = useAppStore.getState().instances.find((inst) => inst.id === copyId)!;
+
+    expect(source.schedulePolicies).toBeUndefined();
+    expect(copy.schedulePolicies).toBeUndefined();
   });
 
   it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
@@ -994,6 +1207,34 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(saveCount).toBe(2);
     const last = h.saved[h.saved.length - 1].config as { settings: { theme: string } };
     expect(last.settings.theme).toBe('light');
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it.each([true, false])('uses committed slots across two filtered saves (desktop=%s)', async desktop => {
+    setTauriEnv(desktop);
+    const initial = makeConfig();
+    initial.settings.externalNotification = {
+      delivery: { enable: true },
+      configs: [null, { type: 'customWebhook', id: 'remove' }, { type: 'customWebhook', id: '' }],
+    } as unknown as NonNullable<MxuConfig['settings']['externalNotification']>;
+    useAppStore.getState().importConfig(initial);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    const uploaded: number[] = [];
+    h.saveImpl = async (_, config) => {
+      const { externalNotification } = config.settings as {
+        externalNotification: { configs: Array<{ legacyChannelIndex: number }> };
+      };
+      uploaded.push(externalNotification.configs[0].legacyChannelIndex);
+      return { ok: true, lockedSecrets: [], notificationChannelSlots: [1] };
+    };
+    useAppStore.getState().removeExternalNotificationConfig('remove');
+    await flushSaveConfigAsync();
+    expect(useAppStore.getState().externalNotification.configs[0].id).toBe(makeLegacyChannelId(1));
+    expect(hasPendingConfigSave()).toBe(false);
+    useAppStore.getState().setExternalNotificationDelivery({ sendWhenError: false });
+    await flushSaveConfigAsync();
+    expect(uploaded).toEqual([2, 1]);
+    expect(useAppStore.getState().externalNotification.configs[0].id).toBe(makeLegacyChannelId(1));
     expect(hasPendingConfigSave()).toBe(false);
   });
 
@@ -1462,5 +1703,51 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(tab1.runFrameSize).toBeUndefined();
     expect(tab2.isRunning).toBe(true);
     expect(tab2.activeRunId).toBe('starting-run-2');
+  });
+
+  it.each([
+    { setting: true, expected: true, preserveLocalState: false },
+    { setting: false, expected: false, preserveLocalState: true },
+    { setting: undefined, expected: false, preserveLocalState: true },
+  ])(
+    'always syncs minimizeToTray to backend on importConfig (setting=$setting, hotSync=$preserveLocalState)',
+    ({ setting, expected, preserveLocalState }) => {
+      setTauriEnv(true);
+      const invokeMock = vi.mocked(invoke);
+      invokeMock.mockClear();
+
+      const config = makeConfig();
+      if (setting === undefined) {
+        delete config.settings.minimizeToTray;
+      } else {
+        config.settings.minimizeToTray = setting;
+      }
+
+      if (preserveLocalState) {
+        useAppStore.getState().importConfig(
+          makeConfig({ settings: { ...makeConfig().settings, minimizeToTray: true } }),
+        );
+        expect(invokeMock).toHaveBeenCalledWith('set_minimize_to_tray', { enabled: true });
+        invokeMock.mockClear();
+      }
+
+      useAppStore.getState().importConfig(config, preserveLocalState ? { preserveLocalState: true } : undefined);
+
+      expect(useAppStore.getState().minimizeToTray).toBe(expected);
+      expect(invokeMock).toHaveBeenCalledWith('set_minimize_to_tray', { enabled: expected });
+    },
+  );
+
+  it('skips set_minimize_to_tray IPC on importConfig outside Tauri', () => {
+    setTauriEnv(false);
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+
+    const config = makeConfig();
+    config.settings.minimizeToTray = false;
+    useAppStore.getState().importConfig(config);
+
+    expect(useAppStore.getState().minimizeToTray).toBe(false);
+    expect(invokeMock).not.toHaveBeenCalledWith('set_minimize_to_tray', expect.anything());
   });
 });

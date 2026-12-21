@@ -28,6 +28,7 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import { useOptionalShell } from './shell/ShellContext';
 import { workbenchDialogStackReducer } from '@/utils/workbenchDialogStack';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import type { CropWorkbenchTab } from './CropWorkbenchModal';
@@ -75,6 +76,11 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
   const [now, setNow] = useState(() => Date.now());
   const [assistModalOpen, setAssistModalOpen] = useState(false);
+  const openAssist = (event: MouseEvent<HTMLButtonElement>) => {
+    // Pointer activation does not always focus the button the modal should return to.
+    event.currentTarget.focus({ preventScroll: true });
+    setAssistModalOpen(true);
+  };
   const [workbenchStack, dispatchWorkbenchStack] = useReducer(
     workbenchDialogStackReducer<{ key: number; workbench: Workbench }>,
     [],
@@ -96,6 +102,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     });
   };
   const backWorkbench = useCallback(() => dispatchWorkbenchStack({ type: 'back' }), []);
+  const shell = useOptionalShell();
+  /** 花朵图鉴里格连商店的种子：关掉弹窗，去聚合站搜 */
+  const searchAggregator = (query: string) => {
+    dispatchWorkbenchStack({ type: 'close' });
+    shell?.openAggregatorSearch(query);
+  };
   const openTile = (type: Workbench['type']) => openWorkbench(type === 'crop' ? { type, tab: 'radiant' } : { type });
   const jumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) =>
     openWorkbench({ type: 'flower', target: { family, color, openDetail: true } });
@@ -151,7 +163,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <Suspense fallback={isActive ? loading : null}>
               {target.type === 'flower' && <FlowerWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTarget={target.target ?? null}
-                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea} />}
+                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'crop' && <CropWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTab={target.tab}
                 onJumpToFlower={jumpToFlower} onJumpToRecipe={jumpToRecipe} />}
@@ -238,7 +251,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             </button>
             <button
               type="button"
-              onClick={() => setAssistModalOpen(true)}
+              onClick={openAssist}
               className={clsx(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
                 assistModalOpen
@@ -246,6 +259,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
               data-mp-tooltip="" aria-label={t('residentAssist.configTooltip')}
+              aria-haspopup="dialog"
               aria-expanded={assistModalOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -274,7 +288,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
       </div>
 
-      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
+      {/* 顶部双状态条：日切倒计时 + 今日菜市 */}
       <div className="grid grid-cols-2 gap-2">
         <div
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
@@ -419,7 +433,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           {/* 全宽已选功能标签 + 底部通栏管理入口 */}
           <button
             type="button"
-            onClick={() => setAssistModalOpen(true)}
+            onClick={openAssist}
             className="block w-full border-t border-border/60 text-left transition-colors hover:bg-bg-hover/45 group"
             aria-haspopup="dialog"
             aria-expanded={assistModalOpen}

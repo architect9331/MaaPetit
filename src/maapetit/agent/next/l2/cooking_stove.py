@@ -305,6 +305,12 @@ class CookingStoveVision:
         self._use(observation)
         return self.vision.detect_explore_button(observation.frame) is not None
 
+    def explore_point(self, observation: Observation) -> tuple[int, int] | None:
+        """Where to click 探索菜肴 for the selected dish (frame px), or None when it is not shown."""
+        self._use(observation)
+        hit = self.vision.detect_explore_button(observation.frame)
+        return None if hit is None else (int(hit.click_point[0]), int(hit.click_point[1]))
+
     def result_title(self, observation: Observation) -> Literal["miracle_feast", "perfect"] | None:
         self._use(observation)
         return self.vision.detect_result_title(observation.frame)

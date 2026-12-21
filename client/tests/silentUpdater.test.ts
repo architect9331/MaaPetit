@@ -90,6 +90,7 @@ import {
   applyUpdateAndRestart,
   checkForSilentUpdate,
   checkForUpdateNow,
+  retryUpdateDownload,
   switchUpdateChannel,
   retryUpdateWithCdk,
   hasActionableUpdateAttention,
@@ -570,6 +571,70 @@ describe('indicator states and exclusive placement', () => {
 });
 
 describe('persistent installation recovery state', () => {
+  it.each(['idle', 'installing', 'failed'])('does not request a URL for a restored package (%s)', status => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.language = 'zh-CN';
+    fixture.state.interfaceTranslations = { 'zh-CN': {} };
+    fixture.state.updateInfo = { hasUpdate: true, versionName: '0.2.2', releaseNote: '' };
+    fixture.state.installStatus = status;
+    if (status === 'failed') {
+      fixture.state.installError = 'Cannot replace files';
+      fixture.state.installFallbackDir = 'cache/old/0.2.2';
+    }
+
+    const settings = renderToStaticMarkup(createElement(UpdateSection));
+    const panel = renderToStaticMarkup(createElement(UpdatePanel, {
+      anchorRef: { current: null }, onClose: vi.fn(),
+    }));
+    for (const html of [settings, panel]) {
+      expect(html).not.toContain(i18n.t('mirrorChyan.noDownloadUrl'));
+      expect(html).not.toContain(i18n.t('silentUpdate.attention'));
+      if (status === 'failed') {
+        expect(html).toContain(fixture.state.installFallbackDir);
+        expect(html).toContain(i18n.t('silentUpdate.redownload'));
+      }
+    }
+    expect(settings.includes(i18n.t('mirrorChyan.installNow'))).toBe(status === 'idle');
+    expect(settings.includes(i18n.t('mirrorChyan.downloadComplete'))).toBe(status === 'idle');
+  });
+
+  it('refreshes a missing URL once and preserves the fallback until the download starts', async () => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.updateInfo.downloadUrl = undefined;
+    const dir = 'cache/old/0.2.2';
+    fixture.install.mockRejectedValueOnce(new fixture.FallbackUpdateError('Cannot replace files', dir));
+    await applyUpdateAndRestart();
+
+    fixture.check.mockResolvedValueOnce(null);
+    await retryUpdateDownload();
+    expect(fixture.download).not.toHaveBeenCalled();
+    expect(fixture.state.installFallbackDir).toBe(dir);
+    expect(fixture.state.installError).toBe('Cannot replace files');
+
+    fixture.state.instances = [{ isRunning: true }];
+    const url = 'https://example.invalid/new.zip';
+    const query = Promise.withResolvers<UpdateInfo>();
+    fixture.check.mockReturnValueOnce(query.promise);
+    fixture.download.mockResolvedValueOnce({ success: true, actualSavePath: 'cache/new.zip' });
+    const retry = retryUpdateDownload();
+    await retryUpdateDownload();
+    const panel = renderToStaticMarkup(createElement(UpdatePanel, {
+      anchorRef: { current: null }, onClose: vi.fn(),
+    }));
+    expect(panel).toContain('aria-busy="true"');
+    expect(panel).toContain(dir);
+    query.resolve({ hasUpdate: true, versionName: '0.2.3', releaseNote: '', downloadUrl: url });
+    await retry;
+    expect(fixture.check).toHaveBeenCalledTimes(2);
+    expect(fixture.check).toHaveBeenLastCalledWith(expect.objectContaining({ channel: 'stable' }));
+    expect(fixture.download).toHaveBeenCalledOnce();
+    expect(fixture.download).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(fixture.state.installFallbackDir).toBeNull();
+    expect(fixture.state.downloadStatus).toBe('completed');
+  });
+
   it('stores a fallback directory and clears it when another download starts', async () => {
     const fallbackDir = 'C:/MaaPetit/v0.2.2';
     fixture.install.mockRejectedValueOnce(new fixture.FallbackUpdateError(
@@ -583,9 +648,10 @@ describe('persistent installation recovery state', () => {
     expect(fixture.state.installError).toBe(`Fallback files are in ${fallbackDir}`);
     expect(fixture.state.installFallbackDir).toBe(fallbackDir);
 
-    fixture.state.downloadStatus = 'idle';
     fixture.download.mockResolvedValueOnce({ success: true, actualSavePath: 'cache/new.zip' });
-    await startUpdateDownload();
+    await retryUpdateDownload();
+    expect(fixture.check).not.toHaveBeenCalled();
+    expect(fixture.download).toHaveBeenCalledOnce();
     expect(fixture.state.installFallbackDir).toBeNull();
   });
 
