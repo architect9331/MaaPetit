@@ -401,10 +401,14 @@ def apply_recipe_scan(key: str, unlocked: Mapping[str, int | None], locked: Iter
     return record
 
 
-def mark_unlocked(key: str, names: Iterable[str], *, root: Path | None = None) -> dict[str, Any]:
+def mark_unlocked(key: str, names: Iterable[str], *, explored: bool = False,
+                  root: Path | None = None) -> dict[str, Any]:
     """Record recipes the game was just seen to have learned (a first cook, or 开始烹饪 on the
     selected card). A recorded tier of 入门 or above is kept; 待掌握 (never cooked) no longer
-    holds, so it becomes unknown. Everything else in the record stays untouched."""
+    holds, so it becomes unknown. ``explored``: a first cook just taught them, so the tier is
+    入门 and the handbook has them collected (added to ``collected_recipes`` when the record
+    keeps that list; a record that never had one stays unrecorded, since one entry would read as
+    the only collected dish). Everything else in the record stays untouched."""
     names = list(dict.fromkeys(names))
     if any(not _valid_recipe_id(name) for name in names):
         raise CuisineRecordError("菜谱编号无效。")
@@ -418,14 +422,47 @@ def mark_unlocked(key: str, names: Iterable[str], *, root: Path | None = None) -
             old = recipes.get(name)
             tier = old.get("proficiency") if isinstance(old, dict) and old.get("state") == "unlocked" else None
             tier = tier if tier in PROFICIENCY_LEVELS and tier != 0 else None
+            if explored:
+                tier = 1  # 入门: the first cook
             recipes[name] = {"state": "unlocked", "proficiency": tier, "source": "scan", "updated_at": stamp}
         if len(recipes) > MAX_RECIPES:
             raise CuisineRecordError("料理记录条目过多。")
+        collected = record.get("collected_recipes")
+        if explored and isinstance(collected, dict) and isinstance(collected.get("items"), list):
+            items = sorted({*(item for item in collected["items"] if isinstance(item, str)), *names})
+            if len(items) > MAX_RECIPES:
+                raise CuisineRecordError("料理记录条目过多。")
+            record["collected_recipes"] = {"items": items, "updated_at": stamp}
         record["updated_at"] = stamp
         path = record_path(key, root)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json(path, record)
     return record
+
+
+def mark_collected(key: str, names: Iterable[str], *, root: Path | None = None) -> bool:
+    """Add dishes a first cook just taught to the handbook collection (``collected_recipes``),
+    for dishes the recipe list does not show (free cooking only), whose record has no state or
+    proficiency. False, and nothing written, when the record keeps no collection yet: one entry
+    would read as the only collected dish."""
+    names = list(dict.fromkeys(names))
+    if any(not _valid_recipe_id(name) for name in names):
+        raise CuisineRecordError("菜谱编号无效。")
+    with _store_lock(root):
+        record = read_record(key, root)
+        collected = record.get("collected_recipes")
+        if not (isinstance(collected, dict) and isinstance(collected.get("items"), list)):
+            return False
+        items = sorted({*(item for item in collected["items"] if isinstance(item, str)), *names})
+        if len(items) > MAX_RECIPES:
+            raise CuisineRecordError("料理记录条目过多。")
+        stamp = _now()
+        record["collected_recipes"] = {"items": items, "updated_at": stamp}
+        record["updated_at"] = stamp
+        path = record_path(key, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, record)
+    return True
 
 
 class MaterialIndex:
@@ -455,6 +492,10 @@ class MaterialIndex:
                     continue
                 by_rank.setdefault(quality, set()).add(name)
         return {rank: frozenset(names) for rank, names in by_rank.items()}
+
+    def materials(self, name: str) -> list[tuple[int, int]]:
+        """Every material with this name, as (id, background rank)."""
+        return [(material_id, quality) for material_id, quality, _ in self._by_name.get(name, [])]
 
     def material_id(self, name: str, rank: int) -> int | None:
         """The material with this name; a duplicate name (竹子) is told apart by its background rank."""

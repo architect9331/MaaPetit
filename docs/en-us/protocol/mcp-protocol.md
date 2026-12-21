@@ -32,6 +32,8 @@ All successful `tools/call` responses serialize their payload as pretty-printed 
 
 Every top-level key in `params.arguments` must appear in the tool's `inputSchema.properties`. An unknown key, even with a `null` value, returns `isError: true` before the tool runs. The server leaves the configuration unchanged and creates no backup. For example, use `mode: "append"` to append a preset. The server rejects a misspelled `mod` key. Declared optional arguments still accept `null` to use their defaults.
 
+If the local configuration contains a field of the wrong type, such as `null` for `settings` or an object for a page's `tasks` array, tools that read the file return `isError: true` and identify the affected field. The server leaves the file unchanged and creates no backup. You can still call tools such as `list_tasks` that do not need the file and retry in the same session after correcting it.
+
 ### Read Tools (Always Available)
 
 #### 1. `get_setup_status`
@@ -201,8 +203,8 @@ Updates one option value on a task within a configuration page.
 Updates global game keybind options in `config["globalOptionValues"]`.
 
 - **Arguments**:
-  - `option` (`string`, **required**): must be a key in `interface["global_options"]` starting with `"GameKey"` (currently `"GameKey_Skip"`).
-  - `value` (any) or `values` (`object`): plain value validated by `checked_value()` (`"f"`, `"space"`, or `"mouse_left"` for `GameKey_Skip`).
+  - `option` (`string`, **required**) must be a global option starting with `GameKey`. The current keys are `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, and `GameKey_Interact`.
+  - Provide exactly one of `value` and `values`. A `null` argument counts as omitted. All current keys use `select`, so pass the case name in `value`, for example `{"option":"GameKey_Map","value":"g"}`. For `input` and `hotkey`, pass a field object in either `value` or `values`.
   - `merge` (optional boolean, default `false`) follows the same rules as `set_task_option`. Passing `true` for a `select` option such as `GameKey_Skip` returns an error.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 

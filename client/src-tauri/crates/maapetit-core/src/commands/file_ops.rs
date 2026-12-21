@@ -17,6 +17,8 @@ mod privacy;
 const MAX_ARCHIVE_BYTES: u64 = 24_500_000;
 /// 非 MaaFW 文本的首轮预算。
 const CONTEXT_BUDGET_BYTES: u64 = 4_500_000;
+/// 仅按已生成的脱敏图片大小预留空间，其余留给日志。
+const IMAGE_BUDGET_BYTES: u64 = 10_000_000;
 
 /// 剩余预算低于此值时不再保留日志结尾，这么短的片段不足以覆盖一次任务。
 const MIN_LOG_TAIL_BYTES: u64 = 256 * 1024;
@@ -46,7 +48,7 @@ struct ExportEntry {
     archive_name: String,
 }
 
-/// 仅保存处理后的文本，压缩与截尾共用同一份快照。
+/// 仅保存清洗后的文本和重新编码的截图。
 struct TempExportDir(PathBuf);
 
 impl Drop for TempExportDir {
@@ -312,13 +314,19 @@ impl<W: Write + Seek> BudgetedZip<W> {
     fn try_add(&mut self, entry: &ExportEntry, limit: u64) -> AddOutcome {
         let available = self.available(&entry.archive_name, limit);
         let path = &entry.source_path;
-        let measured = std::fs::File::open(path).and_then(|mut file| deflated_size(&mut file));
+        let mut options = self.options;
+        let measured = if entry.archive_name.ends_with(".png") {
+            options = options.compression_method(zip::CompressionMethod::Stored);
+            path.metadata().map(|meta| meta.len())
+        } else {
+            std::fs::File::open(path).and_then(|mut file| deflated_size(&mut file))
+        };
         match measured {
             Ok(compressed) if compressed > available => return AddOutcome::TooLarge { compressed },
             Ok(_) => {}
             Err(_) => return AddOutcome::Failed,
         }
-        if add_file_to_zip(&mut self.zip, path, &entry.archive_name, self.options) {
+        if add_file_to_zip(&mut self.zip, path, &entry.archive_name, options) {
             self.record_added(&entry.archive_name);
             AddOutcome::Added
         } else {
@@ -1016,7 +1024,7 @@ pub struct ExportClientContext {
 
 /// 导出日志文件为单个 zip，体积不超过 `MAX_ARCHIVE_BYTES`，返回 zip 路径。
 ///
-/// 仅已清洗的诊断文本参与预算分配。
+/// 先清洗文本、遮挡并重新编码截图，再分配预算。
 pub async fn export_logs(
     project_name: Option<String>,
     project_version: Option<String>,
@@ -1145,7 +1153,8 @@ fn export_logs_blocking(
     } else {
         (Vec::new(), Vec::new())
     };
-    let total_entries = context.len() + maafw_logs.len();
+    let images = privacy.stage_screenshots();
+    let total_entries = context.len() + maafw_logs.len() + images.len();
     if total_entries == 0 && events.is_empty() {
         return Err("没有可导出的日志文件".to_string());
     }
@@ -1182,6 +1191,12 @@ fn export_logs_blocking(
             older_maafw.push(entry);
         }
     }
+
+    // 先计入已脱敏截图的实际占用，其余空间留给日志。
+    let image_limit = (archive.used_bytes() + IMAGE_BUDGET_BYTES).min(MAX_ARCHIVE_BYTES);
+    let image_count = images.len();
+    let omitted_images = archive.add_entries(images, image_limit);
+    let included_images = image_count - omitted_images.len();
 
     let mut omitted_maafw = Vec::new();
     let mut maafw_full = false;
@@ -1224,6 +1239,7 @@ fn export_logs_blocking(
     // ─── 3. 写入清单并收尾 ───
     let mut omitted = omitted_context;
     omitted.extend(omitted_maafw);
+    omitted.extend(omitted_images);
 
     let added = archive.added;
     let environment = collect_export_environment(autostart_suffix.as_deref());
@@ -1239,7 +1255,8 @@ fn export_logs_blocking(
         client_context.as_ref(),
         Some(&integrity),
     );
-    let manifest = privacy.manifest(&manifest);
+    let mut manifest = privacy.manifest(&manifest);
+    manifest.push_str(&format!("UID-masked screenshots: {included_images}\n"));
     archive
         .finish(&manifest)
         .map_err(|e| format!("完成压缩失败 [{}]: {}", archive_path.display(), e))?;

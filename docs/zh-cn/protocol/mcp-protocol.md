@@ -28,6 +28,8 @@
 
 `params.arguments` 的顶层参数名必须在该工具的 `inputSchema.properties` 中声明。即使值为 `null`，未知参数也会使调用在执行前返回 `isError: true`，不会写入配置或生成备份。例如，追加预设应传 `mode: "append"`，误写成 `mod` 会被拒绝。已声明的可选参数仍可传 `null` 以使用默认值。
 
+如果本地配置的字段类型不正确，例如 `settings` 为 `null` 或配置页的 `tasks` 不是数组，读取该配置的工具会返回 `isError: true` 并指出出错位置。服务不会改写配置或生成备份。同一会话仍可调用 `list_tasks` 等无需读取配置的工具，修正文件后可直接重试。
+
 `tools/call` 内部发生的参数缺失、校验失败、软件正在运行或未知工具名，均通过 MCP 工具结果层的 `"isError": true` 返回可读中文提示，而不抛出 JSON-RPC 协议层 `error`。外部 AI 可直接将 `content[0].text` 转述给用户或据此修正调用参数。
 
 ```json
@@ -233,8 +235,8 @@
 修改根级 `globalOptionValues` 中的全局游戏键位选项。
 
 - **请求参数**：
-  - `option`（`string`，必填）：仅限 `global_option` 中以 `"GameKey"` 开头的键（当前在 `options/GameKeys.json` 的 `global_option` 中注册为 `"GameKey_Skip"`；其余任务级键位如 `GameKey_Phone`、`GameKey_Map` 如挂载在任务 `option` 下则通过 `set_task_option` 修改）。
-  - `value`（任意 JSON，可选）或 `values`（`object`，可选）：二选一传入；`select` 类型传 `case` 名到 `value`（如 `"space"`），`input` / `hotkey` 类型可传字段对象到 `value` 或 `values`。
+  - `option`（`string`，必填）仅限 `global_option` 中以 `GameKey` 开头的键。当前支持 `GameKey_Skip`、`GameKey_Phone`、`GameKey_Map`、`GameKey_Backpack` 和 `GameKey_Interact`。
+  - `value` 和 `values` 必须且只能提供一项，`null` 按未提供处理。当前键位均为 `select`，用 `value` 传选项名，例如 `{"option":"GameKey_Map","value":"g"}`。`input` / `hotkey` 可用 `value` 或 `values` 传字段对象。
   - `merge`（`boolean`，可选，默认 `false`）与 `set_task_option` 相同。对 `GameKey_Skip` 等 `select` 选项传 `true` 会报错。
 - **返回字段**：`{"option": "<option>", "stored": <转换后的落盘对象>, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。
 - **常见报错**：`option` 不是以 `"GameKey"` 开头的全局选项，或取值不在允许的按键枚举内。

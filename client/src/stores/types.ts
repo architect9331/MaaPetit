@@ -71,6 +71,7 @@ export const PAGE_VIEWS = [
   'settings',
   'statistics',
   'aggregator',
+  'tileArt',
   'crop',
   'flower',
   'cooking',

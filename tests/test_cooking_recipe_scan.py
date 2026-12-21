@@ -305,6 +305,23 @@ class SpringyCatalog(FakeCatalog):
         return {}, "none"
 
 
+class TitleLagTest(unittest.TestCase):
+    def test_a_title_still_naming_the_card_before_is_read_again(self):
+        """The panel can lag the selection border: the same title for another card is read once more."""
+        titles = iter(["甲", "甲", "乙"])
+        waits = []
+        catalog = type("Catalog", (), {
+            "select": lambda self, observation, card: observation,
+            "selected_name": lambda self, observation, names: next(titles),
+            "wait": lambda self, seconds: waits.append(seconds),
+            "observe": lambda self: "later",
+        })()
+        macros = RecipeCatalogMacros(catalog, None)  # type: ignore[arg-type]
+        self.assertEqual(macros._name_of("now", CatalogCard((80, 170), PENDING, False), {"甲", "乙"})[0], "甲")
+        self.assertEqual(macros._name_of("now", CatalogCard((190, 170), PENDING, False), {"甲", "乙"}), ("乙", "later"))
+        self.assertEqual(waits, [0.25])
+
+
 class ReadTabTest(unittest.TestCase):
     PAGES = [
         [((80, 170), "甲", 1), ((190, 170), "乙", PENDING), ((80, 400), "丙", 4)],
@@ -393,6 +410,32 @@ class ReadTabTest(unittest.TestCase):
         self.assertTrue(macros.select_dish("丁", "simple", names))
         self.assertEqual(catalog.clicked, [(190, 170)])
         self.assertEqual(catalog.selected, "丁")
+
+    def test_a_pending_dish_is_looked_for_from_the_bottom_up(self):
+        """Only 待掌握 cards are clicked, from the bottom; a page with a learned dish ends that."""
+        pages = [
+            [((80, 170), "甲", 1), ((190, 170), "乙", 2)],
+            [((80, 170), "丙", 3), ((190, 400), "丁", PENDING)],
+            [((80, 170), "戊", PENDING), ((190, 170), "己", PENDING), ((80, 400), "庚", 2)],
+        ]
+        names = {"甲", "乙", "丙", "丁", "戊", "己", "庚"}
+
+        class Dimmed(FakeCatalog):
+            def page(self, observation):  # 庚: learned, short of ingredients (sorted below)
+                return CatalogPage(tuple(CatalogCard(center, tier, name == "庚")
+                                         for center, name, tier in self.pages[self.index]), 0, (100, 200))
+
+        catalog = Dimmed(pages, (3, 44))
+        macros = RecipeCatalogMacros(catalog, None)
+        self.assertTrue(macros.select_dish("丁", "simple", names, pending=True))
+        self.assertEqual(catalog.clicked, [(80, 170), (190, 170), (190, 400)])
+        self.assertEqual(catalog.selected, "丁")
+        # Not among them: the walk from the top follows.
+        catalog = Dimmed(pages, (3, 44))
+        macros = RecipeCatalogMacros(catalog, None)
+        self.assertTrue(macros.select_dish("乙", "simple", names, pending=True))
+        self.assertEqual(catalog.clicked, [(80, 170), (190, 170), (190, 400), (80, 170), (190, 170)])
+        self.assertEqual(catalog.selected, "乙")
 
     def test_a_walk_that_cannot_reach_the_top_does_not_start_halfway(self):
         class Endless(FakeCatalog):
@@ -613,6 +656,24 @@ class CatalogScrollTest(unittest.TestCase):
         with patch.object(vision, "tab_header", side_effect=lambda *a: next(headers)):
             vision.open_tab(1)  # the fresh picture already shows the tab: no click goes out
         self.assertEqual(ops.sent, [])
+
+    def test_a_tab_left_of_the_open_one_is_clicked_where_the_row_closes_up(self):
+        """Run of 2026-12-20 12:03: 宴客 open, 招牌 sits at 132, not at 282 (宴客's own label)."""
+        from maapetit.agent.next.l2.cooking_catalog import CATALOG_TABS
+
+        vision = CookingCatalogVision(CatalogOps())  # type: ignore[arg-type]
+        self.assertEqual([vision.tab_x(index, 0) for index in range(4)], [tab[2] for tab in CATALOG_TABS])
+        vision._open_tab = 2  # 宴客
+        self.assertEqual([vision.tab_x(1, attempt) for attempt in range(3)], [132, 282, 132])
+        self.assertEqual([vision.tab_x(0, 0), vision.tab_x(3, 0)], [80, 390])
+        ops = CatalogOps(click=[Sent.SENT, Sent.SENT])
+        vision = CookingCatalogVision(ops)  # type: ignore[arg-type]
+        vision._open_tab = 2
+        headers = iter([(False, None), (True, None)])
+        with patch.object(vision, "tab_header", side_effect=lambda *a: next(headers)):
+            vision.open_tab(1)
+        self.assertEqual([point for _, point, _ in ops.aims], [(132, 50)])
+        self.assertEqual(vision._open_tab, 1)
 
 if __name__ == "__main__":
     unittest.main()

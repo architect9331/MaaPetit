@@ -50,7 +50,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
-import { useFlowerSolver } from '@/hooks/useFlowerSolver';
+import { FlowerOptimizationSettings, FlowerOptimizationStatus, useFlowerOptimization } from './FlowerOptimization';
 import { AlbumControls } from './handbook/AlbumControls';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import clsx from 'clsx';
@@ -1093,10 +1093,11 @@ export function FlowerWorkbenchModal({
   ]);
 
   const insufficient = effectiveQuantityMode === 'auto_split' && effTotalCount < requiredParents;
+  const solver = useFlowerOptimization(solveParams, spaceMode === 'custom' && manualCells !== null, open);
   const {
     layout: solvedLayout, params: displayedParams, computing, optimizing,
-    optimize, cancel, unavailable, outcome,
-  } = useFlowerSolver(solveParams, spaceMode === 'custom' && manualCells !== null);
+    optimize, cancel, unavailable, progress, canContinue,
+  } = solver;
 
   // 画布尺寸、障碍和花位取自同一次求解，避免调整地形时混用新旧网格。
   const {
@@ -1106,16 +1107,6 @@ export function FlowerWorkbenchModal({
   const isManualOverride = canEdit && manualCells !== null && manualCells.length === solvedLayout.cells.length;
   const displayCells = isManualOverride ? manualCells : solvedLayout.cells;
   const tooLargeToEdit = Math.max(displayRows, displayCols) > CUSTOM_GARDEN_MAX_SIZE;
-  const solverStatus = () => {
-    if (insufficient) return t('flowerWorkbench.autoBudgetTooSmall', { count: requiredParents });
-    if (optimizing) return t('flowerWorkbench.optimizingLayout');
-    if (computing) return t('flowerWorkbench.computingLayout');
-    if (unavailable) return t('flowerWorkbench.optimizationUnavailable');
-    if (outcome === 'applied') return t('flowerWorkbench.optimizationApplied');
-    if (outcome === 'kept') return t('flowerWorkbench.optimizationKept');
-    if (outcome === 'timeout') return t('flowerWorkbench.optimizationTimeout');
-    return null;
-  };
 
   const evaluation = useMemo(
     () =>
@@ -1405,9 +1396,9 @@ export function FlowerWorkbenchModal({
           </div>
         </div>
       )}
-      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed) && (
+      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed || solver.saveFailed) && (
         <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed
+          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed || solver.saveFailed
             ? t('flowerWorkbench.planSaveFailed') : t('common.workbenchSaveFailed')}
         </p>
       )}
@@ -2247,7 +2238,7 @@ export function FlowerWorkbenchModal({
                           })}
                         </span>
                       )}
-                      {!isManualOverride && solveParams.recipes.length > 0 && (
+                      {!isManualOverride && solveParams.recipes.length > 0 && (optimizing || !progress?.proof) && (
                         <button
                           type="button"
                           onClick={optimizing ? cancel : optimize}
@@ -2255,16 +2246,14 @@ export function FlowerWorkbenchModal({
                           className="mp-btn mp-btn-sm shrink-0"
                         >
                           {optimizing ? <X className="size-3.5" /> : <Sparkles className="size-3.5 text-accent" />}
-                          {t(optimizing ? 'flowerWorkbench.cancelOptimization' : 'flowerWorkbench.optimizeLayout')}
+                          {t(optimizing ? 'flowerWorkbench.cancelOptimization'
+                            : canContinue ? 'flowerWorkbench.deep.resume' : 'flowerWorkbench.optimizeLayout')}
                         </button>
                       )}
                     </div>
                   </div>
                   {!isManualOverride && solveParams.recipes.length > 0 && (
-                    <p role="status" className={clsx(
-                      'text-xs empty:hidden',
-                      insufficient || outcome === 'timeout' ? 'text-warning' : 'text-text-secondary',
-                    )}>{solverStatus()}</p>
+                    <FlowerOptimizationStatus solver={solver} needed={insufficient ? requiredParents : 0} />
                   )}
 
                   {(() => {
@@ -3301,6 +3290,8 @@ export function FlowerWorkbenchModal({
                           </button>
                         </div>
                       </div>
+
+                      <FlowerOptimizationSettings solver={solver} />
 
                       {!isSelfCross && (
                         <label className="flex items-center gap-2 text-xs font-medium text-text-primary cursor-pointer select-none">

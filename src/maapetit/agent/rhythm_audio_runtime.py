@@ -29,10 +29,11 @@ session's first banner showed; how late the session saw that banner only goes to
 log (``banner_delay``). When the music masks that whoosh, the first session of a song
 the card named starts from the song's 3-2-1 count-in when it is heard
 (``count_in_start``); otherwise the banner itself starts the clock (corrected by
-``BANNER_LAG_SEC``) and the chart tracker places the round grid from the notes: on the
-charts the song card named, when it was read. A banner seen late can let a cue-shaped
-sound or the wrong count start the clock a whole step off; on the charts the card
-named, the opening notes then move the grid by whole sixteenths. Audio that the capture
+``BANNER_LAG_SEC``) and the chart tracker places the round grid from the next whooshes
+once two agree, and until then from the notes: on the charts the song card named, when
+it was read. A banner seen late can let a cue-shaped sound or the wrong count start the
+clock a whole step off; on the charts the card named, the opening notes then move the
+grid by whole sixteenths. Audio that the capture
 lost (a gap or blocks the cursor missed) is fed to the detector as silence, up to the
 2 s the detector looks back, so detections right after it still get the right times.
 
@@ -80,6 +81,7 @@ Usage::
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Sequence
 import logging
 import math
@@ -171,6 +173,8 @@ _READ_TIMEOUT = 0.05
 _FILL_BLOCKS = math.ceil(HPSS_WIN * SR / HOP)
 _SILENCE = np.zeros(HOP, dtype=np.float64)
 _SILENCE.setflags(write=False)
+# ``diagnostics`` keeps the feed timings of this many recent blocks (about 160 s: a song).
+_STATS_BLOCKS = 8192
 # The synthetic banner keeps running on the beat clock when whoosh detection drops
 # out (music masking); only a long stretch without any detected note ends it. The
 # in-song gap between the last note of one LISTEN bar and the first note of the
@@ -230,6 +234,11 @@ def count_in_start(beeps: Sequence[tuple[float, float]], counts: Sequence[float]
             if best is None or rank > best[0]:
                 best = (rank, fitted)
     return (best[1], best[0][0]) if best is not None else None
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    """The ``q`` quantile (nearest rank) of the non-empty sorted ``ordered``."""
+    return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
 
 
 def _silent(blocks: list[AudioBlock]) -> bool:
@@ -320,6 +329,15 @@ class RhythmAudioRuntime:
         self._opening_lag = 0.0
         # Why the last ``begin_session`` gave False while the capture runs.
         self._session_error: str | None = None
+        # The session's feed statistics (``diagnostics``): ms to feed each recent block, ms
+        # after its audio each recent block was fed, and blocks lost. The feed thread writes
+        # them, the session reads them: both hold ``_stats_lock``.
+        self._stats_lock = threading.Lock()
+        self._feed_ms: deque[float] = deque(maxlen=_STATS_BLOCKS)
+        self._lag_ms: deque[float] = deque(maxlen=_STATS_BLOCKS)
+        self._lost_blocks = 0
+        # Capture time the session began at: earlier (pre-roll) blocks have no lag.
+        self._fed_since = 0.0
 
     # ---------------------------------------------------------------- public
     @property
@@ -381,6 +399,43 @@ class RhythmAudioRuntime:
     def available(self) -> bool:
         return self.capture.running
 
+    def diagnostics(self) -> dict[str, object]:
+        """Anonymous numbers about the session for its failure report (``rhythm_report``).
+
+        ``charts``: a chart library is there. ``source``: the capture's (``"process"`` or
+        ``"system"``). ``error``: ``"capture"`` while the capture is not running (it failed,
+        or stopped during the session), else ``"silent"`` when the last ``begin_session`` gave
+        False on a muted game; None otherwise. ``feed_ms_*``: how long feeding one block to the
+        detector took; ``lag_ms_*``: how long after its audio a block of the session (not of
+        the pre-roll) was fed, the detector falling behind (the max includes catching up
+        with the pre-roll), each over the session's last ``_STATS_BLOCKS`` blocks;
+        ``lost_blocks``: blocks of audio the capture lost.
+        """
+        with self._stats_lock:
+            feeds = sorted(self._feed_ms)
+            lags = sorted(self._lag_ms)
+            lost = self._lost_blocks
+        if not self.available:
+            error: str | None = "capture"
+        elif self._session_error is not None:
+            error = "silent"
+        else:
+            error = None
+        out: dict[str, object] = {
+            "charts": self.tracker is not None,
+            "source": self.capture.source,
+            "error": error,
+            "lost_blocks": lost,
+        }
+        if feeds:
+            out["feed_ms_p50"] = round(_quantile(feeds, 0.50), 2)
+            out["feed_ms_p99"] = round(_quantile(feeds, 0.99), 2)
+            out["feed_ms_max"] = round(feeds[-1], 2)
+        if lags:
+            out["lag_ms_p99"] = round(_quantile(lags, 0.99), 1)
+            out["lag_ms_max"] = round(lags[-1], 1)
+        return out
+
     def start(self, stopped: Callable[[], bool] = lambda: False) -> bool:
         """Open the game audio; ``stopped`` is polled while it opens (see ``GameAudioCapture``)."""
         return self.capture.start(stopped=stopped)
@@ -434,6 +489,11 @@ class RhythmAudioRuntime:
         self.end_session()
         self._session_error = None
         now = time.perf_counter()  # the capture's clock
+        with self._stats_lock:
+            self._feed_ms.clear()
+            self._lag_ms.clear()
+            self._lost_blocks = 0
+            self._fed_since = now
         count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
         if _silent(count_blocks):
             self._session_error = f"开局前 {COUNTDOWN_WINDOW_SEC:g} 秒没有录到游戏声音，游戏可能被静音"
@@ -943,11 +1003,14 @@ class RhythmAudioRuntime:
 
         The lock is held for one detector block at a time, and the HPSS review of weak
         candidates (``RhythmAudioDetector.review_pending``, tens of ms) runs outside it:
-        the session's reads of the key scores never wait for either.
+        the session's reads of the key scores never wait for either. How long it took
+        goes into ``diagnostics``.
         """
+        started = time.perf_counter()
+        gap = 0
         if self._next_position is not None:
-            lost = min((block.position - self._next_position) // HOP, _FILL_BLOCKS)
-            for k in range(lost, 0, -1):
+            gap = (block.position - self._next_position) // HOP
+            for k in range(min(gap, _FILL_BLOCKS), 0, -1):
                 with self._lock:
                     self.detector.feed(_SILENCE, block.t - k * HOP / SR, review=False)
         with self._lock:
@@ -957,3 +1020,10 @@ class RhythmAudioRuntime:
         if reviewed:
             with self._lock:
                 self.detector.accept_reviewed(reviewed)
+        done = time.perf_counter()
+        with self._stats_lock:
+            self._feed_ms.append((done - started) * 1000.0)
+            if block.t >= self._fed_since:
+                self._lag_ms.append((done - block.t - HOP / SR) * 1000.0)
+            if gap > 0:
+                self._lost_blocks += gap

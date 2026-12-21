@@ -471,6 +471,37 @@ class McpReadManualTests(unittest.TestCase):
 
 
 class McpRequestTests(unittest.TestCase):
+    def test_invalid_config_returns_tool_errors_without_saving(self):
+        status = {"method": "tools/call", "params": {"name": "get_setup_status"}}
+        write = {"method": "tools/call", "params": {
+            "name": "set_game_keys", "arguments": {"option": "GameKey_Skip", "value": "space"},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "mxu-MaaPetit.json"
+            backups = Path(tmp) / "ai-backups"
+            with mock.patch.multiple(mcp_server, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True,
+                                     running=lambda: False):
+                for invalid in (
+                    None, [], {"settings": None}, {"instances": None}, {"instances": ["private"]},
+                    {"instances": [{"tasks": None}]}, {"instances": [{"tasks": [None]}]},
+                    {"instances": [{"tasks": [{"taskName": ["private"]}]}]},
+                    {"instances": [{"tasks": [{"taskName": "claim_mail", "optionValues": []}]}]},
+                    {"globalOptionValues": []},
+                ):
+                    with self.subTest(config=invalid):
+                        original = json.dumps(invalid).encode()
+                        config.write_bytes(original)
+                        for request in (status, write):
+                            result = mcp_server.handle(request)
+                            self.assertTrue(result["isError"], result)
+                            self.assertNotIn("private", result["content"][0]["text"])
+                        self.assertEqual(config.read_bytes(), original)
+                        self.assertFalse(backups.exists())
+
+                config.write_text('{"instances": [{"name": "A"}]}', encoding="utf-8")
+                self.assertFalse(mcp_server.handle(status)["isError"])
+                self.assertFalse(mcp_server.handle(write)["isError"])
+
     def test_invalid_requests_do_not_interrupt_the_stdio_session(self):
         import subprocess
         import sys

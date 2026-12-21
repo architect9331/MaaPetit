@@ -132,10 +132,11 @@ export function prepareConfigImport(
     ? initializeAllOptionValues(pi.global_option, pi.option, { ...restoredGlobals })
     : restoredGlobals;
   function migrateFlow<T extends SavedInstance>(flow: T): T {
-    const migrated = migrateSpotFlow(flow, {
+    const normalized = { ...flow, schedulePolicies: normalizeSchedulePolicies(flow) };
+    const migrated = migrateSpotFlow(normalized, {
       projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
     });
-    if (migrated !== flow && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
+    if (migrated !== normalized && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
     return migrated;
   }
 
@@ -284,7 +285,7 @@ export function prepareConfigImport(
       activeRunId: previous?.activeRunId,
       activeRunStartedAt: previous?.activeRunStartedAt,
       runFrameSize: previous?.runFrameSize,
-      schedulePolicies: normalizeSchedulePolicies(inst),
+      schedulePolicies: inst.schedulePolicies,
       preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
     };
   });

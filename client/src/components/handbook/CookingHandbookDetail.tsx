@@ -33,6 +33,8 @@ interface Props {
   onNeighbor?: (id: string) => void;
   /** 当前账号下的菜谱状态，可点击修改 */
   statusSlot?: ReactNode;
+  /** 状态旁的「+自动做菜」等按钮 */
+  actionSlot?: ReactNode;
 }
 
 export function CookingHandbookDetail({
@@ -44,6 +46,7 @@ export function CookingHandbookDetail({
   onIngredient,
   onNeighbor,
   statusSlot,
+  actionSlot,
 }: Props) {
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
@@ -120,6 +123,7 @@ export function CookingHandbookDetail({
           >
             {t(learned ? 'handbook.unlocked' : 'handbook.markUnlocked')}
           </button>
+          {actionSlot}
         </div>
       </HandbookHero>
 
