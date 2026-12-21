@@ -66,7 +66,9 @@ Whooshes check an exact start the same way, on every tempo: a whoosh-shaped soun
 count-in read a count off in the banner's window can put it off by up to that window's
 width either way, and once more whooshes agree on another offset than on the start (its
 own whoosh counts there), the grid moves there. All tempos keep taking part: an exact
-start places them all.
+start places them all. Two whooshes can agree on a wrong tempo's grid by chance, though,
+so a tempo whose hypotheses were all dropped comes back (see Known chart) only when its
+whooshes agree the most.
 
 Whooshes can time a start only after a chart was locked on it: they were masked for
 rounds, and on a grid a whole sixteenth or more off another chart's rounds (often another
@@ -315,8 +317,9 @@ class ChartTracker:
         # its whole sixteenths are known (an exact start, or placed by whooshes or a known
         # chart's notes rather than by the notes' phases).
         self._grids: dict[int, tuple[tuple[object, ...], tuple[float, float, bool], bool]] = {}
-        # The whooshes an approximate start's offsets were found from, and per tempo the offset.
-        self._timing: tuple[tuple[object, ...], dict[int, float]] | None = None
+        # The whooshes a start's offsets were found from, per tempo the offset, and the tempos
+        # whose whooshes agree the most.
+        self._timing: tuple[tuple[object, ...], dict[int, float], frozenset[int]] | None = None
         self._onsets: tuple[tuple[object, ...], FloatArray] | None = None
         self._prior = [np.zeros(len(c.rounds)) for c in self.charts]
         self._alive = [np.ones(len(c.rounds), dtype=bool) for c in self.charts]
@@ -611,7 +614,12 @@ class ChartTracker:
         passes over them: rounds scored on a grid a whole sixteenth off can have dropped
         every hypothesis of the tempo playing, and they come back. A lock whose fitted grid
         lies half a sixteenth or more from where they time its tempo was taken on such a
-        grid (another chart round fits the shifted notes) and is dropped first."""
+        grid (another chart round fits the shifted notes) and is dropped first.
+
+        A tempo with no hypothesis left comes back only where the whooshes agree the most:
+        an exact start keeps every tempo two of them happen to agree on, and a wrong tempo
+        brought back would stand scored on one round alone (unpenalised for the rounds
+        before, where ``advance`` does not score them again) beside the tempo playing."""
         timing = self._whoosh_timing(whooshes)
         if self._fit is not None and self._locked is not None and self._anchor is not None:
             g = self._group_of[self._locked[0]]
@@ -620,7 +628,10 @@ class ChartTracker:
                 start = self._anchor + self._anchor_bars * self._group_bar[g] + offset
                 if abs(self._fit[0] - start) >= 0.5 * self._fit[1] / 16.0:
                     self._drop_lock()
+        most = self._timing[2] if timing and self._timing is not None else frozenset()
         for g in timing:
+            if g not in most and not self._group_alive(g):
+                continue
             anchor, bar, _placed = self._grid_of(g, whooshes, detections)
             self._regrid(g, anchor, bar)
 
@@ -710,6 +721,10 @@ class ChartTracker:
         return plan
 
     # ------------------------------------------------------------ internals
+    def _group_alive(self, g: int) -> bool:
+        """Whether any hypothesis of tempo ``g`` is alive."""
+        return any(self._group_of[c] == g and self._alive[c].any() for c in range(len(self.charts)))
+
     def _tempo_group(self) -> int | None:
         if self._known:
             return self._group_of[self._known[0]]
@@ -785,7 +800,8 @@ class ChartTracker:
         window is ``START_EARLY_SEC`` before it to ``START_LATE_SEC`` after, and only the
         tempos whose group is as large as any tempo's are kept. An exact start can be off
         by that window's width either way (a whoosh-shaped sound or a count-in in it), and
-        its own whoosh, at offset 0, is one of the group there.
+        its own whoosh, at offset 0, is one of the group there. Either way it notes which
+        tempos have a group as large as any (for ``_place_timed``).
         """
         if self._anchor is None or len(whooshes) < WHOOSH_TIMING_MIN:
             return {}
@@ -814,7 +830,7 @@ class ChartTracker:
             found[g] = (size, min(offsets, key=abs))
         most = max((size for size, _ in found.values()), default=0)
         timing = {g: offset for g, (size, offset) in found.items() if size == most or not self._approx}
-        self._timing = (key, timing)
+        self._timing = (key, timing, frozenset(g for g, (size, _) in found.items() if size == most))
         return timing
 
     def _phase_shift(self, anchor: float, bar: float, detections: Sequence[Detection]) -> float | None:

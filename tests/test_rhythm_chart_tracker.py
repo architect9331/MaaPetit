@@ -634,6 +634,35 @@ class TrackerTest(unittest.TestCase):
         assert grid is not None
         self.assertAlmostEqual(grid[0], song.listens[0], delta=0.003)
 
+    def test_whooshes_agreeing_by_chance_do_not_bring_back_a_dropped_tempo(self) -> None:
+        # Vision's tracker on an exact start with no card: banners every bar. By round 6 the
+        # 1.818 s tempo is dropped. Four whooshes that agree on its grid, 0.3 s into its rounds
+        # (more than its banners do: every fifth banner of this 2.182 s song falls back on
+        # it), time it too, as an exact start keeps every tempo whooshes agree on; but far
+        # fewer agree there than on the tempo playing, so its hypotheses stay dropped rather
+        # than come back scored on one round alone.
+        c = chart(3)
+        song = play(c, rounds=6, seed=7)
+        banners = sorted([*song.listens, *(t + c.bar for t in song.listens)])
+        tracker = ChartTracker(LIBRARY, whoosh_bars=1, fit_notes=False)
+        tracker.begin(song.listens[0])
+        for listen in song.listens:
+            seen = [b for b in banners if b <= listen + c.bar + 0.001]
+            tracker.evaluate(listen + 0.003, song.evidence, song.detections, seen)
+        playing = tracker._group_of[LIBRARY.charts.index(c)]
+        g = tracker._group_of[LIBRARY.charts.index(chart(10))]   # 1.818 s bars
+        self.assertTrue(tracker._group_alive(playing))
+        self.assertFalse(tracker._group_alive(g))
+        bar = tracker._group_bar[g]
+        assert tracker._anchor is not None
+        chance = [tracker._anchor + k * bar + 0.3 for k in (40, 41, 42, 43)]
+        whooshes = sorted(banners + chance)
+        timing = tracker._whoosh_timing(whooshes)
+        self.assertAlmostEqual(timing[g], 0.3, delta=0.001)
+        tracker._place_timed(whooshes, song.detections)
+        self.assertFalse(tracker._group_alive(g))
+        self.assertTrue(tracker._group_alive(playing))
+
     def test_known_opening_notes_move_an_exact_start_a_count_off(self) -> None:
         # A whoosh or count-in start a whole count off: a cue-shaped sound half a beat
         # after a masked first whoosh (+2 sixteenths), or a count-in read one count off
