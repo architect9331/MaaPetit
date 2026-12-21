@@ -57,6 +57,53 @@ describe('handbook layout navigation', () => {
 
   const matches = (attr: string) => dom.document.body.elements().filter(el => el.getAttribute(attr) !== null);
 
+  it('keeps the dye selection through detail navigation and preselects a flower for lookup', async () => {
+    const body = dom.document.body;
+    async function click(label: string) {
+      const button = body.elements('button').find(el => el.textContent.trimStart().startsWith(label) || el.getAttribute('aria-label') === label);
+      expect(button, label).toBeDefined();
+      await act(async () => button!.click());
+    }
+    await act(async () => root.render(createElement(FlowerWorkbenchModal, { ...props, variant: 'modal' })));
+    await click('染发速查');
+    expect(body.elements('table')).toHaveLength(1);
+    expect(body.elements('td')).toHaveLength(100);
+    expect(body.elements('td').flatMap(td => td.elements('button'))).toHaveLength(90);
+    const palette = body.elements('button').find(button => button.textContent === '蓝色' && button.getAttribute('aria-pressed') !== null);
+    expect(palette).toBeDefined();
+    await act(async () => palette!.click());
+    expect(body.elements('button').filter(el => el.getAttribute('data-match') === 'true')).toHaveLength(8);
+    expect(body.textContent).toContain('蓝色系 · 4 种配方');
+    await click('紫色 + 青色 → 蓝色');
+    expect(body.textContent).toContain('展开全部（15）');
+    expect(body.textContent).toContain('展开全部（6）');
+    await click('紫色 + 青色 → 蓝色');
+    expect(body.textContent).not.toContain('展开全部（15）');
+    await act(async () => palette!.click());
+    expect(matches('data-match')).toHaveLength(0);
+    await click('按发色查');
+    expect(body.textContent).toContain('白色系 · 1 种配方');
+    await click('蓝色');
+    expect(body.textContent).toContain('蓝色系 · 4 种配方');
+    await click('展开全部（23）');
+    await click('青夏朱顶红');
+    expect(body.textContent).toContain('每次 2 朵');
+    await click('返回列表');
+    expect(body.textContent).toContain('收起');
+    await click('青夏朱顶红');
+    await click('查看可搭配的染发配方');
+    expect(body.textContent).toContain('可用组合与发色');
+    await click('选择鲜花 2');
+    await click('黑绒百合');
+    expect(body.textContent).toContain('黑绒百合');
+    expect(body.textContent).toContain('绿色+红色橙色');
+    await click('交换鲜花');
+    expect(body.textContent).toContain('红色+绿色橙色');
+    await click('清空鲜花 1');
+    expect(body.textContent).toContain('青夏朱顶红');
+    expect(body.elements('input').length).toBeGreaterThan(0);
+  });
+
   it.each(cases)('switches %s between a grid and unique list rows', { timeout: 15000 }, async (name, page, detail) => {
     await act(async () => root.render(page));
     if (name === 'starsea') await switchTo('grid');

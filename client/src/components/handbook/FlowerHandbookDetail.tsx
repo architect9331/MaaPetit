@@ -7,6 +7,8 @@ import {
   type FlowerFamilyId, type FlowerColorId, type FlowerRecipe,
 } from '@/utils/flowerHybrid';
 import { getFamilyName, getFlowerDisplayName } from '@/utils/flowerLabels';
+import { getDyeCost, getFlowerDyeColors } from '@/utils/flowerHairDye';
+import { DyeSwatch } from '../FlowerDyeMatrix';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
 
 export function FlowerFormula({ recipe, onFlower }: { recipe: FlowerRecipe; onFlower: (color: FlowerColorId) => void }) {
@@ -32,11 +34,12 @@ interface Props {
   onToggle: () => void;
   onFlower: (color: FlowerColorId) => void;
   onSimulate: (recipe: FlowerRecipe) => void;
+  onDye: (sourceId: string) => void;
   onNeighbor?: (id: string) => void;
   onStarsea?: (id: string) => void;
 }
 
-export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, onNeighbor, onStarsea }: Props) {
+export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, onDye, onNeighbor, onStarsea }: Props) {
   const { t, i18n } = useTranslation();
   const details = getFlowerDetails(family, color);
   const familyRecipes = flowerRoutes(family);
@@ -104,7 +107,17 @@ export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower,
           </div>;
         })}
         {readsChinese && details?.uses.diy.length ? <p className="text-sm">DIY · {details.uses.diy.join(' · ')}</p> : null}
-        <p className="text-sm text-text-secondary">{t('handbook.hairDye')}</p>
+        {details && getFlowerDyeColors(details.sourceId).length > 0 && (
+          <div className="space-y-2 text-reading text-text-secondary">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{t('flowerWorkbench.dye.material')}</span>
+              {getFlowerDyeColors(details.sourceId).map(c => <DyeSwatch key={c} color={c} />)}
+              <span>{t('flowerWorkbench.dye.cost', { count: getDyeCost(details.price) })}</span>
+              <span>· {t('handbook.price', { price: details.price })}</span>
+            </div>
+            <HandbookLink onClick={() => onDye(details.sourceId)}>{t('flowerWorkbench.dye.lookup')} ›</HandbookLink>
+          </div>
+        )}
       </HandbookSection>
       {downstream.length > 0 && <HandbookSection title={t('handbook.downstream')}>
         {downstream.map((recipe) => <div key={recipe.id} className="flex flex-wrap items-center gap-2">

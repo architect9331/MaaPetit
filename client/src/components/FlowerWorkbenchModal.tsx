@@ -7,6 +7,7 @@ import { useModalFocusTrap } from './ui/Modal';
 import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
+import { FlowerHairDye } from './FlowerHairDye';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
 import { FlowerPlacementPanel, useFlowerScan } from './FlowerPlacementPanel';
 import { FlowerBreedingChart } from './FlowerBreedingChart';
@@ -67,6 +68,7 @@ import {
   Grid3X3,
   Info,
   Maximize2,
+  Palette,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -120,7 +122,7 @@ const GARDEN_SIZE_PRESETS = [
   { rows: 9, cols: 9, label: '9×9' },
 ] as const;
 
-type WorkbenchTab = 'recipes' | 'simulator' | 'board' | 'collection';
+type WorkbenchTab = 'recipes' | 'simulator' | 'board' | 'collection' | 'dye';
 
 interface FlowerWorkbenchModalProps {
   open: boolean;
@@ -656,8 +658,14 @@ export function FlowerWorkbenchModal({
   };
   const [initial] = useState(() => ({ ...loadFlowerPlan(), maxFlowerCount: loadMaxFlowerCount() }));
   const [tab, setTab] = useState<WorkbenchTab>(initial.showSimulator ? 'simulator' : 'recipes');
+  const [dyeLookup, setDyeLookup] = useState({ sourceId: '', revision: 0 });
+  const lookupDye = (sourceId: string) => {
+    setDyeLookup(previous => ({ sourceId, revision: previous.revision + 1 }));
+    openTab('dye');
+  };
   const [boardTarget, setBoardTarget] = useState<FlowerFamilyId | null>(null);
   const openTab = (next: WorkbenchTab, editFamily: FlowerFamilyId | null = null) => {
+    if (next !== 'dye') setDyeLookup({ sourceId: '', revision: 0 });
     setDetailColor(null);
     setBoardTarget(editFamily);
     setTab(next);
@@ -1142,6 +1150,7 @@ export function FlowerWorkbenchModal({
       badge: `${owned.size}/${totalCatalogColors}`,
       icon: Sparkles,
     },
+    { id: 'dye', label: t('flowerWorkbench.dye.title'), icon: Palette },
   ] as const;
 
   const workbenchContent = (
@@ -1189,8 +1198,8 @@ export function FlowerWorkbenchModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
               {flowerTabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
@@ -1244,9 +1253,20 @@ export function FlowerWorkbenchModal({
 
       {/* 主体滚动区 */}
       <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
+        {tab === 'dye' && (
+          <div hidden={!isPage && !!detailColor}>
+            <FlowerHairDye key={dyeLookup.revision} initialFlower={dyeLookup.sourceId}
+              onDetail={({ family, color }) => {
+                setSelectedFamily(family);
+                setSelectedTargetColor(color);
+                setDetailColor(color);
+              }} />
+          </div>
+        )}
         {!isPage && detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
           <HandbookBack onBack={() => setDetailColor(null)} />
           <FlowerHandbookDetail family={selectedFamily} color={detailColor}
+            onDye={lookupDye}
             owned={owned.has(flowerKey(selectedFamily, detailColor))} onToggle={() => toggleOwned(selectedFamily, detailColor)}
             onFlower={setDetailColor} onSimulate={handleSimulateRecipe}
             onNeighbor={onJumpToNeighbor} onStarsea={onJumpToStarsea} />
@@ -3250,6 +3270,7 @@ export function FlowerWorkbenchModal({
           bodyClassName="space-y-4"
         >
           <FlowerHandbookDetail
+            onDye={lookupDye}
             family={selectedFamily}
             color={detailColor}
             owned={owned.has(flowerKey(selectedFamily, detailColor))}

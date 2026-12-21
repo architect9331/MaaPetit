@@ -2814,6 +2814,37 @@ export default {
 
   // 花の交配ワークベンチ
   flowerWorkbench: {
+    dye: {
+      matrix: '早見表',
+      chart: 'ヘアカラー早見表',
+      pairCount: '{{count}}通り',
+      palette: '髪色サンプル',
+      filterHint: '色を選ぶと該当する組み合わせが強調されます。もう一度選ぶと解除できます。',
+      chartHint: '縦と横に花の染色用の色、交点に髪色を表示します。マスを選ぶと使える花と必要な本数を確認できます。',
+      title: 'ヘアカラー早見表',
+      byTarget: '髪色から',
+      byFlower: '花から',
+      hint: '髪色ごとに6段階の濃淡があります。左右から花を1種類ずつ選びます。×の後は1回に必要な本数です。2色の花はどちらの色にも使えます。',
+      source: '参考資料 · Gameta、Planet Tender。実際の結果はゲーム内でご確認ください。',
+      summary: '{{color}}系 · {{count}}通り',
+      pickOne: '1種類選択',
+      showAll: 'すべて表示（{{count}}）',
+      collapse: '折りたたむ',
+      slot: '花{{number}}を選択',
+      clear: '花{{number}}をクリア',
+      swap: '花を入れ替える',
+      search: '花の名前またはピンインで検索',
+      noFlowers: '該当する花がありません',
+      results: '花の組み合わせと髪色',
+      noRecipes: 'この2種類の花で使える組み合わせは未確認です',
+      material: '染色用の色',
+      cost: '1回につき{{count}}本',
+      lookup: '髪色の組み合わせを確認',
+      colors: {
+        white: '白', red: '赤', pink: 'ピンク', purple: '紫', blue: '青',
+        cyan: '水色', green: '緑', yellow: '黄', orange: 'オレンジ', black: '黒',
+      },
+    },
     copy: {
       unverified: '未検証',
       catalog: '図鑑掲載',

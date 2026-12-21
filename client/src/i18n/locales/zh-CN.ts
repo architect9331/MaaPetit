@@ -2783,6 +2783,37 @@ export default {
 
   // 花朵杂交工作台
   flowerWorkbench: {
+    dye: {
+      matrix: '对照表',
+      chart: '染发对照表',
+      pairCount: '{{count}} 种组合',
+      palette: '发色色卡',
+      filterHint: '点选色系高亮配方，再点一次取消。',
+      chartHint: '行和列是鲜花的染发用色，交叉处是发色。点格子查看可用鲜花和每次用量。',
+      title: '染发速查',
+      byTarget: '按发色查',
+      byFlower: '按花朵查',
+      hint: '每种发色有 6 档色调。两侧各选一种花，× 后的数字是每次所需朵数。双色花可用于两种花色。',
+      source: '社区资料 · Gameta、Planet Tender，实际效果以游戏为准。',
+      summary: '{{color}}系 · {{count}} 种配方',
+      pickOne: '任选一种',
+      showAll: '展开全部（{{count}}）',
+      collapse: '收起',
+      slot: '选择鲜花 {{number}}',
+      clear: '清空鲜花 {{number}}',
+      swap: '交换鲜花',
+      search: '搜索花名或拼音',
+      noFlowers: '没有匹配的鲜花',
+      results: '可用组合与发色',
+      noRecipes: '这两朵花没有已知的配色组合',
+      material: '染发用色',
+      cost: '每次 {{count}} 朵',
+      lookup: '查看可搭配的染发配方',
+      colors: {
+        white: '白色', red: '红色', pink: '粉色', purple: '紫色', blue: '蓝色',
+        cyan: '青色', green: '绿色', yellow: '黄色', orange: '橙色', black: '黑色',
+      },
+    },
     copy: {
       unverified: '待实测',
       catalog: '图鉴收录',
