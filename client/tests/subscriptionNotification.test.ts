@@ -132,6 +132,7 @@ it.each(['shopping', 'vegetablePrice', 'starOrder'] as const)(
       ['submit_subscription_notification', { token: 'old', title: 'title', body: 'line 1\nline 2' }],
     ]);
     expect(automaticWeixin()?.id).toBe('replacement');
+    expect(begin).not.toHaveBeenCalled();
     expect(finish).not.toHaveBeenCalled();
   },
 );

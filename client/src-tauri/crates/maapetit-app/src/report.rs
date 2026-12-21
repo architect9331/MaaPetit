@@ -1098,24 +1098,63 @@ mod tests {
 
     #[test]
     fn scheduled_failure_never_promotes_unknown_labels_or_changes_plain_for_qq() {
-        let start = Utc.with_ymd_and_hms(2026, 12, 31, 23, 59, 0).unwrap().timestamp_millis();
-        let unknown = BuiltinTask::named("custom\ntoken=secret123456 https://example.invalid");
+        let start = Utc
+            .with_ymd_and_hms(2026, 12, 31, 23, 59, 0)
+            .unwrap()
+            .timestamp_millis();
+        let unknown = BuiltinTask::named(
+            "claim_mail\ntoken=secret123456 https://example.invalid C:\\Private",
+        );
         assert!(unknown.is_none());
-        let report = RunReport::new(ReportOutcome::Failed, Trigger::Schedule, start, start + 120_000)
-            .with_jobs(1, vec![], vec![ReportJob::new(1, unknown)]);
-        for language in ["zh-CN", "en-US"] {
+        let report = RunReport::new(
+            ReportOutcome::Failed,
+            Trigger::Schedule,
+            start,
+            start + 120_000,
+        )
+        .with_jobs(1, vec![], vec![ReportJob::new(1, unknown)]);
+        for (language, expected) in [
+            ("zh-CN", "【任务失败】定时 · 12-31"),
+            ("en-US", "Failed · Scheduled · 12-31"),
+        ] {
             let render = |qq| report.render_delivery(&Utc, Some(language), true, true, None, qq);
-            let (title, plain, None) = render(false) else { panic!("unexpected Markdown") };
+            let (title, plain, extra) = render(false);
+            assert!(extra.is_none());
+            assert_eq!(title, expected);
             let (heading, body, markdown) = render(true);
             assert_eq!((&heading, &body), (&title, &plain));
             let markdown = markdown.unwrap();
-            assert!(markdown.contains("**"));
+            assert!(markdown.starts_with("### "));
             assert!(!plain.contains("**"));
             for text in [&plain, &markdown] {
                 assert!(text.contains("01-01"));
                 assert!(text.contains("#1"));
-                assert!(!text.contains("secret123456"));
-                assert!(!text.contains("example.invalid"));
+                for secret in ["claim_mail", "secret123456", "example.invalid", "Private"] {
+                    assert!(!text.contains(secret));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn failure_and_success_lists_have_independent_limits_in_both_formats() {
+        let jobs = |positions: std::ops::RangeInclusive<usize>| {
+            positions.map(|i| ReportJob::new(i, None)).collect()
+        };
+        let report = RunReport::new(ReportOutcome::Failed, Trigger::Manual, 0, 1000).with_jobs(
+            18,
+            jobs(7..=18),
+            jobs(1..=6),
+        );
+        for detailed in [true, false] {
+            let (_, plain, markdown) =
+                report.render_delivery(&Utc, Some("zh-CN"), detailed, false, None, true);
+            for text in [plain, markdown.unwrap()] {
+                let (failed, passed) = text.split_once("#7").unwrap();
+                assert!(failed.contains("#5（另 1 项）"));
+                assert!(!text.contains("#6"));
+                assert!(passed.contains("#16（另 2 项）"));
+                assert!(!text.contains("#17"));
             }
         }
     }
