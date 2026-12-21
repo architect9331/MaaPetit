@@ -1,3 +1,4 @@
+import { captureMarketBatch } from './marketBatch';
 import { useEffect, useRef } from 'react';
 import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
@@ -45,11 +46,13 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
       if (!subscriptions.length) return;
 
       running.current = true;
+      const market = captureMarketBatch('vegetable_prices', checkedAt);
+      const currentBatch = () => active && market.current();
       let notification: Awaited<ReturnType<typeof beginSubscriptionNotification>> = null;
       let checked = false;
       try {
         notification = await beginSubscriptionNotification('vegetablePrice');
-        if (!notification || !active) return;
+        if (!notification || !currentBatch()) return;
         checked = true;
         const plan = notification;
         const result = await dispatchAggregatorVegetablePriceSubscriptions(
@@ -75,7 +78,7 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           // or a new market window remains a distinct notification.
           (content, batch) => persistVegetablePriceDispatch(batch, plan.requestId, () =>
             plan.submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content).then(({ outcome }) =>
-                outcome === 'unconfirmed' ? outcome : outcome === 'accepted')),
+                outcome === 'unconfirmed' ? outcome : outcome === 'accepted'), currentBatch),
           (batch) => {
             const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
             return buildAggregatorVegetablePriceAlertText(batch, {
@@ -91,7 +94,8 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           },
           loadAggregatorVegetablePriceSubscriptions,
           {
-            isActive: () => active,
+            isActive: currentBatch,
+            source,
             onFetchError: (_subscription, error) => {
               loggers.app.warn('聚合站菜价订阅读取失败，已跳过该项:', error);
             },
@@ -108,8 +112,14 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           loggers.app.warn('聚合站通知计划暂时无法释放:', error);
         } finally {
           running.current = false;
+          market.release();
         }
-        if (active && checked) lastCheckAt.current = Date.now();
+        if (currentBatch() && checked) lastCheckAt.current = Date.now();
+        if (active && !market.current()) {
+          retryAt.current = 0;
+          lastCheckAt.current = 0;
+          void checkSubscriptions();
+        }
       }
     };
 

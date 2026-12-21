@@ -494,12 +494,12 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                                     if send_island
                                         && app_handle
                                             .get_webview_window(
-                                                super::fishing::window::OVERLAY_WINDOW_LABEL,
+                                                super::FISHING_OVERLAY_WINDOW_LABEL,
                                             )
                                             .is_some()
                                     {
                                         let _ = app_handle.emit_to(
-                                            super::fishing::window::OVERLAY_WINDOW_LABEL,
+                                            super::FISHING_OVERLAY_WINDOW_LABEL,
                                             "debug-overlay-telemetry",
                                             &payload,
                                         );

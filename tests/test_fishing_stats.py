@@ -216,6 +216,46 @@ class CatchDialogueTests(unittest.TestCase):
         self.assertIsNone(hit2)
 
 
+class ReelToastBufferTests(unittest.TestCase):
+    def test_initial_toast_is_suppressed_until_it_disappears(self) -> None:
+        for cleared_at in (0.2, 0.7):
+            with self.subTest(cleared_at=cleared_at):
+                buf = fv_mod._ReelToastBuffer(0.0)
+                old, new = np.ones(1), np.ones(1)
+                with patch.object(fv_mod, "_own_catch_toast", side_effect=[(80, 411), (80, 411), None, (60, 411)]):
+                    buf.observe(old, 0.0)
+                    buf.observe(old, cleared_at - 0.16)
+                    self.assertFalse(buf.detected)
+                    self.assertEqual(buf.select(cleared_at), ())
+                    buf.observe(np.zeros(1), cleared_at)
+                    buf.observe(new, cleared_at + 0.2)
+                self.assertTrue(buf.detected)
+                self.assertIs(buf.select(1.0)[0], new)
+
+    def test_late_first_capture_counts_and_evidence_outlives_ocr_window(self) -> None:
+        buf = fv_mod._ReelToastBuffer(0.0)
+        catch = np.ones(1)
+        with patch.object(fv_mod, "_own_catch_toast", side_effect=[(90, 411), None]):
+            buf.observe(catch, 0.35)
+            self.assertTrue(buf.detected)
+            buf.observe(np.zeros(1), 5.0)
+        self.assertTrue(buf.detected)
+        self.assertTrue(all(frame is not catch for frame in buf.select(5.0)))
+
+    def test_continuous_toast_keeps_peak_and_best_separated_backup(self) -> None:
+        buf = fv_mod._ReelToastBuffer(0.0)
+        fade, backup, peak, adjacent = [np.full(1, n) for n in range(4)]
+        with patch.object(fv_mod, "_own_catch_toast", side_effect=[(5, 411), (70, 411), (95, 411), (90, 411)]):
+            buf.observe(fade, 0.4)
+            buf.observe(backup, 0.6)
+            buf.observe(peak, 1.0)
+            buf.observe(adjacent, 1.2)
+        selected = buf.select(1.5)
+        self.assertEqual(len(selected), 2)
+        self.assertIs(selected[0], peak)
+        self.assertIs(selected[1], backup)
+
+
 class _CaptureController:
     def __init__(self, resolution, cached_image=None, *, supported=True, succeeded=True, error=None):
         self.resolution = resolution
@@ -365,6 +405,23 @@ class CatchOcrFilteringTests(unittest.TestCase):
 
         rarity, _ = fv_mod.inspect_catch_toast_rarity((friend_gold, host_purple))
         self.assertEqual(rarity, "purple")
+
+        # 3. A friend's bottom toast must not hide our upper catch or supply its rarity.
+        for bottom in (friend_gold, dummy_frame):
+            stacked = bottom.copy()
+            stacked[332:378] = host_purple[388:434]
+            buf = fv_mod._ReelToastBuffer(0.0)
+            buf.observe(stacked, 1.0)
+            self.assertTrue(buf.detected)
+            self.assertIs(buf.select(1.0)[0], stacked)
+            self.assertEqual(fv_mod.inspect_catch_toast_rarity((stacked,))[0], "purple")
+
+        friends_only = friend_gold.copy()
+        friends_only[332:378] = friend_gold[388:434]
+        buf = fv_mod._ReelToastBuffer(0.0)
+        buf.observe(friends_only, 1.0)
+        self.assertFalse(buf.detected)
+        self.assertEqual(fv_mod.inspect_catch_toast_rarity((friends_only,)), (None, None))
 
     def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
         # Real first-time dialogue mentioning a comparison fish ("鲷鱼") in its modifier.

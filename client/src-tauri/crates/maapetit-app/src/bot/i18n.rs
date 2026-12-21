@@ -282,6 +282,17 @@ impl Lang {
         }
     }
 
+    pub fn instance_ambiguous(self) -> &'static str {
+        self.pick(
+            "匹配到多个自动流，请发送 /菜单 查看编号，再用编号重试。",
+            "找到多個相符的自動流，請傳送 /選單 查看編號，再用編號重試。",
+            "Multiple flows match. Send /menu to find the flow number, then retry using that number.",
+            "複数の自動フローが該当します。/メニュー で番号を確認し、番号を指定して再試行してください。",
+            "일치하는 자동 흐름이 여러 개입니다. /메뉴 명령으로 번호를 확인한 후 번호로 다시 시도하세요.",
+            "Có nhiều luồng phù hợp. Gửi /menu để xem số thứ tự rồi thử lại bằng số đó.",
+        )
+    }
+
     pub fn already_running(self, name: &str) -> String {
         match self {
             Self::ZhCn => format!("⚠️ {name} 已经在运行了"),
@@ -704,7 +715,9 @@ mod tests {
     #[test]
     fn menu_parts_avoid_qq_markdown_problem_characters() {
         for lang in [Lang::ZhCn, Lang::ZhTw, Lang::En, Lang::Ja, Lang::Ko, Lang::Vi] {
+            assert!(lang.instance_ambiguous().contains(lang.cmd_menu()));
             for text in [
+                lang.instance_ambiguous(),
                 lang.cmd_menu(),
                 lang.cmd_status(),
                 lang.cmd_start_example(),

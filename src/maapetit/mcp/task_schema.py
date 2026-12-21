@@ -49,8 +49,10 @@ def load_interface():
         presets += part.get("preset", [])
         pretasks += part.get("pretask", [])
         global_options += part.get("global_option", [])
+    controllers = data.get("controller")
     return {
         "version": data.get("version"),
+        "default_controller": controllers[0].get("name") if controllers else None,
         "tasks": resolve_tree(tasks),
         "options": resolve_tree(options),
         "presets": resolve_tree(presets),
@@ -474,17 +476,56 @@ def page_of(config, page):
         raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
     instances = config.get("instances", [])
     matches = [item for item in instances if item.get("name") == page or item.get("id") == page]
-    if len(matches) != 1:
+    if len(matches) > 1:
+        raise ToolError(f"「{page}」匹配多个配置页。请查看 get_setup_status，使用能唯一定位目标的配置页 ID 或名称。")
+    if not matches:
         raise ToolError(f"找不到配置页「{page}」。现有配置页：{[item.get('name') for item in instances]}")
     return matches[0]
 
 
-def task_of(page, task_name):
+def _locate_task(page, definitions, task_name, task_id, index):
+    """Return the visible index, stored index and entry for one unambiguous selection."""
+    if task_id is not None and (not isinstance(task_id, str) or not task_id.strip()):
+        raise ToolError("task_id 需要是非空字符串。")
+    if index is not None and (isinstance(index, bool) or not isinstance(index, int)):
+        raise ToolError("index 需要是整数。")
+
+    entries = _visible_task_entries(page, definitions)
+    if not entries:
+        raise ToolError(f"配置页「{page.get('name')}」没有可见任务。")
+    if index is not None and not 0 <= index < len(entries):
+        raise ToolError(
+            f"index {index} 越界，配置页「{page.get('name')}」共有 {len(entries)} 个可见任务"
+            f"（合法范围 0..{len(entries) - 1}）。"
+        )
+
     target = canonical_task_name(task_name)
-    tasks = [task for task in page.get("tasks", []) if canonical_task_name(task.get("taskName")) == target]
-    if not tasks:
-        raise ToolError(f"配置页「{page.get('name')}」没有任务 {target}，可以用 add_task 添加。")
-    return tasks[0]
+    matches = [
+        (position, raw_index, task)
+        for position, (raw_index, task) in enumerate(entries)
+        if (index is None or position == index)
+        and (task_id is None or task.get("id") == task_id)
+        and (target is None or canonical_task_name(task.get("taskName")) == target)
+    ]
+    if not matches:
+        if target is not None and task_id is None and index is None:
+            raise ToolError(f"配置页「{page.get('name')}」没有任务 {target}。")
+        raise ToolError(f"在配置页「{page.get('name')}」中找不到匹配条件的任务，请核对当前任务队列后再重试。")
+    if len(matches) > 1:
+        choices = [
+            {"index": position, "id": task.get("id"), "task": canonical_task_name(task.get("taskName"))}
+            for position, _, task in matches
+        ]
+        reason = f"多个同名任务 {target}" if target is not None else "多个匹配的任务"
+        raise ToolError(f"配置页「{page.get('name')}」存在{reason}，请改用 task_id 或 index 精确定位。可选任务 {choices}")
+    return matches[0]
+
+
+def task_of(page, task_name, definitions=None, *, task_id=None, index=None):
+    if definitions is None:
+        definitions = task_definitions(mcp.load_interface())
+    _, _, task = _locate_task(page, definitions, task_name, task_id, index)
+    return task
 
 
 def checked_value(key, definition, value, existing=None):

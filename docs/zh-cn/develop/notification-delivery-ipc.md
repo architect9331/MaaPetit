@@ -17,6 +17,14 @@
 
 旧批量命令 `send_external_notifications` 只返回 `id`、`type`、`success` 和 `error`。旧测试命令 `test_external_notification` 接受自定义标题和正文，返回成功或错误，拒绝 `clawbotLive`。微信测试应使用固定样例的 v2 命令。
 
+### 微信绑定状态与授权
+
+桌面主窗口通过 `wx_snapshot` 读取状态，再接收 `wx-session`。按 `host` 和 `version` 忽略旧事件。失败时读取 `errorCode`，`error` 保留兼容提示。`wx_*` 命令失败时返回 `code` 和安全提示 `message`。目录占用或绑定变更时只允许重新读取。未知状态暂停发送，界面不展示原始异常。
+
+`wx_poll` 的 `stage` 沿用平台拼写 `scaned`。`noteCode` 为 `retry` 时继续等待，为 `wrong_chat` 时提醒核对本人单聊和校验码。只有旧宿主缺少状态码时才在兼容入口解释旧提示。
+
+自动投递计划持有宿主内部的授权引用。关闭自动发送、恢复或换绑后，原引用失效，即使再次开启也无法复用。回执的 `id` 用于关联原请求，不能拼接或反序列化成自动授权。主窗口手测仍只允许对当前绑定发送固定样例。
+
 ## 渠道配置与受理依据
 
 `NotificationConfig` 使用字符串 `id` 和 `type` 标识目标，其余字段按类型读取。包含尚未解密的密文字段时，投递层会在发送前拒绝请求。
