@@ -191,6 +191,17 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[Present]
     }
     separate.flush()?;
     let mut out = csv::Writer::from_path(dir.join("intervals.csv"))?;
+    let mut events = csv::Writer::from_path(dir.join("gap-presents.csv"))?;
+    events.write_record([
+        "display_us",
+        "interval_us",
+        "chain",
+        "role",
+        "present_us",
+        "present_from_previous_display_us",
+        "gpu_ready_us",
+        "gpu_active_us",
+    ])?;
     out.write_record([
         "display_us",
         "interval_us",
@@ -207,6 +218,29 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[Present]
     };
     for next in groups {
         let gap = next[0].display() - prev[0].display();
+        // Keep both endpoints. The first delayed submission may start before
+        // the last good frame reaches the display. Never infer cross-chain drops.
+        if gap > 25_000
+            && let ([a], [b]) = (prev, next)
+        {
+            let mut write = |role: &str, p: &Present| {
+                events.serialize((
+                    b.display(),
+                    gap,
+                    &p.chain,
+                    role,
+                    p.time(),
+                    p.time() - a.display(),
+                    p.ready(),
+                    (p.active * 1000.).round() as i64,
+                ))
+            };
+            write("previous", a)?;
+            for p in between(a, b, dropped) {
+                write("dropped", p)?;
+            }
+            write("next", b)?;
+        }
         // Multiple swaps on one refresh cannot be assigned to one submission.
         let detail = match (prev, next) {
             ([a], [b]) => submissions(a, b, dropped).map(|(skipped, _)| {
@@ -227,8 +261,21 @@ fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[Present]
         ))?;
         prev = next;
     }
+    events.flush()?;
     out.flush()?;
     Ok(())
+}
+
+fn between<'a>(
+    a: &'a Present,
+    b: &'a Present,
+    dropped: &'a [Present],
+) -> impl Iterator<Item = &'a Present> {
+    let start = dropped.partition_point(|p| p.time() <= a.time());
+    dropped[start..]
+        .iter()
+        .take_while(move |p| p.time() < b.time())
+        .filter(move |p| a.chain == b.chain && p.chain == a.chain)
 }
 
 fn submissions(a: &Present, b: &Present, dropped: &[Present]) -> Option<(usize, i64)> {
@@ -238,10 +285,7 @@ fn submissions(a: &Present, b: &Present, dropped: &[Present]) -> Option<(usize, 
     let mut last = a.time();
     let mut count = 0;
     let mut longest = 0;
-    for p in dropped
-        .iter()
-        .filter(|p| p.chain == a.chain && a.time() < p.time() && p.time() < b.time())
-    {
+    for p in between(a, b, dropped) {
         longest = longest.max(p.time() - last);
         last = p.time();
         count += 1;

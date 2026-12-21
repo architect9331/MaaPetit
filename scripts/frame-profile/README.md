@@ -118,3 +118,5 @@ native 输出 profile.perfetto-trace、app.csv、intervals.csv 和 run.json。�
 运行 `frame-profile OUTPUT intervals` 从现有 run.json 和 app.csv 重算显示节奏，无需调试端口或再次操作窗口。intervals.csv 保留跨链显示间隔，previous_chain 和 chain 记录前后交换链地址。跨链时提交和排队归因留空。latest_requested_width_px 是显示时刻之前最后请求的物理宽度，不能代替实际画面宽度。
 
 chain-intervals.csv 分别列出各交换链相邻显示事件。dropped_between 只计同链两次提交之间被丢弃的 Present。max_present_gap_us 把这些提交也算进去，取最长的相邻提交间隔。同链可能暂时停用，不能把单链沉默时间直接当作用户看到的卡顿。丢弃和长提交间隔可能同时发生。
+
+gap-presents.csv 按显示间隔的结束时间 display_us 分组，列出超过 25 ms 且两端帧唯一的长间隔。previous 和 next 是两端真正显示的提交，dropped 仅列出同一交换链上二者之间被丢弃的提交。present_from_previous_display_us 以先前显示为零点，负值表示已经提前提交。用 present_us 和 gpu_ready_us 对齐同轮 Perfetto 时间轴。跨链时只列端点，不能推断中间没有丢帧。
