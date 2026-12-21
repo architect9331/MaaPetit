@@ -78,3 +78,7 @@ cargo run --locked -- results/nav sidebar
 `frame-profile OUTPUT stall` 使用 resize 的输入序列，在第 32 次页面 resize 回调中忙等一次。默认 12 ms，通过 `PROFILE_STALL_MS` 指定 1 到 50 的整数。用 Stall start、Stall end 查看实测时长。回调与窗口请求可能合并。轻量模式也记录 viz 和 graphics.pipeline，便于复用 surfaces.sql。比较相同版本、负载、窗口和录制配置。
 
 实验组可在启动测试进程前把 `--run-all-compositor-stages-before-draw` 追加到该终端的 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`。重启独立开发窗口，确认子进程参数和 deadline 变化。该开关会让合成器等待各阶段，重负载下可能造成阻塞。对照组去掉它并重启。比较输入序列完成时间、首次采用的不同 Surface 帧数、同轮比例、最长连续旧帧数和显示延迟，避免把等待移到上游当成收益。
+
+## 区分提前确认与快速绘制
+
+运行 `trace_processor_shell query --format csv -f queries/ack.sql OUTPUT/profile.perfetto-trace`。在 Compositor 轨道按顺序配对提交与确认，借助 Surface 帧 ID 查 Viz 收到内容和首次聚合的时间。receive_to_ack_us 短也可能是因为 Viz 很快画完。ack_minus_first_use_us 为负才表示在聚合记录开始前收到 ACK，留出时间误差后再判断，未找到聚合时保持空值。ACK 没有帧 ID，要求轨道在录制开始时无在途帧、事件完整；查询排除观测到的重叠和多重 ACK，不能证明 Chromium 内部选择了哪个分支。
