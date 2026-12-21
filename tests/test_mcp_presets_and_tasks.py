@@ -158,6 +158,7 @@ class McpTaskEnabledTests(unittest.TestCase):
         (root / "interface.json").write_text(json.dumps({
             "controller": [{"name": "first"}, {"name": "second"}],
             "task": [{"name": "claim_mail"}],
+            "preset": [{"name": "mail", "task": [{"name": "claim_mail"}]}],
         }), encoding="utf-8")
         self.enterContext(mock.patch.multiple(
             mcp_server, ROOT=root, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.path.parent / "ai-backups",
@@ -181,6 +182,49 @@ class McpTaskEnabledTests(unittest.TestCase):
         self.assertEqual(mcp_server.read_json(mcp_server.ROOT / result["backup"]), config)
         page["tasks"][0] = {"id": "mail", "taskName": "claim_mail", **after}
         self.assertEqual(mcp_server.read_json(self.path), config)
+
+    def test_status_reports_controller_selection_per_page_without_saving(self):
+        config = _base_config()
+        config["instances"] = []
+        tasks = [
+            {"taskName": "claim_mail", "enabled": False, "enabledByController": {"first": True, "second": False}},
+            {"taskName": "claim_mail", "enabled": True, "enabledByController": {"second": False}},
+            {"taskName": "claim_mail", "enabled": True, "enabledByController": {"first": "false", "second": 0}},
+            {"taskName": "claim_mail", "enabled": False, "enabledByController": ["first"]},
+            {"taskName": "claim_mail", "enabled": True},
+        ]
+        for controller in ("second", "", None):
+            page = {"name": str(controller), "tasks": tasks}
+            if controller is not None:
+                page["controllerName"] = controller
+            config["instances"].append(page)
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        before = self.path.read_bytes()
+        pages = mcp_server.get_setup_status({})["pages"]
+        self.assertEqual([[task["enabled"] for task in page["tasks"]] for page in pages], [
+            [False, False, True, False, True],
+            [True, True, True, False, True],
+            [True, True, True, False, True],
+        ])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(mcp_server.BACKUPS.exists())
+
+    def test_queue_summaries_use_the_selected_controller_without_changing_saved_flags(self):
+        tasks = [
+            {"id": "a", "taskName": "claim_mail", "enabled": True, "enabledByController": {"second": False}},
+            {"id": "b", "taskName": "claim_mail", "enabled": False, "enabledByController": {"second": True}},
+        ]
+        config = _base_config(tasks)
+        config["instances"][0]["controllerName"] = "second"
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        reordered = mcp_server.reorder_tasks({"page": "默认配置", "order": ["b", "a"]})
+        appended = mcp_server.apply_preset({"page": "默认配置", "preset": "mail", "mode": "append"})
+        for reply in (reordered, appended):
+            self.assertEqual([(t["id"], t["enabled"]) for t in reply["tasks"]], [("b", True), ("a", False)])
+        removed = mcp_server.remove_task({"page": "默认配置", "task_id": "b"})
+        self.assertTrue(removed["removed"]["enabled"])
+        self.assertFalse(removed["tasks"][0]["enabled"])
+        self.assertEqual(mcp_server.read_json(self.path)["instances"][0]["tasks"], tasks[:1])
 
     def test_updates_only_current_controller_when_enabling_or_disabling(self):
         for enabled in (False, True):

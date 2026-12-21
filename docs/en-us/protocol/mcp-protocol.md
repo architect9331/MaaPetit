@@ -45,6 +45,7 @@ Call first before inspecting or modifying tasks.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
   - `first_run_notice_confirmed` (`boolean`): `bool(config["settings"]["setupVersion"])`.
   - `pages` (`array`) lists each page in configuration order as `{"id": "<instance ID>", "name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}`. When pages share a name, confirm the intended page and pass its `id` as `page`. Tools reject reads and writes if a value matches more than one page by name or ID.
+    - `enabled` reflects the page's selected controller. A missing or empty controller name selects the first controller in the manifest. A boolean in `enabledByController` for that controller takes precedence over the task's `enabled` flag. The same rule applies to task summaries returned by `remove_task`, `reorder_tasks` and `apply_preset`.
   - `requirements` (`string[]`): four pre-flight checks to confirm with the user (`16:9` windowed display, matching Administrator elevation, game keybinds in settings, and unlocked in-game menus).
 
 #### 2. `list_tasks`

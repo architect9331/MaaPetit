@@ -82,6 +82,7 @@
   - `can_write`（`bool`）：当且仅当 `write_enabled && !app_running && config_exists` 时为 `true`。
   - `first_run_notice_confirmed`（`bool`）：配置中 `settings.setupVersion` 是否非空（使用须知仅能由用户在软件界面亲自确认）。
   - `pages`（`array`）按配置顺序列出各页的 `id`、`name` 和 `tasks: [{"task": "<taskName>", "enabled": <bool>}]`。配置页同名时，确认目标后将对应的 `id` 传给 `page`。如果同一个值匹配多个页面的名称或 ID，工具会拒绝读写。
+    - `enabled` 表示当前控制器下的勾选状态。未指定控制器或名称为空时，使用清单中的首个控制器。优先读取 `enabledByController` 中该控制器的布尔值，缺失或类型不符时回退到任务的 `enabled`。删除、重排任务和应用预设返回的任务摘要也遵循此规则。
   - `requirements`（`string[]`）：4 条需提醒用户人工确认的前置条件（画面比例、管理员权限一致性、游戏键位与游戏内功能解锁状态）。
 
 ### 2. `list_tasks`（只读）

@@ -124,13 +124,26 @@ def _visible_task_entries(page, definitions):
     ]
 
 
-def _summarize_page_tasks(page, definitions):
+def _page_controller(page, interface):
+    name = page.get("controllerName")
+    return name if isinstance(name, str) and name else interface.get("default_controller")
+
+
+def _task_enabled(task, controller):
+    """Match the native startup and scheduled queues, including explicit false overrides."""
+    overrides = task.get("enabledByController")
+    if isinstance(overrides, dict) and isinstance(overrides.get(controller), bool):
+        return overrides[controller]
+    return task.get("enabled") is True
+
+
+def _summarize_page_tasks(page, definitions, controller=None):
     return [
         {
             "index": vis_idx,
             "id": entry.get("id"),
             "task": canonical_task_name(entry.get("taskName")),
-            "enabled": bool(entry.get("enabled", False)),
+            "enabled": _task_enabled(entry, controller),
         }
         for vis_idx, (_, entry) in enumerate(_visible_task_entries(page, definitions))
     ]
