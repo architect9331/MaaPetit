@@ -298,7 +298,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `star_visit` | 星空码拜访 | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | 鱼塘自动钓鱼 | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
 | `pier_bypass_test` | 木码头往返绕行测试（不钓鱼） | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
-| `glen_auto_select_daily_fish` | 格连自动勾选当日钓获鱼 | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
+| `glenn_auto_select_daily_fish` | 格连自动勾选当日钓获鱼 | `tasks/GlennSell.json` | task | `MaaPetit_GlennAutoSelectDailyFish` | `GlennSell_QuotaMode`, `GlennSell_ExcludeUndonated`, `GlennSell_ExcludeRadiant`, `GlennSell_ReserveCount` |
 | `shop_item_scan` | 格连商店物品识别 | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | 菜谱探索与配方提示 | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | 自动砍树 | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
@@ -377,10 +377,10 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |
 | --- | --- | --- | --- | --- |
-| `GlenSell_QuotaMode` | 勾选配额模式 | select | today_quota | `today_quota`, `unlimited`, `all_species` |
-| `GlenSell_ExcludeUndonated` | 排除未捐赠生物 | switch | Yes | `Yes`, `No` |
-| `GlenSell_ExcludeRadiant` | 排除焕彩个体 | switch | Yes | `Yes`, `No` |
-| `GlenSell_ReserveCount` | 各种鱼背包留存数量 | input | — | `reserve_count` |
+| `GlennSell_QuotaMode` | 勾选配额模式 | select | today_quota | `today_quota`, `unlimited`, `all_species` |
+| `GlennSell_ExcludeUndonated` | 排除未捐赠生物 | switch | Yes | `Yes`, `No` |
+| `GlennSell_ExcludeRadiant` | 排除焕彩个体 | switch | Yes | `Yes`, `No` |
+| `GlennSell_ReserveCount` | 各种鱼背包留存数量 | input | — | `reserve_count` |
 
 | 键 | 标签 | 类型 | 默认分支 | 分支或输入字段 |
 | --- | --- | --- | --- | --- |

@@ -11,7 +11,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
-from maapetit.agent.glen_food import (
+from maapetit.agent.glenn_food import (
     Dish,
     ScanCursor,
     Unreadable,
@@ -23,8 +23,8 @@ from maapetit.agent.glen_food import (
     require,
     selected,
 )
-from maapetit.agent.glen_food_view import ShopView
-from maapetit.agent.glen_sell_vision import is_glen_sell_screen
+from maapetit.agent.glenn_food_view import ShopView
+from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
@@ -52,14 +52,14 @@ def selection(dishes: list[Dish], plan: dict[str, list[int]]) -> dict[int, tuple
 
 
 def report(params: dict[str, Any], **details: object) -> None:
-    path = data_directory(app_root()) / "config" / "glen-food-progress.json"
+    path = data_directory(app_root()) / "config" / "glenn-food-progress.json"
     write_json(path, {"request": params.get("request"), **details})
 
 
 def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     rt = ShopView(runtime)
     root = app_root()
-    path = data_directory(root) / "config" / "glen-food.json"
+    path = data_directory(root) / "config" / "glenn-food.json"
     token = params.get("scan")
     require(isinstance(token, str) and token, "缺少扫描编号")
     aliases = params.get("names", {})
@@ -97,7 +97,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                 break
             except Unreadable as error:
                 frame = rt.capture()
-                if selecting or rt.panel != "shop" or picker_open(frame) or not is_glen_sell_screen(rt, frame):
+                if selecting or rt.panel != "shop" or picker_open(frame) or not is_glenn_sell_screen(rt, frame):
                     raise
                 if cursor:
                     cursor.clear(rt)
@@ -119,8 +119,8 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
 
 
-@agent_action("maapetit.glen_food")
-class GlenFoodAction(CustomAction):
+@agent_action("maapetit.glenn_food")
+class GlennFoodAction(CustomAction):
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=False)
         params = parse_custom_param(argv.custom_action_param)

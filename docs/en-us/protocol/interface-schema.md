@@ -310,7 +310,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
 | `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
 | `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
-| `glen_auto_select_daily_fish` | Glen Shop Auto-Select Today's Fish | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
+| `glenn_auto_select_daily_fish` | Glenn Shop Auto-Select Today's Fish | `tasks/GlennSell.json` | task | `MaaPetit_GlennAutoSelectDailyFish` | `GlennSell_QuotaMode`, `GlennSell_ExcludeUndonated`, `GlennSell_ExcludeRadiant`, `GlennSell_ReserveCount` |
 | `shop_item_scan` | Glenn Shop Item Recognition | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
 | `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
 | `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
@@ -404,10 +404,10 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |
-| `GlenSell_QuotaMode` | Selection Quota Mode | select | today_quota | `today_quota`, `unlimited`, `all_species` |
-| `GlenSell_ExcludeUndonated` | Exclude Undonated Creatures | switch | Yes | `Yes`, `No` |
-| `GlenSell_ExcludeRadiant` | Exclude Radiant Individuals | switch | Yes | `Yes`, `No` |
-| `GlenSell_ReserveCount` | Inventory Reserve Count | input | — | `reserve_count` |
+| `GlennSell_QuotaMode` | Selection Quota Mode | select | today_quota | `today_quota`, `unlimited`, `all_species` |
+| `GlennSell_ExcludeUndonated` | Exclude Undonated Creatures | switch | Yes | `Yes`, `No` |
+| `GlennSell_ExcludeRadiant` | Exclude Radiant Individuals | switch | Yes | `Yes`, `No` |
+| `GlennSell_ReserveCount` | Inventory Reserve Count | input | — | `reserve_count` |
 
 | Key | Label | Type | Default case | Cases or inputs |
 | --- | --- | --- | --- | --- |

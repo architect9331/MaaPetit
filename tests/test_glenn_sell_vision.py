@@ -1,4 +1,4 @@
-"""End-to-end visual regression tests for Glen Shop sell screen using UID-masked real fixtures."""
+"""End-to-end visual regression tests for Glenn Shop sell screen using UID-masked real fixtures."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,15 +10,15 @@ from unittest.mock import patch
 
 import cv2
 
-from maapetit.agent import glen_sell_vision as gv
+from maapetit.agent import glenn_sell_vision as gv
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.vision import read_image
 
-FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "glen_sell"
-FIXTURE_MAIN = FIXTURE_DIR / "glen_sell_0_main.png"
-FIXTURE_BLACKBAND = FIXTURE_DIR / "glen_sell_1_blackband_3star.png"
-FIXTURE_UNDONATED = FIXTURE_DIR / "glen_sell_2_undonated_1star.png"
-FIXTURE_QTY14 = FIXTURE_DIR / "glen_sell_3_qty14_1star.png"
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "glenn_sell"
+FIXTURE_MAIN = FIXTURE_DIR / "glenn_sell_0_main.png"
+FIXTURE_BLACKBAND = FIXTURE_DIR / "glenn_sell_1_blackband_3star.png"
+FIXTURE_UNDONATED = FIXTURE_DIR / "glenn_sell_2_undonated_1star.png"
+FIXTURE_QTY14 = FIXTURE_DIR / "glenn_sell_3_qty14_1star.png"
 
 
 @dataclass
@@ -47,7 +47,7 @@ class _MockOcrRuntime:
         return []
 
 
-class GlenSellVisionFixtureTests(unittest.TestCase):
+class GlennSellVisionFixtureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.img_main = read_image(FIXTURE_MAIN, cv2.IMREAD_COLOR)
@@ -91,7 +91,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 gv.TAB_TITLE_ROI: [_FakeHit("生物", (920, 10, 60, 24))],
             }
         )
-        self.assertTrue(gv.is_glen_sell_screen(rt, self.img_main))
+        self.assertTrue(gv.is_glenn_sell_screen(rt, self.img_main))
         self.assertTrue(gv.is_creature_tab_selected(rt, self.img_main))
 
     def test_fixture_1_blackband_3star_selected_slot(self) -> None:
@@ -194,7 +194,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
         self.assertTrue(gv.grid_frames_similar(fp0, fp0))
         self.assertFalse(gv.grid_frames_similar(fp0, fp1))
 
-    def test_glen_sell_screen_gate_supports_unselected_and_selected_and_rejects_buy_screen(self) -> None:
+    def test_glenn_sell_screen_gate_supports_unselected_and_selected_and_rejects_buy_screen(self) -> None:
         # 1. Unselected sell screen: header + bottom-left `买东西`
         rt_unselected = _MockOcrRuntime(
             {
@@ -202,7 +202,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 gv.BUY_BUTTON_ROI: [_FakeHit("买东西", (110, 660, 80, 28), 1.0)],
             }
         )
-        self.assertTrue(gv.is_glen_sell_screen(rt_unselected, self.img_main))
+        self.assertTrue(gv.is_glenn_sell_screen(rt_unselected, self.img_main))
 
         # 2. Pre-selected sell screen where bottom-left OCR misses, fallback to `出售物品(N)`
         rt_selected_fallback = _MockOcrRuntime(
@@ -212,7 +212,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 gv.FORBIDDEN_SELL_BUTTON_ROI: [_FakeHit("出售物品（3）", (680, 660, 120, 28), 0.50)],
             }
         )
-        self.assertTrue(gv.is_glen_sell_screen(rt_selected_fallback, self.img_qty14))
+        self.assertTrue(gv.is_glenn_sell_screen(rt_selected_fallback, self.img_qty14))
 
         # 3. Unselected sell screen fallback via `选择出售物品`
         rt_unselected_fallback = _MockOcrRuntime(
@@ -222,7 +222,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 gv.FORBIDDEN_SELL_BUTTON_ROI: [_FakeHit("选择出售物品", (680, 660, 120, 28), 1.0)],
             }
         )
-        self.assertTrue(gv.is_glen_sell_screen(rt_unselected_fallback, self.img_main))
+        self.assertTrue(gv.is_glenn_sell_screen(rt_unselected_fallback, self.img_main))
 
         # 4. Buy screen (bottom-left shows `卖东西`) must be rejected
         rt_buy_screen = _MockOcrRuntime(
@@ -232,7 +232,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 gv.FORBIDDEN_SELL_BUTTON_ROI: [],
             }
         )
-        self.assertFalse(gv.is_glen_sell_screen(rt_buy_screen, self.img_main))
+        self.assertFalse(gv.is_glenn_sell_screen(rt_buy_screen, self.img_main))
 
     def test_yellow_qty_bubble_detection_and_only_rec_preprocessing(self) -> None:
         self.assertIsNone(gv._locate_yellow_qty_bubble_box(self.img_main))

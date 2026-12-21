@@ -426,7 +426,7 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
   });
 });
 
-describe('CN Glen shop catalog recovery', () => {
+describe('CN Glenn shop catalog recovery', () => {
   const now = Date.parse('2026-12-16T10:00:00+08:00');
   const options = { now, localOrder: 'recent' as const, page: 1, limit: 24, localSearchPaginated: true };
   function response(...items: AggregatorItem[]) {

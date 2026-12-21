@@ -1,8 +1,8 @@
-"""Computer-vision & OCR recognition helpers for Glen Shop daily fish auto-selection.
+"""Computer-vision & OCR recognition helpers for Glenn Shop daily fish auto-selection.
 
 All coordinates are defined in MaaPetit's canonical 1280x720 reference frame
 (`Runtime.capture()` normalizes 16:9 / 16:10 / ultrawide captures to 1280x720).
-Calibrated against 4 real 16:9 Glen Shop captures:
+Calibrated against 4 real 16:9 Glenn Shop captures:
   0. Main creature sell grid (4 columns x 8 visible rows, warning badges, stack counts)
   1. Selected `黑带软棘鱼` (3 stars, `水生生物·海鱼`, qty 1, orange `-` cancel button)
   2. Selected `彩虹鱊` (1 star, `水生生物·河鱼`, qty 1, green `未捐赠` capsule + tile `⚠️`)
@@ -23,7 +23,7 @@ import numpy as np
 from maapetit.agent import video_annotations
 
 from maapetit.agent.fishing_vision import is_radiant_catch_text
-from maapetit.agent.glen_sell_plan import canonicalize_known_fish
+from maapetit.agent.glenn_sell_plan import canonicalize_known_fish
 from maapetit.agent.img_types import F32Array, Frame
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.vision import read_image
@@ -72,7 +72,7 @@ BUBBLE_SLIDER_MIN_XY = (658, 480)
 # Safety reference only: MVP hard-locks against ever clicking inside this region.
 FORBIDDEN_SELL_BUTTON_ROI = (620, 625, 250, 90)
 
-SHOP_HEADER_KEYWORDS = ("格连商店", "格連商店", "glen")
+SHOP_HEADER_KEYWORDS = ("格连商店", "格連商店", "glenn")
 BUY_BUTTON_KEYWORDS = ("买东西", "買東西", "buy")
 NON_SELL_SWITCH_KEYWORDS = ("卖东西", "賣東西")
 SELL_BUTTON_KEYWORDS = ("选择出售物品", "選擇出售物品", "出售物品", "sell item", "select item")
@@ -80,7 +80,7 @@ CREATURE_TAB_KEYWORDS = ("生物", "creature", "critter")
 UNDONATED_BADGE_KEYWORDS = ("未捐赠", "未捐贈", "undonated", "not donated")
 
 _PANEL_BEIGE_BGR = np.array([207.0, 224.0, 232.0], dtype=np.float32)
-_WARN_TEMPLATE_REL_PATH = Path("resource/image/glen_sell_undonated_warn.png")
+_WARN_TEMPLATE_REL_PATH = Path("resource/image/glenn_sell_undonated_warn.png")
 _WARN_TEMPLATE_THRESHOLD = 0.72
 _INT_RE = re.compile(r"\d+")
 _CM_OR_PRICE_RE = re.compile(r"(?:cm|mm|kg|合计|合計|详情|詳情)", re.IGNORECASE)
@@ -569,8 +569,8 @@ def parse_positive_int_from_texts(texts: Iterable[str]) -> int | None:
     return None
 
 
-def is_glen_sell_screen(runtime: _OcrRuntime, frame: Frame) -> bool:
-    """Verify the game is on Glen Shop's sell screen (works for both 0-selected and N-selected states).
+def is_glenn_sell_screen(runtime: _OcrRuntime, frame: Frame) -> bool:
+    """Verify the game is on Glenn Shop's sell screen (works for both 0-selected and N-selected states).
 
     Requires:
     1. Top-left header matches `格连商店`.

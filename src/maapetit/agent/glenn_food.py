@@ -10,16 +10,16 @@ from time import monotonic
 import cv2
 import numpy as np
 
-from maapetit.agent.glen_food_view import ShopView
-from maapetit.agent.glen_sell_vision import (
+from maapetit.agent.glenn_food_view import ShopView
+from maapetit.agent.glenn_sell_vision import (
     GridSlot,
     detect_grid_slots,
-    is_glen_sell_screen,
+    is_glenn_sell_screen,
     read_number,
     read_selected_quantity,
     slot_visual_signature,
 )
-from maapetit.agent.glen_shop import safe_click
+from maapetit.agent.glenn_shop import safe_click
 from maapetit.agent.img_types import Frame
 
 
@@ -214,7 +214,7 @@ def read_stamina(text: str) -> int:
 
 def filter_food(rt: ShopView) -> None:
     frame = rt.capture()
-    require(is_glen_sell_screen(rt, frame), "请在格连商店出售界面开始")
+    require(is_glenn_sell_screen(rt, frame), "请在格连商店出售界面开始")
     empty = "".join(h.text for h in rt.ocr(frame=frame, roi=(635, 600, 220, 100)))
     require(
         re.search("选择出售物品|選擇出售物品|selectitems", normalize(empty)) and not re.search(r"\d", empty),
@@ -241,7 +241,7 @@ def filter_food(rt: ShopView) -> None:
         rows = grid_rows(frame)
         if not rows or 91 <= rows[0][0].cy <= 106:
             break
-    require(is_glen_sell_screen(rt, frame), "商店界面已变化")
+    require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
 
 
 def grid_rows(frame: Frame) -> list[list[GridSlot]]:

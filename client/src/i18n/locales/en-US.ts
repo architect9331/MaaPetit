@@ -460,7 +460,7 @@ export default {
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",
     "channels": {
-        "shop": "Glen shop",
+        "shop": "Glenn shop",
         "vegetable_price": "Crop prices",
         "featured_flower": "Featured flowers",
         "consignment": "Consignments",

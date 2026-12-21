@@ -255,7 +255,7 @@ def _multiplayer_entry(rt: Runtime, frame: Frame, gray: Frame) -> Point | None:
 
 
 def open_panel(rt: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> Frame | None:
-    # Glen Shop's multiplayer path, but never select My Star Code or change access.
+    # Glenn Shop's multiplayer path, but never select My Star Code or change access.
     stage = 0
     escapes = 0
     for _ in range(13):

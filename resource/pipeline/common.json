@@ -350,10 +350,10 @@
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
   },
-  "MaaPetit_GlenFood": {
+  "MaaPetit_GlennFood": {
     "recognition": "DirectHit",
     "action": "Custom",
-    "custom_action": "maapetit.glen_food",
+    "custom_action": "maapetit.glenn_food",
     "timeout": 900000
   },
   "MaaPetit_CookingInventoryScanNext": {
@@ -495,10 +495,10 @@
       "data_dir": ""
     }
   },
-  "MaaPetit_GlenAutoSelectDailyFish": {
+  "MaaPetit_GlennAutoSelectDailyFish": {
     "recognition": "DirectHit",
     "action": "Custom",
-    "custom_action": "maapetit.glen_auto_select_daily_fish",
+    "custom_action": "maapetit.glenn_auto_select_daily_fish",
     "custom_action_param": {
       "quota_mode": "today_quota",
       "exclude_undonated": true,

@@ -2,9 +2,9 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from maapetit.agent.action.glen_food import selection
-from maapetit.agent.glen_food import Cell, Dish, Unreadable, servings
-from maapetit.agent.glen_food_view import ShopView
+from maapetit.agent.action.glenn_food import selection
+from maapetit.agent.glenn_food import Cell, Dish, Unreadable, servings
+from maapetit.agent.glenn_food_view import ShopView
 
 
 def test_picker_anchors_partial_last_page_by_quantity():
@@ -13,15 +13,15 @@ def test_picker_anchors_partial_last_page_by_quantity():
     last = [Cell(0, 435, 29)]
     with (
         patch(
-            "maapetit.agent.glen_food.price_rows",
+            "maapetit.agent.glenn_food.price_rows",
             side_effect=[
                 [row, row],
                 [row, row],
                 [row, row, last],
             ],
         ),
-        patch("maapetit.agent.glen_food.picker_open", return_value=True),
-        patch("maapetit.agent.glen_food.wait_frame", return_value=MagicMock()),
+        patch("maapetit.agent.glenn_food.picker_open", return_value=True),
+        patch("maapetit.agent.glenn_food.wait_frame", return_value=MagicMock()),
     ):
         view = ShopView(Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1), panel="picker")
         assert servings(view, MagicMock(), 29, 897) == [31] * 28 + [29]
@@ -29,7 +29,7 @@ def test_picker_anchors_partial_last_page_by_quantity():
 
 def test_picker_rejects_wrong_sum_and_changed_order():
     cells = [Cell(365, 294, 53), Cell(456, 294, 31)]
-    with patch("maapetit.agent.glen_food.price_rows", return_value=[cells]):
+    with patch("maapetit.agent.glenn_food.price_rows", return_value=[cells]):
         with pytest.raises(Unreadable):
             servings(Mock(), Mock(), 2, 106)
         with pytest.raises(Unreadable):
@@ -53,19 +53,19 @@ def test_keep_indices_are_per_physical_stack():
     ],
 )
 def test_shop_stamina_order(text, stamina):
-    from maapetit.agent.glen_food import read_stamina
+    from maapetit.agent.glenn_food import read_stamina
 
     assert read_stamina(text) == stamina
 
 
 def test_failed_price_read_cancels_picker_before_retrying_grid():
-    from maapetit.agent.glen_food import pick_servings
+    from maapetit.agent.glenn_food import pick_servings
 
     view = Mock(stopped=False, panel="shop")
     with (
-        patch("maapetit.agent.glen_food.wait_frame", side_effect=["open", "closed"]),
-        patch("maapetit.agent.glen_food.picker_open", side_effect=[True, True, False]),
-        patch("maapetit.agent.glen_food.servings", side_effect=Unreadable("price")),
+        patch("maapetit.agent.glenn_food.wait_frame", side_effect=["open", "closed"]),
+        patch("maapetit.agent.glenn_food.picker_open", side_effect=[True, True, False]),
+        patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
     ):
         with pytest.raises(Unreadable, match="price"):
             pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4], None)

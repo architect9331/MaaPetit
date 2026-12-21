@@ -167,10 +167,10 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Glenn Shop Item Recognition",
     },
     BuiltinTask {
-        key: "glen_auto_select_daily_fish",
-        entry: "MaaPetit_GlenAutoSelectDailyFish",
+        key: "glenn_auto_select_daily_fish",
+        entry: "MaaPetit_GlennAutoSelectDailyFish",
         zh: "格连自动勾选当日钓获鱼",
-        en: "Glen Shop Auto-Select Today's Fish",
+        en: "Glenn Shop Auto-Select Today's Fish",
     },
     BuiltinTask {
         key: "tree_chopping",

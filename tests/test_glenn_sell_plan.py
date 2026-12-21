@@ -1,4 +1,4 @@
-"""Offline unit tests for Glen Shop daily fish record loading, planner, and action safety."""
+"""Offline unit tests for Glenn Shop daily fish record loading, planner, and action safety."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -11,18 +11,18 @@ from unittest.mock import patch
 import numpy as np
 
 from maapetit.agent import fishing_stats as fs
-from maapetit.agent.action import glen_sell as gs_action
+from maapetit.agent.action import glenn_sell as gs_action
 from maapetit.agent.daily.clock import server_day_key
 from maapetit.agent.game_view import DisplayProfile, GameViewport
-from maapetit.agent.glen_sell_plan import (
-    GlenSellConfig,
-    GlenSellPlanner,
+from maapetit.agent.glenn_sell_plan import (
+    GlennSellConfig,
+    GlennSellPlanner,
     QuotaMode,
     SkipReason,
     SlotObservation,
     reconcile_stock_count,
 )
-from maapetit.agent.glen_sell_vision import DetailBubbleInfo, FORBIDDEN_SELL_BUTTON_ROI, GridSlot
+from maapetit.agent.glenn_sell_vision import DetailBubbleInfo, FORBIDDEN_SELL_BUTTON_ROI, GridSlot
 
 
 class TodayFishingRecordTests(unittest.TestCase):
@@ -113,7 +113,7 @@ class TodayFishingRecordTests(unittest.TestCase):
         self.assertEqual(server_day_key(at_reset), "2026-12-17")
 
 
-class GlenSellPlannerTests(unittest.TestCase):
+class GlennSellPlannerTests(unittest.TestCase):
     def _make_record(
         self,
         fish: dict[str, int],
@@ -134,17 +134,17 @@ class GlenSellPlannerTests(unittest.TestCase):
 
     def test_auto_confirm_sell_is_hard_locked_false(self) -> None:
         with self.assertRaises(ValueError):
-            GlenSellConfig(auto_confirm_sell=True)
-        cfg = GlenSellConfig.from_params({"auto_confirm_sell": True, "reserve_count": 2})
+            GlennSellConfig(auto_confirm_sell=True)
+        cfg = GlennSellConfig.from_params({"auto_confirm_sell": True, "reserve_count": 2})
         self.assertFalse(cfg.auto_confirm_sell)
         self.assertEqual(cfg.reserve_count, 2)
 
     def test_today_quota_and_per_star_reservation(self) -> None:
         # Caught 5 花鮨 (1 radiant => 4 non-radiant quota)
         rec = self._make_record({"花鮨": 5}, radiant={"花鮨": 1})
-        planner = GlenSellPlanner(
+        planner = GlennSellPlanner(
             rec,
-            GlenSellConfig(quota_mode=QuotaMode.TODAY_QUOTA, reserve_count=1),
+            GlennSellConfig(quota_mode=QuotaMode.TODAY_QUOTA, reserve_count=1),
         )
 
         # 3-star slot with stock=1 -> reserved (1 - 1 = 0)
@@ -179,9 +179,9 @@ class GlenSellPlannerTests(unittest.TestCase):
 
     def test_unlimited_mode_ignores_today_count_cap_but_keeps_reserve(self) -> None:
         rec = self._make_record({"花鮨": 2})
-        planner = GlenSellPlanner(
+        planner = GlennSellPlanner(
             rec,
-            GlenSellConfig(quota_mode=QuotaMode.UNLIMITED, reserve_count=1),
+            GlennSellConfig(quota_mode=QuotaMode.UNLIMITED, reserve_count=1),
         )
         d1 = planner.evaluate_and_commit(
             SlotObservation(name="花鮨", category="水生生物·海鱼", stars=1, stock=14)
@@ -206,9 +206,9 @@ class GlenSellPlannerTests(unittest.TestCase):
         rec = self._make_record({"花鮨": 20})
         for mode in (QuotaMode.TODAY_QUOTA, QuotaMode.UNLIMITED):
             with self.subTest(mode=mode):
-                planner = GlenSellPlanner(
+                planner = GlennSellPlanner(
                     rec,
-                    GlenSellConfig(quota_mode=mode, reserve_count=1),
+                    GlennSellConfig(quota_mode=mode, reserve_count=1),
                 )
                 d_normal = planner.evaluate_and_commit(
                     SlotObservation(name="花鮨", category="水生生物·海鱼", stars=1, stock=5)
@@ -227,7 +227,7 @@ class GlenSellPlannerTests(unittest.TestCase):
 
     def test_fail_closed_filters(self) -> None:
         rec = self._make_record({"花鮨": 10, "彩虹鱥": 5})
-        planner = GlenSellPlanner(rec, GlenSellConfig())
+        planner = GlennSellPlanner(rec, GlennSellConfig())
 
         cases = [
             (
@@ -274,7 +274,7 @@ class GlenSellPlannerTests(unittest.TestCase):
 
     def test_evaluate_does_not_leak_quota_before_commit(self) -> None:
         rec = self._make_record({"花鮨": 3})
-        planner = GlenSellPlanner(rec, GlenSellConfig())
+        planner = GlennSellPlanner(rec, GlennSellConfig())
         dec = planner.evaluate(
             SlotObservation(name="花鮨", category="水生生物·海鱼", stars=1, stock=10)
         )
@@ -287,11 +287,11 @@ class GlenSellPlannerTests(unittest.TestCase):
     def test_all_species_clearance_mode_ignores_today_record_and_enforces_per_slot_min_reserve_1(self) -> None:
         # Empty today record: ALL_SPECIES still has pending work and selects any known fish
         empty_rec = self._make_record({})
-        cfg_zero = GlenSellConfig.from_params({"quota_mode": "all_species", "reserve_count": 0})
+        cfg_zero = GlennSellConfig.from_params({"quota_mode": "all_species", "reserve_count": 0})
         self.assertEqual(cfg_zero.quota_mode, QuotaMode.ALL_SPECIES)
         self.assertEqual(cfg_zero.effective_reserve_count, 1)
 
-        planner = GlenSellPlanner(empty_rec, cfg_zero)
+        planner = GlennSellPlanner(empty_rec, cfg_zero)
         self.assertTrue(planner.has_pending_work)
 
         # Single-fish slot (stock=1) must be skipped (per-slot reserve >= 1)
@@ -329,9 +329,9 @@ class GlenSellPlannerTests(unittest.TestCase):
         self.assertEqual((d_insect.action, d_insect.reason), ("SKIP", SkipReason.NOT_AQUATIC))
 
         # Higher reserve_count (e.g. 2) is honored
-        planner_r2 = GlenSellPlanner(
+        planner_r2 = GlennSellPlanner(
             empty_rec,
-            GlenSellConfig(quota_mode=QuotaMode.ALL_SPECIES, reserve_count=2),
+            GlennSellConfig(quota_mode=QuotaMode.ALL_SPECIES, reserve_count=2),
         )
         d_r2_skip = planner_r2.evaluate_and_commit(
             SlotObservation(name="草鱼", category="水生生物·河鱼", stars=1, stock=2)
@@ -344,7 +344,7 @@ class GlenSellPlannerTests(unittest.TestCase):
 
     def test_note_preselected_quota_and_summary_warning(self) -> None:
         rec = self._make_record({"花鮨": 5})
-        planner = GlenSellPlanner(rec, GlenSellConfig(quota_mode=QuotaMode.TODAY_QUOTA))
+        planner = GlennSellPlanner(rec, GlennSellConfig(quota_mode=QuotaMode.TODAY_QUOTA))
         planner.note_preselected_quota("花鮨", 3)
         self.assertEqual(planner.remaining_quota["花鮨"], 2)
         planner.record_skip(SkipReason.ALREADY_SELECTED)
@@ -352,7 +352,7 @@ class GlenSellPlannerTests(unittest.TestCase):
         self.assertIn("已手动预选", text)
 
 
-class GlenSellActionSafetyTests(unittest.TestCase):
+class GlennSellActionSafetyTests(unittest.TestCase):
     def test_safe_click_blocks_forbidden_sell_button_roi(self) -> None:
         class _DummyRuntime:
             def __init__(self) -> None:
@@ -397,9 +397,9 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             rt = _EmptyRuntime()
             with (
                 patch.object(gs_action, "is_multi_account_stats_enabled", return_value=False),
-                patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
             ):
-                result = gs_action.run_glen_auto_select_daily_fish(rt, {}, root=Path(tmp))
+                result = gs_action.run_glenn_auto_select_daily_fish(rt, {}, root=Path(tmp))
             self.assertTrue(result.succeeded)
             self.assertEqual(result.stop_reason, "no_today_records")
             self.assertEqual(rt.clicks, [])
@@ -482,7 +482,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
         self.assertEqual(rt4.calls, ["scroll_in_place", "sleep:0.45", "scroll", "swipe"])
 
     def test_post_row_signature_dedup_covers_selected_state_change(self) -> None:
-        from maapetit.agent.glen_sell_vision import GridSlot
+        from maapetit.agent.glenn_sell_vision import GridSlot
 
         def _make_slot(col: int, cx: int, cy: int) -> GridSlot:
             return GridSlot(
@@ -509,7 +509,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
         # Before recording post-row signature, the mutated row looks unseen
         post_sig = gs_action._row_signature(after_frame, row_slots)
         self.assertFalse(gs_action._row_already_seen(post_sig, seen_rows))
-        # After appending post-row signature (as done in run_glen_auto_select_daily_fish),
+        # After appending post-row signature (as done in run_glenn_auto_select_daily_fish),
         # both pre-selection and post-selection appearances are recognized as already seen
         seen_rows.append(post_sig)
         self.assertTrue(gs_action._row_already_seen(gs_action._row_signature(before_frame, row_slots), seen_rows))
@@ -517,7 +517,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
 
     def test_adjust_quantity_jumps_slider_min_then_fine_tunes_or_falls_back(self) -> None:
         from unittest.mock import patch
-        from maapetit.agent.glen_sell_vision import BUBBLE_SLIDER_MIN_XY, GridSlot, SLIDER_MINUS_XY, SLIDER_PLUS_XY
+        from maapetit.agent.glenn_sell_vision import BUBBLE_SLIDER_MIN_XY, GridSlot, SLIDER_MINUS_XY, SLIDER_PLUS_XY
 
         slot = GridSlot(
             row=0,
@@ -591,7 +591,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
 
     def test_non_aquatic_tail_stop_ignores_top_insects_and_stops_after_12_tail_insects(self) -> None:
         from unittest.mock import patch
-        from maapetit.agent.glen_sell_vision import GridSlot
+        from maapetit.agent.glenn_sell_vision import GridSlot
 
         def _make_slots(count: int) -> list[GridSlot]:
             out: list[GridSlot] = []
@@ -663,13 +663,13 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             rt = _TailRuntime()
             with (
                 patch.object(gs_action, "is_multi_account_stats_enabled", return_value=False),
-                patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
                 patch.object(gs_action, "is_creature_tab_selected", return_value=True),
                 patch.object(gs_action, "detect_grid_slots", return_value=_make_slots(24)),
                 patch.object(gs_action, "_process_single_slot", side_effect=_fake_process),
                 patch.object(gs_action, "_scroll_grid_page", side_effect=AssertionError("Should stop before scrolling")),
             ):
-                res = gs_action.run_glen_auto_select_daily_fish(rt, {}, root=root)
+                res = gs_action.run_glenn_auto_select_daily_fish(rt, {}, root=root)
 
             self.assertTrue(res.succeeded)
             # Processed: 4 top insects + 2 aquatic + 12 tail insects = 18 slots (stopped before slot 18..23)
@@ -708,7 +708,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             with self.subTest(aspect=label):
                 self.assertNotEqual(vp.detected_profile, DisplayProfile.WINDOWED)
                 rt = _ViewportRuntime(vp)
-                res = gs_action.run_glen_auto_select_daily_fish(rt, {})
+                res = gs_action.run_glenn_auto_select_daily_fish(rt, {})
                 self.assertFalse(res.succeeded)
                 self.assertEqual(res.stop_reason, "unsupported_display_profile")
                 self.assertEqual(rt.clicks, [])
@@ -718,9 +718,9 @@ class GlenSellActionSafetyTests(unittest.TestCase):
         vp_16x9 = GameViewport(frame_size=(1920, 1080), top=0, height=1080, left=0, width=1920)
         self.assertEqual(vp_16x9.detected_profile, DisplayProfile.WINDOWED)
         rt_ok = _ViewportRuntime(vp_16x9)
-        with patch.object(gs_action, "is_glen_sell_screen", return_value=False):
-            res_ok = gs_action.run_glen_auto_select_daily_fish(rt_ok, {})
-        self.assertEqual(res_ok.stop_reason, "not_glen_sell_screen")
+        with patch.object(gs_action, "is_glenn_sell_screen", return_value=False):
+            res_ok = gs_action.run_glenn_auto_select_daily_fish(rt_ok, {})
+        self.assertEqual(res_ok.stop_reason, "not_glenn_sell_screen")
 
     def test_deselect_failure_aborts_with_user_visible_alert_on_all_three_branches(self) -> None:
         def _make_slot(col: int) -> GridSlot:
@@ -811,7 +811,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
                 rt = _AbortRuntime()
                 with (
                     patch.object(gs_action, "is_multi_account_stats_enabled", return_value=False),
-                    patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                    patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
                     patch.object(gs_action, "is_creature_tab_selected", return_value=True),
                     patch.object(gs_action, "detect_grid_slots", return_value=slots),
                     patch.object(gs_action, "read_tile_stack_count", return_value=5),
@@ -820,7 +820,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
                     patch.object(gs_action, "_adjust_quantity_to_target", return_value=adjust_ret),
                     patch.object(gs_action, "_deselect_slot", return_value=False),
                 ):
-                    res = gs_action.run_glen_auto_select_daily_fish(rt, {}, root=root)
+                    res = gs_action.run_glenn_auto_select_daily_fish(rt, {}, root=root)
 
                 self.assertFalse(res.succeeded)
                 self.assertEqual(res.stop_reason, "deselect_failed")
@@ -881,7 +881,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
                 is_radiant=False,
             )
             with (
-                patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
                 patch.object(gs_action, "is_creature_tab_selected", return_value=True),
                 patch.object(
                     gs_action,
@@ -899,7 +899,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
                 patch.object(gs_action, "_adjust_quantity_to_target", return_value=True) as mock_adj,
                 patch.object(gs_action, "_scroll_grid_page", return_value=(rt.frame, False)),
             ):
-                res = gs_action.run_glen_auto_select_daily_fish(
+                res = gs_action.run_glenn_auto_select_daily_fish(
                     rt,
                     {"quota_mode": "all_species", "reserve_count": 0},
                     root=Path(tmp),
@@ -961,7 +961,7 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             unidentified_catches=0,
             session_count=1,
         )
-        planner = GlenSellPlanner(rec, GlenSellConfig(quota_mode=QuotaMode.TODAY_QUOTA))
+        planner = GlennSellPlanner(rec, GlennSellConfig(quota_mode=QuotaMode.TODAY_QUOTA))
         rt = _PreselectedRuntime()
         _, outcome, deselect_failed = gs_action._process_single_slot(rt, rt.frame, slot, planner)
         self.assertEqual(outcome, "unknown")
@@ -996,17 +996,17 @@ class GlenSellActionSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rt1 = _UidRuntime()
             with (
-                patch.object(gs_action, "is_glen_sell_screen", return_value=False),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=False),
                 patch.object(gs_action, "is_multi_account_stats_enabled", return_value=True),
                 patch.object(
                     gs_action,
                     "detect_account_key",
-                    side_effect=AssertionError("Must not detect UID before verifying Glen sell screen"),
+                    side_effect=AssertionError("Must not detect UID before verifying Glenn sell screen"),
                 ),
             ):
-                res1 = gs_action.run_glen_auto_select_daily_fish(rt1, {}, root=Path(tmp))
+                res1 = gs_action.run_glenn_auto_select_daily_fish(rt1, {}, root=Path(tmp))
             self.assertFalse(res1.succeeded)
-            self.assertEqual(res1.stop_reason, "not_glen_sell_screen")
+            self.assertEqual(res1.stop_reason, "not_glenn_sell_screen")
 
         # 2. On sell screen, UID fails first attempt then succeeds on retry -> loads matched account without logging raw UID
         with tempfile.TemporaryDirectory() as tmp:
@@ -1026,13 +1026,13 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             )
             rt2 = _UidRuntime()
             with (
-                patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
                 patch.object(gs_action, "is_multi_account_stats_enabled", return_value=True),
                 patch.object(gs_action, "detect_account_key", side_effect=[None, f"CN:{secret_uid}"]) as mock_uid,
                 patch.object(gs_action, "is_creature_tab_selected", return_value=True),
                 patch.object(gs_action, "detect_grid_slots", return_value=[]),
             ):
-                res2 = gs_action.run_glen_auto_select_daily_fish(rt2, {}, root=root)
+                res2 = gs_action.run_glenn_auto_select_daily_fish(rt2, {}, root=root)
             self.assertTrue(res2.succeeded)
             self.assertEqual(mock_uid.call_count, 2)
             assert res2.summary is not None
@@ -1044,11 +1044,11 @@ class GlenSellActionSafetyTests(unittest.TestCase):
             root = Path(tmp)
             rt3 = _UidRuntime()
             with (
-                patch.object(gs_action, "is_glen_sell_screen", return_value=True),
+                patch.object(gs_action, "is_glenn_sell_screen", return_value=True),
                 patch.object(gs_action, "is_multi_account_stats_enabled", return_value=True),
                 patch.object(gs_action, "detect_account_key", return_value=None) as mock_uid3,
             ):
-                res3 = gs_action.run_glen_auto_select_daily_fish(rt3, {}, root=root)
+                res3 = gs_action.run_glenn_auto_select_daily_fish(rt3, {}, root=root)
             self.assertEqual(mock_uid3.call_count, gs_action.UID_DETECT_MAX_ATTEMPTS)
             self.assertEqual(res3.stop_reason, "no_today_records")
             self.assertTrue(any((not detail) and "default.json" in msg for msg, detail in rt3.logs))

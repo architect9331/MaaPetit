@@ -2296,7 +2296,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         if not detector.ready or detector._quote_template is None:
             self.skipTest("dialogue templates missing")
 
-        # Simulate Glen's shop: dark shaded wall behind top two pills (both ±10 dark background
+        # Simulate Glenn's shop: dark shaded wall behind top two pills (both ±10 dark background
         # AND a narrow 6px vertical iso-contour ribbon within ±4 of [42, 46, 53] bridging pills 1-2).
         frame = np.full((720, 1280, 3), (48, 56, 63), dtype=np.uint8)
         frame[200:405, 898:904] = (43, 47, 54)  # thin vertical wall shadow ribbon crossing pill 1 & 2
@@ -2328,7 +2328,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertLess(hit.choice_boxes[0][1], hit.choice_boxes[1][1])
         self.assertLess(hit.choice_boxes[1][1], hit.choice_boxes[2][1])
 
-        # Default NPC/shop menu blacklist must protect Glen's shop options.
+        # Default NPC/shop menu blacklist must protect Glenn's shop options.
         for label in ("我想买点什么。", "我要卖东西。", "下次再来……"):
             self.assertIsNotNone(
                 match_dialogue_choice_blacklist([label], DEFAULT_DIALOGUE_CHOICE_BLACKLIST),

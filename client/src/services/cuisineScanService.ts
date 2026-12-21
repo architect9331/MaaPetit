@@ -66,15 +66,15 @@ async function showCurrentAccount(): Promise<void> {
 
 const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: string; running: string; done: string }> = {
   foodScan: {
-    taskName: 'glen_food',
-    entry: 'MaaPetit_GlenFood',
+    taskName: 'glenn_food',
+    entry: 'MaaPetit_GlennFood',
     label: 'dishShop.scan',
     running: 'dishShop.scanning',
     done: 'dishShop.scanned',
   },
   foodSelect: {
-    taskName: 'glen_food',
-    entry: 'MaaPetit_GlenFood',
+    taskName: 'glenn_food',
+    entry: 'MaaPetit_GlennFood',
     label: 'dishShop.select',
     running: 'dishShop.selecting',
     done: 'dishShop.selected',
@@ -132,7 +132,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
     let completed = false;
     async function progress() {
       const { readTextFile } = await import('@tauri-apps/plugin-fs');
-      const path = joinPath(await getConfigDir(), 'glen-food-progress.json');
+      const path = joinPath(await getConfigDir(), 'glenn-food-progress.json');
       const raw = await readTextFile(path).catch(() => '');
       if (!raw) return;
       const state = JSON.parse(raw);
@@ -160,7 +160,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
         completed = true;
         if (kind === 'foodScan') {
           const { readTextFile } = await import('@tauri-apps/plugin-fs');
-          const raw = await readTextFile(joinPath(await getConfigDir(), 'glen-food.json'));
+          const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
           useCuisineScan.setState({ food: parseDishScan(raw, String(params.scan)) });
         } else if (kind !== 'foodSelect') {
           await showCurrentAccount();
