@@ -256,8 +256,10 @@ fn report_reqwest_error_throttled(
 }
 
 /// 前端外部通知配置（与 TS `ExternalNotificationConfig` 联合类型对应，扁平结构 + type 判别）
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct NotificationConfig {
+    #[serde(skip)]
+    weixin: Option<weixin::Permit>,
     #[serde(skip)]
     desktop: Option<desktop::Permit>,
     pub id: String,
@@ -827,15 +829,6 @@ impl ChannelDeliveryResult {
 
     pub fn accepted(&self) -> bool {
         self.legacy.success
-    }
-
-    pub fn kind(&self) -> &str {
-        &self.legacy.kind
-    }
-
-    pub fn with_recipient_id(mut self, id: impl FnOnce(&str) -> String) -> Self {
-        self.legacy.id = id(&self.legacy.id);
-        self
     }
 }
 

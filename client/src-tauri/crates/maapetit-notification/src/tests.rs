@@ -150,6 +150,23 @@ fn expired_weixin_consent_never_reports_a_broken_binding_or_an_in_flight_send() 
 }
 
 #[test]
+fn public_weixin_ids_and_deserialized_permits_cannot_authorize_reports() {
+    for id in ["receipt", "receipt:0", "receipt:2"] {
+        let config: NotificationConfig = serde_json::from_value(serde_json::json!({
+            "type": "clawbotLive", "id": id, "weixin": true, "permit": true,
+        })).unwrap();
+        let receipts = run_async(send_external_notifications_v2(
+            vec![config], "report".into(), "fixture".into(),
+        ));
+        let (actual, kind, evidence) = receipts[0].evidence();
+        assert_eq!((actual, kind), (id, "clawbotLive"));
+        assert_eq!(evidence.status, DeliveryStatus::NotAttempted);
+        assert_eq!(evidence.current_segment.state, SegmentState::NotStarted);
+        assert!(matches!(evidence.safe_error_code, Some(DeliveryCode::Interrupted)));
+    }
+}
+
+#[test]
 fn legacy_test_cannot_supply_arbitrary_weixin_content() {
     let result = run_async(test_external_notification(
         delivery_config("clawbotLive"), "title".into(), "custom content".into(),

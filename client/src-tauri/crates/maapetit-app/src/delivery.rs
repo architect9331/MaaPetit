@@ -1,6 +1,6 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, receipt_weixin_id, Plan, Target},
+    automatic_targets::{notification, Plan, Target},
     delivery_history::{self, Source},
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
@@ -332,17 +332,7 @@ pub(super) async fn dispatch(
         &body,
         qq_markdown,
     );
-    maapetit_notification::send_automatic_notifications(channels, title, body)
-        .await
-        .into_iter()
-        .map(|receipt| {
-            if receipt.kind() == "clawbotLive" {
-                receipt.with_recipient_id(receipt_weixin_id)
-            } else {
-                receipt
-            }
-        })
-        .collect()
+    maapetit_notification::send_automatic_notifications(channels, title, body).await
 }
 
 #[derive(Default)]
