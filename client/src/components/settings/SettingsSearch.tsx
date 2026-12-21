@@ -1,3 +1,4 @@
+import { availableChannels } from './notification/channelLabels';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -51,7 +52,7 @@ function settingsKeys(desktop: boolean, windows: boolean): Record<string, string
       'notification.enable', 'notification.sendWhenError', 'notification.sendWhenComplete',
       'notification.sendWhenStopped', 'notificationReport.includeFishingStats', 'notification.fishing',
       'notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle',
-      'notification.qqFormat', 'notification.addDestination',
+      'notification.qqFormat', 'notification.addDestination', 'notification.historyTitle',
     ],
     remote: [
       'webserver.devices', 'notification.botRemoteCardTitle', 'notification.botCommands', 'notification.botControl',
@@ -84,7 +85,8 @@ function settingsKeys(desktop: boolean, windows: boolean): Record<string, string
 function buildIndex(pages: TocItem[], t: (key: string) => string) {
   const { backendOS, projectInterface, language, resolveI18nText, instances, activeInstanceId } = useAppStore.getState();
   const windows = isWindowsOS(backendOS);
-  const labels = settingsKeys(isTauri(), windows);
+  const desktop = isTauri();
+  const labels = settingsKeys(desktop, windows);
   const index: SettingsIndex = new Map();
   const controller = instances.find(i => i.id === activeInstanceId)?.controllerName ?? projectInterface?.controller[0]?.name;
   for (const { id: section, labelKey } of pages) {
@@ -97,7 +99,10 @@ function buildIndex(pages: TocItem[], t: (key: string) => string) {
       if (key === 'settings.backgroundImage') {
         aliases.push(t('settings.matchWallpaper'), t('settings.backgroundBlur'), t('settings.backgroundOpacity'));
       }
-      if (key === 'notification.addDestination') aliases.push(t('notification.channelCustomWebhook'), t('notification.channelQqBot'), 'Weixin', '微信');
+      if (key === 'notification.addDestination') {
+        for (const channel of availableChannels(t, desktop, windows)) aliases.push(channel.label, ...channel.aliases);
+      }
+      if (key === 'notification.qqFormat') aliases.push('QQ Markdown');
       if (key === 'debug.debugOverlayTitle') aliases.push(t('debug.island'), t('settings.fishingOverlayPlacementMode'));
       if (key === 'webserver.enabled') aliases.push(t('webserver.title'));
       if (option) aliases.push(option);

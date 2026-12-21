@@ -59,7 +59,10 @@ function credentialValue(value: string): string {
   return value.trim().replace(/^(?:Bearer|Basic)\s+/i, '');
 }
 
-export function notificationSecrets(configs: readonly ExternalNotificationConfig[]): string[] {
+export function notificationSecrets(
+  configs: readonly ExternalNotificationConfig[],
+  purpose: 'delivery' | 'feedback' = 'delivery',
+): string[] {
   const secrets = new Set<string>();
   for (const config of configs) {
     if (config.type === 'qqBot') {
@@ -71,11 +74,18 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       continue;
     }
     if (config.type === 'customWebhook') {
+      // 反馈可能包含完整配置或请求片段。普通投递仍允许非敏感头值出现在正文里。
+      if (purpose === 'feedback') {
+        secrets.add(config.url);
+        secrets.add(config.headers);
+        secrets.add(config.body);
+      }
       for (const line of config.headers?.split(/\r?\n/) ?? []) {
         const colon = line.indexOf(':');
         if (colon < 0) continue;
         const name = line.slice(0, colon).trim();
         const value = line.slice(colon + 1).trim();
+        if (purpose === 'feedback') secrets.add(value);
         if (isSensitiveName(name) || CREDENTIAL_VALUE.test(value)) {
           secrets.add(credentialValue(value));
         }
@@ -92,6 +102,12 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       }
     } catch {
       // Invalid or incomplete templates can still be edited in settings.
+    }
+  }
+  if (purpose === 'feedback') {
+    // 配置被序列化后，引号、反斜杠和换行会以转义形式出现。
+    for (const secret of Array.from(secrets)) {
+      if (secret) secrets.add(JSON.stringify(secret).slice(1, -1));
     }
   }
   return Array.from(secrets).filter(Boolean).sort((a, b) => b.length - a.length);

@@ -198,9 +198,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   }, []);
 
   const foregroundLoadSeqRef = useRef(0);
-
+  // Background notifications never supersede a read, account switch or mutation.
+  // Only the latest explicit operation may drain the single pending refresh.
+  const background = useRef({ busy: false, pending: false });
   const loadStats = useCallback(
-    async (silent = false, targetAccountKey?: string | null) => {
+    async function load(silent = false, targetAccountKey?: string | null): Promise<void> {
+      const queue = background.current;
+      if (silent && targetAccountKey === undefined && queue.busy) {
+        queue.pending = true;
+        return;
+      }
+      queue.busy = true;
+      queue.pending = false;
       const seq = ++requestSeqRef.current;
       const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
@@ -260,6 +269,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
           setLoading(false);
         }
+        if (seq === requestSeqRef.current) {
+          queue.busy = false;
+          if (queue.pending) void load(true);
+        }
       }
     },
     [fetchHarvestStatsByKey, fetchStatsByKey],
@@ -278,9 +291,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [loadStats],
   );
 
+  const finishMutation = useCallback((seq: number) => {
+    if (seq !== requestSeqRef.current) return;
+    setLoading(false);
+    background.current.busy = false;
+    if (background.current.pending) void loadStats(true);
+  }, [loadStats]);
+
   const handleRemoveUid = useCallback(
     async (target: RemovableUidTarget) => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setRemovingUid(true);
       try {
         const res = await command<{
@@ -318,18 +339,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.removeUidFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setRemovingUid(false);
       }
     },
-    [loadStats, t],
+    [finishMutation, loadStats, t],
   );
 
   const handleClear = useCallback(
     async (target: FishingClearTarget, targetReportKind: StatsReportKind = 'fish') => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setClearing(true);
       try {
         if (targetReportKind === 'fish') {
@@ -368,21 +388,26 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.clearFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setClearing(false);
       }
     },
-    [t],
+    [finishMutation, t],
   );
 
   useEffect(() => {
+    let disposed = false;
     void loadStats();
-    const refresh = () => void loadStats(true);
+    const refresh = () => { if (!disposed) void loadStats(true); };
     const fishing = watchJournal('fishing-stats-changed', refresh);
     const harvest = watchJournal('harvest-stats-changed', refresh);
-    return () => { fishing(); harvest(); };
+    return () => {
+      disposed = true;
+      requestSeqRef.current++;
+      background.current = { busy: false, pending: false };
+      fishing();
+      harvest();
+    };
   }, [loadStats]);
 
   useEffect(() => {

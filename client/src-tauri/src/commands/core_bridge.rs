@@ -20,7 +20,7 @@ use maapetit_maa::{
     MaaState, TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
 };
 use maapetit_notification::{
-    ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
+    weixin, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
     QqBindStartResult,
 };
 use maapetit_telemetry::{ControllerInfo, TelemetryInitConfig};
@@ -1101,13 +1101,13 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // Notifications
 // ============================================================================
 
-fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
+fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), weixin::Fault> {
     require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
 }
 
-fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
+fn require_weixin_access(label: &str, live: bool) -> Result<(), weixin::Fault> {
     if label != "main" || !live {
-        return Err("仅桌面主窗口可使用微信直连");
+        return Err(weixin::Fault::DesktopOnly);
     }
     Ok(())
 }
@@ -1120,7 +1120,7 @@ fn check_notification_window(
         return Err("Desktop command required");
     }
     if configs.iter().any(|c| c.kind == "clawbotLive") {
-        check_weixin(window)?;
+        check_weixin(window).map_err(weixin::Fault::hint)?;
     }
     Ok(())
 }
@@ -1136,9 +1136,9 @@ fn weixin_requires_main_window_and_rejects_lab() {
 pub async fn wx_start(
     window: tauri::WebviewWindow,
     replace_id: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::start(replace_id).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::start(replace_id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1146,41 +1146,41 @@ pub async fn wx_poll(
     window: tauri::WebviewWindow,
     id: String,
     pin: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::poll(id, pin).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::poll(id, pin).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::confirm(id).await
+pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::confirm(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::clear(id).await
+pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::clear(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, Value> {
     use tauri::{Emitter, Manager};
-    check_weixin(&window)?;
-    maapetit_notification::weixin::observe(|| {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::observe(|| {
         let handle = window.app_handle().clone();
         let label = window.label().to_owned();
         move |value| {
             let _ = handle.emit_to(label.as_str(), "wx-session", value);
         }
     });
-    maapetit_notification::weixin::snapshot()
+    weixin::snapshot().map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::restore().await
+pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::restore().await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1188,15 +1188,15 @@ pub async fn wx_set_automatic(
     window: tauri::WebviewWindow,
     id: String,
     enabled: bool,
-) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::set_automatic(id, enabled).await
+) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::set_automatic(id, enabled).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::unlink().await
+pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::unlink().await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1500,8 +1500,11 @@ pub async fn begin_subscription_notification(
         return Ok(None);
     }
     let config = Arc::clone(state.inner());
-    tokio::task::spawn_blocking(move || {
-        maapetit_app::begin_subscription_notification(&config, kind)
+    let star = (kind == maapetit_app::SubscriptionKind::StarOrder)
+        .then(super::overlay::star_order::claim);
+    tokio::task::spawn_blocking(move || match star {
+        Some(grant) => maapetit_app::begin_star_order(&config, grant?),
+        None => maapetit_app::begin_subscription_notification(&config, kind),
     })
     .await
     .map_err(|_| "Subscription preparation failed")

@@ -90,7 +90,7 @@ class TestDmlGating(unittest.TestCase):
         fake_rt.check_status.side_effect = ort_ctypes.OrtCtypesError("DXGI_ERROR_DEVICE_REMOVED")
         with (
             patch.object(ort_ctypes, "_DML_FATAL", {"reason": None}),
-            patch.object(ort_ctypes.os, "name", "nt"),
+            patch.object(ort_ctypes, "os", SimpleNamespace(name="nt")),
         ):
             ok = ort_ctypes._append_dml(fake_rt, ctypes.c_void_p(1), 0)
             self.assertFalse(ok)

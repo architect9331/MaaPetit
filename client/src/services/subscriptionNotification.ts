@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult } from '@/notifications/delivery';
 import { normalizeDeliveryResult, settleSubscription } from '@/notifications/receipts';
-import { handleWeixinResult } from '@/utils/weixinSession';
+import { trackWeixinDelivery } from '@/utils/weixinSession';
 
 interface SubscriptionNotification {
   token: string;
@@ -12,6 +12,7 @@ interface SubscriptionNotification {
 
 export function createSubscriptionService(ipc: typeof invoke) {
   return async function begin(kind: 'shopping' | 'vegetablePrice' | 'starOrder') {
+    const handleWeixinResult = trackWeixinDelivery();
     const plan = await ipc<SubscriptionNotification | null>('begin_subscription_notification', { kind });
     if (!plan) return null;
     const { token, recipients } = plan;

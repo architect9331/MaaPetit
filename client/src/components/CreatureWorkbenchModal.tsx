@@ -5,8 +5,7 @@ import { uiLanguage } from '@/i18n';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
-import { Segmented } from './ui/Segmented';
-import { BookOpen, Grid2X2, List, Pin, RotateCcw, Target } from 'lucide-react';
+import { BookOpen, Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { creatureCardInfo, creatureThumbClass, creatureRankTagClass } from './handbook/creatureCardInfo';
 import { CreatureCard } from './handbook/CreatureCard';
@@ -44,11 +43,13 @@ import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import {
   HandbookChoice,
   HandbookHero,
+  HandbookLayoutToggle,
   HandbookLink,
   HandbookModal,
   HandbookProgressPill,
   HandbookSearch,
   HandbookSection,
+  HandbookViewButton,
   handbookControl,
   handbookSelected,
   type HandbookLayout,
@@ -616,48 +617,15 @@ export function CreatureWorkbenchModal({
                       owned={owned}
                       onApply={mark}
                     />
-                    <Segmented
-                      semantic="toggle"
-                      size="sm"
-                      ariaLabel={t('handbook.layout')}
-                      value={layout}
-                      onChange={setLayout}
-                      options={[
-                        {
-                          value: 'grid' as const,
-                          label: (
-                            <>
-                              <Grid2X2 size={14} />
-                              {t('handbook.grid')}
-                            </>
-                          ),
-                          title: t('handbook.grid'),
-                          ariaLabel: t('handbook.grid'),
-                        },
-                        {
-                          value: 'list' as const,
-                          label: (
-                            <>
-                              <List size={14} />
-                              {t('handbook.list')}
-                            </>
-                          ),
-                          title: t('handbook.list'),
-                          ariaLabel: t('handbook.list'),
-                        },
-                        {
-                          value: 'album' as const,
-                          label: (
-                            <>
-                              <BookOpen size={14} />
-                              {t('handbook.creatureAlbum')}
-                            </>
-                          ),
-                          title: t('handbook.creatureAlbum'),
-                          ariaLabel: t('handbook.creatureAlbum'),
-                        },
-                      ]}
-                    />
+                    <HandbookLayoutToggle value={layout === 'album' ? null : layout} onChange={setLayout}>
+                      <HandbookViewButton
+                        label={t('handbook.creatureAlbum')}
+                        active={layout === 'album'}
+                        onClick={() => setLayout('album')}
+                      >
+                        <BookOpen size={14} />
+                      </HandbookViewButton>
+                    </HandbookLayoutToggle>
                   </div>
                 </div>
 

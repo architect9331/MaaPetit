@@ -83,6 +83,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
+            maapetit_maa::CoreEvent::HarvestSessionCommitted(payload) => (
+                "harvest-session-committed",
+                self.0.emit("harvest-session-committed", payload.clone()),
+            ),
             maapetit_maa::CoreEvent::ConfigChanged { revision, change } => (
                 "config-changed-external",
                 self.0.emit(
@@ -105,6 +109,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 self.0.exit(0);
                 return true;
             }
+            maapetit_maa::CoreEvent::FishingCommitHint { scope } => (
+                "fishing-stats-changed",
+                self.0.emit("fishing-stats-changed", serde_json::json!({"commitScope": scope})),
+            ),
             maapetit_maa::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
@@ -261,7 +269,9 @@ pub fn run() {
             let timeout = if init_cli().wait_for_host {
                 std::time::Duration::from_secs(20)
             } else {
-                std::time::Duration::from_secs(1)
+                // The previous desktop releases its wake listener before telemetry,
+                // but retains the configuration writer until process exit.
+                maapetit_telemetry::TELEMETRY_EXIT_TIMEOUT + std::time::Duration::from_secs(1)
             };
             let app_config = match AppConfigState::acquire_with_timeout(&base, &data_dir, timeout) {
                 Ok(config) => Arc::new(config),

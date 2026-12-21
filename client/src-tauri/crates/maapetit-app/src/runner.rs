@@ -565,7 +565,7 @@ impl Runner {
                 Ok(evidence)
             }
         };
-        let record = run.finish_evidence(evidence_result.as_ref().map_err(|&outcome| outcome));
+        let record = run.finish(evidence_result.as_ref().map_err(|&outcome| outcome));
         let exit = evidence_result
             .as_ref()
             .is_ok_and(|evidence| evidence.exit_requested);
@@ -587,9 +587,9 @@ impl Runner {
         };
         drop(fishing);
         drop(active_reservation);
-        let outcome = record.outcome.preference();
+        let outcome = record.outcome;
         record.save(self.config.data()).await;
-        log::info!("Finished {id}: {outcome}");
+        log::info!("Finished {id}: {outcome:?}");
         maa::emit_state_changed(&self.events, id, "run-finished");
         if exit {
             self.events.emit(maa::CoreEvent::ExitAfterRun {
@@ -1097,14 +1097,14 @@ mod tests {
 
     #[tokio::test]
     async fn every_claim_in_a_large_minute_reaches_admission() {
-        use chrono::{Datelike, Local};
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = Arc::new(AppConfigState::open(&dir, &dir));
-        let now = Local::now();
-        let next = now + chrono::TimeDelta::minutes(1);
+        // This is an admission test. Every local minute must be eligible.
+        let times: Vec<_> = (0..1440)
+            .map(|minute| format!("{:02}:{:02}", minute / 60, minute % 60))
+            .collect();
         let policy = json!({"enabled":true,"name":"batch",
-            "weekdays":[now.weekday().num_days_from_sunday(),next.weekday().num_days_from_sunday()],
-            "times":[now.format("%H:%M").to_string(),next.format("%H:%M").to_string()]});
+            "weekdays":[0,1,2,3,4,5,6],"times":times});
         let instances: Vec<_> = (0..65)
             .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
             .collect();
@@ -1143,6 +1143,12 @@ mod tests {
             events: Arc::new(EventBus::new(8)),
             config: Arc::new(AppConfigState::open(&dir, &dir)),
         });
+        runner.config.commit(runner.config.snapshot().revision, serde_json::json!({
+            "version":"1.0", "instances":[], "settings":{"externalNotification":{
+                "delivery":{"enable":true,"sendWhenError":true},
+                "configs":[42,"bad",[],null]
+            }}
+        })).unwrap();
         let active = Run::new("manual", Trigger::Manual).active(None);
         let permit =
             maa::Reservation::acquire(&runner.maa, "manual", active, &runner.events).unwrap();

@@ -259,7 +259,6 @@ from .inland.settings import (
     PIVOT_SETTLE_S,
     STEER_REF_PX_PER_DEG,
     STEER_MAX_SCALE,
-    CAM_CALIBRATION_MIN_SAMPLES,
     CAM_CALIBRATION_MIN_DX,
     CAM_CALIBRATION_MIN_TURN_DEG,
     CAM_CALIBRATION_MIN_PX_PER_DEG,
@@ -802,13 +801,20 @@ def run_inland_lake_fishing(
         sunset_h=sunset_h,
         dead_end_confirm_ticks=2 if active_line_model == "v4" else DEAD_END_CONFIRM_TICKS,
     )
-    patrol.water_edge_mode = water_edge_patrol
-    patrol.legacy_white_line = (not water_edge_patrol) and bank is None and patrol_strategy == "white_line_legacy"
-    patrol.inner_bank = bank
+    legacy_white_line = (
+        (not water_edge_patrol)
+        and bank is None
+        and patrol_strategy == "white_line_legacy"
+    )
+    patrol.configure_route(
+        water_edge_mode=water_edge_patrol,
+        legacy_white_line=legacy_white_line,
+        inner_bank=bank,
+    )
     if fish_detector_fn is None:
         saved_ppd = _load_saved_yaw_px_per_deg()
         if saved_ppd is not None:
-            patrol._cam_px_per_deg_samples = [saved_ppd] * CAM_CALIBRATION_MIN_SAMPLES
+            patrol.seed_cam_calibration(saved_ppd)
     patrol_ref.append(patrol)
     try:
         return _run_inland_session(
@@ -855,11 +861,12 @@ def _format_inland_startup_log(
     }.get(target_quality, target_quality)
     sprint_zh = "直道自动奔跑" if enable_sprint else "全程步行"
     if footprints_vision is not None and footprints_vision.ready:
-        fp_zh = (
-            f"，每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
-            if footprints_state.is_scheduled_mode
-            else "，自动领足迹"
-        )
+        if footprints_state.is_scheduled_mode:
+            fp_zh = f"，每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
+        elif footprints_state.is_periodic_mode:
+            fp_zh = f"，{footprints_state.periodic_interval_label_zh}周期领足迹"
+        else:
+            fp_zh = "，自动领足迹"
     else:
         fp_zh = ""
     if inner_bank is not None:

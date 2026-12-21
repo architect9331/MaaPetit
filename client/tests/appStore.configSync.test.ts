@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const h = vi.hoisted(() => ({
 
 // Use real availability rules instead of the permissive Vitest stub for migration tests.
 vi.mock('@/utils/developerTasks', () => import('../src/utils/developerTasks'));
+vi.mock('@/types/pretasks', () => import('../src/types/pretasks'));
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => undefined),
@@ -97,6 +99,7 @@ import {
 } from '@/stores/appStore';
 import { pinnedOpacity, type MxuConfig } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
+import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
 const initialState = useAppStore.getState();
 
@@ -233,6 +236,47 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     }
   });
 
+  it.each([undefined, false, true])('loads built-in switches as the queue resolves them (saved=%s)', (saved) => {
+    const config = makeConfig();
+    const key = '__MXU_KILLPROC_SELF_OPTION__';
+    const task = config.instances[0].tasks[0];
+    task.taskName = '__MXU_KILLPROC__';
+    task.optionValues = {
+      __MXU_KILLPROC_NAME_OPTION__: { type: 'input', values: { process_name: 'example.exe' } },
+    };
+    if (saved !== undefined) task.optionValues[key] = { type: 'switch', value: saved };
+    const original = structuredClone(task.optionValues);
+    config.recentlyClosed = [{ ...config.instances[0], id: 'closed', closedAt: 1 }];
+
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const loaded = useAppStore.getState().instances[0].selectedTasks[0];
+    const [override] = JSON.parse(generateTaskPipelineOverride(loaded, TEST_INTERFACE));
+    const params = override.MXU_KILLPROC.custom_action_param;
+    expect(params).toEqual(saved === false ? { kill_self: false, process_name: 'example.exe' } : { kill_self: true });
+    expect(loaded.optionValues).toEqual({ ...original, [key]: { type: 'switch', value: params.kill_self } });
+    expect(useAppStore.getState().recentlyClosed[0].tasks[0].optionValues).toEqual(loaded.optionValues);
+    expect(task.optionValues).toEqual(original);
+  });
+
+  it('fills missing launch switches without replacing saved values or unrelated fields', () => {
+    useAppStore.getState().importConfig(makeConfig());
+    const config = makeConfig();
+    const task = config.instances[0].tasks[0];
+    task.taskName = '__MXU_LAUNCH__';
+    task.optionValues = {
+      __MXU_LAUNCH_OPTION__: { type: 'input', values: { program: 'demo.exe', args: '--sample' } },
+      __MXU_LAUNCH_WAIT_OPTION__: { type: 'switch', value: true },
+    };
+    const expected = {
+      ...task.optionValues,
+      __MXU_LAUNCH_SKIP_OPTION__: { type: 'switch', value: false },
+      __MXU_LAUNCH_CMD_OPTION__: { type: 'switch', value: false },
+    };
+    useAppStore.getState().importConfig(config, { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].selectedTasks[0].optionValues).toEqual(expected);
+  });
+
   it.each([true, false])('preserves a desktop-only Star Orders setup on Web saves (muted=%s)', async (muted) => {
     setTauriEnv(false);
     const config = makeConfig();
@@ -321,6 +365,52 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().importConfig(saved)).toEqual([]);
     await flushSaveConfigAsync();
     expect(h.saved).toHaveLength(1);
+  });
+
+  it.each([false, true])('retains built-in task parameters when reopening a flow (reload=%s)', async (reload) => {
+    setTauriEnv(true);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    const powerId = store.addMxuSpecialTask('tab-1', '__MXU_POWER__');
+    store.setTaskOptionValue('tab-1', powerId, '__MXU_POWER_OPTION__', { type: 'select', caseName: 'mute' });
+    store.addMxuSpecialTask('tab-1', '__MXU_KILLPROC__', { process_name: 'example.exe' }, {
+      switchOverrides: { __MXU_KILLPROC_SELF_OPTION__: false },
+    });
+    store.addMxuSpecialTask('tab-1', '__MXU_SLEEP__', { sleep_time: '47' });
+    store.addMxuSpecialTask('tab-1', '__MXU_WAITUNTIL__', { target_time: '17:35' });
+    store.addMxuSpecialTask('tab-1', '__MXU_NOTIFY__', { title: 'Reminder', body: 'Done' });
+    store.addMxuSpecialTask('tab-1', '__MXU_LAUNCH__', { program: 'demo.exe', args: '--sample' });
+    store.addMxuSpecialTask('tab-1', '__MXU_WEBHOOK__', { url: 'https://example.invalid/test' });
+    const before = useAppStore.getState().instances[0].selectedTasks;
+    store.removeInstance('tab-1');
+    if (reload) {
+      await flushSaveConfigAsync();
+      store.importConfig(h.saved.at(-1)!.config as unknown as MxuConfig);
+    }
+
+    const reopenedId = store.reopenRecentlyClosed('tab-1');
+    const reopened = useAppStore.getState().instances.find((i) => i.id === reopenedId)!;
+    const tasks = reopened.selectedTasks;
+    const parameters = (taskName: string, entry: string) => {
+      const task = tasks.find((t) => t.taskName === taskName)!;
+      return JSON.parse(generateTaskPipelineOverride(task, TEST_INTERFACE))[0][entry].custom_action_param;
+    };
+    expect.soft(parameters('__MXU_POWER__', 'MXU_POWER')).toEqual({ power_action: 'mute' });
+    expect.soft(parameters('__MXU_KILLPROC__', 'MXU_KILLPROC')).toEqual({
+      kill_self: false, process_name: 'example.exe',
+    });
+    expect(tasks.map((t) => t.optionValues)).toEqual(before.map((t) => t.optionValues));
+  });
+
+  it('still discards obsolete project options on reopening an ordinary task', () => {
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setTaskOptionValue('tab-1', 'task-1', 'Removed', { type: 'switch', value: true });
+    store.removeInstance('tab-1');
+    const id = store.reopenRecentlyClosed('tab-1');
+    const reopened = useAppStore.getState().instances.find((i) => i.id === id)!;
+    expect(reopened.selectedTasks[0].optionValues).toEqual({});
   });
 
   it('also migrates recently closed flows and preserves mixed schedules on restore', () => {
@@ -474,6 +564,39 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(false);
   });
 
+  it('keeps one-shot tasks in the source queue only when duplicating a flow', () => {
+    const config = makeConfig();
+    config.instances[0].tasks.push(config.instances[1].tasks[0]);
+    config.instances.pop();
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', 'task-2', true);
+    const copyId = store.duplicateInstance('tab-1');
+
+    const [source, copy] = useAppStore.getState().instances;
+    expect(copy.id).toBe(copyId);
+    expect(copy.selectedTasks.map((task) => task.taskName)).toEqual(['daily_reward', 'fishing_coastal']);
+    expect(filterTasksForRun(copy.selectedTasks).map((task) => task.taskName)).toEqual(['daily_reward']);
+    expect(filterTasksForRun(source.selectedTasks)).toHaveLength(2);
+    store.clearAllTaskRunOnce('tab-1');
+    expect(filterTasksForRun(useAppStore.getState().instances[0].selectedTasks)).toHaveLength(1);
+  });
+
+  it('starts a duplicate of a running flow idle without inheriting the active run', () => {
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    const running = { isRunning: true, activeRunId: 'run-1', activeRunStartedAt: 42, runFrameSize: '1280×720' };
+    store.updateInstance('tab-1', running);
+    store.duplicateInstance('tab-1');
+
+    expect(useAppStore.getState().instances[0]).toMatchObject(running);
+    const copy = store.getActiveInstance()!;
+    expect(copy.isRunning).toBe(false);
+    expect(copy.activeRunId).toBeUndefined();
+    expect(copy.activeRunStartedAt).toBeUndefined();
+    expect(copy.runFrameSize).toBeUndefined();
+  });
+
   it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
@@ -553,6 +676,68 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     });
     useAppStore.getState().importConfig(remoteDeletedTab2, { preserveLocalState: true });
     expect(useAppStore.getState().activeInstanceId).toBe('tab-1');
+  });
+
+  it.each(['daily_reward', '__MXU_SLEEP__', '__MXU_PRETASK__prepare'])(
+    'keeps one-shot and panel state in the original flow when task IDs repeat (%s)',
+    (taskName) => {
+      useAppStore.setState({ projectInterface: { ...TEST_INTERFACE, pretask: { name: 'prepare', exec: 'prepare' } } });
+      const config = makeConfig();
+      for (const instance of config.instances) {
+        instance.tasks = [{ id: 'shared', taskName, enabled: false, expanded: false, optionValues: {} }];
+      }
+      const store = useAppStore.getState();
+      store.importConfig(config);
+      store.setTaskRunOnce('tab-1', 'shared', true);
+      store.toggleTaskExpanded('tab-1', 'shared');
+      store.toggleOptionCollapsed('tab-1', 'shared', 'group');
+
+      config.instances.reverse();
+      config.instances[1].tasks[0].customName = 'Renamed';
+      store.importConfig(config, { preserveLocalState: true });
+
+      const [other, original] = useAppStore.getState().instances;
+      expect(filterTasksForRun(other.selectedTasks)).toEqual([]);
+      expect(other.selectedTasks[0].expanded).toBe(false);
+      expect(other.selectedTasks[0].collapsedOptions).toBeUndefined();
+      expect(filterTasksForRun(original.selectedTasks)).toMatchObject([{
+        taskName, customName: 'Renamed', runOnce: true, expanded: true, collapsedOptions: { group: true },
+      }]);
+    },
+  );
+
+  it('does not transfer a one-shot selection or panel state to a different task reusing the ID', () => {
+    const config = makeConfig();
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', 'task-1', true);
+    store.toggleOptionCollapsed('tab-1', 'task-1', 'old');
+    config.instances[0].tasks[0] = {
+      ...config.instances[1].tasks[0], id: 'task-1', enabled: false, collapsedOptions: { new: true },
+    };
+    store.importConfig(config, { preserveLocalState: true });
+
+    const tasks = useAppStore.getState().instances[0].selectedTasks;
+    expect(filterTasksForRun(tasks)).toEqual([]);
+    expect(tasks[0]).toMatchObject({ taskName: 'fishing_coastal', expanded: false, collapsedOptions: { new: true } });
+  });
+
+  it('preserves the same start_game task through a legacy name migration only on hot sync', () => {
+    useAppStore.setState({
+      projectInterface: { ...TEST_INTERFACE, task: [...TEST_INTERFACE.task, { name: 'start_game', entry: 'Start' }] },
+    });
+    const config = makeConfig();
+    const task = config.instances[0].tasks[0];
+    task.taskName = 'start_game';
+    task.enabled = false;
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setTaskRunOnce('tab-1', task.id, true);
+    task.taskName = '__MXU_PRETASK__start_game_macos';
+    store.importConfig(config, { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].selectedTasks[0]).toMatchObject({ taskName: 'start_game', runOnce: true });
+    store.importConfig(config);
+    expect(filterTasksForRun(useAppStore.getState().instances[0].selectedTasks)).toEqual([]);
   });
 
   it('isolates WebUI tab switching into localStorage without triggering backend config saves', async () => {
@@ -1032,6 +1217,62 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(loadCalls).toBe(1);
     expect(useAppStore.getState().lockedSecrets).toEqual([]);
     expect(useAppStore.getState().secretStoreError).toBeNull();
+  });
+
+  it.each(['before confirmation', 'during animation'])(
+    'keeps a flow that starts running %s, including its runtime state',
+    async (stage) => {
+      setTauriEnv(true);
+      const { importConfig, setConfigPersistenceReady, startTabCloseAnimation, updateInstance } =
+        useAppStore.getState();
+      importConfig(makeConfig());
+      setConfigPersistenceReady(true);
+
+      if (stage === 'during animation') startTabCloseAnimation('tab-1');
+      updateInstance('tab-1', { isRunning: true, activeRunId: 'run-1' });
+      useAppStore.getState().setInstanceConnectionStatus('tab-1', 'Connected');
+      if (stage === 'before confirmation') {
+        startTabCloseAnimation('tab-1');
+        expect(useAppStore.getState().closingTabIds).toEqual([]);
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const state = useAppStore.getState();
+      expect(state.getActiveInstance()).toMatchObject({ id: 'tab-1', activeRunId: 'run-1' });
+      expect(state.instanceConnectionStatus['tab-1']).toBe('Connected');
+      expect(state.closingTabIds).toEqual([]);
+      expect(state.recentlyClosed).toEqual([]);
+      expect(h.saved).toHaveLength(0);
+    },
+  );
+
+  it('keeps the last flow when another client removes its sibling during close', () => {
+    setTauriEnv(false);
+    const { importConfig, startTabCloseAnimation } = useAppStore.getState();
+    const config = makeConfig();
+    importConfig(config);
+    startTabCloseAnimation('tab-1');
+    importConfig({ ...config, instances: [config.instances[0]] }, { preserveLocalState: true });
+    vi.advanceTimersByTime(1000);
+
+    const state = useAppStore.getState();
+    expect(state.getActiveInstance()?.id).toBe('tab-1');
+    expect(state.closingTabIds).toEqual([]);
+    expect(state.recentlyClosed).toEqual([]);
+  });
+
+  it('reserves one open flow across overlapping close requests', () => {
+    setTauriEnv(true);
+    const { importConfig, startTabCloseAnimation } = useAppStore.getState();
+    importConfig(makeConfig());
+    for (const id of ['missing', 'tab-1', 'tab-1', 'tab-2']) startTabCloseAnimation(id);
+
+    expect(useAppStore.getState().closingTabIds).toEqual(['tab-1']);
+    vi.advanceTimersByTime(1000);
+    const state = useAppStore.getState();
+    expect(state.getActiveInstance()?.id).toBe('tab-2');
+    expect(state.recentlyClosed.map((flow) => flow.id)).toEqual(['tab-1']);
+    expect(state.closingTabIds).toEqual([]);
   });
 
   it('blocks reopenRecentlyClosed immediately after removeInstance and flushes before reset', async () => {

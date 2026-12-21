@@ -443,6 +443,7 @@ pub(super) fn classify_runtime_probe(
 
 /// Owned inputs moved together to the blocking agent launcher.
 pub(super) struct AgentLaunch {
+    pub(super) harvest: std::sync::Weak<crate::harvest_events::Run>,
     pub(super) tree_counts: tokio::sync::watch::Sender<Option<crate::tree_count::Snapshot>>,
     pub(super) timeouts: tokio::sync::watch::Sender<Option<crate::NoCatch>>,
     pub(super) events: Arc<EventBus>,
@@ -461,6 +462,7 @@ pub(super) struct AgentLaunch {
 /// 启动单个 Agent 子进程并完成连接
 pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, String> {
     let AgentLaunch {
+        harvest,
         tree_counts,
         timeouts,
         events,
@@ -666,7 +668,9 @@ pub(super) async fn start_single_agent(launch: AgentLaunch) -> Result<Agent, Str
                                 let _ = ready_tx.try_send(());
                                 continue;
                             }
-                            if crate::tree_count::consume(clean_line, &tree_counts)
+                            // Consume even malformed private messages before logging or forwarding stdout.
+                            if crate::harvest_events::consume(clean_line, &harvest, &event_bus)
+                                || crate::tree_count::consume(clean_line, &tree_counts)
                                 || crate::no_catch::consume(clean_line, &timeouts)
                             {
                                 continue;

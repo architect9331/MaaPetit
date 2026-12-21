@@ -269,10 +269,83 @@ class ResidentHarvestWatcherTests(unittest.TestCase):
         self.assertEqual(evt.observation.name, "独角仙")
         self.assertEqual(evt.observation.kind, "insect")
         self.assertTrue(evt.observation.is_radiant)
+        self.assertIsNotNone(obs[0].origin)
+        self.assertIs(evt.observation.origin, obs[0].origin)
 
         # 3. Same dialogue repeated on next frame -> ignored.
         evt_dup = watcher.observe_dialogue(rt, toast_img, 11.0, dialogue_sig="sig-1", sig_changed=False)
         self.assertIsNone(evt_dup)
+        # Active dialogue retried after both the toast and dedup windows expire.
+        rt.set_next([
+            _FakeHit("焕发了新光彩！", 0.96, (400, 560, 200, 28)),
+            _FakeHit("抓到了难得一见的独角仙的焕彩个体！", 0.95, (400, 596, 360, 28)),
+        ])
+        self.assertIsNone(watcher.observe_dialogue(rt, toast_img, 18.0, dialogue_sig="sig-1"))
+
+    def test_same_name_in_two_recent_sessions_does_not_guess_dialogue_owner(self) -> None:
+        watcher = ResidentHarvestWatcher()
+        frame = _make_toast_frame()
+        rt = _FakeOcrRuntime()
+        rt.set_next([
+            _FakeHit("独角仙 x1", 0.95, (70, 344, 110, 26)),
+            _FakeHit("独角仙 x1", 0.95, (70, 398, 110, 26)),
+        ])
+        first, second = watcher.observe_toast(rt, _make_toast_frame(upper_row=True), 10.0)
+        assert first.origin is not None and second.origin is not None
+        first.origin.session_id = "old"
+        second.origin.session_id = "new"
+        first.origin.ts = 6.0
+        hits = [
+            _FakeHit("焕发了新光彩！", 0.96, (400, 560, 200, 28)),
+            _FakeHit("抓到了难得一见的独角仙的焕彩个体！", 0.95, (400, 596, 360, 28)),
+        ]
+        # Same bubble after one and then both toast records have expired.
+        for now in (11.8, 12.4, 18.0):
+            rt.set_next(hits)
+            self.assertIsNone(watcher.observe_dialogue(rt, frame, now, dialogue_sig="same"))
+        self.assertFalse(first.origin.radiant_marked or second.origin.radiant_marked)
+        watcher.reset_dialogue_sig()
+        rt.set_next(hits)
+        self.assertIsNotNone(watcher.observe_dialogue(rt, frame, 19.0, dialogue_sig="next"))
+
+    def test_retired_toast_retries_once_even_if_the_dialogue_stays_visible(self) -> None:
+        from time import monotonic
+        from unittest.mock import patch
+        from maapetit.agent.resident_harvest import ResidentHarvestCoordinator
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            coord = ResidentHarvestCoordinator(harvest_stats_on=True, root=root)
+            frame = _make_toast_frame()
+            rt = _FakeOcrRuntime()
+            first = "CN:100000001"
+            second = "CN:100000002"
+            with patch("maapetit.agent.debug_hud._send_packet"), patch.object(
+                coord, "resolve_account_key", return_value=first
+            ) as resolve:
+                rt.set_next([_FakeHit("独角仙", 0.95, (70, 398, 110, 26))])
+                self.assertTrue(coord.observe_toast(rt, frame, 1.0))
+                resolve.return_value = second
+                coord._ensure_harvest_tracker("insect", second).record_catch("蝴蝶")
+                hits = [
+                    _FakeHit("焕发了新光彩！", 0.96, (400, 560, 200, 28)),
+                    _FakeHit("抓到了难得一见的独角仙的焕彩个体！", 0.95, (400, 596, 360, 28)),
+                ]
+                rt.set_next(hits)
+                with patch("maapetit.agent.harvest_stats.write_json", side_effect=OSError):
+                    coord.observe_dialogue(rt, frame, 1.5)
+                coord.retry_activity(monotonic() + 3)
+                rt.set_next(hits)
+                coord.observe_dialogue(rt, frame, 9.0)
+                coord.retry_activity(monotonic() + 6)
+                self.assertEqual(resolve.call_count, 2)
+            doc = json.loads(harvest_stats_path(root, first).read_text(encoding="utf-8"))
+            [day] = doc["kinds"]["insect"]["days"].values()
+            [entry] = day["sessions"]
+            self.assertEqual((entry["revision"], entry["radiant_catches"], entry["catches"]), (3, 1, 1))
+            assert coord.insect_tracker is not None
+            self.assertEqual(coord.insect_tracker.catches, 1)
+            self.assertEqual(coord.insect_tracker.radiant_catches, 0)
 
     def test_dialogue_fallback_and_npc_chatter_rejection(self) -> None:
         # Regular NPC chatter mentioning a creature must be rejected.

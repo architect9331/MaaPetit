@@ -4,14 +4,18 @@ import { SchedulePanel, ScheduleQuickPopover } from '../SchedulePanel';
 import type { Instance } from '@/types/interface';
 import { ScheduleButton } from './ScheduleButton';
 import type { ScheduleExecutionInfo } from '@/stores/types';
-import { computeNextScheduleLabel } from './schedule';
+import { computeNextScheduleLabel, resolveSchedulePanel, type SchedulePanelTarget } from './schedule';
 
 export function useToolbarSchedule(
   instance: Instance | null,
   scheduleExecution: ScheduleExecutionInfo | null,
   desktopHeaderMode: boolean,
 ) {
-  const [showSchedulePanel, setShowSchedulePanel] = useState(false);
+  const [panel, setPanel] = useState<SchedulePanelTarget | null>(null);
+  const showSchedulePanel = panel !== null && resolveSchedulePanel(instance, panel) !== null;
+  useEffect(() => {
+    if (panel && !showSchedulePanel) setPanel(null);
+  }, [panel, showSchedulePanel]);
   const [showSchedulePopover, setShowSchedulePopover] = useState(false);
   const isMobile = useIsMobile();
   const prevIsMobileRef = useRef(isMobile);
@@ -25,7 +29,6 @@ export function useToolbarSchedule(
     setShowSchedulePopover(false);
   }, [isMobile]);
   const scheduleAnchorRef = useRef<HTMLDivElement>(null);
-  const [editingSchedulePolicyId, setEditingSchedulePolicyId] = useState<string | 'new' | null>(null);
 
   const enabledPolicies = instance?.schedulePolicies?.filter((p) => p.enabled) || [];
   const [scheduleClockTick, setScheduleClockTick] = useState(0);
@@ -39,10 +42,10 @@ export function useToolbarSchedule(
     [enabledPolicies, scheduleClockTick],
   );
 
-  const editPolicy = (policyId: string) => {
+  const editPolicy = (policyId: string | null) => {
+    if (!instance) return;
     closeSchedulePopover();
-    setEditingSchedulePolicyId(policyId);
-    setShowSchedulePanel(true);
+    setPanel({ instanceId: instance.id, editingPolicyId: policyId });
   };
 
   const quickPopover = desktopHeaderMode && showSchedulePopover && instance && (
@@ -51,7 +54,7 @@ export function useToolbarSchedule(
       anchorRef={isMobile ? undefined : scheduleAnchorRef}
       onClose={closeSchedulePopover}
       onEditPolicy={editPolicy}
-      onAddPolicy={() => editPolicy('new')}
+      onAddPolicy={() => editPolicy(null)}
     />
   );
 
@@ -70,7 +73,7 @@ export function useToolbarSchedule(
       enabledCount={enabledPolicies.length}
       scheduleExecution={scheduleExecution}
       showPanel={showSchedulePanel}
-      onToggle={() => setShowSchedulePanel(!showSchedulePanel)}
+      onToggle={() => setPanel(instance && !showSchedulePanel ? { instanceId: instance.id } : null)}
     />
   );
 
@@ -80,16 +83,7 @@ export function useToolbarSchedule(
       {isMobile && quickPopover}
 
       {/* 定时执行面板 */}
-      {showSchedulePanel && instance && (
-        <SchedulePanel
-          instanceId={instance.id}
-          editingPolicyId={editingSchedulePolicyId}
-          onClose={() => {
-            setShowSchedulePanel(false);
-            setEditingSchedulePolicyId(null);
-          }}
-        />
-      )}
+      {showSchedulePanel && panel && <SchedulePanel target={panel} onClose={() => setPanel(null)} />}
     </>
   );
 

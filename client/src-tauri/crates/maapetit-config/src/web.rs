@@ -332,21 +332,15 @@ fn notification_inputs<'a>(
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
     for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
-        let (fields, secret) = match item["type"].as_str() {
-            Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
-            Some("qqBot") => (
-                &["appId", "appSecret", "userOpenid", "format"][..],
-                "appSecret",
-            ),
-            Some("serverChanMax") => (&["sendKey"][..], "sendKey"),
-            _ => return Err(Invalid("未知通知渠道")),
-        };
+        let policy = crate::channel_fields::stored(item).ok_or(Invalid("未知通知渠道"))?;
+        let fields = policy.editable;
+        let secret = policy.primary;
         let mut channel = select(item, &["id", "type"]);
-        if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
+        if !item[secret].as_str().is_some_and(|v| !v.trim().is_empty()) && old["type"] == item["type"] {
             channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
-                if item[key].as_str().is_some_and(|s| !s.is_empty()) {
+                if item[key].as_str().is_some_and(|s| !s.trim().is_empty()) {
                     channel[key] = item[key].clone();
                 }
             }
@@ -1106,6 +1100,20 @@ mod tests {
         ]});
         let edit = json!({"configs":[{"type":"customWebhook","id":"same","url":""}]});
         assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
+    fn blank_web_credentials_preserve_only_the_original_channel() {
+        for (kind, key) in [("qqBot", "appSecret"), ("customWebhook", "url"), ("serverChanMax", "sendKey")] {
+            let saved = json!({"configs":[{"type":kind,"id":"a",(key):"private"}]});
+            for blank in ["", "  "] {
+                let input = json!({"configs":[{"type":kind,"id":"a",(key):blank}]});
+                assert_eq!(notifications(&saved, &input).unwrap()["configs"][0][key], "private");
+            }
+            let mut backup = saved.clone();
+            crate::redact::strip_credential_fields(&mut backup);
+            assert!(!backup.to_string().contains("private"));
+        }
     }
 
     #[test]
