@@ -412,6 +412,8 @@ def _approach_water_bank_side(
         bank_aware=bank_aware,
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
+    if matched is not None and accept_target is not None and not accept_target(matched):
+        matched = None
     if matched is None and fishes:
         # Never let the "target was lost" fallback silently switch to a fish the
         # turn-time forward-reach gate would have rejected (e.g. 300-600 px away).
@@ -612,6 +614,8 @@ def _approach_shore_airwall(
         bank_aware=bank_aware,
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
+    if matched is not None and accept_target is not None and not accept_target(matched):
+        matched = None
     acceptable = fishes if accept_target is None else [f for f in fishes if accept_target(f)]
     if matched is not None and action.is_fish_separated_by_land_barrier(
         matched, cur_water_mask, bank_aware=bank_aware

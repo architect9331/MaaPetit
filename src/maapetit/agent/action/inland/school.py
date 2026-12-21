@@ -526,6 +526,7 @@ def _run_confirmed_school_session(
                     direct_cast=True,
                     view_scale=view_scale,
                 )
+                and (target_reach_filter is None or target_reach_filter(f))
             ]
             if not nearby_ready and any(
                 action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
@@ -537,6 +538,7 @@ def _run_confirmed_school_session(
                 f
                 for f in after_castable
                 if action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
+                and (target_reach_filter is None or target_reach_filter(f))
             ]
         if audit is not None:
             chain_selected = audit.fish_ref(nearby_ready[0]) if nearby_ready else None
