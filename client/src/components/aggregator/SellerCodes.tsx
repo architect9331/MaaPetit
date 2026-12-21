@@ -102,7 +102,7 @@ export function SellerButton({ item, itemName, source, card = false, renderCode,
     <div className={card ? '@container/sellers w-full' : '@container/sellers w-[182px] @[910px]:w-[340px] max-w-full'}>
       <div className="flex min-h-9 items-center gap-1">
         {sample.length ? <>
-          <div className="flex min-w-0 items-center gap-1.5 [&_button]:gap-0.5 [&_button]:px-1.5 [&_[data-aggregator-visit-btn]]:px-1">
+          <div className="flex min-w-0 items-center gap-1.5 @max-[340px]/sellers:[&_button]:gap-0.5 @max-[340px]/sellers:[&_button]:px-0.5">
             {sample.map((code, index) => (
               <span key={code} className={`min-w-0 ${index ? 'hidden @[306px]/sellers:flex' : 'flex'}`}>
                 {renderCode(code)}
