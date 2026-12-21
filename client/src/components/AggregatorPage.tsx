@@ -700,23 +700,27 @@ export default function AggregatorPage() {
     <SortControl ariaLabel={t(useShopCatalog ? 'aggregator.catalogSort' : 'aggregator.pageSort')} value={localOrder}
       options={fields} onChange={next => { setLocalOrder(next); if (useShopCatalog) setPage(1); }} />
   );
-  const marketFilters = (isCropChannel || channel === 'featured_flower') && (
-    ['', ...(isCropChannel ? feed.crops : FEATURED_FLOWER_TYPES)].map(value => (
-      <button
-        key={value}
-        type="button"
-        aria-pressed={(isCropChannel ? crop : flower) === value}
-        className="mp-dex-chip"
-        onClick={() => {
-          const setFilter = isCropChannel ? setCrop : setFlower;
-          setFilter(value);
-          setPage(1);
-        }}
-      >
-        {value ? localName(value) : t('aggregator.all')}
-      </button>
-    ))
-  );
+  const cropSlot = isZhLanguage ? 'w-[4.75rem]' : 'w-[7rem]';
+  const filterChip = (value: string) => {
+    const label = value ? localName(value) : t('aggregator.all');
+    const fixed = isCropChannel && Boolean(value);
+    return <button key={value} type="button"
+      aria-pressed={(isCropChannel ? crop : flower) === value}
+      className={clsx('mp-dex-chip shrink-0 justify-center', fixed && cropSlot)}
+      onClick={() => {
+        (isCropChannel ? setCrop : setFlower)(value);
+        setPage(1);
+      }}>
+      <span className="truncate" data-mp-tooltip={fixed ? label : undefined}>{label}</span>
+    </button>;
+  };
+  const marketFilters = (isCropChannel || channel === 'featured_flower') && <>
+    {filterChip('')}
+    {isCropChannel && feed.crops === null
+      ? [0, 1, 2].map(slot => <span key={slot} aria-hidden="true"
+          className={clsx('h-7 shrink-0 rounded-full bg-bg-hover', cropSlot)} />)
+      : (isCropChannel ? feed.crops ?? [] : FEATURED_FLOWER_TYPES).map(filterChip)}
+  </>;
   const clearFiltersButton = (
     <Button variant="quiet" iconOnly icon={<FunnelX size={16} />}
       ariaLabel={t('aggregator.clearFilters')} tooltip={t('aggregator.clearFilters')}

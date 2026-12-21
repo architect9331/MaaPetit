@@ -149,7 +149,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const requestKey = JSON.stringify({ request, aggregateAllPages, maxPages, preserveSearch });
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [reset, setReset] = useState(false);
   const [now, setNow] = useState(Date.now()), [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
-  const [status, setStatus] = useState<AggregatorCacheStatus | null>(null), [crops, setCrops] = useState<string[]>([]);
+  const [status, setStatus] = useState<AggregatorCacheStatus | null>(null), [crops, setCrops] = useState<string[] | null>(null);
   const sequence = useRef(0), inFlight = useRef(false), alive = useRef(true);
   const [metadataReset, setMetadataReset] = useState(0);
   const lastQuery = useRef('');
@@ -167,7 +167,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     const metaKey = `${request.source ?? 'cn'}:${request.endpoint}`;
     if (lastMetadataEndpoint.current !== metaKey) {
       lastMetadataEndpoint.current = metaKey;
-      setCrops([]);
+      setCrops(null);
     }
     if (!visible) return;
     let cancelled = false;
@@ -180,7 +180,9 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
           });
           if (!cancelled && responseBelongsToWindow(r, Date.now())) setCrops(r.data.crops ?? []);
         }
-      } catch { /* optional metadata must not interrupt the feed */ }
+      } catch {
+        if (!cancelled && request.endpoint === 'vegetable_prices') setCrops([]);
+      }
     })();
     return () => { cancelled = true; };
   }, [request.endpoint, request.source, visible, metadataReset]);
@@ -241,7 +243,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       });
     };
     const clearReset = (detectedAt: number) => {
-      sequence.current++; inFlight.current = false; current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setCrops([]); setLoading(false); setError(''); setReset(true);
+      sequence.current++; inFlight.current = false; current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setCrops(null); setLoading(false); setError(''); setReset(true);
       const e = request.endpoint;
       resetEndpoint.current = e;
       const targetAt = detectedAt + aggregatorWindowJitter();
