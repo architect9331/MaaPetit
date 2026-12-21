@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Ellipsis } from 'lucide-react';
 import shopPlanet from '@/assets/shop-planet.svg';
@@ -22,6 +22,14 @@ export function shuffleCodes(items: AggregatorItem[]) {
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
 
+function updateCodeFade(strip: HTMLDivElement) {
+  const left = Math.min(28, Math.max(0, strip.scrollLeft));
+  const right = Math.min(28, Math.max(0, strip.scrollWidth - strip.clientWidth - strip.scrollLeft));
+  strip.style.maskImage = left || right
+    ? `linear-gradient(to right, transparent, black ${left}px, black calc(100% - ${right}px), transparent)`
+    : 'none';
+}
+
 export function SellerButton({ item, itemName, source, renderCode, renderSeller }: {
   item?: AggregatorItem;
   itemName: string;
@@ -37,6 +45,16 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   const pending = useRef<Promise<Sellers> | null>(null);
   const [sellers, setSellers] = useState(() => previewSellers(item));
   const [codes, setCodes] = useState(() => shuffleCodes(sellers.rows));
+  const stripRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const resize = new ResizeObserver(() => updateCodeFade(strip));
+    resize.observe(strip);
+    updateCodeFade(strip);
+    return () => resize.disconnect();
+  }, [codes]);
+
   const [visible, setVisible] = useState(20);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -105,7 +123,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
     <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
       <div className="flex min-h-9 items-center">
         {codes.length ? <>
-          <div data-tab-wheel-scroll="true"
+          <div ref={stripRef} data-tab-wheel-scroll="true" onScroll={event => updateCodeFade(event.currentTarget)}
             className="me-1 flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
             {codes.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
           </div>
