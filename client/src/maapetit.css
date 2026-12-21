@@ -1327,6 +1327,9 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   min-height: 42px;
   padding-block: 7px;
 }
+#section-notification .mp-card > details + .mp-set-row {
+  border-top: 1px solid var(--color-border);
+}
 .mp-set-row:last-child {
   border-bottom: none;
 }

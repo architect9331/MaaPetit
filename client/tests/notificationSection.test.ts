@@ -18,6 +18,7 @@ const settings = vi.hoisted(() => ({
   body: '{}',
   tasks: false,
   webhook: false,
+  restoredEmpty: false,
   duplicate: false,
   locked: false,
   special: undefined as boolean | undefined,
@@ -74,7 +75,10 @@ vi.mock('@/stores/appStore', async () => {
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
-        configs: settings.serverchan ? [{
+        configs: settings.restoredEmpty ? [
+          { id: 'constructor', type: 'customWebhook', url: '', headers: '', body: '{}' },
+          { id: '__proto__', type: 'serverChanMax', sendKey: '' },
+        ] : settings.serverchan ? [{
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
         }] : settings.markdown ? [
@@ -111,9 +115,11 @@ it('keeps paused channel tests beside their results after report options without
     expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #1</span>`);
     expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #2</span>`);
     const ordered = [
-      'notificationReport.includeFishingStats',
+      'notification.reportGroup',
       'notificationReport.detailLevel',
       'notificationReport.previewTitle',
+      'notificationReport.includeFishingStats',
+      'notification.special',
       'notification.channelAutomatic',
       'notification.sendTest',
       'notification.lastSend',
@@ -122,6 +128,46 @@ it('keeps paused channel tests beside their results after report options without
   } finally {
     settings.webhook = false;
   }
+});
+
+it('keeps restored empty destinations editable without reopening their forms', () => {
+  settings.restoredEmpty = true;
+  try {
+    const html = renderToStaticMarkup(createElement(NotificationSection));
+    const cards = html.match(/<article[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toContain(i18n.t('notification.edit'));
+      expect(card).toContain('aria-expanded="false"');
+      expect(card).not.toMatch(/<input|<textarea/);
+    }
+  } finally {
+    settings.restoredEmpty = false;
+  }
+});
+
+it('groups report options before fishing in one card, including when searching by heading', () => {
+  const html = renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notification.reportGroup'),
+  }, createElement(NotificationSection)));
+  const title = i18n.t('notification.reportGroup');
+  expect(html.split('>' + title + '</h3>')).toHaveLength(2);
+  expect(html).not.toContain(i18n.t('notification.fishing'));
+  const report = html.slice(html.indexOf('>' + title + '</h3>'));
+  expect(report).toContain(i18n.t('notification.noTasks'));
+  const body = report.slice(0, report.indexOf(i18n.t('notification.noTasks')));
+  expect(body.match(/class="mp-card"/g)).toHaveLength(1);
+  expect(body).toContain('id="notification-report-preview"');
+  expect(body).toContain(i18n.t('notification.special'));
+  expect(fishingToggle(body)).toBeDefined();
+});
+
+it('finds the special catch preview independently of the general preview', () => {
+  const html = renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notificationReport.catchPreviewTitle'),
+  }, createElement(NotificationSection)));
+  expect(html).toContain(i18n.t('notificationReport.catchPreviewTitle'));
+  expect(html).not.toContain('id="notification-report-preview"');
 });
 
 function activeDetailLabel(markup: string): string | undefined {

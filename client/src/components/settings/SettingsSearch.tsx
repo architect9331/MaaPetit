@@ -53,6 +53,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     notification: [
       'notification.enable', 'notification.sendWhenError', 'notification.sendWhenComplete',
       'notification.sendWhenStopped', 'notificationReport.includeFishingStats', 'notification.fishing',
+      'notification.special', 'radiantCatch.style', 'notificationReport.catchPreviewTitle', 'notification.intervals',
       'notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle',
       'notification.qqFormat', 'notification.addDestination', 'notification.historyTitle',
     ],
