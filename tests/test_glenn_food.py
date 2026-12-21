@@ -120,3 +120,39 @@ def test_picker_uses_row_motion_even_when_prices_are_identical(remaining, before
         patch.object(food, "price_coins", side_effect=lambda y: [(y, 350)] * 7 + [(y + 105, 350)] * 7),
     ):
         assert food.next_picker_page(view, before, remaining) == after
+
+
+def test_stationary_inventory_with_duplicate_boundary_icons_is_not_a_new_page():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from maapetit.agent.glenn_food import overlap
+
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    rows = []
+    for row in range(6):
+        slots = [SimpleNamespace(cx=920 + 68 * col, cy=100 + 68 * row) for col in range(4)]
+        for slot in slots:
+            frame[slot.cy-18:slot.cy+18, slot.cx-18:slot.cx+18] = 40 * (row % 5)
+        rows.append(slots)
+    assert overlap(frame, frame, rows, rows) == 6
+    with pytest.raises(Unreadable):
+        overlap(frame, frame, rows, [*rows[:-1], rows[-1][:-1]])
+
+
+def test_short_final_row_requires_an_edge_probe():
+    from maapetit.agent import glenn_food as food
+
+    rt = Mock()
+    frame = rt.capture.return_value
+    rows = [[Mock() for _ in range(4)], [Mock()]]
+    with (
+        patch.object(food, "grid_rows", return_value=rows),
+        patch.object(food, "scroll_grid", return_value=frame) as scroll,
+        patch.object(food, "same_grid", return_value=True),
+    ):
+        assert len(list(food.grid(rt))) == 5
+        scroll.assert_called_once_with(rt, frame, -5)
+    with patch.object(food, "grid_rows", return_value=[]), pytest.raises(Unreadable):
+        list(food.grid(rt))

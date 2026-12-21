@@ -13,7 +13,9 @@ import numpy as np
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import (
     GridSlot,
+    compute_grid_fingerprint,
     detect_grid_slots,
+    grid_frames_similar,
     is_glenn_sell_screen,
     read_number,
     read_selected_quantity,
@@ -89,7 +91,7 @@ class PriceCache:
 
 def price_coins(frame: Frame) -> list[tuple[int, int]]:
     hsv = cv2.cvtColor(frame[250:476, 300:975], cv2.COLOR_BGR2HSV)
-    gold = cv2.inRange(hsv, (12, 110, 165), (32, 255, 255))
+    gold = cv2.inRange(hsv, np.array([12, 110, 165], np.uint8), np.array([32, 255, 255], np.uint8))
     return sorted(
         (int(y + 250 + h // 2), int(x + 300 + w))
         for x, y, w, h, area in cv2.connectedComponentsWithStats(gold)[2]
@@ -248,12 +250,12 @@ def filter_food(rt: ShopView) -> None:
     # Choosing the active filter again preserves the previous scroll offset.
     rt.sleep(0.25)
     for _ in range(20):
-        wheel(rt, 1035, 350, 10)
-        rt.sleep(0.35)
-        frame = rt.capture()
-        rows = grid_rows(frame)
-        if not rows or 91 <= rows[0][0].cy <= 106:
+        before = rt.capture()
+        frame = scroll_grid(rt, before, 10)
+        if same_grid(before, frame):
             break
+    else:
+        raise Unreadable("背包未回到顶部")
     require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
 
 
@@ -268,22 +270,66 @@ def grid_rows(frame: Frame) -> list[list[GridSlot]]:
     ]
 
 
+def same_grid(before: Frame, after: Frame) -> bool:
+    return grid_frames_similar(compute_grid_fingerprint(before), compute_grid_fingerprint(after))
+
+
+def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
+    # At either end Unity overscrolls and springs back. An unchanged first
+    # capture means nothing until we have actually seen the list move.
+    initial = compute_grid_fingerprint(before)
+    for _ in range(2):
+        frame = wheel(rt, 1035, 350, ticks)
+        previous = initial
+        moving = False
+        stable = 0
+        deadline = monotonic() + 1.2
+        while not rt.stopped and monotonic() < deadline:
+            current = compute_grid_fingerprint(frame)
+            moving |= not grid_frames_similar(initial, current)
+            if moving and grid_frames_similar(previous, current, max_mad=1.0):
+                stable += 1
+                if stable >= 2 and grid_rows(frame):
+                    return frame
+            else:
+                stable = 0
+            previous = current
+            frame = rt.capture()
+        require(not moving and not rt.stopped, "背包滚动未稳定")
+        # A short list that fits entirely in the viewport may not bounce.
+        rows = grid_rows(frame)
+        if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(before, frame):
+            return frame
+    raise Unreadable("未能确认背包滚动")
+
+
 def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
-    # Match only the preceding page's suffix. The same dish can occupy several stacks.
+    require(rows and new, "无法确认背包内容")
+    if same_grid(before, after):
+        require([len(row) for row in rows] == [len(row) for row in new], "背包格子识别不一致")
+        return len(rows)
+    # Five ticks move the inventory by 350 px, or less at the bottom.
+    # Compare physical displacement before comparing repeated item icons.
     candidates = []
     for n in range(1, min(len(rows), len(new)) + 1):
+        shift = rows[-n][0].cy - new[0][0].cy
+        if not 0 < shift <= 356:
+            continue
         errors = []
         for left, right in zip(rows[-n:], new[:n]):
-            if len(left) != len(right):
+            if len(left) != len(right) or abs(left[0].cy - right[0].cy - shift) > 6:
                 break
             for a, b in zip(left, right):
                 errors.append(
                     float(np.abs(slot_visual_signature(before, a) - slot_visual_signature(after, b)).mean())
                 )
         else:
-            candidates.append((float(np.mean(errors)), n))
-    require(candidates and min(candidates)[0] < 30, "背包翻页未能对齐")
-    return min(candidates)[1]
+            if np.mean(errors) < 30:
+                candidates.append((float(np.mean(errors)), n))
+    candidates.sort()
+    require(candidates, "背包翻页未能对齐")
+    require(len(candidates) == 1 or candidates[1][0] - candidates[0][0] > 1, "背包翻页存在多个匹配位置")
+    return candidates[0][1]
 
 
 def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, GridSlot]]:
@@ -291,21 +337,18 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
     rows = grid_rows(frame)
     skip = index = 0
     for _ in range(30):
+        require(rows and all(len(row) == 4 for row in rows[:-1]), "背包格子不完整")
         for row in rows[skip:]:
             for slot in row:
                 yield index, slot
                 index += 1
         if cursor:
             cursor.clear(rt)
-        if not rows or len(rows[-1]) < 4:
-            return
         before = rt.capture()
-        wheel(rt, 1035, 350, -5)
-        rt.sleep(0.36)
-        frame = rt.capture()
+        frame = scroll_grid(rt, before, -5)
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
-        if skip == len(rows) == len(new):
+        if same_grid(before, frame):
             return
         rows = new
     raise Unreadable("背包滚动次数超限")
