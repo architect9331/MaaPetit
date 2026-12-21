@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 import json
 import math
 import time
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, cast
 
 import numpy as np
 
@@ -289,7 +289,7 @@ def _aim_audit_gain(gain: object) -> list[float] | None:
     if gain is None:
         return None
     try:
-        return [float(value) for value in gain]  # type: ignore[union-attr]
+        return [float(value) for value in cast(Any, gain)]
     except (TypeError, ValueError):
         return None
 

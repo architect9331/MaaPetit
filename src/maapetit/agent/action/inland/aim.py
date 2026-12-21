@@ -34,6 +34,7 @@ from .settings import (
 )
 from .shore import FishDetectorFn
 from .patrol import _plan_upcoming_turn_deg
+from .audit import _FishAudit
 from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 

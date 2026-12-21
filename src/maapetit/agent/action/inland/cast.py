@@ -4,9 +4,11 @@ import math
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from maapetit.agent.adaptive_flick import raw_size, scene_sample
 from maapetit.agent.claim_assist import CollectionAssistVision, HudFootprintsClaimState
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
+from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_vision import (
     AimResult,
     CoastalAdaptiveTracker,
@@ -60,6 +62,7 @@ from .settings import (
 from .state import _AIM_WINDOW_DEFAULT_S, _SessionCounters, _FishAttemptOutcome
 from .shore import FishDetectorFn
 from .patrol import _timed_stop_label
+from .audit import _FishAudit
 from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 from .timing import _inland_aim_window_default_s
 

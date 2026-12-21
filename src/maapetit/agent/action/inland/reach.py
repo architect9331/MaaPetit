@@ -3,8 +3,14 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
-from maapetit.agent.cast_aim_reach import CastAimReachStore, default_reach
+from maapetit.agent.cast_aim_reach import CastAimReachMap, CastAimReachStore, default_reach
+from maapetit.agent.coastal_vision import FishShadow
+from maapetit.agent.daily.runtime import Runtime
+
+if TYPE_CHECKING:
+    from .audit import _FishAudit
 
 
 _REACH_FILTER_MARGIN_PX = 16.0

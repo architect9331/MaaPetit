@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
+from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent import video_annotations
 from maapetit.agent.adaptive_flick import bank_offset
 from maapetit.agent.claim_assist import CollectionAssistVision, HudFootprintsClaimState
@@ -45,6 +46,7 @@ from .settings import (
 from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
+from .audit import _FishAudit
 from .reach import _filter_reach_inland_candidates, _log_reach_filtered
 
 

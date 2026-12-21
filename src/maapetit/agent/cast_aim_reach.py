@@ -19,7 +19,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
-from typing import Iterable
+from typing import Any, Iterable, cast
 
 import numpy as np
 
@@ -44,7 +44,7 @@ Endpoint = tuple[str, float, float]
 def _reach_res(content_size: object) -> list[int] | None:
     if isinstance(content_size, (list, tuple)) and len(content_size) == 2:
         try:
-            return [int(content_size[0]), int(content_size[1])]
+            return [int(cast(Any, content_size[0])), int(cast(Any, content_size[1]))]
         except (TypeError, ValueError):
             return None
     return None

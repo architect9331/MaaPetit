@@ -7,9 +7,15 @@ import time as wall_time
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
+from maapetit.agent.cast_aim_reach import CastAimReachMap
+from maapetit.agent.coastal_vision import AimResult, FishShadow
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.fishing_shared import CastReelOutcome
 from maapetit.agent.task_control import task_time
 from .reach import _reach_filter_margin_px
+from .state import _SessionCounters
 
 
 @dataclass

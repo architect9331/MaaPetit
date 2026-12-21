@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
-from typing import Iterable
+from typing import Any, Iterable, cast
 
 import numpy as np
 
@@ -50,8 +50,8 @@ def _finite_point(value: object) -> Point | None:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         return None
     try:
-        x = float(value[0])
-        y = float(value[1])
+        x = float(cast(Any, value[0]))
+        y = float(cast(Any, value[1]))
     except (TypeError, ValueError):
         return None
     if not (math.isfinite(x) and math.isfinite(y)):
@@ -178,8 +178,8 @@ def stations_match(
     if len(left) != len(right) or not left:
         return False
     try:
-        left_values = [int(value) for value in left]
-        right_values = [int(value) for value in right]
+        left_values = [int(cast(Any, value)) for value in left]
+        right_values = [int(cast(Any, value)) for value in right]
     except (TypeError, ValueError):
         return False
     if any(value < 0 or value > 100 for value in left_values + right_values):
@@ -387,7 +387,7 @@ class DirectionReachStore:
             return None, "bad_directions"
         measurements: dict[str, DirectionMeasurement] = {}
         for name, item in raw_directions.items():
-            if name not in _CARDINAL_SET:
+            if not isinstance(name, str) or name not in _CARDINAL_SET:
                 return None, "unknown_direction"
             if not isinstance(item, dict):
                 return None, "bad_direction_entry"
@@ -421,7 +421,7 @@ class DirectionReachStore:
         failures: dict[str, int] = {}
         retry_after: dict[str, float] = {}
         for name, item in raw_failures.items():
-            if name not in _CARDINAL_SET:
+            if not isinstance(name, str) or name not in _CARDINAL_SET:
                 return None, "unknown_failure_direction"
             resolved = measurements.get(name)
             if resolved is not None and resolved.resolved:

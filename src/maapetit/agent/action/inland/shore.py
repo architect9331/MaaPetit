@@ -7,6 +7,7 @@ import numpy.typing as npt
 from collections.abc import Callable
 from typing import Literal
 from maapetit.agent import video_annotations
+from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent.coastal_vision import FishShadow, match_fish_shadow
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_keys import Binding
