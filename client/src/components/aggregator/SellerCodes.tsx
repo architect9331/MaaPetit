@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Ellipsis } from 'lucide-react';
+import { normalizeVisitStarCode } from '@/services/starVisitService';
 import shopPlanet from '@/assets/shop-planet.svg';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
@@ -35,19 +36,34 @@ const SellerCodeStrip = memo(function SellerCodeStrip({ codes, renderCode }: {
   codes: string[];
   renderCode: CodeRenderer;
 }) {
+  // Equal-length, monospaced codes share one intrinsic grid track size. Empty
+  // tracks reserve the full scroll range without mounting offscreen controls.
+  const uniform = codes.every(code => code.length === codes[0].length && normalizeVisitStarCode(code));
+  const [mounted, setMounted] = useState(1);
   const stripRef = useRef<HTMLDivElement>(null);
+  const reveal = () => setMounted(codes.length);
   useLayoutEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
-    const resize = new ResizeObserver(() => updateCodeFade(strip));
+    const measure = () => {
+      updateCodeFade(strip);
+      if (!uniform || !strip.scrollWidth) return;
+      const visible = Math.ceil(codes.length * strip.clientWidth / strip.scrollWidth);
+      setMounted(previous => Math.max(previous, Math.min(codes.length, visible + 1)));
+    };
+    const resize = new ResizeObserver(measure);
     resize.observe(strip);
-    updateCodeFade(strip);
+    measure();
     return () => resize.disconnect();
-  }, [codes]);
+  }, [codes, uniform]);
 
-  return <div ref={stripRef} data-tab-wheel-scroll="true" onScroll={event => updateCodeFade(event.currentTarget)}
-    className="me-1 flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
-    {codes.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
+  return <div ref={stripRef} data-tab-wheel-scroll="true" onFocusCapture={reveal}
+    onScroll={event => { reveal(); updateCodeFade(event.currentTarget); }}
+    className="me-1 flex min-w-0 items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+    <div className="grid w-max shrink-0 grid-flow-col auto-cols-max gap-1.5"
+      style={uniform ? { gridTemplateColumns: `repeat(${codes.length}, 1fr)` } : undefined}>
+      {(uniform ? codes.slice(0, mounted) : codes).map(code => <span key={code} className="flex">{renderCode(code)}</span>)}
+    </div>
   </div>;
 });
 
