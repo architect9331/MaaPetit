@@ -105,15 +105,19 @@ html.dark {
   --mp-chip-purple-text: #c9abff;
 }
 
-@media (max-width: 1179px) {
-  :root {
+html {
+  container: mp-viewport / inline-size;
+}
+
+@container mp-viewport (max-width: 1179px) {
+  body {
     --mp-sidebar-width: 180px;
     --mp-queue-width: 300px;
   }
 }
 
-@media (max-width: 959px) {
-  :root {
+@container mp-viewport (max-width: 959px) {
+  body {
     --mp-sidebar-width: 164px;
     --mp-queue-width: 260px;
   }
@@ -602,7 +606,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   color: var(--color-warning-text);
 }
 /* Shared 1080px header breakpoint: collapse action labels below 1080px. */
-@media (max-width: 1079px) {
+@container mp-viewport (max-width: 1079px) {
   .mp-action-label-collapse {
     position: absolute;
     width: 1px;
@@ -707,7 +711,7 @@ html.dark .mp-status-accent {
   background: var(--color-success);
 }
 /* Shared 1080px header breakpoint: reveal progress details at 1080px and above. */
-@media (min-width: 1080px) {
+@container mp-viewport (min-width: 1080px) {
   .mp-progress-summary-label {
     display: inline;
   }
@@ -772,7 +776,7 @@ html.dark .mp-tab.active .mp-tab-count {
   color: var(--color-accent-text);
 }
 
-@media (max-width: 1179px) {
+@container mp-viewport (max-width: 1179px) {
   .mp-page {
     --mp-page-gutter: 20px;
   }
@@ -783,7 +787,7 @@ html.dark .mp-tab.active .mp-tab-count {
     gap: 14px;
   }
 }
-@media (max-width: 959px) {
+@container mp-viewport (max-width: 959px) {
   .mp-page {
     --mp-page-gutter: 16px;
   }
@@ -2013,7 +2017,7 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   --mp-flow-pane-pad: 20px;
   --mp-flow-group-width: calc(1280px + 320px + 2 * var(--mp-flow-pane-pad));
 }
-@media (min-width: 1024px) {
+@container mp-viewport (min-width: 1024px) {
   .mp-flow-layout {
     --mp-flow-pane-pad: 32px;
   }

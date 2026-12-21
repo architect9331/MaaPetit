@@ -1,6 +1,13 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Keep desktop breakpoints off the document-wide media query invalidation path.
+   Tailwind also detects unused .container utilities in ordinary JS identifiers. */
+@source not inline("container !container");
+@custom-variant lg (@container mp-viewport (min-width: 1024px));
+@custom-variant xl (@container mp-viewport (min-width: 1280px));
+@custom-variant max-lg (@container mp-viewport (width < 1024px));
+
 /* 独立透明悬浮窗（?window=fishing-overlay）强制背景透明、无滚动条 */
 html.maapetit-overlay-window,
 body.maapetit-overlay-window,
