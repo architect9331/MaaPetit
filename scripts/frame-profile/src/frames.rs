@@ -110,7 +110,10 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
     let desktop = load(&dir.join("desktop.csv"))?;
     let mut writer = csv::Writer::from_path(dir.join("frames.csv"))?;
     let mut tid = None;
+    let mut distribution = std::collections::BTreeMap::<&str, Vec<i64>>::new();
+    let mut lanes = Vec::new();
     let mut matched = 0;
+    let mut last = None;
     let mut total = 0;
     for row in rows.deserialize() {
         let f: Pipeline = row?;
@@ -121,6 +124,11 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         if matches!(run.scenario.as_str(), "step" | "resize") && f.resize == 0 {
             continue;
         }
+        if run.inputs.first().is_some_and(|(t, _)| f.resize < *t) {
+            continue;
+        }
+        ensure!(last != Some(f.start), "ambiguous main frame at {}", f.start);
+        last = Some(f.start);
         total += 1;
         let Some(p) = unique(
             app.iter()
@@ -175,6 +183,38 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             input_to_dwm_us: input.map(|t| d.ready() - t),
         };
         writer.serialize(&frame)?;
+        for (label, value) in [
+            ("01 Main frame", f.commit_end - f.start),
+            ("02 Commit to activation", f.activated - f.commit_end),
+            ("03 Activation to submit", f.submitted - f.activated),
+            ("04 Submit to Viz draw", f.draw - f.submitted),
+            ("05 Viz draw to Present", p.time() - f.draw),
+            ("06 Present to GPU completion", p.ready() - p.time()),
+            ("07 App GPU to DWM completion", d.ready() - p.ready()),
+            ("08 Display tail", p.display() - d.ready()),
+            ("Main to DWM completion", d.ready() - f.start),
+            ("Main to display", p.display() - f.start),
+        ] {
+            distribution.entry(label).or_default().push(value);
+        }
+        if let Some(input) = input {
+            distribution
+                .entry("Input to DWM completion")
+                .or_default()
+                .push(d.ready() - input);
+            distribution
+                .entry("Input to display")
+                .or_default()
+                .push(p.display() - input);
+        }
+        let lane = lanes
+            .iter()
+            .position(|&end| end <= start)
+            .unwrap_or(lanes.len());
+        if lane == lanes.len() {
+            lanes.push(0);
+        }
+        lanes[lane] = p.display();
         let mut prev = start;
         for (end, name) in [
             (f.start, "Before main"),
@@ -189,7 +229,7 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         ] {
             if end > prev {
                 out.span(
-                    &format!("Frame path / {}", matched % 8),
+                    &format!("Frame path / {}", lane),
                     prev,
                     end,
                     format!("#{} {name}", f.seq),
@@ -205,5 +245,43 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         matched > 0,
         "no unambiguous DWM matches; check PresentMon clocks and target"
     );
+    let mut summary = csv::Writer::from_path(dir.join("summary.csv"))?;
+    summary.write_record(["stage", "count", "p50_ms", "p95_ms", "max_ms", "over_5ms"])?;
+    for (label, mut values) in distribution {
+        values.sort_unstable();
+        let n = values.len();
+        summary.serialize((
+            label,
+            n,
+            values[n / 2] as f64 / 1000.,
+            values[n * 95 / 100] as f64 / 1000.,
+            values[n - 1] as f64 / 1000.,
+            values.iter().filter(|v| **v > 5000).count(),
+        ))?;
+    }
+    summary.flush()?;
     tid.context("no renderer main thread")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ambiguous_presents_are_excluded() {
+        assert_eq!(unique([100, 101].into_iter()), None);
+        assert_eq!(unique([100].into_iter()), Some(100));
+        assert_eq!(unique(std::iter::empty::<u64>()), None);
+    }
+    #[test]
+    fn presentmon_v1_clock_has_seconds_and_millisecond_offsets() {
+        let p = Present {
+            qpc: 1036420.0303507,
+            gpu: 1.0622,
+            shown: 32.2576,
+            active: 2.0,
+            dropped: 0,
+        };
+        assert_eq!(p.time(), 1036420030351);
+        assert_eq!(p.ready(), 1036420031413);
+        assert_eq!(p.display(), 1036420062609);
+    }
 }

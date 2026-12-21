@@ -69,6 +69,9 @@ pub fn attach(run: &Run, dir: &Path, main_tid: u32, out: &mut Timeline) -> Resul
             ensure!(frames.len() <= sites.len(), "cyclic V8 profile");
         }
         frames.reverse();
+        if !frames.is_empty() && (run.start..run.end).contains(&ts) {
+            out.span("V8 / sampled JS stacks", ts, ts, frames.join(" → "));
+        }
         samples.push((ts, frames));
     }
     samples.sort_by_key(|(t, _)| *t);

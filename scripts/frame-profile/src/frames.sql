@@ -21,11 +21,15 @@ WITH main AS (
   GROUP BY m.id
 ), pipeline AS (
   SELECT p.id,extract_arg(p.arg_set_id,'frame_reporter.frame_sequence') AS seq,
+   max(iif(c.name='SendBeginMainFrameToCommit',c.ts,NULL)) AS sent,
    max(iif(c.name='Activation',c.ts+c.dur,NULL)) AS activated,
    max(iif(c.name='SubmitCompositorFrameToPresentationCompositorFrame',c.ts,NULL)) AS submitted,
    max(iif(c.name='StartDrawToSwapStart',c.ts,NULL)) AS draw,
    max(iif(c.name='Swap',c.ts,NULL)) AS swap
-  FROM slice p JOIN slice c ON c.track_id=p.track_id AND c.ts>=p.ts AND c.ts<p.ts+p.dur
+  FROM slice p
+  JOIN thread owner ON owner.utid=extract_arg(p.arg_set_id,'legacy_event.passthrough_utid')
+  JOIN process proc ON proc.upid=owner.upid AND proc.pid=$renderer
+  JOIN slice c ON c.track_id=p.track_id AND c.ts>=p.ts AND c.ts<p.ts+p.dur
   WHERE p.name='PipelineReporter' AND extract_arg(p.arg_set_id,'frame_reporter.state')='STATE_PRESENTED_ALL'
   GROUP BY p.id
 )
@@ -34,5 +38,5 @@ SELECT tid,seq,coalesce(resize/1000,0) AS resize, ts/1000 AS start, (ts+dur)/100
  js/1000 AS js,style/1000 AS style,layout/1000 AS layout,pre/1000 AS pre,paint/1000 AS paint,layers/1000 AS layers
 FROM costs JOIN pipeline USING(seq)
 WHERE swap IS NOT NULL AND activated IS NOT NULL AND submitted IS NOT NULL AND draw IS NOT NULL
-AND ts+dur<=activated AND activated<=submitted AND submitted<=draw AND draw<=swap
+AND sent<=ts AND ts+dur<=activated AND activated<=submitted AND submitted<=draw AND draw<=swap
 ORDER BY start
