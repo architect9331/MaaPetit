@@ -338,7 +338,7 @@
       "sunset": "16:00",
       "record_harvest": true,
       "align_camera": true,
-      "knock_sound_gate": false,
+      "knock_sound_gate": true,
       "knock_silence_seconds": 8.0,
       "auto_claim_footprints_interval_minutes": 60
     },

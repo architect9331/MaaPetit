@@ -364,7 +364,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `InlandLakeFishing_AutoRadiantScreenshot` | 焕彩鱼获自动截图 | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_RadiantScreenshotDir` | 截图保存文件夹 | input | — | `directory` |
 | `InlandLakeFishing_RadiantScreenshotMaskUid` | 遮挡截图中的 UID | switch | Yes | `Yes`, `No` |
-| `InlandLakeFishing_KnockSound` | 碰钩声音检测（超时未碰钩则重抛） | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_KnockSound` | 碰钩声音检测（超时未碰钩则重抛） | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_KnockSoundWait` | 碰钩声等待时间（秒） | input | — | `seconds` |
 | `InlandLakeFishing_AutoClaimFootprints` | 自动领取络米足迹 | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_AutoClaimFootprintsMode` | 络米足迹领取策略 | select | realtime | `realtime`, `scheduled`, `periodic` |
