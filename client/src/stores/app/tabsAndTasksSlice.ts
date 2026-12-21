@@ -69,6 +69,10 @@ function updateSelectedName(
 // 最近关闭列表最大条目数
 const MAX_RECENTLY_CLOSED = 30;
 
+function canRemoveInstance(instances: Instance[], id: string): boolean {
+  return instances.length > 1 && instances.some((item) => item.id === id && !item.isRunning);
+}
+
 export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore['getState']) {
   return {
     // 多开实例
@@ -157,6 +161,8 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
     },
 
     removeInstance: (id) => {
+      // 关闭动画期间可能收到定时启动或其他客户端的配置变更。
+      if (!canRemoveInstance(get().instances, id)) return;
       get().clearControllerRuntimeState(id);
 
       set((state) => {
@@ -742,8 +748,11 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
         animatingTabIds: state.animatingTabIds.filter((id) => id !== tabId),
       })),
     startTabCloseAnimation: (tabId) => {
-      const state = get();
-      if (state.instances.length <= 1) return; // 最后一个标签不能关闭
+      // 确认框里的目标可能已经过期，批量关闭时只计入未在关闭的标签。
+      const { instances, closingTabIds } = get();
+      const closing = new Set(closingTabIds);
+      const open = instances.filter((item) => !closing.has(item.id));
+      if (!canRemoveInstance(open, tabId)) return;
 
       // 添加到关闭动画列表
       set((s) => ({

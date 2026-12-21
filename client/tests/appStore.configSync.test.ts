@@ -1034,6 +1034,62 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().secretStoreError).toBeNull();
   });
 
+  it.each(['before confirmation', 'during animation'])(
+    'keeps a flow that starts running %s, including its runtime state',
+    async (stage) => {
+      setTauriEnv(true);
+      const { importConfig, setConfigPersistenceReady, startTabCloseAnimation, updateInstance } =
+        useAppStore.getState();
+      importConfig(makeConfig());
+      setConfigPersistenceReady(true);
+
+      if (stage === 'during animation') startTabCloseAnimation('tab-1');
+      updateInstance('tab-1', { isRunning: true, activeRunId: 'run-1' });
+      useAppStore.getState().setInstanceConnectionStatus('tab-1', 'Connected');
+      if (stage === 'before confirmation') {
+        startTabCloseAnimation('tab-1');
+        expect(useAppStore.getState().closingTabIds).toEqual([]);
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const state = useAppStore.getState();
+      expect(state.getActiveInstance()).toMatchObject({ id: 'tab-1', activeRunId: 'run-1' });
+      expect(state.instanceConnectionStatus['tab-1']).toBe('Connected');
+      expect(state.closingTabIds).toEqual([]);
+      expect(state.recentlyClosed).toEqual([]);
+      expect(h.saved).toHaveLength(0);
+    },
+  );
+
+  it('keeps the last flow when another client removes its sibling during close', () => {
+    setTauriEnv(false);
+    const { importConfig, startTabCloseAnimation } = useAppStore.getState();
+    const config = makeConfig();
+    importConfig(config);
+    startTabCloseAnimation('tab-1');
+    importConfig({ ...config, instances: [config.instances[0]] }, { preserveLocalState: true });
+    vi.advanceTimersByTime(1000);
+
+    const state = useAppStore.getState();
+    expect(state.getActiveInstance()?.id).toBe('tab-1');
+    expect(state.closingTabIds).toEqual([]);
+    expect(state.recentlyClosed).toEqual([]);
+  });
+
+  it('reserves one open flow across overlapping close requests', () => {
+    setTauriEnv(true);
+    const { importConfig, startTabCloseAnimation } = useAppStore.getState();
+    importConfig(makeConfig());
+    for (const id of ['missing', 'tab-1', 'tab-1', 'tab-2']) startTabCloseAnimation(id);
+
+    expect(useAppStore.getState().closingTabIds).toEqual(['tab-1']);
+    vi.advanceTimersByTime(1000);
+    const state = useAppStore.getState();
+    expect(state.getActiveInstance()?.id).toBe('tab-2');
+    expect(state.recentlyClosed.map((flow) => flow.id)).toEqual(['tab-1']);
+    expect(state.closingTabIds).toEqual([]);
+  });
+
   it('blocks reopenRecentlyClosed immediately after removeInstance and flushes before reset', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
