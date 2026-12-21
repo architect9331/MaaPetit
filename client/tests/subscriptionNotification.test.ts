@@ -45,6 +45,21 @@ it.each([
   expect(finish).toHaveBeenCalledWith(1, [receipt], 'run');
 });
 
+it('settles an old plan without suspending a resumed WeChat recipient with the same ID', async () => {
+  const recipient = { id: 'bound', type: 'clawbotLive' };
+  const receipt = { ...recipient, safeErrorCode: 'weixin_revoked', success: false, status: 'failed' };
+  setWeixinSession(recipient.id, true);
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ token: 'old', recipients: [recipient] })
+    .mockResolvedValueOnce([receipt]);
+  const plan = await beginSubscriptionNotification('shopping');
+  setWeixinSession(recipient.id, false);
+  setWeixinSession(recipient.id, true);
+  expect(await plan?.submit('title', 'body')).toMatchObject({ outcome: 'notAccepted', receipts: [receipt] });
+  expect(finish).toHaveBeenCalledExactlyOnceWith(1, [receipt], 'run');
+  expect(automaticWeixin()).toEqual(recipient);
+});
+
 it('keeps recorded outcomes in host history when the plan has a request ID', async () => {
   const recipient = { id: 'test-hook', type: 'customWebhook' };
   const receipt = { ...recipient, success: false, status: 'unknown' };

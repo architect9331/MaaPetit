@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelDeliveryResult, DeliveryHistory } from '@/stores/types';
-import { normalizeDeliveryResult } from '@/notifications/receipts';
+import { normalizeDeliveryResult, unknownReceipt } from '@/notifications/receipts';
 import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 
 const initial: DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
@@ -55,6 +55,14 @@ describe('delivery history', () => {
     const partial = { ...accepted('qq'), success: false, status: 'partial' as const, totalSegments: 2 };
     expect(normalizeDeliveryResult(partial)).toEqual(partial);
   });
+});
+
+it('keeps only the target identity when segment evidence is missing', () => {
+  const channel = { id: 'q', type: 'qqBot', appSecret: 'private', success: true };
+  const lost = unknownReceipt(channel);
+  expect(lost).toEqual(normalizeDeliveryResult({ id: 'q', type: 'qqBot', success: false }));
+  expect(lost).not.toHaveProperty('appSecret');
+  expect(normalizeDeliveryResult(channel)).not.toHaveProperty('appSecret');
 });
 
 it('normalizes v2 flags from evidence and removes free-form text', () => {

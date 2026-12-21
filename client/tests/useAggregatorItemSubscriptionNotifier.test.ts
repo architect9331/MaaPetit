@@ -55,7 +55,7 @@ const bridge = vi.hoisted(() => ({
   finishNotificationDispatch: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge } }));
+vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge, subscribe: () => () => {} } }));
 
 describe('subscription receipts', () => {
   async function start() {

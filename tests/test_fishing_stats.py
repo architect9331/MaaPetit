@@ -216,6 +216,46 @@ class CatchDialogueTests(unittest.TestCase):
         self.assertIsNone(hit2)
 
 
+class ReelToastBufferTests(unittest.TestCase):
+    def test_initial_toast_is_suppressed_until_it_disappears(self) -> None:
+        for cleared_at in (0.2, 0.7):
+            with self.subTest(cleared_at=cleared_at):
+                buf = fv_mod._ReelToastBuffer(0.0)
+                old, new = np.ones(1), np.ones(1)
+                with patch.object(fv_mod, "_own_catch_toast", side_effect=[(80, 411), (80, 411), None, (60, 411)]):
+                    buf.observe(old, 0.0)
+                    buf.observe(old, cleared_at - 0.16)
+                    self.assertFalse(buf.detected)
+                    self.assertEqual(buf.select(cleared_at), ())
+                    buf.observe(np.zeros(1), cleared_at)
+                    buf.observe(new, cleared_at + 0.2)
+                self.assertTrue(buf.detected)
+                self.assertIs(buf.select(1.0)[0], new)
+
+    def test_late_first_capture_counts_and_evidence_outlives_ocr_window(self) -> None:
+        buf = fv_mod._ReelToastBuffer(0.0)
+        catch = np.ones(1)
+        with patch.object(fv_mod, "_own_catch_toast", side_effect=[(90, 411), None]):
+            buf.observe(catch, 0.35)
+            self.assertTrue(buf.detected)
+            buf.observe(np.zeros(1), 5.0)
+        self.assertTrue(buf.detected)
+        self.assertTrue(all(frame is not catch for frame in buf.select(5.0)))
+
+    def test_continuous_toast_keeps_peak_and_best_separated_backup(self) -> None:
+        buf = fv_mod._ReelToastBuffer(0.0)
+        fade, backup, peak, adjacent = [np.full(1, n) for n in range(4)]
+        with patch.object(fv_mod, "_own_catch_toast", side_effect=[(5, 411), (70, 411), (95, 411), (90, 411)]):
+            buf.observe(fade, 0.4)
+            buf.observe(backup, 0.6)
+            buf.observe(peak, 1.0)
+            buf.observe(adjacent, 1.2)
+        selected = buf.select(1.5)
+        self.assertEqual(len(selected), 2)
+        self.assertIs(selected[0], peak)
+        self.assertIs(selected[1], backup)
+
+
 class _CaptureController:
     def __init__(self, resolution, cached_image=None, *, supported=True, succeeded=True, error=None):
         self.resolution = resolution
@@ -366,13 +406,30 @@ class CatchOcrFilteringTests(unittest.TestCase):
         rarity, _ = fv_mod.inspect_catch_toast_rarity((friend_gold, host_purple))
         self.assertEqual(rarity, "purple")
 
+        # 3. A friend's bottom toast must not hide our upper catch or supply its rarity.
+        for bottom in (friend_gold, dummy_frame):
+            stacked = bottom.copy()
+            stacked[332:378] = host_purple[388:434]
+            buf = fv_mod._ReelToastBuffer(0.0)
+            buf.observe(stacked, 1.0)
+            self.assertTrue(buf.detected)
+            self.assertIs(buf.select(1.0)[0], stacked)
+            self.assertEqual(fv_mod.inspect_catch_toast_rarity((stacked,))[0], "purple")
+
+        friends_only = friend_gold.copy()
+        friends_only[332:378] = friend_gold[388:434]
+        buf = fv_mod._ReelToastBuffer(0.0)
+        buf.observe(friends_only, 1.0)
+        self.assertFalse(buf.detected)
+        self.assertEqual(fv_mod.inspect_catch_toast_rarity((friends_only,)), (None, None))
+
     def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
         # Real first-time dialogue mentioning a comparison fish ("鲷鱼") in its modifier.
         res1 = fv_mod.extract_catch_info(
             ["上钩了！第一次钓到了和海里的鲷鱼有点像的罗非鱼。"],
             dialogue_only=True,
         )
-        self.assertEqual(res1, fv_mod.CatchOcrResult(name="罗非鱼", is_radiant=False))
+        self.assertEqual(res1, fv_mod.CatchOcrResult(name="罗非鱼", is_radiant=False, has_new_cue=True))
 
         # Real first-time dialogue without brackets using em-dash phrasing.
         res2 = fv_mod.extract_catch_info(
@@ -386,7 +443,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
             ["上钩了！第一次钓到了薄荷炫彩灯鱼。"],
             dialogue_only=True,
         )
-        self.assertEqual(res3, fv_mod.CatchOcrResult(name="薄荷炫彩灯鱼", is_radiant=False))
+        self.assertEqual(res3, fv_mod.CatchOcrResult(name="薄荷炫彩灯鱼", is_radiant=False, has_new_cue=True))
 
         # Real radiant ("焕彩个体") dialogue, including multi-line OCR split.
         res4 = fv_mod.extract_catch_info(
@@ -412,6 +469,85 @@ class CatchOcrFilteringTests(unittest.TestCase):
         # Toast with radiant marker preserves clean species name + radiant flag.
         res7 = fv_mod.extract_catch_info(["青鱼（焕彩）"])
         self.assertEqual(res7, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
+    def test_extract_and_recognize_new_catch_cue_distinguishes_radiant_existing_species(self) -> None:
+        # Radiant individual of an already-collected species carries no first-time cue.
+        for lines, expected in (
+            (["竟然是少见的青鱼的焕彩个体！"], fv_mod.CatchOcrResult(name="青鱼", is_radiant=True, has_new_cue=False)),
+            (["首次钓到了青鱼。"], fv_mod.CatchOcrResult(name="青鱼", is_radiant=False, has_new_cue=True)),
+            (["初次釣到了青魚！"], fv_mod.CatchOcrResult(name="青鱼", is_radiant=False, has_new_cue=True)),
+            (["新圖鑑！钓到了青鱼。"], fv_mod.CatchOcrResult(name="青鱼", is_radiant=False, has_new_cue=True)),
+            (
+                ["第一次钓到了青鱼的焕彩个体！"],
+                fv_mod.CatchOcrResult(name="青鱼", is_radiant=True, has_new_cue=True),
+            ),
+            (
+                ["第一次钓到了难得一见的"],
+                fv_mod.CatchOcrResult(name=None, is_radiant=False, has_new_cue=True),
+            ),
+            (
+                ["My first Grass Carp!"],
+                fv_mod.CatchOcrResult(name="草鱼", is_radiant=False, has_new_cue=True),
+            ),
+            (
+                ["First time! Caught a Radiant variant of the Grass Carp."],
+                fv_mod.CatchOcrResult(name="草鱼", is_radiant=True, has_new_cue=True),
+            ),
+        ):
+            with self.subTest(lines=lines):
+                self.assertEqual(fv_mod.extract_catch_info(lines, dialogue_only=True), expected)
+
+        # recognize_catch_info preserves has_new_cue from dialogue when toast supplies the fish name.
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt_first_radiant = _FakeRuntime(
+            {
+                fv_mod.DIALOGUE_TEXT_ROI: [
+                    _FakeHit(text="第一次钓到了焕发了新光彩的", box=(400, 560, 360, 26), score=0.96),
+                ],
+                fv_mod.CATCH_TOAST_ROI: [
+                    _FakeHit(text="青鱼", box=(68, 400, 48, 22), score=0.99),
+                ],
+            },
+        )
+        self.assertEqual(
+            fv_mod.recognize_catch_info(
+                rt_first_radiant,
+                dialogue_frame=dummy_frame,
+                toast_frames=(dummy_frame,),
+                live_fallback=False,
+            ),
+            fv_mod.CatchOcrResult(name="青鱼", is_radiant=True, has_new_cue=True),
+        )
+
+        # finish_catch_dialogue preserves has_new_cue even when recognize_name=False.
+        from unittest.mock import Mock
+
+        for recognize_name, expected_name in ((False, None), (True, "青鱼")):
+            with self.subTest(recognize_name=recognize_name):
+                rt_dlg = _FakeRuntime(
+                    {
+                        fv_mod.DIALOGUE_TEXT_ROI: [
+                            _FakeHit(text="第一次钓到了青鱼的焕彩个体！", box=(400, 560, 360, 26), score=0.96),
+                        ],
+                    },
+                )
+                rt_dlg.stopped = False
+                rt_dlg.sleep = lambda _s: None
+                rt_dlg.press_key = lambda *_a, **_kw: True
+                vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: True)
+                detect = Mock(side_effect=[SimpleNamespace(kind="teardrop"), None])
+                info = fv_mod.finish_catch_dialogue(
+                    rt_dlg,
+                    vision,
+                    detect,
+                    dialogue_frame=dummy_frame,
+                    recognize_name=recognize_name,
+                    detect_radiant=True,
+                )
+                self.assertEqual(
+                    info,
+                    fv_mod.CatchOcrResult(name=expected_name, is_radiant=True, has_new_cue=True),
+                )
 
     def test_recognize_catch_info_combines_radiant_dialogue_with_toast_name(self) -> None:
         dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)

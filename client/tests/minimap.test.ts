@@ -1,6 +1,12 @@
 import { resolveMinimapStatus } from '@/windows/minimapStatus';
 import type { MinimapSnapshot } from '@/windows/minimapTypes';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { emit } from '@tauri-apps/api/event';
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import i18n from '@/i18n';
+import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
 import { formatMinimapPoseDisplay } from '@/windows/minimapPoseFormat';
 import { DEFAULT_MINIMAP_SETTINGS, type MinimapPose } from '@/windows/minimapTypes';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
@@ -212,5 +218,134 @@ describe('resolveMinimapStatus', () => {
 
   it('does not treat a planet name without an island id as a cached island', () => {
     expect(resolveMinimapStatus(snapshot({ planet_name: '禾夏' }), '', undefined, '', labels)).toBe(labels.noCache);
+  });
+});
+
+describe('MinimapOverlay canvas invalidation', () => {
+  let dom: ReturnType<typeof makeWorkbenchDom>;
+  let root: Root;
+  let resize: () => void;
+  let dprQuery: EventTarget;
+  let clear: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    dom = makeWorkbenchDom();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('document', dom.document);
+    vi.stubGlobal('window', Object.assign(dom.document.defaultView, {
+      crypto: globalThis.crypto,
+      setTimeout, clearTimeout,
+      requestAnimationFrame: dom.scheduleFrame,
+      cancelAnimationFrame: dom.cancelFrame,
+      matchMedia: () => (dprQuery = new EventTarget()),
+    }));
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly notify: () => void) {}
+      observe(target: unknown) {
+        resize = () => {
+          if (target === dom.document.body.elements('canvas')[0].parentNode) this.notify();
+        };
+      }
+      disconnect() { resize = () => {}; }
+    });
+    mockWindows('minimap');
+    mockIPC((cmd) => cmd === 'list_cached_islands' ? [] : null, { shouldMockEvents: true });
+    const { createRoot } = await import('react-dom/client');
+    const { MinimapOverlay } = await import('@/windows/MinimapOverlay');
+    root = createRoot(dom.document.body.appendChild(dom.document.createElement('div')) as unknown as HTMLElement);
+    await act(async () => root.render(createElement(MinimapOverlay)));
+    clear = vi.fn();
+    const ctx = {
+      clearRect: clear, save() {}, restore() {}, setTransform() {}, fillRect() {},
+      beginPath() {}, arc() {}, fill() {}, fillText() {}, moveTo() {}, lineTo() {}, stroke() {},
+    };
+    Object.assign(dom.document.body.elements('canvas')[0], { getContext: () => ctx });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    clearMocks();
+    vi.unstubAllGlobals();
+    expect(dom.pendingFrames()).toBe(0);
+  });
+
+  it('draws idle data once, animates while active and stops after the final snapshot', async () => {
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(dom.pendingFrames()).toBe(0);
+    await act(() => emit('minimap:state', snapshot({ active: true })));
+    dom.flushFrames();
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(3);
+    await act(() => emit('minimap:state', snapshot()));
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(4);
+    expect(dom.pendingFrames()).toBe(0);
+  });
+
+  it('coalesces idle size changes and repaints at the new pixel ratio', async () => {
+    dom.flushFrames();
+    expect(dom.pendingFrames()).toBe(0);
+    const canvas = dom.document.body.elements('canvas')[0];
+    Object.assign(canvas.parentNode!, { clientWidth: 260, clientHeight: 200 });
+    resize();
+    resize();
+    expect(dom.pendingFrames()).toBe(1);
+    dom.flushFrames();
+    expect(clear).toHaveBeenLastCalledWith(0, 0, 260, 200);
+    Object.assign(window, { devicePixelRatio: 1.5 });
+    dprQuery.dispatchEvent(new Event('change'));
+    dom.flushFrames();
+    expect(canvas).toMatchObject({ width: 390, height: 300 });
+    Object.assign(window, { devicePixelRatio: 2 });
+    await emit('tauri://scale-change', { scaleFactor: 2 });
+    dom.flushFrames();
+    expect(canvas).toMatchObject({ width: 520, height: 400 });
+    expect(dom.pendingFrames()).toBe(0);
+  });
+
+  it('redraws a restored canvas without starting another animation loop', () => {
+    dom.flushFrames();
+    dom.document.body.elements('canvas')[0].dispatchEvent(new WorkbenchEvent('contextrestored'));
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(dom.pendingFrames()).toBe(0);
+  });
+
+  it('keeps a manually placed target pulsing before the task starts', async () => {
+    await act(() => emit('minimap:config', { windowMode: 'windowed' }));
+    await act(() => emit('minimap:state', snapshot({ island_id: 'home' })));
+    dom.flushFrames();
+    expect(dom.pendingFrames()).toBe(0);
+    const navigate = dom.document.body.elements('button').find(
+      (button) => button.getAttribute('aria-label') === i18n.t('minimap.toolNavigate'),
+    );
+    await act(() => navigate!.click());
+    const canvas = dom.document.body.elements('canvas')[0];
+    Object.assign(canvas, { getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+    await act(async () => {
+      canvas.dispatchEvent(Object.assign(new WorkbenchEvent('pointerdown'), { clientX: 40, clientY: 40 }));
+    });
+    dom.flushFrames();
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(3);
+    expect(dom.pendingFrames()).toBe(1);
+  });
+
+  it('resumes with the latest state when the hidden window reopens', async () => {
+    const visible = (show: boolean) => {
+      Object.assign(dom.document, { hidden: !show });
+      dom.document.dispatchEvent(new WorkbenchEvent('visibilitychange'));
+    };
+    visible(false);
+    await act(() => emit('minimap:state', snapshot({ active: true })));
+    dom.flushFrames();
+    expect(clear).not.toHaveBeenCalled();
+    visible(true);
+    dom.flushFrames();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(dom.pendingFrames()).toBe(1);
+    visible(false);
+    expect(dom.pendingFrames()).toBe(0);
   });
 });

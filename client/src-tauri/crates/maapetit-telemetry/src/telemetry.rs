@@ -8,7 +8,7 @@
 //! - 初始化发生在 Tauri `setup()`（早于前端），使 WebView 起来之前的崩溃也能覆盖。
 //! - 用户开关（帮助改进软件）与构建期闸门（调试 / 开发版本）都在本模块判定。
 //! - `send_default_pii = false`；结构化日志与截图附件均随现有“帮助改进软件”开关启停。
-//! - 网络：SDK 后台异步发送、队列有界，不阻塞主流程；`shutdown_timeout` 设小值避免退出卡顿。
+//! - 网络：SDK 后台异步发送、队列有界，退出时单独限制整个遥测收尾的等待时间。
 //! - 事件模型：一次进程运行 = 一个 Session（Release Health），
 //!   一次整批运行 = 一个 Transaction，每个 SavedTask = 一个 child Span，
 //!   每个需要上报的 pipeline 节点 = 该任务 Span 下的一个 child Span。
@@ -25,7 +25,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sentry::protocol::SpanStatus;
@@ -45,7 +45,7 @@ use maapetit_config::AppConfigState;
 static TELEMETRY_GUARD: Mutex<Option<sentry::ClientInitGuard>> = Mutex::new(None);
 /// 最近一次初始化配置，供运行时重新开启使用。
 static TELEMETRY_CONFIG: Mutex<Option<TelemetryInitConfig>> = Mutex::new(None);
-static LIFECYCLE: Lifecycle = Lifecycle::new();
+static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(Lifecycle::new);
 /// 错误与运行诊断开关（崩溃、任务 Span、失败事件与截图）。
 static DIAGNOSTICS_ENABLED: AtomicBool = AtomicBool::new(true);
 /// 每次用户切换错误诊断开关时递增，用于在途外部截图上传立即取消。
@@ -280,6 +280,8 @@ impl PendingFailureWorkers {
 const MAX_TRACED_NODES_PER_TASK: u32 = 1000;
 /// 退出时给已经开始压缩的附件一个短暂完成窗口；超时则发送无附件兜底事件。
 const FAILURE_WORKER_DRAIN_TIMEOUT: Duration = Duration::from_millis(750);
+/// 宿主退出时等待遥测的总时限，覆盖附件收尾、SDK 的 1 秒 flush 和传输线程析构。
+pub const TELEMETRY_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// MaaFramework may finish writing an on_error screenshot shortly after the terminal
 /// callback. Poll only inside the task's evidence epoch and stop promptly on shutdown.
 const IMAGE_SETTLE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -577,7 +579,7 @@ fn shutdown_telemetry_client() {
 ///
 /// 由 `RunEvent::Exit` 调用。最小化到托盘不算退出，不在那里收尾。
 pub fn on_app_exit() {
-    LIFECYCLE.exit(|| {
+    LIFECYCLE.exit(TELEMETRY_EXIT_TIMEOUT, || {
         if is_active() {
             sentry::Hub::run(sentry::Hub::main(), finish_telemetry_on_exit);
         }
@@ -632,7 +634,7 @@ fn finish_telemetry_on_exit() {
 }
 
 fn close_telemetry_client() {
-    // 正常结束 Session，再丢弃守卫触发 flush（上限为 shutdown_timeout）。
+    // shutdown_timeout 只限制队列刷新，守卫析构还可能等待在途网络请求。
     sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
     let guard = TELEMETRY_GUARD.lock().unwrap().take();
     drop(guard);
@@ -670,7 +672,7 @@ fn do_init(config: &TelemetryInitConfig) {
         // Session（Release Health）：一次进程运行一条，init 时自动开始
         .auto_session_tracking(true)
         .session_mode(sentry::SessionMode::Application)
-        // 网络差时退出不长时间阻塞（退出路径还要清理 agent 子进程）
+        // 应用退出时由 Lifecycle 额外限制整个收尾流程的等待时间。
         .shutdown_timeout(Duration::from_secs(1));
     let guard = sentry::init(options);
 

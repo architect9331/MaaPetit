@@ -3,6 +3,7 @@ import { FLOWER_FAMILIES, flowerKey, getFamilyColorTiers, getFlowerIconName, typ
 import { uiLanguage } from '@/i18n';
 import { handbookName } from './handbook';
 import { isletById } from './handbookStarsea';
+import type { FlowerInventory } from './flowerBoard';
 
 interface FlowerDetails {
   family: FlowerFamilyId;
@@ -28,9 +29,39 @@ export const flowerTargets = new Map(FLOWER_FAMILIES.flatMap(({ id: family }) =>
   }),
 ));
 
-export function getFlowerDetails(family: FlowerFamilyId, color: FlowerColorId) {
+/** The Chinese name flowerDetails.json is keyed by (the handbook drops 「大花」 from 大花马齿苋). */
+function flowerDetailsName(family: FlowerFamilyId, color: FlowerColorId) {
   const name = getFlowerIconName(family, color);
-  return flowerDetails[family === 'portulaca' ? name.replace('大花马齿苋', '马齿苋') : name];
+  return family === 'portulaca' ? name.replace('大花马齿苋', '马齿苋') : name;
+}
+
+export function getFlowerDetails(family: FlowerFamilyId, color: FlowerColorId) {
+  return flowerDetails[flowerDetailsName(family, color)];
+}
+
+const GLENN_SHOP = '格连商店';
+
+/** Flowers whose seeds the 格连商店 sells: as many as needed, so their stock is never counted. */
+export const SHOP_FLOWER_KEYS: ReadonlySet<string> = new Set(FLOWER_FAMILIES.flatMap(({ id: family }) =>
+  getFamilyColorTiers(family)
+    .filter(({ color }) => getFlowerDetails(family, color)?.seed?.shops?.some(({ name }) => name === GLENN_SHOP))
+    .map(({ color }) => flowerKey(family, color)),
+));
+
+export function isShopFlower(family: FlowerFamilyId, color: FlowerColorId): boolean {
+  return SHOP_FLOWER_KEYS.has(flowerKey(family, color));
+}
+
+/** The seed's item name in the 格连商店, searched in the aggregator's shop channel. */
+export function shopSeedName(family: FlowerFamilyId, color: FlowerColorId): string | null {
+  return isShopFlower(family, color) ? `${flowerDetailsName(family, color)}种子` : null;
+}
+
+/** Stock with every shop flower unlimited, for everything that asks whether there are enough flowers. */
+export function withShopFlowers(stock: FlowerInventory): FlowerInventory {
+  const result = { ...stock };
+  for (const key of SHOP_FLOWER_KEYS) result[key] = Infinity;
+  return result;
 }
 
 /** Chinese-only strings in flowerDetails.json that have a `flowerWorkbench.*` translation. */

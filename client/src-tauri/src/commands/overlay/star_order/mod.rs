@@ -3,12 +3,31 @@ mod chime;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Mutex,
+    Arc, Mutex, Weak,
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, WebviewWindow};
 
-static TIMER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+struct Timer {
+    worker: JoinHandle<()>,
+    generation: Arc<()>,
+    hour: Option<u64>,
+}
+
+static TIMER: Mutex<Option<Timer>> = Mutex::new(None);
+
+fn valid(generation: &Weak<()>, hour: u64, time: Duration) -> bool {
+    generation.strong_count() > 0 && time.as_secs() / HOUR == hour && time.as_secs() % HOUR < 60
+}
+
+pub(in crate::commands) fn claim() -> Option<impl Fn() -> bool + Send + Sync> {
+    let mut timer = TIMER.lock().ok()?;
+    let active = timer.as_mut()?;
+    let generation = Arc::downgrade(&active.generation);
+    let hour = active.hour.take()?;
+    Some(move || valid(&generation, hour, now()))
+}
+
 static MUTED: AtomicBool = AtomicBool::new(false);
 const HOUR: u64 = 3600;
 const BELL_LABEL: &str = "star-order-bell";
@@ -45,13 +64,20 @@ pub(crate) fn sync_star_order_reminder(window: WebviewWindow, enabled: bool, mut
         return;
     }
     let mut timer = TIMER.lock().unwrap_or_else(|e| e.into_inner());
-    timer.get_or_insert_with(|| tauri::async_runtime::spawn(schedule(window.app_handle().clone())));
+    timer.get_or_insert_with(|| {
+        let generation = Arc::new(());
+        let worker = tauri::async_runtime::spawn(schedule(
+            window.app_handle().clone(),
+            Arc::downgrade(&generation),
+        ));
+        Timer { worker, generation, hour: None }
+    });
 }
 
 fn stop_timer() {
     let worker = TIMER.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(worker) = worker {
-        worker.abort();
+        worker.worker.abort();
     }
 }
 
@@ -63,13 +89,20 @@ pub(super) fn close(app: &AppHandle) {
     }
 }
 
-async fn schedule(app: AppHandle) {
+async fn schedule(app: AppHandle, generation: Weak<()>) {
     let mut previous = now().as_secs() / HOUR;
     loop {
         tokio::time::sleep(next_delay(now())).await;
         let Some(hour) = take_hour(&mut previous, now()) else {
             continue;
         };
+        {
+            let mut timer = TIMER.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(active) = timer.as_mut().filter(|t| generation.ptr_eq(&Arc::downgrade(&t.generation))) else {
+                return;
+            };
+            active.hour = Some(hour);
+        }
         let _ = app.emit_to("main", "star-order-hour", hour);
         #[cfg(windows)]
         let bell = match show_bell(&app).await {
@@ -218,7 +251,11 @@ mod tests {
     fn stopping_twice_cancels_the_sleeping_timer_and_clears_its_slot() {
         let (mut tx, rx) = tokio::sync::oneshot::channel::<()>();
         let worker = tauri::async_runtime::spawn(async move { tx.closed().await });
-        *TIMER.lock().unwrap() = Some(worker);
+        *TIMER.lock().unwrap() = Some(Timer {
+            worker, generation: Arc::new(()), hour: Some(1),
+        });
+        assert!(claim().is_some());
+        assert!(claim().is_none());
         stop_timer();
         stop_timer();
         assert!(TIMER.lock().unwrap().is_none());
@@ -270,4 +307,17 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn submission_window_is_bound_to_the_original_timer() {
+    let timer = Arc::new(());
+    let grant = Arc::downgrade(&timer);
+    let at = |seconds| valid(&grant, 1, Duration::from_secs(HOUR + seconds));
+    assert!(at(59));
+    assert!(!at(60));
+    assert!(!at(HOUR));
+    drop(timer);
+    let _replacement = Arc::new(());
+    assert!(!at(59));
 }

@@ -1,3 +1,4 @@
+import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
@@ -66,6 +67,18 @@ describe('external notification config migration and normalization', () => {
     expect(saved.botCommands).toBe(false);
     expect(saved.botControl).toBe(true);
     expect('qqCommands' in saved).toBe(false);
+  });
+
+  it('keeps the automatic switch editable when the host masks all saved channels', () => {
+    const settings = loadExternalNotificationSettings({
+      externalNotification: { configs: [null], delivery: { enable: true, botCommands: true } },
+    } as unknown as AppSettings);
+    expect(settings.configs).toEqual([]);
+    expect(settings.delivery.enable).toBe(true);
+    settings.delivery.enable = false;
+    settings.delivery.botCommands = false;
+    expect(serializeExternalNotificationSettings(settings).delivery)
+      .toMatchObject({ enable: false, botCommands: false });
   });
 
   it('defaults to disabled with empty configs when no settings exist', () => {
@@ -345,4 +358,11 @@ it('preserves the original IDs and excludes explicit duplicates across types', (
   const saved = serializeExternalNotificationSettings(loaded);
   expect(saved.configs.map(c => c.id)).toEqual(['', reserved, '__explicit__:' + reserved, 'dup', 'dup']);
   expect(saved.configs[0]).toMatchObject({ legacyChannelIndex: 0 });
+});
+
+it.each(preferences)('shares host preference defaults for $input', ({ input, expected }) => {
+  const settings = { externalNotification: { configs: [], delivery: input } } as unknown as AppSettings;
+  const { delivery } = loadExternalNotificationSettings(settings);
+  expect(delivery).toMatchObject(expected);
+  expect(delivery).not.toHaveProperty('futureFlag');
 });

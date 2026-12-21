@@ -320,7 +320,7 @@ def _patch_prepare_game_env(monkeypatch, *, clock, setup_cost, game_windows, act
     monkeypatch.setattr(registration, "local_registration", fake_local_registration)
     if window_alive is not None:
         fake_user32 = SimpleNamespace(IsWindow=window_alive)
-        monkeypatch.setattr(start_game.ctypes, "WinDLL", lambda *_a, **_kw: fake_user32)
+        monkeypatch.setattr(start_game, "ctypes", SimpleNamespace(WinDLL=lambda *_a, **_kw: fake_user32))
     return posted_tasks
 
 

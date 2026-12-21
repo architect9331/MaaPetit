@@ -1,5 +1,6 @@
 //! Host integration and lifecycle for desktop and daemon.
 mod commands;
+pub mod directml;
 pub mod integrity;
 pub mod single_instance;
 

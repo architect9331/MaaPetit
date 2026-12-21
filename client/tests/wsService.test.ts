@@ -111,6 +111,37 @@ describe('wsService (Issue #208)', () => {
     expect(wsService.isConnected()).toBe(true);
   });
 
+  it('separates committed snapshots from legacy journal and radiant notifications', async () => {
+    const service = await import('@/services/wsService');
+    const snapshot = vi.fn();
+    const journal = vi.fn();
+    const radiant = vi.fn();
+    const off = service.onHarvestSessionCommitted(snapshot);
+    service.onJournalChanged('fishing-stats-changed', journal);
+    service.onAgentEvent(radiant);
+    service.connect();
+    const sock = MockWebSocket.instances[0];
+    const payload = {
+      v: 1, event_id: 'coastal-0123456789:104', kind: 'harvest.session_committed',
+      instance_id: 'i', run_id: 'r', occurred_at: '2026-12-20T16:08:01+08:00', gap: true,
+      data: {
+        scene: 'fish', session_id: 'coastal-0123456789', revision: 104,
+        day_key: '2026-12-20', account_ref: 'acct-0123456789abcdef',
+        reason: 'finish', status: 'stopped', stats: { catches: 3 },
+      },
+    };
+    const data = JSON.stringify({ type: 'harvest-session-committed', payload });
+    sock.emit('message', { data });
+    expect(snapshot).toHaveBeenCalledWith(payload);
+    expect(journal).not.toHaveBeenCalled();
+    off();
+    sock.emit('message', { data });
+    sock.emit('message', { data: JSON.stringify({ type: 'fishing-stats-changed' }) });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(journal).toHaveBeenCalledTimes(1);
+    expect(radiant).not.toHaveBeenCalled();
+  });
+
   it('forwards structured agent events to every subscriber', async () => {
     const wsService = await import('@/services/wsService');
     const received: unknown[] = [];
