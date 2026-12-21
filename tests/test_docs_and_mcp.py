@@ -529,6 +529,53 @@ class McpRequestTests(unittest.TestCase):
 
 
 class McpProcessAndDeveloperGuardTests(unittest.TestCase):
+    def test_busy_host_blocks_config_changes_until_the_writer_exits(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "mxu-MaaPetit.json"
+            backups = Path(tmp) / "ai-backups"
+            task = {"id": "t", "taskName": "claim_mail", "enabled": True}
+            config.write_text(json.dumps({"instances": [{"name": "A", "tasks": [task]}]}), encoding="utf-8")
+            original = config.read_bytes()
+            request = {"method": "tools/call", "params": {
+                "name": "set_task_enabled", "arguments": {"page": "A", "task": "claim_mail", "enabled": False},
+            }}
+            with mock.patch.multiple(mcp_server, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True,
+                                     running=mock.Mock(return_value=False)):
+                lock = config.with_name("host.lock")
+                self.assertTrue(mcp_server.get_setup_status({})["can_write"])
+                self.assertFalse(lock.exists())
+                with lock.open("wb") as host:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(host.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(host, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    status = mcp_server.get_setup_status({})
+                    self.assertFalse(status["can_write"])
+                    self.assertEqual(status["pages"][0]["name"], "A")
+                    result = mcp_server.handle(request)
+                    self.assertTrue(result["isError"], result)
+                    self.assertEqual(config.read_bytes(), original)
+                    self.assertFalse(backups.exists())
+
+                self.assertTrue(mcp_server.get_setup_status({})["can_write"])
+                # A failed replacement must release the lock without hiding the I/O error.
+                def fail_replace(source, target):
+                    self.assertFalse(mcp_server.get_setup_status({})["can_write"])
+                    raise OSError("replace failed")
+
+                with mock.patch.object(os, "replace", side_effect=fail_replace):
+                    failed = mcp_server.handle(request)
+                    self.assertTrue(failed["isError"])
+                    self.assertIn("replace failed", failed["content"][0]["text"])
+                self.assertEqual(config.read_bytes(), original)
+                self.assertFalse(list(Path(tmp).glob(".mxu-ai-*")))
+                self.assertFalse(mcp_server.handle(request)["isError"])
+                self.assertFalse(mcp_server.read_json(config)["instances"][0]["tasks"][0]["enabled"])
+
     def test_linux_running_detects_maapetit_and_mxu_in_proc(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
@@ -584,8 +631,8 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                      mock.patch.object(mcp_server.sys, "platform", "linux"), \
                      mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
                      mock.patch.object(mcp_server, "_linux_running", lambda _orig=mcp_server._linux_running: _orig(proc)):
-                    with self.assertRaises(mcp_server.ToolError):
-                        mcp_server.writable_config()
+                    with self.assertRaisesRegex(mcp_server.ToolError, "正在运行"):
+                        mcp_server.set_task_enabled({"page": "A", "task": "claim_mail", "enabled": False})
 
         # Missing /proc fails closed
         self.assertTrue(mcp_server._linux_running(Path("/nonexistent_proc_dir_xyz")))

@@ -130,8 +130,26 @@ export function resolveFishIconName(rawName: string): string {
   return normalizeFishLookupName(rawName) || rawName.trim();
 }
 
-/**
- * Compute an upper Y-axis bound whose midpoint (`max / 2`) renders cleanly with
+/** Format a chart value with one decimal place (non-finite values become "0.0"). */
+export function formatChartDecimal(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(1) : '0.0';
+}
+
+/** Build a smooth cubic path through chart points (midpoint X control points). */
+export function buildSmoothChartPath(points: ReadonlyArray<{ x: number; y: number }>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const midX = ((p0.x + p1.x) / 2).toFixed(1);
+    d += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+/** Compute an upper Y-axis bound whose midpoint (`max / 2`) renders cleanly with
  * zero duplicate or rounded-away ticks for both small integers and decimal rates.
  */
 export function computeNiceAxisMax(rawMax: number, allowDecimal = false): number {

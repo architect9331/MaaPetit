@@ -505,7 +505,16 @@ def runtime_horizontal_scale(runtime: object) -> float:
     return clamp_hs(horizontal_scale_of(runtime))
 
 
-def score_catch_toast_frame(frame: Frame, *, horizontal_scale: float = 1.0) -> float:
+# Circular fish-icon badge in the left-side gain toast (x=22..64, y=390..432 in 1280x720).
+_TOAST_BADGE_CX = 43
+_TOAST_BADGE_CY = 411
+CATCH_TOAST_BOTTOM_BADGE_CY = _TOAST_BADGE_CY
+CATCH_TOAST_UPPER_BADGE_CY = 355
+
+
+def score_catch_toast_frame(
+    frame: Frame, *, center_y: int = CATCH_TOAST_BOTTOM_BADGE_CY, horizontal_scale: float = 1.0,
+) -> float:
     """Fast (<0.1ms), rarity-color-invariant score for the left-side fish gain toast (1280x720).
 
     The toast appears right as the fish is lifted out of the water (~1.7–2.1s *before*
@@ -521,8 +530,12 @@ def score_catch_toast_frame(frame: Frame, *, horizontal_scale: float = 1.0) -> f
     if h != 720 or w < 1280:
         return 0.0
 
-    # 1. Crisp left-aligned white text inside the toast text band (x=68..220, y=396..426).
-    inner = frame[396:426, 68:220]
+    cy = int(center_y)
+    if cy - 47 < 0 or cy + 47 > h:
+        return 0.0
+
+    # 1. Crisp left-aligned white text centered on this slot's badge.
+    inner = frame[cy - 15 : cy + 15, 68:220]
     hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
     white_mask = (hsv[:, :, 1] < 55) & (hsv[:, :, 2] > 205)
     white_px = int(white_mask.sum())
@@ -532,16 +545,16 @@ def score_catch_toast_frame(frame: Frame, *, horizontal_scale: float = 1.0) -> f
         return 0.0
 
     # 2. Dark translucent pill behind the text (either darker than above/below, or dark night bg).
-    pill_v = cv2.cvtColor(frame[388:434, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].astype(np.float32)
-    above_v = float(cv2.cvtColor(frame[364:384, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
-    below_v = float(cv2.cvtColor(frame[438:458, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
+    pill_v = cv2.cvtColor(frame[cy - 23 : cy + 23, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].astype(np.float32)
+    above_v = float(cv2.cvtColor(frame[cy - 47 : cy - 27, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
+    below_v = float(cv2.cvtColor(frame[cy + 27 : cy + 47, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
     pill_bg_v = float(np.percentile(pill_v, 45))
     dark_drop = max(0.0, 0.5 * (above_v + below_v) - pill_bg_v)
     if dark_drop < 10.0 and pill_bg_v > 75.0:
         return 0.0
 
-    # 3. Sharp circular fish-icon badge edge at x=22..64, y=390..432 (rarity-color-invariant).
-    icon_gray = cv2.cvtColor(frame[390:432, 22:64], cv2.COLOR_BGR2GRAY)
+    # 3. Sharp circular fish-icon badge edge (rarity-color-invariant).
+    icon_gray = cv2.cvtColor(frame[cy - 21 : cy + 21, 22:64], cv2.COLOR_BGR2GRAY)
     edge_px = int((cv2.Canny(icon_gray, 50, 140) > 0).sum())
     if edge_px < 60:
         return 0.0
@@ -549,11 +562,6 @@ def score_catch_toast_frame(frame: Frame, *, horizontal_scale: float = 1.0) -> f
     return float(min(white_px, 600)) * (1.0 + min(dark_drop, 80.0) / 40.0) + min(edge_px, 250) * 0.5
 
 
-# Circular fish-icon badge in the left-side gain toast (x=22..64, y=390..432 in 1280x720).
-_TOAST_BADGE_CX = 43
-_TOAST_BADGE_CY = 411
-CATCH_TOAST_BOTTOM_BADGE_CY = _TOAST_BADGE_CY
-CATCH_TOAST_UPPER_BADGE_CY = 355
 CATCH_TOAST_BOTTOM_ROW_MIN_Y = 382
 CATCH_TOAST_FRIEND_SUBLINE_MIN_OCR_SCORE = 0.35
 _TOAST_BADGE_R = 21
@@ -831,6 +839,17 @@ def filter_non_friend_toast_hits(
     return kept
 
 
+def _own_catch_toast(frame: Frame, horizontal_scale: float) -> tuple[float, int] | None:
+    """Prefer the bottom slot, then try the upper slot if a second toast displaced ours."""
+    # Restore the HUD geometry once for both slots and their friend-name checks.
+    hud = desquash_frame(frame, horizontal_scale)
+    for cy in (CATCH_TOAST_BOTTOM_BADGE_CY, CATCH_TOAST_UPPER_BADGE_CY):
+        score = score_catch_toast_frame(hud, center_y=cy)
+        if score > 0.0 and not is_friend_catch_toast(hud, center_y=cy):
+            return score, cy
+    return None
+
+
 def inspect_catch_toast_rarity(
     toast_frames: Sequence[Frame] = (),
     *,
@@ -839,16 +858,15 @@ def inspect_catch_toast_rarity(
     """Return `(rarity, median_bgr)` from the highest-scoring buffered self catch toast frame."""
     best_frame: Frame | None = None
     best_score = 0.0
+    best_cy = CATCH_TOAST_BOTTOM_BADGE_CY
     for frame in toast_frames:
-        if is_friend_catch_toast(frame, horizontal_scale=horizontal_scale):
-            continue
-        sc = score_catch_toast_frame(frame, horizontal_scale=horizontal_scale)
-        if sc > best_score:
-            best_score = sc
+        match = _own_catch_toast(frame, horizontal_scale)
+        if match is not None and match[0] > best_score:
+            best_score, best_cy = match
             best_frame = frame
     if best_frame is None:
         return (None, None)
-    return classify_catch_toast_rarity(best_frame, horizontal_scale=horizontal_scale)
+    return classify_catch_toast_rarity(best_frame, center_y=best_cy, horizontal_scale=horizontal_scale)
 
 
 def filter_catch_ocr_hits(
@@ -1299,6 +1317,9 @@ RED_TAP_INTERVAL_S = RED_HOLD_S + RED_RELEASE_S
 # Normal SDR sessions keep 100% pure continuous hold whenever no red line is present.
 HDR_HEARTBEAT_HOLD_S = 0.48
 HDR_HEARTBEAT_RELEASE_S = 0.045
+# A line break and a landed fish both return the idle HUD. Give the catch toast a
+# short grace window because it can appear after the first idle frame.
+CATCH_EVIDENCE_GRACE_S = 2.0
 # Minimum continuous hold before an entry-red flush fires (avoids double-flushing on 1-frame flicker).
 _RED_ENTRY_MIN_HOLD_S = 0.08
 _RED_EVENT_DEBOUNCE_S = 0.35
@@ -1314,7 +1335,7 @@ class BiteHit:
 
 @dataclass(frozen=True)
 class ReelResult:
-    outcome: str  # "caught" | "new_catch" | "timeout" | "focus_lost" | "stopped"
+    outcome: str  # "caught" | "new_catch" | "line_snapped" | "timeout" | "focus_lost" | "stopped"
     red_events: int
     used_background: bool
     dialogue_frame: Frame | None = None
@@ -2547,22 +2568,34 @@ class _ReelToastBuffer:
         self._recent: deque[tuple[float, Frame]] = deque()
         self._last_scan_at = -1e9
         self._last_recent_at = -1e9
+        self._suppress_initial_toast = False
+        self._detected = False
 
     @property
     def detected(self) -> bool:
-        return bool(self._scored)
+        # Landing evidence outlives the rolling OCR frame cache.
+        return self._detected
 
     def observe(self, img: Frame, ts: float) -> None:
-        if (ts - self._reel_start) < 0.35:
+        if ts - self._reel_start < 0.35:
+            # Only an early observation can establish a previous cast's toast.
+            # The first usable capture may arrive after this window.
+            self._suppress_initial_toast = _own_catch_toast(img, self._horizontal_scale) is not None
             return
         if (ts - self._last_scan_at) >= 0.14:
             self._last_scan_at = ts
             cutoff = ts - 4.5
             while self._scored and self._scored[0][0] < cutoff:
                 self._scored.popleft()
-            sc = score_catch_toast_frame(img, horizontal_scale=self._horizontal_scale)
-            if sc > 0.0 and not is_friend_catch_toast(img, horizontal_scale=self._horizontal_scale):
-                self._scored.append((ts, sc, img))
+            match = _own_catch_toast(img, self._horizontal_scale)
+            if match is None:
+                self._suppress_initial_toast = False
+            elif not self._suppress_initial_toast:
+                # Keep every sample: the first fade-in frame is rarely the best OCR frame.
+                self._detected = True
+                self._scored.append((ts, match[0], img))
+        if self._suppress_initial_toast:
+            return  # Never let a residual toast back in via the unscored fallback.
         if (ts - self._last_recent_at) >= 0.35:
             self._last_recent_at = ts
             cutoff_recent = ts - 3.8
@@ -2614,6 +2647,7 @@ def run_reel_loop(
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
     dismiss_blocking_popup: Callable[[Frame], bool] | None = None,
     check_network_disconnect: Callable[[Frame], ReelNetworkStatus | None] | None = None,
+    require_catch_evidence: bool = False,
     horizontal_scale: float = 1.0,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
@@ -2749,6 +2783,33 @@ def run_reel_loop(
             hold_started_at = now_fn()
         return ok
 
+    def _resolve_idle_return() -> None:
+        """With LMB released, distinguish a landed fish from a broken line."""
+        nonlocal outcome, dialogue_frame
+        if not require_catch_evidence or toast_buf.detected:
+            outcome = "caught"
+            return
+
+        deadline = now_fn() + CATCH_EVIDENCE_GRACE_S
+        while not is_stopped():
+            if now_fn() >= deadline:
+                outcome = "line_snapped"
+                return
+            if sleep_fn(0.05) is False or is_stopped():
+                break
+            chk = capture_frame()
+            if chk is None:
+                continue
+            _observe_toast(chk, now_fn())
+            if detect_dialogue is not None and detect_dialogue(chk) is not None:
+                outcome = "new_catch"
+                dialogue_frame = chk
+                return
+            if toast_buf.detected:
+                outcome = "caught"
+                return
+        outcome = "stopped"
+
     def _flush_and_rehold(release_s: float) -> bool:
         """Drop LMB for a crisp `release_s`, verify not back in idle/dialogue, then re-hold."""
         nonlocal outcome, dialogue_frame
@@ -2781,7 +2842,7 @@ def run_reel_loop(
                 dialogue_frame = chk
                 return False
             if hud_checkable and (now_fn() - reel_start) >= 0.80 and _is_idle_hud(vision, chk):
-                outcome = "caught"
+                _resolve_idle_return()
                 return False
         if not _can_drive() or not _hold(True):
             outcome = "focus_lost"
@@ -2867,7 +2928,7 @@ def run_reel_loop(
                     tab_visible_streak += 1
                     if tab_visible_streak >= 2:
                         _hold(False)
-                        outcome = "caught"
+                        _resolve_idle_return()
                         break
                 else:
                     tab_visible_streak = 0
@@ -3018,7 +3079,7 @@ def run_reel_loop(
                         # -> release and exit immediately instead of looping cast/retract.
                         if detect_reticle is not None and detect_reticle(frame) is not None:
                             _hold(False)
-                            outcome = "caught"
+                            _resolve_idle_return()
                             break
                         _emit_reel_hud(
                             "hdr_heartbeat",

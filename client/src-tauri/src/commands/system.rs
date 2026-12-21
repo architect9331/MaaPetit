@@ -4,6 +4,7 @@ use log::info;
 use std::sync::Arc;
 use tauri::{Manager, State};
 
+use maapetit_app::prepare::DesktopStartupQueue;
 use maapetit_core::{self as runtime, MouseHotkeyBinding, SystemInfo, WebView2DirInfo};
 use maapetit_maa::{EventBus, FailureNotice, MaaState};
 
@@ -18,6 +19,11 @@ fn listener(state: &Web) -> Option<(u16, bool)> {
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app_handle.hide();
+        let _ = app_handle.set_dock_visibility(false);
+    }
     super::mac_update::cancel_mac_update();
     if let Some(video) = app_handle.try_state::<super::task_video::VideoHub>() {
         video.shutdown();
@@ -49,8 +55,9 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     super::overlay::close(app_handle);
     // 托盘退出/重启显式带走悬浮小地图；隐藏主窗口到托盘的路径不会调用这里。
     super::minimap::shutdown(app_handle);
-    // 放在最后：正常退出期间锁必须一直有效，否则收尾那几百毫秒里的第二次启动会真的多开。
+    // 服务停止后再放锁。等待遥测期间的新启动不应被转交给即将退出的旧进程。
     release_single_instance_lock(app_handle);
+    maapetit_telemetry::on_app_exit();
 }
 
 /// 幂等释放单实例锁：普通退出与 `restart_app` 在 `cleanup_before_exit` 末尾调用；
@@ -132,6 +139,11 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
         let _ = app_handle;
         Err("此功能仅在 Windows 上可用".to_string())
     }
+}
+
+#[tauri::command]
+pub async fn directml_adapters() -> Result<Vec<runtime::directml::DirectmlAdapter>, String> {
+    runtime::directml::directml_adapters().await
 }
 
 /// 获取系统信息（携带 Tauri 桌面壳版本号）
@@ -245,6 +257,69 @@ pub fn is_autostart() -> bool {
 #[tauri::command]
 pub fn get_start_instance(target: State<'_, Option<Box<str>>>) -> Option<Box<str>> {
     target.inner().clone()
+}
+
+/// A WebView reload may restore selection, never replay an automatic launch.
+pub(crate) struct DesktopStartup {
+    queue: std::sync::Mutex<Option<DesktopStartupQueue>>,
+    claimed: std::sync::OnceLock<()>,
+}
+
+impl DesktopStartup {
+    pub(crate) fn split(
+        native: &mut Option<Box<str>>,
+        desktop_queue: impl FnOnce(&str) -> Option<DesktopStartupQueue>,
+    ) -> Self {
+        let queue = native.as_deref().and_then(desktop_queue);
+        if queue.is_some() {
+            *native = None;
+        }
+        Self {
+            queue: std::sync::Mutex::new(queue),
+            claimed: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn claim(&self, label: &str) -> Option<DesktopStartupQueue> {
+        if label != "main" || self.claimed.set(()).is_err() {
+            return None;
+        }
+        self.queue.lock().ok()?.clone()
+    }
+
+    /// Beginning and cancelling compete for the same one-shot handoff.
+    pub(super) fn take_claimed(&self, label: &str, id: &str) -> Option<DesktopStartupQueue> {
+        if label != "main" || self.claimed.get().is_none() {
+            return None;
+        }
+        self.queue.lock().ok()?.take_if(|q| q.instance_id == id)
+    }
+}
+
+#[tauri::command]
+pub fn claim_desktop_startup(
+    window: tauri::WebviewWindow,
+    startup: State<'_, DesktopStartup>,
+) -> Option<DesktopStartupQueue> {
+    startup.claim(window.label())
+}
+
+pub(crate) fn startup_finished(app: &tauri::AppHandle) {
+    if runtime::has_quit_after_run_flag() {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+pub fn cancel_desktop_startup(
+    window: tauri::WebviewWindow,
+    startup: State<'_, DesktopStartup>,
+    instance_id: String,
+) {
+    // Once the runner takes ownership it must finish reporting before exit.
+    if startup.take_claimed(window.label(), &instance_id).is_some() {
+        startup_finished(window.app_handle());
+    }
 }
 
 #[tauri::command]
@@ -423,6 +498,39 @@ pub fn revoke_session(web: State<'_, Web>, id: String) -> Result<(), String> {
 mod tests {
     use super::render_pairing_qr_data_url;
     use base64::Engine;
+
+    #[test]
+    fn only_main_can_claim_and_begin_the_deferred_instance_once() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data = tempfile::tempdir().unwrap();
+        let store = maapetit_config::AppConfigState::open(&root, data.path());
+        let mut snapshot = store.snapshot();
+        snapshot.value = std::sync::Arc::new(serde_json::json!({
+            "instances": [
+                {"id":"mixed", "tasks":[{"id":"a","taskName":"__MXU_SLEEP__","enabled":true}]},
+                {"id":"regular", "tasks":[{"id":"b","taskName":"claim_mail","enabled":true}]}
+            ]
+        }));
+        let load = |id: &str| maapetit_app::prepare::desktop_startup_queue(&store, &snapshot, id);
+        let mut native = Some("mixed".into());
+        let startup = super::DesktopStartup::split(&mut native, load);
+        assert!(native.is_none());
+        assert!(startup.take_claimed("main", "mixed").is_none());
+        assert!(startup.claim("overlay").is_none());
+        assert_eq!(startup.claim("main").unwrap().instance_id, "mixed");
+        assert!(startup.claim("main").is_none());
+        assert!(startup.take_claimed("overlay", "mixed").is_none());
+        assert!(startup.take_claimed("main", "other").is_none());
+        assert!(startup.take_claimed("main", "mixed").is_some());
+        assert!(startup.take_claimed("main", "mixed").is_none());
+        assert!(startup.claim("main").is_none());
+
+        let mut native = Some("regular".into());
+        let startup = super::DesktopStartup::split(&mut native, load);
+        assert_eq!(native.as_deref(), Some("regular"));
+        assert!(startup.claim("main").is_none());
+        assert!(startup.take_claimed("main", "regular").is_none());
+    }
 
     #[test]
     fn renders_offline_svg_for_valid_lan_pairing_url() {

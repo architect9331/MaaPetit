@@ -2,6 +2,12 @@
 
 CI selects checks by changed paths. Release packaging starts separately via `workflow_dispatch` on `main` or `release/*`.
 
+## Test Scope and Organization
+
+- **Prioritize high-risk behavior.** Check backward compatibility for `interface.json` and local configuration, MCP protocol compliance, UID masking in screenshots, and boundary values for pure algorithms and mathematical conversions. For a bug fix, reproduce the original failure with a minimal case and verify that it fails before the fix and passes afterward.
+- **Assert observable outcomes.** Avoid testing private `_helper` functions, internal fields, static copy, or styles solely to increase coverage. For example, check that the pixels in the UID area of the exported screenshot are black. Mock external dependencies only as needed and avoid mocking chains of internal calls. Assert call order only when the protocol requires it.
+- **Group cases by domain.** Extend an existing domain test file first. Avoid creating a small file for every PR. Combine cases that differ only in inputs and expected values with `pytest.mark.parametrize` or `it.each`. When adding a distinct domain or when a file grows unwieldy, split tests along clear domain boundaries.
+
 ## Local Verification Commands
 
 ### 1. Manifest, Lockfile & Syntax Gate

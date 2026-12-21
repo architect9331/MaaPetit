@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
-import { Check, ChevronRight, MapPin, X } from 'lucide-react';
+import { Check, ChevronRight, Map as MapIcon, MapPin, X } from 'lucide-react';
 import { CollectionCheck } from './handbook/CollectionCheck';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
@@ -26,17 +26,18 @@ import {
 } from '@/utils/handbookStarsea';
 import { DialogFrame } from './ui/DialogFrame';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
-import { Segmented } from './ui/Segmented';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import {
   HandbookCard,
   HandbookChoice,
+  HandbookLayoutToggle,
   HandbookLink,
   HandbookModal,
   HandbookProgressPill,
   HandbookSearch,
   HandbookSection,
+  HandbookViewButton,
   handbookControl,
   handbookGrid,
 } from './handbook/HandbookUI';
@@ -149,6 +150,26 @@ function starItemLabel(item: { 'zh-CN': string; 'zh-TW': string; en: string }, l
 
 const IDS = new Set(isletById.keys());
 type StarView = 'map' | 'grid' | 'list';
+
+/** 地图、网格、列表切换：和别的图鉴一样只显示图标，地图放在最前面 */
+function StarViewToggle({ value, withMap, onChange }: {
+  value: StarView;
+  withMap: boolean;
+  onChange: (view: StarView) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <HandbookLayoutToggle
+      value={value === 'map' ? null : value}
+      onChange={onChange}
+      leading={withMap && (
+        <HandbookViewButton label={t('handbook.map')} active={value === 'map'} onClick={() => onChange('map')}>
+          <MapIcon size={14} />
+        </HandbookViewButton>
+      )}
+    />
+  );
+}
 
 function starseaThumbClass(plus: boolean | undefined, highlighted: boolean) {
   if (highlighted) {
@@ -799,7 +820,6 @@ export function StarseaWorkbenchModal({
 
   if (isPage) {
     const regionTabs = [...regions.map((entry) => entry.id), 'encounter'];
-    const viewModes = map ? (['map', 'grid', 'list'] as const) : (['grid', 'list'] as const);
     const regionRailItems = regionTabs.map((id) => ({
       id,
       content: (
@@ -858,16 +878,13 @@ export function StarseaWorkbenchModal({
                     total: fullRegion.length,
                   })}
                 </span>
-                <Segmented
-                  semantic="toggle"
-                  size="sm"
-                  ariaLabel={t('handbook.layout')}
+                <StarViewToggle
                   value={effectiveView}
+                  withMap={!!map}
                   onChange={(id) => {
                     setView(id);
                     setSelected(null);
                   }}
-                  options={viewModes.map((id) => ({ value: id, label: t(`handbook.${id}`) }))}
                 />
               </div>
             </div>
@@ -1310,16 +1327,13 @@ export function StarseaWorkbenchModal({
                   setSelected(null);
                 }}
               />
-              <HandbookChoice
+              <StarViewToggle
                 value={effectiveView}
-                label={t('handbook.layout')}
+                withMap={!!map}
                 onChange={(next) => {
                   setView(next);
                   setSelected(null);
                 }}
-                options={(map ? (['map', 'grid', 'list'] as const) : (['grid', 'list'] as const)).map(
-                  (id) => ({ id, label: t(`handbook.${id}`) }),
-                )}
               />
             </div>
             <HandbookChoice

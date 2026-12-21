@@ -11,7 +11,7 @@ pub(super) struct Plan {
     event_at: Option<u64>,
     channels: HashMap<String, (u64, String)>,
     desktop: Option<NotificationConfig>,
-    weixin: Option<String>,
+    weixin: Option<NotificationConfig>,
 }
 
 #[derive(serde::Serialize)]
@@ -45,7 +45,7 @@ impl Plan {
         config: &AppConfigState,
         snapshot: &Snapshot,
         preference: Option<&'static str>,
-        weixin: impl FnOnce() -> Option<String>,
+        weixin: impl FnOnce() -> Option<NotificationConfig>,
     ) -> Option<Self> {
         let notification = notification(snapshot);
         if !allows(notification, preference) {
@@ -80,14 +80,15 @@ impl Plan {
                 id: channel_id(key),
                 kind: kind.clone(),
             })
-            .chain(self.desktop.iter().map(|target| Recipient {
-                id: target.id.clone(),
-                kind: target.kind.clone(),
-            }))
-            .chain(self.weixin.as_deref().map(|id| Recipient {
-                id: receipt_weixin_id(id),
-                kind: "clawbotLive".into(),
-            }))
+            .chain(
+                self.desktop
+                    .iter()
+                    .chain(&self.weixin)
+                    .map(|target| Recipient {
+                        id: target.id.clone(),
+                        kind: target.kind.clone(),
+                    }),
+            )
             .collect()
     }
 
@@ -109,7 +110,7 @@ impl Plan {
         self,
         config: &AppConfigState,
         snapshot: &Snapshot,
-        weixin: impl FnOnce() -> Option<String>,
+        weixin: impl FnOnce() -> Option<NotificationConfig>,
         current: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> Vec<Target> {
         if !self.enabled(snapshot) {
@@ -124,8 +125,11 @@ impl Plan {
                 Some((key, target))
             })
             .collect();
-        let binding = weixin().filter(|id| Some(id) == self.weixin.as_ref());
-        let desktop = self.desktop.clone().filter(maapetit_notification::desktop::current);
+        let binding = weixin().filter(|target| Some(target) == self.weixin.as_ref());
+        let desktop = self
+            .desktop
+            .clone()
+            .filter(maapetit_notification::desktop::current);
         let latest = config.snapshot();
         if !self.enabled(&latest) {
             return Vec::new();
@@ -139,14 +143,7 @@ impl Plan {
             .filter(|(key, _)| plan.unchanged(&latest, key))
             .map(|(key, target)| (Some(key), target))
             .chain(desktop.map(|target| (None, target)))
-            .chain(binding.and_then(|id| {
-                let target = serde_json::from_value(serde_json::json!({
-                    "type": "clawbotLive",
-                    "id": id,
-                }))
-                .ok()?;
-                Some((None, target))
-            }))
+            .chain(binding.map(|target| (None, target)))
             .map(|(key, target)| {
                 let plan = Arc::clone(&plan);
                 let current = Arc::clone(&current);
@@ -196,7 +193,9 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
     // Open with the original AAD first. The projected ID is only for receipts.
-    opened["id"] = Value::String(channel_id(id));
+    opened
+        .as_object_mut()?
+        .insert("id".into(), Value::String(channel_id(id)));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
 }
@@ -218,17 +217,18 @@ fn channel_id(key: &str) -> String {
     }
 }
 
-pub(super) fn receipt_weixin_id(handle: &str) -> String {
-    handle.split(':').next().unwrap_or_default().to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    // App tests can model receipt identity but cannot mint an automatic grant.
+    fn weixin_fixture(id: &str) -> NotificationConfig {
+        serde_json::from_value(json!({"id":id,"type":"clawbotLive"})).unwrap()
+    }
+
     #[test]
-    fn weixin_only_accepts_each_event_and_rejects_later_consent_generations() {
+    fn weixin_plans_preserve_opaque_ids_and_reject_missing_or_replaced_targets() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = AppConfigState::open(&root, &root);
         config
@@ -247,20 +247,30 @@ mod tests {
             Some("sendWhenComplete"),
             Some("sendWhenError"),
         ] {
-            let collect = |before: &str, after: &str| {
-                Plan::capture_with_weixin(&config, &snapshot, preference, || Some(before.into()))
-                    .unwrap()
-                    .resolve_with_weixin(&config, &snapshot, || Some(after.into()), |_| true)
+            let collect = |after: Option<&str>| {
+                let plan = Plan::capture_with_weixin(&config, &snapshot, preference, || {
+                    Some(weixin_fixture("bound:b"))
+                })
+                .unwrap();
+                assert_eq!(plan.recipients()[0].identity(), ("bound:b", "clawbotLive"));
+                plan.resolve_with_weixin(&config, &snapshot, || after.map(weixin_fixture), |_| true)
             };
-            let accepted = collect("bound-b:0", "bound-b:0");
+            let accepted = collect(Some("bound:b"));
             assert_eq!(accepted.len(), 1);
             assert_eq!(accepted[0].0.kind, "clawbotLive");
-            assert_eq!(receipt_weixin_id(&accepted[0].0.id), "bound-b");
-            assert!(collect("bound-a:0", "bound-b:0").is_empty());
-            assert!(collect("bound-a:0", "bound-a:2").is_empty());
+            assert_eq!(accepted[0].0.id, "bound:b");
+            assert!(collect(Some("bound:a")).is_empty());
+            assert!(collect(None).is_empty());
         }
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_channels_are_ineligible() {
+        for raw in [json!(42), json!("bad"), json!([]), Value::Null] {
+            assert!(channel("legacy:0", &raw, Some("MaaPetit")).is_none());
+        }
     }
 
     #[test]
@@ -318,6 +328,99 @@ mod tests {
         );
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mixed_grants_keep_the_original_recipients_but_only_submit_authorized_targets() {
+        use crate::delivery_history::{notification_delivery_history, track, Source};
+        use axum::{routing::post, Router};
+
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(root.path(), root.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let settings = json!({
+            "version":"1.0", "instances":[],
+            "settings":{"externalNotification":{
+                "delivery":{"enable":true},
+                "configs":[
+                    {"id":"private-qq","type":"qqBot","appId":"bot","appSecret":"private-secret","userOpenid":"private-user"},
+                    {"id":"private-max","type":"serverChanMax","sendKey":"scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3"},
+                    {"id":"private-hook","type":"customWebhook","url":url,"body":"{}"}
+                ]
+            }}
+        });
+        let rev = config.commit(0, settings.clone()).unwrap();
+        let mut plan = Plan::capture_with_weixin(&config, &config.snapshot(), None, || {
+            Some(weixin_fixture("private-wx"))
+        })
+        .unwrap();
+        // A test permit must never authorize automatic delivery. The actual desktop
+        // grant is exercised by the isolated host in tests/desktop.rs.
+        plan.desktop = Some(maapetit_notification::desktop::sample());
+        let recipients = plan.recipients();
+        assert!(recipients
+            .iter()
+            .any(|r| r.identity() == ("private-wx", "clawbotLive")));
+
+        // Restoring the original credentials must not revive an outstanding grant.
+        let mut rotated = settings.clone();
+        let channels = &mut rotated["settings"]["externalNotification"]["configs"];
+        channels[0]["appSecret"] = json!("private-replacement");
+        channels[1]["sendKey"] = json!("scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1");
+        let rev = config.commit(rev, rotated).unwrap();
+        config.commit(rev, settings).unwrap();
+        let targets = plan.resolve_with_weixin(
+            &config,
+            &config.snapshot(),
+            || Some(weixin_fixture("replacement-wx")),
+            |_| true,
+        );
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0.kind, "customWebhook");
+        assert_eq!(targets[0].0.url.as_deref(), Some(url.as_str()));
+
+        let router = Router::new().route("/", post(|| async { "ok" }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let request = uuid::Uuid::new_v4();
+        let results = track(
+            &config,
+            request,
+            Source::Shopping,
+            None,
+            recipients.iter().map(Recipient::identity),
+            crate::delivery::dispatch(targets, "private-title".into(), "private-body".into(), None),
+        )
+        .await;
+        server.abort();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].accepted());
+        let history = serde_json::to_value(notification_delivery_history(&config)).unwrap();
+        assert_eq!(history["tests"], json!([]));
+        let entry = &history["automatic"][0];
+        assert_eq!(entry["requestId"], request.to_string());
+        assert_eq!(entry["source"], "shopping");
+        let mut outcomes = entry["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["type"].as_str().unwrap(), c["status"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        outcomes.sort_unstable();
+        assert_eq!(
+            outcomes,
+            [
+                ("clawbotLive", "not_attempted"),
+                ("customWebhook", "accepted"),
+                ("qqBot", "not_attempted"),
+                ("serverChanMax", "not_attempted"),
+                ("systemNotification", "not_attempted"),
+            ]
+        );
+        let serialized = history.to_string();
+        for sensitive in ["private-", "scx-", "127.0.0.1"] {
+            assert!(!serialized.contains(sensitive));
+        }
     }
 
     #[tokio::test]

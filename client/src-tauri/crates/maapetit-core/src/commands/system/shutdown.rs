@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// 核心退出收尾（无 Tauri 依赖）：清理 Agent 子进程、关闭鼠标守护并刷新遥测。
+/// 核心退出收尾（无 Tauri 依赖）：清理 Agent 子进程并关闭鼠标守护。
+/// 遥测由宿主释放各自的服务和单实例锁后再收尾。
 ///
 /// 各子步骤均幂等，可安全在无头守护进程退出或桌面壳退出/重启中重复调用。
 pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
@@ -11,5 +12,4 @@ pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
     }
     #[cfg(windows)]
     maapetit_platform::shutdown_mouse_guard();
-    maapetit_telemetry::on_app_exit();
 }

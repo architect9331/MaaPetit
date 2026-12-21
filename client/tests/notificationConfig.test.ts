@@ -1,3 +1,4 @@
+import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
@@ -345,4 +346,11 @@ it('preserves the original IDs and excludes explicit duplicates across types', (
   const saved = serializeExternalNotificationSettings(loaded);
   expect(saved.configs.map(c => c.id)).toEqual(['', reserved, '__explicit__:' + reserved, 'dup', 'dup']);
   expect(saved.configs[0]).toMatchObject({ legacyChannelIndex: 0 });
+});
+
+it.each(preferences)('shares host preference defaults for $input', ({ input, expected }) => {
+  const settings = { externalNotification: { configs: [], delivery: input } } as unknown as AppSettings;
+  const { delivery } = loadExternalNotificationSettings(settings);
+  expect(delivery).toMatchObject(expected);
+  expect(delivery).not.toHaveProperty('futureFlag');
 });

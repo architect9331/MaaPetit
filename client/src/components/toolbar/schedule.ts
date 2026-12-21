@@ -1,3 +1,23 @@
+import type { Instance } from '@/types/interface';
+
+export interface SchedulePanelTarget {
+  instanceId: string;
+  /** Omitted for the list, null for explicit creation, otherwise the saved policy ID. */
+  editingPolicyId?: string | null;
+}
+
+/** Resolve against the latest configuration without retargeting an open editor. */
+export function resolveSchedulePanel(
+  instance: Pick<Instance, 'id' | 'schedulePolicies'> | null,
+  target: SchedulePanelTarget,
+) {
+  if (instance?.id !== target.instanceId) return null;
+  const policies = instance.schedulePolicies ?? [];
+  if (target.editingPolicyId == null) return { policies, existing: null };
+  const existing = policies.find((policy) => policy.id === target.editingPolicyId);
+  return existing ? { policies, existing } : null;
+}
+
 /** Compute the earliest upcoming HH:MM trigger across enabled schedule policies using local weekday & time. */
 export function computeNextScheduleLabel(
   policies: Array<{ enabled: boolean; weekdays: number[]; times?: string[] }> | undefined,

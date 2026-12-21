@@ -1,1 +1,0 @@
-- (消息通知) 新增 Server酱 Max 推送渠道，支持 SendKey 加密保存、测试通知与运行结果投递。 @6078HITHEDAY

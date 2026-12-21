@@ -464,7 +464,7 @@ mod delivery_history;
 pub use delivery_history::{notification_delivery_history, test_notification, DeliveryHistorySnapshot};
 mod subscription_notifications;
 pub use subscription_notifications::{
-    begin_subscription_notification, cancel_subscription_notification,
+    begin_star_order, begin_subscription_notification, cancel_subscription_notification,
     submit_subscription_notification, subscription_notification_available, SubscriptionKind,
     SubscriptionNotification,
 };
@@ -477,4 +477,7 @@ pub mod report;
 mod runner;
 pub mod bot;
 pub mod schedule;
-pub use runner::{begin_manual, begin_manual_until, shutdown, start_interactive, unattended};
+pub use runner::{
+    begin_desktop_startup, begin_manual, begin_manual_until, shutdown, start_interactive,
+    unattended,
+};
