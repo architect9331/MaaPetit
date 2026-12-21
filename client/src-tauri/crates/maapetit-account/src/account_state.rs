@@ -1,27 +1,22 @@
 //! UID-scoped journals shared with Python AccountState.
 use maapetit_storage::{get_app_data_dir, get_exe_directory, read_json};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::account_rules::valid_account_key;
 
-fn account_path(key: &str) -> Result<PathBuf, String> {
+/// An index entry alone cannot establish ownership of a game account.
+pub(super) fn read_role(root: &Path, key: &str) -> Result<Option<Value>, String> {
     if !valid_account_key(key) {
         return Err("账号 UID 无效。".into());
     }
-    Ok(get_app_data_dir()?
+    let path = root
         .join("config/accounts/CN")
-        .join(format!("{}.json", &key[3..])))
-}
-
-pub(super) fn read_role(key: &str) -> Result<Value, String> {
-    let path = account_path(key)?;
-    let value = read_json(&path)?.unwrap_or_else(|| {
-        json!({
-            "schema_version": 3, "scope": "game_account", "region": "CN", "uid": &key[3..],
-            "tasks": {}, "blessing": {}, "observations": {},
-        })
-    });
+        .join(format!("{}.json", &key[3..]));
+    if !path.try_exists().map_err(|_| "无法读取 UID 账号存档。")? {
+        return Ok(None);
+    }
+    let value = read_json(&path)?.ok_or("无法读取 UID 账号存档。")?;
     if value["schema_version"] != 3
         || value["uid"] != key[3..]
         || value["region"] != "CN"
@@ -32,7 +27,7 @@ pub(super) fn read_role(key: &str) -> Result<Value, String> {
     {
         return Err("UID 账号存档格式无效。".into());
     }
-    Ok(value)
+    Ok(Some(value))
 }
 
 fn read_account_state() -> Result<Value, String> {
@@ -41,12 +36,13 @@ fn read_account_state() -> Result<Value, String> {
     let key = index["active_game_account"]
         .as_str()
         .filter(|key| valid_account_key(key));
-    if let Some(key) = key {
-        if !account_path(key)?.is_file() {
-            return Err("当前 UID 的账号存档缺失，请恢复对应 JSON。".into());
+    let account = match key {
+        Some(key) => {
+            let role = read_role(&root, key)?.ok_or("当前 UID 的账号存档缺失，请恢复对应 JSON。")?;
+            Some(role)
         }
-    }
-    let account = key.map(read_role).transpose()?;
+        None => None,
+    };
     let legacy = if account.is_none() {
         read_json(&root.join("config/account_state.json"))?
     } else {

@@ -1,6 +1,7 @@
 //! Account journals, fishing history and redemption catalogs shared by both transports.
 mod account_rules;
 mod account_state;
+mod bot_stats;
 mod cuisine;
 mod fishing_report;
 mod fishing_stats;
@@ -12,11 +13,12 @@ mod sessions;
 mod stats_query;
 
 pub use account_state::{AlbumSyncError, get_account_state, read_album_sync};
+pub use bot_stats::{resolve_bot_stats_account, BotStatsAccount};
 pub use cuisine::{get_cuisine_record, update_cuisine_record};
 pub use fishing_report::{fishing_report_stats, fishing_report_totals};
 pub use fishing_stats::{
     build_fishing_stats_readonly, clear_fishing_stats, get_fishing_stats,
-    get_fishing_stats_readonly, island_fishing_keys,
+    get_bot_fishing_stats_readonly, get_fishing_stats_readonly, island_fishing_keys,
 };
 pub use harvest_stats::{
     build_harvest_stats_response, clear_harvest_stats, get_harvest_stats, island_harvest_session,

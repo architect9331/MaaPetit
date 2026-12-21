@@ -34,6 +34,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         task_video::task_recordings,
         task_video::task_recording_directory,
         core_bridge::get_fishing_stats,
+        core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
