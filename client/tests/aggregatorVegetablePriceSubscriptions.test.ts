@@ -321,10 +321,17 @@ it('keeps a price high after an uncertain send and restores the previous high af
     [{ id: 1, related_name: crop.crop, related_value: price }], now);
   saveAggregatorVegetablePriceSubscriptions([crop]);
   const first = prices(11);
+  let checks = 0;
+  const stale = vi.fn(async () => true);
+  expect(await persistVegetablePriceDispatch(first, 'stale', stale, () => ++checks === 1)).toBe(false);
+  expect(stale).not.toHaveBeenCalled();
+  expect(loadAggregatorVegetablePriceSubscriptions()[0].pendingRequestId).toBeUndefined();
   expect(first).toHaveLength(1);
   expect(await persistVegetablePriceDispatch(first, 'one', async () => 'unconfirmed')).toBe(true);
   expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
   expect(prices(11)).toHaveLength(0);
+  expect(findAggregatorVegetablePriceAlerts(loadAggregatorVegetablePriceSubscriptions(),
+    [{ id: 1, related_name: crop.crop, related_value: 11 }], now, 'gameta_us')).toHaveLength(1);
   const higher = prices(12);
   expect(higher).toHaveLength(1);
   expect(await persistVegetablePriceDispatch(higher, 'two', async () => false)).toBe(false);

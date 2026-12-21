@@ -181,13 +181,13 @@ def test_disabled_pickup_skips_wait_and_both_holds_but_checks_vitality(exhausted
 
 def test_pickup_probe_uses_last_existing_capture():
     runtime = Mock(stopped=False)
-    runtime.capture.side_effect = ['first', 'second']
+    runtime.capture.side_effect = ['prompt', 'first', 'second']
     frames = []
     with (patch.object(tc, '_hold_binding_timed'), patch.object(tc, '_has_vitality_exhausted_toast', return_value=False)):
         result = tc._pickup_after_chop(runtime, Mock(), Mock(ready=True), 1.0, 0, 'east', on_pickup_frame=frames.append)
     assert result[0] == 'ok'
     assert frames == ['second']
-    assert runtime.capture.call_count == 2
+    assert runtime.capture.call_count == 3
 
 
 @pytest.mark.parametrize('wait_ms', [0, 350, 500, 2000])

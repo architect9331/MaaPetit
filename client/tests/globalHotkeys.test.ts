@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { useAppHotkeys } from '@/hooks/app/useAppHotkeys';
+import type { AppBindings } from '@/hooks/app/useAppBindings';
+import { useAppStore } from '@/stores/appStore';
+import i18n from '@/i18n';
+import { makeWorkbenchDom, WorkbenchEvent } from './stubs/workbenchDom';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 
 const native = vi.hoisted(() => ({
@@ -10,7 +17,10 @@ const native = vi.hoisted(() => ({
 vi.mock('@tauri-apps/plugin-global-shortcut', () => native);
 vi.mock('@tauri-apps/api/core', () => native);
 vi.mock('@tauri-apps/api/event', () => native);
-vi.mock('@/utils/logger', () => ({ loggers: { app: { info: vi.fn(), error: vi.fn() } } }));
+vi.mock('@/utils/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/logger')>();
+  return { ...actual, loggers: { ...actual.loggers, app: { ...actual.loggers.app, info: vi.fn(), error: vi.fn() } } };
+});
 
 const defaults = { start: 'F10', stop: 'F11', toggleDialogue: 'F9' };
 let dispose: (() => void) | undefined;
@@ -19,6 +29,7 @@ afterEach(async () => {
   if (dispose) {
     const count = native.unregister.mock.calls.length;
     dispose();
+    dispose = undefined;
     await vi.waitFor(() => expect(native.unregister.mock.calls.length).toBeGreaterThan(count));
   }
   vi.clearAllMocks();
@@ -138,5 +149,100 @@ describe('global hotkeys', () => {
     expect(native.register.mock.calls.map(([combo]) => combo)).toEqual(['F10', 'F11', 'F9']);
     native.register.mock.calls[1][1]({ state: 'Pressed' });
     expect(trigger).toHaveBeenCalledWith('stop');
+  });
+});
+
+describe('focused desktop task shortcuts', () => {
+  const initialState = useAppStore.getState();
+  let root: Root;
+  let doc: ReturnType<typeof makeWorkbenchDom>['document'];
+  let events: string[];
+
+  beforeEach(async () => {
+    doc = makeWorkbenchDom().document;
+    Object.assign(doc.documentElement, { dataset: {} });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('window', Object.assign(doc.defaultView, { __TAURI__: {} }));
+    vi.stubGlobal('CustomEvent', class extends WorkbenchEvent {
+      readonly detail: unknown;
+      constructor(type: string, init: CustomEventInit) { super(type); this.detail = init.detail; }
+    });
+    events = [];
+    for (const type of ['mxu-start-tasks', 'mxu-stop-tasks']) {
+      doc.addEventListener(type, () => events.push(type));
+    }
+    const { createRoot } = await import('react-dom/client');
+    root = createRoot(doc.body.appendChild(doc.createElement('div')) as unknown as HTMLElement);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    useAppStore.setState(initialState, true);
+    vi.unstubAllGlobals();
+  });
+
+  function App() {
+    useAppHotkeys({ t: i18n.t } as AppBindings);
+    return null;
+  }
+
+  async function mount(globalEnabled = false, stopTasks = 'Ctrl+S') {
+    useAppStore.setState({
+      hotkeys: { startTasks: 'Ctrl+Shift+P', stopTasks, toggleDialogue: 'F9', globalEnabled },
+      minimapSettings: { ...initialState.minimapSettings, editHotkey: '' },
+    });
+    await act(async () => root.render(createElement(App)));
+  }
+
+  function press(key: string, options: Partial<KeyboardEvent> = {}, target = doc.body) {
+    const event = Object.assign(new WorkbenchEvent('keydown', key), { ctrlKey: true }, options);
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it('dispatches assigned Ctrl / Cmd shortcuts and still suppresses browser defaults', async () => {
+    await mount();
+    expect(press('p', { shiftKey: true })).toBe(true);
+    expect(press('s', { ctrlKey: false, metaKey: true })).toBe(true);
+    expect(press('d')).toBe(true);
+    expect(press('i', { shiftKey: true })).toBe(true);
+    expect(events).toEqual(['mxu-start-tasks', 'mxu-stop-tasks']);
+  });
+
+  it('falls back only for the key whose native registration failed', async () => {
+    native.register.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('already registered'));
+    await mount(true);
+    await vi.waitFor(() => expect(useAppStore.getState().globalHotkeyError?.combo).toBe('Ctrl+S'));
+    expect(press('p', { shiftKey: true })).toBe(true);
+    expect(press('s')).toBe(true);
+    expect(events).toEqual(['mxu-stop-tasks']);
+  });
+
+  it('leaves Ctrl+F to Settings search and restores the binding on the main page', async () => {
+    useAppStore.setState({ currentPage: 'settings' });
+    await mount(false, 'Ctrl+F');
+    expect(press('f')).toBe(true);
+    expect(events).toEqual([]);
+    useAppStore.setState({ currentPage: 'main' });
+    expect(press('f')).toBe(true);
+    expect(events).toEqual(['mxu-stop-tasks']);
+  });
+
+  it('keeps the existing Web behavior for browser combinations', async () => {
+    Reflect.deleteProperty(window, '__TAURI__');
+    await mount();
+    expect(press('s')).toBe(true);
+    expect(events).toEqual([]);
+  });
+
+  it('does not run a task for text input, held keys or an already consumed shortcut', async () => {
+    await mount();
+    const input = doc.body.appendChild(doc.createElement('input'));
+    expect(press('s', {}, input)).toBe(true);
+    expect(press('s', { repeat: true })).toBe(true);
+    expect(press('s', { defaultPrevented: true })).toBe(true);
+    expect(press('s', { isComposing: true })).toBe(true);
+    expect(events).toEqual([]);
   });
 });

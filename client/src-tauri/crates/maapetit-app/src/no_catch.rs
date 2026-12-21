@@ -16,27 +16,10 @@ struct TaskPreference {
 
 impl TaskPreference {
     fn enabled(&self, data: &serde_json::Value) -> bool {
-        use serde_json::Value;
-        fn unique<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
-            if id.is_empty() {
-                return None;
-            }
-            let mut matches = super::options::items(list).iter().filter(|v| v["id"] == id);
-            let first = matches.next()?;
-            matches.next().is_none().then_some(first)
-        }
-        let Some(instance) = unique(&data["instances"], &self.instance) else {
+        let Some(task) = maapetit_config::notification_task(data, &self.instance, &self.key) else {
             return false;
         };
-        let Some(task) = unique(&instance["tasks"], &self.key) else {
-            return false;
-        };
-        let name = match self.scene {
-            FishingScene::Coast => "fishing_coastal",
-            FishingScene::Pond => "fishing_inland_lake",
-            FishingScene::Bazaar => "fishing_bazaar_bridge",
-        };
-        task["taskName"] == name
+        task["taskName"] == self.scene.task_name()
             && task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true
     }
 }

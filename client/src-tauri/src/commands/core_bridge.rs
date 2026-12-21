@@ -20,7 +20,7 @@ use maapetit_maa::{
     MaaState, TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
 };
 use maapetit_notification::{
-    ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
+    weixin, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
     QqBindStartResult,
 };
 use maapetit_telemetry::{ControllerInfo, TelemetryInitConfig};
@@ -567,7 +567,30 @@ pub async fn maa_begin_manual(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    window: tauri::WebviewWindow,
+    desktop_startup: Option<bool>,
 ) -> Result<String, String> {
+    if desktop_startup == Some(true) {
+        let startup = window.state::<super::system::DesktopStartup>();
+        let expected = startup
+            .take_claimed(window.label(), &instance_id)
+            .ok_or("自动执行请求已过期")?;
+        if maapetit_app::prepare::desktop_startup_queue(&project, &project.snapshot(), &instance_id)
+            != Some(expected)
+        {
+            super::system::startup_finished(window.app_handle());
+            return Err("自动执行前配置已变化".into());
+        }
+        let app = window.app_handle().clone();
+        return maapetit_app::begin_desktop_startup(
+            &project,
+            events.inner().clone(),
+            &state,
+            instance_id,
+            move || super::system::startup_finished(&app),
+        )
+        .await;
+    }
     maapetit_app::begin_manual(&project, events.inner().clone(), &state, instance_id).await
 }
 
@@ -958,29 +981,48 @@ pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String>
     maapetit_maa::end_update_install(&state)
 }
 
-#[tauri::command]
-pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
-    maapetit_update::extract_zip(zip_path, dest_dir)
+/// 将更新安装期的磁盘 I/O（解压、文件替换、目录清理等）卸载到阻塞线程池，避免阻塞桌面主线程。
+async fn run_blocking_update<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("更新任务执行失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
-    maapetit_update::check_changes_json(extract_dir)
+pub async fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::extract_zip(zip_path, dest_dir)).await
 }
 
 #[tauri::command]
-pub fn move_file_to_old(file_path: String) -> Result<(), String> {
-    maapetit_update::move_file_to_old(file_path)
+pub async fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
+    run_blocking_update(move || maapetit_update::check_changes_json(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn apply_incremental_update(
+pub async fn move_file_to_old(file_path: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::move_file_to_old(file_path)).await
+}
+
+#[tauri::command]
+pub async fn apply_incremental_update(
     extract_dir: String,
     target_dir: String,
     deleted_files: Vec<String>,
     deleted_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
-    maapetit_update::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
+    run_blocking_update(move || {
+        maapetit_update::apply_incremental_update(
+            extract_dir,
+            target_dir,
+            deleted_files,
+            deleted_dirs,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -993,27 +1035,31 @@ pub async fn apply_project_patch(
 }
 
 #[tauri::command]
-pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
-    maapetit_update::apply_full_update(extract_dir, target_dir)
+pub async fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::apply_full_update(extract_dir, target_dir)).await
 }
 
 #[tauri::command]
-pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_extract_dir(extract_dir)
+pub async fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_extract_dir(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn fallback_update(
+pub async fn fallback_update(
     extract_dir: String,
     target_dir: String,
     new_version: String,
 ) -> Result<String, String> {
-    maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    run_blocking_update(move || {
+        maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_update_artifacts(target_dir, cache_dir)
+pub async fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_update_artifacts(target_dir, cache_dir))
+        .await
 }
 
 // ============================================================================
@@ -1101,13 +1147,13 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // Notifications
 // ============================================================================
 
-fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
+fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), weixin::Fault> {
     require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
 }
 
-fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
+fn require_weixin_access(label: &str, live: bool) -> Result<(), weixin::Fault> {
     if label != "main" || !live {
-        return Err("仅桌面主窗口可使用微信直连");
+        return Err(weixin::Fault::DesktopOnly);
     }
     Ok(())
 }
@@ -1120,7 +1166,7 @@ fn check_notification_window(
         return Err("Desktop command required");
     }
     if configs.iter().any(|c| c.kind == "clawbotLive") {
-        check_weixin(window)?;
+        check_weixin(window).map_err(weixin::Fault::hint)?;
     }
     Ok(())
 }
@@ -1136,9 +1182,9 @@ fn weixin_requires_main_window_and_rejects_lab() {
 pub async fn wx_start(
     window: tauri::WebviewWindow,
     replace_id: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::start(replace_id).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::start(replace_id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1146,41 +1192,41 @@ pub async fn wx_poll(
     window: tauri::WebviewWindow,
     id: String,
     pin: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::poll(id, pin).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::poll(id, pin).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::confirm(id).await
+pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::confirm(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::clear(id).await
+pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::clear(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, Value> {
     use tauri::{Emitter, Manager};
-    check_weixin(&window)?;
-    maapetit_notification::weixin::observe(|| {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::observe(|| {
         let handle = window.app_handle().clone();
         let label = window.label().to_owned();
         move |value| {
             let _ = handle.emit_to(label.as_str(), "wx-session", value);
         }
     });
-    maapetit_notification::weixin::snapshot()
+    weixin::snapshot().map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::restore().await
+pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::restore().await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1188,15 +1234,15 @@ pub async fn wx_set_automatic(
     window: tauri::WebviewWindow,
     id: String,
     enabled: bool,
-) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::set_automatic(id, enabled).await
+) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::set_automatic(id, enabled).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::unlink().await
+pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::unlink().await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1500,8 +1546,11 @@ pub async fn begin_subscription_notification(
         return Ok(None);
     }
     let config = Arc::clone(state.inner());
-    tokio::task::spawn_blocking(move || {
-        maapetit_app::begin_subscription_notification(&config, kind)
+    let star = (kind == maapetit_app::SubscriptionKind::StarOrder)
+        .then(super::overlay::star_order::claim);
+    tokio::task::spawn_blocking(move || match star {
+        Some(grant) => maapetit_app::begin_star_order(&config, grant?),
+        None => maapetit_app::begin_subscription_notification(&config, kind),
     })
     .await
     .map_err(|_| "Subscription preparation failed")

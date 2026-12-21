@@ -174,7 +174,7 @@ mod tests {
             target: ReplyTarget::Weixin {
                 binding_id: "binding".into(),
                 context_token: "context".into(),
-                auth_epoch: 0,
+                grant: crate::bot::auth::Grant::weixin(&maapetit_config::Snapshot::default()),
             },
             created_at,
         }

@@ -23,7 +23,7 @@ import numpy as np
 from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_onnx_net, _net_backend_name, _net_ready
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame, MaskBool
-from maapetit.agent.ort_ctypes import OrtCtypesSession
+from maapetit.agent.ort_ctypes import DmlCacheKey, OrtCtypesSession
 from maapetit.agent.tree_chopping_vision import build_player_sprite_mask
 
 INLAND_SEG_MODEL_PATH = RESOURCE / "model" / "inland" / "inland_seg.onnx"
@@ -447,7 +447,7 @@ class InlandSegmenterAI:
         )
 
 
-_inland_seg_singletons: dict[str, dict[bool, InlandSegmenterAI | None]] = {key: {} for key in INLAND_LINE_MODEL_KEYS}
+_inland_seg_singletons: dict[str, dict[DmlCacheKey, InlandSegmenterAI | None]] = {key: {} for key in INLAND_LINE_MODEL_KEYS}
 
 
 def get_inland_segmenter(model: str = DEFAULT_INLAND_LINE_MODEL) -> InlandSegmenterAI | None:

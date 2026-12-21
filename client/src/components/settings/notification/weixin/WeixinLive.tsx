@@ -8,22 +8,14 @@ import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
+import { bindingPollMessage } from '@/utils/weixinProtocol';
 import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
 
 type Step = 'idle' | 'starting' | 'wait' | 'scaned' | 'pin' | 'context' | 'verify';
-type Poll = { stage: Step; challenge?: string; note?: string };
-const contextWaitingNotes = new Set([
-  '仍在等待微信消息，无需重新扫码。',
-  '网络暂时中断，正在重试接收。',
-]);
+type Poll = { stage: Step; challenge?: string; note?: string; noteCode?: string | null };
 
-export function bindingPollMessage(stage: Step, note?: string): '' | 'retry' | 'wrongChat' {
-  if (!note) return '';
-  if (stage === 'context' && !contextWaitingNotes.has(note)) return 'wrongChat';
-  return 'retry';
-}
 const button = 'mp-btn mp-btn-sm';
 const primary = button + ' mp-btn-primary';
 const input = 'w-full rounded-lg border border-border-strong bg-bg-elevated p-2 text-sm';
@@ -240,7 +232,7 @@ function BindingSteps({ saving, replaceId, onCancel }: { saving: boolean; replac
         setStage(next.stage);
         if (next.stage !== 'wait' && next.stage !== 'scaned') setImage('');
         setChallenge(next.challenge ?? '');
-        setMessage(bindingPollMessage(next.stage, next.note));
+        setMessage(bindingPollMessage(next.stage, next.note, next.noteCode));
         if (next.stage === 'pin' || next.stage === 'verify') return;
         await new Promise(resolve => setTimeout(resolve, 1500));
       }

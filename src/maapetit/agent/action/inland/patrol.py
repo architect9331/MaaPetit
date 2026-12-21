@@ -260,6 +260,22 @@ class _ContinuousLinePatrol:
         # or calibrated one-shot corner turns.
         self.legacy_white_line: bool = False
 
+    def configure_route(
+        self,
+        *,
+        water_edge_mode: bool,
+        legacy_white_line: bool,
+        inner_bank: InnerBankRoute | None,
+    ) -> None:
+        """Set the route mode and initial bank route; call once before the first step."""
+        self.water_edge_mode = water_edge_mode
+        self.legacy_white_line = legacy_white_line
+        self.inner_bank = inner_bank
+
+    def seed_cam_calibration(self, px_per_deg: float) -> None:
+        """Seed the camera calibration with a saved turn rate; replaces any samples learned so far."""
+        self._cam_px_per_deg_samples = [px_per_deg] * CAM_CALIBRATION_MIN_SAMPLES
+
     @property
     def grid_steps(self) -> int:
         return int(round(self.walk_seconds / STEP_UNIT_S))

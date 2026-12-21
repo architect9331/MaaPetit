@@ -4,6 +4,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
+import { onConnectionStatus } from '@/services/wsService';
+import { fishingInstance } from '@/hooks/useFishingOverlaySync';
+import { findRunLedger, runSession, sameSnapshot, scheduleSettlement, withReadTimeout } from '@/utils/harvestSnapshot';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { useStatsTab } from '@/hooks/useStatsTab';
@@ -25,6 +28,7 @@ import {
   Fish,
   Gauge,
   RefreshCw,
+  RotateCcw,
   Shell,
   Sparkles,
   Trash2,
@@ -32,7 +36,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
-import { petitServerDayKey } from '@/stores/accountStateStore';
+import { gameDay, petitServerDayKey } from '@/stores/accountStateStore';
 import { HelpTip } from './ui/HelpTip';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useOptionalShell } from '@/components/shell/ShellContext';
@@ -41,12 +45,24 @@ import { isTauri } from '@/utils/paths';
 import { calculateCatchRatePct } from '@/utils/fishingStats';
 import { matchesPinyinText } from '@/utils/pinyinSearch';
 import { matchesHandbookQuery } from '@/utils/handbook';
-import { findFishCreatureId, localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { aggregateHourlyFromDays, buildHourlySeries } from '@/utils/fishingDashboard';
 import { FishAvatar } from './fishing/FishAvatar';
 import { FishingEmptyIllustration, RarityStarPill } from './fishing/FishingCuteDecor';
+import { FishingLocationFilterBar } from './fishing/FishingLocationFilterBar';
 import { FishingQualityDonutCard } from './fishing/FishingQualityDonutCard';
 import { FishingTrendChart } from './fishing/FishingTrendChartCard';
+import {
+  countUnclassifiedSpecies,
+  DEFAULT_FISH_LOCATION_FILTER,
+  formatFishLocationTag,
+  getFishHabitatInfo,
+  isFishLocationFiltered,
+  matchesFishLocation,
+  resolveFishCreatureId,
+  summarizeWaterSpeciesRarity,
+  type FishLocationFilter,
+} from '@/utils/fishingSpeciesHabitat';
 import {
   calcCatchesPerHour,
   FishingReportPanel,
@@ -108,9 +124,15 @@ interface SpeciesFilters {
   query: string;
   sort: 'count' | 'rarity' | 'recent';
   rarity: SpeciesRarityFilter;
+  location: FishLocationFilter;
 }
 
-const defaultFilters: SpeciesFilters = { query: '', sort: 'count', rarity: 'all' };
+const defaultFilters: SpeciesFilters = {
+  query: '',
+  sort: 'count',
+  rarity: 'all',
+  location: DEFAULT_FISH_LOCATION_FILTER,
+};
 
 const CreatureWorkbenchModal = lazy(async () => {
   const module = await import('./CreatureWorkbenchModal');
@@ -136,13 +158,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const shell = useOptionalShell();
   const isDesktopShell = Boolean(shell);
   const tauriRuntime = isTauri();
-  const todayKey = petitServerDayKey();
+  const [todayKey, setTodayKey] = useState(() => petitServerDayKey());
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const multiAccountStats = useAppStore((state) => state.multiAccountStats ?? true);
   const multiAccountStatsRef = useRef(multiAccountStats);
   multiAccountStatsRef.current = multiAccountStats;
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
+  const taskRun = useAppStore(state => state.instances.some(inst => inst.isRunning)
+    ? fishingInstance(state)?.activeRunId : undefined);
+  const residentRun = useExplorationStore(state => state.enabled && state.status === 'running' ? state.runId : undefined);
 
   const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
   const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
@@ -158,6 +183,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [revealUid, setRevealUid] = useState(false);
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
+  const manualAccountRef = useRef(false);
+  const previousDay = useRef(todayKey);
+  useEffect(() => {
+    const last = previousDay.current;
+    previousDay.current = todayKey;
+    if (last !== todayKey && selectedDay === last) {
+      setSelectedDay(todayKey);
+      setMonthKey(todayKey.slice(0, 7));
+    }
+  }, [todayKey, selectedDay]);
   const requestSeqRef = useRef(0);
 
   const [loading, setLoading] = useState(true);
@@ -168,13 +203,19 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [filters, setFilters] = useState<Record<StatsReportKind, SpeciesFilters>>({
     fish: defaultFilters, shore: defaultFilters, insect: defaultFilters,
   });
-  const { query: speciesQuery, sort: speciesSort, rarity: speciesRarityFilter } = filters[reportKind];
+  const {
+    query: speciesQuery,
+    sort: speciesSort,
+    rarity: speciesRarityFilter,
+    location: fishLocationFilter,
+  } = filters[reportKind];
   const updateFilters = (patch: Partial<SpeciesFilters>) => {
     setFilters(prev => ({ ...prev, [reportKind]: { ...prev[reportKind], ...patch } }));
   };
   const setSpeciesQuery = (query: string) => updateFilters({ query });
   const setSpeciesSort = (sort: SpeciesFilters['sort']) => updateFilters({ sort });
   const setSpeciesRarityFilter = (rarity: SpeciesRarityFilter) => updateFilters({ rarity });
+  const setFishLocationFilter = (location: FishLocationFilter) => updateFilters({ location });
   const [overviewHourlyMetric, setOverviewHourlyMetric] = useState<'catches' | 'rate'>('catches');
   const [previewCreatureId, setPreviewCreatureId] = useState<string | null>(null);
   const { t, i18n } = useTranslation();
@@ -189,19 +230,38 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     saveFishingProfitSettings(next);
   }, []);
 
-  const fetchStatsByKey = useCallback(async (accountKey: string | null) => {
-    return query<FishingStatsResponse>('get_fishing_stats', buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey });
+  const liveRun = taskRun ?? residentRun;
+  const liveRunRef = useRef({ run: liveRun, taskRun });
+  liveRunRef.current = { run: liveRun, taskRun };
+
+  const fetchStatsByKey = useCallback(async (accountKey: string | null, candidate = false) => {
+    return withReadTimeout(query<FishingStatsResponse>(
+      candidate ? 'get_fishing_stats_readonly' : 'get_fishing_stats',
+      buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey },
+    ));
   }, []);
 
   const fetchHarvestStatsByKey = useCallback(async (accountKey: string | null) => {
-    return query<HarvestStatsResponse>('get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey), { accountKey });
+    return withReadTimeout(query<HarvestStatsResponse>(
+      'get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey), { accountKey },
+    ));
   }, []);
 
   const foregroundLoadSeqRef = useRef(0);
-
+  // Background notifications never supersede a read, account switch or mutation.
+  // Only the latest explicit operation may drain the single pending refresh.
+  const background = useRef({ busy: false, pending: false });
   const loadStats = useCallback(
-    async (silent = false, targetAccountKey?: string | null) => {
+    async function load(silent = false, targetAccountKey?: string | null): Promise<void> {
+      const queue = background.current;
+      if (silent && targetAccountKey === undefined && queue.busy) {
+        queue.pending = true;
+        return;
+      }
+      queue.busy = true;
+      queue.pending = false;
       const seq = ++requestSeqRef.current;
+      const owner = liveRunRef.current.run;
       const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
       try {
@@ -211,16 +271,34 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           fetchStatsByKey(requestedKey),
           fetchHarvestStatsByKey(requestedKey),
         ]);
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
 
         let fishRes = fishSettled.status === 'fulfilled' ? fishSettled.value : null;
         let harvestRes = harvestSettled.status === 'fulfilled' ? harvestSettled.value : null;
 
+        if (!fishRes && !harvestRes) {
+          if (fishSettled.status === 'rejected') setError(String(fishSettled.reason));
+          if (harvestSettled.status === 'rejected') setHarvestError(String(harvestSettled.reason));
+          return;
+        }
         const mergedAccounts = mergeStatsAccounts(fishRes?.accounts, harvestRes?.accounts);
         const effectiveMultiAccount = multiAccountStatsRef.current;
+        const explicit = manualAccountRef.current || targetAccountKey !== undefined;
+        const { run: runId, taskRun: activeTask } = liveRunRef.current;
+        const day = petitServerDayKey();
+        if (!explicit && effectiveMultiAccount && fishRes && runId && activeTask) {
+          const valid = () => seq === requestSeqRef.current && runId === liveRunRef.current.run;
+          const owned = await withReadTimeout(findRunLedger(fishRes, key => fetchStatsByKey(key, true),
+            response => runSession(response.stats.days[day]?.sessions, runId)?.status === 'running', valid));
+          if (!valid()) return;
+          // Desktop candidate reads return only the requested account.
+          if (owned && owned !== fishRes) fishRes = { ...owned, accounts: fishRes.accounts };
+        }
+        const activeFish = activeTask && runSession(fishRes?.stats.days[day]?.sessions, activeTask);
         const preferredKey = resolvePreferredAccountKey(
           mergedAccounts,
-          requestedKey,
+          explicit || !fishRes || !harvestRes ? requestedKey :
+            (activeFish && activeFish.status === 'running' ? fishRes.selected_key : null),
           fishRes?.selected_key ?? harvestRes?.selected_key,
           effectiveMultiAccount,
         );
@@ -232,33 +310,47 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             refetchFish ? fetchStatsByKey(preferredKey) : Promise.resolve(fishRes),
             refetchHarvest ? fetchHarvestStatsByKey(preferredKey) : Promise.resolve(harvestRes),
           ]);
-          if (seq !== requestSeqRef.current) return;
-          if (fishRetry.status === 'fulfilled' && fishRetry.value) fishRes = fishRetry.value;
-          if (harvestRetry.status === 'fulfilled' && harvestRetry.value) harvestRes = harvestRetry.value;
+          if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
+          fishRes = fishRetry.status === 'fulfilled' ? fishRetry.value : null;
+          harvestRes = harvestRetry.status === 'fulfilled' ? harvestRetry.value : null;
+          if (fishRetry.status === 'rejected') setError(String(fishRetry.reason));
+          if (harvestRetry.status === 'rejected') setHarvestError(String(harvestRetry.reason));
+          if (fishRes?.selected_key !== preferredKey && harvestRes?.selected_key !== preferredKey) {
+            return;
+          }
         }
 
-        const resolvedKey = fishRes?.selected_key ?? harvestRes?.selected_key ?? preferredKey;
+        const resolvedKey = preferredKey;
+        if (fishRes?.selected_key !== resolvedKey) fishRes = null;
+        if (harvestRes?.selected_key !== resolvedKey) harvestRes = null;
+        if (resolvedKey !== requestedKey) manualAccountRef.current = false;
         selectedAccountKeyRef.current = resolvedKey;
         setSelectedAccountKey(resolvedKey);
 
         if (fishRes) {
-          setData(fishRes);
+          setData(prev => sameSnapshot(prev, fishRes) ? prev : fishRes);
           setError('');
-        } else if (fishSettled.status === 'rejected') {
-          setError(String(fishSettled.reason));
+        } else {
+          setData(prev => prev?.selected_key === resolvedKey ? prev : null);
+          if (fishSettled.status === 'rejected') setError(String(fishSettled.reason));
         }
         if (harvestRes) {
-          setHarvestData(harvestRes);
+          setHarvestData(prev => sameSnapshot(prev, harvestRes) ? prev : harvestRes);
           setHarvestError('');
-        } else if (harvestSettled.status === 'rejected') {
-          setHarvestError(String(harvestSettled.reason));
+        } else {
+          setHarvestData(prev => prev?.selected_key === resolvedKey ? prev : null);
+          if (harvestSettled.status === 'rejected') setHarvestError(String(harvestSettled.reason));
         }
       } catch (err) {
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current || owner !== liveRunRef.current.run) return;
         setError(String(err));
       } finally {
         if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
           setLoading(false);
+        }
+        if (seq === requestSeqRef.current) {
+          queue.busy = false;
+          if (queue.pending) void load(true);
         }
       }
     },
@@ -269,6 +361,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     (nextKey: string) => {
       setPendingClearTarget(null);
       setPendingRemoveUidTarget(null);
+      manualAccountRef.current = true;
+      setData(null);
+      setHarvestData(null);
       selectedAccountKeyRef.current = nextKey;
       setSelectedAccountKey(nextKey);
       // 只记录用户显式选择，加载时自动解析的账号不作为 Bot 的持久回退。
@@ -278,9 +373,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [loadStats],
   );
 
+  const finishMutation = useCallback((seq: number) => {
+    if (seq !== requestSeqRef.current) return;
+    setLoading(false);
+    background.current.busy = false;
+    if (background.current.pending) void loadStats(true);
+  }, [loadStats]);
+
   const handleRemoveUid = useCallback(
     async (target: RemovableUidTarget) => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setRemovingUid(true);
       try {
         const res = await command<{
@@ -318,18 +421,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.removeUidFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setRemovingUid(false);
       }
     },
-    [loadStats, t],
+    [finishMutation, loadStats, t],
   );
 
   const handleClear = useCallback(
     async (target: FishingClearTarget, targetReportKind: StatsReportKind = 'fish') => {
       const seq = ++requestSeqRef.current;
+      background.current.busy = true;
       setClearing(true);
       try {
         if (targetReportKind === 'fish') {
@@ -368,26 +470,39 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(t('stats.page.toast.clearFailed', { error: String(err) }));
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+        finishMutation(seq);
         setClearing(false);
       }
     },
-    [t],
+    [finishMutation, t],
   );
 
   useEffect(() => {
+    let disposed = false;
     void loadStats();
-    const refresh = () => void loadStats(true);
+    const refresh = () => { if (!disposed) void loadStats(true); };
     const fishing = watchJournal('fishing-stats-changed', refresh);
     const harvest = watchJournal('harvest-stats-changed', refresh);
-    return () => { fishing(); harvest(); };
-  }, [loadStats]);
+    // The WebSocket immediately replays its current status on subscription.
+    let offline = false;
+    const reconnect = tauriRuntime ? undefined : onConnectionStatus(connected => {
+      if (connected && offline) refresh();
+      offline = !connected;
+    });
+    return () => {
+      disposed = true;
+      requestSeqRef.current++;
+      background.current = { busy: false, pending: false };
+      fishing();
+      harvest();
+      reconnect?.();
+    };
+  }, [loadStats, tauriRuntime]);
 
   useEffect(() => {
     if (prevMultiAccountStatsRef.current === multiAccountStats) return;
     prevMultiAccountStatsRef.current = multiAccountStats;
+    manualAccountRef.current = false;
     const targetKey = multiAccountStats ? null : 'default';
     if (targetKey === null) rememberSelectedFishingAccountKey(null);
     selectedAccountKeyRef.current = targetKey;
@@ -395,15 +510,49 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     void loadStats(false, targetKey);
   }, [loadStats, multiAccountStats]);
 
-  // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
+  // An unchanged ledger may skip every React update, including across 06:00.
   useEffect(() => {
-    if (!liveActive) return;
-    const timer = window.setInterval(() => {
-      void loadStats(true);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [liveActive, loadStats]);
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleReset() {
+      const shifted = gameDay();
+      const now = shifted.getTime();
+      const next = shifted.setUTCHours(24, 0, 0, 0) - now;
+      timer = setTimeout(() => {
+        const day = petitServerDayKey();
+        if (day === todayKey) {
+          // Early timer or wall-clock adjustment: no state change will re-arm the effect.
+          scheduleReset();
+          return;
+        }
+        setTodayKey(day);
+        void loadStats(true);
+      }, next);
+    }
+    scheduleReset();
+    return () => clearTimeout(timer);
+  }, [todayKey, loadStats]);
 
+  // Let the existing journal queue merge stop retries, polls and commits.
+  const previousLive = useRef({ active: liveActive, run: liveRun });
+  useEffect(() => {
+    const previous = previousLive.current;
+    previousLive.current = { active: liveActive, run: liveRun };
+    const refresh = () => void loadStats(true);
+    const stopped = (previous.active && !liveActive) || (previous.run && !liveRun);
+    if (previous.active !== liveActive || previous.run !== liveRun) refresh();
+    const cancel = stopped ? scheduleSettlement(refresh) : undefined;
+    const timer = liveActive ? window.setInterval(() => {
+      if (!background.current.busy) refresh();
+    }, 5000) : undefined;
+    return () => {
+      cancel?.();
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [liveActive, liveRun, loadStats]);
+
+  const reportRun = manualAccountRef.current ? undefined : taskRun ?? (
+    residentRun && runSession(data?.stats.days[todayKey]?.sessions, residentRun) ? residentRun : undefined
+  );
   const totals = data?.stats?.totals;
   const totalCatches = totals?.total_catches ?? 0;
   const totalCasts = totals?.total_casts ?? 0;
@@ -451,9 +600,27 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     };
   }, [allSpeciesRows, totals?.total_gold_rarity_catches, totals?.total_purple_catches]);
 
+  const unclassifiedOverviewCount = useMemo(
+    () => countUnclassifiedSpecies(allSpeciesRows.map((item) => item.name)),
+    [allSpeciesRows],
+  );
+
+  const waterScopedSpeciesRows = useMemo(
+    () =>
+      isFishLocationFiltered(fishLocationFilter)
+        ? allSpeciesRows.filter((item) => matchesFishLocation(item.name, fishLocationFilter))
+        : allSpeciesRows,
+    [allSpeciesRows, fishLocationFilter],
+  );
+
+  const waterRaritySummary = useMemo(
+    () => summarizeWaterSpeciesRarity(waterScopedSpeciesRows),
+    [waterScopedSpeciesRows],
+  );
+
   const speciesRows = useMemo(() => {
     const query = speciesQuery.trim().toLowerCase();
-    const filtered = allSpeciesRows.filter((item) => {
+    const filtered = waterScopedSpeciesRows.filter((item) => {
       if (speciesRarityFilter === 'rare' && item.rarity === 'normal') return false;
       if (speciesRarityFilter === 'gold' && item.rarity !== 'gold') return false;
       if (speciesRarityFilter === 'purple' && item.rarity !== 'purple') return false;
@@ -479,12 +646,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       }
       return b.count - a.count || a.name.localeCompare(b.name, lang);
     });
-  }, [allSpeciesRows, lang, speciesQuery, speciesRarityFilter, speciesSort]);
+  }, [lang, speciesQuery, speciesRarityFilter, speciesSort, waterScopedSpeciesRows]);
 
   const namedTotal = useMemo(
     () => Object.values(totals?.fish ?? {}).reduce((sum, item) => sum + (item.count ?? 0), 0),
     [totals?.fish],
   );
+
+  const overviewShareDenominator = waterRaritySummary.totalCatches;
 
   const overviewNormalQuality = Math.max(
     0,
@@ -926,6 +1095,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             <FishingReportPanel
               key={activeAccountKey}
               data={data}
+              runId={reportRun}
               expectedAccountKey={activeAccountKey}
               loading={loading}
               error={error}
@@ -1193,13 +1363,40 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                     </div>
                   </div>
 
+                  {(allSpeciesRows.length > 0 || isFishLocationFiltered(fishLocationFilter)) && (
+                    <div className="border-b border-border bg-bg-canvas/45 px-4 py-3">
+                      <FishingLocationFilterBar
+                        value={fishLocationFilter}
+                        onChange={setFishLocationFilter}
+                        summary={waterRaritySummary}
+                        unclassifiedCount={unclassifiedOverviewCount}
+                      />
+                    </div>
+                  )}
+
                   {loading && !data ? (
                     <div className="py-10 text-center text-sm text-text-muted">{t('stats.page.ranking.loading')}</div>
                   ) : speciesRows.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-text-muted">
-                      {speciesQuery || speciesRarityFilter !== 'all'
-                        ? t('stats.page.ranking.noMatch')
-                        : t('stats.page.ranking.noData')}
+                    <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-xs text-text-muted">
+                      <span>
+                        {isFishLocationFiltered(fishLocationFilter) &&
+                        !speciesQuery &&
+                        speciesRarityFilter === 'all'
+                          ? t('stats.fishing.locationFilter.emptyMatch')
+                          : speciesQuery || speciesRarityFilter !== 'all' || isFishLocationFiltered(fishLocationFilter)
+                            ? t('stats.page.ranking.noMatch')
+                            : t('stats.page.ranking.noData')}
+                      </span>
+                      {isFishLocationFiltered(fishLocationFilter) && (
+                        <button
+                          type="button"
+                          onClick={() => setFishLocationFilter(DEFAULT_FISH_LOCATION_FILTER)}
+                          className="mp-btn mp-btn-sm mp-btn-ghost"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{t('stats.fishing.locationFilter.reset')}</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -1221,27 +1418,33 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                         <tbody>
                           {speciesRows.map((row) => {
                             const sharePct =
-                              namedTotal > 0 ? Math.round((row.count / namedTotal) * 1000) / 10 : 0;
+                              overviewShareDenominator > 0
+                                ? Math.round((row.count / overviewShareDenominator) * 1000) / 10
+                                : 0;
                             const barPct = Math.max(
                               5,
                               Math.round((row.count / Math.max(1, overviewMaxSpeciesCount)) * 100),
                             );
+                            const locationTag = formatFishLocationTag(getFishHabitatInfo(row.name), t);
+                            const locationTip = t('stats.fishing.locationFilter.locationTooltip', {
+                              location: locationTag,
+                            });
                             const priceInfo = lookupFishPriceInfo(row.name, row.rarity);
                             const unitWeighted = priceInfo
                               ? calcWeightedUnitPrice(priceInfo.sellPrices, profitSettings.starWeights)
                               : null;
                             const displayName = localizedCreatureName(row.name, lang);
-                            const creatureId = findFishCreatureId(row.name);
+                            const creatureId = resolveFishCreatureId(row.name);
                             const rowPriceTitle = priceInfo && unitWeighted !== null
-                              ? t('stats.page.ranking.priceTitle', {
+                              ? `${t('stats.page.ranking.priceTitle', {
                                   name: displayName,
                                   unit: formatUnitDough(unitWeighted),
                                   p1: priceInfo.sellPrices[0],
                                   p2: priceInfo.sellPrices[1],
                                   p3: priceInfo.sellPrices[2],
                                   total: formatDough(unitWeighted * row.count),
-                                })
-                              : undefined;
+                                })}\n${locationTip}`
+                              : locationTip;
                             const barTone =
                               row.rarity === 'gold'
                                 ? 'bg-amber-400'
@@ -1255,17 +1458,31 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                                     <button
                                       type="button"
                                       onClick={() => setPreviewCreatureId(creatureId)}
-                                      className="inline-flex items-center gap-2.5 font-medium text-text-primary hover:text-accent text-left transition-colors"
+                                      className="inline-flex max-w-full items-center gap-2.5 font-medium text-text-primary hover:text-accent text-left transition-colors"
                                     >
                                       <FishAvatar name={row.name} rarity={row.rarity} size={28} />
-                                      <span className="truncate">{displayName}</span>
-                                      <RadiantBadge count={row.radiantCount} />
+                                      <span className="min-w-0 flex flex-col">
+                                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                                          <span className="truncate">{displayName}</span>
+                                          <RadiantBadge count={row.radiantCount} />
+                                        </span>
+                                        <span className="truncate text-caption font-normal text-text-muted">
+                                          {locationTag}
+                                        </span>
+                                      </span>
                                     </button>
                                   ) : (
-                                    <span className="inline-flex items-center gap-2.5 font-medium text-text-primary">
+                                    <span className="inline-flex max-w-full items-center gap-2.5 font-medium text-text-primary">
                                       <FishAvatar name={row.name} rarity={row.rarity} size={28} />
-                                      <span className="truncate">{displayName}</span>
-                                      <RadiantBadge count={row.radiantCount} />
+                                      <span className="min-w-0 flex flex-col">
+                                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                                          <span className="truncate">{displayName}</span>
+                                          <RadiantBadge count={row.radiantCount} />
+                                        </span>
+                                        <span className="truncate text-caption font-normal text-text-muted">
+                                          {locationTag}
+                                        </span>
+                                      </span>
                                     </span>
                                   )}
                                 </td>

@@ -1,3 +1,5 @@
+import { availableChannels } from '@/components/settings/notification/channelLabels';
+import { SettingFilter } from '@/components/settings/settingFilter';
 import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
 import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
@@ -5,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
+import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
@@ -20,6 +22,7 @@ const settings = vi.hoisted(() => ({
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
+  qqSecret: '',
   detailLevel: 'detailed' as 'detailed' | 'compact',
   serverchan: '' as '' | 'valid' | 'invalid',
 }));
@@ -44,6 +47,7 @@ vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
   return {
     useAppStore: (select: (state: unknown) => unknown) => select({
+      language: 'en-US',
       activeInstanceId: 'current',
       instances: settings.tasks ? [
         { id: 'other', selectedTasks: [patrol('other', '90')] },
@@ -62,8 +66,8 @@ vi.mock('@/stores/appStore', async () => {
         ] },
       ] : [],
       lockedSecrets: settings.locked ? [{
-        field: 'headers', reason: 'keyMissing',
-        scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
+        field: settings.markdown ? 'appSecret' : 'headers', reason: 'keyMissing',
+        scope: { kind: 'externalNotification', channelId: settings.markdown ? 'sample' : 'second', index: settings.markdown ? 0 : 1 },
       }] : [],
       notificationDeliveryHistory: {
         generation: 0, manual: new Map(),
@@ -74,7 +78,7 @@ vi.mock('@/stores/appStore', async () => {
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
         }] : settings.markdown ? [
-          { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
+          { id: 'sample', type: 'qqBot', appId: '123', appSecret: settings.qqSecret, userOpenid: 'receiver', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
           id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
           url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
@@ -138,7 +142,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
-  const compactSample = reportPreview(undefined, 'compact', true, 'failure');
+  const compactSample = reportPreview('en-US', 'compact', true, 'failure');
   expect(compact).toContain(compactSample.content);
   expect(compact).toContain('Claim Mailbox');
   expect(compact).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -150,7 +154,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
-  const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
+  const detailedSample = reportPreview('en-US', 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
   expect(detailed).toContain('Claim Mailbox');
   expect(detailed).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -175,10 +179,10 @@ it('labels each preview outside its message border without changing the message 
     i18n.t('notificationReport.treePreview'),
     i18n.t('notificationReport.endPreview'),
   ]);
-  expect(cards[0][2]).toContain(reportPreview(undefined, 'detailed', true, 'progress').title);
-  expect(cards[1][2]).toContain(reportPreview(undefined, 'detailed', true, 'tree').content);
+  expect(cards[0][2]).toContain(reportPreview('en-US', 'detailed', true, 'progress').title);
+  expect(cards[1][2]).toContain(reportPreview('en-US', 'detailed', true, 'tree').content);
   expect(cards[1][2]).toContain('47');
-  expect(cards[2][2]).toContain(reportPreview(undefined, 'detailed', true, 'failure').title);
+  expect(cards[2][2]).toContain(reportPreview('en-US', 'detailed', true, 'failure').title);
   for (const card of cards) expect(card[2]).not.toContain('notificationReport.');
 });
 
@@ -286,26 +290,16 @@ it('does not infer missing credentials or expose desktop-only links on the web',
 });
 
 it('matches the host language fallback and omits disabled statistics', () => {
-  const japanese = reportPreview('ja-JP', 'detailed', false);
-  expect(japanese).toEqual({
-    title: i18n.t('notificationReport.previewSampleFailureTitle', { lng: 'ja-JP' }),
-    content: [
-      'notificationReport.previewSampleFailureTime',
-      'notificationReport.previewSampleConfirmed',
-      'notificationReport.previewSampleSucceededJobs',
-      'notificationReport.previewSampleFailedDetail',
-      'notificationReport.previewSampleCheckHistory',
-      'notificationReport.reportSignOff',
-    ].map((key) => i18n.t(key, { lng: 'ja-JP' })).join('\n'),
-  });
-  expect(japanese.content).not.toMatch(/Failed jobs|金鳟|虹鳟/);
-
-  const vietnamese = reportPreview('vi-VN', 'detailed', true, 'failure');
-  expect(vietnamese.title).toBe('12-16 · Lịch trình · Tác vụ thất bại');
-  expect(vietnamese.content).toContain('Cá Hồi Vân');
-  expect(vietnamese.content).toContain('Cá Hồi Đỏ');
-  expect(vietnamese.content).toContain('Thân ái, MaaPetit');
-  expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
+  for (const event of ['progress', 'tree', 'failure'] as const) {
+    for (const locale of ['ja-JP', 'ko-KR', 'vi-VN', 'unsupported']) {
+      expect(reportPreview(locale, 'detailed', false, event)).toEqual(
+        reportPreview('en-US', 'detailed', false, event),
+      );
+    }
+    expect(reportPreview('zh-TW', 'detailed', true, event)).toEqual(
+      reportPreview('zh-CN', 'detailed', true, event),
+    );
+  }
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
     '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',
@@ -416,7 +410,7 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
 it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports without leaking QQ markup', detail => {
   for (const include of [true, false]) {
     const failure = reportPreview('zh-CN', detail, include);
-    const md = reportMarkdownPreview(failure);
+    const md = failure.markdown;
     expect(md).toContain('❌');
     expect(md).toContain('：#2 领取飞件箱');
     expect(md).toContain('：#1 星空街市绕桥自动钓鱼');
@@ -424,27 +418,25 @@ it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports withou
     expect(failure.content).toContain('：#1 星空街市绕桥自动钓鱼');
     const english = reportPreview('en-US', detail, include);
     expect(english.content).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
-    expect(reportMarkdownPreview(english)).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(english.markdown).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
     expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
     expect(md.includes('进食 2 次')).toBe(include);
     expect(failure.content.includes('进食 2 次')).toBe(include);
   }
 });
 
-it('formats QQ Markdown previews with host layouts and line-start escaping', () => {
-  expect(reportMarkdownPreview({ title: '[Report] *today*', content: '# Heading\nJob #1\nMaaPetit 敬上' }))
-    .toBe('**\\[Report\\] \\*today\\***\n\n\\# Heading\nJob #1\nMaaPetit 敬上');
+it('uses host-rendered QQ Markdown for each report layout', () => {
   for (const event of ['progress', 'failure'] as const) {
     const detailed = reportPreview('zh-CN', 'detailed', true, event);
-    const md = reportMarkdownPreview(detailed);
+    const md = detailed.markdown;
     expect(md).toMatch(/^### /);
     expect(md).not.toContain('\\#');
     expect(md).toMatch(/\n\nMaaPetit 敬上$/);
     const compact = reportPreview('zh-CN', 'compact', true, event);
-    expect(reportMarkdownPreview(compact)).toMatch(/\n\nMaaPetit 敬上$/);
+    expect(compact.markdown).toMatch(/\n\nMaaPetit 敬上$/);
   }
   const rendered = renderToStaticMarkup(createElement(QqMarkdownPreview, {
-    markdown: reportMarkdownPreview(reportPreview('zh-CN', 'detailed', true, 'failure')),
+    markdown: reportPreview('zh-CN', 'detailed', true, 'failure').markdown,
   }));
   expect(rendered).toContain('<blockquote');
   expect(rendered).toContain('<hr');
@@ -555,10 +547,57 @@ it('disables duplicate destinations and permits individual removal', () => {
 
 it('renders resolved preview data independently of UI settings', async () => {
   const { reportPreview } = await import('@/notifications/reportPreview');
-  const example = reportPreview({
-    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
-    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
-  }, 'detailed', true, 'progress');
-  expect(example.title).toContain('02-29');
-  expect(example.content).toContain('gold');
+  const example = reportPreview('en-US', 'detailed', true, 'progress');
+  expect(example.title).toContain('12-16');
+  expect(example.content).toContain('Rainbow Trout');
+  expect(example.markdown).toContain('Rainbow Trout');
+});
+
+it.each([
+  { desktop: true, secret: '' },
+  { desktop: true, secret: '   ' },
+  { desktop: false, secret: '' },
+])('does not claim a QQ binding with a missing, blank or hidden secret ($desktop)', ({ desktop, secret }) => {
+  settings.desktop = desktop;
+  settings.markdown = true;
+  settings.qqSecret = secret;
+  try {
+    const html = renderToStaticMarkup(createElement(NotificationSection));
+    expect(html).toContain(i18n.t('notification.qqBindButton'));
+    expect(html).not.toContain(i18n.t('notification.qqRebind'));
+    expect(html).not.toContain('AppID 123');
+  } finally {
+    settings.desktop = true;
+    settings.markdown = false;
+    settings.qqSecret = '';
+  }
+});
+
+it('shows the actual format controls in filtered results without unlocking a channel', () => {
+  const render = () => renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notification.qqFormat'),
+  }, createElement(NotificationSection))).match(/<article.*?<\/article>/s)?.[0];
+  settings.markdown = true;
+  settings.qqSecret = 'test-only';
+  try {
+    expect(render()).not.toContain(i18n.t('notification.qqMarkdownHint'));
+    expect(render()).toMatch(/aria-pressed="true"[^>]*>Markdown</);
+    settings.locked = true;
+    const locked = render();
+    expect(locked).toContain(i18n.t('notification.lockedChannelSummary'));
+    expect(locked).not.toMatch(/aria-pressed|AppID 123|test-only/);
+  } finally {
+    settings.markdown = settings.locked = false;
+    settings.qqSecret = '';
+  }
+});
+
+it('indexes notification aliases only on supported platforms', () => {
+  const terms = (desktop: boolean, windows: boolean) => availableChannels(key => key, desktop, windows)
+    .flatMap(({ label, aliases }) => [label, ...aliases]);
+  expect(terms(true, true)).toContain('操作系统通知');
+  expect(terms(true, false)).not.toContain('操作系统通知');
+  expect(terms(true, false)).toContain('ClawBot');
+  expect(terms(false, true)).not.toContain('ClawBot');
+  expect(terms(false, true)).toContain('notification.channelServerChanMax');
 });
