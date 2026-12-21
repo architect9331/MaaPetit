@@ -3,6 +3,22 @@ use maapetit_account::{FishingMetric as Metric, FishingReportStats, FishingStop}
 use maapetit_maa::{BuiltinTask, RunTrigger as Trigger};
 use maapetit_notification::markdown_escape as esc;
 
+// The host report renderer currently has Chinese and English templates.
+pub(crate) fn report_locale(preference: Option<&str>, system: impl FnOnce() -> Option<String>) -> &'static str {
+    let detected;
+    let locale = match preference.map(str::trim) {
+        None | Some("" | "system") => {
+            detected = system();
+            detected.as_deref().unwrap_or("en")
+        }
+        Some(explicit) => explicit,
+    };
+    match locale.split(['-', '_']).next() {
+        Some(code) if code.eq_ignore_ascii_case("zh") => "zh-CN",
+        _ => "en-US",
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ReportJob(usize, Option<BuiltinTask>);
 
@@ -140,7 +156,7 @@ impl RunReport {
         lines: &mut ReportLines,
     ) -> String {
         let text = Text {
-            zh: matches!(language, None | Some("system" | "zh-CN" | "zh-TW")),
+            zh: report_locale(language, sys_locale::get_locale) == "zh-CN",
         };
         let start = DateTime::from_timestamp_millis(self.start)
             .map(|time| time.with_timezone(zone).naive_local());
@@ -794,6 +810,29 @@ mod tests {
         .unwrap();
         for (count, seconds, expected) in cases {
             assert_eq!(hourly_tenths(count, seconds.unwrap_or_default()), u128::from(expected));
+        }
+    }
+
+    #[test]
+    fn report_preference_precedes_system_and_falls_back_to_english() {
+        for pref in [None, Some("system"), Some("")] {
+            assert_eq!(report_locale(pref, || Some("zh_Hant_TW".into())), "zh-CN");
+            assert_eq!(report_locale(pref, || Some("en-GB".into())), "en-US");
+            assert_eq!(report_locale(pref, || None), "en-US");
+        }
+        for (pref, expected) in [("zh-TW", "zh-CN"), ("en-US", "en-US"), ("xx", "en-US")] {
+            assert_eq!(report_locale(Some(pref), || unreachable!()), expected);
+        }
+    }
+
+    #[test]
+    fn absent_statistics_use_the_same_fallback_as_the_preview() {
+        let report = example_report(false);
+        for (preference, template) in [("zh-TW", "zh-CN"), ("ja-JP", "en-US"), ("xx", "en-US")] {
+            assert_eq!(
+                report.render_delivery(&Utc, Some(preference), true, true, None, true),
+                report.render_delivery(&Utc, Some(template), true, false, None, true),
+            );
         }
     }
 

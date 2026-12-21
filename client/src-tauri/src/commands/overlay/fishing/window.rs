@@ -26,7 +26,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent::Destroyed,
 };
 
-pub const OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
+pub const OVERLAY_WINDOW_LABEL: &str = super::super::FISHING_OVERLAY_WINDOW_LABEL;
 const OVERLAY_LAYOUT_EVENT: &str = "fishing-overlay-layout";
 static NEXT_SYNC_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 

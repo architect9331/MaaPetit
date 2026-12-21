@@ -74,6 +74,40 @@ describe('feedback report', () => {
     expect(report).not.toMatch(/top|secret|123456789|user123|987654321/);
   });
 
+  it('removes configured secrets from preview and archive logs, including serialized webhook templates', () => {
+    const hook = {
+      id: 'h', type: 'customWebhook', url: 'https://example.invalid/probeUrl',
+      headers: 'Authorization: Bearer probeAuth\nX-Route: probeRoute',
+      body: '{"route":"probeBody","message":"{content}"}',
+    } as const;
+    const configs = [
+      hook,
+      { id: 'q', type: 'qqBot', appId: '', userOpenid: '', appSecret: 'probeBot' },
+      { id: 'm', type: 'serverChanMax', sendKey: 'probeMax' },
+    ] as const;
+    const messages = [hook.url, hook.headers, hook.body, 'probeRoute probeBot probeMax', JSON.stringify(configs)];
+    const snapshot = captureFeedback({
+      ...state,
+      externalNotification: { ...defaultExternalNotificationSettings, configs: [...configs] },
+      instanceLogs: { one: messages.map((message, i) => log(String(i), 'failure ' + message)) },
+    }, { entries: [] });
+    for (const lines of [snapshot.logs, snapshot.archiveLogs]) {
+      expect(lines).toHaveLength(messages.length);
+      expect(lines.join('\n')).not.toContain('probe');
+      expect(lines.every((line) => line.includes('failure'))).toBe(true);
+    }
+    expect(formatFeedback(draft, snapshot, true, t)).not.toContain('probe');
+  });
+
+  it('masks structured webhook fields even when credentials are unavailable', () => {
+    const message = JSON.stringify({ headers: 'X-Route: probeRoute', body: '{"key":"probeBody"}', url: 'probeUrl' });
+    const long = JSON.stringify({ body: 'prefix, probeTruncated ' + 'x'.repeat(400) });
+    const one = [log('hook', message), log('long', long)];
+    const snapshot = captureFeedback({ ...state, instanceLogs: { one } }, { entries: [] });
+    expect(snapshot.logs).toHaveLength(2);
+    expect(snapshot.logs.join('\n')).not.toContain('probe');
+  });
+
   it('still produces a local report without a selected tab or system data', () => {
     const snapshot = captureFeedback({ ...state, activeInstanceId: null }, { entries: [] });
     expect(snapshot).toEqual({ tasks: [], logs: [], archiveLogs: [], environment: [] });

@@ -45,8 +45,9 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
                 let text = child.as_str().unwrap_or_default();
                 let empty_string = child.as_str().is_some_and(str::is_empty);
                 let sensitive = parent == "encryptedValues"
-                    || matches!(key.as_str(), "appSecret" | "sendKey" | "headers" | "body" | "args")
-                    || key == "url" && (parent != "proxy" || text.contains('@'));
+                    || key == "args"
+                    || crate::channel_fields::SECRET_FIELDS.contains(&key.as_str())
+                        && (key != "url" || parent != "proxy" || text.contains('@'));
                 if key == "runResultWebhook"
                     || is_credential_key(key)
                     || sensitive && !empty_string && !text.starts_with("enc:v2:")

@@ -11,10 +11,10 @@ import {
   setLastSeenAppVersion,
   resolveUpdateCompletion,
   getPendingUpdateInfo,
-  clearPendingUpdateInfo,
   isDebugVersion,
 } from '@/services/updateService';
-import { tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
@@ -484,13 +484,11 @@ export function useAppStartup(
         }
       }, 0);
 
-      // The native host owns launch and scheduling. Reloads only restore selection.
-      if (isTauri()) {
-        const target = await invoke<string | null>('get_start_instance');
+      // Selection survives a reload. Only the host can hand off a launch.
+      const target = isTauri() ? await invoke<string | null>('get_start_instance') : null;
+      if (target) {
         const store = useAppStore.getState();
-        if (target && store.instances.some(item => item.id === target)) {
-          store.setActiveInstance(target);
-        }
+        if (store.instances.some(item => item.id === target)) store.setActiveInstance(target);
       }
 
       // Interactive startup alone consumes update notes. Unattended startup preserves them.
@@ -511,7 +509,6 @@ export function useAppStartup(
         if (complete) {
           setJustUpdatedInfo(complete);
           setShowInstallConfirmModal(true);
-          clearPendingUpdateInfo();
         } else if (currentVersionNow && !isDebugVersion(currentVersionNow)) {
           setLastSeenAppVersion(currentVersionNow);
         }
@@ -519,16 +516,14 @@ export function useAppStartup(
 
       // 检查是否有待安装的更新（上次下载完成但未安装）
       // 调试版本跳过待安装更新检测
-      let pendingUpdatePath: string | null = null;
       let hasPendingUpdate = false;
       if (!isDebugVersion(result.interface.version)) {
-        const pendingUpdate = await getPendingUpdateInfo(result.interface.version);
-        if (pendingUpdate) {
-          pendingUpdatePath = pendingUpdate.downloadSavePath ?? null;
+        const { channel } = useAppStore.getState().mirrorChyanSettings;
+        const pendingUpdate = await getPendingUpdateInfo(result.interface.version, channel);
+        const current = useAppStore.getState();
+        if (pendingUpdate && current.mirrorChyanSettings.channel === channel
+          && current.downloadStatus === 'idle' && current.installStatus === 'idle') {
           hasPendingUpdate = true;
-          if (isTauri()) {
-            void cleanupOrphanCache(pendingUpdatePath);
-          }
           log.info('检测到待安装更新:', pendingUpdate.versionName);
           // 恢复更新状态
           setUpdateInfo({
@@ -548,7 +543,8 @@ export function useAppStartup(
       }
 
       if (isTauri()) {
-        void cleanupOrphanCache(pendingUpdatePath);
+        const { downloadStatus, downloadSavePath } = useAppStore.getState();
+        void cleanupOrphanCache(downloadStatus === 'completed' ? downloadSavePath : null);
       }
 
       // 启动时若已有下载好的待安装包，先自动安装并重启到新版本再执行任务；失败或外部安装程序时再继续启动任务。
@@ -559,6 +555,26 @@ export function useAppStartup(
         }
       }
 
+      if (target) {
+        try {
+          const queue = await invoke<DesktopStartupQueue | null>('claim_desktop_startup');
+          if (queue) {
+            let started = false;
+            try {
+              const outcome = await taskStartService.startDesktopStartup(
+                useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
+              );
+              started = outcome.status === 'started';
+              if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+            } finally {
+              // The host ignores cancellation after maa_begin_manual takes ownership.
+              if (!started) await invoke('cancel_desktop_startup', { instanceId: queue.instanceId });
+            }
+          }
+        } catch (err) {
+          log.error('桌面端自动执行异常:', err);
+        }
+      }
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);

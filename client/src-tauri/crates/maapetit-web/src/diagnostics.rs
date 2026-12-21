@@ -60,6 +60,13 @@ pub(super) async fn logs(
     clean(state, request.confirmed, false).await
 }
 
+pub(super) async fn directml_adapters() -> impl IntoResponse {
+    maapetit_core::directml::directml_adapters()
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
 /// Win32 input requires an unlocked interactive session.
 pub(super) async fn locked() -> Json<bool> {
     Json(maapetit_core::is_workstation_locked())

@@ -1,3 +1,4 @@
+import { unknownReceipt } from '@/notifications/receipts';
 import { useEffect, useRef, useState } from 'react';
 import { DesktopNotificationCard, type Capability, type DesktopAction } from './DesktopNotificationCard';
 import { invoke } from '@tauri-apps/api/core';
@@ -45,11 +46,7 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
       if (enabled !== undefined) setSaveFailed(true);
       // Disabling immediately retires the in-process grant, even if registry persistence failed.
       setState(([active]) => [enabled === false ? false : active, 'unavailable']);
-      if (test) setReceipt({
-        id: 'desktop', type: 'systemNotification', status: 'unknown', success: false,
-        error: null, phase: null, acceptedSegments: 0, totalSegments: null,
-        currentSegment: { index: null, state: 'unknown' }, safeErrorCode: null,
-      });
+      if (test) setReceipt(unknownReceipt({ id: 'desktop', type: 'systemNotification' }));
     } finally {
       if (test) setTestRevision(value => value + 1);
       if (!silent) {
