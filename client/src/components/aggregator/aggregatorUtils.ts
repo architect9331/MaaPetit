@@ -123,7 +123,9 @@ export const DEFAULT_VEGETABLE_CROPS: readonly string[] = Object.keys(CROP_PRICE
 
 export const PAGE_SIZE_OPTIONS = [12, 24, 36, 48] as const;
 
-export const marketCardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-3 content-start';
+export const marketCardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(min(var(--card-min,288px),100%),1fr))] gap-3 content-start';
+// Leave room for a pair of visit controls and the seller menu before adding a column.
+export const shopCardGrid = marketCardGrid + ' [--card-min:332px]';
 export type AggregatorViewMode = 'card' | 'list';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -340,6 +342,7 @@ export function formatPagePrices(listings: readonly AggregatorListing[], localNa
 }
 
 export interface AggregatorPageView {
+  isProductCatalog: boolean;
   baseItems: AggregatorItem[];
   items: AggregatorItem[];
   listings: AggregatorListing[];
@@ -453,8 +456,9 @@ export function buildAggregatorPageView(
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
   const data = response?.data;
+  const isProductCatalog = channel === 'shop' && Boolean(data?.grouped || data?.items[0]?.codes || data?.items[0]?.gameta_catalog_item);
   const rawItems = data?.grouped && channel === 'shop'
-    ? data.items.map(item => ({ ...item, id: `product:${item.item_name}` }))
+    ? data.items.map(item => ({ ...item, id: `product:${item.item_name}`, codes: item.codes ?? [] }))
     : data?.items ?? [];
   // Both shop sources supply shopFilters even when no tag is selected. Enrich before
   // keyword matching so cards, facets, filtered totals and pagination agree.
@@ -496,6 +500,7 @@ export function buildAggregatorPageView(
     const start = (page - 1) * safeLimit;
     const listings = allListings.slice(start, start + safeLimit);
     return {
+      isProductCatalog,
       baseItems,
       items: listings.flatMap((entry) => entry.records),
       listings,
@@ -513,6 +518,7 @@ export function buildAggregatorPageView(
   const preview = channel === 'shop' && data?.grouped && Number(data.pagination?.limit) > safeLimit;
   const visible = preview ? allListings.slice(start, start + safeLimit) : allListings;
   return {
+    isProductCatalog,
     baseItems,
     items: preview ? visible.map(entry => entry.item) : orderedItems,
     listings: visible,
