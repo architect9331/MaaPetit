@@ -19,7 +19,10 @@ pub enum SubscriptionKind {
     StarOrder,
 }
 
+type Current = Arc<dyn Fn() -> bool + Send + Sync>;
+
 struct Pending {
+    current: Current,
     lifetime: Arc<()>,
     token: uuid::Uuid,
     request_id: uuid::Uuid,
@@ -28,6 +31,7 @@ struct Pending {
 }
 
 struct Submission {
+    current: Current,
     plan: Plan,
     request_id: uuid::Uuid,
     source: Source,
@@ -39,7 +43,7 @@ impl Submission {
     fn resolve(self, config: &AppConfigState) -> Vec<Target> {
         // Cancelling or replacing this exact slot drops its sole owner.
         self.plan.resolve(config, &config.snapshot(), move |_| {
-            self.lifetime.strong_count() > 0 && Instant::now() < self.deadline
+            self.lifetime.strong_count() > 0 && Instant::now() < self.deadline && (self.current)()
         })
     }
 }
@@ -70,9 +74,30 @@ pub fn begin_subscription_notification(
     config: &AppConfigState,
     kind: SubscriptionKind,
 ) -> Option<SubscriptionNotification> {
+    if kind == SubscriptionKind::StarOrder {
+        return None;
+    }
+    begin_current(config, kind, Arc::new(|| true))
+}
+
+pub fn begin_star_order(
+    config: &AppConfigState,
+    current: impl Fn() -> bool + Send + Sync + 'static,
+) -> Option<SubscriptionNotification> {
+    begin_current(config, SubscriptionKind::StarOrder, Arc::new(current))
+}
+
+fn begin_current(
+    config: &AppConfigState,
+    kind: SubscriptionKind,
+    current: Current,
+) -> Option<SubscriptionNotification> {
+    if !current() {
+        return None;
+    }
     let mut plans = PLANS.lock().ok()?;
     let time = Instant::now();
-    plans.0.retain(|_, pending| pending.deadline > time);
+    plans.0.retain(|_, pending| pending.deadline > time && (pending.current)());
     if plans.0.contains_key(&kind) {
         return None;
     }
@@ -81,6 +106,7 @@ pub fn begin_subscription_notification(
     plans.0.insert(
         kind,
         Pending {
+            current,
             lifetime: Arc::new(()),
             token,
             request_id,
@@ -125,6 +151,7 @@ impl Plans {
             SubscriptionKind::StarOrder => Source::StarOrder,
         };
         Some(Submission {
+            current: pending.current.clone(),
             plan,
             request_id: pending.request_id,
             source,
@@ -318,7 +345,8 @@ mod tests {
         // A separate slot allows the hourly reminder while a shopping lookup is pending.
         let shopping = begin_subscription_notification(&config, shopping).unwrap();
         let kind = serde_json::from_str::<SubscriptionKind>(r#""starOrder""#).unwrap();
-        let star = begin_subscription_notification(&config, kind).unwrap();
+        assert!(begin_subscription_notification(&config, kind).is_none());
+        let star = begin_star_order(&config, || true).unwrap();
         let title = "星订单已刷新";
         let body = "打开游戏查看本轮星订单。";
         let send =
@@ -338,6 +366,17 @@ mod tests {
         assert_eq!(receipt["channels"][0]["status"], "accepted");
         assert!(!history.to_string().contains(body));
         cancel_subscription_notification(&star.token);
+        let generation = Arc::new(());
+        let current = Arc::downgrade(&generation);
+        let stale = begin_star_order(&config, move || current.strong_count() > 0).unwrap();
+        drop(generation);
+        let _replacement = Arc::new(());
+        let results = submit_subscription_notification(
+            &config, &stale.token, title.into(), body.into(),
+        ).await;
+        assert!(!results.iter().any(|result| result.accepted()));
+        assert!(rx.try_recv().is_err());
+        cancel_subscription_notification(&stale.token);
         cancel_subscription_notification(&shopping.token);
 
         server.abort();
@@ -358,6 +397,7 @@ mod tests {
         })).unwrap();
         let time = Instant::now();
         let make_pending = || Pending {
+            current: Arc::new(|| true),
             lifetime: Arc::new(()),
             request_id: uuid::Uuid::new_v4(),
             token: uuid::Uuid::new_v4(),

@@ -1,6 +1,8 @@
 import { SearchInput } from '@/components/ui/SearchInput';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import {
+  lazy,
+  Suspense,
   useState,
   useMemo,
   useEffect,
@@ -54,7 +56,9 @@ import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './Fo
 import { FlickResetButton } from './FlickResetButton';
 import { CastAimResetButton } from './CastAimResetButton';
 import { GameKeyInput } from './GameKeyInput';
+import { DirectMLDevicePicker } from './DirectMLDevicePicker';
 import { MovementStepsEditor } from './MovementStepsEditor';
+import { cookingOptionKind, cookingOptionParams } from '@/utils/cookingPlanOption';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -62,6 +66,11 @@ import {
 import { RichLabel } from './RichLabel';
 import { Tooltip } from './ui/Tooltip';
 import { HelpTip } from './ui/HelpTip';
+
+// 自动做菜的菜谱清单 / 保留数量编辑器带着菜谱和食材资料，用到时再加载
+const CookingPlanOptionEditor = lazy(() =>
+  import('./CookingPlanOptionEditor').then((module) => ({ default: module.CookingPlanOptionEditor })),
+);
 
 /** 判断 switch 类型的选项是否有子选项 */
 export function switchHasNestedOptions(optionDef: OptionDefinition): boolean {
@@ -961,6 +970,46 @@ export function OptionEditor({
                 }
               : input;
           const isHotkey = optionDef.type === 'hotkey';
+          const cookingKind = inline ? cookingOptionKind(input) : null;
+          if (globalScope && inline && optionKey === 'DirectMLDevice' && input.name === 'device') {
+            return (
+              <DirectMLDevicePicker
+                key={input.name}
+                label={labelContent}
+                ariaLabel={optionLabel}
+                value={inputValue}
+                disabled={fieldDisabled}
+                onChange={device => commitOptionValue({ type: 'input', values: { device } })}
+              />
+            );
+          }
+          if (cookingKind) {
+            const task = instance?.selectedTasks.find((item) => item.id === taskId);
+            const node = Object.keys(optionDef.pipeline_override ?? {})[0];
+            return (
+              <Suspense key={input.name} fallback={<div className="min-w-0">{labelContent}</div>}>
+                <CookingPlanOptionEditor
+                  kind={cookingKind}
+                  label={labelContent}
+                  value={inputValue}
+                  error={resolveI18nText(input.pattern_msg, langKey)}
+                  disabled={effectiveDisabled}
+                  params={cookingOptionParams(
+                    globalScope ? undefined : task,
+                    projectInterface,
+                    node,
+                    currentControllerName,
+                    currentResourceName,
+                  )}
+                  onChange={(next) => {
+                    if (!effectiveDisabled) {
+                      commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: next } });
+                    }
+                  }}
+                />
+              </Suspense>
+            );
+          }
           if (inline && input.input_type === 'movement_steps') {
             return (
               <MovementStepsEditor

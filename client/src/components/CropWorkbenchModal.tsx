@@ -2,6 +2,7 @@ import { Slider } from '@/components/ui/Slider';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useAppStore } from '@/stores/appStore';
 import { useModalFocusTrap } from './ui/Modal';
+import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { CropHandbookDetail } from './handbook/CropHandbookDetail';
 import { HandbookBack, HandbookChoice, HandbookLayoutToggle, HandbookProgressPill, HandbookSearch,
@@ -11,7 +12,6 @@ import { cropDetails } from '@/utils/handbookCrops';
 import { uiLanguage } from '@/i18n';
 import { localizedItemName, matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
 import { AlbumControls } from './handbook/AlbumControls';
@@ -2131,17 +2131,13 @@ export function CropWorkbenchModal({
     );
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <WorkbenchModalShell
+      title={t('cropWorkbench.title')}
+      onClose={onClose}
+      dialogRef={dialog}
     >
-      <div ref={dialog} data-mp-expand="" role="dialog" aria-modal="true" aria-label={t('cropWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {workbenchContent}
-      </div>
-    </div>,
-    document.body,
+      {workbenchContent}
+    </WorkbenchModalShell>
   );
 }

@@ -1,18 +1,26 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-const SWITCHES: [&str; 5] = [
-    "enable",
-    "sendWhenComplete",
-    "sendWhenError",
-    "sendWhenStopped",
-    "sendOnRadiantCatch",
+// Only registered automatic delivery switches may authorize a plan.
+const SWITCHES: [(&str, bool); 5] = [
+    ("enable", false),
+    ("sendWhenComplete", true),
+    ("sendWhenError", true),
+    ("sendWhenStopped", false),
+    ("sendOnRadiantCatch", true),
 ];
 
 pub fn preference(delivery: &Value, key: &str) -> bool {
-    delivery[key]
+    SWITCHES.iter().any(|&(name, default)| {
+        name == key && delivery[name].as_bool().unwrap_or(default)
+    })
+}
+
+pub fn bot_commands_enabled(delivery: &Value) -> bool {
+    delivery["botCommands"]
         .as_bool()
-        .unwrap_or(!matches!(key, "enable" | "sendWhenStopped"))
+        .or_else(|| delivery["qqCommands"].as_bool())
+        .unwrap_or(false)
 }
 
 pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> {
@@ -21,6 +29,7 @@ pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> 
         .clone()
         .enumerate()
         .filter_map(move |(index, channel)| {
+            channel.as_object()?;
             let id = channel["id"].as_str().filter(|id| !id.is_empty());
             let key = match id {
                 Some(id) if configs.clone().filter(|other| other["id"] == id).count() == 1 => {
@@ -193,20 +202,14 @@ impl NotificationRevisions {
             })
             .collect();
         let switches = std::array::from_fn(|index| {
-            let key = SWITCHES[index];
+            let (key, _) = SWITCHES[index];
             if preference(&previous["delivery"], key) == preference(&next["delivery"], key) {
                 self.switches[index]
             } else {
                 revision
             }
         });
-        let bot_enabled = |notification: &Value| {
-            let delivery = &notification["delivery"];
-            delivery["botCommands"]
-                .as_bool()
-                .or_else(|| delivery["qqCommands"].as_bool())
-                .unwrap_or(false)
-        };
+        let bot_enabled = |notification: &Value| bot_commands_enabled(&notification["delivery"]);
         let bot_control = |notification: &Value| {
             bot_enabled(notification)
                 && notification["delivery"]["botControl"]
@@ -243,7 +246,7 @@ impl NotificationRevisions {
     pub(crate) fn switch(&self, key: &str) -> u64 {
         SWITCHES
             .iter()
-            .position(|candidate| *candidate == key)
+            .position(|(candidate, _)| *candidate == key)
             .map_or(0, |index| self.switches[index])
     }
 
@@ -291,8 +294,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn shared_preferences_and_revision_round_trip() {
+        let cases: Value = serde_json::from_str(include_str!("../../../../tests/notificationPreferences.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let input = &case["input"];
+            for (key, _) in SWITCHES {
+                assert_eq!(preference(input, key), case["expected"][key], "{key}");
+            }
+            assert_eq!(bot_commands_enabled(input), case["expected"]["botCommands"]);
+            assert!(!preference(input, "futureFlag"));
+        }
+        for (key, _) in SWITCHES {
+            let on = config(json!({(key): true}), vec![]);
+            let off = config(json!({(key): false}), vec![]);
+            let revoked = NotificationRevisions::default().advance(&on, &off, "", 1);
+            assert_eq!(revoked.switch(key), 1);
+            assert_eq!(revoked.advance(&off, &on, "", 2).switch(key), 2);
+        }
+    }
+
     fn config(delivery: Value, configs: Vec<Value>) -> Value {
         json!({"settings":{"externalNotification":{"delivery":delivery,"configs":configs}}})
+    }
+
+    #[test]
+    fn malformed_slots_do_not_renumber_legacy_channels() {
+        let notification = json!({"configs":[42, "bad", [], null, {}, {"id":"ok"}]});
+        let keys: Vec<_> = channels(&notification).map(|(key, _)| key).collect();
+        assert_eq!(keys, ["legacy:4", "id:ok"]);
     }
 
     #[test]

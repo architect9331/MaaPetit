@@ -73,13 +73,8 @@ struct Channel {
 impl Channel {
     fn new(scope: &Path, id: &str, kind: &str) -> Self {
         let kind = ChannelKind::from(kind);
-        let id = if kind == ChannelKind::ClawbotLive {
-            crate::automatic_targets::receipt_weixin_id(id)
-        } else {
-            id.to_owned()
-        };
         Self {
-            id: format!("{:016x}", KEY.hash_one((scope, &id, kind))),
+            id: format!("{:016x}", KEY.hash_one((scope, id, kind))),
             kind,
             evidence: None,
         }

@@ -62,7 +62,7 @@ When `--allow-write` is enabled, three local safeguards protect `config/mxu-MaaP
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
-| `get_setup_status` | Read-only | Call first; returns app version, whether `MaaPetit.exe` is running, write availability, existing tabs/tasks, and pre-flight user checks |
+| `get_setup_status` | Read-only | Call first to check the app version, running status, write availability, tabs, tasks and setup requirements. For tabs with the same name, confirm the target and pass its `id` as `page` |
 | `list_tasks` | Read-only | Lists all user-facing tasks (excluding hidden developer tasks) with descriptions, groups, default states, and option keys |
 | `list_presets` | Read-only | Lists all user-facing task presets with localized titles, descriptions, and task summaries (secret fields automatically redacted) |
 | `get_task_options` | Read-only | Returns option types, allowed cases, and defaults for a task, plus current saved values when `page` is supplied |
@@ -74,5 +74,7 @@ When `--allow-write` is enabled, three local safeguards protect `config/mxu-MaaP
 | `apply_preset` | Write | Applies a task preset to a named tab (`replace` or `append` mode) using desktop-compatible defaults while preserving encrypted secrets on matching tasks |
 | `set_task_option` | Write | Updates a task option (`boolean` for `switch`, case string for `select`, case list for `checkbox`, field dict for `input`/`hotkey`) |
 | `set_game_keys` | Write | Updates global `GameKey_*` bindings (currently `GameKey_Skip`) |
+
+If a task name matches several entries on a page, `get_task_options`, `set_task_enabled` and `set_task_option` report the matching IDs and positions. Confirm which copy to use, keep `page` and `task`, and pass `task_id` or `index`. Count from zero in the visible queue returned by `get_setup_status`. Hidden tasks do not count.
 
 For complete JSON-RPC request/response payloads and argument schemas, see [MCP Tool Protocol](../protocol/mcp-protocol.md).

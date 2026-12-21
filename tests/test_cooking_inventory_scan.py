@@ -183,6 +183,13 @@ class TallyTest(unittest.TestCase):
         unresolved = tally.items(MATERIALS)[1]
         self.assertEqual(unresolved, [{"rank": None, "stars": 0, "count": None}] * 2)
 
+    def test_a_gap_says_whether_a_page_showed_its_row(self):
+        from maapetit.agent.next.l4.cooking_inventory_scan import explain_gaps
+
+        lines = explain_gaps([(2, 1), (2, 3), (9, 0)], {1: (0, 6), 2: (2, 8), 3: (10, 16)})
+        self.assertEqual(lines, ["第 3 行第 2、4 格没有找到格子：第 1、2 屏认出的行范围包括这一行，可能是格子的外圈没认出来。",
+                                 "第 10 行第 1 格没有找到格子：没有哪一屏认出的行范围包括这一行，可能是翻页时行数算错了，也可能是某一屏首尾整行都没认出来。"])
+
     def test_recount_fills_uncounted_stacks_from_their_pictures(self):
         tally = InventoryTally()
         picture = np.zeros((80, 80, 3), np.uint8)

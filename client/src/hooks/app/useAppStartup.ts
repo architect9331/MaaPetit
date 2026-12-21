@@ -14,7 +14,8 @@ import {
   clearPendingUpdateInfo,
   isDebugVersion,
 } from '@/services/updateService';
-import { tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
@@ -484,13 +485,11 @@ export function useAppStartup(
         }
       }, 0);
 
-      // The native host owns launch and scheduling. Reloads only restore selection.
-      if (isTauri()) {
-        const target = await invoke<string | null>('get_start_instance');
+      // Selection survives a reload. Only the host can hand off a launch.
+      const target = isTauri() ? await invoke<string | null>('get_start_instance') : null;
+      if (target) {
         const store = useAppStore.getState();
-        if (target && store.instances.some(item => item.id === target)) {
-          store.setActiveInstance(target);
-        }
+        if (store.instances.some(item => item.id === target)) store.setActiveInstance(target);
       }
 
       // Interactive startup alone consumes update notes. Unattended startup preserves them.
@@ -559,6 +558,26 @@ export function useAppStartup(
         }
       }
 
+      if (target) {
+        try {
+          const queue = await invoke<DesktopStartupQueue | null>('claim_desktop_startup');
+          if (queue) {
+            let started = false;
+            try {
+              const outcome = await taskStartService.startDesktopStartup(
+                useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
+              );
+              started = outcome.status === 'started';
+              if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+            } finally {
+              // The host ignores cancellation after maa_begin_manual takes ownership.
+              if (!started) await invoke('cancel_desktop_startup', { instanceId: queue.instanceId });
+            }
+          }
+        } catch (err) {
+          log.error('桌面端自动执行异常:', err);
+        }
+      }
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);

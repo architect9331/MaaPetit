@@ -203,9 +203,9 @@ export function FishingOverlayApp() {
       else unlisteners.push(fn);
     });
 
-    void listen('fishing-stats-changed', () => {
+    void listen<{ commitScope?: string } | null>('fishing-stats-changed', ({ payload }) => {
       if (!disposed && visibleRef.current) {
-        statsLoader.notify();
+        statsLoader.notify(payload?.commitScope);
       }
     }).then((fn) => {
       if (disposed) fn();
