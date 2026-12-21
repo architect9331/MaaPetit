@@ -85,7 +85,7 @@ export function residentSnapshot(
       if (!response) {
         // An explicit clear/delete must clear the displayed numbers, but the
         // tracker can still commit a higher revision of this session later.
-        if (current) show(null);
+        show(null);
         return;
       }
       hint = response.selected_key;
@@ -141,23 +141,21 @@ export function residentSnapshot(
     const now = Date.now();
     const stamp = Date.parse(event.occurred_at);
     if (!Number.isFinite(stamp) || stamp > now + clockTolerance || now - stamp >= activityLifetime) return;
-    if (!same && stamp * 1000 <= latest) return;
-    if (same && target && stamp * 1000 < target.at - 1000 && data.reason === 'catch') return;
+    // occurred_at is truncated to milliseconds, UDP at is in microseconds.
+    // Compare at the common precision, but never lower the UDP watermark.
+    const at = stamp * 1000;
+    if (!same && (at < latest - 1000 || (!current && !target && at <= latest))) return;
+    if (same && target && at < target.at - 1000 && data.reason === 'catch') return;
     day = data.day_key;
+    // Corrections and background writes do not extend the activity lifetime.
+    if (data.reason === 'catch') latest = Math.max(latest, at);
     if (data.scene === 'fish') {
-      latest = stamp * 1000;
       show({ scene: 'fish', at: latest });
       return;
     }
-    if (!same) {
-      latest = stamp * 1000;
-      show({ scene: data.scene, at: latest, caught: false });
-    }
-    // Do not extend the activity lifetime for a correction or background write.
-    const at = data.reason === 'catch' ? Math.max(latest, stamp * 1000) : latest;
-    latest = at;
+    if (!same) show({ scene: data.scene, at: latest, caught: false });
     remember(data.session_id, data.revision);
-    target = { scene: data.scene, sessionId: data.session_id, revision: data.revision, at };
+    target = { scene: data.scene, sessionId: data.session_id, revision: data.revision, at: latest };
     void refresh.refresh();
   }
 

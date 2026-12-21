@@ -107,6 +107,63 @@ describe('committed snapshot recovery', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(['finish', 'catch'] as const)('immediately reads a late %s after the stop retry', async reason => {
+    let ledger = fish(101);
+    const publish = vi.fn();
+    const read = vi.fn(async () => ledger);
+    const loader = createFishingOverlayLoader(read, publish);
+    loader.start(true, run);
+    await tick();
+    loader.start(false);
+    await vi.advanceTimersByTimeAsync(1200);
+    read.mockClear();
+    ledger = fish(102);
+    if (reason === 'finish') ledger.stats.days[day].sessions![0].status = 'completed';
+    loader.committed({ ...commit(102, 'fish', reason), run_id: 'other' });
+    expect(read).not.toHaveBeenCalled();
+    loader.committed(commit(102, 'fish', reason));
+    await tick();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenLastCalledWith(ledger, run);
+    loader.invalidate();
+  });
+
+  it.each([false, true])('preserves today but not the previous session before first cast (multi=%s)', async multi => {
+    const ledger = fish(104, multi ? 'a' : 'default');
+    ledger.multi_account_enabled = multi;
+    if (multi) ledger.accounts = ledger.accounts.slice(0, 1);
+    ledger.stats.days[day].summary = { catches: 4, casts: 7 };
+    const publish = vi.fn();
+    const loader = createFishingOverlayLoader(async () => ledger, publish);
+    loader.start(true, 'new-run');
+    await tick();
+    const [response, owner] = publish.mock.calls[0];
+    expect(buildFishingOverlayViewModelForScope(response, 'session', new Date(), owner).totalCatches).toBe(0);
+    expect(buildFishingOverlayViewModelForScope(response, 'today', new Date(), owner).totalCatches).toBe(4);
+    loader.invalidate();
+  });
+
+  it.each(['day', 'account'])('releases an idle run on a %s change', async change => {
+    let preferred = 'a';
+    const publish = vi.fn();
+    const loader = createFishingOverlayLoader(async key => {
+      const ledger = fish(101, key ?? 'a');
+      ledger.accounts.find(a => a.key === preferred)!.updated_at = start;
+      return ledger;
+    }, publish);
+    loader.start(true, run);
+    await tick();
+    loader.start(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    if (change === 'day') vi.setSystemTime(new Date('2026-12-21T06:00:01+08:00'));
+    else preferred = 'b';
+    await loader.refresh();
+    const [response, owner] = publish.mock.calls.at(-1)!;
+    expect(owner).toBeUndefined();
+    expect(response.selected_key).toBe(preferred);
+    loader.invalidate();
+  });
+
   it('uses one valuation for the retained radiant row, the batch and its dashboard', () => {
     const ledger = fish(104);
     const entry = ledger.stats.days[day].sessions![0];
@@ -203,6 +260,46 @@ describe('committed snapshot recovery', () => {
     expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ emptySession: true }));
     snapshot.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('allows a same-millisecond cross-scene commit without rolling back the UDP watermark', async () => {
+    const publish = vi.fn();
+    const snapshot = residentSnapshot(run, async () => harvest(101), publish);
+    const at = Date.now() * 1000;
+    snapshot.activity({ scene: 'fish', at: at + 870 });
+    snapshot.committed(commit(101, 'shore'));
+    await tick();
+    snapshot.activity({ scene: 'fish', at: at + 400 });
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'shore', catches: 1 }));
+    snapshot.dispose();
+  });
+
+  it('does not use timestamp tolerance to revive an idle scene or accept older commits', async () => {
+    const publish = vi.fn();
+    const snapshot = residentSnapshot(run, async () => harvest(102), publish);
+    const at = Date.now() * 1000;
+    snapshot.activity({ scene: 'fish', at: at + 450 });
+    snapshot.committed({ ...commit(101, 'shore'), occurred_at: new Date(Date.now() - 2).toISOString() });
+    await tick();
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'fish' }));
+    snapshot.activity({ scene: 'idle', at: at + 900 });
+    snapshot.committed(commit(102, 'shore'));
+    await tick();
+    expect(publish).toHaveBeenLastCalledWith(null);
+    snapshot.dispose();
+  });
+
+  it('stops polling when a restored session is missing from the ledger', async () => {
+    const missing = harvest(101);
+    missing.stats.kinds.shore.days = {};
+    const read = vi.fn(async () => missing);
+    const snapshot = residentSnapshot(run, read, vi.fn());
+    snapshot.activity(packet(101), true);
+    await tick();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(read).toHaveBeenCalledTimes(1);
+    snapshot.dispose();
   });
 
   it('does not flash a closed journal while restoring a cached resident card', async () => {

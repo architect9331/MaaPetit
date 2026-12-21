@@ -885,9 +885,13 @@ function computeDeltaVsHistoricalAvg(
 
 // Match the dashboard KPI (best of direct sale and cooking), including star
 // weights and retained radiant fish. Classic HUD keeps its explicit 0.8 formula.
-function islandProfit(doc: FishingSessionEntry | FishingDayDoc | undefined, species: OverlaySpeciesItem[]) {
+function islandProfit(
+  doc: FishingSessionEntry | FishingDayDoc | undefined,
+  species: OverlaySpeciesItem[],
+  fishRarity = doc?.fish_rarity,
+) {
   const estimate = estimateFishingProfit({
-    fish: doc?.fish, fishRarity: doc?.fish_rarity, radiantFish: doc?.radiant_fish,
+    fish: doc?.fish, fishRarity, radiantFish: doc?.radiant_fish,
   }, loadFishingProfitSettings());
   const rows = new Map(estimate.rows.map(row => [row.name, row]));
   for (const item of species) {
@@ -991,7 +995,7 @@ export function buildFishingOverlayViewModelForScope(
       estimatedRevenue: null, hasPrice: false,
     });
   }
-  const { estimatedRevenue, hasAnyPricedFish } = islandProfit(session, species);
+  const { estimatedRevenue, hasAnyPricedFish } = islandProfit(session, species, fishRarityMap);
 
   species.sort((a, b) => {
     const rDiff = raritySortRank(a.rarity) - raritySortRank(b.rarity);

@@ -26,7 +26,7 @@ export function createFishingOverlayLoader(
   let previous: FishingStatsResponse | null = null;
   let publishedHour = -1;
   let runId: string | null = null;
-  let settled = false;
+  let settled: { day: string; preferred?: string } | undefined;
   let pairedScope: string | undefined;
   let journalTimer: ReturnType<typeof setTimeout> | undefined;
   let target: SessionCommit['data'] | undefined;
@@ -86,6 +86,21 @@ export function createFishingOverlayLoader(
     const wanted = target?.day_key === day ? target : undefined;
     const first = await read(hint);
     if (!current()) return;
+    // Keep the stopped run for late commits, not across a service day or
+    // account change. Compare with the preference at stop, not the run owner:
+    // another instance may already have the most recently updated ledger.
+    if (settled) {
+      const preferred = preferredKey(first);
+      settled.preferred ??= preferred;
+      if (day !== settled.day || preferred !== settled.preferred) {
+        runId = null;
+        settled = undefined;
+        target = undefined;
+        previous = null;
+        clearTimeout(retry);
+        return first;
+      }
+    }
     let fallback: FishingStatsResponse | undefined;
     const matched = await findRunLedger(first, readCandidate, response => {
       const entry = runSession(response.stats.days[day]?.sessions, id);
@@ -107,9 +122,12 @@ export function createFishingOverlayLoader(
     const found = matched ?? fallback;
     if (!current() || day !== petitServerDayKey()) return;
     if (!found) {
-      // No row for this run yet. Do not fall back to another run's history.
+      // The session view is filtered separately by run ID. Before the first
+      // cast, keep today's totals only when the account is unambiguous.
       const stale = runSession(first.stats.days[day]?.sessions, id);
       if (wanted && stale?.session_id === wanted.session_id && (stale.revision ?? 0) < wanted.revision) return;
+      if (!stale && !wanted && (first.multi_account_enabled === false || first.accounts?.length === 1) &&
+          first.selected_key === preferredKey(first)) return first;
       return { ...first, stats: { ...first.stats, totals: undefined, days: {} } };
     }
     const entry = runSession(found.stats.days[day]?.sessions, id)!;
@@ -149,11 +167,14 @@ export function createFishingOverlayLoader(
       notify(commitScope);
     },
     committed(event: SessionCommit) {
-      if (settled || !runId || event?.data?.scene !== 'fish' || !accept(event, runId, petitServerDayKey())) return;
+      if (!runId || event?.data?.scene !== 'fish') return;
       const data = event.data;
+      if (settled && (data.day_key !== settled.day || (data.reason !== 'finish' && data.reason !== 'catch'))) return;
+      if (!accept(event, runId, petitServerDayKey())) return;
       // Corrections/finish can update this session but cannot select a different one.
       const shown = target?.session_id ?? runSession(previous?.stats.days[data.day_key]?.sessions, runId)?.session_id;
-      if (data.reason !== 'catch' && data.reason !== 'progress' && shown !== data.session_id) return;
+      if (data.reason !== 'catch' && data.reason !== 'progress' && shown !== data.session_id &&
+          !(settled && !shown && data.reason === 'finish')) return;
       target = data;
       clearTimeout(journalTimer);
       pairedScope = `${runId}:${data.account_ref}:${data.day_key}:${data.session_id}`;
@@ -162,7 +183,9 @@ export function createFishingOverlayLoader(
     },
     start(fishingActive: boolean, nextRun: string | null = null) {
       clearTimeout(retry);
-      settled = !fishingActive && !!runId;
+      settled = !fishingActive && runId
+        ? { day: petitServerDayKey(), preferred: previous ? preferredKey(previous) : undefined }
+        : undefined;
       if (settled) {
         retry = setTimeout(notify, 750);
       } else if (runId !== nextRun) {
@@ -179,7 +202,7 @@ export function createFishingOverlayLoader(
       clearTimeout(journalTimer);
       pairedScope = undefined;
       runId = null;
-      settled = false;
+      settled = undefined;
       target = undefined;
       clearInterval(timer);
       intervalMs = 0;

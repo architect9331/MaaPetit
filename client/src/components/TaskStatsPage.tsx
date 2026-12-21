@@ -148,7 +148,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const liveActive = anyTaskRunning || assistRunning;
   const taskRun = useAppStore(state => state.instances.some(inst => inst.isRunning)
     ? fishingInstance(state)?.activeRunId : undefined);
-  const residentRun = useExplorationStore(state => state.status === 'running' ? state.runId : undefined);
+  const residentRun = useExplorationStore(state => state.enabled && state.status === 'running' ? state.runId : undefined);
 
   const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
   const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
@@ -209,9 +209,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const liveRunRef = useRef({ run: liveRun, taskRun });
   liveRunRef.current = { run: liveRun, taskRun };
 
-  const fetchStatsByKey = useCallback(async (accountKey: string | null) => {
+  const fetchStatsByKey = useCallback(async (accountKey: string | null, candidate = false) => {
     return withReadTimeout(query<FishingStatsResponse>(
-      'get_fishing_stats', buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey },
+      candidate ? 'get_fishing_stats_readonly' : 'get_fishing_stats',
+      buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey },
     ));
   }, []);
 
@@ -262,10 +263,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         const day = petitServerDayKey();
         if (!explicit && effectiveMultiAccount && fishRes && runId && activeTask) {
           const valid = () => seq === requestSeqRef.current && runId === liveRunRef.current.run;
-          const owned = await withReadTimeout(findRunLedger(fishRes, fetchStatsByKey,
+          const owned = await withReadTimeout(findRunLedger(fishRes, key => fetchStatsByKey(key, true),
             response => runSession(response.stats.days[day]?.sessions, runId)?.status === 'running', valid));
           if (!valid()) return;
-          if (owned) fishRes = owned;
+          // Desktop candidate reads return only the requested account.
+          if (owned && owned !== fishRes) fishRes = { ...owned, accounts: fishRes.accounts };
         }
         const activeFish = activeTask && runSession(fishRes?.stats.days[day]?.sessions, activeTask);
         const preferredKey = resolvePreferredAccountKey(
@@ -485,13 +487,23 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   // An unchanged ledger may skip every React update, including across 06:00.
   useEffect(() => {
-    const shifted = gameDay();
-    const now = shifted.getTime();
-    const next = shifted.setUTCHours(24, 0, 0, 0) - now;
-    const timer = setTimeout(() => {
-      setTodayKey(petitServerDayKey());
-      void loadStats(true);
-    }, next);
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleReset() {
+      const shifted = gameDay();
+      const now = shifted.getTime();
+      const next = shifted.setUTCHours(24, 0, 0, 0) - now;
+      timer = setTimeout(() => {
+        const day = petitServerDayKey();
+        if (day === todayKey) {
+          // Early timer or wall-clock adjustment: no state change will re-arm the effect.
+          scheduleReset();
+          return;
+        }
+        setTodayKey(day);
+        void loadStats(true);
+      }, next);
+    }
+    scheduleReset();
     return () => clearTimeout(timer);
   }, [todayKey, loadStats]);
 

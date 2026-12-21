@@ -12,6 +12,8 @@ const fixture = vi.hoisted(() => ({
   multiAccountStats: true,
   backendMultiAccountEnabled: true,
   running: false,
+  realDay: false,
+  fishingRun: false,
   isMobile: false,
 }));
 
@@ -34,11 +36,16 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 vi.mock('@/utils/backendApi', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: { instances: unknown[]; multiAccountStats: boolean }) => unknown) =>
-    select({ instances: fixture.running ? [{ id: 'one', isRunning: true, selectedTasks: [] }] : [], multiAccountStats: fixture.multiAccountStats }),
+    select({
+      instances: fixture.fishingRun ? [{ id: 'one', isRunning: true, activeRunId: 'run-a',
+        selectedTasks: [{ taskName: 'fishing', enabled: true }] }] :
+        fixture.running ? [{ id: 'one', isRunning: true, selectedTasks: [] }] : [],
+      multiAccountStats: fixture.multiAccountStats,
+    }),
 }));
 vi.mock('@/stores/accountStateStore', () => ({
   gameDay: () => new Date(Date.now() + 2 * 3600_000),
-  petitServerDayKey: () => '2026-12-10',
+  petitServerDayKey: () => fixture.realDay ? new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10) : '2026-12-10',
 }));
 vi.mock('@/services/explorationService', () => ({
   useExplorationStore: (select: (state: { enabled: boolean; status: string }) => unknown) =>
@@ -140,6 +147,7 @@ function allCopy(dom: Dom): string {
 
 beforeEach(() => {
   fixture.multiAccountStats = true;
+  fixture.fishingRun = false;
   fixture.backendMultiAccountEnabled = true;
   fixture.isMobile = false;
   fixture.fish = {
@@ -218,19 +226,40 @@ afterEach(async () => {
 });
 
 describe('TaskStatsPage background reads', () => {
-  it('reloads idle journals at the service day boundary without a notification', async () => {
+  it('scans desktop candidates read-only without replacing the account list', async () => {
+    fixture.fishingRun = true;
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string }) => {
+      if (command !== 'get_fishing_stats_readonly') return original(command, args);
+      const candidate = await original('get_fishing_stats', args);
+      candidate.accounts = candidate.accounts.filter((a: { key: string }) => a.key === args?.accountKey);
+      candidate.stats.days['2026-12-10'].sessions[0] = { status: 'running', meta: { maa_run_id: 'run-a' } };
+      return candidate;
+    });
+    const dom = await renderPage('zh-CN');
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats_readonly', { accountKey: 'default' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'default' });
+    expect(allCopy(dom)).toContain('UID');
+  });
+
+  it.each([0, 2])('rearms the service day timer if it fires %i ms early', async early => {
     vi.useFakeTimers();
+    fixture.realDay = true;
     try {
       vi.setSystemTime(new Date('2026-12-11T05:59:59+08:00'));
       await renderPage('zh-CN');
       invokeMock.mockClear();
-      await React.act(async () => { await vi.advanceTimersByTimeAsync(999); });
-      expect(invokeMock).not.toHaveBeenCalled();
-      await React.act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      vi.setSystemTime(Date.now() - early);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      if (early) {
+        expect(invokeMock).not.toHaveBeenCalled();
+        await React.act(async () => { await vi.advanceTimersByTimeAsync(early); });
+      }
       expect(invokeMock).toHaveBeenCalledTimes(2);
       await React.act(async () => root!.unmount());
       root = undefined;
     } finally {
+      fixture.realDay = false;
       vi.useRealTimers();
     }
   });
