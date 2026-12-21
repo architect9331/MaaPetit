@@ -32,7 +32,10 @@ _ENGLISH_OVERLAY_FORBID_RE = re.compile(
 )
 _ENGLISH_REWARD_TITLES = ("items obtained", "obtained items", "rewards obtained", "rewards received")
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
-NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
+NO_STAMINA_KEYWORDS = (
+    "没有力气时无法使用工具", "out of strength",
+    "スタミナがないときは道具が使えません", "スタミナがない時は道具が使えません",
+)
 _PASS_TRADITIONAL = str.maketrans(
     "種贈禮點擊處領獎勵購買續費儲值離開遊戲兌換刪棄賣過獲該確認",
     "种赠礼点击处领奖励购买续费充值离开游戏兑换删弃卖过获该确认",

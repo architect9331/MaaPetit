@@ -109,6 +109,10 @@ class EnglishFishingStatusTests(unittest.TestCase):
         for text, expected in (
             ("没有力气时无法使用工具，试试摇树或烹饪，获得并食用食物。", True),
             ("没有力气时无法使用工具", True),
+            ("スタミナがないときは道具が使えません。", True),
+            ("スタミナがない時は道具が使えません", True),
+            ("道具が使えません", False),
+            ("スタミナがないときは食事をしましょう", False),
             ("You can't use tools when you're out of Strength.", True),
             ("食用食物", False),
             ("无法使用工具", False),
