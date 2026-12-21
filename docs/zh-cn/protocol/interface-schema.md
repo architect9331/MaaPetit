@@ -413,6 +413,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TreeChopping_LineWalk` | 行走方式 | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | 游戏日照设置（日出 / 日落） | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | 自动拾取 | switch | Yes | `Yes`, `No` |
+| `TreeChopping_PickupOnMove` | 随手拾取 | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | 力气为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | 首列砍树方向 | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | 树阵与路线 | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
