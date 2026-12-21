@@ -31,7 +31,10 @@ type UnlockKind = Literal["level", "free_cooking", "neighbor_or_quest"]
 _LEVEL = re.compile(r"烹饪等级 (\d+)")
 _FREE_COOKING = "通过自由烹饪探索"
 _NEIGHBOR_OR_QUEST = "邻友或任务食谱"
-_FISH_COOKING_TAGS = frozenset({"any_fish", "freshwater_fish", "sea_fish"})
+# Checked in game: a juicer takes shellfish and eggs but none of these. Milk is in juicer recipes.
+_JUICER_BANNED_TAGS = frozenset({
+    "any_fish", "freshwater_fish", "sea_fish", "any_seafood", "crab", "shrimp", "lobster", "sea_urchin", "meat",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,11 +135,11 @@ def _material(item: Mapping[str, Any]) -> Material:
 
 
 def is_material_allowed_for_appliance(material: Material, appliance: str) -> bool:
-    """Fish (aquatic creatures / fish cooking tags) cannot enter a juicer; shellfish and other tools are allowed."""
+    """A juicer takes no fish, meat or seafood other than shellfish; other tools take everything."""
     if appliance == "juicer":
         if material.category == "aquatic":
             return False
-        if any(tag in _FISH_COOKING_TAGS for tag in material.cooking_tags):
+        if "shellfish" not in material.cooking_tags and _JUICER_BANNED_TAGS.intersection(material.cooking_tags):
             return False
     return True
 

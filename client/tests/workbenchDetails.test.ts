@@ -224,6 +224,34 @@ describe('workbench detail navigation', () => {
     expect(card.textContent).not.toContain('格连商店');
   });
 
+  it.each([
+    ['crop', () => React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }), 'markPlanted', null],
+    ['neighbor', () => React.createElement(NeighborWorkbenchModal, { open: true, onClose }), 'markMet', null],
+    ['creature', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose }), 'markOwned', null],
+    ['creature page', () => React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markOwned', null],
+    ['starsea', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'grid'],
+    ['starsea list', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose }), 'markVisited', 'list'],
+    ['starsea page', () => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }), 'markVisited', 'grid'],
+  ] as const)('marks a %s card by clicking its icon, with no corner checkmark', async (_name, element, mark, view) => {
+    await render(element());
+    if (view) await click(buttons().find((entry) => entry.getAttribute('aria-label') === i18n.t(`handbook.${view}`))!);
+    const prefix = `${i18n.t(`handbook.${mark}`)} · `;
+    const label = buttons().find((entry) => entry.getAttribute('aria-label')?.startsWith(prefix))!.getAttribute('aria-label');
+    const icon = () => buttons().find((entry) => entry.getAttribute('aria-label') === label)!;
+    expect([icon().getAttribute('aria-pressed'), icon().getAttribute('data-collect-icon')]).toEqual(['false', 'no']);
+    await click(icon());
+    expect([icon().getAttribute('aria-pressed'), icon().getAttribute('data-collect-icon')]).toEqual(['true', 'yes']);
+    // The icon is the only toggle on the card, and a line above the cards says how it works.
+    expect(buttons().filter((entry) => entry.getAttribute('aria-label') === icon().getAttribute('aria-label'))).toHaveLength(1);
+    const hint = dom.document.body.elements('p').find((entry) => entry.getAttribute('data-collect-icon-hint') !== null);
+    expect(hint).toBeDefined();
+    // The line sits above the cards, not in the first cell of their grid: what holds the card
+    // next to it holds every card.
+    let holder: WorkbenchElement = icon();
+    while (holder.parentNode !== hint!.parentNode) holder = holder.parentNode as WorkbenchElement;
+    expect(holder.elements('button').filter((entry) => entry.getAttribute('data-collect-icon') !== null).length).toBeGreaterThan(1);
+  });
+
   it('mounts and removes the crop detail back button on repeated opens', async () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     expectBackCount(0);
@@ -545,5 +573,35 @@ describe('starsea creature progress', () => {
     const byId = (id: string) => caughtProgress(getIsletCreatureIds(islets.find((islet) => islet.id === id)!), all);
     expect(byId('bluehole-cliffs')).toEqual({ caught: 10, count: 10 });
     expect(byId('duskshore')).toEqual({ caught: 0, count: 0 });
+  });
+});
+
+describe('neighbor gift tags', () => {
+  it('opens the full item list from a tag card and keeps plain cards for tags without a list', async () => {
+    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
+    const tagButtons = buttons().filter((entry) => entry.getAttribute('data-gift-tag'));
+    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '拖鞋']);
+
+    await click(tagButtons[2]);
+    const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋');
+    expect(peek).toBeDefined();
+    expect(text(peek!)).toContain('简单人字拖');
+    const source = peek!.elements('p').find((entry) => entry.getAttribute('data-gift-tag-source'));
+    expect(source?.getAttribute('data-gift-tag-source')).toBe('wiki');
+    expect(text(source!)).toContain('15');
+
+    await escape();
+    expect(dom.document.body.elements('div').some((entry) => entry.getAttribute('data-gift-tag-peek'))).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('names every item in the current language, falling back to the market names', async () => {
+    setLanguage('en-US');
+    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
+    await click(buttons().find((entry) => entry.getAttribute('data-gift-tag') === '拖鞋')!);
+    const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋')!;
+    const names = peek.elements('li').map(text);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((name) => /\p{Script=Han}/u.test(name))).toEqual([]);
   });
 });

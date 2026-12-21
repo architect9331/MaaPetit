@@ -66,7 +66,7 @@ export function TriStateCheckbox({
         if (!disabled) onClick();
       }}
       onContextMenu={onContextMenu}
-      className={clsx('shrink-0', disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')}
+      className={clsx('-m-1 p-1 shrink-0', disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')}
     >
       <CheckboxMark state={state} />
     </button>

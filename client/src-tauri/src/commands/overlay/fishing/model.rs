@@ -69,6 +69,7 @@ struct OverlayState {
     options: FishingOverlayOptions,
     geometry: OverlayGeometryState,
     drag_session: Option<ActiveDragSession>,
+    drag_seq: u64,
     shutdown: bool,
     lifecycle_gen: u64,
     last_sync_session: u64,
@@ -119,6 +120,7 @@ impl Default for OverlayState {
                 default_header_height(),
             ),
             drag_session: None,
+            drag_seq: 0,
             shutdown: false,
             lifecycle_gen: 0,
             last_sync_session: 0,
@@ -677,6 +679,7 @@ impl OverlayState {
             return false;
         }
         if let Some(kind) = classify_drag_start(&self.options, anchor_state) {
+            self.drag_seq = self.drag_seq.wrapping_add(1);
             self.drag_session = Some(ActiveDragSession {
                 kind,
                 generation: self.lifecycle_gen,
@@ -689,17 +692,28 @@ impl OverlayState {
             false
         }
     }
-    fn cancel_drag(&mut self) {
+    fn drag_id(&self) -> Option<u64> {
+        self.drag_session.map(|_| self.drag_seq)
+    }
+    fn cancel_drag(&mut self, id: u64) {
+        if self.drag_id() != Some(id) {
+            return;
+        }
         self.drag_session = None;
         self.cursor_sync_dirty = true;
         self.wakeup_requested = true;
     }
     fn finish_drag(
         &mut self,
+        id: u64,
         anchor_state: OverlayAnchor,
         scale: f64,
         (origin_x, origin_y): (i32, i32),
     ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
+        // Waiting for the native move loop can outlive a drag on the same window.
+        if self.drag_id() != Some(id) {
+            return (None, None);
+        }
         let anchor = anchor_state.rect();
 
         let session = self.drag_session.take();
@@ -1283,15 +1297,19 @@ pub(super) fn measure(measurement: Measurement) -> (ResolvedOverlayGeometry, boo
 pub(super) fn begin_drag(anchor_state: OverlayAnchor) -> bool {
     update(|st| st.begin_drag(anchor_state))
 }
-pub(super) fn cancel_drag() {
-    update(|st| st.cancel_drag())
+pub(super) fn drag_id() -> Option<u64> {
+    lock_unpoisoned(&state_pair().0).drag_id()
+}
+pub(super) fn cancel_drag(id: u64) {
+    update(|st| st.cancel_drag(id))
 }
 pub(super) fn finish_drag(
+    id: u64,
     anchor_state: OverlayAnchor,
     scale: f64,
     (origin_x, origin_y): (i32, i32),
 ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
-    update(|st| st.finish_drag(anchor_state, scale, (origin_x, origin_y)))
+    update(|st| st.finish_drag(id, anchor_state, scale, (origin_x, origin_y)))
 }
 pub(super) fn may_focus_game() -> bool {
     lock_unpoisoned(&state_pair().0).may_focus_game()

@@ -1,4 +1,4 @@
-import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { DisclosureToggleButton } from '@/components/ui/Disclosure';
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import clsx from 'clsx';
 import { Crown, Filter, RotateCcw } from 'lucide-react';
@@ -291,15 +291,12 @@ export function FishingSpeciesRankingCard({
             </div>
 
             {hasMore && (
-              <button
-                type="button"
-                aria-expanded={expanded}
+              <DisclosureToggleButton
+                expanded={expanded}
                 onClick={() => setExpanded((prev) => !prev)}
-                className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-bg-canvas/70 py-1.5 text-xs font-medium text-text-secondary transition-[border-color,color,background-color] duration-150 hover:border-border-strong hover:bg-bg-hover hover:text-text-primary"
               >
-                <DisclosureChevron expanded={expanded} />
-                <span>{expanded ? T('collapse') : T('expandMore', { n: sortedItems.length - DEFAULT_VISIBLE_ROWS })}</span>
-              </button>
+                {expanded ? T('collapse') : T('expandMore', { n: sortedItems.length - DEFAULT_VISIBLE_ROWS })}
+              </DisclosureToggleButton>
             )}
           </>
         )}

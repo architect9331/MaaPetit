@@ -8,6 +8,8 @@ import type { FlowerInventory } from './flowerBoard';
 interface FlowerDetails {
   family: FlowerFamilyId;
   sourceId: string;
+  /** 花色中文名，如「白」「奶桃」 */
+  color: string;
   quality: string;
   itemId: number;
   price: number;

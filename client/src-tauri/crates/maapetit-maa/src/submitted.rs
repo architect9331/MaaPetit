@@ -330,6 +330,9 @@ mod tests {
             (2, "MaaPetit_ClaimMail", "custom-private"),
             (3, "MaaPetit_ClaimEvents", "claim_mail"),
             (4, "MaaPetit_ClaimMail", "batch/claim_mail"),
+            (5, "MaaPetit_ClaimMail\nhttps://example.invalid", "claim_mail"),
+            (6, "MaaPetit_ClaimMail", "claim_mail\ntoken=secret123456"),
+            (7, "C:\\Private\\MaaPetit_ClaimMail", "claim_mail"),
         ] {
             first.accepted(id, 1, entry, Some(key));
             assert_eq!(first.lookup(id), Some((1, None)));
