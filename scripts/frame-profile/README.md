@@ -61,3 +61,4 @@ cargo run --locked -- results/nav sidebar
 - Main to app GPU completion 从主线程帧开始到 PresentMon 的渲染完成，包含排队。App GPU active 是 PresentMon 报告的 GPU 活跃时长，与其他阶段有重叠。
 - Main to DWM completion 保留桌面合成之前的等待，单列 Display tail。step 才从独立的 SetWindowPos 算输入延迟。任意两段的分位数都不能直接相加或相减。
 - Matched display interval 是相邻成功关联帧的显示时间差，包含缺失匹配和交互停顿，不能直接折算丢帧率。resize 目标输入间隔 16.667 ms，判断 120 Hz 需另外验证显示刷新率和输入频率。
+- 用 `trace_processor_shell query --format csv -f queries/renderer.sql OUTPUT/profile.perfetto-trace` 导出相邻主帧结束点之间的任务耗时。按 start_us 对齐 frames.csv。task_us 包含 prior_task_us，后者覆盖当前主帧开始前的 RunTask，含抢占、阻塞及其他工作。窗口可能含多次尺寸更新，也可能跨越空闲期。它用于识别帧外工作，不能直接加到延迟或当作 CPU 独占时间。
