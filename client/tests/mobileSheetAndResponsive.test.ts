@@ -5,6 +5,8 @@ import { MobileSheet } from '@/components/shell/MobileSheet';
 import { SelectDropdown, useDropdownPosition } from '@/components/ui/SelectDropdown';
 import { SwitchButton } from '@/components/FormControls';
 import { ScheduleButton } from '@/components/toolbar/ScheduleButton';
+import { SchedulePanel } from '@/components/SchedulePanel';
+import { useAppStore } from '@/stores/appStore';
 import cn from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import en from '@/i18n/locales/en-US';
@@ -39,6 +41,30 @@ async function render(element: React.ReactElement) {
   await React.act(async () => root.render(element));
   dom.flushFrames();
 }
+
+it('keeps local schedule edits without undoing other fields synced while the editor is open', async () => {
+  const { instances, activeInstanceId } = useAppStore.getState();
+  const policy = { id: 'p', name: 'Morning', enabled: false, weekdays: [1], times: ['06:45'] };
+  const flow = { id: 'a', name: 'A', selectedTasks: [], isRunning: false, schedulePolicies: [policy] };
+  useAppStore.setState({ instances: [flow], activeInstanceId: flow.id });
+  try {
+    await render(React.createElement(SchedulePanel, {
+      target: { instanceId: flow.id, editingPolicyId: policy.id }, onClose: vi.fn(),
+    }));
+    const buttons = () => dom.document.body.elements('button');
+    const byLabel = (label: string) => buttons().find(b => b.getAttribute('aria-label') === label)!;
+    await React.act(async () => { byLabel(`${en.common.delete} 06:45`).click(); });
+    const latest = { ...policy, name: 'Weekend', enabled: true, weekdays: [6] };
+    await React.act(async () => {
+      useAppStore.getState().updateInstance(flow.id, { schedulePolicies: [latest] });
+    });
+    expect(byLabel(en.schedule.weekdays[6]).getAttribute('aria-pressed')).toBe('true');
+    await React.act(async () => { buttons().find(b => b.textContent === en.schedule.savePolicyBtn)!.click(); });
+    expect(useAppStore.getState().getActiveInstance()?.schedulePolicies).toEqual([{ ...latest, times: [] }]);
+  } finally {
+    await React.act(async () => { useAppStore.setState({ instances, activeInstanceId }); });
+  }
+});
 
 it('keeps keyboard selection when the dropdown opens under a stationary mouse', async () => {
   const onChange = vi.fn();

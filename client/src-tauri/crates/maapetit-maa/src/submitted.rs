@@ -178,6 +178,12 @@ const ORDINARY: &[BuiltinTask] = &[
         zh: "自动砍树",
         en: "Auto Tree Chopping",
     },
+    BuiltinTask {
+        key: "beachcombing",
+        entry: "MaaPetit_Beachcombing",
+        zh: "海岸巡逻自动赶海",
+        en: "Coastal Patrol Auto-Beachcombing",
+    },
 ];
 
 impl BuiltinTask {

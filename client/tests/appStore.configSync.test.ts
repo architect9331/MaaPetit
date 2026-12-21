@@ -507,6 +507,37 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(mixed.schedulePolicies).toEqual([policy]);
   });
 
+  it.each([
+    { savedSpot: false, spotOn: true, workOn: false, keep: false },
+    { savedSpot: true, spotOn: true, workOn: true, keep: true },
+    { savedSpot: true, spotOn: false, workOn: false, keep: true },
+  ])('migrates schedules using the active controller (spot=$spotOn, work=$workOn)', ({ savedSpot, spotOn, workOn, keep }) => {
+    useAppStore.setState({ projectInterface: {
+      ...TEST_INTERFACE,
+      task: [...TEST_INTERFACE.task, { name: 'close_game', entry: 'MaaPetit_CloseGame' }],
+    } });
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.tasks = [
+      { ...spot, enabled: savedSpot, enabledByController: { win32_ctrl: spotOn } },
+      { ...flow.tasks[0], enabled: false, enabledByController: { win32_ctrl: workOn } },
+      { ...close, enabledByController: { win32_ctrl: true } },
+    ];
+    flow.schedulePolicies = [policy];
+    config.recentlyClosed = [{ ...flow, id: 'old', controllerName: undefined, closedAt: 1 }];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const reopened = store.reopenRecentlyClosed('old');
+    const tabs = useAppStore.getState().instances;
+    for (const id of [flow.id, reopened]) {
+      const tab = tabs.find((item) => item.id === id)!;
+      expect(tab.schedulePolicies?.[0].enabled).toBe(keep);
+      expect(tab.selectedTasks.map((task) => [task.taskName, task.enabled])).toEqual([
+        ['daily_reward', workOn], ['close_game', keep],
+      ]);
+    }
+  });
+
   it('leaves independent schedules unchanged when spot fishing was already unchecked', () => {
     const config = makeConfig();
     config.instances[0].tasks = [{ ...spot, enabled: false }, close];
@@ -560,6 +591,14 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       expect(result.schedulePolicies?.[0].enabled).toBe(id ? false : undefined);
     }
     expect(payload.selectedTasks[1].enabled).toBe(true);
+  });
+
+  it('pauses a shared spot queue when its remaining work is disabled on the selected controller', () => {
+    const work = { ...makeConfig().instances[0].tasks[0], enabledByController: { win32_ctrl: false, other: true } };
+    const result = migrateSharedTab({ selectedTasks: [spot, work, close] }, useAppStore.getState());
+    expect(result.payload.selectedTasks.map((t) => t.enabled)).toEqual([false, false]);
+    expect(result.payload.selectedTasks[0].enabledByController).toEqual(work.enabledByController);
+    expect(work.enabled).toBe(true);
   });
 
   it('keeps runnable work in shared tabs and does not touch unrelated imports', () => {

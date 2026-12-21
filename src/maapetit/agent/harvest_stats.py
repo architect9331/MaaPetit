@@ -531,6 +531,7 @@ def upsert_harvest_session(
     session_id: str,
     started_at: str,
     day_key: str,
+    mode: str = "assist",
     catches: int = 0,
     purple_catches: int = 0,
     gold_rarity_catches: int = 0,
@@ -572,7 +573,7 @@ def upsert_harvest_session(
         "id": session_id,
         "session_id": session_id,
         "kind": kind,
-        "mode": "assist",
+        "mode": str(mode or "assist")[:32],
         "started_at": started_at,
         "updated_at": now_iso,
         "ended_at": ended_at,
@@ -751,6 +752,7 @@ class HarvestSessionTracker(SessionProgress):
         self,
         kind: HarvestKind,
         *,
+        mode: str = "assist",
         meta: Mapping[str, Any] | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
@@ -761,6 +763,7 @@ class HarvestSessionTracker(SessionProgress):
         if kind not in VALID_KINDS:
             raise ValueError(f"Invalid harvest kind: {kind!r}")
         self.kind: HarvestKind = kind
+        self.mode: str = str(mode or "assist")[:32]
         self._run_id = run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
@@ -977,6 +980,10 @@ class HarvestSessionTracker(SessionProgress):
             self.flush(force=True)
         return changed
 
+    @property
+    def has_progress(self) -> bool:
+        return super().has_progress or self.mode == "beachcombing"
+
     def flush(
         self,
         *,
@@ -1001,6 +1008,7 @@ class HarvestSessionTracker(SessionProgress):
             session_id=self.session_id,
             started_at=self.started_at,
             day_key=self.day_key,
+            mode=self.mode,
             catches=self.catches,
             purple_catches=self.purple_catches,
             gold_rarity_catches=self.gold_rarity_catches,

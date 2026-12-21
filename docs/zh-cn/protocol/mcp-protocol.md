@@ -28,6 +28,8 @@
 
 `params.arguments` 的顶层参数名必须在该工具的 `inputSchema.properties` 中声明。即使值为 `null`，未知参数也会使调用在执行前返回 `isError: true`，不会写入配置或生成备份。例如，追加预设应传 `mode: "append"`，误写成 `mod` 会被拒绝。已声明的可选参数仍可传 `null` 以使用默认值。
 
+如果本地配置的字段类型不正确，例如 `settings` 为 `null` 或配置页的 `tasks` 不是数组，读取该配置的工具会返回 `isError: true` 并指出出错位置。服务不会改写配置或生成备份。同一会话仍可调用 `list_tasks` 等无需读取配置的工具，修正文件后可直接重试。
+
 `tools/call` 内部发生的参数缺失、校验失败、软件正在运行或未知工具名，均通过 MCP 工具结果层的 `"isError": true` 返回可读中文提示，而不抛出 JSON-RPC 协议层 `error`。外部 AI 可直接将 `content[0].text` 转述给用户或据此修正调用参数。
 
 ```json

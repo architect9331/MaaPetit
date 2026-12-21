@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Map, Value};
 
-use super::account_state::valid_account_key;
-use super::redeem_codes::normalize_account_key;
+use super::account_rules::{normalize_account_key, valid_account_key};
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const SCHEMA_VERSION: u64 = 1;
@@ -630,7 +629,6 @@ pub async fn update_cuisine_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A scratch app data folder, removed when the test ends, also when it fails.
     struct TempRoot(PathBuf);
@@ -650,12 +648,7 @@ mod tests {
     }
 
     fn temp_root(label: &str) -> TempRoot {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("maapetit-cuisine-test-{label}-{pid}-{nanos}"));
+        let dir = crate::make_temp_root(label);
         std::fs::create_dir_all(dir.join("config")).unwrap();
         TempRoot(dir)
     }
