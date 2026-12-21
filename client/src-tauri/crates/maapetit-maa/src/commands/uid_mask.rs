@@ -213,13 +213,18 @@ fn visible_above(game: HWND) -> Result<Option<HWND>> {
     // SAFETY: The destination is a local RECT, and the game may close at any time.
     unsafe { GetWindowRect(game, &mut area)? };
     let mut current = game;
-    // Bound the walk in case the Z order changes under us.
-    for _ in 0..512 {
+    // Bound even a constantly changing Z order by the session's USER handle limit.
+    // A stable desktop can have thousands of hidden windows above the game.
+    let mut checkpoint = game;
+    for step in 1u32..=65_536 {
         // SAFETY: These window queries accept handles from other processes.
         unsafe {
             let Ok(next) = GetWindow(current, GW_HWNDPREV) else {
                 return Ok(None);
             };
+            if next == game || next == checkpoint {
+                break;
+            }
             let mut rect = RECT::default();
             if IsWindowVisible(next).as_bool()
                 && !IsIconic(next).as_bool()
@@ -230,6 +235,11 @@ fn visible_above(game: HWND) -> Result<Option<HWND>> {
                 && rect.bottom > area.top
             {
                 return Ok(Some(next));
+            }
+            // Brent's cycle detection: check progressively longer stretches
+            // without allocating or making additional Win32 calls per frame.
+            if step.is_power_of_two() {
+                checkpoint = next;
             }
             current = next;
         }
@@ -570,6 +580,22 @@ mod tests {
             assert_eq!(visible_above(game)?, Some(bar));
             let mut cover_rect = RECT::default();
             GetWindowRect(bar, &mut cover_rect)?;
+            // Keep a long chain of hidden helpers between the visible window and
+            // the game. The cover still belongs immediately below that window.
+            let mut helpers = Vec::new();
+            for _ in 0..512 {
+                let helper = Window::new(game)?;
+                SetWindowPos(
+                    helper.hwnd,
+                    Some(other),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )?;
+                helpers.push(helper);
+            }
             SetWindowPos(
                 other,
                 Some(bar),
@@ -580,8 +606,10 @@ mod tests {
                 SWP_NOACTIVATE,
             )?;
             mask.sync(target, now)?;
+            assert!(IsWindowVisible(bar).as_bool());
             assert_eq!(visible_above(game)?, Some(bar));
             assert_eq!(visible_above(bar)?, Some(other));
+            drop(helpers);
             DestroyWindow(other)?;
             for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
                 SetWindowPos(
