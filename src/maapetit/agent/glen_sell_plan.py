@@ -15,7 +15,7 @@ from enum import StrEnum
 from typing import Literal
 
 from maapetit.agent.fish_rarity import ALL_KNOWN_FISH_NAMES, normalize_fish_lookup_name
-from maapetit.agent.fishing_stats import TodayFishingRecord
+from maapetit.agent.fishing_record import TodayFishingRecord
 
 VALID_STAR_RATINGS = frozenset((1, 2, 3))
 _AQUATIC_CATEGORY_KEYWORDS = ("水生生物", "水生", "aquatic")

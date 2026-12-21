@@ -23,7 +23,6 @@ import os
 from pathlib import Path
 import time
 from typing import Any
-from uuid import uuid4
 
 from maapetit.agent import fishing_stats
 from maapetit.agent.creature_catalog import (
@@ -35,18 +34,16 @@ from maapetit.agent.client_events import emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
-from maapetit.agent.fishing_stats import (
+from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
     _UidOcrRuntime,
-    _next_revision,
-    _reconcile_running_sessions,
-    _run_plan_id,
     detect_account_key,
     is_multi_account_stats_enabled,
     normalize_account_key,
 )
 from maapetit.agent.img_types import Frame
 from maapetit.agent.runtime_paths import data_directory
+from maapetit.agent.stats_sessions import SessionProgress, next_revision, reconcile_running_sessions, run_plan_id
 from maapetit.paths import app_root
 
 ROOT = app_root()
@@ -652,7 +649,7 @@ def upsert_harvest_session(
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
-                entry["revision"] = max(entry["revision"], _next_revision(existing))
+                entry["revision"] = max(entry["revision"], next_revision(existing))
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -661,7 +658,7 @@ def upsert_harvest_session(
         day_doc["sessions"] = sessions
         days[day_key] = day_doc
         active_key = (day_key, str(session_id)) if entry["status"] == "running" else None
-        touched_days = _reconcile_running_sessions(
+        touched_days = reconcile_running_sessions(
             days, active_session_key=active_key, interrupted_reason="异常中断",
         )
         touched_days.add(day_key)
@@ -763,7 +760,7 @@ def amend_closed_catch(
             entry["new_catches"] = entry.get("new_catches", 0) + 1
             if not fish and last.get("name") == name:
                 last["is_new"] = True
-        entry["revision"] = _next_revision(entry)
+        entry["revision"] = next_revision(entry)
         doc["updated_at"] = entry["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         days[day_key] = (fishing_stats._recompute_day if fish else _recompute_day)(day)
         ledger["totals"] = (fishing_stats._recompute_totals if fish else _recompute_kind_totals)(days)
@@ -777,7 +774,7 @@ def amend_closed_catch(
     return True
 
 
-class HarvestSessionTracker:
+class HarvestSessionTracker(SessionProgress):
     """Incremental live tracker for one resident harvest kind (`shore` or `insect`)."""
 
     def __init__(
@@ -794,7 +791,7 @@ class HarvestSessionTracker:
         if kind not in VALID_KINDS:
             raise ValueError(f"Invalid harvest kind: {kind!r}")
         self.kind: HarvestKind = kind
-        self._run_id = _run_plan_id()
+        self._run_id = run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
         self.account_key = (
@@ -812,16 +809,11 @@ class HarvestSessionTracker:
         cur_dt = server_now(self._now_dt_fn())
         self.day_key = server_day_key(cur_dt)
         self.started_at = cur_dt.isoformat(timespec="seconds")
-        self.session_id = f"{self.kind}-{uuid4().hex[:10]}"
+        super().__init__(self.kind)
         self._start_clock = self._clock()
         self._last_hourly_clock = self._start_clock
         self._last_hourly_dt = cur_dt
-        self._last_flush_mono = 0.0
-        self._flushed_once = False
-        self.committed: dict[str, Any] | None = None
-        self._finished = False
 
-        self.catches = 0
         self.purple_catches = 0
         self.gold_rarity_catches = 0
         self.radiant_catches = 0
@@ -892,11 +884,32 @@ class HarvestSessionTracker:
     def _elapsed_secs(self) -> int:
         return max(1, int(round(self._clock() - self._start_clock)))
 
+    def matches_activity(self, session_id: str, revision: int) -> bool:
+        if self.committed is None or self.session_id != session_id:
+            return False
+        current = self.committed["revision"]
+        return type(current) is int and current == revision
+
+    def committed_activity(self) -> dict[str, Any] | None:
+        """The HUD may replay a successful write, never an unflushed observation."""
+        entry = self.committed
+        if not entry:
+            return None
+        species = Counter(entry["species"])
+        return {
+            "caught": True, "sessionId": entry["session_id"], "revision": entry["revision"],
+            "name": entry.get("last_catch", {}).get("name", ""),
+            "catches": entry["catches"], "species": len(species),
+            "gold": entry["gold_rarity_catches"], "purple": entry["purple_catches"],
+            "radiant": entry["radiant_catches"], "discoveries": entry["new_catches"],
+            "top": species.most_common(4),
+        }
+
     def bind_account_key(self, account_key: str | None) -> bool:
         if not is_multi_account_stats_enabled(self.root):
             return False
         normalized = normalize_account_key(account_key)
-        if normalized == "default" or self.account_key != "default" or self._flushed_once:
+        if normalized == "default" or self.account_key != "default" or self.committed is not None:
             return False
         self.account_key = normalized
         self._account_resolver.confirm_account(normalized)
@@ -912,7 +925,7 @@ class HarvestSessionTracker:
     ) -> str:
         if not is_multi_account_stats_enabled(self.root):
             return self.account_key
-        if self.account_key == "default" and not self._flushed_once:
+        if self.account_key == "default" and self.committed is None:
             active_resolver = resolver if resolver is not None else self._account_resolver
             raw_detected = detect_account_key(runtime, frame=frame, root=self.root)
             detected = active_resolver.resolve(raw_detected)
@@ -997,7 +1010,7 @@ class HarvestSessionTracker:
         stop_reason: str = "",
         ended_at: str | None = None,
     ) -> bool:
-        if self.catches <= 0 and not self._flushed_once:
+        if not self.has_progress:
             return False
         now_m = time.monotonic()
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
@@ -1032,10 +1045,7 @@ class HarvestSessionTracker:
             account_key=self.account_key,
         )
         if ok:
-            previous = self.committed
-            self.committed = committed
-            self._last_flush_mono = now_m
-            self._flushed_once = True
+            previous = self._record_commit(committed, now_m)
             emit_harvest_session_committed(
                 committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
             )
