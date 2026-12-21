@@ -328,7 +328,10 @@ export default function AggregatorPage() {
     setPriceSubscriptions(next);
     return true;
   };
-  const copy = async (value: string) => { if (await copyTextToClipboard(value)) toast.success(t('aggregator.copied')); else toast.error(t('aggregator.copyFailed')); };
+  const copy = useCallback(async (value: string) => {
+    if (await copyTextToClipboard(value)) toast.success(t('aggregator.copied'));
+    else toast.error(t('aggregator.copyFailed'));
+  }, [t]);
   const quantities = useMemo(() => new Map(shoppingList.map(item =>
     [normalizeShoppingName(item.itemName), item.quantity])), [shoppingList]);
   const totalQuantity = shoppingList.reduce((total, item) => total + item.quantity, 0);
@@ -615,7 +618,7 @@ export default function AggregatorPage() {
       {note && <p className="text-xs leading-relaxed text-text-muted whitespace-pre-wrap break-words line-clamp-2 lg:line-clamp-3">{note}</p>}
     </>;
   };
-  const codeControl = (code: string, { targetLabel, active = true }: { targetLabel?: string; active?: boolean } = {}) => (
+  const codeControl = useCallback((code: string, { targetLabel, active = true }: { targetLabel?: string; active?: boolean } = {}) => (
     <span className="inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden">
       <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
         data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
@@ -624,7 +627,7 @@ export default function AggregatorPage() {
       <StarVisitButton rawCode={code} targetLabel={targetLabel} active={active}
         starVisit={starVisit} availability={starVisitAvailability} />
     </span>
-  );
+  ), [copy, t, starVisit, starVisitAvailability]);
   const copyUid = (uid: string) => (
     <button type="button" className="text-xs font-mono text-text-muted hover:text-accent transition-colors"
       data-mp-tooltip={t('aggregator.copyUid')} onClick={() => void copy(uid)}>UID {maskUid(uid)}</button>

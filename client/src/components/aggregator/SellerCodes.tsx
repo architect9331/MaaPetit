@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Ellipsis } from 'lucide-react';
 import shopPlanet from '@/assets/shop-planet.svg';
@@ -30,6 +30,27 @@ function updateCodeFade(strip: HTMLDivElement) {
     : 'none';
 }
 
+// The market countdown ticks every second. Keep the loaded codes independent of that clock.
+const SellerCodeStrip = memo(function SellerCodeStrip({ codes, renderCode }: {
+  codes: string[];
+  renderCode: CodeRenderer;
+}) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const resize = new ResizeObserver(() => updateCodeFade(strip));
+    resize.observe(strip);
+    updateCodeFade(strip);
+    return () => resize.disconnect();
+  }, [codes]);
+
+  return <div ref={stripRef} data-tab-wheel-scroll="true" onScroll={event => updateCodeFade(event.currentTarget)}
+    className="me-1 flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+    {codes.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
+  </div>;
+});
+
 export function SellerButton({ item, itemName, source, renderCode, renderSeller }: {
   item?: AggregatorItem;
   itemName: string;
@@ -45,16 +66,6 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   const pending = useRef<Promise<Sellers> | null>(null);
   const [sellers, setSellers] = useState(() => previewSellers(item));
   const [codes, setCodes] = useState(() => shuffleCodes(sellers.rows));
-  const stripRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const strip = stripRef.current;
-    if (!strip) return;
-    const resize = new ResizeObserver(() => updateCodeFade(strip));
-    resize.observe(strip);
-    updateCodeFade(strip);
-    return () => resize.disconnect();
-  }, [codes]);
-
   const [visible, setVisible] = useState(20);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -123,10 +134,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
     <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
       <div className="flex min-h-9 items-center">
         {codes.length ? <>
-          <div ref={stripRef} data-tab-wheel-scroll="true" onScroll={event => updateCodeFade(event.currentTarget)}
-            className="me-1 flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
-            {codes.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
-          </div>
+          <SellerCodeStrip codes={codes} renderCode={renderCode} />
           <button type="button" ref={anchor}
             className="ms-auto -me-1 h-8 inline-flex shrink-0 items-center gap-1 px-1.5 rounded-md text-caption text-text-secondary hover:text-text-primary hover:bg-bg-hover"
             aria-label={label} aria-description={countLabel} data-mp-tooltip={label} aria-haspopup="dialog" aria-expanded={open}
