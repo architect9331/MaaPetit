@@ -706,6 +706,8 @@ export default {
     "vegetableReset": "Thời gian đến lúc giá cây trồng làm mới 12:00/20:00",
     "confirmTitle": "Xác nhận thao tác",
     "confirmMessage": "Đóng hoặc xóa “{{name}}”?",
+    "confirmSoldOut": "Đánh dấu “{{name}}” là đã hết hàng?",
+    "soldOutRule": "Tin đăng sẽ tự động được gỡ khi có 3 người đánh dấu hết hàng.",
     "matchesTitle": "Đã tìm thấy tin phù hợp",
     "matchesHint": "Yêu cầu của bạn đã được đăng. Sao chép mã sao bên dưới để liên hệ người bán phù hợp.",
     "noOwnerToken": "Thiết bị này không có thông tin xác thực quyền sở hữu bài đăng này.",

@@ -703,6 +703,8 @@ export default {
     "vegetableReset": "12:00/20:00 작물 시세 초기화까지",
     "confirmTitle": "작업 확인",
     "confirmMessage": "‘{{name}}’을(를) 종료하거나 삭제할까요?",
+    "confirmSoldOut": "‘{{name}}’을(를) 품절로 표시할까요?",
+    "soldOutRule": "3명이 품절로 표시하면 판매 글이 자동으로 내려갑니다.",
     "matchesTitle": "일치하는 판매 물품을 찾았습니다",
     "matchesHint": "구매 희망 글을 게시했습니다. 아래 코드를 복사해 판매자에게 연락하세요.",
     "noOwnerToken": "이 기기에는 이 게시물의 관리 정보가 없습니다.",

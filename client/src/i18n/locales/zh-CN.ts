@@ -703,6 +703,8 @@ export default {
     "vegetableReset": "12:00/20:00 菜价清除倒计时",
     "confirmTitle": "确认此操作",
     "confirmMessage": "确定要结束或移除「{{name}}」吗？",
+    "confirmSoldOut": "确认将「{{name}}」标记为卖完吗？",
+    "soldOutRule": "累计 3 人标记卖完后，寄售将自动下架。",
     "matchesTitle": "发现站内在售匹配",
     "matchesHint": "求购已发布，以下物品正在出售，可复制星空码直接联系。",
     "noOwnerToken": "此设备没有该发布的管理凭证。",

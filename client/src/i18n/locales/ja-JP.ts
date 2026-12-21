@@ -703,6 +703,8 @@ export default {
     "vegetableReset": "12:00/20:00の価格更新まで",
     "confirmTitle": "操作の確認",
     "confirmMessage": "「{{name}}」を終了または削除しますか？",
+    "confirmSoldOut": "「{{name}}」を売り切れとして報告しますか？",
+    "soldOutRule": "3人が売り切れと報告すると、出品は自動で取り下げられます。",
     "matchesTitle": "一致する出品が見つかりました",
     "matchesHint": "募集を投稿しました。星空コードをコピーして出品者に連絡できます。",
     "noOwnerToken": "この端末にはこの投稿の管理情報がありません。",

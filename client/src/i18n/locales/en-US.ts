@@ -703,6 +703,8 @@ export default {
     "vegetableReset": "Time until 12:00/20:00 crop reset",
     "confirmTitle": "Confirm action",
     "confirmMessage": "Close or remove “{{name}}”?",
+    "confirmSoldOut": "Mark “{{name}}” as sold out?",
+    "soldOutRule": "The listing is removed automatically once 3 people mark it as sold out.",
     "matchesTitle": "Matching listings found",
     "matchesHint": "Your request was published. Copy a star code below to contact a matching seller.",
     "noOwnerToken": "This device has no ownership credential for this post.",
