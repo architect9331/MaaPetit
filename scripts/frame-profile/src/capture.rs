@@ -56,12 +56,13 @@ fn executable_path(pid: u32) -> Option<PathBuf> {
 }
 
 impl Target {
-    /// Resolve one MaaPetit dev process and its own WebView subprocesses.
+    /// Resolve one MaaPetit process and its own WebView subprocesses.
     fn find() -> Result<Self> {
         let query = r#"
 $ErrorActionPreference='Stop'
 $apps=@(Get-Process mxu | Where-Object {$_.SessionId -eq (Get-Process -Id $PID).SessionId -and $_.MainWindowHandle})
-if($apps.Count -ne 1){throw 'Expected one mxu window'}
+if($env:PROFILE_PID){$apps=@($apps|Where-Object Id -eq ([int]$env:PROFILE_PID))}
+if($apps.Count -ne 1){throw 'Expected one mxu window, set PROFILE_PID to select one'}
 $a=$apps[0]
 $all=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
 $b=$all|Where-Object ParentProcessId -eq $a.Id|Select-Object -First 1
@@ -225,7 +226,9 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     let mut page = Page::open(port)?;
     let scale: f64 = page.eval("devicePixelRatio")?;
     ensure!(
-        page.eval::<bool>("location.hostname==='localhost' && !!window.__TAURI__")?,
+        page.eval::<bool>(
+            "['localhost','tauri.localhost'].includes(location.hostname) && !!window.__TAURI__"
+        )?,
         "wrong page"
     );
     let frontend: Frontend = page.eval(
