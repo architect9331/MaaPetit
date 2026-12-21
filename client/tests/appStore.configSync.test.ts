@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { computeNextScheduleLabel } from '@/components/toolbar/schedule';
 import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -412,6 +413,40 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
   const policy = { id: 'p', name: 'daily', enabled: true, weekdays: [1], times: ['08:00'] };
   const spot = { id: 'spot', taskName: 'fishing_spot', enabled: true, optionValues: {} };
   const close = { id: 'close', taskName: 'close_game', enabled: true, optionValues: {} };
+
+  it('keeps only executable schedule slots when loading mixed local data', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { schedulePolicies: [{
+      ...policy, weekdays: [1, '2', 1.5, -1, 7, 1],
+      times: [null, 700, '7:00', ' 07:30', '24:00', '07:60', '08:00', '08:00'],
+    }] });
+    expect(useAppStore.getState().importConfig(config)).toEqual([]);
+    const policies = useAppStore.getState().instances[0].schedulePolicies;
+    expect(computeNextScheduleLabel(policies, new Date(2026, 11, 21, 6))).toBe('08:00');
+    expect(policies).toEqual([policy]);
+  });
+
+  it('keeps usable schedules next to malformed rows when reopening a closed flow', () => {
+    const config = makeConfig();
+    const closed = { ...config.instances[0], id: 'closed', closedAt: 1 };
+    Object.assign(closed, { schedulePolicies: [
+      null, { ...policy, name: {} }, policy, { name: 'Legacy', enabled: 'false', weekdays: '1', hours: [7] },
+    ] });
+    config.recentlyClosed = [closed];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.reopenRecentlyClosed('closed');
+    expect(store.getActiveInstance()?.schedulePolicies).toEqual([
+      policy, { id: expect.any(String), name: 'Legacy', enabled: false, weekdays: [], times: [] },
+    ]);
+  });
+
+  it('ignores a malformed schedule list before retiring a spot-only flow', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { tasks: [spot, close], schedulePolicies: {} });
+    expect(useAppStore.getState().importConfig(config)).toEqual([config.instances[0].name]);
+    expect(useAppStore.getState().instances[0].schedulePolicies).toBeUndefined();
+  });
 
   it('persists a safe one-time migration of scheduled spot-only flows', async () => {
     setTauriEnv(true);
