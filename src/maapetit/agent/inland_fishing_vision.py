@@ -12,7 +12,7 @@ Registration-free module safe to import from actions and unit tests.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 import math
 
 import cv2
@@ -330,8 +330,15 @@ def filter_castable_inland_fishes(
     bank_aware: bool = False,
     discard_counts: dict[str, int] | None = None,
     discard_details: list[tuple[FishShadow, str]] | None = None,
+    reach_override: Callable[[FishShadow], bool | None] | None = None,
 ) -> list[FishShadow]:
-    """Apply quality policy, cast-reach envelope, pond water/barrier, skip zones, and ordering."""
+    """Apply quality policy, cast-reach envelope, pond water/barrier, skip zones, and ordering.
+
+    ``reach_override`` lets the caller supply a measured reach verdict for each
+    fish (True/False/None).  True replaces the legacy distance/envelope geometry
+    so a fish the measured forward reach has verified is not rejected by the old
+    envelope; False rejects it; None falls back to the legacy geometry.
+    """
     def drop(fish: FishShadow, reason: str) -> None:
         if discard_counts is not None:
             discard_counts[reason] = discard_counts.get(reason, 0) + 1
@@ -354,17 +361,22 @@ def filter_castable_inland_fishes(
         if fish.cy < INLAND_FISH_MIN_Y:
             drop(fish, "min_y")
             continue
-        # Predictive pond casts fill the mid-lower sides beyond the old circular envelope;
-        # far-side targets are still gated by pond water, land barriers, and (at shore) the dual-bank arc.
-        in_direct_reach = direct_cast and (
-            fish.cy >= INLAND_SIDE_READY_MIN_Y or within_pond_cast_reach(fish)
-        )
-        if not in_direct_reach and fish.dist_to_player > INLAND_FISH_MAX_DIST_PX:
-            drop(fish, "too_far")
+        reach_verdict = reach_override(fish) if reach_override is not None else None
+        if reach_verdict is False:
+            drop(fish, "reach")
             continue
-        if not in_direct_reach and not _fish_in_inland_reach_envelope(fish):
-            drop(fish, "envelope")
-            continue
+        if reach_verdict is not True:
+            # Predictive pond casts fill the mid-lower sides beyond the old circular envelope;
+            # far-side targets are still gated by pond water, land barriers, and (at shore) the dual-bank arc.
+            in_direct_reach = direct_cast and (
+                fish.cy >= INLAND_SIDE_READY_MIN_Y or within_pond_cast_reach(fish)
+            )
+            if not in_direct_reach and fish.dist_to_player > INLAND_FISH_MAX_DIST_PX:
+                drop(fish, "too_far")
+                continue
+            if not in_direct_reach and not _fish_in_inland_reach_envelope(fish):
+                drop(fish, "envelope")
+                continue
         if not _fish_has_pond_water(fish, water_mask):
             drop(fish, "no_water")
             continue

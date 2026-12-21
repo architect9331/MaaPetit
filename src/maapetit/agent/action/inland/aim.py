@@ -164,6 +164,7 @@ def _confirm_inland_fish(
     chain_frame_at: float | None = None,
     require_reach: bool = False,
     direct_cast: bool = False,
+    reach_override: Callable[[FishShadow], bool | None] | None = None,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     bank_aware: bool = False,
@@ -270,6 +271,7 @@ def _confirm_inland_fish(
         bank_aware=bank_aware,
         discard_counts=confirm_discards,
         discard_details=confirm_discard_details,
+        reach_override=reach_override,
     )
     pre_reach_count = len(fishes2)
     # A fish can cross the arc between the scan and the settled frame.

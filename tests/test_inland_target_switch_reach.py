@@ -136,7 +136,8 @@ class SwitchedTargetGateTests(unittest.TestCase):
             self.assertTrue(gate.accepts_switched_target(near))
             edge = make_fish(640.0, 150.0)
             self.assertFalse(gate.accepts_switched_target(edge))
-            self.assertTrue(gate.accepts_switched_target(edge, motion_lead=True))
+            # Measured reach is enforced exactly; motion lead no longer widens it.
+            self.assertFalse(gate.accepts_switched_target(edge, motion_lead=True))
             self.assertTrue(gate.accepts_switched_target(make_fish(100.0, 420.0)))
 
 

@@ -1638,6 +1638,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assess_calls += 1
                 return ("reachable", {})
 
+            def judge(self, _direction, _fish, *, motion_lead=False):
+                return True
+
             def note_turn(self, turn_result) -> None:
                 turn_calls.append(turn_result)
 

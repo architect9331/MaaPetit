@@ -548,21 +548,22 @@ class InlandTurnReachGate:
         return safe_idle_for_turn(self.runtime, self.fishing_vision, frame, guard_status)
 
     def judge(self, direction: str, fish: FishShadow, *, motion_lead: bool = False) -> bool | None:
-        margin = REACH_FILTER_MARGIN_PX * (2.0 if motion_lead else 1.0)
-        return self.store.judge(direction, fish.cx, fish.cy, margin_px=margin)
+        # Use the measured band exactly.  The old +16 px exploration margin let a
+        # fish beyond the measured outer edge pass the turn gate, then fail
+        # confirmation (legacy envelope) or clamp out in aim, wasting turns.
+        return self.store.judge(direction, fish.cx, fish.cy, margin_px=0.0)
 
     def accepts_switched_target(self, fish: FishShadow, *, motion_lead: bool = False) -> bool:
         """Guard mid-session target switches against fish beyond measured reach.
 
         The full turn-time judge also rejects points inside the inner hole; an
         approach step moves the character toward the water, so a fish that got
-        closer must remain castable.  Only the measured outer edge (plus the
-        same margin as :meth:`judge`) is enforced here.  Directions without
-        measurements pass, matching the gate's no-data policy.
+        closer must remain castable.  Only the measured outer edge is enforced
+        here, with the same strict band edge as :meth:`judge`.  Directions
+        without measurements pass, matching the gate's no-data policy.
         """
         direction = direction_for_point(fish.cx, fish.cy)
-        margin = REACH_FILTER_MARGIN_PX * (2.0 if motion_lead else 1.0)
-        beyond = self.store.is_beyond_reach(direction, fish.cx, fish.cy, margin_px=margin)
+        beyond = self.store.is_beyond_reach(direction, fish.cx, fish.cy, margin_px=0.0)
         return not beyond
 
     def can_attempt(self, direction: str) -> bool:
