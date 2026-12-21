@@ -115,6 +115,7 @@ def _run_confirmed_school_session(
     posture_scan_view: Callable[[], TurnScan | None] | None = None,
     guard_status: str = "ok",
     audit: _FishAudit | None = None,
+    target_reach_filter: Callable[[FishShadow], bool] | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     from .. import inland_lake_fishing as action
@@ -153,6 +154,7 @@ def _run_confirmed_school_session(
                     bank_aware=bank_aware,
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
+                    accept_target=target_reach_filter,
                 )
             else:
                 approach_res = action._approach_shore_airwall(
@@ -169,6 +171,7 @@ def _run_confirmed_school_session(
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,
+                    accept_target=target_reach_filter,
                 )
         post_water = approach_res.water_mask
         land_barrier_abort = (
@@ -294,6 +297,7 @@ def _run_confirmed_school_session(
                 guard_status=guard_status,
                 pulse_fn=lambda keys, duration: _hold_keys_pulse(adapter, keys, duration),
                 scan_view=posture_scan_view,
+                accept_target=target_reach_filter,
             )
             if posture_result.status == "applied":
                 cur_target = posture_result.target or cur_target
@@ -315,10 +319,11 @@ def _run_confirmed_school_session(
                     f"抛竿前保持侧向姿态失败（{posture_result.reason}），放弃当前鱼影并继续巡逻。",
                     detail=True,
                 )
+                lost = posture_result.target or cur_target
                 skip_zones.append(
                     (
-                        cur_target.cx,
-                        cur_target.cy,
+                        lost.cx,
+                        lost.cy,
                         task_time.monotonic() + SKIP_ZONE_TTL_S,
                     )
                 )
@@ -430,7 +435,8 @@ def _run_confirmed_school_session(
                             water_mask=alt_water,
                             bank_aware=bank_aware,
                         )
-                        if action.is_ready_to_cast_inland(
+                        if (target_reach_filter is None or target_reach_filter(f))
+                        and action.is_ready_to_cast_inland(
                             f,
                             water_mask=alt_water,
                             at_shore=at_shore_now,

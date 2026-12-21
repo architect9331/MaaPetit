@@ -1610,6 +1610,17 @@ def _run_inland_session(
             if forward_store is not None
             else None
         )
+
+        def _accept_switched_target(fish: FishShadow) -> bool:
+            # Mid-session target switches (approach fallback, posture rematch,
+            # cancel-switch) must obey the same measured forward reach as the
+            # initial turn judgment; otherwise they can jump to a fish the gate
+            # would have rejected and end in out_of_range aim cancels.
+            return turn_gate is None or turn_gate.accepts_switched_target(
+                fish, motion_lead=motion_lead
+            )
+
+        target_reach_filter = _accept_switched_target if turn_gate is not None else None
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
         runtime.log(
@@ -2313,6 +2324,7 @@ def _run_inland_session(
                             independent_tracker=independent_tracker,
                             adaptive_predict=adaptive_predict,
                             audit=audit,
+                            target_reach_filter=target_reach_filter,
                         )
                         if (
                             counters.aim_cancels > prev_cancels_for_vitality

@@ -136,6 +136,26 @@ class ForwardReachMeasurement:
             return False
         return inner <= max(0.0, radius - margin) <= outer
 
+    def is_beyond_reach(self, x: float, y: float, *, margin_px: float = 0.0) -> bool:
+        """Return True only when a point lies past the measured outer reach.
+
+        Unlike :meth:`is_reachable`, this never rejects points inside the
+        measured inner hole: a fish that walked closer than the anchor radius
+        is still castable with a short flick, so a post-approach target switch
+        must only guard against targets beyond the maximum cast radius.
+        """
+        try:
+            px = float(x)
+            py = float(y)
+        except (TypeError, ValueError):
+            return True
+        if not (math.isfinite(px) and math.isfinite(py)):
+            return True
+        radius = math.hypot(
+            px - self.player_center[0], py - self.player_center[1]
+        )
+        return radius > self.outer_radius + max(0.0, float(margin_px))
+
     def to_dict(self) -> dict[str, object]:
         return {
             "direction": self.direction,
@@ -397,3 +417,12 @@ class ForwardReachStore:
         if measurement is None:
             return None
         return measurement.is_reachable(x, y, margin_px=margin_px)
+
+    def is_beyond_reach(
+        self, direction: str, x: float, y: float, *, margin_px: float = 0.0
+    ) -> bool | None:
+        """Return True when past the measured outer reach, None without data."""
+        measurement = self._measurements.get(direction)
+        if measurement is None:
+            return None
+        return measurement.is_beyond_reach(x, y, margin_px=margin_px)

@@ -320,6 +320,7 @@ def _approach_water_bank_side(
     bank_aware: bool = False,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
+    accept_target: Callable[[FishShadow], bool] | None = None,
 ) -> _ShoreApproachResult:
     """Water-edge patrol: after choosing a fish, strafe D/A toward the pond side until the bank air-wall.
 
@@ -412,8 +413,12 @@ def _approach_water_bank_side(
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is None and fishes:
-        ready = [f for f in fishes if action.is_ready_to_cast_inland(f)]
-        matched = ready[0] if ready else fishes[0]
+        # Never let the "target was lost" fallback silently switch to a fish the
+        # turn-time forward-reach gate would have rejected (e.g. 300-600 px away).
+        acceptable = fishes if accept_target is None else [f for f in fishes if accept_target(f)]
+        if acceptable:
+            ready = [f for f in acceptable if action.is_ready_to_cast_inland(f)]
+            matched = ready[0] if ready else acceptable[0]
     video_annotations.publish_fish(detected_fishes, matched, eligible=fishes)
     return _ShoreApproachResult(
         matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
@@ -435,6 +440,7 @@ def _approach_shore_airwall(
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
+    accept_target: Callable[[FishShadow], bool] | None = None,
 ) -> _ShoreApproachResult:
     """Walk toward the fish/water until reaching the shoreline edge, avoiding unnecessary air-wall grinding."""
     from .. import inland_lake_fishing as action
@@ -606,12 +612,13 @@ def _approach_shore_airwall(
         bank_aware=bank_aware,
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
+    acceptable = fishes if accept_target is None else [f for f in fishes if accept_target(f)]
     if matched is not None and action.is_fish_separated_by_land_barrier(
         matched, cur_water_mask, bank_aware=bank_aware
     ):
         alt_ready = [
             f
-            for f in fishes
+            for f in acceptable
             if f is not matched
             and action.is_ready_to_cast_inland(f, water_mask=cur_water_mask, bank_aware=bank_aware)
         ]
@@ -620,21 +627,29 @@ def _approach_shore_airwall(
         else:
             alt_unblocked = [
                 f
-                for f in fishes
+                for f in acceptable
                 if f is not matched
                 and not action.is_fish_separated_by_land_barrier(f, cur_water_mask, bank_aware=bank_aware)
             ]
             if alt_unblocked:
                 matched = alt_unblocked[0]
-    if matched is None and fishes:
-        ready = [f for f in fishes if action.is_ready_to_cast_inland(f, water_mask=cur_water_mask, bank_aware=bank_aware)]
+    if matched is None and acceptable:
+        ready = [
+            f
+            for f in acceptable
+            if action.is_ready_to_cast_inland(f, water_mask=cur_water_mask, bank_aware=bank_aware)
+        ]
         if ready:
             matched = ready[0]
         else:
             unblocked = [
-                f for f in fishes if not action.is_fish_separated_by_land_barrier(f, cur_water_mask, bank_aware=bank_aware)
+                f
+                for f in acceptable
+                if not action.is_fish_separated_by_land_barrier(
+                    f, cur_water_mask, bank_aware=bank_aware
+                )
             ]
-            matched = unblocked[0] if unblocked else fishes[0]
+            matched = unblocked[0] if unblocked else acceptable[0]
     video_annotations.publish_fish(detected_fishes, matched, eligible=fishes)
     return _ShoreApproachResult(
         matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask

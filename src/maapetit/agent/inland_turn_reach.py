@@ -422,6 +422,7 @@ def apply_side_posture(
     settle_s: float = SIDE_POSTURE_SETTLE_S,
     match_radius_px: float = PENDING_MATCH_RADIUS_PX,
     guard_factory: Callable[[], Any] | None = None,
+    accept_target: Callable[[Any], bool] | None = None,
 ) -> SidePostureResult:
     """Hold A/D briefly so the character faces the fish's original side.
 
@@ -485,6 +486,14 @@ def apply_side_posture(
             return SidePostureResult(
                 "abandoned", "target_lost", normalized, target, scan.frame
             )
+        if accept_target is not None and not accept_target(matched):
+            runtime.log(
+                f"{label}姿态复核鱼影已超出当前方向前向可达范围，放弃当前鱼影并继续巡逻。",
+                detail=True,
+            )
+            return SidePostureResult(
+                "abandoned", "target_out_of_reach", normalized, matched, scan.frame
+            )
         runtime.log(
             f"已按{label}姿态完成短按并重新确认鱼影（{matched.cx:.0f},{matched.cy:.0f}）。",
             detail=True,
@@ -541,6 +550,20 @@ class InlandTurnReachGate:
     def judge(self, direction: str, fish: FishShadow, *, motion_lead: bool = False) -> bool | None:
         margin = REACH_FILTER_MARGIN_PX * (2.0 if motion_lead else 1.0)
         return self.store.judge(direction, fish.cx, fish.cy, margin_px=margin)
+
+    def accepts_switched_target(self, fish: FishShadow, *, motion_lead: bool = False) -> bool:
+        """Guard mid-session target switches against fish beyond measured reach.
+
+        The full turn-time judge also rejects points inside the inner hole; an
+        approach step moves the character toward the water, so a fish that got
+        closer must remain castable.  Only the measured outer edge (plus the
+        same margin as :meth:`judge`) is enforced here.  Directions without
+        measurements pass, matching the gate's no-data policy.
+        """
+        direction = direction_for_point(fish.cx, fish.cy)
+        margin = REACH_FILTER_MARGIN_PX * (2.0 if motion_lead else 1.0)
+        beyond = self.store.is_beyond_reach(direction, fish.cx, fish.cy, margin_px=margin)
+        return not beyond
 
     def can_attempt(self, direction: str) -> bool:
         return self.store.can_attempt(direction)
