@@ -1,8 +1,4 @@
-use super::{
-    automatic_targets::Plan,
-    delivery::dispatch,
-    delivery_history::{self, Source},
-};
+use super::{automatic_targets::Plan, delivery::AutomaticDelivery, delivery_history::Source};
 use maapetit_config::AppConfigState;
 use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
 use std::{collections::HashMap, sync::Arc};
@@ -16,27 +12,10 @@ struct TaskPreference {
 
 impl TaskPreference {
     fn enabled(&self, data: &serde_json::Value) -> bool {
-        use serde_json::Value;
-        fn unique<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
-            if id.is_empty() {
-                return None;
-            }
-            let mut matches = super::options::items(list).iter().filter(|v| v["id"] == id);
-            let first = matches.next()?;
-            matches.next().is_none().then_some(first)
-        }
-        let Some(instance) = unique(&data["instances"], &self.instance) else {
+        let Some(task) = maapetit_config::notification_task(data, &self.instance, &self.key) else {
             return false;
         };
-        let Some(task) = unique(&instance["tasks"], &self.key) else {
-            return false;
-        };
-        let name = match self.scene {
-            FishingScene::Coast => "fishing_coastal",
-            FishingScene::Pond => "fishing_inland_lake",
-            FishingScene::Bazaar => "fishing_bazaar_bridge",
-        };
-        task["taskName"] == name
+        task["taskName"] == self.scene.task_name()
             && task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true
     }
 }
@@ -83,11 +62,15 @@ impl Episodes {
     }
 }
 
+const NO_CATCH_MINUTES: &str =
+    include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json");
+
 fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str) {
+    let minutes = NO_CATCH_MINUTES.trim();
     let (names, suffix, body) = match language {
         Some("en-US") => (
             ["Coastal fishing", "Pond fishing", "Bazaar bridge fishing"],
-            " · No catch for 5 minutes",
+            format!(" · No catch for {minutes} minutes"),
             "Fishing is still running. Check your fishing spot and rod.",
         ),
         Some("vi-VN") => (
@@ -96,27 +79,27 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
                 "Câu cá ở ao",
                 "Câu cá vòng cầu Chợ Ngân hà",
             ],
-            " · Không câu được cá trong 5 phút",
+            format!(" · Không câu được cá trong {minutes} phút"),
             "Tác vụ vẫn đang chạy. Hãy kiểm tra vị trí câu và cần câu.",
         ),
         Some("zh-TW") => (
             ["海岸釣魚", "魚塘釣魚", "星空街市繞橋釣魚"],
-            "連續 5 分鐘無漁獲",
+            format!("連續 {minutes} 分鐘無漁獲"),
             "任務仍在執行，請檢查釣魚位置和釣竿。",
         ),
         Some("ja-JP") => (
             ["海岸釣り", "池釣り", "星空市場の橋釣り"],
-            "で5分間釣果なし",
+            format!("で{minutes}分間釣果なし"),
             "タスクは継続中です。釣り場と釣り竿を確認してください。",
         ),
         Some("ko-KR") => (
             ["해안 낚시", "연못 낚시", "별빛 시장 다리 낚시"],
-            " 5분간 어획 없음",
+            format!(" {minutes}분간 어획 없음"),
             "작업이 계속 진행 중입니다. 낚시 위치와 낚싯대를 확인하세요.",
         ),
         _ => (
             ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
-            "连续 5 分钟无渔获",
+            format!("连续 {minutes} 分钟无渔获"),
             "任务仍在运行，请检查钓鱼位置和鱼竿。",
         ),
     };
@@ -147,21 +130,13 @@ fn prepare(
             && current()
     };
     Some(async move {
-        let recipients = plan.recipients();
         let latest = config.snapshot();
         if !permitted(&latest) {
             return;
         }
-        let targets = plan.resolve(&config, &latest, permitted);
-        delivery_history::track(
-            &config,
-            Uuid::new_v4(),
-            Source::FishingNoCatch,
-            Some(run),
-            recipients.iter().map(|r| r.identity()),
-            dispatch(targets, title, body.into(), None),
-        )
-        .await;
+        AutomaticDelivery::new(plan, Source::FishingNoCatch, Some(run))
+            .send_text(&config, permitted, title, body.into())
+            .await;
     })
 }
 
@@ -186,6 +161,13 @@ mod tests {
     }
 
     #[test]
+    fn shared_threshold_is_a_positive_json_integer() {
+        let minutes = serde_json::from_str::<std::num::NonZeroU64>(NO_CATCH_MINUTES)
+            .expect("no_catch_minutes.json must contain a positive integer");
+        assert_eq!(minutes.to_string(), NO_CATCH_MINUTES.trim());
+    }
+
+    #[test]
     fn alerts_identify_the_native_scene_in_every_language() {
         use FishingScene::*;
         for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
@@ -193,7 +175,9 @@ mod tests {
             if lang != "zh-CN" {
                 assert_ne!(message(Coast, Some(lang)), message(Coast, None));
             }
-            assert!(titles.iter().all(|title| title.contains('5')));
+            assert!(titles
+                .iter()
+                .all(|title| title.contains(NO_CATCH_MINUTES.trim())));
             assert_eq!(
                 titles
                     .into_iter()
@@ -339,8 +323,10 @@ mod tests {
             stale.await;
             assert!(rx.try_recv().is_err());
         }
-        let history =
-            serde_json::to_value(delivery_history::notification_delivery_history(&config)).unwrap();
+        let history = serde_json::to_value(crate::delivery_history::notification_delivery_history(
+            &config,
+        ))
+        .unwrap();
         let entries = history["automatic"].as_array().unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0]["source"], "fishingNoCatch");

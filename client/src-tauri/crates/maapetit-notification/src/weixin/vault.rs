@@ -1,6 +1,6 @@
 //! One verified record per local data directory and application identity.
 //! Only the transaction state is stored outside the OS credential store.
-use super::Result;
+use super::{Fault, Result};
 use maapetit_credentials as credential_store;
 use maapetit_storage as utils;
 use serde::{Deserialize, Serialize};
@@ -11,11 +11,6 @@ use std::{
     sync::Mutex,
 };
 
-const IO: &str = "微信绑定状态无法读写，请检查数据目录权限。";
-const LOCKED: &str = "其他进程正在使用此目录的微信绑定，请退出另一实例后重试。";
-const STORE: &str = "系统凭据库不可用或保存失败，已暂停微信通知。请解锁凭据库后重试。";
-const DAMAGED: &str = "微信凭据缺失或版本不兼容，已暂停发送。请检查系统凭据库或清除后重新绑定。";
-const PENDING: &str = "上次微信凭据操作未完成，已暂停发送。请清理后重新绑定。";
 const ACTIVE: &str = "v1:active";
 const PENDING_WRITE: &str = "v1:writing";
 const SUSPENDED: &str = "v1:suspended";
@@ -68,7 +63,7 @@ impl Binding {
                 .iter()
                 .any(|s| s.trim().is_empty())
         {
-            return Err(DAMAGED);
+            return Err(Fault::Damaged);
         }
         Ok(())
     }
@@ -84,21 +79,21 @@ static LOCAL: Mutex<Option<Vault>> = Mutex::new(None);
 
 pub(super) fn with_local<T>(operation: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
     let mut slot = LOCAL.lock().unwrap();
-    let root = utils::get_app_data_dir().map_err(|_| IO)?;
+    let root = utils::get_app_data_dir().map_err(|_| Fault::Io)?;
     with_vault(&mut slot, root, super::APP_ID, operation)
 }
 
 // An existing handle must never reopen a directory another instance could have claimed.
 pub(super) fn with_held<T>(operation: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
     let slot = LOCAL.lock().unwrap();
-    operation(slot.as_ref().ok_or(super::CHANGED)?)
+    operation(slot.as_ref().ok_or(super::Fault::Changed)?)
 }
 
 // Only erase a binding previously observed under our lock. A failed restore
 // in a competing process must not become permission to delete on a later retry.
 pub(super) fn unlink() -> Result<()> {
     let mut slot = LOCAL.lock().unwrap();
-    slot.as_ref().ok_or(super::EXPIRED)?.erase()?;
+    slot.as_ref().ok_or(super::Fault::Expired)?.erase()?;
     *slot = None;
     Ok(())
 }
@@ -123,16 +118,16 @@ fn with_vault<T>(
 
 impl Vault {
     fn open(root: PathBuf, app: &str) -> Result<Self> {
-        let root = root.canonicalize().map_err(|_| IO)?;
+        let root = root.canonicalize().map_err(|_| Fault::Io)?;
         let dir = root.join("config");
-        fs::create_dir_all(&dir).map_err(|_| IO)?;
+        fs::create_dir_all(&dir).map_err(|_| Fault::Io)?;
         let lock = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(dir.join("clawbot.lock"))
-            .map_err(|_| IO)?;
-        lock.try_lock().map_err(|_| LOCKED)?;
+            .map_err(|_| Fault::Io)?;
+        lock.try_lock().map_err(|_| Fault::Occupied)?;
         let mut hash = Sha256::new();
         hash.update(root.as_os_str().as_encoded_bytes());
         hash.update([0]);
@@ -149,43 +144,43 @@ impl Vault {
         // Claim it only if the matching credential exists, under the directory lock.
         let legacy = dir.join("clawbot.state");
         if !vault.has_record()?
-            && legacy.try_exists().map_err(|_| IO)?
+            && legacy.try_exists().map_err(|_| Fault::Io)?
             && credential_store::get(&vault.account)
-                .map_err(|_| STORE)?
+                .map_err(|_| Fault::Storage)?
                 .is_some()
         {
-            fs::rename(legacy, &vault.marker).map_err(|_| IO)?;
+            fs::rename(legacy, &vault.marker).map_err(|_| Fault::Io)?;
         }
         Ok(vault)
     }
 
     fn has_record(&self) -> Result<bool> {
-        self.marker.try_exists().map_err(|_| IO)
+        self.marker.try_exists().map_err(|_| Fault::Io)
     }
 
     fn mark(&self, status: &str) -> Result<()> {
-        utils::write_atomic(&self.marker, status).map_err(|_| IO)
+        utils::write_atomic(&self.marker, status).map_err(|_| Fault::Io)
     }
 
     pub(super) fn load(&self) -> Result<Option<Binding>> {
         match fs::read_to_string(&self.marker) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(IO),
+            Err(_) => return Err(Fault::Io),
             Ok(status) => match status.as_str() {
                 ACTIVE => (),
-                SUSPENDED => return Err(super::REVOKED),
+                SUSPENDED => return Err(super::Fault::Revoked),
                 DELETING => {
                     self.erase()?;
                     return Ok(None);
                 }
-                PENDING_WRITE => return Err(PENDING),
-                _ => return Err(DAMAGED),
+                PENDING_WRITE => return Err(Fault::Pending),
+                _ => return Err(Fault::Damaged),
             },
         }
         let raw = credential_store::get(&self.account)
-            .map_err(|_| STORE)?
-            .ok_or(DAMAGED)?;
-        let binding: Binding = serde_json::from_str(&raw).map_err(|_| DAMAGED)?;
+            .map_err(|_| Fault::Storage)?
+            .ok_or(Fault::Damaged)?;
+        let binding: Binding = serde_json::from_str(&raw).map_err(|_| Fault::Damaged)?;
         binding.validate()?;
         Ok(Some(binding))
     }
@@ -193,20 +188,20 @@ impl Vault {
     pub(super) fn verified(&self, identity: &[u8; 32]) -> Result<Binding> {
         self.load()?
             .filter(|binding| &binding.identity() == identity)
-            .ok_or(super::CHANGED)
+            .ok_or(super::Fault::Changed)
     }
 
     pub(super) fn save(&self, binding: &Binding) -> Result<()> {
         binding.validate()?;
-        let raw = serde_json::to_string(binding).map_err(|_| STORE)?;
+        let raw = serde_json::to_string(binding).map_err(|_| Fault::Storage)?;
         self.mark(PENDING_WRITE)?;
-        credential_store::set(&self.account, &raw).map_err(|_| STORE)?;
+        credential_store::set(&self.account, &raw).map_err(|_| Fault::Storage)?;
         if credential_store::get(&self.account)
-            .map_err(|_| STORE)?
+            .map_err(|_| Fault::Storage)?
             .as_deref()
             != Some(raw.as_str())
         {
-            return Err(STORE);
+            return Err(Fault::Storage);
         }
         self.mark(ACTIVE)
     }
@@ -217,14 +212,14 @@ impl Vault {
 
     pub(super) fn erase(&self) -> Result<()> {
         self.mark(DELETING)?;
-        credential_store::delete(&self.account).map_err(|_| STORE)?;
+        credential_store::delete(&self.account).map_err(|_| Fault::Storage)?;
         if credential_store::get(&self.account)
-            .map_err(|_| STORE)?
+            .map_err(|_| Fault::Storage)?
             .is_some()
         {
-            return Err(PENDING);
+            return Err(Fault::Pending);
         }
-        fs::remove_file(&self.marker).map_err(|_| IO)
+        fs::remove_file(&self.marker).map_err(|_| Fault::Io)
     }
 }
 
@@ -254,9 +249,12 @@ mod tests {
         drop(old);
         assert!(matches!(
             with_vault(&mut slot, root.clone(), "previous", Vault::load),
-            Err(PENDING)
+            Err(Fault::Pending)
         ));
-        assert!(matches!(Vault::open(root.clone(), "new"), Err(LOCKED)));
+        assert!(matches!(
+            Vault::open(root.clone(), "new"),
+            Err(Fault::Occupied)
+        ));
         let old = slot.take().unwrap();
         fs::remove_file(&old.marker).unwrap();
         drop(old);
@@ -286,11 +284,17 @@ mod tests {
         v.save(&b).unwrap();
         let original = b.identity();
         fs::remove_file(&v.marker).unwrap();
-        assert!(matches!(v.verified(&original), Err(super::super::CHANGED)));
-        assert!(matches!(open(), Err(LOCKED)));
+        assert!(matches!(
+            v.verified(&original),
+            Err(super::super::Fault::Changed)
+        ));
+        assert!(matches!(open(), Err(Fault::Occupied)));
         b.owner = "other-fixture".into();
         v.save(&b).unwrap();
-        assert!(matches!(v.verified(&original), Err(super::super::CHANGED)));
+        assert!(matches!(
+            v.verified(&original),
+            Err(super::super::Fault::Changed)
+        ));
         b.owner = "owner-fixture".into();
         v.save(&b).unwrap();
         let legacy = root.join("config/clawbot.state");
@@ -322,7 +326,7 @@ mod tests {
         v.suspend().unwrap();
         drop(v);
         let v = open().unwrap();
-        assert!(matches!(v.load(), Err(super::super::REVOKED)));
+        assert!(matches!(v.load(), Err(super::super::Fault::Revoked)));
         v.mark("unknown").unwrap();
         assert!(v.load().is_err());
         assert_eq!(fs::read_to_string(&v.marker).unwrap(), "unknown");

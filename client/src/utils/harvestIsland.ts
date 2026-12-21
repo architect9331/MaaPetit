@@ -2,6 +2,10 @@ export type IslandScene = 'insect' | 'shore';
 export type HarvestActivity = {
   at: number;
   scene: IslandScene;
+  sessionId?: string;
+  revision?: number;
+  dayKey?: string;
+  runId?: string;
 } & ({ caught: false; emptySession?: true } | {
   caught: true;
   name: string;
@@ -55,8 +59,15 @@ export function readActivity(raw: unknown, after: number, now: number) {
       !count(radiant) || !count(discoveries) ||
       !Array.isArray(top) || top.length > 4 || !top.every(row => Array.isArray(row) && row.length === 2 &&
         typeof row[0] === 'string' && row[0].length <= 100 && count(row[1]))) return;
+  const { sessionId, revision, dayKey, runId } = data;
+  if (revision !== undefined && (!count(revision) || !revision || typeof sessionId !== 'string' ||
+      !sessionId.startsWith(scene + '-') || sessionId.length > 64)) return;
   const activity: HarvestActivity = {
     at, scene, caught, name, catches, species, gold, purple, radiant, discoveries,
+    ...(typeof sessionId === 'string' && sessionId.length <= 64 ? { sessionId } : {}),
+    ...(count(revision) ? { revision } : {}),
+    ...(typeof runId === 'string' && runId.length <= 128 ? { runId } : {}),
+    ...(typeof dayKey === 'string' && dayKey.length === 10 ? { dayKey } : {}),
     top: top.map(([label, value]) => [label, value]),
   };
   return { at, activity };

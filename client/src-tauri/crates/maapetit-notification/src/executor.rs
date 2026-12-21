@@ -45,7 +45,7 @@ enum Target {
     Qq(Qq),
     Desktop(super::desktop::Permit),
     ServerChanMax(ServerChanMax),
-    Weixin(String),
+    Weixin(String, Option<weixin::Permit>),
 }
 
 impl Target {
@@ -74,7 +74,7 @@ impl Target {
                 .map(Self::Desktop)
                 .ok_or((DeliveryCode::InvalidConfig, "Missing desktop permit".into())),
             "serverChanMax" => Ok(Self::ServerChanMax(config.into())),
-            "clawbotLive" => Ok(Self::Weixin(config.id)),
+            "clawbotLive" => Ok(Self::Weixin(config.id, config.weixin)),
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
         }
     }
@@ -95,7 +95,7 @@ impl Target {
             Self::Qq(qq) => {
                 let end =
                     deadline.min(Deadline::now() + Duration::from_secs(QQ_SEND_DEADLINE_SECS));
-                send_qq_bot(&qq, title, content, end, progress, QQ_SERVICE).await
+                send_qq_bot(&qq, title, content, end, progress, *manual, QQ_SERVICE).await
             }
             Self::Desktop(permit) => {
                 super::desktop::send(permit, title, content, *manual, deadline, progress).await
@@ -103,8 +103,8 @@ impl Target {
             Self::ServerChanMax(scm) => {
                 send_server_chan_max(&scm, title, content, deadline, progress).await
             }
-            Self::Weixin(id) => {
-                weixin::deliver(&id, title, content, *manual, deadline, progress).await
+            Self::Weixin(id, permit) => {
+                weixin::deliver(&id, permit, title, content, *manual, deadline, progress).await
             }
         }
     }

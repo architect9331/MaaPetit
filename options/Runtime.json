@@ -21,12 +21,19 @@
       "default_expand": true
     },
     {
+      "name": "uid_cover",
+      "label": "$setting.uid_cover.label",
+      "option": [
+        "TaskUidMask"
+      ],
+      "default_expand": true
+    },
+    {
       "name": "task_behavior",
       "label": "$setting.task_behavior.label",
       "option": [
         "FocusLostBehavior",
         "TaskKeepAwake",
-        "TaskUidMask",
         "MouseMotionSpeed",
         "NetworkReconnect"
       ],
@@ -92,8 +99,36 @@
       "description": "$option.TaskUidMask.description",
       "default_case": "Yes",
       "cases": [
-        { "name": "Yes", "label": "$option.common.on" },
+        { "name": "Yes", "label": "$option.common.on", "option": ["TaskUidMaskStyle"] },
         { "name": "No", "label": "$option.common.off" }
+      ]
+    },
+    "TaskUidMaskStyle": {
+      "type": "select",
+      "label": "$option.TaskUidMaskStyle.label",
+      "description": "$option.TaskUidMaskStyle.description",
+      "default_case": "black",
+      "cases": [
+        { "name": "black", "label": "$option.TaskUidMaskStyle.case.black" },
+        { "name": "white", "label": "$option.TaskUidMaskStyle.case.white" },
+        { "name": "custom", "label": "$option.TaskUidMaskStyle.case.custom", "option": ["TaskUidMaskColor"] },
+        { "name": "mosaic", "label": "$option.TaskUidMaskStyle.case.mosaic", "description": "$option.TaskUidMaskStyle.case.mosaic.description", "caution": true }
+      ]
+    },
+    "TaskUidMaskColor": {
+      "type": "input",
+      "label": "$option.TaskUidMaskColor.label",
+      "description": "$option.TaskUidMaskColor.description",
+      "inputs": [
+        {
+          "name": "color",
+          "label": "$option.TaskUidMaskColor.input.color.label",
+          "default": "#808080",
+          "placeholder": "#808080",
+          "input_type": "color",
+          "verify": "^\\s*#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\\s*$",
+          "pattern_msg": "$option.TaskUidMaskColor.input.color.pattern_msg"
+        }
       ]
     },
     "GameDisplayProfile": {
@@ -198,6 +233,7 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
+          "option": ["DirectMLDevice"],
           "pipeline_override": {
             "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "enabled": true } }
           }
@@ -210,6 +246,17 @@
           }
         }
       ]
+    },
+    "DirectMLDevice": {
+      "type": "input",
+      "label": "$option.DirectMLDevice.label",
+      "description": "$option.DirectMLDevice.description",
+      "inputs": [
+        { "name": "device", "default": "auto", "pipeline_type": "string" }
+      ],
+      "pipeline_override": {
+        "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "device": "{device}" } }
+      }
     },
     "NetworkReconnect": {
       "type": "switch",

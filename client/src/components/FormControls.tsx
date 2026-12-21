@@ -11,6 +11,7 @@ import { openScreenshotFolder } from '@/utils/screenshotFolder';
 import clsx from 'clsx';
 import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
+import { normalizeHex } from '@/utils/color';
 
 interface BaseFieldProps {
   label: string;
@@ -369,6 +370,30 @@ export function HotkeyInput({
         className,
       )}
     />
+  );
+}
+
+// ============ ColorInput 颜色代码输入框（旁边的色块显示认出的颜色） ============
+
+/**
+ * 颜色代码：`#RRGGBB` 或 `#RGB`（`#` 可省）。色块显示认出的颜色；还没填时按占位里的颜色，
+ * 认不出时是空心的虚线框（格式错误由选项自己的校验提示）。
+ */
+export function ColorInput({ value, placeholder, className, ...props }: TextInputProps) {
+  const color = normalizeHex(value.trim() ? value : placeholder ?? '');
+  return (
+    <div className={clsx('flex min-w-0 items-center gap-2', className)}>
+      <span
+        aria-hidden
+        data-color-swatch={color ?? 'none'}
+        className={clsx(
+          'h-7 w-7 shrink-0 rounded-md border',
+          color ? 'border-border-strong' : 'border-dashed border-border',
+        )}
+        style={color ? { backgroundColor: color } : undefined}
+      />
+      <TextInput {...props} value={value} placeholder={placeholder} className="min-w-0 flex-1" />
+    </div>
   );
 }
 

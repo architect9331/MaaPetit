@@ -51,13 +51,17 @@
 
 ### 项目与媒体
 
-- IPC　`read_local_file`、`read_local_file_base64`、`get_exe_dir`、`get_data_dir`、`get_cwd`、`get_arch`、`get_os`、`get_system_info`
+- IPC　`read_local_file`、`read_local_file_base64`、`get_exe_dir`、`get_data_dir`、`get_cwd`、`get_arch`、`get_os`、`get_system_info`、`directml_adapters`
 - HTTP　`GET /interface`、`GET /assets/project`
 
 ### 配置与迁移
 
 - IPC　`config_backups`、`config_backup`、`config_export`、`config_import`、`read_config`、`save_config`、`take_config_recovery_notice`
 - HTTP　`GET /config/backups`、`POST /config/backups`、`POST /config/export`、`GET /config`、`PUT /config`、`POST /config`
+
+`read_config` 和 `GET /config` 用 `null` 占位，隐藏当前版本不认识的通知渠道。无 ID 的旧渠道用 `legacyChannelIndex` 指向读取时的原始位置。保存成功后，若可见渠道在磁盘上没有从零连续排列，`save_config` 和 `PUT /config` 的回执会带 `notificationChannelSlots`。数组按可见渠道顺序给出从零起算的实际下标。字段缺省时沿用提交顺序。
+
+客户端只按本次确认的快照更新旧渠道标识，后续编辑照常排队。宿主从同一配置修订恢复未知渠道和未知通知选项。已知开关的修改独立生效，包括关闭自动发送、Bot 查询和远程控制。
 
 ### 外观
 
@@ -77,7 +81,7 @@
 ### 设备与运行环境
 
 - IPC　`maa_init`、`maa_set_resource_dir`、`maa_get_version`、`maa_check_version`、`maa_find_adb_devices`、`maa_find_win32_windows`、`maa_diagnose_win32_windows`、`maa_find_wlroots_sockets`、`maa_find_gamescope_instances`、`is_elevated`、`is_workstation_locked`、`retry_load_maa_library`、`check_vcredist_missing`、`get_maa_library_failure`
-- HTTP　`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`GET /maa/wlroots-sockets`、`GET /maa/gamescope-instances`、`GET /system/locked`、`GET /system/is-elevated`
+- HTTP　`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`GET /maa/wlroots-sockets`、`GET /maa/gamescope-instances`、`GET /system/directml-adapters`、`GET /system/locked`、`GET /system/is-elevated`
 
 ### 实例与资源
 
@@ -96,6 +100,8 @@
 
 ### 任务与历史
 
+- 桌面启动时，主窗口可通过 `claim_desktop_startup` 一次性领取含内置任务的队列。返回值只包含目标自动流 ID 和已选任务的 ID、名称，不包含动作参数。预检失败或取消时，主窗口用 `cancel_desktop_startup({ instanceId })` 结束待处理的请求。
+- `maa_begin_manual` 的可选参数 `desktopStartup: true` 仅用于上述队列。宿主复核保存配置后接管本次启动，后续取消交接不再生效。指定 `--quit-after-run` 时，提前失败或取消也会退出；若已取得运行预约，则等宿主记录结果后再退出。普通手动启动和 HTTP 接口不受影响。
 - IPC　`maa_begin_manual`、`maa_prepare_saved`、`maa_run_task`、`maa_get_task_status`、`maa_stop_task`、`maa_override_pipeline`、`maa_is_running`、`maa_start_tasks`、`run_history`
 - HTTP　`GET /runs`、`POST /maa/instances/:id/tasks/begin`、`POST /maa/instances/:id/tasks/renew`、`POST /maa/instances/:id/tasks/run`、`POST /maa/instances/:id/tasks/start`、`POST /maa/instances/:id/tasks/stop`、`POST /maa/instances/:id/tasks/:task_id/pipeline`
 

@@ -126,3 +126,13 @@ it('keeps an initially enabled collapsed card visible after turning off automati
   const nextToggle = document.body.elements('button').find(button => button.getAttribute('role') === 'switch')!;
   expect(nextToggle.getAttribute('aria-checked')).toBe('false');
 });
+
+it('shows one unknown receipt without a save error when desktop test IPC fails', async () => {
+  const { body, click } = await openEditor();
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('private IPC details'));
+  await click(i18n.t('notification.desktop.test'));
+  expect(vi.mocked(invoke).mock.calls.filter(([, args]) => (args as { test?: boolean })?.test)).toHaveLength(1);
+  expect(body.textContent.split(i18n.t('notification.deliveryStatus.unknown'))).toHaveLength(2);
+  expect(body.textContent).not.toContain('private IPC details');
+  expect(body.textContent).not.toContain(i18n.t('notification.desktop.saveFailed'));
+});

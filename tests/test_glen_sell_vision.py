@@ -1,4 +1,4 @@
-"""End-to-end visual regression tests for Glen Shop sell screen using UID-masked real fixtures."""
+"""End-to-end visual regression tests for Glenn's Goods sell screen using UID-masked real fixtures."""
 from __future__ import annotations
 
 from dataclasses import dataclass

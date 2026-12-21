@@ -155,7 +155,10 @@ def run_blind_tree_route(
     adapter = runtime._foreground_input()
     vision = tc.TreeChoppingVision(profile=runtime.display_profile)
     food = tc.FoodVision(runtime=runtime)
-    pickup = tc.PickupDetector() if layout.auto_pickup else None
+    pickup = (
+        tc.PickupDetector(horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0))
+        if layout.auto_pickup else None
+    )
     pickup_hold_s = layout.pickup_ms / 1000 if layout.auto_pickup else None
     dialogue = tc.DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
     total = layout.rows * layout.columns

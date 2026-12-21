@@ -1,8 +1,9 @@
+import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
-import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
+import { duplicateChannelIds } from '@/notifications/channel';
 import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 
 describe('external notification config migration and normalization', () => {
@@ -66,6 +67,18 @@ describe('external notification config migration and normalization', () => {
     expect(saved.botCommands).toBe(false);
     expect(saved.botControl).toBe(true);
     expect('qqCommands' in saved).toBe(false);
+  });
+
+  it('keeps the automatic switch editable when the host masks all saved channels', () => {
+    const settings = loadExternalNotificationSettings({
+      externalNotification: { configs: [null], delivery: { enable: true, botCommands: true } },
+    } as unknown as AppSettings);
+    expect(settings.configs).toEqual([]);
+    expect(settings.delivery.enable).toBe(true);
+    settings.delivery.enable = false;
+    settings.delivery.botCommands = false;
+    expect(serializeExternalNotificationSettings(settings).delivery)
+      .toMatchObject({ enable: false, botCommands: false });
   });
 
   it('defaults to disabled with empty configs when no settings exist', () => {
@@ -331,7 +344,7 @@ it('round-trips an explicit channel opt-out while leaving absent and malformed f
   expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(runtime);
 });
 
-it('preserves the original IDs and excludes explicit duplicates across types', () => {
+it('preserves the original IDs and flags explicit duplicates across types', () => {
   const hook = { type: 'customWebhook', url: 'https://example.org', body: '{}', headers: '' };
   const reserved = '__legacy_channel_idx_0__';
   const configs = [hook, { ...hook, id: reserved }, { ...hook, id: '__explicit__:' + reserved },
@@ -339,10 +352,18 @@ it('preserves the original IDs and excludes explicit duplicates across types', (
   const loaded = loadExternalNotificationSettings({
     externalNotification: { configs, delivery: { enable: true } },
   } as AppSettings);
-  const targets = getConfiguredExternalNotificationConfigs(loaded);
-  expect(targets).toHaveLength(3);
-  expect(new Set(targets.map(c => c.id)).size).toBe(3);
+  expect(loaded.configs.map(c => c.id)).toEqual([
+    reserved, '__explicit__:' + reserved, '__explicit__:__explicit__:' + reserved, 'dup', 'dup',
+  ]);
+  expect(duplicateChannelIds(loaded.configs)).toEqual(new Set(['dup']));
   const saved = serializeExternalNotificationSettings(loaded);
   expect(saved.configs.map(c => c.id)).toEqual(['', reserved, '__explicit__:' + reserved, 'dup', 'dup']);
   expect(saved.configs[0]).toMatchObject({ legacyChannelIndex: 0 });
+});
+
+it.each(preferences)('shares host preference defaults for $input', ({ input, expected }) => {
+  const settings = { externalNotification: { configs: [], delivery: input } } as unknown as AppSettings;
+  const { delivery } = loadExternalNotificationSettings(settings);
+  expect(delivery).toMatchObject(expected);
+  expect(delivery).not.toHaveProperty('futureFlag');
 });

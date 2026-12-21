@@ -1,8 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
-import type { ChannelDeliveryResult } from '@/notifications/delivery';
-import { normalizeDeliveryResult, settleSubscription } from '@/notifications/receipts';
-import { handleWeixinResult } from '@/utils/weixinSession';
+import { settleSubscription, type ChannelReply } from '@/notifications/receipts';
+import { trackWeixinDelivery } from '@/utils/weixinSession';
 
 interface SubscriptionNotification {
   token: string;
@@ -12,6 +11,7 @@ interface SubscriptionNotification {
 
 export function createSubscriptionService(ipc: typeof invoke) {
   return async function begin(kind: 'shopping' | 'vegetablePrice' | 'starOrder') {
+    const handleWeixinResult = trackWeixinDelivery();
     const plan = await ipc<SubscriptionNotification | null>('begin_subscription_notification', { kind });
     if (!plan) return null;
     const { token, recipients } = plan;
@@ -21,10 +21,9 @@ export function createSubscriptionService(ipc: typeof invoke) {
       async submit(title: string, body: string) {
         const state = useAppStore.getState();
         const generation = plan.requestId ? null : state.beginNotificationDispatch(recipients, 'run');
-        let results: ChannelDeliveryResult[] | null;
+        let results: ChannelReply[] | null;
         try {
-          results = (await ipc<ChannelDeliveryResult[]>('submit_subscription_notification', { token, title, body }))
-            .map(normalizeDeliveryResult);
+          results = await ipc<ChannelReply[]>('submit_subscription_notification', { token, title, body });
         } catch {
           // The host may already have sent the batch when the IPC reply was lost.
           results = null;
