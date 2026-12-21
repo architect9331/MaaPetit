@@ -122,17 +122,21 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(groups[1].items.map(i => i.id)).toEqual(['b', 'a']);
     expect(groups[1].crops.map(c => c.price)).toEqual([19, 24]);
   });
-  it('uses crop names as vegetable card title and hides redundant upstream star-code/UID content notes', () => {
+  it('pairs crop names with prices and hides redundant upstream star-code/UID content notes', () => {
     fixture.channel = 'vegetable_price';
     fixture.view = 'card';
     fixture.response = response('vegetable_prices', [
+      { id: 'v3', star_code: 'ABCD1234', crops_data: '辣椒:35', content: '辣椒：35' },
+      { id: 'v4', star_code: 'ABCD1235', crops_data: '辣椒:36', content: '今日菜价' },
       { id: 'v1', author_name: 'Millet', star_code: 'NQHY2P8G', crops_data: '辣椒:24', content: '星空码: NQHY2P8G' },
       { id: 'v2', author_name: 'Alice', star_code: 'AB12CD34', crops_data: '番茄:46', content: '开岛到晚市前' },
     ]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('辣椒', i18n.language)}</h3>`));
-    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('番茄', i18n.language)}</h3>`));
+    expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('辣椒', i18n.language)}</span>`));
+    expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('番茄', i18n.language)}</span>`));
     expect(html).not.toContain('星空码: NQHY2P8G');
+    expect(html).not.toContain('辣椒：35');
+    expect(html).not.toContain('今日菜价');
     expect(html).toContain('开岛到晚市前');
   });
 });
@@ -188,18 +192,18 @@ describe('Market theme integration', () => {
         { id: 'gm-p2', star_code: 'AA11BB22', crops_data: '小麦:6,番茄:20,胡萝卜:48' },
       ]);
       const enVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(enVegHtml).toMatch(/>Wheat<\/span>.*?<dd[^>]*>6 .*>Tomato<\/span>.*?<dd[^>]*>20 .*>Carrot<\/span>.*?<dd[^>]*>48 /);
+      expect(enVegHtml).toMatch(/>Wheat<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>Tomato<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>Carrot<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(enVegHtml).not.toContain('小麦');
 
       await i18n.changeLanguage('ja-JP');
       const jaVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(jaVegHtml).toMatch(/>小麦<\/span>.*?<dd[^>]*>6 .*>トマト<\/span>.*?<dd[^>]*>20 .*>ニンジン<\/span>.*?<dd[^>]*>48 /);
+      expect(jaVegHtml).toMatch(/>小麦<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>トマト<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>ニンジン<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(jaVegHtml).not.toContain('番茄');
       expect(jaVegHtml).not.toContain('胡萝卜');
 
       await i18n.changeLanguage('ko-KR');
       const koVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(koVegHtml).toMatch(/>밀<\/span>.*?<dd[^>]*>6 .*>토마토<\/span>.*?<dd[^>]*>20 .*>당근<\/span>.*?<dd[^>]*>48 /);
+      expect(koVegHtml).toMatch(/>밀<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>토마토<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>당근<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(koVegHtml).not.toContain('小麦');
       expect(koVegHtml).not.toContain('番茄');
       expect(koVegHtml).not.toContain('胡萝卜');

@@ -23,12 +23,11 @@ export function appendSellers(previous: AggregatorItem[], rows: AggregatorItem[]
   return result;
 }
 
-export function ProductSellers({ item, capacity, card, renderSeller, renderPreview, renderCode }: {
+export function ProductSellers({ item, capacity, card, renderSeller, renderCode }: {
   item: AggregatorItem;
   capacity: number;
   card: boolean;
   renderSeller: SellerRenderer;
-  renderPreview: CodeRenderer;
   renderCode: CodeRenderer;
 }) {
   const { t } = useTranslation();
@@ -70,10 +69,10 @@ export function ProductSellers({ item, capacity, card, renderSeller, renderPrevi
   }
 
   return <>
-    <div className={card ? 'flex flex-col items-start gap-1 mr-auto' : 'flex flex-wrap items-center gap-1'}>
+    <div className={card ? 'flex flex-wrap items-center gap-1.5 min-w-0 mr-auto' : 'flex flex-wrap items-center gap-1'}>
       {sample.slice(0, inline).map(code => {
         return <div className="flex flex-wrap items-center gap-1" key={code}>
-          {card ? renderCode(code) : renderPreview(code)}
+          {renderCode(code)}
         </div>;
       })}
     </div>

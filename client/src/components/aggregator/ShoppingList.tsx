@@ -43,13 +43,12 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
   </div>;
 }
 
-export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, renderPreview, onReminder, reminders, onSaveReminders }: {
+export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, onReminder, reminders, onSaveReminders }: {
   items: ShoppingItem[];
   nameOf: (name: string) => string;
   onQuantity: (item: ShoppingItem, quantity: number) => void;
   source: AggregatorSource;
   renderCode: CodeRenderer;
-  renderPreview: CodeRenderer;
   onReminder?: (name: string) => void;
   reminders: AggregatorItemSubscription[];
   onSaveReminders: (items: AggregatorItemSubscription[]) => boolean;
@@ -100,7 +99,7 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, re
           </div>
           <div className={item.quantity ? "flex flex-wrap items-center gap-1 ml-auto" : "flex flex-wrap items-center gap-1 ml-auto pe-9"}>
             <SellerButton itemName={name} source={source} capacity={capacity}
-              renderPreview={renderPreview} renderCode={renderCode} />
+              renderCode={renderCode} />
             <div className="flex w-[106px] justify-center">
               {item.quantity > 0 ? <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
                 : <Button iconOnly icon={<ShoppingCart size={16} />} ariaLabel={t('aggregator.addShoppingItem')}

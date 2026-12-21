@@ -4,38 +4,41 @@ import type { AggregatorItem } from '@/market/contract';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { marketItemName } from './aggregatorLocale';
-import type { AggregatorListing, AggregatorViewMode } from './aggregatorUtils';
+import { marketCardGrid, type AggregatorListing, type AggregatorViewMode } from './aggregatorUtils';
 
-export function CropPriceListings({ listings, view, identity }: {
+export function CropPriceListings({ listings, view, seller, note }: {
   listings: AggregatorListing[];
   view: AggregatorViewMode;
-  identity: (item: AggregatorItem) => ReactNode;
+  seller: (listing: AggregatorListing) => ReactNode;
+  note: (item: AggregatorItem, crops: AggregatorListing['crops']) => string;
 }) {
   const { t, i18n } = useTranslation();
   const card = view === 'card';
-  return <div className={card
-    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(266px,100%),1fr))] gap-3 content-start'
-    : 'mp-card divide-y divide-border shrink-0 @container'}>
-    {listings.map(({ key, item, crops }) => (
-      <article key={key} className={card ? 'mp-card p-3 flex flex-col gap-3' : 'grid @[640px]:grid-cols-[1fr_16rem] items-center gap-2 px-3 py-2'}>
-        <div className="flex items-center gap-2">
-          <dl className="grid flex-1 grid-cols-[repeat(auto-fit,minmax(min(64px,100%),1fr))] gap-2">
+  return <div className={card ? marketCardGrid : 'mp-card divide-y divide-border shrink-0 @container'}>
+    {listings.map(listing => {
+      const { key, item, crops } = listing;
+      const message = note(item, crops);
+      return <article key={key} data-aggregator-card={card ? 'vegetable_price' : undefined}
+        className={card ? 'mp-card p-3 flex flex-col gap-2 min-w-0' : 'grid @[640px]:grid-cols-[1fr_16rem] items-center gap-4 px-3 py-2'}>
+        <div className="min-w-0 space-y-1.5">
+          <dl className={card ? 'space-y-1' : 'grid grid-cols-[repeat(auto-fit,minmax(min(120px,100%),1fr))] gap-2'}>
             {crops?.map(({ crop, price }) => (
-              <div key={crop}>
-                <dt className="flex items-center gap-1 text-text-secondary text-body">
+              <div key={crop} className="flex items-center justify-between gap-2">
+                <dt className="flex items-center gap-2 min-w-0 font-semibold">
                   <AggregatorItemVisual language={i18n.language} variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
                   <span className="truncate">{marketItemName(crop, i18n.language)}</span>
                 </dt>
-                <dd className="font-semibold tabular-nums text-accent">
-                  {price} <span className="text-caption text-text-muted font-normal">{t('aggregator.currency')}</span>
+                <dd className="flex items-baseline gap-1 tabular-nums shrink-0">
+                  <strong className="text-title font-bold text-accent">{price}</strong>
+                  <span className="text-caption text-text-muted">{t('aggregator.currency')}</span>
                 </dd>
               </div>
             ))}
           </dl>
-          {item.notes && <span className="text-body font-semibold tabular-nums">{item.notes}</span>}
+          {message && <p className="text-xs text-text-secondary break-words line-clamp-2" data-mp-tooltip={message}>{message}</p>}
         </div>
-        <div className={card ? "mt-auto" : undefined}>{identity(item)}</div>
-      </article>
-    ))}
+        <div className={card ? 'mt-auto' : undefined}>{seller(listing)}</div>
+      </article>;
+    })}
   </div>;
 }

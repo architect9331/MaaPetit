@@ -123,6 +123,7 @@ export const DEFAULT_VEGETABLE_CROPS: readonly string[] = Object.keys(CROP_PRICE
 
 export const PAGE_SIZE_OPTIONS = [12, 24, 36, 48] as const;
 
+export const marketCardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-3 content-start';
 export type AggregatorViewMode = 'card' | 'list';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;

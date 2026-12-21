@@ -619,7 +619,8 @@ export default {
     "partialPublished": "{{count}}개 그룹을 게시했습니다. 완료되지 않은 행만 남아 있습니다.",
     "copied": "복사했습니다",
     "copyFailed": "복사하지 못했습니다. 다시 시도하세요",
-    "copyIdentity": "별하늘 코드 또는 UID 복사",
+    "copyIdentity": "별하늘 코드 복사",
+    "copyUid": "UID 복사",
     "operationFailed": "작업을 완료하지 못했습니다. 나중에 다시 시도하세요",
     "errors": {
         "invalidRequest": "입력 정보가 올바르지 않습니다. 내용을 확인한 후 다시 시도하세요.",

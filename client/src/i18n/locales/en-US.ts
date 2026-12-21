@@ -619,7 +619,8 @@ export default {
     "partialPublished": "Published {{count}} groups. Only unfinished rows remain.",
     "copied": "Copied",
     "copyFailed": "Copy failed. Please try again.",
-    "copyIdentity": "Copy star code or UID",
+    "copyIdentity": "Copy Star Code",
+    "copyUid": "Copy UID",
     "operationFailed": "Operation failed. Please try again later.",
     "errors": {
         "invalidRequest": "The submitted information is invalid. Check your entries and try again.",

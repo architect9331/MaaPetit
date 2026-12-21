@@ -136,15 +136,9 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
 
-    // Container query on #aggregator-panel and Artideck auto-fill grid keep 1-5 responsive columns cleanly sized
     expect(html).toContain('@container');
-    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
-
-    // Card visuals match Artideck 72×72 card thumb spec (inner 64×64)
-    expect(html).toContain('w-[72px] h-[72px] rounded-panel p-1');
-    // Empty visual placeholder is hidden below sm so narrow cards reclaim horizontal space
-    expect(html).toContain('data-item-visual-empty="true"');
-    expect(html).toContain('hidden sm:flex shrink-0 w-[72px] h-[72px] rounded-panel');
+    expect(html).toContain('data-item-visual="list"');
+    expect(html).not.toContain('data-item-visual-empty="true"');
 
     // Card structure keeps price badge prominent, author+time aligned, and shop like+cart+close using compact buttons
     expect(html).toContain('data-aggregator-card="shop"');
@@ -187,7 +181,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
   it('groups reminders by product and keeps reminder-only items out of the cart', () => {
     const html = renderToStaticMarkup(createElement(ShoppingList, {
       items: [{ itemName: '蓝莓', quantity: 4 }],
-      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(), renderPreview: vi.fn(),
+      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),
       onReminder: vi.fn(), onSaveReminders: () => true,
       reminders: [
         { id: 'a', itemName: '蓝莓', remindAt: fixture.now },

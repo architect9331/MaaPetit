@@ -619,7 +619,8 @@ export default {
     "partialPublished": "已成功發佈{{count}}組，僅保留未完成列。",
     "copied": "已複製",
     "copyFailed": "複製失敗，請重試",
-    "copyIdentity": "複製星空碼或UID",
+    "copyIdentity": "複製星空碼",
+    "copyUid": "複製 UID",
     "operationFailed": "操作失敗，請稍後重試",
     "errors": {
         "invalidRequest": "提交資訊不符合要求，請檢查填寫內容後重試。",

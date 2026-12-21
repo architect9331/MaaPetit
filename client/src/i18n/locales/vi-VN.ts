@@ -622,7 +622,8 @@ export default {
     "partialPublished": "Đã đăng {{count}} nhóm. Chỉ còn lại các dòng chưa hoàn tất.",
     "copied": "Đã sao chép",
     "copyFailed": "Sao chép thất bại. Vui lòng thử lại.",
-    "copyIdentity": "Sao chép mã sao hoặc UID",
+    "copyIdentity": "Sao chép mã sao",
+    "copyUid": "Sao chép UID",
     "operationFailed": "Thao tác thất bại. Vui lòng thử lại sau.",
     "errors": {
         "invalidRequest": "Thông tin gửi đi không hợp lệ. Hãy kiểm tra lại và thử lại.",

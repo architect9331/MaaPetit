@@ -3,14 +3,13 @@ import type { AggregatorSource } from '@/types/config';
 import { useTranslation } from 'react-i18next';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
-import { getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
+import { marketCardGrid, getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
 import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
 import { ProductSellers, type SellerRenderer } from './ProductSellers';
 import type { ReactNode } from 'react';
 
-export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderSeller }: {
+export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderSeller }: {
   renderSeller: SellerRenderer;
-  renderPreview: CodeRenderer;
   items: AggregatorItem[];
   source: AggregatorSource;
   view: AggregatorViewMode;
@@ -31,7 +30,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
     else groups.set(key, [item]);
   }
   return <div ref={listRef} className={card
-    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-3 content-start'
+    ? marketCardGrid
     : 'mp-card divide-y divide-border shrink-0 @container'}>
     {Array.from(groups, ([key, records]) => {
       const item = records[0];
@@ -53,10 +52,10 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
           </div>
           {card && actions(item)}
         </div>
-        <div className={card ? 'flex flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
+        <div className={card ? 'flex items-center gap-1 min-w-0' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
           {item.codes ? <ProductSellers item={item} card={card} capacity={capacity} renderSeller={renderSeller}
-            renderCode={renderCode} renderPreview={renderPreview} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
-            renderCode={renderCode} renderPreview={renderPreview} />}
+            renderCode={renderCode} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
+            renderCode={renderCode} />}
           {!card && actions(item)}
         </div>
         {card && !catalog && <div className="w-full"><CodeRows items={records} renderCode={renderCode} /></div>}

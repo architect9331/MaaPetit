@@ -30,18 +30,17 @@ export function CodeRows({ items, renderCode }: { items: AggregatorItem[]; rende
   const [visible, setVisible] = useState(20);
   const codes = sellerCodes(items);
   if (!codes.length) return <span className="text-text-muted">{t('aggregator.noCode')}</span>;
-  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(132px,100%),1fr))] gap-2">
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(166px,100%),1fr))] gap-2">
     {codes.slice(0, visible).map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
     {visible < codes.length && <Button className="col-span-full" variant="quiet"
       onClick={() => setVisible(count => count + 20)}>{t('aggregator.moreSellerCodes')}</Button>}
   </div>;
 }
 
-export function SellerButton({ records, itemName, source, capacity, card = false, renderCode, renderPreview }: (
+export function SellerButton({ records, itemName, source, capacity, card = false, renderCode }: (
   { records: AggregatorItem[]; itemName?: never } | { itemName: string; records?: never }
 ) & {
   source: AggregatorSource;
-  renderPreview: CodeRenderer;
   capacity: number;
   card?: boolean;
   renderCode: CodeRenderer;
@@ -143,10 +142,10 @@ export function SellerButton({ records, itemName, source, capacity, card = false
   }
 
   return <>
-    <div className={card ? 'w-full flex items-center justify-between gap-1' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[680px]:w-[172px] @[830px]:w-[306px]'}>
-      {card && inline ? <div className="flex flex-col items-start gap-1">
+    <div className={card ? 'w-full flex items-center justify-between gap-1' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[710px]:w-[198px] @[910px]:w-[368px]'}>
+      {card && inline ? <div className="flex flex-wrap items-center gap-1.5 min-w-0">
         {preview.map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
-      </div> : preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
+      </div> : preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderCode(code)}</span>)}
       {(card || !inline || !result || result.count > Math.min(capacity, 2) || open) && (
         <Button ref={anchorRef} variant="quiet" iconOnly={inline} ariaLabel={label}
           icon={inline ? <Ellipsis size={16} /> : capacity ? <ChevronLeft size={16} /> : undefined}
@@ -158,7 +157,7 @@ export function SellerButton({ records, itemName, source, capacity, card = false
       )}
     </div>
     {open && <AnchoredPopover anchorRef={anchorRef} label={label}
-      className="w-[312px] p-3 text-body" onClose={close}>
+      className="w-[390px] max-w-[calc(100vw-16px)] p-3 text-body" onClose={close}>
       <div className="max-h-[40vh] overflow-y-auto">
         {error ? <div role="alert">
           {t(error)}
@@ -177,7 +176,7 @@ export function useSellerCapacity(card = false) {
     if (card || !listRef.current) return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
-      setCapacity(width >= 830 ? 2 : width >= 680 ? 1 : 0);
+      setCapacity(width >= 910 ? 2 : width >= 710 ? 1 : 0);
     });
     observer.observe(listRef.current);
     return () => observer.disconnect();

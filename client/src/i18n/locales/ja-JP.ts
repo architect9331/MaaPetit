@@ -619,7 +619,8 @@ export default {
     "partialPublished": "{{count}}組を投稿しました。未完了の行のみ残しています。",
     "copied": "コピーしました",
     "copyFailed": "コピーできませんでした。再試行してください",
-    "copyIdentity": "星空コード・UIDをコピー",
+    "copyIdentity": "星空コードをコピー",
+    "copyUid": "UIDをコピー",
     "operationFailed": "操作できませんでした。後でもう一度お試しください",
     "errors": {
         "invalidRequest": "入力内容が正しくありません。確認してもう一度お試しください。",
