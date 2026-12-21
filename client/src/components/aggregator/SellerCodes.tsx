@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Ellipsis } from 'lucide-react';
+import shopPlanet from '@/assets/shop-planet.svg';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { Button } from '../ui/Button';
@@ -25,11 +26,10 @@ export function sampleCodes(items: AggregatorItem[]) {
 
 export type SellerRenderer = (seller: AggregatorItem, updateLikes: (delta: number) => void) => ReactNode;
 
-export function SellerButton({ item, itemName, source, card = false, renderCode, renderSeller }: {
+export function SellerButton({ item, itemName, source, renderCode, renderSeller }: {
   item?: AggregatorItem;
   itemName: string;
   source: AggregatorSource;
-  card?: boolean;
   renderCode: CodeRenderer;
   renderSeller?: SellerRenderer;
 }) {
@@ -98,29 +98,37 @@ export function SellerButton({ item, itemName, source, card = false, renderCode,
 
   const label = t('aggregator.moreStarCodes');
   const viewLabel = t(error ? 'aggregator.retrySync' : 'aggregator.viewSellers');
+  const count = item?.seller_count ?? item?.item_count;
+  const countLabel = count == null ? undefined : t('aggregator.planetCount', { count });
+  const planets = count != null && <>
+    <img src={shopPlanet} alt="" className="size-5 shrink-0" />
+    <span className="tabular-nums">{count}</span>
+  </>;
   return <>
-    <div className={card ? '@container/sellers w-full' : '@container/sellers w-[182px] @[910px]:w-[340px] max-w-full'}>
+    <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
       <div className="flex min-h-9 items-center gap-1">
         {sample.length ? <>
-          <div className="flex min-w-0 items-center gap-1.5 @max-[340px]/sellers:[&_button]:gap-0.5 @max-[340px]/sellers:[&_button]:px-0.5">
-            {sample.map((code, index) => (
-              <span key={code} className={`min-w-0 ${index ? 'hidden @[306px]/sellers:flex' : 'flex'}`}>
-                {renderCode(code)}
-              </span>
-            ))}
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+            {sample.map(code => <span key={code} className="flex shrink-0">{renderCode(code)}</span>)}
           </div>
-          <Button ref={anchor} variant="quiet" size="sm" iconOnly
-            icon={<Ellipsis size={16} />} tooltip={label} aria-haspopup="dialog" aria-expanded={open}
-            onClick={() => setOpen(value => !value)} />
-        </> : nextOffset === null ? (
-          <span role="status" className="text-xs text-text-muted">{t('aggregator.noCode')}</span>
-        ) : (
-          <Button variant="quiet" size="sm" loading={loading} tooltip={error ? t(error) : undefined}
-            trailing={!loading && <ChevronRight size={14} />}
-            onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
-            onFocus={scheduleHover} onBlur={cancelHover}
-            onClick={() => { cancelHover(); void loadMore(); }}>{viewLabel}</Button>
-        )}
+          <button type="button" ref={anchor}
+            className="ms-auto h-8 inline-flex shrink-0 items-center gap-0.5 rounded-md text-caption text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+            aria-label={label} aria-description={countLabel} data-mp-tooltip={label} aria-haspopup="dialog" aria-expanded={open}
+            onClick={() => setOpen(value => !value)}>
+            {planets}<Ellipsis size={14} />
+          </button>
+        </> : <>
+          {nextOffset === null ? (
+            <span role="status" className="text-xs text-text-muted">{t('aggregator.noCode')}</span>
+          ) : (
+            <Button variant="quiet" size="sm" loading={loading} tooltip={error ? t(error) : undefined}
+              trailing={!loading && <ChevronRight size={14} />}
+              onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
+              onFocus={scheduleHover} onBlur={cancelHover}
+              onClick={() => { cancelHover(); void loadMore(); }}>{viewLabel}</Button>
+          )}
+          {countLabel && <span className="ms-auto inline-flex items-center gap-0.5 pe-4 text-caption text-text-secondary" data-mp-tooltip={countLabel}>{planets}</span>}
+        </>}
       </div>
     </div>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}

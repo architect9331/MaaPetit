@@ -20,7 +20,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
   const card = view === 'card';
   return <div className={card
     ? shopCardGrid
-    : 'mp-card divide-y divide-border shrink-0 @container'}>
+    : 'mp-card divide-y divide-border shrink-0'}>
     {items.map(item => {
       const price = getItemDisplayPrice(item);
       return <article key={item.id ?? item.item_name} data-aggregator-card={card ? 'shop' : undefined}
@@ -28,20 +28,19 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
         className={card
           ? 'mp-card min-w-0 p-3 flex flex-col gap-3'
           : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
-        <div className={`flex flex-1 items-center gap-2 min-w-0 ${card ? 'min-h-[50px]' : 'min-h-9'}`}>
+        <div className={`flex items-center gap-2 min-w-0 ${card ? 'flex-1 min-h-[50px]' : 'flex-[1_1_220px] min-h-9'}`}>
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
-          <div className={card ? 'flex-1 min-w-0 space-y-1' : 'flex-1 min-w-0 @[560px]:flex items-center gap-4'}>
+          <div className={card ? 'flex-1 min-w-0 flex flex-col gap-1' : 'flex-1 min-w-0 flex items-center gap-3'}>
             <h3 className="font-semibold flex-1 min-w-0 truncate" data-mp-tooltip={nameOf(item)}>{nameOf(item)}</h3>
-            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-text-secondary tabular-nums">
-              {price !== null && <span><strong className="text-accent">{price}</strong> {t('aggregator.currency')}</span>}
-              {(item.seller_count != null || item.item_count != null) && <span>{t('aggregator.planetCount', { count: item.seller_count ?? item.item_count ?? 0 })}</span>}
-            </div>
+            {price !== null && <span className="shrink-0 whitespace-nowrap text-caption text-text-secondary tabular-nums">
+              <strong className="text-accent">{price}</strong> {t('aggregator.currency')}
+            </span>}
           </div>
           {card && actions(item)}
         </div>
-        <div className={card ? 'flex items-center gap-1 min-w-0' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
+        <div className={card ? 'min-w-0 -mx-1' : 'flex flex-wrap items-center gap-2 min-w-0 w-[458px] max-w-full ms-auto'}>
           <SellerButton key={source} item={item} itemName={nameOf(item)}
-            card={card} source={source} renderSeller={renderSeller} renderCode={renderCode} />
+            source={source} renderSeller={renderSeller} renderCode={renderCode} />
           {!card && actions(item)}
         </div>
       </article>;

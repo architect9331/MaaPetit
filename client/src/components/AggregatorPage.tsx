@@ -615,8 +615,10 @@ export default function AggregatorPage() {
       {note && <p className="text-xs leading-relaxed text-text-muted whitespace-pre-wrap break-words line-clamp-2 lg:line-clamp-3">{note}</p>}
     </>;
   };
-  const codeControl = (code: string, targetLabel?: string, active = true) => (
-    <span className="inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden">
+  const codeControl = (code: string, { targetLabel, active = true, preview = false }: { targetLabel?: string; active?: boolean; preview?: boolean } = {}) => (
+    <span className={preview
+      ? 'inline-flex items-center text-accent [&_button]:px-0 [&_button]:gap-0.5 [&_button]:rounded-md [&_button]:border-0 [&_button]:min-w-6 tracking-tight'
+      : 'inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden'}>
       <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
         data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
         <Copy className="size-3 shrink-0" /><span className="font-mono truncate">{code}</span>
@@ -625,6 +627,7 @@ export default function AggregatorPage() {
         starVisit={starVisit} availability={starVisitAvailability} />
     </span>
   );
+  const previewCode = (code: string) => codeControl(code, { preview: true });
   const copyUid = (uid: string) => (
     <button type="button" className="text-xs font-mono text-text-muted hover:text-accent transition-colors"
       data-mp-tooltip={t('aggregator.copyUid')} onClick={() => void copy(uid)}>UID {maskUid(uid)}</button>
@@ -643,7 +646,7 @@ export default function AggregatorPage() {
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 min-w-0 min-h-[var(--mp-control-sm)]">
-        {code ? codeControl(code, author || itemName(item), canVisit)
+        {code ? codeControl(code, { targetLabel: author || itemName(item), active: canVisit })
           : uid ? copyUid(uid) : <span className="text-xs text-text-muted">{t('aggregator.noCode')}</span>}
         {!stacked && code && uid && copyUid(uid)}
         {cardActions && <div className="ms-auto min-w-0">{cardActions}</div>}
@@ -846,7 +849,7 @@ export default function AggregatorPage() {
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
-          renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
+          renderCode={previewCode} reminders={isDesktopRuntime ? subscriptions : []}
           onSaveReminders={saveSubscriptions}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
@@ -1001,7 +1004,7 @@ export default function AggregatorPage() {
                 {itemActions(seller, false, update)}
               </>} source={aggregatorSource} view={view}
               nameOf={itemName} actions={itemActions}
-              renderCode={codeControl} />
+              renderCode={previewCode} />
           : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = !activeStatus(item);
@@ -1115,7 +1118,7 @@ export default function AggregatorPage() {
     {overlay?.type === 'confirm' && <AggregatorDialog title={t('aggregator.confirmTitle')} busy={busyKeys.length > 0} onClose={() => setOverlay(null)} footer={<><button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => { const id = String(overlay.item.id); if (await run(`confirm:${id}`, overlay.action)) { if (overlay.action.action !== 'mark_consignment_sold_out') setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null); setOverlay(null); } }}>{t('common.confirm')}</button></>}><p className="text-sm text-text-secondary">{t('aggregator.confirmMessage', { name: itemName(overlay.item) })}</p></AggregatorDialog>}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
-    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), getItemAuthorName(item) || itemName(item), activeStatus(item)) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}
+    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), { targetLabel: getItemAuthorName(item) || itemName(item), active: activeStatus(item) }) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}
   </PageFrame>;
 }
 
