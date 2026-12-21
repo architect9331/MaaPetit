@@ -14,7 +14,7 @@ MaaPetit 仓库的公开开发参考（面向协作者与 Coding Agent）。
 
 ## 校验与测试命令
 
-按改动范围运行对应离线检查（与 `.github/workflows/ci.yml` 对齐）：
+以下命令按改动范围运行（与 `.github/workflows/ci.yml` 对齐）。Coding Agent 可直接执行这些自动化校验；界面交互验收与 git 提交需由用户执行，详见「项目硬约束」中的 Agent 执行边界：
 
 ```bash
 # 必跑：清单、版本号、锁文件、JSON/Python 语法与 OCR 模型哈希
@@ -41,6 +41,7 @@ cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
 ## 项目硬约束
 
 - **版本号与锁文件**：日常 PR 不修改 `interface.json` 版本号，也不修改三处需保持同步的客户端版本号（`client/package.json`、`client/src-tauri/Cargo.toml`、`client/src-tauri/tauri.conf.json`）。更新 Python 依赖须同步 `uv.lock`，且不向 `[project].dependencies` 引入 `onnxruntime`、`torch` 等重型推理包（推理经 `ort_ctypes.py` 复用 `maafw/onnxruntime_maa.dll`）；更新 `resource/model/ocr/` 须同步 `build/resource-models.lock.json` 与 `THIRD_PARTY_NOTICES.md`。
+- **Agent 执行边界**：Coding Agent 可以运行项目内的自动化校验脚本（`release.py check`、`pytest`、`pnpm test`、`pnpm run build`、`cargo check/test` 等），用于确认改动可用。禁止的是：自行构建后手动点击界面做交互验收、自行创建提交或推送远端——这两项须由用户执行或明确授权。界面验收请在交付时列出需要人工确认的状态（如亮/暗主题、关键交互态），由用户自行查看。
 - **配置兼容**：不要重命名 `tasks/*.json`、`options/*.json` 中已发布的 `name` 键名，避免破坏用户本地 `config/mxu-MaaPetit.json`。
 - **前端界面验收**：改动涉及 `client/src/` 前端代码时，提交 PR 必须附上打包构建后的实际界面截图（含受影响页面的亮/暗主题或关键交互状态）。
 - **Agent 运行边界**：新增 `@agent_action` / `@agent_recognition` 模块必须在 `src/maapetit/agent/main.py` 显式导入；禁止长阻塞 `time.sleep` 或吞掉 `TaskStopped`；键鼠操作统一经 `Runtime`（配合 `mouse_guard`），按键用逻辑名，坐标兼容 16:9 与 16:10。所有需要体力恢复或进食的任务必须复用 `maapetit.agent.stamina.StaminaService`，禁止在任务内自行实现进食逻辑。

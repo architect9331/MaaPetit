@@ -909,6 +909,9 @@ html.dark .has-background-image .mp-nav-shell {
     color-mix(in srgb, var(--color-bg-chrome) 32%, transparent)
   );
   box-shadow: inset -1px 0 color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  /* The seam handle rides the rail edge over the same shell tint, so it only needs the
+     mid-point of this vertical 42% -> 32% gradient to read as the same surface. */
+  --mp-rail-surface: color-mix(in srgb, var(--color-bg-chrome) 37%, transparent);
 }
 .has-background-image .mp-page:not([data-scrolled]):not(:has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
   opacity: 0;

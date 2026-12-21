@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
+const indexCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
 const shell = readFileSync(
   new URL('../src/components/shell/ShellContext.tsx', import.meta.url),
   'utf8',
@@ -39,7 +40,7 @@ describe('desktop navigation collapse', () => {
     expect(css).toMatch(/\.mp-sidebar-toggle-zone\s*\{[^}]*left:\s*100%;[^}]*width:\s*12px;/s);
     expect(css).toMatch(/\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
     expect(css).toMatch(
-      /\.mp-sidebar-toggle-zone:hover\s+\.mp-sidebar-toggle,\s*\.mp-sidebar-toggle-zone:focus-within\s+\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*1;/s,
+      /\.mp-sidebar-toggle-zone:hover\s+\.mp-sidebar-toggle,\s*\.mp-sidebar-toggle-zone:focus-within\s+\.mp-sidebar-toggle,\s*\.mp-sidebar-toggle\[data-pinned='true'\]\s*\{[^}]*opacity:\s*1;/s,
     );
     expect(css).toMatch(
       /@media\s*\(any-hover:\s*none\)\s*\{\s*\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*1;/s,
@@ -59,9 +60,9 @@ describe('desktop navigation collapse', () => {
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-fade-collapsed\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*opacity 120ms var\(--mp-ease\) 110ms;/s,
     );
-    // The seam handle swaps its two direction glyphs by opacity over one grid cell.
-    expect(css).toMatch(/\.mp-nav-swap\s*\{[^}]*grid-area:\s*1 \/ 1;/s);
-    expect(css).toMatch(/\.mp-nav-swap-collapsed\s*\{[^}]*grid-area:\s*1 \/ 1;[^}]*opacity:\s*0;/s);
+    // The seam handle swaps a single direction glyph instead of cross-fading two stacked ones.
+    expect(css).not.toContain('.mp-nav-swap');
+    expect(sidebar).toMatch(/\{collapsed \? \(\s*<PanelLeftOpen className="w-3\.5 h-3\.5" aria-hidden="true" \/>\s*\) : \(\s*<PanelLeftClose className="w-3\.5 h-3\.5" aria-hidden="true" \/>/s);
   });
 
   it('drops the collapse motion when the app switch or the system preference turns it off', () => {
@@ -72,7 +73,7 @@ describe('desktop navigation collapse', () => {
       /html\[data-mp-motion='off'\]\s*:is\(\.mp-nav-rail,[\s\S]*?transition:\s*none !important;/s,
     );
     expect(css).toMatch(
-      /:is\(\.mp-nav-rail,[\s\S]*?\.mp-nav-swap,\s*\.mp-nav-swap-collapsed\)\s*\{\s*transition:\s*none !important;/s,
+      /:is\(\.mp-nav-rail,[\s\S]*?\.mp-nav-conn\)\s*\{\s*transition:\s*none !important;/s,
     );
   });
 
@@ -153,10 +154,12 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain("t('redesign.nav.collapseSidebar', '收起侧边栏')");
     expect(sidebar).toContain('aria-expanded={!collapsed}');
     expect(sidebar).toContain('aria-controls="desktop-sidebar"');
-    // Both glyphs stay mounted and cross-fade, so the handle never reflows mid-animation.
-    expect(sidebar).toContain('<PanelLeftClose className="mp-nav-swap w-3.5 h-3.5" aria-hidden="true" />');
-    expect(sidebar).toContain(
-      '<PanelLeftOpen className="mp-nav-swap-collapsed w-3.5 h-3.5" aria-hidden="true" />',
+    // The handle keeps following the seam but is pinned visible for the rail's own duration,
+    // so a click never leaves it fading out over the content column.
+    expect(sidebar).toContain('onClick={toggleCollapsed}');
+    expect(sidebar).toContain('data-pinned={handlePinned || undefined}');
+    expect(sidebar).toMatch(
+      /pinTimerRef\.current = setTimeout\(\(\) => \{[\s\S]*?\}, railTransitionMs\(asideRef\.current\)\);/s,
     );
   });
 
@@ -208,11 +211,26 @@ describe('desktop navigation collapse', () => {
     );
   });
 
-  it('matches the sidebar chrome surface for the collapse handle', () => {
+  it('matches the rail surface for the collapse handle', () => {
+    // One token per rail presentation: default chrome, wallpaper tint, system backdrop.
+    expect(css).toMatch(/\.mp-nav-rail\s*\{[^}]*--mp-rail-surface:\s*var\(--color-bg-chrome\);/s);
     expect(css).toMatch(
-      /\.mp-sidebar-toggle\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-border-chrome\);[^}]*background:\s*var\(--mxu-bg-chrome,\s*var\(--color-bg-chrome\)\);/s,
+      /html\[data-system-backdrop\] [^{]*\.mp-nav-rail\s*\{[^}]*--mp-rail-surface:\s*color-mix\(in srgb, var\(--color-bg-chrome\) var\(--mp-chrome-tint, 32%\), transparent\);/s,
     );
+    expect(indexCss).toMatch(
+      /\.has-background-image \.mp-nav-shell > \.mp-nav-rail\s*\{[^}]*--mp-rail-surface:\s*color-mix\(in srgb, var\(--color-bg-chrome\) 37%, transparent\);/s,
+    );
+    expect(css).toMatch(
+      /\.mp-sidebar-toggle\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-border-chrome\);[^}]*background:\s*var\(--mp-rail-surface\);/s,
+    );
+    // No raised chip: the seam never had a shadow, and the wallpaper token is not the rail.
+    expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*box-shadow:/s);
+    expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*--mxu-bg-chrome/s);
     expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*background:\s*var\(--mp-btn-bg\);/s);
+    // Pinning reuses the same reveal rule as hover/focus instead of a second animation.
+    expect(css).toMatch(
+      /\.mp-sidebar-toggle-zone:hover \.mp-sidebar-toggle,\s*\.mp-sidebar-toggle-zone:focus-within \.mp-sidebar-toggle,\s*\.mp-sidebar-toggle\[data-pinned='true'\]\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/s,
+    );
   });
 
   it('keeps the desktop connection control usable and state-colored in the sidebar footer', () => {
