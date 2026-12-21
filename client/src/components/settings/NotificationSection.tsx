@@ -2,6 +2,7 @@ import { useSettingMatch } from '@/components/settings/settingFilter';
 import { ActionMenu } from '../ui/ActionMenu';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { defaultWebhookBody } from '@/notifications/webhook';
 import { NotificationPreview } from './notification/NotificationPreview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -147,7 +148,7 @@ export function NotificationSection() {
       type: 'customWebhook',
       url: '',
       headers: '',
-      body: '{"title":"{title}","content":"{content}"}',
+      body: defaultWebhookBody(),
     };
     addExternalNotificationConfig(config);
     setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
@@ -495,7 +496,7 @@ export function NotificationSection() {
                 ) : (
                   <pre className="whitespace-pre-wrap break-words font-sans">
                     {previewFormat === 'json'
-                      ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                      ? defaultWebhookBody(example, 2)
                       : [example.title, example.content].join('\n')}
                   </pre>
                 )}

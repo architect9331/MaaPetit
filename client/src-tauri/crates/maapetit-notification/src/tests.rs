@@ -844,8 +844,8 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
         "id": "mock",
         "type": "customWebhook",
         "url": format!("http://{address}/notify"),
-        "headers": "X-Existing: old-value",
-        "body": r#"{"title":"{title}","content":"{content}","time":"{time}"}"#,
+        "headers": "X-Existing: old-value\nContent-Type: application/json",
+        "body": r#"{"__MXU_PH_TITLE__":"{title}","content":"{content}","time":"{time}"}"#,
     }))
     .unwrap();
     let title = "\"header\" 🦀";
@@ -866,11 +866,12 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
     let request = server.join().unwrap();
     let (headers, body) = request.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with("POST /notify HTTP/1.1\r\n"));
+    assert_eq!(headers.to_ascii_lowercase().matches("\r\ncontent-type:").count(), 1);
     assert!(headers
         .to_ascii_lowercase()
         .contains("\r\nx-existing: old-value"));
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
-    assert_eq!(body["title"], title);
+    assert_eq!(body["__MXU_PH_TITLE__"], title);
     assert_eq!(body["content"], content);
     assert!(body["time"]
         .as_str()

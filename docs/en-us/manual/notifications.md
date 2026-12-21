@@ -16,6 +16,8 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
 
+A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}` and `{time}` in string values expand, each exactly once. Keys cannot contain these placeholders. Ordinary keys such as `__MXU_PH_TITLE__` are valid. Quotes, line breaks and placeholder-like text in the message remain intact. Use printable ASCII or tabs for header values. Header names must be unique regardless of case.
+
 ## System notifications
 
 In the Windows desktop app, open external notification settings and select “System notifications · This desktop”. It starts off. Older settings and imported channels cannot grant access. Enabling or testing registers MaaPetit for the current Windows user. A fixed test works with automatic delivery off. If blocked, review Windows notification settings and select “Check permission”. Web clients can view receipts only. Headless hosts cannot send desktop messages.
