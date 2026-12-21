@@ -129,21 +129,7 @@ export function SelectionIndicator({
         return;
       }
 
-      const stops: SelectionStop[] = Array.from(
-        container.querySelectorAll<HTMLElement>('[data-selection-key]'),
-      ).flatMap((element) => {
-        const key = element.getAttribute('data-selection-key');
-        if (!key) return [];
-        const pose = measure(element, containerRect);
-        return pose.width > 0 && pose.height > 0 ? [{ key, pose }] : [];
-      });
-
-      const signature = `${containerRect.width.toFixed(2)}:${containerRect.height.toFixed(2)}|${targetKey}|${stops
-        .map(
-          (stop) =>
-            `${stop.key}:${stop.pose.x.toFixed(2)}:${stop.pose.y.toFixed(2)}:${stop.pose.width.toFixed(2)}:${stop.pose.height.toFixed(2)}`,
-        )
-        .join('|')}`;
+      const signature = [next.x, next.y, next.width, next.height].map(v => v.toFixed(2)).join('|');
       const selectionChanged = lastTargetKey !== targetKey;
       const motionAllowed = canAnimate();
       const animationWasRunning = isRunning();
@@ -167,7 +153,21 @@ export function SelectionIndicator({
 
       const continueLayoutMotion = pendingGeometryRefresh;
       pendingGeometryRefresh = false;
-      const currentPose = motionAllowed ? getCurrentPose(containerRect) : null;
+      const animate = motionAllowed && (selectionChanged || animationWasRunning || continueLayoutMotion);
+      const currentPose = animate ? getCurrentPose(containerRect) : null;
+      // Only ordered sweeps need sibling geometry. Finish all reads before changing styles.
+      const readStops = () => {
+        const stops: SelectionStop[] = Array.from(
+          container.querySelectorAll<HTMLElement>('[data-selection-key]'),
+        ).flatMap((element) => {
+          const key = element.getAttribute('data-selection-key');
+          if (!key) return [];
+          const pose = measure(element, containerRect);
+          return pose.width > 0 && pose.height > 0 ? [{ key, pose }] : [];
+        });
+        return stops;
+      };
+      const stops = currentPose && traverseOrderedRef.current ? readStops() : null;
       currentAnimation?.cancel();
       currentAnimation = null;
       applyPose(next);
@@ -180,13 +180,9 @@ export function SelectionIndicator({
         observedElement = active;
       }
 
-      if (
-        !motionAllowed ||
-        !currentPose ||
-        !(selectionChanged || animationWasRunning || continueLayoutMotion)
-      ) return;
+      if (!currentPose) return;
 
-      if (traverseOrderedRef.current) {
+      if (stops) {
         const path = getRemainingSelectionTraversalPath(stops, currentPose, targetKey);
         const poses = composeSelectionTraversalPoses(
           currentPose,
@@ -213,13 +209,14 @@ export function SelectionIndicator({
     };
 
     const resizeObserver =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleUpdate);
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     resizeObserver?.observe(container);
 
     // Capture catches scrolling in the navigation list even when it only becomes scrollable
     // after a height change; scroll itself does not bubble.
     container.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true });
-    window.addEventListener('resize', scheduleUpdate);
+    if (resizeObserver) resizeObserver.observe(document.documentElement);
+    else window.addEventListener('resize', scheduleUpdate);
     reducedMotion?.addEventListener?.('change', scheduleUpdate);
 
     updateRef.current = update;
