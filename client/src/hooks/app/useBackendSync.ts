@@ -1,7 +1,8 @@
 import { refreshBackendStates } from '@/services/taskRuntimeSync';
 import { useEffect } from 'react';
 import { useAppStore, flushPendingConfig, flushSaveConfig, hasPendingConfigSave } from '@/stores/appStore';
-import { needsConfigRefresh, refreshConfiguration, configChange, type ConfigEvent } from '@/services';
+import type { ConfigEvent } from '@/types/configEvent';
+import { needsConfigRefresh, refreshConfiguration, configChange } from '@/services';
 import * as wsService from '@/services/wsService';
 import { loggers } from '@/utils/logger';
 import { getApiBase } from '@/utils/backendApi';

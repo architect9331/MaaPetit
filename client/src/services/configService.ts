@@ -11,7 +11,9 @@ import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
-export type { ConfigEvent } from '@/types/configEvent';
+// Keep the existing service export for callers outside this module.
+export type { ConfigEvent };
+
 let client: string | undefined;
 let sequence = 0;
 
