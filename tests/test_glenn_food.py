@@ -183,3 +183,18 @@ def test_reserve_checks_only_the_required_retained_stacks():
     }
     with pytest.raises(Unreadable):
         selection(dishes, {"0": [1]}, 251)
+
+
+def test_scan_wont_scroll_away_from_residual_selection():
+    from maapetit.agent import glenn_food as food
+
+    rt = Mock(stopped=False)
+    rt.ocr.return_value = [Mock(text="Sell (1)")]
+    with (
+        patch.object(food, "grid_rows", return_value=[[Mock()]]),
+        patch.object(food, "monotonic", side_effect=[0, 0.1, 1]),
+        patch.object(food, "scroll_grid") as scroll,
+        pytest.raises(Unreadable, match="残留"),
+    ):
+        list(food.grid(rt, food.ScanCursor()))
+    scroll.assert_not_called()

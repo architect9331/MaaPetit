@@ -231,14 +231,15 @@ def read_stamina(text: str) -> int:
     return int(energy[1] or energy[2])
 
 
+def empty_selection(rt: ShopView, frame: Frame) -> bool:
+    text = "".join(h.text for h in rt.ocr(frame=frame, roi=(635, 600, 220, 100)))
+    return bool(re.search("选择出售物品|選擇出售物品|selectitems", normalize(text))) and not re.search(r"\d", text)
+
+
 def filter_food(rt: ShopView) -> None:
     frame = rt.capture()
     require(is_glenn_sell_screen(rt, frame), "请在格连商店出售界面开始")
-    empty = "".join(h.text for h in rt.ocr(frame=frame, roi=(635, 600, 220, 100)))
-    require(
-        re.search("选择出售物品|選擇出售物品|selectitems", normalize(empty)) and not re.search(r"\d", empty),
-        "请先清空待售列表",
-    )
+    require(empty_selection(rt, frame), "请先清空待售列表")
     require(safe_click(rt, 1220, 215, post_delay=0.15), "切换消耗品失败")
     rt.panel = "filter"
     require(safe_click(rt, 948, 680, post_delay=0.15), "打开筛选失败")
@@ -348,7 +349,10 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
                 index += 1
         if cursor:
             cursor.clear(rt)
-        before = rt.capture()
+            # A missed cancel badge must not leave a hidden selection on an earlier page.
+            before = require_frame(rt, lambda img: empty_selection(rt, img), "请检查残留勾选")
+        else:
+            before = rt.capture()
         frame = scroll_grid(rt, before, -5)
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
