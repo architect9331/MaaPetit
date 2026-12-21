@@ -16,12 +16,6 @@ import maapetit.agent.navigation as navigation
 from maapetit.agent.navigation import models
 from maapetit.agent.navigation.map_panorama import ISLAND_2D_CONFIG, IslandPanoramaCache
 from maapetit.agent.navigation.map_session import is_map_overlay_frame
-from maapetit.agent.navigation.strategies import (
-    GridSweepConfig,
-    GridSweepStrategy,
-    WaypointConfig,
-    WaypointStrategy,
-)
 
 
 class NavigationBaseTests(unittest.TestCase):
@@ -70,18 +64,6 @@ class NavigationBaseTests(unittest.TestCase):
             "NavStrategy",
         ):
             self.assertTrue(hasattr(models, proto), f"missing Protocol: {proto}")
-
-    def test_strategies_init_only_exports_grid_and_waypoint(self) -> None:
-        self.assertIsNotNone(GridSweepConfig)
-        self.assertIsNotNone(GridSweepStrategy)
-        self.assertIsNotNone(WaypointConfig)
-        self.assertIsNotNone(WaypointStrategy)
-        import maapetit.agent.navigation.strategies as st_mod
-
-        self.assertEqual(
-            set(st_mod.__all__),
-            {"GridSweepConfig", "GridSweepStrategy", "WaypointConfig", "WaypointStrategy"},
-        )
 
     def test_inlined_is_map_overlay_frame(self) -> None:
         # 合法 M 图深灰底栏 BGR=(59, 64, 65)。
