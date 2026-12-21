@@ -28,10 +28,13 @@ function sampleCodes(items: AggregatorItem[]) {
 
 export function CodeRows({ items, renderCode }: { items: AggregatorItem[]; renderCode: CodeRenderer }) {
   const { t } = useTranslation();
+  const [visible, setVisible] = useState(20);
   const codes = sellerCodes(items);
   if (!codes.length) return <span className="text-text-muted">{t('aggregator.noCode')}</span>;
   return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(132px,100%),1fr))] gap-2">
-    {codes.map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
+    {codes.slice(0, visible).map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
+    {visible < codes.length && <Button className="col-span-full" variant="quiet"
+      onClick={() => setVisible(count => count + 20)}>{t('aggregator.moreSellerCodes')}</Button>}
   </div>;
 }
 
