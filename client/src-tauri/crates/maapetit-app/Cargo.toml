@@ -19,7 +19,7 @@ serde_json.workspace = true
 futures-util.workspace = true
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 sys-locale = "0.3"
-tokio = {workspace=true,features=["rt","time","macros"]}
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

@@ -6,6 +6,7 @@ import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame
 import { useModalFocusTrap } from './ui/Modal';
 import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
+import { useFlowerDye } from '@/features/flower-dye';
 import { FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { FlowerPlacementPanel, FlowerScanButton, useFlowerScan } from './FlowerPlacementPanel';
 import { FlowerBreedingChart } from './FlowerBreedingChart';
@@ -123,7 +124,8 @@ const GARDEN_SIZE_PRESETS = [
   { rows: 9, cols: 9, label: '9×9' },
 ] as const;
 
-type WorkbenchTab = 'recipes' | 'simulator';
+type WorkbenchTab = 'recipes' | 'simulator' | 'dye';
+type FlowerTarget = { family: FlowerFamilyId; color: FlowerColorId };
 
 /** 花系点选按这三类各占一行 */
 const FLOWER_FAMILY_GROUPS = ['permanent', 'starsea', 'seasonal'] as const;
@@ -134,7 +136,7 @@ interface FlowerWorkbenchModalProps {
   navigationBack?: () => void;
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
-  initialTarget?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } | null;
+  initialTarget?: (FlowerTarget & { openDetail?: boolean }) | null;
   jumpSeq?: number;
   onJumpToNeighbor?: (id: string) => void;
   onJumpToStarsea?: (id: string) => void;
@@ -808,7 +810,7 @@ export function FlowerWorkbenchModal({
   const [initial] = useState(() => ({ ...loadFlowerPlan(), maxFlowerCount: loadMaxFlowerCount() }));
   const [tab, setTab] = useState<WorkbenchTab>(initial.showSimulator ? 'simulator' : 'recipes');
   const openTab = (next: WorkbenchTab) => {
-    setDetailColor(null);
+    setDetail(null);
     setTab(next);
   };
   // 「下一步可直接杂交出的新花」默认收起，点进度条旁的按钮展开
@@ -818,7 +820,14 @@ export function FlowerWorkbenchModal({
   const [selectedTargetColor, setSelectedTargetColor] = useState<FlowerColorId>('black_velvet');
 
   const dialog = useRef<HTMLDivElement>(null);
-  const [detailColor, setDetailColor] = useState<FlowerColorId | null>(initialTarget?.openDetail ? initialTarget.color : null);
+  // Details can belong to a different family than the current recipe search.
+  const [detail, setDetail] = useState<FlowerTarget | null>(initialTarget?.openDetail ? initialTarget : null);
+  const openRecipeDetail = (color: FlowerColorId) => setDetail({ family: selectedFamily, color });
+  const dye = useFlowerDye({
+    active: open && tab === 'dye',
+    onOpen: () => openTab('dye'),
+    onDetail: (family, color) => setDetail({ family, color }),
+  });
   const [query, setQuery] = useState('');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
   const [layout, setLayout] = useState<HandbookLayout>('grid');
@@ -840,17 +849,17 @@ export function FlowerWorkbenchModal({
       setProgressFilter('all');
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
-      setTab('recipes');
-      setDetailColor(initialTarget.openDetail ? initialTarget.color : null);
+      openTab('recipes');
+      if (initialTarget.openDetail) setDetail(initialTarget);
     } else if (!isPage) {
-      setDetailColor(null);
+      setDetail(null);
     }
   }, [open, isPage, jumpSeq, initialTarget]);
 
   useModalFocusTrap({
     active: open && !isPage,
     containerRef: dialog,
-    onEscape: detailColor ? () => setDetailColor(null) : navigationBack ?? onClose,
+    onEscape: detail ? () => setDetail(null) : navigationBack ?? onClose,
   });
 
   // 收集进度（本地持久化）
@@ -1302,7 +1311,7 @@ export function FlowerWorkbenchModal({
       icon: BookOpen,
     },
     { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
-    // #212 种花辅助看板：勾库存 → 现场算能配的组合
+    dye.tab,
   ] as const;
 
   const workbenchContent = (
@@ -1350,8 +1359,8 @@ export function FlowerWorkbenchModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
               {flowerTabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
@@ -1405,14 +1414,16 @@ export function FlowerWorkbenchModal({
 
       {/* 主体滚动区 */}
       <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
-        {!isPage && detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
-          <HandbookBack onBack={() => setDetailColor(null)} />
-          <FlowerHandbookDetail family={selectedFamily} color={detailColor}
-            owned={owned.has(flowerKey(selectedFamily, detailColor))} onToggle={() => toggleOwned(selectedFamily, detailColor)}
-            onFlower={setDetailColor} onSimulate={handleSimulateRecipe}
+        {tab === 'dye' && <div hidden={!isPage && !!detail}>{dye.panel}</div>}
+        {!isPage && detail ? <div key={flowerKey(detail.family, detail.color)} className="space-y-4">
+          <HandbookBack onBack={() => setDetail(null)} />
+          <FlowerHandbookDetail family={detail.family} color={detail.color}
+            renderHairDye={dye.renderHairDye}
+            owned={owned.has(flowerKey(detail.family, detail.color))} onToggle={() => toggleOwned(detail.family, detail.color)}
+            onFlower={color => setDetail({ family: detail.family, color })} onSimulate={handleSimulateRecipe}
             onNeighbor={onJumpToNeighbor} onStarsea={onJumpToStarsea} />
           <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
-            <BreedingTreeView node={buildBreedingTree(selectedFamily, detailColor)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
+            <BreedingTreeView node={buildBreedingTree(detail.family, detail.color)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
           </HandbookSection>
         </div> : <>
 
@@ -1691,7 +1702,7 @@ export function FlowerWorkbenchModal({
                             onStock={(count) => setStock(selectedFamily, color, count)}
                             onOpen={() => {
                               setSelectedTargetColor(color);
-                              setDetailColor(color);
+                              openRecipeDetail(color);
                             }}
                             onToggleOwned={() => toggleOwned(selectedFamily, color)}
                             onSimulate={handleSimulateRecipe}
@@ -1726,7 +1737,7 @@ export function FlowerWorkbenchModal({
                           onStock={(count) => setStock(selectedFamily, color, count)}
                           onOpen={() => {
                             setSelectedTargetColor(color);
-                            setDetailColor(color);
+                            openRecipeDetail(color);
                           }}
                           onToggleOwned={() => toggleOwned(selectedFamily, color)}
                           onSimulate={handleSimulateRecipe}
@@ -3378,28 +3389,29 @@ export function FlowerWorkbenchModal({
 
           </>}
       </div>
-      {isPage && detailColor && (
+      {isPage && detail && (
         <DialogFrame
           open
-          onClose={() => setDetailColor(null)}
-          title={getFlowerDisplayName(selectedFamily, detailColor)}
+          onClose={() => setDetail(null)}
+          title={getFlowerDisplayName(detail.family, detail.color)}
           width={780}
           closeLabel={t('common.close')}
           bodyClassName="space-y-4"
         >
           <FlowerHandbookDetail
-            family={selectedFamily}
-            color={detailColor}
-            owned={owned.has(flowerKey(selectedFamily, detailColor))}
-            onToggle={() => toggleOwned(selectedFamily, detailColor)}
-            onFlower={setDetailColor}
+            renderHairDye={dye.renderHairDye}
+            family={detail.family}
+            color={detail.color}
+            owned={owned.has(flowerKey(detail.family, detail.color))}
+            onToggle={() => toggleOwned(detail.family, detail.color)}
+            onFlower={color => setDetail({ family: detail.family, color })}
             onSimulate={handleSimulateRecipe}
             onNeighbor={onJumpToNeighbor}
             onStarsea={onJumpToStarsea}
           />
           <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
             <BreedingTreeView
-              node={buildBreedingTree(selectedFamily, detailColor)}
+              node={buildBreedingTree(detail.family, detail.color)}
               owned={owned}
               onSimulateRecipe={handleSimulateRecipe}
             />

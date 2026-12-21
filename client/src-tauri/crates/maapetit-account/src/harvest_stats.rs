@@ -1,28 +1,16 @@
 //! Local 06:00-game-day resident harvest statistics (赶海 / 捕虫) reader and management commands.
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Local, SecondsFormat};
 use serde_json::{json, Value};
 
-
-use super::account_state::{multi_account_stats_enabled_in, valid_account_key};
-use super::fishing_stats::normalize_stale_running_sessions;
-use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
+use super::account_rules::multi_account_stats_enabled_in;
+use super::ledger::{account_summary, Ledger::Harvest};
+use super::sessions::normalize_stale_running_sessions;
+use maapetit_storage::{get_app_data_dir, read_json};
 
 const VALID_KINDS: [&str; 2] = ["shore", "insect"];
-
-fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String> {
-    if key == "default" {
-        return Ok(root.join("config/harvest_stats/default.json"));
-    }
-    if valid_account_key(key) {
-        return Ok(root
-            .join("config/harvest_stats/CN")
-            .join(format!("{}.json", &key[3..])));
-    }
-    Err("无效的收获统计账号标识。".into())
-}
 
 fn empty_kind_ledger() -> Value {
     json!({
@@ -59,7 +47,7 @@ fn empty_stats(key: &str) -> Value {
 }
 
 fn normalize_doc(mut doc: Value, key: &str) -> Value {
-    if doc["schema_version"] != 1 || !doc["kinds"].is_object() {
+    if !Harvest.supports(&doc, key) {
         return empty_stats(key);
     }
     doc["account_key"] = json!(key);
@@ -86,47 +74,6 @@ fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
     Ok(normalize_doc(doc, key))
 }
 
-fn collect_stats_keys(root: &Path) -> Vec<String> {
-    let mut keys = BTreeSet::new();
-    let cn_dir = root.join("config/harvest_stats/CN");
-    if let Ok(entries) = std::fs::read_dir(cn_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
-            }
-            if let Some(uid) = path.file_stem().and_then(|v| v.to_str()) {
-                let key = format!("CN:{uid}");
-                if valid_account_key(&key) {
-                    keys.insert(key);
-                }
-            }
-        }
-    }
-    let mut list: Vec<String> = keys.into_iter().collect();
-    if list.is_empty() || root.join("config/harvest_stats/default.json").is_file() {
-        list.push("default".to_string());
-    }
-    list
-}
-
-fn resolve_key(root: &Path, account_key: Option<String>, multi_account_enabled: bool) -> String {
-    let requested = account_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty() && (*k == "default" || valid_account_key(k)))
-        .map(str::to_string);
-    requested.unwrap_or_else(|| {
-        if !multi_account_enabled {
-            return "default".to_string();
-        }
-        let keys = collect_stats_keys(root);
-        keys.into_iter()
-            .next()
-            .unwrap_or_else(|| "default".to_string())
-    })
-}
-
 fn count_kind_days(doc: &Value, kind: &str) -> usize {
     doc["kinds"][kind]["days"]
         .as_object()
@@ -150,42 +97,60 @@ pub fn build_harvest_stats_response_in(
     root: &Path,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    let multi_account_enabled = multi_account_stats_enabled_in(root);
-    let mut keys = collect_stats_keys(root);
-    let selected_key = resolve_key(root, account_key, multi_account_enabled);
-    if (!multi_account_enabled || selected_key == "default") && !keys.iter().any(|k| k == "default")
-    {
-        keys.push("default".to_string());
+    Harvest.response(root, account_key, read_stats_file, |path, key, loaded| {
+        let summary = |doc: &Value| {
+            let mut row = account_summary(key, count_union_days(doc), &doc["updated_at"]);
+            row["shore_days_count"] = json!(count_kind_days(doc, "shore"));
+            row["insect_days_count"] = json!(count_kind_days(doc, "insect"));
+            row
+        };
+        Ok(match loaded {
+            Some(doc) => summary(doc),
+            None => summary(&read_stats_file(path, key)?),
+        })
+    })
+}
+
+/// A cached key is a hint only. Never accept a different run or session.
+pub fn island_harvest_session(
+    preferred: Option<&str>,
+    scene: &str,
+    day: &str,
+    run: &str,
+    id: &str,
+) -> Result<Option<(String, Value)>, String> {
+    let root = get_app_data_dir()?;
+    Ok(island_session_in(&root, preferred, scene, day, run, id))
+}
+
+fn island_session_in(
+    root: &Path,
+    preferred: Option<&str>,
+    scene: &str,
+    day: &str,
+    run: &str,
+    id: &str,
+) -> Option<(String, Value)> {
+    let locate = |key: &str| {
+        let path = Harvest.path(root, key).ok()?;
+        let doc = read_stats_file(&path, key).ok()?;
+        let row = doc["kinds"][scene]["days"][day]["sessions"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|row| row["meta"]["maa_run_id"] == run && row["session_id"] == id)?;
+        Some((key.to_owned(), row.clone()))
+    };
+    if !multi_account_stats_enabled_in(root) {
+        return locate("default");
     }
-
-    let mut accounts = Vec::new();
-    for key in &keys {
-        let path = stats_file_path(root, key)?;
-        let doc = read_stats_file(&path, key)?;
-        let label = key
-            .strip_prefix("CN:")
-            .map(|uid| format!("UID {uid}"))
-            .unwrap_or_else(|| "默认记录".to_string());
-        accounts.push(json!({
-            "key": key,
-            "uid": key.strip_prefix("CN:"),
-            "label": label,
-            "days_count": count_union_days(&doc),
-            "shore_days_count": count_kind_days(&doc, "shore"),
-            "insect_days_count": count_kind_days(&doc, "insect"),
-            "updated_at": doc["updated_at"],
-        }));
-    }
-
-    let selected_path = stats_file_path(root, &selected_key)?;
-    let selected_stats = read_stats_file(&selected_path, &selected_key)?;
-
-    Ok(json!({
-        "selected_key": selected_key,
-        "multi_account_enabled": multi_account_enabled,
-        "accounts": accounts,
-        "stats": selected_stats,
-    }))
+    preferred.and_then(locate).or_else(|| {
+        Harvest
+            .keys(root)
+            .into_iter()
+            .filter(|key| Some(key.as_str()) != preferred)
+            .find_map(|key| locate(&key))
+    })
 }
 
 pub fn build_harvest_stats_response(account_key: Option<String>) -> Result<Value, String> {
@@ -198,40 +163,24 @@ pub fn clear_harvest_stats_file_in(
     account_key: Option<String>,
     kind: Option<String>,
 ) -> Result<Value, String> {
-    let multi_account_enabled = multi_account_stats_enabled_in(root);
-    let selected_key = resolve_key(root, account_key, multi_account_enabled);
     let normalized_kind = match kind.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         None => None,
         Some(k) if VALID_KINDS.contains(&k) => Some(k.to_string()),
         Some(_) => return Err("无效的收获统计分类。".into()),
     };
 
-    let dir = root.join("config/harvest_stats");
-    std::fs::create_dir_all(&dir).map_err(|_| "无法创建收获统计目录。")?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-        .map_err(|_| "无法打开收获统计锁文件。")?;
-    lock.lock().map_err(|_| "无法锁定收获统计文件。")?;
-
-    let path = stats_file_path(root, &selected_key)?;
-    let updated = match normalized_kind {
-        Some(target_kind) => {
-            let mut doc = read_stats_file(&path, &selected_key)?;
-            if let Some(kinds) = doc["kinds"].as_object_mut() {
-                kinds.insert(target_kind, empty_kind_ledger());
-            }
-            doc["updated_at"] = Value::String(Local::now().to_rfc3339_opts(SecondsFormat::Secs, false));
-            doc
-        }
-        None => empty_stats(&selected_key),
-    };
-    let bytes = serde_json::to_vec_pretty(&updated).map_err(|_| "收获统计编码失败。")?;
-    write_atomic(&path, bytes).map_err(|_| "无法重置收获统计文件。")?;
-    build_harvest_stats_response_in(root, Some(selected_key))
+    let selected = Harvest.clear(root, account_key, |key, current| {
+        let Some(target_kind) = normalized_kind else {
+            return empty_stats(key);
+        };
+        // Preserve the sibling exactly as recorded, without persisting the
+        // reader's inferred status for sessions whose host is no longer live.
+        let mut doc = current.unwrap_or_else(|| empty_stats(key));
+        doc["kinds"][target_kind] = empty_kind_ledger();
+        doc["updated_at"] = Value::String(Local::now().to_rfc3339_opts(SecondsFormat::Secs, false));
+        doc
+    })?;
+    build_harvest_stats_response_in(root, Some(selected))
 }
 
 pub fn clear_harvest_stats_file(
@@ -265,21 +214,48 @@ pub async fn clear_harvest_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::make_temp_root;
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "maapetit_harvest_stats_{}_{}",
-            tag,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    #[test]
+    fn island_only_returns_the_requested_session_in_the_current_scope() {
+        let root = make_temp_root("island-harvest");
+        std::fs::create_dir_all(Harvest.dir(&root).join("CN")).unwrap();
+        let row = |run: &str, id: &str| json!({"meta":{"maa_run_id":run}, "session_id":id});
+        let doc = |key: &str, rows: Vec<Value>| {
+            json!({
+                "schema_version":1, "account_key":key,
+                "kinds":{"shore":{"days":{"today":{"sessions":rows}}}}
+            })
+            .to_string()
+        };
+        let target = row("run", "id");
+        let original = doc("CN:33", vec![target.clone(), row("run", "other")]);
+        for (key, body) in [
+            ("CN:11", doc("CN:11", vec![row("other", "id")])),
+            ("CN:22", doc("CN:11", vec![target.clone()])),
+            ("CN:33", original.clone()),
+        ] {
+            std::fs::write(Harvest.path(&root, key).unwrap(), body).unwrap();
+        }
+        let lookup = |key| island_session_in(&root, Some(key), "shore", "today", "run", "id");
+        assert_eq!(lookup("CN:11"), Some(("CN:33".into(), target.clone())));
+        assert_eq!(lookup("CN:33"), Some(("CN:33".into(), target)));
+        assert_eq!(
+            std::fs::read_to_string(Harvest.path(&root, "CN:33").unwrap()).unwrap(),
+            original
+        );
+        std::fs::write(
+            root.join("config/mxu-MaaPetit.json"),
+            r#"{"settings":{"multiAccountStats":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(lookup("CN:33"), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn empty_response_defaults_cleanly() {
-        let root = temp_root("empty");
+        let root = make_temp_root("empty");
         let res = build_harvest_stats_response_in(&root, None).unwrap();
         assert_eq!(res["selected_key"], "default");
         assert!(res["stats"]["kinds"]["shore"]["days"].is_object());
@@ -288,12 +264,49 @@ mod tests {
     }
 
     #[test]
+    fn switching_to_missing_or_incompatible_accounts_never_relabels_or_overwrites_data() {
+        let root = make_temp_root("harvest_accounts");
+        let dir = Harvest.dir(&root).join("CN");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut doc = empty_stats("CN:1");
+        doc["kinds"]["shore"]["days"]["today"] = json!({});
+        std::fs::write(dir.join("1.json"), doc.to_string()).unwrap();
+        let path = dir.join("2.json");
+        let read = || build_harvest_stats_response_in(&root, Some("CN:2".into())).unwrap();
+        let absent = read();
+        assert_eq!(absent["selected_key"], "CN:2");
+        assert_eq!(absent["stats"], empty_stats("CN:2"));
+        assert_eq!(absent["accounts"][0]["shore_days_count"], 1);
+        assert!(!path.exists());
+        for (key, version, scope) in [
+            ("CN:1", 1, "harvest_stats"),
+            ("CN:2", 2, "harvest_stats"),
+            ("CN:2", 1, "fishing_stats"),
+        ] {
+            doc["account_key"] = json!(key);
+            doc["schema_version"] = json!(version);
+            doc["scope"] = json!(scope);
+            let bytes = doc.to_string();
+            std::fs::write(&path, &bytes).unwrap();
+            let other = read();
+            assert_eq!(other["stats"], empty_stats("CN:2"));
+            assert_eq!(other["accounts"][1]["days_count"], 0);
+            assert!(
+                clear_harvest_stats_file_in(&root, Some("CN:2".into()), Some("insect".into()))
+                    .is_err()
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn clear_single_kind_preserves_sibling_kind_and_refreshes_updated_at() {
-        let root = temp_root("clear_single");
+        let root = make_temp_root("clear_single");
         let cn_path = root.join("config/harvest_stats/CN/100000001.json");
         std::fs::create_dir_all(cn_path.parent().unwrap()).unwrap();
         let old_ts = "2020-01-01T08:00:00+08:00";
-        let sample = json!({
+        let mut sample = json!({
             "schema_version": 1,
             "scope": "harvest_stats",
             "account_key": "CN:100000001",
@@ -309,16 +322,28 @@ mod tests {
                 }
             }
         });
+        sample["kinds"]["insect"]["days"]["2026-12-13"]["sessions"] = json!([
+            {"status":"running","meta":{"maa_run_id":"previous-host"}}
+        ]);
         std::fs::write(&cn_path, serde_json::to_vec_pretty(&sample).unwrap()).unwrap();
 
-        let after = clear_harvest_stats_file_in(
-            &root,
-            Some("CN:100000001".into()),
-            Some("shore".into()),
-        )
-        .unwrap();
-        assert_eq!(after["stats"]["kinds"]["shore"]["totals"]["total_catches"], 0);
-        assert_eq!(after["stats"]["kinds"]["insect"]["totals"]["total_catches"], 2);
+        let after =
+            clear_harvest_stats_file_in(&root, Some("CN:100000001".into()), Some("shore".into()))
+                .unwrap();
+        assert_eq!(
+            after["stats"]["kinds"]["shore"]["totals"]["total_catches"],
+            0
+        );
+        assert_eq!(
+            after["stats"]["kinds"]["insect"]["totals"]["total_catches"],
+            2
+        );
+        let stored = read_json(&cn_path).unwrap().unwrap();
+        assert_eq!(stored["kinds"]["insect"], sample["kinds"]["insect"]);
+        assert_eq!(
+            after["stats"]["kinds"]["insect"]["days"]["2026-12-13"]["sessions"][0]["status"],
+            "interrupted"
+        );
         let new_ts = after["stats"]["updated_at"].as_str().unwrap_or("");
         assert!(!new_ts.is_empty());
         assert_ne!(new_ts, old_ts);
@@ -352,7 +377,7 @@ mod tests {
 
     #[test]
     fn normalizes_stale_running_sessions_independently_per_kind() {
-        let root = temp_root("stale_running");
+        let root = make_temp_root("stale_running");
         let cn_path = root.join("config/harvest_stats/CN/100000001.json");
         std::fs::create_dir_all(cn_path.parent().unwrap()).unwrap();
         let sample = json!({
@@ -434,7 +459,7 @@ mod tests {
 
     #[test]
     fn single_account_mode_defaults_harvest_to_default_and_exposes_legacy_uid() {
-        let root = temp_root("single_account_harvest");
+        let root = make_temp_root("single_account_harvest");
         let cn_dir = root.join("config/harvest_stats/CN");
         std::fs::create_dir_all(&cn_dir).unwrap();
         std::fs::write(

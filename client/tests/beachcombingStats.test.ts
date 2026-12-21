@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoShoreSessions, beachIsland, beachSummary, liveSession } from '../src/utils/beachcombingStats';
+import { autoShoreSessions, beachSummary, liveSession } from '../src/utils/beachcombingStats';
 import type { HarvestSessionEntry } from '../src/utils/harvestStats';
 
 const now = Date.parse('2026-12-21T11:00:00+08:00');
@@ -28,11 +28,10 @@ describe('automatic beachcombing sessions', () => {
     expect(beachSummary([{ ...empty, duration_secs: 120 }], now).rate).toBe(0);
     expect(beachSummary([first, { ...empty, duration_secs: 600 }], now).rate).toBe(6);
   });
-  it('stops extending an interrupted session and removes stale catches from the island', () => {
-    const ledger = { days: { today: { sessions: [first, current] } } };
-    expect(beachIsland(ledger, now)).toMatchObject({ name: '草莓蟹', catches: 2, hourly: 4 });
+  it('stops extending an interrupted or stale session', () => {
+    expect(liveSession(current, now)).toBe(true);
     expect(liveSession({ ...current, ended_at: current.updated_at }, now)).toBe(false);
-    expect(beachIsland(ledger, now + 90000)).toBeNull();
+    expect(liveSession(current, now + 90000)).toBe(false);
     expect(beachSummary([current], now + 90000).seconds).toBe(1780);
   });
 });

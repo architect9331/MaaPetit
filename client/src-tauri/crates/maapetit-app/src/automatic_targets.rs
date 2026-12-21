@@ -1,20 +1,25 @@
-use maapetit_config::{notification_channels, notification_preference, AppConfigState, Snapshot};
+use maapetit_config::{notification_preference, AppConfigState, ChannelGrant, Snapshot};
 use maapetit_notification::NotificationConfig;
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 pub(super) type Target = (NotificationConfig, maapetit_config::NotificationGuard);
 
-pub(super) struct Plan {
+#[derive(Clone, Copy)]
+struct Switches {
     preference: Option<&'static str>,
     enabled_at: u64,
     event_at: Option<u64>,
-    channels: HashMap<String, (u64, String)>,
+}
+
+pub(super) struct Plan {
+    switches: Switches,
+    channels: Vec<(ChannelGrant, String)>,
     desktop: Option<NotificationConfig>,
     weixin: Option<NotificationConfig>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(super) struct Recipient {
     id: String,
     #[serde(rename = "type")]
@@ -52,11 +57,12 @@ impl Plan {
             return None;
         }
         let weixin = weixin();
-        let channels: HashMap<_, _> = notification_channels(notification)
-            .filter_map(|(id, raw)| {
-                let target = channel(&id, raw, config.loaded_project_name())?;
-                let revision = snapshot.notification_channel_revision(&id);
-                Some((id, (revision, target.kind)))
+        let channels: Vec<_> = snapshot
+            .notification_channels()
+            .grants()
+            .filter_map(|(grant, raw)| {
+                let target = channel(grant.receipt_id(), raw, config.loaded_project_name())?;
+                Some((grant, target.kind))
             })
             .collect();
         let desktop = maapetit_notification::desktop::automatic();
@@ -64,9 +70,11 @@ impl Plan {
             return None;
         }
         Some(Self {
-            preference,
-            enabled_at: snapshot.notification_switch_revision("enable"),
-            event_at: preference.map(|key| snapshot.notification_switch_revision(key)),
+            switches: Switches {
+                preference,
+                enabled_at: snapshot.notification_switch_revision("enable"),
+                event_at: preference.map(|key| snapshot.notification_switch_revision(key)),
+            },
             desktop,
             channels,
             weixin,
@@ -76,8 +84,8 @@ impl Plan {
     pub(super) fn recipients(&self) -> Vec<Recipient> {
         self.channels
             .iter()
-            .map(|(key, (_, kind))| Recipient {
-                id: channel_id(key),
+            .map(|(grant, kind)| Recipient {
+                id: grant.receipt_id(),
                 kind: kind.clone(),
             })
             .chain(
@@ -113,52 +121,54 @@ impl Plan {
         weixin: impl FnOnce() -> Option<NotificationConfig>,
         current: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> Vec<Target> {
-        if !self.enabled(snapshot) {
+        let switches = self.switches;
+        if !switches.enabled(snapshot) {
             return Vec::new();
         }
-        // Opening the credential store can block. Keep the key until the final
-        // revision check so an edit (even an edit followed by undo) wins.
-        let opened: Vec<_> = notification_channels(notification(snapshot))
-            .filter(|(key, _)| self.unchanged(snapshot, key))
-            .filter_map(|(key, raw)| {
-                let target = channel(&key, raw, config.loaded_project_name())?;
-                Some((key, target))
+        // Resolve in plan order. Only grants captured before the event can
+        // yield a target, even if accounts have since been added or reordered.
+        let channels = snapshot.notification_channels();
+        let opened: Vec<_> = self
+            .channels
+            .into_iter()
+            .filter_map(|(grant, _)| {
+                let raw = channels.resolve(&grant)?;
+                let target = channel(grant.receipt_id(), raw, config.loaded_project_name())?;
+                Some((grant, target))
             })
             .collect();
         let binding = weixin().filter(|target| Some(target) == self.weixin.as_ref());
-        let desktop = self
-            .desktop
-            .clone()
-            .filter(maapetit_notification::desktop::current);
+        let desktop = self.desktop.filter(maapetit_notification::desktop::current);
+        // Reading credentials and live bindings can block. Check again after
+        // opening, and at every actual submission, including after edit/undo.
         let latest = config.snapshot();
-        if !self.enabled(&latest) {
+        if !switches.enabled(&latest) {
             return Vec::new();
         }
-        // Keep the original internal key, including legacy indices. Never
-        // reconstruct permission from the public receipt ID or a new address.
-        let plan = Arc::new(self);
+        let channels = latest.notification_channels();
         let current = Arc::new(current);
         opened
             .into_iter()
-            .filter(|(key, _)| plan.unchanged(&latest, key))
-            .map(|(key, target)| (Some(key), target))
+            .filter(|(grant, _)| channels.resolve(grant).is_some())
+            .map(|(grant, target)| (Some(grant), target))
             .chain(desktop.map(|target| (None, target)))
             .chain(binding.map(|target| (None, target)))
-            .map(|(key, target)| {
-                let plan = Arc::clone(&plan);
+            .map(|(grant, target)| {
                 let current = Arc::clone(&current);
                 let guard = config.notification_guard(move |snapshot| {
-                    plan.enabled(snapshot)
-                        && key
-                            .as_deref()
-                            .is_none_or(|key| plan.unchanged(snapshot, key))
+                    switches.enabled(snapshot)
+                        && grant.as_ref().is_none_or(|grant| {
+                            snapshot.notification_channels().resolve(grant).is_some()
+                        })
                         && current(snapshot)
                 });
                 (target, guard)
             })
             .collect()
     }
+}
 
+impl Switches {
     fn enabled(&self, snapshot: &Snapshot) -> bool {
         allows(notification(snapshot), self.preference)
             && self.enabled_at == snapshot.notification_switch_revision("enable")
@@ -166,14 +176,6 @@ impl Plan {
                 == self
                     .preference
                     .map(|key| snapshot.notification_switch_revision(key))
-    }
-
-    fn unchanged(&self, snapshot: &Snapshot, key: &str) -> bool {
-        self.channels.get(key).is_some_and(|(revision, _)| {
-            *revision == snapshot.notification_channel_revision(key)
-                && (*revision != 0
-                    || notification_channels(notification(snapshot)).any(|(id, _)| id == key))
-        })
     }
 }
 
@@ -187,7 +189,7 @@ pub(super) fn allows(notification: &Value, preference: Option<&str>) -> bool {
         && preference.is_none_or(|key| notification_preference(delivery, key))
 }
 
-fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationConfig> {
+fn channel(id: String, raw: &Value, project: Option<&str>) -> Option<NotificationConfig> {
     if raw["enabled"] == false {
         return None;
     }
@@ -195,26 +197,9 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
     // Open with the original AAD first. The projected ID is only for receipts.
     opened
         .as_object_mut()?
-        .insert("id".into(), Value::String(channel_id(id)));
+        .insert("id".into(), Value::String(id));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
-}
-
-fn channel_id(key: &str) -> String {
-    if let Some(id) = key.strip_prefix("id:") {
-        // Escape both namespaces so an explicit ID cannot impersonate a legacy
-        // slot or another escaped ID. Keep ordinary IDs compatible with old hosts.
-        if id.starts_with("__legacy_channel_idx_") || id.starts_with("__explicit__:") {
-            format!("__explicit__:{id}")
-        } else {
-            id.to_owned()
-        }
-    } else {
-        format!(
-            "__legacy_channel_idx_{}__",
-            key.trim_start_matches("legacy:")
-        )
-    }
 }
 
 #[cfg(test)]
@@ -269,7 +254,7 @@ mod tests {
     #[test]
     fn malformed_channels_are_ineligible() {
         for raw in [json!(42), json!("bad"), json!([]), Value::Null] {
-            assert!(channel("legacy:0", &raw, Some("MaaPetit")).is_none());
+            assert!(channel("__legacy_channel_idx_0__".into(), &raw, Some("MaaPetit")).is_none());
         }
     }
 
@@ -277,17 +262,17 @@ mod tests {
     fn locked_header_and_disabled_channel_are_ineligible() {
         let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA=","body":"{}"});
         assert_eq!(
-            channel("id:a", &raw, Some("MaaPetit"))
+            channel("a".into(), &raw, Some("MaaPetit"))
                 .unwrap()
                 .url
                 .as_deref(),
             Some("https://example.invalid")
         );
         raw["headers"] = json!("enc:v1:!!");
-        assert!(channel("id:a", &raw, Some("MaaPetit")).is_none());
+        assert!(channel("a".into(), &raw, Some("MaaPetit")).is_none());
         raw["headers"] = json!("X-Test: sample");
         raw["enabled"] = json!(false);
-        assert!(channel("id:a", &raw, Some("MaaPetit")).is_none());
+        assert!(channel("a".into(), &raw, Some("MaaPetit")).is_none());
     }
 
     #[test]
@@ -309,16 +294,29 @@ mod tests {
         let rev = config.commit(0, settings(true)).unwrap();
         let snapshot = config.snapshot();
         let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
-        let targets = plan.resolve_with_weixin(
-            &config,
-            &snapshot,
-            || {
-                let rev = config.commit(rev, settings(false)).unwrap();
-                config.commit(rev, settings(true)).unwrap();
-                None
-            },
-            |_| true,
-        );
+        // Hold the binding lookup open across two writes. Synchronize on
+        // their completion rather than assuming a particular storage latency.
+        let targets = std::thread::scope(|scope| {
+            let (begin, started) = std::sync::mpsc::sync_channel(0);
+            let (done, committed) = std::sync::mpsc::sync_channel(0);
+            let writer = &config;
+            scope.spawn(move || {
+                started.recv().unwrap();
+                let rev = writer.commit(rev, settings(false)).unwrap();
+                writer.commit(rev, settings(true)).unwrap();
+                done.send(()).unwrap();
+            });
+            plan.resolve_with_weixin(
+                &config,
+                &snapshot,
+                || {
+                    begin.send(()).unwrap();
+                    committed.recv().unwrap();
+                    None
+                },
+                |_| true,
+            )
+        });
         assert_eq!(
             targets
                 .iter()
@@ -648,5 +646,77 @@ mod tests {
         assert!(Plan::capture_with_weixin(&config, &snapshot, None, || None).is_none());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn history_limit_does_not_reduce_or_reorder_planned_channels() {
+        use crate::delivery_history::{notification_delivery_history, track, Source};
+        use axum::{http::Uri, Router};
+        use std::sync::Mutex;
+
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(root.path(), root.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let config_for = |slots: Vec<usize>| {
+            let configs: Vec<_> = slots
+                .iter()
+                .map(|i| {
+                    json!({
+                        "id":format!("slot-{i}"), "type":"customWebhook",
+                        "url":format!("http://{address}/{i}"), "body":"{}"
+                    })
+                })
+                .collect();
+            json!({
+                "version":"1.0", "instances":[],
+                "settings":{"externalNotification":{"delivery":{"enable":true},"configs":configs}}
+            })
+        };
+        let rev = config.commit(0, config_for((0..65).collect())).unwrap();
+        let mut plan =
+            Plan::capture_with_weixin(&config, &config.snapshot(), None, || None).unwrap();
+        plan.desktop = None;
+        let recipients = plan.recipients();
+        // A display reorder preserves existing explicit grants. Slot 65 was not authorized.
+        config
+            .commit(rev, config_for((0..66).rev().collect()))
+            .unwrap();
+        let targets = plan.resolve_with_weixin(&config, &config.snapshot(), || None, |_| true);
+        assert_eq!(recipients.len(), 65);
+        assert_eq!(targets.len(), 65);
+        for (index, (recipient, (target, _))) in recipients.iter().zip(&targets).enumerate() {
+            assert_eq!(recipient.id, format!("slot-{index}"));
+            assert_eq!(target.id, recipient.id);
+        }
+
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = received.clone();
+        let router = Router::new().fallback(move |uri: Uri| {
+            log.lock()
+                .unwrap()
+                .push(uri.path()[1..].parse::<usize>().unwrap());
+            async { "ok" }
+        });
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let results = track(
+            &config,
+            uuid::Uuid::new_v4(),
+            Source::Shopping,
+            None,
+            recipients.iter().map(Recipient::identity),
+            crate::delivery::dispatch(targets, "title".into(), "body".into(), None),
+        )
+        .await;
+        server.abort();
+        assert_eq!(results.len(), 65);
+        assert!(results.iter().all(|r| r.accepted()));
+        let mut paths = received.lock().unwrap().clone();
+        paths.sort_unstable();
+        assert_eq!(paths, (0..65).collect::<Vec<_>>());
+        let history = serde_json::to_value(notification_delivery_history(&config)).unwrap();
+        let entry = &history["automatic"][0];
+        assert_eq!(entry["omittedChannels"], 1);
+        assert_eq!(entry["channels"].as_array().unwrap().len(), 64);
     }
 }

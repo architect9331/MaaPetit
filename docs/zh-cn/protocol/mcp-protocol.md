@@ -28,6 +28,8 @@
 
 `params.arguments` 的顶层参数名必须在该工具的 `inputSchema.properties` 中声明。即使值为 `null`，未知参数也会使调用在执行前返回 `isError: true`，不会写入配置或生成备份。例如，追加预设应传 `mode: "append"`，误写成 `mod` 会被拒绝。已声明的可选参数仍可传 `null` 以使用默认值。
 
+如果本地配置的字段类型不正确，例如 `settings` 为 `null` 或配置页的 `tasks` 不是数组，读取该配置的工具会返回 `isError: true` 并指出出错位置。服务不会改写配置或生成备份。同一会话仍可调用 `list_tasks` 等无需读取配置的工具，修正文件后可直接重试。
+
 `tools/call` 内部发生的参数缺失、校验失败、软件正在运行或未知工具名，均通过 MCP 工具结果层的 `"isError": true` 返回可读中文提示，而不抛出 JSON-RPC 协议层 `error`。外部 AI 可直接将 `content[0].text` 转述给用户或据此修正调用参数。
 
 ```json
@@ -69,7 +71,7 @@
    - `input` / `hotkey` 只接受 `{字段名: 字符串}` 对象，逐字段校验字段名和 `verify` 正则表达式。省略的普通字段默认恢复为 `default`。要保留同组其他值，先确认 `tools/list` 在对应工具的 `inputSchema.properties` 中声明了 `merge`，再传 `merge: true`。旧服务端可能忽略这个参数。
    - 局部更新至少要指定一个字段。未指定的字段沿用同类型选项已保存的字符串，缺失时使用默认值。显式传入空字符串表示清空该字段，仍需通过字段校验和整组的 `min_filled` 检查。若保留的非空值不符合现有规则，请一并更正。
    - 声明 `"password": true` 的敏感字段只能在桌面客户端内设置或清空。两种写入方式均保留原有的 `encryptedValues` 和敏感字段状态，返回值会脱敏。
-5. **备份轮转与原子替换**：每次写入前先将原 `config/mxu-MaaPetit.json` 原样复制到 `config/ai-backups/mxu-MaaPetit-<YYYYMMDD-HHMMSS>-<6位hex>.json`，按文件名排序清理超出 `MAX_BACKUPS = 20` 的旧备份；随后在同一目录下写入临时文件 `.mxu-ai-*.json` 并调用 `os.replace()` 原子替换目标文件，写入中途异常时自动清理临时文件，原配置不受损。返回字段 `backup` 优先展示相对 `ROOT` 的路径；当配置目录位于 `MAAPETIT_DATA_DIR` 或 macOS `.app` 外部数据目录时，自动回退为相对 `DATA_DIR` 或完整备份路径，不再在落盘后抛出 `ValueError`。
+5. **备份轮转与原子替换**：每次写入前，先对原 `config/mxu-MaaPetit.json` 执行备份隐私检查，将快照保存至 `config/ai-backups/mxu-MaaPetit-<YYYYMMDD-HHMMSS>-<6位hex>.json`。始终保留本次快照和修改时间最近的 19 份旧备份，修改时间相同时按文件名排序，合计最多保留 `MAX_BACKUPS = 20` 份。随后在配置文件所在目录写入临时文件 `.mxu-ai-*.json` 并调用 `os.replace()` 原子替换目标文件，写入中途异常时自动清理临时文件，原配置不受损。返回字段 `backup` 优先展示相对 `ROOT` 的路径。配置目录位于 `MAAPETIT_DATA_DIR` 或 macOS `.app` 外部数据目录时，自动回退为相对 `DATA_DIR` 或完整备份路径。
 
 ## 全部 12 个工具定义
 

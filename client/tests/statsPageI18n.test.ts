@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { setLanguage } from '@/i18n';
@@ -12,11 +13,15 @@ const fixture = vi.hoisted(() => ({
   multiAccountStats: true,
   backendMultiAccountEnabled: true,
   running: false,
+  residentRun: undefined as string | undefined,
+  revision: 104,
   realDay: false,
   fishingRun: false,
   isMobile: false,
 }));
 
+const trace = vi.hoisted(() => ({ tracing: true, useIslandTrace: vi.fn(), mark: vi.fn() }));
+vi.mock('@/utils/islandTrace', () => trace);
 const invokeMock = vi.hoisted(() => vi.fn());
 const journalHandlers = vi.hoisted(() => new Map<string, () => void>());
 
@@ -48,8 +53,8 @@ vi.mock('@/stores/accountStateStore', () => ({
   petitServerDayKey: () => fixture.realDay ? new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10) : '2026-12-10',
 }));
 vi.mock('@/services/explorationService', () => ({
-  useExplorationStore: (select: (state: { enabled: boolean; status: string }) => unknown) =>
-    select({ enabled: false, status: 'idle' }),
+  useExplorationStore: (select: (state: { enabled: boolean; status: string; runId?: string }) => unknown) =>
+    select({ enabled: !!fixture.residentRun, status: fixture.residentRun ? 'running' : 'idle', runId: fixture.residentRun }),
 }));
 vi.mock('@/hooks/useIsMobile', () => ({
   useIsMobile: () => fixture.isMobile,
@@ -64,7 +69,9 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
   }),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement('div', { 'aria-label': props.ariaLabel, 'data-mock-value': props.value },
-      props.options.map((option) => React.createElement('span', { key: option.value }, option.label))),
+      props.options.map((option) => React.createElement('button', {
+        key: option.value, onClick: () => props.onChange(option.value),
+      }, option.label))),
 }));
 vi.mock('@/components/ConfirmDialog', () => ({
   ConfirmDialog: (props: {
@@ -146,6 +153,10 @@ function allCopy(dom: Dom): string {
 }
 
 beforeEach(() => {
+  fixture.residentRun = undefined;
+  fixture.revision = 104;
+  trace.mark.mockClear();
+  trace.useIslandTrace.mockClear();
   fixture.multiAccountStats = true;
   fixture.fishingRun = false;
   fixture.backendMultiAccountEnabled = true;
@@ -168,7 +179,7 @@ beforeEach(() => {
         accounts: fixture.accounts,
         stats: {
           account_key: requestedKey,
-          days: { '2026-12-10': { fish: {}, sessions: [{ mode: 'coastal', fish: {}, catches: 3 }] } },
+          days: { '2026-12-10': { fish: {}, sessions: [{ mode: 'coastal', fish: {}, catches: 3, meta: { maa_run_id: 'run-a' }, session_id: 'fish-a', revision: fixture.revision }] } },
           totals: {
             total_catches: 1234,
             total_casts: 1500,
@@ -226,6 +237,47 @@ afterEach(async () => {
 });
 
 describe('TaskStatsPage background reads', () => {
+  it('traces the final stop read and clears its owner when a new run starts', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.residentRun = 'run-a';
+      await renderPage('zh-CN');
+      const rerender = () => React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', 'fish-a', 104);
+      fixture.residentRun = undefined;
+      await rerender();
+      fixture.revision = 105;
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(301); });
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', 'fish-a', 105);
+      fixture.residentRun = 'run-b';
+      await rerender();
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', undefined, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts a fallback poll only when it actually starts', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.residentRun = 'run-a';
+      await renderPage('zh-CN');
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const original = invokeMock.getMockImplementation()!;
+      invokeMock.mockImplementationOnce(async (...args) => { await pending; return original(...args); });
+      journalHandlers.get('fishing-stats-changed')!();
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(trace.mark).not.toHaveBeenCalledWith('stats', 'recovery');
+      await React.act(async () => release());
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(trace.mark).toHaveBeenCalledWith('stats', 'recovery');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('scans desktop candidates read-only without replacing the account list', async () => {
     fixture.fishingRun = true;
     const original = invokeMock.getMockImplementation()!;
@@ -315,6 +367,61 @@ describe('TaskStatsPage background reads', () => {
 });
 
 describe('TaskStatsPage navigation', () => {
+  it('keeps account choices through a failed switch without exposing the previous ledger', async () => {
+    fixture.accounts.push({ key: 'CN:200000002', uid: '200000002', label: 'UID 200000002', days_count: 1 });
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    const next = 'UID 200***002（1 天）';
+    const exportButton = () => buttonByText(dom, '导出')!;
+    expect(exportButton().matches(':disabled')).toBe(false);
+    let reject!: (error: Error) => void;
+    const pending = new Promise((_, fail) => { reject = fail; });
+    invokeMock.mockClear().mockReturnValueOnce(pending).mockReturnValueOnce(pending);
+    await React.act(async () => buttonByText(dom, next)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:200000002' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'CN:200000002' });
+    expect(buttonByText(dom, previous)).toBeDefined();
+    expect(exportButton().matches(':disabled')).toBe(true);
+
+    await React.act(async () => reject(new Error('offline')));
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain('200000002');
+    expect(exportButton().matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+    expect(buttonByName(dom, '移除 UID')).toBeUndefined();
+    expect(buttonByName(dom, '清空统计')!.matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+
+    fixture.accounts = fixture.accounts.slice(0, 2);
+    await React.act(async () => buttonByText(dom, previous)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+    expect(exportButton().matches(':disabled')).toBe(false);
+
+    // A later partial refresh must not revive choices removed by the successful read.
+    const fallback = { selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} } };
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(fallback);
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+  });
+
+  it('retains choices known only to the failed ledger until it responds again', async () => {
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} },
+    });
+    await React.act(async () => buttonByText(dom, '默认记录（5 天）')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(buttonByText(dom, previous)).toBeDefined();
+    fixture.accounts = [];
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(previous);
+  });
+
   it('restores both tab levels on a new window, independent of locale and layout', async () => {
     const saved = new Map<string, string>();
     const storage = {
@@ -410,6 +517,29 @@ describe('TaskStatsPage localization', () => {
     const rows = dom.document.body.elements('tr').map((tr) => tr.textContent);
     expect(rows.some((row) => row.includes(knownLocalized))).toBe(true);
     expect(rows.some((row) => row.includes(UNKNOWN_FISH))).toBe(false);
+  });
+
+  it('masks encoded and plain account keys in read errors without hiding diagnostics', async () => {
+    const dom = await renderPage('zh-CN');
+    invokeMock.mockRejectedValueOnce(new Error(
+      'API GET /fishing-stats?accountKey=CN%3A100000001 failed (503): UID 100000001, CN:100000001, task 123456',
+    ));
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).toContain(
+      '/fishing-stats?accountKey=CN%3A100***001 failed (503): UID 100***001, CN:100***001, task 123456',
+    );
+    expect(allCopy(dom)).not.toContain('100000001');
+  });
+
+  it('masks UID filenames in removal failures but sends the original key', async () => {
+    const dom = await renderPage('zh-CN');
+    await openStatsMore(dom);
+    await React.act(async () => buttonByName(dom, '移除 UID')!.click());
+    invokeMock.mockRejectedValueOnce('fishing_stats\\CN\\100000001.json: access denied');
+    await React.act(async () => buttonByName(dom, '确认移除')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('delete_stats_account', { accountKey: 'CN:100000001' });
+    expect(toast.error).toHaveBeenCalledWith('移除 UID 失败：fishing_stats\\CN\\100***001.json: access denied');
   });
 
   it('masks the UID middle digits by default and reveals the full UID from the eye toggle', async () => {

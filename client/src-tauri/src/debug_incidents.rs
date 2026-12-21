@@ -384,6 +384,25 @@ pub(super) fn start(dir: PathBuf) {
     }
 }
 
+/// Only read files selected by the current, unexpired inventory. Both renderers
+/// use the writer's byte budget and tolerate a partially written last line.
+pub(crate) fn read_events(dir: &Path, list: &[(u64, String)], name: &str) -> io::Result<Vec<Value>> {
+    use std::io::Read;
+    if !list.iter().any(|(_, k)| k == name) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "expired"));
+    }
+    let file = fs::File::open(dir.join(name))?;
+    let mut events = Vec::new();
+    for line in BufReader::new(file.take(INCIDENT_BYTES as u64)).lines() {
+        let Ok(line) = line else { break };
+        let Ok(e) = serde_json::from_str::<Value>(&line) else { continue };
+        if e["cursor"].is_u64() && e["at"].is_u64() {
+            events.push(e);
+        }
+    }
+    Ok(events)
+}
+
 #[tauri::command]
 pub(crate) async fn debug_incidents(
     window: tauri::Window,
@@ -396,21 +415,7 @@ pub(crate) async fn debug_incidents(
     tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
         let list = inventory(&dir, now(), false).map_err(|e| e.to_string())?;
         if let Some(name) = id {
-            if !list.iter().any(|(_, k)| k == &name) {
-                return Err("expired".into());
-            }
-            let file = fs::File::open(dir.join(name)).map_err(|e| e.to_string())?;
-            let mut events = Vec::new();
-            for line in BufReader::new(file).lines() {
-                // A torn trailing line from an in-flight write is tolerated.
-                let Ok(line) = line else { break };
-                let Ok(e) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if e["cursor"].is_u64() && e["at"].is_u64() {
-                    events.push(e);
-                }
-            }
+            let events = read_events(&dir, &list, &name).map_err(|e|e.to_string())?;
             return Ok(json!(events));
         }
         Ok(json!({"items":list,"failed":FAILED.load(Ordering::Relaxed)}))

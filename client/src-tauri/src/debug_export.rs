@@ -296,7 +296,7 @@ pub(crate) async fn export_debug_island(
         .map_err(|e| e.to_string())?
 }
 
-fn build_export(events: Vec<Value>, gaps: u64) -> Result<String, String> {
+pub(crate) fn build_export(events: Vec<Value>, gaps: u64) -> Result<String, String> {
     let mut report = Report::default();
     for e in &events {
         if !report.push(e, 0) {

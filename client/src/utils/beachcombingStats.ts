@@ -1,6 +1,5 @@
-import type { HarvestSessionEntry, HarvestKindLedger } from './harvestStats';
+import type { HarvestSessionEntry } from './harvestStats';
 import { calcCatchesPerHour } from './fishingStats';
-import type { HarvestActivity } from './harvestIsland';
 
 export function autoShoreSessions(rows: HarvestSessionEntry[] = []) {
   return rows.filter(row => row.kind === 'shore' && row.mode === 'beachcombing')
@@ -31,18 +30,4 @@ export function beachSummary(rows: HarvestSessionEntry[], now: number) {
   const latest = rows.find(row => row.last_catch?.name)?.last_catch;
   const rate = seconds < 30 ? null : calcCatchesPerHour(count, seconds);
   return { count, seconds, items, latest, rate };
-}
-
-export function beachIsland(ledger: HarvestKindLedger | undefined, now: number): HarvestActivity | null {
-  const entries = Object.values(ledger?.days ?? {}).flatMap(day => day.sessions ?? []);
-  const [row] = autoShoreSessions(entries);
-  if (!row || !liveSession(row, now) || !row.last_catch?.name) return null;
-  const { count, rate, items } = beachSummary([row], now);
-  return {
-    at: Date.parse(row.updated_at || row.started_at) * 1000, scene: 'shore', caught: true,
-    name: row.last_catch.name, catches: count, species: items.length, hourly: rate,
-    purple: row.purple_catches ?? 0, gold: row.gold_rarity_catches ?? 0,
-    radiant: row.radiant_catches ?? 0, discoveries: row.new_catches ?? 0,
-    top: items.slice(0, 4),
-  };
 }

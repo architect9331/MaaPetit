@@ -2,13 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { petitServerDayKey } from '@/stores/accountStateStore';
 import { EXPLORATION_INSTANCE_ID } from '@/types/exploration';
 import { commitCursor, runSession, scheduleSettlement, snapshotRefresh, withReadTimeout, type SessionCommit } from '@/utils/harvestSnapshot';
-import { residentSnapshot } from '@/utils/residentSnapshot';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { buildFishingScopeSnapshot } from '@/utils/fishingDashboard';
 import { loadFishingProfitSettings } from '@/utils/fishingProfit';
 import { buildFishingOverlayViewModelForScope, splitRadiantOverlaySpecies } from '@/utils/fishingOverlayStats';
 import type { FishingStatsResponse } from '@/utils/fishingStats';
-import type { HarvestStatsResponse } from '@/utils/harvestStats';
 
 const run = 'run-a';
 const day = '2026-12-20';
@@ -40,17 +38,6 @@ function fish(revision: number, key = 'a'): FishingStatsResponse {
       session, { ...session, session_id: 'other', meta: { maa_run_id: 'run-b' }, catches: 50 },
     ] } } },
   };
-}
-function harvest(revision: number): HarvestStatsResponse {
-  return { selected_key: 'a', stats: { account_key: 'a', schema_version: 1, scope: 'harvest', kinds: {
-    insect: {}, shore: { days: { [day]: { sessions: [{ ...row(revision, 'shore'), kind: 'shore',
-      species: { 海星: revision - 100 }, last_catch: { name: '海星', time: start } }] } } },
-  } } };
-}
-function packet(revision: number) {
-  return { at: Date.now() * 1000, scene: 'shore', sessionId: row(revision, 'shore').session_id,
-    dayKey: day, runId: run, revision, caught: true, name: '海星', top: [['海星', revision - 100]],
-    catches: revision - 100, species: 1, gold: 1, purple: 0, radiant: 1, discoveries: 1 };
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(start)); });
@@ -261,130 +248,6 @@ describe('committed snapshot recovery', () => {
     expect(publish.mock.calls.at(-1)![0].stats.days).toEqual({});
     expect(runSession([{ session_id: 'old', status: 'running' }], run)?.session_id).toBe('old');
     loader.invalidate();
-  });
-
-  it('recovers a dropped UDP packet and prevents a stale read from stealing a new scene', async () => {
-    const publish = vi.fn();
-    let revision = 101;
-    const snapshot = residentSnapshot(run, async () => harvest(revision), publish);
-    for (const n of [101, 102, 102, 104, 103]) {
-      revision = Math.max(revision, n);
-      snapshot.committed(commit(n, 'shore'));
-      await tick();
-    }
-    expect(publish.mock.calls.filter(([v]) => v.caught).map(([v]) => v.catches)).toEqual([1, 2, 4]);
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ top: [['海星', 4]], discoveries: 1, radiant: 1 }));
-    revision = 105;
-    snapshot.committed(commit(105, 'shore'));
-    snapshot.activity({ at: Date.now() * 1000 + 1, scene: 'fish' });
-    snapshot.committed(commit(106, 'shore', 'upgrade'));
-    await tick();
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'fish' }));
-    snapshot.dispose();
-  });
-
-  it('reloads only the same run, rejects stale revisions, clears empty and closed sessions', async () => {
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => harvest(104), publish);
-    snapshot.activity({ ...packet(101), runId: 'other' }, true);
-    expect(publish).not.toHaveBeenCalled();
-    snapshot.activity(packet(101), true);
-    await tick();
-    snapshot.activity({ ...packet(102), at: Date.now() * 1000 + 1 });
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 104 }));
-    snapshot.activity({ at: Date.now() * 1000 + 2, scene: 'shore', caught: false, sessionId: 'empty' });
-    snapshot.committed(commit(105, 'shore', 'finish'));
-    snapshot.activity({ ...packet(106), at: Date.now() * 1000 + 3 });
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ emptySession: true }));
-    snapshot.dispose();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('allows a same-millisecond cross-scene commit without rolling back the UDP watermark', async () => {
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => harvest(101), publish);
-    const at = Date.now() * 1000;
-    snapshot.activity({ scene: 'fish', at: at + 870 });
-    snapshot.committed(commit(101, 'shore'));
-    await tick();
-    snapshot.activity({ scene: 'fish', at: at + 400 });
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'shore', catches: 1 }));
-    snapshot.dispose();
-  });
-
-  it('does not use timestamp tolerance to revive an idle scene or accept older commits', async () => {
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => harvest(102), publish);
-    const at = Date.now() * 1000;
-    snapshot.activity({ scene: 'fish', at: at + 450 });
-    snapshot.committed({ ...commit(101, 'shore'), occurred_at: new Date(Date.now() - 2).toISOString() });
-    await tick();
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'fish' }));
-    snapshot.activity({ scene: 'idle', at: at + 900 });
-    snapshot.committed(commit(102, 'shore'));
-    await tick();
-    expect(publish).toHaveBeenLastCalledWith(null);
-    snapshot.dispose();
-  });
-
-  it('stops polling when a restored session is missing from the ledger', async () => {
-    const missing = harvest(101);
-    missing.stats.kinds.shore.days = {};
-    const read = vi.fn(async () => missing);
-    const snapshot = residentSnapshot(run, read, vi.fn());
-    snapshot.activity(packet(101), true);
-    await tick();
-    expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(10000);
-    expect(read).toHaveBeenCalledTimes(1);
-    snapshot.dispose();
-  });
-
-  it('does not flash a closed journal while restoring a cached resident card', async () => {
-    const closed = harvest(102);
-    closed.stats.kinds.shore.days![day].sessions![0].status = 'completed';
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => closed, publish);
-    snapshot.activity(packet(101), true);
-    await tick();
-    expect(publish.mock.calls.some(([card]) => card?.caught)).toBe(false);
-    snapshot.dispose();
-  });
-
-  it('accepts an authoritative repair even at the same revision, without extending idle time', async () => {
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => harvest(104), publish);
-    snapshot.activity({ ...packet(104), catches: 99 }, true);
-    await tick();
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ catches: 4, revision: 104 }));
-    await vi.advanceTimersByTimeAsync(30001);
-    expect(publish).toHaveBeenLastCalledWith(null);
-    snapshot.dispose();
-  });
-
-  it('does not display an older UDP revision after switching away and back', async () => {
-    const publish = vi.fn();
-    const snapshot = residentSnapshot(run, async () => harvest(104), publish);
-    snapshot.activity(packet(104));
-    await tick();
-    snapshot.activity({ at: Date.now() * 1000 + 1, scene: 'fish' });
-    snapshot.activity({ ...packet(103), at: Date.now() * 1000 + 2 });
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 'fish' }));
-    snapshot.dispose();
-  });
-
-  it('reconciles a missing last update on the fallback tick, then expires without reviving activity', async () => {
-    const publish = vi.fn();
-    let version = 101;
-    const snapshot = residentSnapshot(run, async () => harvest(version), publish);
-    snapshot.activity(packet(101));
-    await tick();
-    version = 105;
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 105, catches: 5 }));
-    await vi.advanceTimersByTimeAsync(25001);
-    expect(publish).toHaveBeenLastCalledWith(null);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('bounds silent stop reads, merges events and cancels retries on restart', async () => {

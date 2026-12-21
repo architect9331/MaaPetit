@@ -12,6 +12,10 @@ export function useBeachcombingStats(enabled: boolean) {
     let closed = false;
     let timer: number;
     const update = async () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (!closed) timer = window.setTimeout(update, 5000);
+        return;
+      }
       const accountKey = getSelectedFishingAccountKey();
       try {
         const data = await query<HarvestStatsResponse>(
