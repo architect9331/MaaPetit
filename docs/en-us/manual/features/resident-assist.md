@@ -24,8 +24,8 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 | **Auto-Bug Catching** | Gathering & Activities | Disabled | Left-clicks automatically when holding a Bug Net and the yellow butterfly capture icon pops up |
 | **Auto-Rhythm Challenge** | Gathering & Activities | Disabled | Recognizes host moves during the Galactic Bazaar *Alai Stage Rhythm Challenge* and replays `A` / `W` / `D` on beat (including rapid bursts and same-key repeats). **Audio recognition** is on by default and listens to the game sound, so keep the game unmuted; you can switch to visual recognition (see below) |
 | **Cooking Assist** | Gathering & Activities | Disabled | Activates only after starting cooking at a stove: presses `Esc` in stage 1 to skip the cutscene, rapidly clears stage 2 dish/mastery screens (including Great Success and Failed), and clicks a safe bottom blank area with cursor restoration on stage 3 *Item Obtained* so `Esc` never exits the stove menu |
-| **Footprints Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Loomi Footprints manually, flips through and claims completed *Permanent* milestones and *Daily* lap rewards, then leaves the page open |
-| **Encyclopedia Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Encyclopedia manually, switches tabs marked with orange gift badges and claims completed rewards and milestones, then leaves the page open |
+| **Footprints Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Loomix Footprints manually, flips through and claims completed *Permanent* milestones and *Daily* lap rewards, then leaves the page open |
+| **Auto-Claim Omnidex Rewards** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Omnidex manually, switches tabs marked with orange gift badges and claims completed rewards and milestones, then leaves the page open |
 
 ## Auto-Dialogue Choice Protection
 

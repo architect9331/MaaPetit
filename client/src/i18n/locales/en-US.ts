@@ -2576,21 +2576,21 @@ export default {
       AssistFootprints: {
         label: 'Footprints Auto-Claim',
         shortLabel: 'Footprints',
-        hint: 'Auto-claims permanent milestones and daily lap rewards when you open Loomi Footprints',
+        hint: 'Auto-claims permanent milestones and daily lap rewards when you open Loomix Footprints',
       },
       AssistStarOrder: {
-        label: 'Hourly Star Orders reminder',
-        shortLabel: 'Star Orders',
+        label: 'Hourly StarDash reminder',
+        shortLabel: 'StarDash',
         hint: 'Shows a bell every hour and uses enabled notification channels. Mute silences only the local chime.',
         mute: 'Mute',
         unmute: 'Unmute',
-        title: 'Star Orders refreshed',
+        title: 'StarDash orders refreshed',
         message: 'Open the game to check this hour’s orders.',
       },
       AssistEncyclopedia: {
-        label: 'Encyclopedia Auto-Claim',
-        shortLabel: 'Encyclopedia',
-        hint: 'Auto-claims orange gift badges and milestone rewards when you open Encyclopedia',
+        label: 'Auto-Claim Omnidex Rewards',
+        shortLabel: 'Omnidex',
+        hint: 'Auto-claims orange gift badges and milestone rewards when you open Omnidex',
       },
     },
     manageSwitches: 'Manage',
@@ -2613,7 +2613,7 @@ export default {
       },
       claimAndRemind: {
         title: 'Rewards and reminders',
-        desc: 'Collect handbook rewards on open and get hourly Star Orders reminders',
+        desc: 'Collect handbook rewards on open and get hourly StarDash reminders',
       },
       claim: {
         title: 'UI Auto-Claim',
@@ -2642,7 +2642,7 @@ export default {
       'Choose what you want MaaPetit to handle. You can add, remove, or adjust tasks anytime later.',
     groupDailyTitle: 'All-in-One Daily Routine (T0 + T1)',
     groupDailyDetail:
-      "Resets daily at 06:00: Monthly Pass, Event Check-In, Free Wheel, Farm Scarecrow, Star Express, Today's Greenmarket, Galactic Bazaar, Little Corner, Mailbox & Loomi Footprints",
+      "Resets daily at 06:00: Monthly Pass, Event Check-In, Free Wheel, Farm Scarecrow, StarDash, Today's Greenmarket, Galactic Bazaar, MiniCorner, Mailbox & Loomix Footprints",
     groupMarketTitle: "Today's Greenmarket Price Check",
     groupMarketDetail:
       'Run separately after 12:00 / 20:00 price refreshes to auto-sell above your target ratio',

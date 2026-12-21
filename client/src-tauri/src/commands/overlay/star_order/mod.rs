@@ -108,21 +108,21 @@ async fn schedule(app: AppHandle, generation: Weak<()>) {
         let bell = match show_bell(&app).await {
             Ok(bell) => bell,
             Err(err) => {
-                log::warn!("Star order bell: {err}");
+                log::warn!("StarDash bell: {err}");
                 None
             }
         };
         if !MUTED.load(Ordering::Relaxed) {
             tauri::async_runtime::spawn_blocking(|| {
                 if let Err(err) = chime::play(70) {
-                    log::warn!("Star order chime: {err}");
+                    log::warn!("StarDash chime: {err}");
                 }
             });
         }
         #[cfg(windows)]
         if let Some(bell) = bell {
             if let Err(err) = follow_game(bell).await {
-                log::warn!("Star order bell: {err}");
+                log::warn!("StarDash bell: {err}");
             }
         }
     }
@@ -188,7 +188,7 @@ async fn show_bell(app: &AppHandle) -> tauri::Result<Option<Bell>> {
                     loaded.notify_one();
                 }
             })
-            .title("MaaPetit Star Orders")
+            .title("MaaPetit StarDash")
             .visible(false)
             .focused(false)
             .focusable(false)
@@ -212,7 +212,7 @@ async fn show_bell(app: &AppHandle) -> tauri::Result<Option<Bell>> {
         .await
         .is_err()
     {
-        log::warn!("Star order bell load timed out");
+        log::warn!("StarDash bell load timed out");
         return Ok(None);
     }
     let Some(area) = foreground_game_rect() else {

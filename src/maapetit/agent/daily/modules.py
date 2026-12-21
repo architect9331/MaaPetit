@@ -267,7 +267,7 @@ def _load_t1_runners() -> dict[str, tuple[str, Callable[[Runtime, dict[str, Any]
 #   1) Clear login/VIP & sign-in + grab free wheel ticket/star anchors FIRST
 #   2) Run T1 gameplay actions (scarecrow, StarExpress, Crop Market, Bazaar wheel/jelly, footprint router)
 #   3) Optional T2 short interactions (Rebel open-stone, NPC chat/gift, Luca Tree irrigation)
-#   4) Finish with Little Corner + Letter Box + final LeMi Footprints reward sweep
+#   4) Finish with MiniCorner + Letter Box + final Loomix Footprints reward sweep
 DEFAULT_MODULE_ORDER: tuple[str, ...] = (
     "vip_card",
     "activity_center",

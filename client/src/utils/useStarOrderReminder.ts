@@ -42,7 +42,7 @@ export function useStarOrderReminder() {
           await plan.cancel();
         }
       } catch {
-        loggers.app.warn('Star order notification request failed');
+        loggers.app.warn('StarDash notification request failed');
       }
     });
     return () => { void unlisten.then(detach => detach()); };
@@ -51,6 +51,6 @@ export function useStarOrderReminder() {
   useEffect(() => {
     if (!canRemindStarOrder) return;
     void invoke('sync_star_order_reminder', { enabled, muted })
-      .catch(error => loggers.app.warn('Star order timer', error));
+      .catch(error => loggers.app.warn('StarDash timer', error));
   }, [enabled, muted]);
 }

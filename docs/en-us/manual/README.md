@@ -28,7 +28,7 @@ Read the first two pages once during initial setup, then jump straight to the fe
 | [Quick Start & Install](quick-start.md) | System requirements, full zip extraction, Visual C++ runtime setup, and first-launch steps |
 | [Connection, Display & HDR](connection.md) | Window attachment, 16:9 and 16:10 display profiles, Windows HDR FP16 tone mapping, focus-lost rules, and elevation |
 | [Features & Task Queue](features/README.md) | Built-in presets, single-task controls, special actions, auto launch/close, scheduled runs, and webhooks |
-| [Daily Claims & Auto-Navigation](features/daily.md) | Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar daily social, gift codes, and 3D navigation |
+| [Daily Claims & Auto-Navigation](features/daily.md) | Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar daily social, gift codes, and 3D navigation |
 | [Auto-Fishing](features/fishing.md) | Coastal patrol, pond routes, and Bazaar bridge fishing modes, golden-rim filtering, radiant catches, and auto-eat |
 | [Auto-Cooking](features/cooking.md) | Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling |
 | [Auto Tree Chopping](features/tree-chopping.md) | Chops trees along a white-line route; route layout and options |

@@ -1,7 +1,7 @@
 """T1 high-value effort-saving daily modules for 《星布谷地》(Petit Planet).
 
 Focuses on daily must-dos identified from beta feedback + ed.obb ground truth:
-  1. StarExpress (星订单) — local order acceptance & rating claim
+  1. StarDash (星订单) — local order acceptance & rating claim
   2. Today's Greenmarket (今日菜市) — 14-crop price inspection & threshold selling
   3. Scarecrow Delegation (守耕稻草人) — one-click YunGuo auto-watering & garden check
   4. Galactic Bazaar (星空街市每日交游) — arrival, solo daily tasks & free Fortune Wheel

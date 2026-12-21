@@ -8,7 +8,7 @@ Click `+` on the top bar to create a tab from a built-in preset:
 
 | Preset Tab | Default Tasks Included | Typical Use |
 | --- | --- | --- |
-| **Daily Claims** | `Claim Mailbox`, `Event Center Check-In & Rewards`, `Claim Loomi Footprints`, `Claim Encyclopedia`, plus `Close Game` (unchecked by default) | One-click daily check-ins after the `06:00` server reset |
+| **Daily Claims** | `Claim Mailbox`, `Event Center Check-In & Rewards`, `Claim Loomix Footprints`, `Claim Omnidex Rewards`, plus `Close Game` (unchecked by default) | One-click daily check-ins after the `06:00` server reset |
 | **Pond Auto-Fishing** | `Pond Auto-Fishing` | Follow a [white line along the pond bank](pond-fishing.md) and cast at fish shadows |
 | **Auto-Cooking** | `Auto-Cooking` | Cook common ingredients in batches at a stove |
 | **Coastal Patrol Fishing** | `Coastal Patrol Auto-Fishing` | Hands-free shoreline patrol along home-planet or island beaches |
@@ -78,7 +78,7 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 
 ## Feature Guides
 
-- [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
+- [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
 - [Auto-Fishing](fishing.md): Coastal Patrol, Pond Auto-Fishing, and Bazaar Bridge fishing modes, golden-rim filters, radiant catch tracking, and safe auto-eat.
 - [Pond Auto-Fishing](pond-fishing.md): Pondside white-line patrol track layout, closed-loop best practices, options, and troubleshooting.
 - [Auto-Cooking](cooking.md): Batch stovetop cooking with configurable ingredient quality ranges and confirmation handling.
