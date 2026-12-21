@@ -29,6 +29,9 @@ export function availableChannels(t: (key: string) => string, desktop: boolean, 
       label: t(channelLabels.clawbotLive),
       aliases: [t('notification.wxName'), 'Weixin', '微信', 'ClawBot'],
     }] : []),
-    ...stored.map(kind => ({ kind, label: t(storedLabels[kind]), aliases: [] })),
+    ...stored.map(kind => ({
+      kind, label: t(storedLabels[kind]),
+      aliases: kind === 'qqBot' ? ['BotKey', 'AppID', 'AppSecret'] : [],
+    })),
   ];
 }

@@ -152,6 +152,8 @@ async fn run_gateway(
     on_start: &StartNotifier,
     on_stats: &StatNotifier,
 ) -> Result<(), String> {
+    let _connection = crate::qq_botkey::GatewayLease::acquire(&target.app_id)
+        .ok_or("QQ 网关正在配对，稍后重试")?;
     let token = channel::token_for(target).await?;
     let gateway = qq_command_api::qq_gateway_url(&token).await?;
 
@@ -164,17 +166,28 @@ async fn run_gateway(
         HeaderValue::from_str(&format!("QQBot {token}"))
             .map_err(|_| "无效的 QQ Authorization 头".to_string())?,
     );
-    let (ws, _) = tokio_tungstenite::connect_async(request)
-        .await
-        .map_err(|_| "连接 QQ 网关失败".to_string())?;
+    let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
+    config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let connect = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(request));
+    tokio::pin!(connect);
+    let (ws, _) = loop {
+        tokio::select! {
+            result = &mut connect => break result
+                .map_err(|_| "连接 QQ 网关超时")?
+                .map_err(|_| "连接 QQ 网关失败")?,
+            _ = config_tick.tick() => {
+                if channel::current_qq(config, target)?.is_none() {
+                    return Ok(());
+                }
+            }
+        }
+    };
     let (mut write, mut read) = ws.split();
     note("connected");
 
     let mut heartbeat_interval = Duration::from_secs(30);
     let heartbeat = tokio::time::sleep(heartbeat_interval);
     tokio::pin!(heartbeat);
-    let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
-    config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_seq: Option<i64> = None;
     let (reply_tx, reply_rx) = mpsc::channel(QQ_REPLY_QUEUE_CAPACITY);
     let _worker = ReplyWorkerGuard(tokio::spawn(run_reply_worker(

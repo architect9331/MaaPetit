@@ -39,6 +39,12 @@ Bot 指令 → 回复发起私聊的会话
 - 队列中的 `系统通知` 和 `Webhook` 由 `maapetit-maa/src/mxu_actions.rs` 在指定位置执行。前者调用 `notify_rust`，后者请求配置的 GET 地址。两者沿用队列动作的结果语义。
 - 「设置 → 通知与互联 → 远程与外部接入」中的 Bot 指令由 `maapetit-app/src/bot/` 处理。查询优先读取 `botCommands`，兼容旧键 `qqCommands`，远程启停还要求 `botControl`。缺省均关闭。私聊回复只回到原会话。启用自动推送不会授予控制权限。
 
+## QQ BotKey 绑定
+
+`maapetit-app/src/qq_botkey/` 使用新输入的凭据单独换取令牌，与指令网关按 AppID 互斥。临时网关收到 READY 后开始计时，仅接受内容精确匹配配对码的 `C2C_MESSAGE_CREATE` 事件，提取 `author.user_openid` 后释放连接。配对期间无需打开指令查询。
+
+`settings/notification/qqBotKey/` 在提交前核对渠道对象、唯一 ID、位置和凭据锁。取消、收起或切换方式后丢弃迟到的配对结果。配置保存队列将三项凭据一起写入待提交的 `qqBot` 渠道快照。主机确认保存后，界面和手动测试才切换到新接收人。凭据存储、自动投递修订号和指令授权沿用现有规则。
+
 ## 任务进度和整轮报告
 
 ### 跟踪一条钓鱼进度通知

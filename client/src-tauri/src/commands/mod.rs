@@ -169,6 +169,9 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::notification_delivery_history,
         core_bridge::qq_bind_start,
         core_bridge::qq_bind_poll,
+        core_bridge::qq_botkey_start,
+        core_bridge::qq_botkey_poll,
+        core_bridge::qq_botkey_cancel,
         // 系统相关命令
         system::set_mouse_hotkeys,
         system::is_elevated,

@@ -1007,6 +1007,31 @@ mod tests {
     }
 
     #[test]
+    fn paired_qq_credentials_survive_web_save_and_reopen_without_web_disclosure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = AppConfigState::acquire(root, root).unwrap();
+        let mut config = store.web_config()["config"].take();
+        let channel = json!({
+            "id":"paired", "type":"qqBot", "enabled":false, "format":"markdown",
+            "appId":"123456789", "appSecret":"{{SECRET_77l4khkf}}", "userOpenid":"private-recipient"
+        });
+        config["settings"]["externalNotification"] = json!({"configs":[channel]});
+        store.apply_web(ConfigChange { _locks: None, revision: 0, config, change: None }).unwrap();
+        let sealed = store.snapshot();
+        assert!(!sealed.value.to_string().contains("pairing-fixture"));
+        assert!(sealed.value["settings"]["externalNotification"]["configs"][0]["appSecret"]
+            .as_str().unwrap().starts_with("enc:v2:"));
+        drop(store);
+
+        let reopened = AppConfigState::acquire(root, root).unwrap();
+        let browser = reopened.web_config();
+        assert_eq!(browser["config"]["settings"]["externalNotification"]["configs"][0],
+            json!({"type":"qqBot", "id":"paired", "enabled":false, "format":"markdown"}));
+        assert_eq!(reopened.desktop_config().unwrap()["config"]["settings"]["externalNotification"]["configs"][0], channel);
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_hidden_and_preserved_on_web_edits() {
         let root = temp_dir().join(format!("maapetit-serverchan-{}", process_id()));
         let store = AppConfigState::open(&root, &root);

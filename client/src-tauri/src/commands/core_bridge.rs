@@ -1344,6 +1344,24 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
     maapetit_notification::qq_bind_poll(session_id).await
 }
 
+#[tauri::command]
+pub async fn qq_botkey_start(
+    state: State<'_, Arc<AppConfigState>>,
+    credentials: maapetit_app::qq_botkey::Credentials,
+) -> Result<maapetit_app::qq_botkey::Start, String> {
+    Ok(maapetit_app::qq_botkey::start(state.inner().clone(), credentials))
+}
+
+#[tauri::command]
+pub fn qq_botkey_poll(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::poll(&session_id)
+}
+
+#[tauri::command]
+pub async fn qq_botkey_cancel(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::cancel(&session_id).await
+}
+
 // ============================================================================
 // App Config & Telemetry
 // ============================================================================

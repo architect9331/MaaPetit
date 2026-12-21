@@ -315,9 +315,7 @@ export interface CustomWebhookNotificationConfig {
 }
 
 /**
- * QQ 官方机器人（OpenClaw 扫码绑定的个人机器人）：绑定流程回填 appId / appSecret /
- * userOpenid（扫码用户本人的 openid），任务结束时向该用户私聊主动发送。
- * 仅支持 C2C 私聊；群聊需网关事件发现 group_openid，后续实现。
+ * QQ 官方机器人通过扫码或 BotKey 私聊配对获得同一组 C2C 通知凭据。
  */
 export interface QqBotNotificationConfig {
   id: string;
@@ -328,7 +326,7 @@ export interface QqBotNotificationConfig {
   appId: string;
   /** 机器人 ClientSecret（落盘加密） */
   appSecret: string;
-  /** 扫码绑定用户的 openid，即通知接收人 */
+  /** 与当前机器人对应的私聊接收人 OpenID */
   userOpenid: string;
 }
 

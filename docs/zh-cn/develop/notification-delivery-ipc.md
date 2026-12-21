@@ -17,6 +17,20 @@
 
 旧批量命令 `send_external_notifications` 只返回 `id`、`type`、`success` 和 `error`。旧测试命令 `test_external_notification` 接受自定义标题和正文，返回成功或错误，拒绝 `clawbotLive`。微信测试应使用固定样例的 v2 命令。
 
+### QQ BotKey 配对
+
+下表的 Web 入口均为已授权的 POST 请求，路径前缀为 `/api/notifications/qq/botkey/`。桌面命令和 Web 请求使用相同的 JSON 参数。
+
+| 桌面命令 | Web 后缀 | 参数和响应 |
+| --- | --- | --- |
+| `qq_botkey_start` | `start` | 提交 `credentials` 对象，含 `appId`、`appSecret`。`state=connecting` 时返回随机 `sessionId` 和 8 位字符串 `code`，其他状态为 `invalid`、`conflict`、`busy` |
+| `qq_botkey_poll` | `poll` | 提交 `sessionId`。`connecting` 等待连接，`waiting` 带 `remainingMs`，此时显示配对码。`bound` 仅附带一次性领取的 `userOpenid`。失败状态为 `auth`、`network`、`conflict`、`expired` |
+| `qq_botkey_cancel` | `cancel` | 提交 `sessionId`，幂等返回 `cancelled`，撤销对应连接和未领取结果 |
+
+连接限时 40 秒，网关就绪后配对码有效 5 分钟，终态最多保留 30 秒。未知或已领取的会话返回 `expired`。
+
+取消请求等待临时连接释放后返回，同一 AppID 可立即重试。Web 页面离开时尝试发送取消请求。设备授权失效或等待配对期间连续 90 秒未轮询时，主机会回收连接。
+
 ### 微信绑定状态与授权
 
 桌面主窗口通过 `wx_snapshot` 读取状态，再接收 `wx-session`。按 `host` 和 `version` 忽略旧事件。失败时读取 `errorCode`，`error` 保留兼容提示。`wx_*` 命令失败时返回 `code` 和安全提示 `message`。目录占用或绑定变更时只允许重新读取。未知状态暂停发送，界面不展示原始异常。

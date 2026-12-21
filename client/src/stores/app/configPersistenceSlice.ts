@@ -13,7 +13,7 @@ import {
   type CredentialStatus,
 } from '@/services/credentialService';
 import { applyTheme, resolveThemeMode } from '@/themes';
-import type { MirrorChyanSettings, MxuConfig, SavedTask } from '@/types/config';
+import type { ExternalNotificationConfig, MirrorChyanSettings, MxuConfig, SavedTask } from '@/types/config';
 import { defaultMirrorChyanSettings, normalizeAutoUpdateInterval } from '@/types/config';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
 import { reconcileLegacyChannelSlots, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
@@ -492,7 +492,10 @@ export function createConfigPersistence(getState: AppStore['getState']) {
     });
   }
 
-  async function drainConfigSaveQueue(): Promise<boolean> {
+  // Only the outgoing snapshot uses the new recipient until the host confirms it.
+  type Pairing = { draft: ExternalNotificationConfig; next: ExternalNotificationConfig };
+
+  async function drainConfigSaveQueue(pairing?: Pairing): Promise<boolean> {
     let lastSaved = true;
     let lastFailedSnapshot: string | null = null;
     while (true) {
@@ -502,8 +505,19 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         break;
       }
       const config = generateConfig();
+      const pending = pairing;
+      pairing = undefined;
+      const beforePairing = pending && JSON.stringify(config);
+      if (pending) {
+        const { configs, delivery } = state.externalNotification;
+        config.settings.externalNotification = serializeExternalNotificationSettings({
+          delivery,
+          configs: configs.map(channel => channel === pending.draft ? pending.next : channel),
+        });
+      }
       const serialized = JSON.stringify(config);
-      if (serialized === _lastPersistedConfigJson) {
+      // Even identical re-pairings need a receipt. A previous response may have been lost.
+      if (!pending && serialized === _lastPersistedConfigJson) {
         break;
       }
       if (serialized === lastFailedSnapshot) {
@@ -531,7 +545,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             toast.error(i18n.t('config.lockedMixedKeyRejected'));
           }
           try {
-            if (!await reloadAfterSecretChange(generation, serialized)) return false;
+            if (!await reloadAfterSecretChange(generation, beforePairing ?? serialized)) return false;
             if (res.errorKind === 'staleDegradedView') {
               toast.info(i18n.t('config.staleDegradedViewReloaded'));
             }
@@ -551,6 +565,15 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         continue;
       }
       lastFailedSnapshot = null;
+      if (pending && generation === _configPersistenceGeneration) {
+        const latest = getState();
+        if (latest.externalNotification.configs.includes(pending.draft)) {
+          latest.updateExternalNotificationConfig(pending.draft.id, pending.next);
+        } else {
+          // A newer edit or deletion superseded this snapshot while it was in flight.
+          _queuedImmediateFlush = true;
+        }
+      }
       const exitedDegraded =
         res.lockedSecrets !== undefined &&
         ((hadLockedBeforeSave && res.lockedSecrets.length === 0) ||
@@ -596,7 +619,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
 
   function persistConfigIfDirty(
     _state: AppState & { projectInterface: ProjectInterface },
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; pairing?: Pairing },
   ): Promise<boolean> {
     if (_activeConfigSave) {
       if (options?.immediate) {
@@ -604,7 +627,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       }
       return _activeConfigSave;
     }
-    const run = drainConfigSaveQueue().finally(() => {
+    const run = drainConfigSaveQueue(options?.pairing).finally(() => {
       if (_activeConfigSave === run) {
         _activeConfigSave = null;
         _queuedImmediateFlush = false;
@@ -612,6 +635,22 @@ export function createConfigPersistence(getState: AppStore['getState']) {
     });
     _activeConfigSave = run;
     return run;
+  }
+
+  async function commitPairedChannel(
+    draft: ExternalNotificationConfig,
+    next: ExternalNotificationConfig,
+    current: () => boolean,
+  ) {
+    while (_activeConfigSave) await _activeConfigSave;
+    const state = getState();
+    const { configs } = state.externalNotification;
+    if (!current() || !canPersistConfig(state) || state.lockedSecrets.length
+      || !draft.id || next.id !== draft.id || next.type !== draft.type
+      || !configs.includes(draft) || configs.filter(c => c.id === draft.id).length !== 1) return false;
+    await persistConfigIfDirty(state, { pairing: { draft, next } });
+    const latest = getState();
+    return !latest.lockedSecrets.length && latest.externalNotification.configs.includes(next);
   }
 
   // 防抖保存配置
@@ -838,6 +877,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
   }
   return {
     createConfigPersistenceSlice,
+    commitPairedChannel,
     subscribe,
     hasPendingConfigSave,
     flushPendingConfig,

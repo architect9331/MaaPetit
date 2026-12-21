@@ -10,13 +10,25 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 
 | Channel | Setup and checks |
 | --- | --- |
-| QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
+| QQ Bot | Scan with the receiving QQ account and add the bot as a friend, or pair with BotKey below. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
 | ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
 
 A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}` and `{time}` in string values expand, each exactly once. Keys cannot contain these placeholders. Ordinary keys such as `__MXU_PH_TITLE__` are valid. Quotes, line breaks and placeholder-like text in the message remain intact. Use printable ASCII or tabs for header values. Header names must be unique regardless of case.
+
+## Pair a QQ bot with BotKey
+
+The web client sends the AppSecret to the host. Use a trusted network or pair directly on the desktop when using a public network.
+
+1. On desktop or in an authorized web session, expand **QQ Bot** and choose **Bind with BotKey**. Enter the AppID and AppSecret from the QQ bot console separately, or paste `AppID:AppSecret` into either field.
+2. Select **Start pairing**. When connected, use the receiving QQ account to send the bot a direct message containing only the eight digits shown, including any leading zeros, within five minutes. Keep the card open until the recipient appears.
+3. Select **Send test**. Pairing verifies incoming direct messages. Proactive notifications also require QQ to allow the bot to initiate direct messages. If delivery fails, check delivery history and the bot’s permissions.
+
+The card shows the new recipient once the host confirms the save. If confirmation fails, check connectivity and write access to the configuration directory. Check the current recipient on the desktop before retrying. Cancellation and expiry preserve the previous binding.
+
+If the same bot handles commands, turn off Bot command queries before pairing and restore the switch afterwards as needed. The first enabled QQ bot handles private commands according to the existing switches.
 
 ## System notifications
 

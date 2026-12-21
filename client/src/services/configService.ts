@@ -286,7 +286,15 @@ async function saveConfigInternal(
       notificationChannelSlots: receipt.notificationChannelSlots,
     };
   } catch (error) {
-    log.error('保存配置失败:', error);
+    const hasChannelSecrets = config.settings.externalNotification?.configs?.some(channel => {
+      switch (channel?.type) {
+        case 'qqBot': return !!channel.appSecret;
+        case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
+        case 'serverChanMax': return !!channel.sendKey;
+      }
+    });
+    if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
+    else log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {
       const kind = error.detail;
       if (kind === 'mixedKeyRejected' || kind === 'lockedDeleteForbidden' || kind === 'staleDegradedView') {
@@ -298,7 +306,8 @@ async function saveConfigInternal(
       // Let the store finish draining its write queue before fetching the winning revision.
       setTimeout(() => window.dispatchEvent(new Event('config-conflict')), 0);
     }
-    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
+    // Development preview storage is plaintext. A channel save needs the host vault.
+    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
         return { ok: true };

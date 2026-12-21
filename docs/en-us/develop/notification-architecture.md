@@ -39,6 +39,12 @@ Two other entry points have their own delivery rules.
 - The `System Notification` and `Webhook` queue actions run at their position in the queue. `maapetit-maa/src/mxu_actions.rs` calls `notify_rust` or requests the configured URL with GET. Both retain the outcome semantics of queue actions.
 - Bot commands under "Settings > Notifications & Connections > Remote Access" run through `maapetit-app/src/bot/`. Queries use `botCommands` with a fallback to the legacy `qqCommands` key. Remote start and stop also require `botControl`. Both permissions default to off. Replies go only to the originating private chat. Automatic delivery grants no control permissions.
 
+## QQ BotKey pairing
+
+`maapetit-app/src/qq_botkey/` requests a fresh token for the supplied credentials and shares an exclusive per-AppID connection lease with the command gateway. The temporary gateway starts the timer at READY, accepts only a `C2C_MESSAGE_CREATE` event whose content exactly matches the code, extracts `author.user_openid` and disconnects. Pairing works with command queries off.
+
+`settings/notification/qqBotKey/` checks the original channel object, unique ID, position and credential locks before committing. Cancelling, collapsing or switching methods discards late pairing responses. The configuration queue stages all three fields together in the outgoing `qqBot` snapshot. The card and manual tests switch recipients after the host confirms the save. Existing secret storage, delivery revisions and command permissions apply.
+
 ## Task progress and end-of-run reports
 
 ### Trace a fishing progress report

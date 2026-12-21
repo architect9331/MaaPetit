@@ -11,6 +11,7 @@ import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
 import { Plus, QrCode, Send } from 'lucide-react';
 import { createQqBinding, type BindingView } from './notification/qqBinding';
+import { QqBotKeyPanel } from './notification/qqBotKey/QqBotKeyPanel';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
@@ -460,7 +461,7 @@ export function NotificationSection() {
         const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
           : bindState ? (expanded && !awaitingScan ? null : t(bindingLabels[bindState.phase]))
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
-          : !desktop ? t('notification.unavailable') : null;
+          : !desktop && !(config.type === 'qqBot' && configured) ? t('notification.unavailable') : null;
 
         return (
           <article key={JSON.stringify([config.id, duplicate ? index : null])} className="mp-card">
@@ -660,6 +661,11 @@ export function NotificationSection() {
                       {config.format === 'markdown' && (
                         <p className="text-xs leading-5 text-text-secondary">{t('notification.qqMarkdownHint')}</p>
                       )}
+                      <QqBotKeyPanel config={config} disabled={channelLocked || hasLocked}
+                        onSelect={() => {
+                          setExpandedOverrides(prev => ({ ...prev, [config.id]: true }));
+                          stopBindPolling(config.id);
+                        }}>
                       {!bindState && (
                         <>
                           <p className="text-xs leading-5 text-text-secondary">
@@ -752,6 +758,7 @@ export function NotificationSection() {
                           </div>
                         </div>
                       )}
+                      </QqBotKeyPanel>
                     </div>
                   );
                 })()}
