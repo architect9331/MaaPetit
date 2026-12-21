@@ -42,6 +42,9 @@ use ConfigRecoveryKind::{Reset, Restored};
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
     pub revision: u64,
+    /// Persisted positions in editor order. Omitted for a contiguous list.
+    #[serde(rename = "notificationChannelSlots", skip_serializing_if = "Option::is_none")]
+    notification_channel_slots: Option<Vec<usize>>,
     #[serde(flatten)]
     pub(crate) status: SecretLockStatus,
 }
@@ -708,6 +711,7 @@ impl AppConfigState {
         };
         Ok(CommitReceipt {
             revision: next,
+            notification_channel_slots: crate::future_channels::visible_slots(&current.value),
             status,
         })
     }

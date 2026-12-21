@@ -267,7 +267,7 @@ fn merge_options(
 /// Normalize Bot command authorization keys before projecting or saving,
 /// preserving legacy `qqCommands` booleans and stripping non-boolean values.
 fn delivery_view(delivery: &Value) -> Value {
-    let mut view = select(delivery, DELIVERY);
+    let mut view = select(delivery, crate::channel_fields::DELIVERY_FIELDS);
     if view.get("botCommands").and_then(Value::as_bool).is_none() {
         // A malformed/null new key falls back to the legacy boolean instead of
         // leaving a non-boolean value in the browser projection.
@@ -395,20 +395,6 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     }
     Ok(json!({"delivery": delivery,"configs":channels}))
 }
-
-/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
-const DELIVERY: &[&str] = &[
-    "enable",
-    "sendWhenComplete",
-    "sendWhenError",
-    "sendWhenStopped",
-    "sendOnRadiantCatch",
-    "radiantWhale",
-    "detailLevel",
-    "includeFishingStats",
-    "botCommands",
-    "botControl",
-];
 
 fn canonical_task_name(v: &Value) -> Option<&str> {
     match v.as_str() {
@@ -716,7 +702,7 @@ mod tests {
     fn delivery_projection_keeps_bot_command_switch() {
         let delivery = select(
             &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
-            DELIVERY,
+            crate::channel_fields::DELIVERY_FIELDS,
         );
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());

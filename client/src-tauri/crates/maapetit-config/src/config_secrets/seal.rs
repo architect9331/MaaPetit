@@ -13,11 +13,8 @@ use std::{collections::HashSet, sync::OnceLock};
 use Change::{Desktop, Replace, ResetLocked};
 
 fn has_known_ciphertext(config: &Value) -> bool {
-    use crate::future_channels::{mask, opaque};
-    if config["settings"]["externalNotification"]["configs"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(opaque))
-    {
+    use crate::future_channels::{has_hidden_values, mask};
+    if has_hidden_values(&config["settings"]["externalNotification"]) {
         let mut known = config.clone();
         mask(&mut known);
         json_contains_sealed_prefix(&known)

@@ -557,16 +557,22 @@ mod multi_account_tests {
                        {"id":"","type":"customWebhook","url":"https://example.invalid"}]
         }}});
         transform_with_store(&owner, "MaaPetit", &mut stored, Operation::Seal).unwrap();
-        let mut edit = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
-            "configs":[{"id":"","legacyChannelIndex":1,"type":"customWebhook","url":""}]
-        }}});
-        crate::future_channels::preserve(&stored, &mut edit).unwrap();
-        let result = seal_preserving_locked_with_store(
-            &other, "MaaPetit", &stored, edit, Operation::Seal, true,
-        ).unwrap();
-        assert_eq!(result.config, stored);
-        assert_eq!(result.status.locked_secrets.len(), 1);
-        assert!(!result.deleted_locked_secrets);
+        let mut previous = stored.clone();
+        let mut slot = 1;
+        for _ in 0..2 {
+            let mut edit = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
+                "configs":[{"id":"","legacyChannelIndex":slot,"type":"customWebhook","url":""}]
+            }}});
+            crate::future_channels::preserve(&previous, &mut edit).unwrap();
+            let result = seal_preserving_locked_with_store(
+                &other, "MaaPetit", &previous, edit, Operation::Seal, true,
+            ).unwrap();
+            assert_eq!(result.config, stored);
+            assert_eq!(result.status.locked_secrets.len(), 1);
+            assert!(!result.deleted_locked_secrets);
+            slot = crate::future_channels::visible_slots(&result.config).unwrap()[0];
+            previous = result.config;
+        }
     }
 
     #[test]
