@@ -383,7 +383,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `InlandLakeFishing_RouteEndMode` | Route Dead-End Behavior | select | turnaround | `turnaround`, `stop` |
 | `InlandLakeFishing_EnableSprint` | Auto-Sprint on Patrol | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
-| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_RecordHarvest` | Log Caught Fish Names | switch | Yes | `Yes`, `No` |
 | `InlandLakeFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
 | `InlandLakeFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
@@ -437,7 +437,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
-| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
 | `TreeChopping_BlindTiming` | Key holds (ms) | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |

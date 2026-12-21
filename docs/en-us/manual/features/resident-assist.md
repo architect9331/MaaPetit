@@ -18,7 +18,7 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 | **Auto-Pickup** | Exploration & Interaction | Disabled | Presses the Interact key on enabled `[F]` prompts for drops, weeds, shells, dew, flowers, or mature crops without talking to Neighbors or triggering furniture |
 | **Auto-Jump** | Exploration & Interaction | Disabled | Presses `Space` when the yellow jump indicator appears on the right near low obstacles or bushes |
 | **Auto-Sprint** | Exploration & Interaction | Disabled | While you hold a movement key with the game in the foreground, presses Shift when the bottom-right running icon shows the normal state |
-| **Auto-Eat Food** | Exploration & Interaction | Disabled | Presses `Z` when bottom-right stamina reaches `0` (or the no-stamina tool toast appears) and quick-slot food is equipped. Skips when blocked or during a fish bite. If yellow grass or blurred edges obscure the digit, the helper checks two frames to confirm a standalone zero. If the game rejects the key with the Chinese UI-unavailable message, the helper retries once when controls are available |
+| **Auto-Eat Food** | Exploration & Interaction | Disabled | Presses `Z` when bottom-right Strength reaches `0` (or the no-Strength tool toast appears) and quick-slot food is equipped. Skips when blocked or during a fish bite. If yellow grass or blurred edges obscure the digit, the helper checks two frames to confirm a standalone zero. If the game rejects the key with the Chinese UI-unavailable message, the helper retries once when controls are available |
 | **Auto-Reel Fishing** | Gathering & Activities | Disabled | Watches for the bite icon after you cast manually, holds Left Mouse Button to reel with high-duty red-line anti-snap control, logs catches (including Radiant fish) to the Fishing Report, and releases once landed |
 | **Auto-Clamming** | Gathering & Activities | Disabled | Left-clicks automatically when holding Clamming Tongs and the yellow capture icon pops up |
 | **Auto-Bug Catching** | Gathering & Activities | Disabled | Left-clicks automatically when holding a Bug Net and the yellow butterfly capture icon pops up |
@@ -54,7 +54,7 @@ Open **Settings → Runtime & Hotkeys -> Auto-Pickup Filter** to control exactly
 
 ## Safe Auto-Eat Pre-Check
 
-When **Auto-Eat Food** triggers at `0` stamina, MaaPetit first checks that no map, dialogue bubble, or modal popup is covering the HUD and never interrupts an active fishing bite or reeling cycle. If an overlay is open, it skips pressing `Z` without entering a long cooldown and retries cleanly once you return to the main screen.
+When **Auto-Eat Food** triggers at `0` Strength, MaaPetit first checks that no map, dialogue bubble, or modal popup is covering the HUD and never interrupts an active fishing bite or reeling cycle. If an overlay is open, it skips pressing `Z` without entering a long cooldown and retries cleanly once you return to the main screen.
 
 ## Rhythm Challenge Audio Recognition
 
