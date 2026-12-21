@@ -10,22 +10,25 @@ export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyCh
     if ('error' in normalized) normalized.error = null;
     return normalized;
   }
-  return {
-    ...result,
-    error: null,
-    status: result.success ? 'accepted' : 'unknown',
-    phase: result.success ? 'finished' : null,
-    acceptedSegments: 0,
-    totalSegments: null,
-    currentSegment: { index: null, state: result.success ? 'accepted' : 'unknown' },
-    safeErrorCode: null,
-  };
+  return result.success ? unsegmentedReceipt(result, 'accepted') : unknownReceipt(result);
 }
 
 type Target = Pick<ChannelDeliveryResult, 'id' | 'type'>;
 
-export function unknownReceipt({ id, type }: Target): ChannelDeliveryResult {
-  return normalizeDeliveryResult({ id, type, success: false });
+// A legacy acknowledgement and a lost reply carry no per-segment evidence.
+// Project only the identity, even if the caller supplied the entire channel.
+function unsegmentedReceipt({ id, type }: Target, status: 'accepted' | 'unknown'): ChannelDeliveryResult {
+  return {
+    id, type, status, success: status === 'accepted', error: null,
+    phase: status === 'accepted' ? 'finished' : null,
+    acceptedSegments: 0, totalSegments: null,
+    currentSegment: { index: null, state: status },
+    safeErrorCode: null,
+  };
+}
+
+export function unknownReceipt(target: Target): ChannelDeliveryResult {
+  return unsegmentedReceipt(target, 'unknown');
 }
 
 function notAttempted({ id, type }: Target): ChannelDeliveryResult {
