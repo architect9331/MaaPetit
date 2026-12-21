@@ -6,6 +6,8 @@ import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { Segmented } from './ui/Segmented';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
+import { NeighborGiftFilterRow } from './CookingNeighborFilter';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, matchesNeighborGift, type NeighborGiftFilter } from '@/utils/cookingNeighborGifts';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
@@ -146,6 +148,7 @@ export function CookingWorkbenchModal({
   const [quality, setQuality] = useState<DishQuality | 'all'>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [zeroRareOnly, setZeroRareOnly] = useState(false);
+  const [neighborGift, setNeighborGift] = useState<NeighborGiftFilter>(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [statusFilters, setStatusFilters] = useState<StatusFilters>(EMPTY_STATUS_FILTERS);
   const [levelFilter, setLevelFilter] = useState<UnlockLevelKey[]>([]);
   const [showCollection, setShowCollection] = useState(false);
@@ -246,6 +249,7 @@ export function CookingWorkbenchModal({
           albumKnown,
         ) &&
         (levelFilter.length === 0 || levelFilter.includes(unlockLevelKey(recipe))) &&
+        matchesNeighborGift(neighborGift, recipe) &&
         (!itemId || recipeUsesItem(recipe, itemId)),
     );
   }, [
@@ -257,6 +261,7 @@ export function CookingWorkbenchModal({
     zeroRareOnly,
     statusFilters,
     levelFilter,
+    neighborGift,
     statusById,
     cookableById,
     sortBy,
@@ -277,6 +282,7 @@ export function CookingWorkbenchModal({
     statusFilters.unlock.length > 0,
     statusFilters.proficiency.length > 0,
     levelFilter.length > 0,
+    neighborGift.neighbor !== null,
   ].filter(Boolean).length;
   const hasActiveCatalogFilter =
     Boolean(itemId) ||
@@ -295,6 +301,7 @@ export function CookingWorkbenchModal({
     setZeroRareOnly(false);
     setStatusFilters(EMPTY_STATUS_FILTERS);
     setLevelFilter([]);
+    setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
     setSortBy('default');
   };
 
@@ -753,6 +760,11 @@ export function CookingWorkbenchModal({
                         label={(id) => (id === 'other' ? t('cookingWorkbench.levelOther') : `Lv.${id}`)}
                         onChange={setLevelFilter}
                       />
+                    </HandbookFilterRow>
+
+                    {/* 友邻（单选）+ 送礼反应（多选）：看某位友邻最喜爱、喜欢或不喜欢哪些菜 */}
+                    <HandbookFilterRow className="border-t border-border pt-2 text-xs">
+                      <NeighborGiftFilterRow value={neighborGift} onChange={setNeighborGift} />
                     </HandbookFilterRow>
 
                     <HandbookFilterRow className="border-t border-border pt-2 text-xs">

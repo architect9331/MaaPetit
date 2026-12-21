@@ -17,6 +17,14 @@ Authorized web clients can read sanitized history with `GET /api/notifications/h
 
 The legacy batch command `send_external_notifications` returns only `id`, `type`, `success` and `error`. The legacy test command `test_external_notification` accepts custom titles and bodies, returns success or an error and rejects `clawbotLive`. Use the fixed v2 sample for WeChat tests.
 
+### WeChat binding state and permission
+
+The main desktop window reads `wx_snapshot` and subscribes to `wx-session`. It uses `host` and `version` to discard stale events. The snapshot supplies `errorCode` and retains the safe `error` hint for compatibility. Failed `wx_*` commands return `code` and a safe `message`. A busy directory or changed binding requires a fresh read. Unknown state pauses delivery. The UI never displays raw exceptions.
+
+The `stage` in `wx_poll` retains the platform spelling `scaned`. A `noteCode` of `retry` means keep waiting. A value of `wrong_chat` prompts the user to check the private chat and challenge. Only the legacy adapter interprets hints from older hosts that omit codes.
+
+Automatic plans hold a host-only reference to the current grant. Disabling delivery, restoring a session or replacing a binding invalidates it. Switching delivery back on cannot revive it. The receipt `id` correlates results with the original request. Neither string construction nor deserialization can grant automatic access. The main window can still test the current binding with the fixed sample.
+
 ## Channel configuration and acceptance
 
 `NotificationConfig` identifies the target with string fields `id` and `type`. The remaining fields depend on the type. The transport rejects requests that still contain sealed credentials before sending.

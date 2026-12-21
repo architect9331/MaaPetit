@@ -5,7 +5,7 @@ import {
   resetLockedConfigSecrets as resetLockedConfigSecretsApi,
   saveConfig,
 } from '@/services/configService';
-import { makeLegacyChannelId, remapLegacyChannelIds } from '@/utils/lockedSecrets';
+import { remapLegacyChannelIds } from '@/utils/lockedSecrets';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -16,7 +16,7 @@ import { applyTheme, resolveThemeMode } from '@/themes';
 import type { MirrorChyanSettings, MxuConfig, SavedTask } from '@/types/config';
 import { defaultMirrorChyanSettings, normalizeAutoUpdateInterval } from '@/types/config';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
-import { serializeExternalNotificationSettings } from '@/utils/notificationConfig';
+import { reconcileLegacyChannelSlots, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 import { preparePasswordOptionValues } from '@/utils/passwordOptionValues';
 import { loggers } from '@/utils/logger';
 import { shallow } from 'zustand/shallow';
@@ -504,17 +504,6 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       }
       const config = generateConfig();
       const serialized = JSON.stringify(config);
-      // 上传快照里旧版无 id 渠道的数组下标就是落盘后的新下标；保存成功后据此重映射合成键。
-      // 只记录真正发生变化的映射，避免每次保存都写回相同的对象。
-      const uploadedChannels = config.settings.externalNotification?.configs ?? [];
-      const legacyIdRemap = new Map<string, string>();
-      for (const [index, channel] of uploadedChannels.entries()) {
-        if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
-        const original = makeLegacyChannelId(channel.legacyChannelIndex);
-        const nextId = makeLegacyChannelId(index);
-        if (nextId !== original) legacyIdRemap.set(original, nextId);
-      }
-      const legacyIdRemapChanged = legacyIdRemap.size > 0;
       if (serialized === _lastPersistedConfigJson) {
         break;
       }
@@ -567,6 +556,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         res.lockedSecrets !== undefined &&
         ((hadLockedBeforeSave && res.lockedSecrets.length === 0) ||
           (hadStoreErrorBeforeSave && !res.storeError));
+      let persisted = serialized;
       if (res.lockedSecrets !== undefined && generation === _configPersistenceGeneration) {
         const latestState = getState();
         // 退出降级模式时等待重载成功后再清空锁定态，避免重载失败却误判已退出降级。
@@ -576,24 +566,17 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             storeError: res.storeError ?? null,
           });
         }
-        // 保存后磁盘数组顺序即新的运行期下标：按上传快照重映射旧版无 id 渠道的合成键，
-        // 否则删除前序渠道后下一次保存会按旧下标匹配，导致锁定状态/密文错位。
-        if (legacyIdRemapChanged) {
-          latestState.applyLegacyChannelIdRemap(legacyIdRemap);
-          // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
-          // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
-          for (const [index, channel] of uploadedChannels.entries()) {
-            if ('legacyChannelIndex' in channel) {
-              channel.legacyChannelIndex = index;
-            }
-          }
+        const remap = reconcileLegacyChannelSlots(
+          config.settings.externalNotification?.configs ?? [],
+          res.notificationChannelSlots,
+        );
+        if (remap.size) {
+          latestState.applyLegacyChannelIdRemap(remap);
+          persisted = JSON.stringify(config);
         }
       }
       if (generation === _configPersistenceGeneration) {
-        _lastPersistedConfigJson =
-          legacyIdRemapChanged && res.lockedSecrets !== undefined
-            ? JSON.stringify(config)
-            : serialized;
+        _lastPersistedConfigJson = persisted;
         if (exitedDegraded) {
           try {
             await reloadAfterSecretChange(generation, _lastPersistedConfigJson);

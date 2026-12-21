@@ -35,6 +35,58 @@ describe('fishing overlay statistics refresh', () => {
     expect(publish).toHaveBeenCalledTimes(4);
   });
 
+  it('publishes a slow snapshot during a notification burst, then reads the latest once', async () => {
+    const first = deferredRead();
+    const last = deferredRead();
+    const read = vi.fn().mockResolvedValueOnce(snapshot('CN:2'))
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
+    const publish = vi.fn();
+    const loader = createFishingOverlayLoader(read, publish);
+    try {
+      loader.start(true);
+      await Promise.resolve();
+      read.mockClear();
+      publish.mockClear();
+      loader.notify('run:one');
+      for (let i = 0; i < 10; i++) loader.notify('run:one');
+      expect(read).toHaveBeenCalledTimes(1);
+      const intermediate = snapshot('CN:2');
+      intermediate.accounts[0].days_count = 3;
+      first.resolve(intermediate);
+      await Promise.resolve();
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      const latest = snapshot('CN:2');
+      latest.accounts[0].days_count++;
+      last.resolve(latest);
+      await Promise.resolve();
+      expect(publish).toHaveBeenLastCalledWith(latest);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      loader.invalidate();
+    }
+  });
+
+  it.each([undefined, 'run:two'])('invalidates a slow read on clear or scope change (%s)', async (scope) => {
+    const slow = deferredRead();
+    const read = vi.fn().mockResolvedValueOnce(snapshot('CN:2'))
+      .mockReturnValueOnce(slow.promise).mockResolvedValueOnce(snapshot('default', 'default'));
+    const publish = vi.fn();
+    const loader = createFishingOverlayLoader(read, publish);
+    try {
+      loader.start(true);
+      await Promise.resolve();
+      loader.notify('run:one');
+      loader.notify(scope);
+      slow.resolve(snapshot('CN:1', 'CN:1'));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(publish.mock.calls.map(([response]) => response.selected_key)).toEqual(['CN:2', 'default']);
+    } finally {
+      loader.invalidate();
+    }
+  });
+
   it('skips ticks during a slow read and resumes polling when it settles', async () => {
     const slow = deferredRead();
     const read = vi.fn(async (_key: string | null) => snapshot('CN:2'))

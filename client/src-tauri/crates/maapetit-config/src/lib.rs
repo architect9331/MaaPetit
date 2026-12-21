@@ -1,6 +1,8 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod channel_fields;
 mod error;
+mod future_channels;
 mod keychain;
 mod redact;
 pub use error::CommitError;
@@ -8,6 +10,7 @@ mod notification_revisions;
 pub use notification_revisions::{
     channels as notification_channels, preference as notification_preference, progress_options,
 };
+pub use notification_revisions::bot_commands_enabled;
 mod config_secrets;
 mod credential;
 

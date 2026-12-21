@@ -17,7 +17,7 @@ from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, Runtime
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.registration import agent_action
-from maapetit.agent.star_visit import match, normalize_code, visit_by_star_code
+from maapetit.agent.star_visit import match, normalize_code, return_home_icon, visit_by_star_code
 from maapetit.agent.mac.controller import MacController
 from maapetit.agent.claim_assist import load_resource_bgr
 from maapetit.agent.task_control import task_time
@@ -41,8 +41,6 @@ _VISIT_REQUEST_SENT = "访问请求已发出"
 _VISIT_RESULT_TIMEOUT_S = 90.0
 _VISIT_WARNING_INTERVAL_S = 0.30
 _VISIT_WARNING_CLEAR_CHECKS = 14
-_RETURN_HOME_ROI = (740, 43, 155, 57)
-_RETURN_HOME_ICON_OFFSET_Y = 30
 _HOME_DIALOG_ROI = (388, 180, 504, 310)
 _HOME_DIALOG_CONFIRM_ROI = (645, 420, 215, 60)
 _HOME_BUTTON_TIMEOUT_S = 20.0
@@ -491,12 +489,7 @@ def request_recovery_planet_visit(runtime: Runtime, *, expired: Callable[[], boo
 
 
 def _find_home_button(runtime: Runtime) -> tuple[int, int] | None:
-    hits = [hit for label, hit in _read_labels(runtime, _RETURN_HOME_ROI) if label == "回家"]
-    if len(hits) != 1:
-        return None
-    x, y = hits[0].center
-    # The HUD label sits below the door icon in normalized game coordinates.
-    return x, y - _RETURN_HOME_ICON_OFFSET_Y
+    return return_home_icon(runtime, runtime.capture())
 
 
 def _find_home_confirmation(runtime: Runtime) -> tuple[int, int] | None:
@@ -576,7 +569,7 @@ def _wait_for_home_loaded(runtime: Runtime, *, expired: Callable[[], bool] = _no
     while not expired() and not runtime.stopped and task_time.monotonic() < deadline:
         frame = runtime.capture()
         # The old planet has a main HUD too, while a loading screen can hide
-        # the Return Home label without restoring the playable HUD.
+        # the Return Home icon without restoring the playable HUD.
         if runtime.stopped:
             return False
         hud = frame is not None and runtime.ui.is_main_hud(frame=frame)
@@ -587,7 +580,7 @@ def _wait_for_home_loaded(runtime: Runtime, *, expired: Callable[[], bool] = _no
             reason = "等待主界面文字或图标"
         elif not runtime.stopped and _has_home_confirmation(_read_labels(runtime, _HOME_DIALOG_ROI, frame=frame)):
             ready, reason = False, "仍有回家确认框"
-        elif not runtime.stopped and any(label == "回家" for label, _ in _read_labels(runtime, _RETURN_HOME_ROI, frame=frame)):
+        elif not runtime.stopped and return_home_icon(runtime, frame) is not None:
             ready, reason = False, "仍有回家入口"
         if expired() or runtime.stopped:
             return False

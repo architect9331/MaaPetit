@@ -9,6 +9,7 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::{self as maa, MaaState};
 use serde_json::{json, Value};
 
+use super::auth::Denial;
 use super::i18n::Lang;
 use super::note;
 
@@ -47,8 +48,7 @@ pub fn is_command_message(content: &str) -> bool {
 
 /// Normalize a command message into its command name and argument remainder.
 fn split_command(content: &str) -> (String, String) {
-    let text = content.trim().replace('／', "/");
-    let text = text.trim_start_matches('/');
+    let text = content.trim().trim_start_matches(['/', '／']);
     let mut parts = text.splitn(2, char::is_whitespace);
     let name = parts.next().unwrap_or("").to_lowercase();
     let arg = parts.next().unwrap_or("").trim().to_string();
@@ -146,10 +146,12 @@ fn pick_instance(config: &AppConfigState, arg: &str, lang: Lang) -> Result<(Stri
         if let Some(result) = resolve_instance_index(arg, list.len(), lang) {
             return result.map(|index| list[index].clone());
         }
-        if let Some(found) = list.iter().find(|(id, name)| id == arg || name == arg) {
-            return Ok(found.clone());
+        let mut matches = list.into_iter().filter(|(id, name)| id == arg || name == arg);
+        let found = matches.next().ok_or_else(|| lang.instance_not_found(arg))?;
+        if matches.next().is_some() {
+            return Err(lang.instance_ambiguous().into());
         }
-        return Err(lang.instance_not_found(arg));
+        return Ok(found);
     }
     let snapshot = config.snapshot();
     if let Some(active) = snapshot.value["lastActiveInstanceId"].as_str() {
@@ -310,10 +312,25 @@ fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState, lang:
 
 /// Parse and plan a command. Start commands return a `Start` action only after
 /// the host-side checks pass; the channel layer then queues the actual request.
-pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaState>) -> CommandAction {
+pub(super) fn plan(
+    content: &str,
+    config: &Arc<AppConfigState>,
+    maa_state: &Arc<MaaState>,
+    authorize_control: impl FnOnce() -> Result<(), Denial>,
+) -> CommandAction {
     let lang = Lang::from_config(config);
     let (name, arg) = split_command(content);
-    match parse_name(&name) {
+    let command = parse_name(&name);
+    if matches!(command, Command::Start | Command::Stop) {
+        if let Err(denial) = authorize_control() {
+            let text = match denial {
+                Denial::ControlDisabled => lang.control_disabled(),
+                _ => lang.authorization_changed(),
+            };
+            return CommandAction::Reply { text: text.into(), keyboard: false };
+        }
+    }
+    match command {
         Command::Menu => CommandAction::Reply {
             text: menu_text(config, maa_state, lang),
             keyboard: true,
@@ -322,47 +339,31 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             text: status_text(config, maa_state, lang),
             keyboard: true,
         },
-        Command::Start => {
-            if !super::channel::control_enabled(config) {
-                return CommandAction::Reply {
-                    text: lang.control_disabled().to_string(),
-                    keyboard: false,
-                };
-            }
-            match pick_instance(config, &arg, lang) {
-                Err(error) => CommandAction::Reply {
-                    text: format!("❌ {error}"),
-                    keyboard: false,
-                },
-                Ok((id, name)) => {
-                    if is_running(maa_state, &id) {
-                        CommandAction::Reply {
-                            text: lang.already_running(&name),
-                            keyboard: false,
-                        }
-                    } else if needs_admin(config, &id) && !maapetit_core::is_elevated() {
-                        CommandAction::Reply {
-                            text: lang.start_permission(&name),
-                            keyboard: false,
-                        }
-                    } else {
-                        CommandAction::Start { id, name }
+        Command::Start => match pick_instance(config, &arg, lang) {
+            Err(error) => CommandAction::Reply {
+                text: format!("❌ {error}"),
+                keyboard: false,
+            },
+            Ok((id, name)) => {
+                if is_running(maa_state, &id) {
+                    CommandAction::Reply {
+                        text: lang.already_running(&name),
+                        keyboard: false,
                     }
+                } else if needs_admin(config, &id) && !maapetit_core::is_elevated() {
+                    CommandAction::Reply {
+                        text: lang.start_permission(&name),
+                        keyboard: false,
+                    }
+                } else {
+                    CommandAction::Start { id, name }
                 }
             }
-        }
-        Command::Stop => {
-            if !super::channel::control_enabled(config) {
-                return CommandAction::Reply {
-                    text: lang.control_disabled().to_string(),
-                    keyboard: false,
-                };
-            }
-            CommandAction::Reply {
-                text: stop_instance(&arg, config, maa_state, lang),
-                keyboard: false,
-            }
-        }
+        },
+        Command::Stop => CommandAction::Reply {
+            text: stop_instance(&arg, config, maa_state, lang),
+            keyboard: false,
+        },
         Command::StatsProgress => CommandAction::Stats(StatsKind::Progress),
         Command::StatsSummary => CommandAction::Stats(StatsKind::Summary),
         Command::Unknown => CommandAction::Reply {
@@ -412,6 +413,68 @@ mod tests {
     fn split_command_keeps_spaces_in_instance_names() {
         assert_eq!(split_command("/开始自动流 钓鱼 一号"), ("开始自动流".into(), "钓鱼 一号".into()));
         assert_eq!(split_command("／start   2"), ("start".into(), "2".into()));
+    }
+
+    #[test]
+    fn fullwidth_slashes_in_flow_names_are_literal() {
+        assert_eq!(
+            split_command("／start 日常／一"),
+            ("start".into(), "日常／一".into())
+        );
+    }
+
+    #[test]
+    fn control_commands_require_an_unambiguous_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        config
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [
+                        {"id": "a", "name": "Daily copy"},
+                        {"id": "b", "name": "Daily copy"},
+                        {"id": "c", "name": "a"},
+                        {"id": "d", "name": "Night shift"},
+                        {"id": "solo", "name": "solo"},
+                        {"id": "numeric", "name": "1"}
+                    ],
+                    "lastActiveInstanceId": "b",
+                    "settings": {
+                        "language": "en-US",
+                        "externalNotification": {
+                            "delivery": {"botCommands": true, "botControl": true}
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        let state = Arc::new(MaaState::default());
+        for command in ["/start", "/stop"] {
+            for arg in ["Daily copy", "a"] {
+                let input = format!("{command} {arg}");
+                let CommandAction::Reply { text, keyboard } = plan(&input, &config, &state, || Ok(())) else {
+                    panic!("expected a disambiguation reply for {input}");
+                };
+                assert_eq!(text, format!("❌ {}", Lang::En.instance_ambiguous()));
+                assert!(!keyboard);
+            }
+        }
+        for (arg, id) in [
+            ("1", "a"),
+            ("2", "b"),
+            ("b", "b"),
+            ("Night shift", "d"),
+            ("solo", "solo"),
+            ("", "b"),
+        ] {
+            assert_eq!(pick_instance(&config, arg, Lang::En).unwrap().0, id);
+        }
+        assert_eq!(
+            pick_instance(&config, "missing", Lang::En).unwrap_err(),
+            Lang::En.instance_not_found("missing")
+        );
     }
 
     #[test]
@@ -473,21 +536,27 @@ mod tests {
             )
             .unwrap();
         let maa_state = Arc::new(MaaState::default());
-        match plan("/start 1", &store, &maa_state) {
+        let requester = crate::bot::channel::ReplyTarget::Weixin {
+            binding_id: "test".into(),
+            context_token: "context".into(),
+            grant: crate::bot::auth::Grant::weixin(&store.snapshot()),
+        };
+        let authorize = || crate::bot::channel::control_permission(&store, &requester);
+        match plan("/start 1", &store, &maa_state, authorize) {
             CommandAction::Reply { text, keyboard } => {
                 assert!(text.contains("远程启停控制未开启"), "{text}");
                 assert!(!keyboard);
             }
             _ => panic!("expected start to be blocked when botControl is false"),
         }
-        match plan("/stop", &store, &maa_state) {
+        match plan("/stop", &store, &maa_state, authorize) {
             CommandAction::Reply { text, keyboard } => {
                 assert!(text.contains("远程启停控制未开启"), "{text}");
                 assert!(!keyboard);
             }
             _ => panic!("expected stop to be blocked when botControl is false"),
         }
-        assert!(matches!(plan("/钓鱼小结", &store, &maa_state), CommandAction::Stats(StatsKind::Summary)));
+        assert!(matches!(plan("/钓鱼小结", &store, &maa_state, authorize), CommandAction::Stats(StatsKind::Summary)));
         let kb = keyboard(&store).to_string();
         assert!(!kb.contains("/开始自动流"), "{kb}");
         assert!(!kb.contains("/停止自动流"), "{kb}");

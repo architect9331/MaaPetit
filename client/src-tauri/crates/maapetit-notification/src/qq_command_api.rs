@@ -108,17 +108,17 @@ fn classify_response(status: reqwest::StatusCode, body: &[u8]) -> ReceiptDecisio
 }
 
 /// Shared access-token cache lookup (may return a still-valid cached token).
-pub async fn qq_access_token(app_id: &str, app_secret: &str) -> Result<String, String> {
+pub async fn qq_access_token(app_id: &str, app_secret: &str) -> Result<std::sync::Arc<str>, String> {
     crate::qq_bot_access_token(app_id, app_secret).await
 }
 
 /// Drop the cached token after an authentication failure.
-pub fn qq_invalidate_token(app_id: &str, token: &str) {
-    crate::qq_bot_invalidate_token(app_id, token);
+pub fn qq_invalidate_token(token: &std::sync::Arc<str>) {
+    crate::qq_bot_invalidate_token(token);
 }
 
 /// Resolve the WebSocket gateway URL for the bot.
-pub async fn qq_gateway_url(app_id: &str, token: &str) -> Result<String, String> {
+pub async fn qq_gateway_url(token: &std::sync::Arc<str>) -> Result<String, String> {
     let response = client()?
         .get(format!("{QQ_API_BASE}/gateway"))
         .header("Authorization", format!("QQBot {token}"))
@@ -130,7 +130,7 @@ pub async fn qq_gateway_url(app_id: &str, token: &str) -> Result<String, String>
         status,
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
     ) {
-        crate::qq_bot_invalidate_token(app_id, token);
+        crate::qq_bot_invalidate_token(token);
     }
     if !status.is_success() {
         return Err(format!("获取 QQ 网关地址失败（HTTP {}）", status.as_u16()));
@@ -154,7 +154,7 @@ pub async fn qq_gateway_url(app_id: &str, token: &str) -> Result<String, String>
 /// Returns `Ok(())` only for a 2xx response with a receipt that confirms
 /// acceptance, matching the automatic notification path's `QqReceipt`.
 pub struct QqReplyRequest<'a> {
-    pub token: &'a str,
+    pub token: &'a std::sync::Arc<str>,
     pub app_id: &'a str,
     pub openid: &'a str,
     pub msg_id: Option<&'a str>,
@@ -224,7 +224,7 @@ pub async fn qq_send_reply(
     match decision {
         ReceiptDecision::Accepted => Ok(()),
         ReceiptDecision::Auth(code) => {
-            crate::qq_bot_invalidate_token(app_id, token);
+            crate::qq_bot_invalidate_token(token);
             log::warn!("QQ command reply auth failed http={http} qq_code={code:?}");
             Err(QqSendFailure::Auth { http, code })
         }

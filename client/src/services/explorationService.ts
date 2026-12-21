@@ -30,6 +30,7 @@ type Status = 'off' | 'starting' | 'running' | 'waiting' | 'paused' | 'stopping'
 export const useExplorationStore = create<{
   enabled: boolean;
   status: Status;
+  runId?: string;
   error: string;
 }>(() => ({ enabled: false, status: 'off', error: '' }));
 
@@ -83,6 +84,7 @@ async function stop(destroy = false, cause?: CleanupCause) {
   }
   active = false;
   pendingRun = undefined;
+  useExplorationStore.setState({ runId: undefined });
   appliedSettings = '';
   // Controller 仍在连接池中：日常结束后重连不会再次弹出 Portal 授权框。
   if (!destroy) portalConnectArmed = true;
@@ -147,7 +149,13 @@ async function reconcile() {
     : undefined;
   // 切换控制器/GameScope 实例/Portal 时必须重连，不能只比较辅助开关。
   // 由宿主管理的选项无需重启常驻辅助。
-  const { TaskKeepAwake: _keepAwake, TaskUidMask: _uidMask, ...assistOptions } = state.globalOptionValues;
+  const {
+    TaskKeepAwake: _keepAwake,
+    TaskUidMask: _uidMask,
+    TaskUidMaskStyle: _uidMaskStyle,
+    TaskUidMaskColor: _uidMaskColor,
+    ...assistOptions
+  } = state.globalOptionValues;
   const signature = JSON.stringify([
     agentExplorationFeatures.map(({ key }) => settings[key]),
     assistOptions,
@@ -267,7 +275,7 @@ async function reconcile() {
   appliedSettings = signature;
   // A toggle or daily reservation can arrive while the Agent is starting.
   check();
-  useExplorationStore.setState({ status: 'running' });
+  useExplorationStore.setState({ status: 'running', runId: pendingRun });
 }
 
 async function reconcileSafely() {
