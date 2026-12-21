@@ -143,8 +143,15 @@ describe('F-03 player grouping retains all original interactions', () => {
       ]),
     }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    const prices = Array.from(html.matchAll(/<dd[^>]*>(.*?)<\/dd>/g), match => match[1].replace(/<[^>]+>/g, ''));
-    expect(prices.map(text => text.match(/^([+-]?[0-9]+%)?([0-9]+)/)?.[0])).toEqual(['+67%40', '-50%6', '31']);
+    const prices = Array.from(html.matchAll(/<dd[^>]*>(.*?)<\/dd>/g), match => ({
+      price: match[1].match(/<strong[^>]*>(\d+)/)?.[1],
+      pct: match[1].match(/[+-]?\d+%/)?.[0],
+    }));
+    expect(prices).toEqual([
+      { price: '40', pct: '+67%' },
+      { price: '6', pct: '-50%' },
+      { price: '31', pct: undefined },
+    ]);
   });
   it('pairs crop names with prices and hides redundant upstream star-code/UID content notes', () => {
     fixture.channel = 'vegetable_price';
