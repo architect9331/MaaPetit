@@ -116,22 +116,26 @@ function normalizeSettings(
           );
         })
     : [];
+  const defaults = defaultExternalNotificationSettings.delivery;
+  type Switch = { [K in keyof typeof defaults]: typeof defaults[K] extends boolean ? K : never }[keyof typeof defaults];
+  function flag(key: Switch): boolean {
+    const value = raw?.delivery?.[key];
+    if (typeof value === 'boolean') return value;
+    if (key === 'botCommands' && typeof raw?.delivery?.qqCommands === 'boolean') return raw.delivery.qqCommands;
+    return defaults[key];
+  }
   return {
     delivery: {
-      enable: configs.length === 0 && raw.configs?.length ? false : raw.delivery?.enable ?? false,
-      sendWhenComplete: raw.delivery?.sendWhenComplete ?? true,
-      sendWhenError: raw.delivery?.sendWhenError ?? true,
-      sendWhenStopped: raw.delivery?.sendWhenStopped === true,
-      radiantWhale: raw.delivery?.radiantWhale === true,
-      sendOnRadiantCatch: raw.delivery?.sendOnRadiantCatch !== false,
-      botCommands: typeof raw.delivery?.botCommands === 'boolean'
-        ? raw.delivery.botCommands
-        : typeof raw.delivery?.qqCommands === 'boolean'
-          ? raw.delivery.qqCommands
-          : false,
-      botControl: raw.delivery?.botControl === true,
+      enable: configs.length === 0 && raw.configs?.length ? false : flag('enable'),
+      sendWhenComplete: flag('sendWhenComplete'),
+      sendWhenError: flag('sendWhenError'),
+      sendWhenStopped: flag('sendWhenStopped'),
+      radiantWhale: flag('radiantWhale'),
+      sendOnRadiantCatch: flag('sendOnRadiantCatch'),
+      botCommands: flag('botCommands'),
+      botControl: flag('botControl'),
       detailLevel: raw.delivery?.detailLevel === 'compact' ? 'compact' : 'detailed',
-      includeFishingStats: raw.delivery?.includeFishingStats !== false,
+      includeFishingStats: flag('includeFishingStats'),
     },
     configs,
   };

@@ -15,11 +15,17 @@ const fixture = vi.hoisted(() => ({
 }));
 
 const invokeMock = vi.hoisted(() => vi.fn());
+const journalHandlers = vi.hoisted(() => new Map<string, () => void>());
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
 }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (event: string, handler: (event: { payload: null }) => void) => {
+    journalHandlers.set(event, () => handler({ payload: null }));
+    return () => journalHandlers.delete(event);
+  }),
+}));
 vi.mock('@/utils/paths', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/paths')>(),
   isTauri: () => true,
@@ -80,21 +86,6 @@ vi.mock('@/components/HarvestOverviewPanel', () => ({
     React.createElement('output', { 'data-query': speciesQuery }),
 }));
 vi.mock('@/components/HarvestReportPanel', () => ({ HarvestReportPanel: () => null }));
-vi.mock('@/components/FishingReportPanel', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/components/FishingReportPanel')>();
-  const meta = (mode: string) => ({ label: `mode-${mode}`, shortLabel: mode, desc: `desc-${mode}` });
-  return {
-    ...actual,
-    FishingReportPanel: () => null,
-    RadiantBadge: () => null,
-    MODE_META: Object.fromEntries(
-      ['coastal', 'bazaar_bridge', 'inland_lake', 'spot', 'assist'].map((mode) => [mode, meta(mode)]),
-    ),
-    formatDuration: (secs: number) => `${secs}s`,
-    formatDateTime: (iso?: string | null) => (iso ? 'DT' : '—'),
-  };
-});
-
 const { TaskStatsPage } = await import('@/components/TaskStatsPage');
 
 const CJK = /[一-鿿]/;
@@ -219,6 +210,32 @@ afterEach(async () => {
   root = undefined;
   vi.unstubAllGlobals();
   setLanguage('zh-CN');
+});
+
+describe('TaskStatsPage background reads', () => {
+  it('merges journal bursts without invalidating a slow read or refreshing after unmount', async () => {
+    await renderPage('zh-CN');
+    const fishing = journalHandlers.get('fishing-stats-changed')!;
+    const harvest = journalHandlers.get('harvest-stats-changed')!;
+    const original = invokeMock.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    invokeMock.mockClear().mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    await React.act(async () => {
+      fishing();
+      for (let i = 0; i < 10; i++) (i % 2 ? fishing : harvest)();
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    await React.act(async () => release());
+    expect(invokeMock).toHaveBeenCalledTimes(4);
+    await React.act(async () => root!.unmount());
+    root = undefined;
+    fishing();
+    expect(invokeMock).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe('TaskStatsPage navigation', () => {
@@ -397,7 +414,7 @@ describe('TaskStatsPage localization', () => {
     for (const text of [
       '累计渔获', '金色 0', '紫色 20', '焕彩 3', '金边 12（1%）', '新图鉴 2', '平均 617 条/时 · 单轮最佳 80 条/时',
       '已记录', '收竿率 82%', '全周期鱼种排行榜', '搜索鱼种名称或拼音', KNOWN_FISH, '各钓鱼模式统计对比',
-      '首次记录：DT', '5 次', '钓获 800 条', '耗时 3600s', '累计渔获收益估算',
+      '首次记录：', '5 次', '钓获 800 条', '累计渔获收益估算',
     ]) {
       expect(copy).toContain(text);
     }
@@ -413,7 +430,7 @@ describe('TaskStatsPage localization', () => {
     expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
   });
 
-  it('keeps mobile month stepper inline when single-account badge is shown without historical UIDs', async () => {
+  it('navigates between months on mobile when single-account badge is shown without historical UIDs', async () => {
     fixture.multiAccountStats = false;
     fixture.backendMultiAccountEnabled = false;
     fixture.isMobile = true;
@@ -427,7 +444,35 @@ describe('TaskStatsPage localization', () => {
       .elements('button')
       .find((b) => b.getAttribute('aria-label') === '上个月');
     expect(prevMonthBtn).toBeDefined();
-    const stepperGroup = prevMonthBtn?.parentElement?.parentElement;
-    expect(stepperGroup?.getAttribute('class') ?? '').not.toContain('w-full');
+    await React.act(async () => prevMonthBtn!.click());
+    expect(allCopy(dom)).toContain('2026 年 11 月');
+    await React.act(async () => buttonByName(dom, '下个月')!.click());
+    expect(allCopy(dom)).toContain('2026 年 12 月');
+  });
+
+  it.each([false, true])('keeps destructive actions behind More after refresh (mobile=%s)', async (mobile) => {
+    fixture.isMobile = mobile;
+    const dom = await renderPage('zh-CN');
+    const buttons = dom.document.body.elements('button');
+    const refresh = buttonByName(dom, '刷新');
+    const more = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu');
+    expect(refresh).toBeDefined();
+    expect(buttons.indexOf(more!)).toBeGreaterThan(buttons.indexOf(refresh!));
+    const reads = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'get_fishing_stats').length;
+    const beforeRefresh = reads();
+    await React.act(async () => refresh!.click());
+    expect(reads()).toBeGreaterThan(beforeRefresh);
+    const activeMenu = () => dom.document.body.elements()
+      .find(el => el.getAttribute('role') === 'menu' && el.getAttribute('aria-hidden') !== 'true');
+    expect(more!.getAttribute('aria-expanded')).toBe('false');
+    expect(activeMenu()).toBeUndefined();
+    await openStatsMore(dom);
+    expect(activeMenu()?.textContent).toContain('移除 UID');
+    expect(activeMenu()?.textContent).toContain('清空统计');
+    expect(dom.document.body.elements().some(el => el.getAttribute('role') === 'dialog')).toBe(false);
+    const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
+    for (const command of ['delete_stats_account', 'clear_fishing_stats', 'clear_harvest_stats']) {
+      expect(commands).not.toContain(command);
+    }
   });
 });

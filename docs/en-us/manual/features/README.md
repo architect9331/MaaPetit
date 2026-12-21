@@ -72,7 +72,7 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 ## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings → Startup & General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings → Startup & General**.
-- For run reports, fishing alerts, subscriptions and bot permissions, see [Notifications and Troubleshooting](../notifications.md).
+- Run reports, progress updates and subscriptions share the five targets in [Notifications](../notifications.md). Choose QQ, WeChat, ServerChan Max, a custom webhook or the Windows desktop. System notifications and Webhook GET actions in the task queue run independently at their queue positions.
 - **[Auto tree chopping interval notifications](tree-chopping.md)** are off by default. Enable automatic notifications and configure a channel, then set the interval in each task’s advanced options (default 30 minutes). Use **Open task** beside the numbered entry in notification settings to edit tasks with the same name. Reports show elapsed time and the task’s cumulative progress independently of fishing statistics.
 
 

@@ -22,6 +22,7 @@ import {
   registerOwnedSelectMenu,
 } from '../src/components/ui/SelectDropdown';
 import { computeNextScheduleLabel } from '../src/components/Toolbar';
+import { resolveSchedulePanel } from '../src/components/toolbar/schedule';
 import { shouldAutoRenameInstanceOnPreset } from '../src/components/TaskList';
 import {
   clearResourceDirty,
@@ -286,6 +287,38 @@ describe('five-locale redesign namespace completeness', () => {
         expect((cur as string).trim(), pathParts.join('.')).not.toBe('');
       }
     }
+  });
+});
+
+describe('schedule editor after a configuration refresh', () => {
+  const policy = { id: 'morning', name: 'Morning', enabled: true, weekdays: [1], times: ['06:45'] };
+  const target = { instanceId: 'a', editingPolicyId: policy.id };
+
+  it('does not turn an edit into creation after the policy is deleted or replaced', () => {
+    expect(resolveSchedulePanel({ id: 'a' }, target)).toBeNull();
+    expect(resolveSchedulePanel({ id: 'a', schedulePolicies: [{ ...policy, id: 'other' }] }, target)).toBeNull();
+  });
+
+  it('cannot save or delete on the fallback flow even when the policy ID matches', () => {
+    const fallback = { id: 'b', schedulePolicies: [policy] };
+    expect(resolveSchedulePanel(null, target)).toBeNull();
+    expect(resolveSchedulePanel(fallback, target)).toBeNull();
+    expect(resolveSchedulePanel(fallback, { instanceId: 'a', editingPolicyId: null })).toBeNull();
+  });
+
+  it('uses the current policy and list after reordering or disabling a policy elsewhere', () => {
+    const latest = { ...policy, name: 'Updated', enabled: false };
+    const policies = [{ ...policy, id: 'other' }, latest];
+    const result = resolveSchedulePanel({ id: 'a', schedulePolicies: policies }, target);
+    expect(result?.existing).toEqual(latest);
+    expect(result?.policies).toEqual(policies);
+  });
+
+  it('distinguishes explicit creation from editing an imported policy named by ID new', () => {
+    const saved = { ...policy, id: 'new' };
+    const flow = { id: 'a', schedulePolicies: [saved] };
+    expect(resolveSchedulePanel(flow, { ...target, editingPolicyId: 'new' })?.existing).toEqual(saved);
+    expect(resolveSchedulePanel(flow, { ...target, editingPolicyId: null })?.existing).toBeNull();
   });
 });
 

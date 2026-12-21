@@ -46,6 +46,7 @@ import maapetit.agent.action.map_player_locate
 import maapetit.agent.action.minimap_goto
 import maapetit.agent.action.motion_calibrate_action
 import maapetit.agent.action.npc_chat
+import maapetit.agent.action.open_meteors
 import maapetit.agent.action.recipe_explore
 import maapetit.agent.action.recipe_hint
 import maapetit.agent.action.shop_bulk_buy
@@ -55,6 +56,7 @@ import maapetit.agent.action.start_game
 import maapetit.agent.action.tree_chopping
 import maapetit.agent.next.wiring.cooking_inventory_scan  # refactored edition (maapetit.agent.next)
 import maapetit.agent.next.wiring.cooking_recipe_scan  # refactored edition (maapetit.agent.next)
+import maapetit.agent.next.wiring.cooking_auto_cook  # refactored edition (maapetit.agent.next)
 import maapetit.agent.recognition.ui_template
 
 

@@ -516,8 +516,9 @@ export const maaService = {
       { kind: 'saved', run: runId, revision, selected });
   },
 
-  async beginManual(instanceId: string): Promise<string> {
-    if (isTauri()) return invoke<string>('maa_begin_manual', { instanceId });
+  async beginManual(instanceId: string, desktopStartup?: boolean): Promise<string> {
+    if (isTauri()) return invoke<string>('maa_begin_manual', { instanceId, desktopStartup });
+    if (desktopStartup) throw new Error('Desktop startup requires the desktop host');
     return apiPost<string>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/begin`, {});
   },
 

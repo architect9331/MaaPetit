@@ -9,6 +9,7 @@
  *
  * 这里只做保守的文本清理，不承诺识别所有敏感信息；发送前的字段白名单仍是第一道防线。
  */
+import { SERVER_CHAN_MAX_PRIVATE } from './credentialPatterns';
 import type { ExternalNotificationConfig } from '@/types/config';
 
 export const NOTIFICATION_NAME_MAX_LENGTH = 64;
@@ -58,7 +59,10 @@ function credentialValue(value: string): string {
   return value.trim().replace(/^(?:Bearer|Basic)\s+/i, '');
 }
 
-export function notificationSecrets(configs: readonly ExternalNotificationConfig[]): string[] {
+export function notificationSecrets(
+  configs: readonly ExternalNotificationConfig[],
+  purpose: 'delivery' | 'feedback' = 'delivery',
+): string[] {
   const secrets = new Set<string>();
   for (const config of configs) {
     if (config.type === 'qqBot') {
@@ -70,11 +74,18 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       continue;
     }
     if (config.type === 'customWebhook') {
+      // 反馈可能包含完整配置或请求片段。普通投递仍允许非敏感头值出现在正文里。
+      if (purpose === 'feedback') {
+        secrets.add(config.url);
+        secrets.add(config.headers);
+        secrets.add(config.body);
+      }
       for (const line of config.headers?.split(/\r?\n/) ?? []) {
         const colon = line.indexOf(':');
         if (colon < 0) continue;
         const name = line.slice(0, colon).trim();
         const value = line.slice(colon + 1).trim();
+        if (purpose === 'feedback') secrets.add(value);
         if (isSensitiveName(name) || CREDENTIAL_VALUE.test(value)) {
           secrets.add(credentialValue(value));
         }
@@ -91,6 +102,12 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       }
     } catch {
       // Invalid or incomplete templates can still be edited in settings.
+    }
+  }
+  if (purpose === 'feedback') {
+    // 配置被序列化后，引号、反斜杠和换行会以转义形式出现。
+    for (const secret of Array.from(secrets)) {
+      if (secret) secrets.add(JSON.stringify(secret).slice(1, -1));
     }
   }
   return Array.from(secrets).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -111,7 +128,7 @@ const SECRET_PATTERNS = [
   /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|auth|cookie|session(?:[_-]?(?:id|token))?|credential|sign(?:ature)?|sig)s?\s*[:=：]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
   /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
   /\b(?:account|user[_-]?name|uid|open[_-]?id|app[_-]?id)\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
-  /\bscx-\d+-[A-Za-z0-9]+\b/gi,
+  SERVER_CHAN_MAX_PRIVATE,
   /(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+/g,
 ];
 

@@ -19,7 +19,15 @@ from maapetit.agent.recognition import ui_template
 
 
 @pytest.fixture
-def channel(monkeypatch):
+def clock(monkeypatch):
+    # A slow scan or a descheduled test worker must not expire the viewer or its marks.
+    clock = Mock(return_value=7.0)
+    monkeypatch.setattr(annotations, "time", SimpleNamespace(monotonic=clock))
+    return clock
+
+
+@pytest.fixture
+def channel(monkeypatch, clock):
     with mmap.mmap(-1, 2048) as shared:
         monkeypatch.setattr(annotations, "_channel", lambda: shared)
         assert annotations.snapshot() == {}
@@ -138,9 +146,7 @@ def test_route_skips_unset_or_duplicate_preview_points(channel, preview):
     assert annotations.snapshot() == {"path": [(640, 450), (640, 240)]}
 
 
-def test_scores_stay_with_their_scan_even_with_identical_timestamps(channel, frame, monkeypatch):
-    monkeypatch.setattr(annotations, "time", SimpleNamespace(monotonic=lambda: 80.0))
-    annotations.snapshot()
+def test_scores_stay_with_their_scan_even_with_identical_timestamps(channel, frame):
     box = (390, 180, 72, 50)
     annotations.publish_frame_boxes(frame, [box], label=Label.OCR, scores=[0.765])
     before = annotations.snapshot()
@@ -158,10 +164,7 @@ def test_scores_stay_with_their_scan_even_with_identical_timestamps(channel, fra
     assert not annotations.snapshot()
 
 
-def test_busy_snapshot_preserves_all_layers_and_expires_them(channel, monkeypatch):
-    clock = Mock(return_value=7.0)
-    monkeypatch.setattr(annotations, "time", SimpleNamespace(monotonic=clock))
-    annotations.snapshot()
+def test_busy_snapshot_preserves_all_layers_and_expires_them(channel, clock):
     spans = []
     for name, (start, columns) in annotations._LAYERS.items():
         size = columns * 4 * annotations._LIMIT
@@ -199,6 +202,10 @@ def test_busy_snapshot_preserves_all_layers_and_expires_them(channel, monkeypatc
     assert "input" not in annotations.snapshot()
     clock.return_value = 7.62
     assert annotations.snapshot() == {"click": [(500, 450)]}
+    clock.return_value = 8.63
+    assert not annotations.listening()
+    annotations.publish("click", [(600, 400)])
+    assert annotations.snapshot() == {}
 
 
 def test_fish_decision_uses_existing_candidates_with_no_synthetic_score(channel, frame):
@@ -297,7 +304,6 @@ def test_shop_fixture_draws_every_slot_with_its_own_score(channel, monkeypatch):
 
     source = read_image(FIXTURE_UNDONATED)
     frame = task_video.cv2.resize(source, (1280, 720))
-    annotations.snapshot()
     slots = gv.detect_grid_slots(frame)
     marks = annotations.snapshot()
     assert len(slots) == len(marks["labels"]) == len(marks["boxes"]) == 32

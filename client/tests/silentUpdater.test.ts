@@ -20,6 +20,7 @@ const fixture = vi.hoisted(() => ({
   suspend: vi.fn(),
   resume: vi.fn(),
   download: vi.fn(),
+  cancel: vi.fn(),
   check: vi.fn(),
   platformCanInstall: true,
   FallbackUpdateError: class extends Error {
@@ -66,6 +67,7 @@ vi.mock('@/services/updateService', async importOriginal => {
     restartApp: fixture.restart,
     saveUpdateCompleteInfo: fixture.save,
     clearPendingUpdateInfo: fixture.clear,
+    cancelDownload: fixture.cancel,
     downloadUpdate: fixture.download,
     getUpdateSavePath: async () => 'cache/update.zip',
     savePendingUpdateInfo: vi.fn(),
@@ -88,6 +90,8 @@ import {
   applyUpdateAndRestart,
   checkForSilentUpdate,
   checkForUpdateNow,
+  switchUpdateChannel,
+  retryUpdateWithCdk,
   hasActionableUpdateAttention,
   scheduleAutoUpdateChecks,
   setAutoTaskLaunchPending,
@@ -139,6 +143,7 @@ beforeEach(() => {
     instances: [],
     projectInterface: { name: 'MaaPetit', version: '0.2.1' },
     mirrorChyanSettings: { autoUpdate: true, channel: 'stable' },
+    setMirrorChyanChannel: (channel: string) => { fixture.state.mirrorChyanSettings = { channel }; },
     proxySettings: {},
     updateInfo: {
       hasUpdate: true,
@@ -156,7 +161,7 @@ beforeEach(() => {
     setDownloadError: vi.fn(),
     setDownloadSavePath: vi.fn(),
     setDownloadProgress: vi.fn(),
-    resetDownloadState: vi.fn(),
+    resetDownloadState: vi.fn(() => { fixture.state.downloadStatus = 'idle'; }),
     setSettingsTargetSection: vi.fn(),
     setCurrentPage: vi.fn(),
   };
@@ -748,6 +753,102 @@ describe('persistent installation recovery state', () => {
     expect(settings).toContain(i18n.t('mirrorChyan.channelStable'));
     expect(settings).toContain(i18n.t('mirrorChyan.channelBeta'));
     expect(settings).not.toContain(`aria-label="${i18n.t('silentUpdate.autoUpdate')}"`);
+  });
+});
+
+describe('update channel changes', () => {
+  const available = {
+    hasUpdate: true,
+    versionName: '0.3.0-beta.3',
+    downloadUrl: 'https://example.invalid/beta.zip',
+    releaseNote: '',
+  };
+  beforeEach(() => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.downloadStatus = 'idle';
+    fixture.state.updateInfo = null;
+    fixture.check.mockReset();
+  });
+
+  it('checks the new channel immediately and ignores a late result from the previous channel', async () => {
+    fixture.state.mirrorChyanSettings.channel = 'beta';
+    const beta = Promise.withResolvers<UpdateInfo>();
+    const stable = { hasUpdate: false, versionName: '0.2.1', releaseNote: '' };
+    fixture.check.mockImplementation(({ channel }) => channel === 'beta' ? beta.promise : stable);
+
+    const previous = checkForSilentUpdate(true);
+    await switchUpdateChannel('stable');
+    beta.resolve(available);
+    await previous;
+
+    expect(fixture.state.updateInfo).toEqual(stable);
+    expect(fixture.download).not.toHaveBeenCalled();
+  });
+
+  it('does not revive an older check on switching back or dismiss the current loading state', async () => {
+    const first = Promise.withResolvers<UpdateInfo>();
+    const latest = Promise.withResolvers<UpdateInfo>();
+    const failed = vi.fn();
+    fixture.check.mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(null)
+      .mockReturnValueOnce(latest.promise);
+
+    const initial = checkForUpdateNow(failed);
+    await switchUpdateChannel('beta');
+    const current = switchUpdateChannel('stable');
+    first.reject(new Error('stale failure'));
+    await initial;
+    expect(failed).not.toHaveBeenCalled();
+    expect(fixture.state.updateCheckLoading).toBe(true);
+    latest.resolve({ hasUpdate: false, versionName: '0.2.1', releaseNote: '' });
+    await current;
+    expect(fixture.state.updateCheckLoading).toBe(false);
+    expect(fixture.state.updateInfo.versionName).toBe('0.2.1');
+  });
+
+  it('coalesces switches during cancellation and checks only the last channel', async () => {
+    fixture.state.downloadStatus = 'downloading';
+    const cancelled = Promise.withResolvers<boolean>();
+    fixture.cancel.mockReturnValueOnce(cancelled.promise);
+    fixture.check.mockResolvedValueOnce({ hasUpdate: false, versionName: '0.2.1', releaseNote: '' });
+    const first = switchUpdateChannel('beta');
+    const last = switchUpdateChannel('stable');
+    expect(fixture.check).not.toHaveBeenCalled();
+    cancelled.resolve(true);
+    await Promise.all([first, last]);
+    expect(fixture.check).toHaveBeenCalledOnce();
+    expect(fixture.check).toHaveBeenCalledWith(expect.objectContaining({ channel: 'stable' }));
+    expect(fixture.state.downloadStatus).toBe('idle');
+  });
+
+  it('keeps a pending CDK lookup from starting an old download after a channel change', async () => {
+    fixture.state.downloadStatus = 'failed';
+    const cdk = Promise.withResolvers<UpdateInfo>();
+    fixture.check.mockReturnValueOnce(cdk.promise).mockResolvedValueOnce(null);
+    const retry = retryUpdateWithCdk();
+    await switchUpdateChannel('beta');
+    cdk.resolve(available);
+    await retry;
+    expect(fixture.state.updateInfo).toBeNull();
+    expect(fixture.download).not.toHaveBeenCalled();
+  });
+
+  it('still reports a current manual failure', async () => {
+    const failed = vi.fn();
+    fixture.check.mockResolvedValueOnce(null);
+    await checkForUpdateNow(failed);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the existing package and channel during installation', async () => {
+    fixture.state.updateInfo = available;
+    fixture.state.installStatus = 'installing';
+    fixture.state.mirrorChyanSettings.channel = 'beta';
+    await switchUpdateChannel('stable');
+    expect(fixture.state.mirrorChyanSettings.channel).toBe('beta');
+    expect(fixture.state.updateInfo).toBe(available);
+    expect(fixture.clear).not.toHaveBeenCalled();
   });
 });
 
