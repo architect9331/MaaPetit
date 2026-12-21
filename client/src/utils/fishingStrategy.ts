@@ -63,7 +63,7 @@ function totals(name: string, samples: Sample[]) {
 
 export type StrategyRow = ReturnType<typeof totals>;
 
-export function compareStrategies(scope: { pond: boolean; samples: Sample[] }, goal: Goal) {
+export function strategyGroups(scope: { pond: boolean; samples: Sample[] }, goal: Goal) {
   const { pond, samples } = scope;
   function rank(key: (s: Sample) => string) {
     const groups = new Map<string, Sample[]>();
@@ -82,19 +82,25 @@ export function compareStrategies(scope: { pond: boolean; samples: Sample[] }, g
   const cast = rank(s => s.cast);
   // Only rank observed pairs. Independent winners can be an untested combination.
   const pair = pond ? rank(s => s.route && s.cast && s.route + ' × ' + s.cast) : cast;
-  const eligible = pair.filter(row => row.ready);
-  const [first, second] = eligible;
-  const winner = second && first[goal] > second[goal] ? first : null;
   const version = rank(s => formatAppVersionTag(s.appVersion));
   const best = samples.reduce((a, b) => {
     const metric = (s: Sample) => goal === 'speed' ? s.cph : s.catchRatePct;
     return metric(b) > metric(a) ? b : a;
   });
   return {
-    route, cast, pair, version, winner, eligible,
+    route, cast, pair, version,
     overall: totals('全部', samples),
     session: totals(best.compactLabel + ' · ' + [best.route, best.cast].filter(Boolean).join(' × '), [best]),
   };
+}
+
+export function compareStrategies(scope: { pond: boolean; samples: Sample[] }, goal: Goal) {
+  const groups = strategyGroups(scope, goal);
+  const { pair } = groups;
+  const eligible = pair.filter(row => row.ready);
+  const [first, second] = eligible;
+  const winner = second && first[goal] > second[goal] ? first : null;
+  return { ...groups, winner, eligible };
 }
 
 const models = { v4: 'v4', v6: 'v6', v7: 'v7', cv: 'CV', v4_fallback_v7: 'v4 → v7', v6_fallback_v7: 'v6 → v7' };

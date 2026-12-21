@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { handbookName } from '@/utils/handbook';
 import { flowerGuide, flowerIsletName, getFlowerDetails, localizeFlowerText, readsFlowerDataText, shopSeedName } from '@/utils/handbookFlowers';
@@ -32,11 +33,12 @@ interface Props {
   onToggle: () => void;
   onFlower: (color: FlowerColorId) => void;
   onSimulate: (recipe: FlowerRecipe) => void;
+  renderHairDye?: (sourceId: string) => ReactNode;
   onNeighbor?: (id: string) => void;
   onStarsea?: (id: string) => void;
 }
 
-export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, onNeighbor, onStarsea }: Props) {
+export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower, onSimulate, renderHairDye, onNeighbor, onStarsea }: Props) {
   const { t, i18n } = useTranslation();
   const details = getFlowerDetails(family, color);
   const familyRecipes = flowerRoutes(family);
@@ -106,7 +108,9 @@ export function FlowerHandbookDetail({ family, color, owned, onToggle, onFlower,
           </div>;
         })}
         {readsChinese && details?.uses.diy.length ? <p className="text-sm">DIY · {details.uses.diy.join(' · ')}</p> : null}
-        <p className="text-sm text-text-secondary">{t('handbook.hairDye')}</p>
+        {(details && renderHairDye?.(details.sourceId)) ?? (
+          <p className="text-sm text-text-secondary">{t('handbook.hairDye')}</p>
+        )}
       </HandbookSection>
       {downstream.length > 0 && <HandbookSection title={t('handbook.downstream')}>
         {downstream.map((recipe) => <div key={recipe.id} className="flex flex-wrap items-center gap-2">

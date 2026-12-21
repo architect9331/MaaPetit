@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
+import { SnowfallOverlay } from '@/components/SnowfallOverlay';
+import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { ConnectionLostOverlay } from '@/components/app/ConnectionLostOverlay';
 import { WebUIBetaBanner } from '@/components/app/WebUIBetaBanner';
 import { TitleBar } from '@/components/TitleBar';
@@ -73,6 +75,9 @@ export function DesktopAppShell({
   const { t } = useTranslation();
   const currentPage = useAppStore((s) => s.currentPage);
   const interfaceMotionEnabled = useAppStore((s) => s.interfaceMotionEnabled);
+  const winterSnowEnabled = useAppStore((s) => s.winterSnowEnabled);
+  const inSeason = useWinterSnowSeason();
+  const snow = inSeason && winterSnowEnabled;
   const setCurrentPage = useAppStore((s) => s.setCurrentPage);
   const rawDialogueHotkey = useAppStore((s) => s.hotkeys?.toggleDialogue || 'F9');
 
@@ -227,11 +232,13 @@ export function DesktopAppShell({
 
   return (
     <div
+      data-winter-sky={snow && !backgroundImageDataUrl ? true : undefined}
       data-window-platform={isTauri() ? detectPlatform() : undefined}
-      className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
+      className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl || snow ? 'has-background-image' : ''}`}
     >
       <div className={`${currentPage === 'aggregator' ? 'min-w-0' : 'min-w-[375px] md:min-w-0'} w-full flex-1 min-h-0 flex flex-col relative`}>
         <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} onError={onBackgroundError}>
+          {snow && <SnowfallOverlay animate={interfaceMotionEnabled} wallpaper={!!backgroundImageDataUrl} />}
 
         <ConnectionLostOverlay />
 

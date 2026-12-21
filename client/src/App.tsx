@@ -8,6 +8,7 @@ import { getInterfaceLangKey } from '@/i18n';
 import { resolveThemeMode } from '@/themes';
 import { Toaster } from 'sonner';
 import { LoadingScreen } from '@/components/app';
+import { FishingOverlaySyncBridge } from '@/hooks/useFishingOverlaySync';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
 import { SETUP_VERSION, useAppBindings } from '@/hooks/app/useAppBindings';
@@ -212,6 +213,7 @@ function App() {
       )}
 
       <RadiantCatchAurora />
+      <FishingOverlaySyncBridge ready={loadingState === 'success'} />
       <DebugOverlaySyncBridge ready={loadingState === 'success'} />
     </>
   );

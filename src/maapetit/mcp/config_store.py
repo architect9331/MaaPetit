@@ -166,8 +166,12 @@ def save_config(config):
     _remove_legacy_webhooks(previous)
     _prepare_backup(previous)
     backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
-    for old in sorted(mcp.BACKUPS.glob("mxu-MaaPetit-*.json"))[:-mcp.MAX_BACKUPS]:
-        old.unlink(missing_ok=True)
+    # Same-second suffixes are random. Reserve the current rollback even if the clock went back.
+    history = [p for p in mcp.BACKUPS.glob("mxu-MaaPetit-*.json") if p != backup]
+    if len(history) >= mcp.MAX_BACKUPS:
+        history.sort(key=lambda p: (p.lstat().st_mtime_ns, p.name), reverse=True)
+        for old in history[mcp.MAX_BACKUPS - 1:]:
+            old.unlink(missing_ok=True)
     handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:

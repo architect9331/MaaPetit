@@ -781,6 +781,36 @@ fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Resul
     }))
 }
 
+// read_account_summary can migrate legacy ledgers. Island refreshes must
+// never modify a file, even when only sorting accounts by activity.
+fn island_stamp(path: &Path) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, String> {
+    #[derive(serde::Deserialize)]
+    struct Stamp {
+        #[serde(default)]
+        updated_at: Option<String>,
+    }
+    Ok(read_json_with(path, |text| serde_json::from_str::<Stamp>(text))?
+        .and_then(|s| s.updated_at)
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()))
+}
+
+/// Newest first, without opening a session for cleanup or writing its ledger.
+pub fn island_fishing_keys() -> Result<Vec<String>, String> {
+    let root = get_app_data_dir()?;
+    if !super::account_state::multi_account_stats_enabled_in(&root) {
+        return Ok(vec!["default".into()]);
+    }
+    let mut entries = Vec::new();
+    for key in collect_stats_keys(&root) {
+        let path = stats_file_path(&root, &key)?;
+        if let Ok(time) = island_stamp(&path) {
+            entries.push((std::cmp::Reverse(time), key == "default", key));
+        }
+    }
+    entries.sort();
+    Ok(entries.into_iter().map(|(_, _, key)| key).collect())
+}
+
 pub fn build_fishing_stats_readonly(account_key: &str) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     build_fishing_stats_readonly_in_root(&root, account_key)
@@ -985,6 +1015,19 @@ mod tests {
         assert_eq!(sessions[0]["status"], "completed");
         assert_eq!(sessions[1]["status"], "running");
         assert!(sessions[1]["ended_at"].is_null());
+    }
+
+    #[test]
+    fn island_sort_and_read_never_migrate_a_legacy_ledger() {
+        let root = make_temp_root("island-readonly");
+        let path = stats_file_path(&root, "default").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = r#"{"schema_version":1,"updated_at":"2026-12-20T14:00:00+08:00","days":{}}"#;
+        std::fs::write(&path, original).unwrap();
+        assert!(island_stamp(&path).unwrap().is_some());
+        build_fishing_stats_readonly_in_root(&root, "default").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_file(path).unwrap();
     }
 
     fn make_temp_root(tag: &str) -> PathBuf {

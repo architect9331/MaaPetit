@@ -1,4 +1,5 @@
 mod commands;
+mod island_trace;
 mod debug_export;
 #[cfg(windows)]
 mod desktop_notification;
@@ -28,6 +29,17 @@ struct TauriEventSink(tauri::AppHandle);
 
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
+        #[cfg(windows)]
+        if let maapetit_maa::CoreEvent::HarvestSessionCommitted(payload) = event {
+            commands::overlay::island::resident::commit(payload);
+        }
+        #[cfg(windows)]
+        if matches!(event, maapetit_maa::CoreEvent::FishingCommitHint { .. }
+            | maapetit_maa::CoreEvent::FishingStatsChanged
+            | maapetit_maa::CoreEvent::HarvestSessionCommitted(_))
+        {
+            commands::overlay::island::feed::REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         if let maapetit_maa::CoreEvent::StateChanged { instance_id, kind } = event {
             if let (Some(video), Some(maa)) = (
                 self.0.try_state::<commands::task_video::VideoHub>(),
@@ -262,6 +274,9 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
+            if maapetit_maa::island_trace::start(&maapetit_storage::get_logs_dir()).is_err() {
+                log::warn!("Could not start island diagnostics");
+            }
             debug_incidents::start(data_dir.join("debug-island-errors"));
             commands::overlay::diagnostics(app.handle(), true);
             // Elevation launches before shutdown (UAC can fail). Tauri relaunches
@@ -506,6 +521,9 @@ pub fn run() {
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
 
+                if maapetit_maa::island_trace::enabled() {
+                    builder = builder.initialization_script(island_trace::INIT);
+                }
                 // 把会话类型（X11 / Wayland）在页面脚本执行前注入前端。
                 // 前端据此判断全局快捷键等 X11-only 能力是否可靠 —— 这类信息不能靠 UA 推断。
                 if let Some(session_json) = session_marker_json() {
@@ -610,6 +628,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 commands::overlay::diagnostics(app_handle, false);
                 commands::system::cleanup_before_exit(app_handle);
+                maapetit_maa::island_trace::shutdown();
             }
         });
 }
