@@ -38,7 +38,8 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent.stamina import engine as food_mod
 from maapetit.agent.game_keys import GameKeys
-from maapetit.agent.food_vision import FoodStatus, perform_safe_eat
+from maapetit.agent.stamina.engine import perform_safe_eat
+from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, MAP_HEADER_ROI, MAP_TABS_ROI, VK_M, _is_map_open

@@ -2425,50 +2425,6 @@ def make_idle_hud_ready_fn(vision: FishingVisionProtocol) -> Callable[[Frame], b
     return lambda frame: is_idle_hud(vision, frame)
 
 
-def make_pre_eat_ready_fn(
-    vision: FishingVisionProtocol,
-    *,
-    dialogue_detector: DialogueDetectorProtocol | None = None,
-    on_blocked: Callable[[str], None] | None = None,
-    check_map: bool = True,
-    check_call_popup: bool = True,
-) -> Callable[[Frame], bool] | None:
-    """构造按 `Z` 进食前的零 OCR 空闲检查器（`<0.3ms`），确认未在使用工具且无界面/弹窗遮挡。
-
-    当既无模板也关闭了所有检查项时安全退化为 `None`。
-    """
-    has_hud_tpl = bool(vision.tool_tab_ready or vision.rod_action_ready)
-    if not (has_hud_tpl or dialogue_detector is not None or check_map or check_call_popup):
-        return None
-
-    def blocked(kind: str) -> bool:
-        if on_blocked is not None:
-            on_blocked(kind)
-        return False
-
-    def _ready(frame: Frame) -> bool:
-        if has_hud_tpl:
-            if not is_idle_hud(vision, frame):
-                return blocked("tool")
-            if is_cast_line_active(vision, frame):
-                return blocked("tool")
-            # 即使 Tab 徽章尚未完全淡出，若钓竿图标已切入激活槽位（瞄准/抛竿瞬间），同样禁止按 Z。
-            if vision.rod_action_ready and vision.is_fishing_rod_active(frame):
-                return blocked("tool")
-        if check_map and is_map_overlay_frame(frame):
-            return blocked("overlay")
-        if check_call_popup and (
-            detect_incoming_call_popup(frame) is not None
-            or has_fishing_blocking_popup_cue(frame)
-        ):
-            return blocked("overlay")
-        if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
-            return blocked("overlay")
-        return True
-
-    return _ready
-
-
 def is_cast_line_active(vision: FishingVisionProtocol, frame: Frame) -> bool:
     """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
     if is_idle_hud(vision, frame):

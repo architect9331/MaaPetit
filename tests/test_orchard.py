@@ -11,7 +11,7 @@ import pytest
 
 from maapetit.agent.action import tree_chopping_orchard as action
 from maapetit.agent.action.tree_chopping_orchard import Controller, Options, run_orchard
-from maapetit.agent.food_vision import FoodStatus
+from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_view import REFERENCE_VIEWPORT, GameViewport
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
