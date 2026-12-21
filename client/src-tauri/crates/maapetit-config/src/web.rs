@@ -267,7 +267,7 @@ fn merge_options(
 /// Normalize Bot command authorization keys before projecting or saving,
 /// preserving legacy `qqCommands` booleans and stripping non-boolean values.
 fn delivery_view(delivery: &Value) -> Value {
-    let mut view = select(delivery, DELIVERY);
+    let mut view = select(delivery, crate::channel_fields::DELIVERY_FIELDS);
     if view.get("botCommands").and_then(Value::as_bool).is_none() {
         // A malformed/null new key falls back to the legacy boolean instead of
         // leaving a non-boolean value in the browser projection.
@@ -295,7 +295,19 @@ fn notification_inputs<'a>(
     let mut ids = HashSet::new();
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
-    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+    let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
+    for (index, item) in items.iter().enumerate() {
+        // A placeholder carries no editable data. Only the checked host
+        // revision can supply its contents when the channels are merged.
+        if item.is_null() {
+            if !saved
+                .get(index)
+                .is_some_and(crate::future_channels::hidden_slot)
+            {
+                return Err(Invalid("无效的通知渠道占位"));
+            }
+            continue;
+        }
         let old = if let Some(slot) = item.get("legacyChannelIndex") {
             let index = slot
                 .as_u64()
@@ -384,20 +396,6 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     Ok(json!({"delivery": delivery,"configs":channels}))
 }
 
-/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
-const DELIVERY: &[&str] = &[
-    "enable",
-    "sendWhenComplete",
-    "sendWhenError",
-    "sendWhenStopped",
-    "sendOnRadiantCatch",
-    "radiantWhale",
-    "detailLevel",
-    "includeFishingStats",
-    "botCommands",
-    "botControl",
-];
-
 fn canonical_task_name(v: &Value) -> Option<&str> {
     match v.as_str() {
         Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
@@ -453,7 +451,18 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| select(v, &["id", "type", "enabled", "format"]))
+                .enumerate()
+                .map(|(index, channel)| {
+                    if crate::future_channels::hidden_slot(channel) {
+                        return Null;
+                    }
+                    let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel.get("id").is_none() || channel["id"] == "" {
+                        visible["id"] = json!("");
+                        visible["legacyChannelIndex"] = json!(index);
+                    }
+                    visible
+                })
                 .collect();
             view["settings"]["externalNotification"] =
                 json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});
@@ -693,7 +702,7 @@ mod tests {
     fn delivery_projection_keeps_bot_command_switch() {
         let delivery = select(
             &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
-            DELIVERY,
+            crate::channel_fields::DELIVERY_FIELDS,
         );
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());

@@ -265,6 +265,7 @@ export default {
     historyTitle: "전송 기록",
     historyAutomatic: "자동 알림",
     historyEmpty: "전송 기록이 없습니다.",
+    historyStale: "새로 고침에 실패하여 마지막으로 불러온 전송 기록을 표시합니다.",
     historyUnavailable: "전송 기록을 불러올 수 없습니다.",
     historyPending: "응답 대기 중",
     historyOtherChannel: "기타 채널",

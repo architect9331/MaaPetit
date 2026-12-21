@@ -1,3 +1,4 @@
+import { reportLanguage } from '@/services/reportPreview';
 import { command } from '@/services/hostClient';
 import { automaticWeixin, currentWeixin, trackWeixinDelivery } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
@@ -121,6 +122,6 @@ async function testChannel(config: { id: string; type: string }, locale?: string
   const attempt = useAppStore.getState().notificationDeliveryHistory.manual.get(testKey(config));
   if (attempt && (!attempt.result || performance.now() - attempt.started < TEST_CLICK_WINDOW_MS)) return;
   return deliver([config], 'test', async () => [
-    await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config, locale }),
+    await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config, locale: reportLanguage(locale) }),
   ]);
 }

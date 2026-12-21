@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
         | {
             ok: boolean;
             lockedSecrets?: unknown[];
+            notificationChannelSlots?: number[];
             storeError?: string | null;
             errorKind?: string;
             errorMessage?: string;
@@ -98,6 +99,7 @@ import {
   useAppStore,
 } from '@/stores/appStore';
 import { pinnedOpacity, type MxuConfig } from '@/types/config';
+import { makeLegacyChannelId } from '@/utils/lockedSecrets';
 import type { ProjectInterface } from '@/types/interface';
 import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
@@ -994,6 +996,34 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(saveCount).toBe(2);
     const last = h.saved[h.saved.length - 1].config as { settings: { theme: string } };
     expect(last.settings.theme).toBe('light');
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it.each([true, false])('uses committed slots across two filtered saves (desktop=%s)', async desktop => {
+    setTauriEnv(desktop);
+    const initial = makeConfig();
+    initial.settings.externalNotification = {
+      delivery: { enable: true },
+      configs: [null, { type: 'customWebhook', id: 'remove' }, { type: 'customWebhook', id: '' }],
+    } as unknown as NonNullable<MxuConfig['settings']['externalNotification']>;
+    useAppStore.getState().importConfig(initial);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    const uploaded: number[] = [];
+    h.saveImpl = async (_, config) => {
+      const { externalNotification } = config.settings as {
+        externalNotification: { configs: Array<{ legacyChannelIndex: number }> };
+      };
+      uploaded.push(externalNotification.configs[0].legacyChannelIndex);
+      return { ok: true, lockedSecrets: [], notificationChannelSlots: [1] };
+    };
+    useAppStore.getState().removeExternalNotificationConfig('remove');
+    await flushSaveConfigAsync();
+    expect(useAppStore.getState().externalNotification.configs[0].id).toBe(makeLegacyChannelId(1));
+    expect(hasPendingConfigSave()).toBe(false);
+    useAppStore.getState().setExternalNotificationDelivery({ sendWhenError: false });
+    await flushSaveConfigAsync();
+    expect(uploaded).toEqual([2, 1]);
+    expect(useAppStore.getState().externalNotification.configs[0].id).toBe(makeLegacyChannelId(1));
     expect(hasPendingConfigSave()).toBe(false);
   });
 

@@ -18,8 +18,12 @@ const pages: TocItem[] = [
   { id: 'feedback', group: 'support', labelKey: 'feedback.title' },
   { id: 'about', group: 'support', labelKey: 'about.title' },
 ];
-export function settingsPages(desktop: boolean, updates: boolean) {
-  return pages.filter(({ id }) => (desktop || id !== 'overlays') && (updates || id !== 'update'));
+/**
+ * `hostOverlays`: the host draws an overlay the WebUI can set up too (the UID cover, on a
+ * Windows host), so the Overlays page shows in the WebUI, the desktop-only ones veiled.
+ */
+export function settingsPages(desktop: boolean, updates: boolean, hostOverlays = false) {
+  return pages.filter(({ id }) => (desktop || hostOverlays || id !== 'overlays') && (updates || id !== 'update'));
 }
 type Target = { section: string; anchor?: string };
 const legacy = new Map<string, Target>([

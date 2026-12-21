@@ -265,6 +265,7 @@ export default {
     historyTitle: "投遞記錄",
     historyAutomatic: "自動通知",
     historyEmpty: "暫無投遞記錄。",
+    historyStale: "重新整理失敗，目前顯示上次讀取的投遞記錄。",
     historyUnavailable: "暫時無法讀取投遞記錄。",
     historyPending: "等待回覆",
     historyOtherChannel: "其他管道",

@@ -635,7 +635,26 @@ pub async fn unattended(
 ) {
     super::apply_capture_settings(&config);
     #[cfg(windows)]
-    maa.watch_uid_mask(&config);
+    {
+        maa.watch_uid_mask(&config);
+        // A change of the settings (from the desktop or the LAN WebUI) reaches the UID cover at
+        // once, so it never polls the switch while off.
+        let mut changes = events.subscribe();
+        let cover = Arc::downgrade(&maa);
+        tokio::spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match changes.recv().await {
+                    Ok(maa::CoreEvent::ConfigChanged { .. }) | Err(RecvError::Lagged(_)) => {
+                        let Some(cover) = cover.upgrade() else { break };
+                        cover.wake_uid_mask();
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
     let runner = Runner {
         config: config.clone(),
         maa,

@@ -265,6 +265,7 @@ export default {
     historyTitle: "配信履歴",
     historyAutomatic: "自動通知",
     historyEmpty: "配信履歴はまだありません。",
+    historyStale: "更新できなかったため、前回取得した配信履歴を表示しています。",
     historyUnavailable: "配信履歴を読み込めません。",
     historyPending: "結果待ち",
     historyOtherChannel: "その他のチャネル",

@@ -265,6 +265,7 @@ export default {
     historyTitle: "Delivery history",
     historyAutomatic: "Automatic notifications",
     historyEmpty: "No delivery records yet.",
+    historyStale: "Could not refresh delivery history. Showing the last available results.",
     historyUnavailable: "Delivery history is unavailable.",
     historyPending: "Waiting for a receipt",
     historyOtherChannel: "Other channel",

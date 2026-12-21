@@ -2,6 +2,7 @@
 mod app_config;
 mod channel_fields;
 mod error;
+mod future_channels;
 mod keychain;
 mod redact;
 pub use error::CommitError;

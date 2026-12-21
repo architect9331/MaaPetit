@@ -147,7 +147,13 @@ async function reconcile() {
     : undefined;
   // 切换控制器/GameScope 实例/Portal 时必须重连，不能只比较辅助开关。
   // 由宿主管理的选项无需重启常驻辅助。
-  const { TaskKeepAwake: _keepAwake, TaskUidMask: _uidMask, ...assistOptions } = state.globalOptionValues;
+  const {
+    TaskKeepAwake: _keepAwake,
+    TaskUidMask: _uidMask,
+    TaskUidMaskStyle: _uidMaskStyle,
+    TaskUidMaskColor: _uidMaskColor,
+    ...assistOptions
+  } = state.globalOptionValues;
   const signature = JSON.stringify([
     agentExplorationFeatures.map(({ key }) => settings[key]),
     assistOptions,
