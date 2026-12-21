@@ -196,7 +196,7 @@ textarea.mp-input {
 /* Layer neutral hover over the control's fill, including selected and translucent controls. */
 :is(
   .mp-btn:not(.mp-btn-primary, .mp-btn-ghost, .mp-btn-danger, .mp-btn-warn),
-  .mp-icon-btn, .mp-select-trigger, .mp-sidebar-toggle, button.mp-btn-selected, .mp-hover-overlay
+  .mp-icon-btn, .mp-select-trigger, button.mp-btn-selected, .mp-hover-overlay
 ):hover:not(:disabled, [aria-disabled="true"]),
 button:enabled:hover > .mp-switch-track,
 input:enabled + .mp-switch-track:hover {
@@ -1581,17 +1581,13 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-border-strong);
 }
 
-/* 导航栏收起/展开过渡：导轨宽度与骑在接缝上的收起按钮按同一曲线插值，展开态内容与
-   收起态标记反向交错淡入淡出，避免两种标记同时出现在画面上。作用域由外层 mp-nav-shell
-   上的 data-nav-collapsed 提供，导航栏与状态栏因此共用同一套节奏。
-   接缝按钮不做自身的方向切换动画，点击后只跟着导轨右边界移动；它的表面取自
-   --mp-rail-surface，与导轨当前可见填充同源。
+/* 导航栏收起/展开过渡：导轨宽度按同一曲线插值，展开态内容与收起态标记反向交错淡入淡出，
+   避免两种标记同时出现在画面上。作用域由外层 mp-nav-shell 上的 data-nav-collapsed 提供，
+   导航栏与状态栏因此共用同一套节奏。收起/展开按钮本身是导轨内的一条常规行，随导轨一起
+   插值，不需要额外的表面或可见性规则。
    这些规则全部写在 @layer components 里，调用方不要再叠加 px-* / gap-* / transition-*
    等 utilities，否则同名的 transition 简写会把这里的插值覆盖掉。 */
 .mp-nav-rail {
-  /* 导轨可见表面：默认就是导航栏自身的 chrome 填充。壁纸模式与系统毛玻璃模式会在
-     更具体的规则里覆盖这个变量，让骑在接缝上的收起按钮始终与导轨同色。 */
-  --mp-rail-surface: var(--color-bg-chrome);
   transition: width var(--mp-rail-duration) var(--mp-ease);
 }
 .mp-sidebar-content {
@@ -1690,57 +1686,6 @@ html.dark .mp-conn-pill-connecting {
 html[data-mp-motion='off']
   :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-conn) {
   transition: none !important;
-}
-
-/* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
-/* Keep the centered collapse control clear of the header's drag region. */
-.mp-sidebar-toggle-zone {
-  position: absolute;
-  inset-block: var(--mp-header-height, 56px);
-  left: 100%;
-  width: 12px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-}
-.mp-sidebar-toggle {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 20px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--color-border-chrome);
-  border-left: 0;
-  border-radius: 0 6px 6px 0;
-  /* Read as part of the rail, not as a raised chip: reuse the rail's own surface token
-     (see .mp-nav-rail) and skip the control shadow the seam never had. */
-  background: var(--mp-rail-surface);
-  color: var(--color-text-secondary);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms var(--mp-ease), color 120ms var(--mp-ease),
-    background-color 120ms var(--mp-ease);
-}
-/* data-pinned keeps the handle visible while the rail slides under it after a click,
-   so it never disappears mid-transition when the pointer leaves the 12px seam zone. */
-.mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
-.mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle,
-.mp-sidebar-toggle[data-pinned='true'] {
-  opacity: 1;
-  pointer-events: auto;
-}
-.mp-sidebar-toggle:hover:not(:disabled) {
-  color: var(--color-text-primary);
-}
-@media (any-hover: none) {
-  .mp-sidebar-toggle {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 .mp-dex-card {
@@ -2912,8 +2857,7 @@ html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has
 }
 
 html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp-nav-rail {
-  --mp-rail-surface: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
-  background-color: var(--mp-rail-surface);
+  background-color: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
 }
 
 /* Keep text legible when macOS vibrancy and the app use opposite appearances. */

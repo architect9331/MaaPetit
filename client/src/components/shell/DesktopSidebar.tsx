@@ -1,5 +1,5 @@
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -76,31 +76,6 @@ const RAIL_ICON = 'w-[18px] h-[18px] shrink-0';
 const RAIL_GLYPH = 'w-[17px] h-[17px] shrink-0';
 const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
 
-const DEFAULT_RAIL_DURATION_MS = 240;
-
-function parseDurationMs(raw: string): number | null {
-  const value = Number.parseFloat(raw);
-  if (!Number.isFinite(value) || value < 0) return null;
-  if (raw.endsWith('ms')) return value;
-  if (raw.endsWith('s')) return value * 1000;
-  return null;
-}
-
-/**
- * 接缝按钮要在导轨滑行期间保持可见，因此需要知道宽度插值实际有多长。时长取自导轨
- * 上真正生效的 transition-duration：关闭「界面轻动效」或系统减少动态效果时它是 0，
- * 此时按钮根本不会滑行，也就不需要钉住。
- */
-function railTransitionMs(element: HTMLElement | null): number {
-  if (!element) return DEFAULT_RAIL_DURATION_MS;
-  const durations = getComputedStyle(element).transitionDuration
-    .split(',')
-    .map((part) => parseDurationMs(part.trim()))
-    .filter((value): value is number => value !== null);
-  if (durations.length === 0) return DEFAULT_RAIL_DURATION_MS;
-  return Math.max(...durations);
-}
-
 /**
  * 导航分组标题：展开时显示文字，收起为图标栏时退化为一条居中细横线。两层标记同时常驻，
  * 由 `.mp-nav-fade` / `.mp-nav-fade-collapsed` 交错淡入淡出，切换时不会闪烁或跳高。
@@ -133,24 +108,6 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   } = useShell();
   const asideRef = useRef<HTMLElement>(null);
   const tauriRuntime = isTauri();
-  // 点击接缝按钮后，指针会随着导轨收窄落到主内容区；在这段插值结束前把按钮钉住可见，
-  // 避免它在滑行途中淡出，结束后再回到按需显示。
-  const [handlePinned, setHandlePinned] = useState(false);
-  const pinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (pinTimerRef.current !== null) clearTimeout(pinTimerRef.current);
-  }, []);
-
-  const toggleCollapsed = () => {
-    setHandlePinned(true);
-    if (pinTimerRef.current !== null) clearTimeout(pinTimerRef.current);
-    pinTimerRef.current = setTimeout(() => {
-      pinTimerRef.current = null;
-      setHandlePinned(false);
-    }, railTransitionMs(asideRef.current));
-    toggleSidebarCollapsed();
-  };
 
   const {
     currentPage,
@@ -416,6 +373,43 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           />
           <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
         </button>
+        {/* 收起/展开就是一条常规导轨行：和设置行共用 mp-nav-row 的行高与内边距，
+            因此它天然长在导航栏表面上，材质、宽度插值和图标对齐都不需要额外规则。 */}
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          aria-label={
+            collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')
+          }
+          aria-expanded={!collapsed}
+          aria-controls="desktop-sidebar"
+          data-mp-tooltip={
+            collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')
+          }
+          data-testid="sidebar-collapse-toggle"
+          data-mp-no-press
+          className={clsx(
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
+            'relative z-[1]',
+            'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+          )}
+        >
+          {collapsed ? (
+            <PanelLeftOpen className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <span className={RAIL_LABEL}>
+            {collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')}
+          </span>
+        </button>
       </div>
     </>
   );
@@ -442,38 +436,6 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           traverseOrdered
         />
         {sidebarBody()}
-      </div>
-
-      <div className="mp-sidebar-toggle-zone">
-        {/* data-mp-no-press：接缝按钮自己跟随导轨宽度插值移动，不参与点击波纹与缩放回弹
-            （波纹按点击瞬间的位置挂在 body 上，导轨一滑就会留在原位）。 */}
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          aria-label={
-            !collapsed
-              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
-              : t('redesign.nav.expandSidebar', '展开侧边栏')
-          }
-          aria-expanded={!collapsed}
-          aria-controls="desktop-sidebar"
-          data-mp-tooltip={
-            !collapsed
-              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
-              : t('redesign.nav.expandSidebar', '展开侧边栏')
-          }
-          data-testid="sidebar-collapse-toggle"
-          data-pinned={handlePinned || undefined}
-          data-mp-no-press
-          className="mp-sidebar-toggle"
-        >
-          {/* 单个图标按状态直接切换：导轨插值期间不再交叉淡入，按钮只有位移没有自身动画。 */}
-          {collapsed ? (
-            <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
-          ) : (
-            <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
-          )}
-        </button>
       </div>
     </aside>
   );
