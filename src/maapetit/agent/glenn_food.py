@@ -34,13 +34,20 @@ def require(condition: object, message: str) -> None:
         raise Unreadable(message)
 
 
-def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame:
+def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
+    """Return only an observed match. A stalled stream is never a new page."""
     deadline = monotonic() + timeout
-    frame = rt.capture()
-    while monotonic() < deadline:
-        if ready(frame) or rt.stopped:
-            break
+    while not rt.stopped and monotonic() < deadline:
         frame = rt.capture()
+        if ready(frame):
+            return frame
+    return None
+
+
+def require_frame(rt: ShopView, ready: Callable[[Frame], bool], message: str) -> Frame:
+    frame = wait_frame(rt, ready)
+    if frame is None:
+        raise Unreadable(message)
     return frame
 
 
@@ -115,9 +122,7 @@ def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
             return len(coins) >= remaining and 433 <= coins[-1][0] <= 437
         return len(coins) == 14 and 1 <= coins[0][0] - previous_y <= 4
 
-    frame = wait_frame(rt, arrived)
-    require(arrived(frame), "逐份列表未能确认翻页")
-    return frame
+    return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
 
 def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]]:
@@ -163,8 +168,7 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
             require(rt.move(cell.x, cell.y - 49), "定位料理失败")
             rt.sleep(0.03)
             require(safe_click(rt, cell.x, cell.y - 49, post_delay=0.03), "调整勾选失败")
-        frame = wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), 0.18)
-        if all(checked(frame, c) == wanted for c, wanted in cells):
+        if wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), 0.18) is not None:
             return
     raise Unreadable("个别份数未按方案勾选")
 
@@ -406,8 +410,7 @@ def clear_slot(rt: ShopView, slot: GridSlot) -> None:
         return
     for _ in range(2):
         require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
-        frame = wait_frame(rt, lambda img: not selected(img, slot), 0.32)
-        if not selected(frame, slot):
+        if wait_frame(rt, lambda img: not selected(img, slot), 0.32) is not None:
             return
     raise Unreadable("无法确认已取消勾选")
 
@@ -459,16 +462,19 @@ def pick_servings(
         first_y = 301 if count <= 14 else 294
         return len(coins) >= min(count, 14) and abs(coins[0][0] - first_y) <= 1
 
-    popup = wait_frame(rt, ready)
     confirm = False
     try:
-        require(ready(popup), "未打开逐份选择")
+        popup = require_frame(rt, ready, "未打开逐份选择")
         if reduced_to_one and count > 14:
             # The picker opens at the first checked serving, now the last row.
             wheel(rt, 641, 329, 3 * ((count + 13) // 14))
-            popup = wait_frame(rt, lambda img: bool(rows := price_coins(img)) and 293 <= rows[0][0] <= 295)
-            coins = price_coins(popup)
-            require(len(coins) == 14 and 293 <= coins[0][0] <= 295, "逐份列表未回到顶部")
+
+            def at_top(img: Frame) -> bool:
+                # Scrolling back to the top clamps seven pixels lower than opening there.
+                coins = price_coins(img)
+                return len(coins) == 14 and 300 <= coins[0][0] <= 301
+
+            popup = require_frame(rt, at_top, "逐份列表未回到顶部")
         prices = servings(rt, popup, count, total, keep, expected, cache)
         confirm = bool(keep)
     finally:
@@ -476,8 +482,7 @@ def pick_servings(
             if picker_open(rt.capture()):
                 require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
             rt.panel = "shop"
-            frame = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
-            require(not picker_open(frame) and selected(frame, slot), "逐份选择未关闭")
+            require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
             rt.picker_closed = True
     return prices
 
@@ -498,23 +503,24 @@ def inspect(
         # icon starts enlarging as soon as the grid receives hover events.
         rt.picker_closed = False
         x, y = slot.cx, slot.cy
-        icon = before[y-25:y+25, x-25:x+25]
+        icon = before[y - 25 : y + 25, x - 25 : x + 25]
         require(rt.move(x, y), "定位背包格子失败")
-        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y-25:y+25, x-25:x+25]).mean() > 1.5, 0.3)
+        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
     for _ in range(2):
         require(safe_click(rt, slot.cx, slot.cy, post_delay=0), "选中失败")
         frame = wait_frame(rt, lambda img: selected(img, slot), 0.32)
-        if selected(frame, slot):
+        if frame is not None:
             break
     else:
         raise Unreadable("无法确认选中状态")
-    if not cursor or not cursor.previous:
-        frame = wait_frame(rt, lambda img: img[224, 587, 1] > 170)
     retain = False
     try:
+        opening = not cursor or not cursor.previous
         if cursor:
             cursor.clear(rt)
             cursor.previous = slot
+        if opening:
+            frame = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
         hits = sorted(
             rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
         )
@@ -560,6 +566,5 @@ def inspect(
         return Dish(index, name, stamina, buff, perfect, prices)
     finally:
         if not retain and not rt.stopped and cursor is None and rt.panel == "shop":
-            current = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
-            require(not picker_open(current) and selected(current, slot), "请检查待售列表")
+            require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "请检查待售列表")
             clear_slot(rt, slot)

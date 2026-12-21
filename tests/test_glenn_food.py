@@ -112,10 +112,10 @@ def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
         patch.object(food, "price_rows", return_value=cells),
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "price_coins", return_value=stale),
-        patch.object(food, "wait_frame", return_value=MagicMock()),
+        patch.object(food, "monotonic", side_effect=[0, 0.1, 1]),
         pytest.raises(Unreadable, match="翻页"),
     ):
-        servings(MagicMock(), MagicMock(), 28, 896)
+        servings(MagicMock(stopped=False), MagicMock(), 28, 896)
 
 
 @pytest.mark.parametrize(("remaining", "before", "after"), [(15, 294, 296), (14, 294, 330), (1, 308, 330)])
