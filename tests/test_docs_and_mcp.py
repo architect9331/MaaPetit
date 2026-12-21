@@ -454,19 +454,28 @@ class McpReadManualTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": "", "MAAPETIT_DEV_HOME": str(target)}, clear=False):
                 self.assertEqual(app_root(), target)
 
-    def test_legacy_mcp_shim_warns_on_stderr_without_polluting_stdout(self):
+    def test_mcp_help_uses_utf8_and_keeps_the_legacy_warning_on_stderr(self):
+        import os
         import subprocess
         import sys
 
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "ai" / "mcp_server.py"), "--help"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertIn("deprecated", result.stderr.lower())
-        self.assertIn("python -m maapetit.mcp", result.stderr)
-        self.assertNotIn("deprecated", result.stdout.lower())
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                entry = [str(ROOT / "ai" / "mcp_server.py")] if legacy else ["-m", "maapetit.mcp"]
+                result = subprocess.run(
+                    [sys.executable, *entry, "--help"], cwd=ROOT,
+                    env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                    capture_output=True, encoding="utf-8", timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--allow-write", result.stdout)
+                self.assertIn("只读", result.stdout)
+                self.assertNotIn("deprecated", result.stdout.lower())
+                if legacy:
+                    self.assertIn("deprecated", result.stderr.lower())
+                    self.assertIn("python -m maapetit.mcp", result.stderr)
+                else:
+                    self.assertNotIn("deprecated", result.stderr.lower())
 
 
 
