@@ -143,6 +143,115 @@ def _fake_request_factory(calls, catalog_valid):
     return request_json
 
 
+class ShopPublishStateTests(unittest.TestCase):
+    """Exercise overlapping requests through the public entry point, without a live service."""
+
+    before = _ms(2026, 12, 15, 5, 59)
+    after = _ms(2026, 12, 15, 6)
+    existing = b'{"clientToken":"existing-client-token"}'
+
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.json"
+
+    def publish(self, items, request, *, when=before, stop_check=None):
+        return publish_shop_items(
+            items, star_code="TEST1234", catalog_check=False, state_path=self.path,
+            request_json=request, now_ms=when, stop_check=stop_check,
+        )
+
+    def test_overlapping_first_publish_cannot_create_a_second_client_identity(self):
+        sent = []
+
+        def post(method, url, body):
+            sent.append(body["authorClientToken"])
+            name = body["itemNames"][0]
+            if name == "A":
+                with self.assertRaises(AggregatorPublishError):
+                    self.publish(["B"], post)
+                self.assertFalse(self.path.exists())
+            return {"id": name, "ownerToken": "test-" + name}
+
+        self.publish(["A"], post)
+        self.publish(["B"], post)
+        saved = json.loads(self.path.read_bytes())
+        self.assertEqual(sent, [saved["clientToken"]] * 2)
+        self.assertEqual(saved["owners"]["shop_items"]["tokens"], {"A": "test-A", "B": "test-B"})
+
+    def test_late_receipt_keeps_concurrent_items_and_never_rewinds_the_window(self):
+        for other_time in (self.before, self.after):
+            with self.subTest(other_time=other_time):
+                self.path.write_bytes(self.existing)
+
+                def delayed(*_):
+                    # B commits after A was sent but before A receives its reply.
+                    self.publish(["B"], lambda *_: {"id": "b", "ownerToken": "second"}, when=other_time)
+                    return {"id": "a", "ownerToken": "first"}
+
+                self.publish(["A"], delayed)
+                shop = json.loads(self.path.read_bytes())["owners"]["shop_items"]
+                self.assertEqual(shop["windowKey"], shop_window_key(other_time))
+                expected = {"b": "second"}
+                if other_time == self.before:
+                    expected["a"] = "first"
+                self.assertEqual(shop["tokens"], expected)
+
+    def test_late_receipt_does_not_restore_a_removed_identity(self):
+        self.path.write_bytes(self.existing)
+
+        def reset_and_reply(*_):
+            self.path.unlink()
+            return {"id": "a", "ownerToken": "test-owner"}
+
+        with self.assertRaises(AggregatorPublishError):
+            self.publish(["A"], reset_and_reply)
+        self.assertFalse(self.path.exists())
+
+    def test_publish_does_not_switch_client_between_batches(self):
+        changed = b'{"clientToken":"different-client-token"}'
+        posts = []
+
+        def post(method, url, body):
+            posts.append(body["itemNames"])
+            return {"id": "a", "ownerToken": "test-owner"}
+
+        def check_stop():
+            if posts:
+                self.path.write_bytes(changed)
+            return False
+
+        names = [str(i) for i in range(51)]
+        with self.assertRaises(AggregatorPublishError):
+            self.publish(names, post, stop_check=check_stop)
+        self.assertEqual(posts, [names[:50]])
+        self.assertEqual(self.path.read_bytes(), changed)
+
+    def test_window_behind_saved_state_stops_before_upload(self):
+        saved = b'{"clientToken":"existing-client-token","owners":{"shop_items":{"windowKey":"2026-12-15"}}}'
+        self.path.write_bytes(saved)
+        with self.assertRaises(AggregatorPublishError):
+            self.publish(["A"], lambda *_: self.fail("unexpected upload"))
+        self.assertEqual(self.path.read_bytes(), saved)
+
+    def test_unreadable_state_never_becomes_an_empty_publish_history(self):
+        damaged = b'{"clientToken":"local-only",'
+        for during_request in (False, True):
+            with self.subTest(during_request=during_request):
+                self.path.write_bytes(self.existing if during_request else damaged)
+                posts = []
+
+                def reply(*_):
+                    posts.append(True)
+                    self.path.write_bytes(damaged)
+                    return {"id": "a", "ownerToken": "test-owner"}
+
+                with self.assertRaises(AggregatorPublishError) as error:
+                    self.publish(["A"], reply)
+                self.assertEqual(len(posts), int(during_request))
+                self.assertEqual(self.path.read_bytes(), damaged)
+                self.assertNotIn("local-only", str(error.exception))
+                self.assertNotIn("test-owner", str(error.exception))
+
+
 class ShopPublishTests(unittest.TestCase):
     """End-to-end publish flow tests using a temporary publish_state.json file."""
 

@@ -16,12 +16,16 @@ localStorage，暂不直接合并。两边尚未统一 ownerToken 存储和关�
 """
 from __future__ import annotations
 
+from collections.abc import Generator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
+import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,7 +33,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.file_io import write_json
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
@@ -322,25 +326,51 @@ def extract_owner_entries(payload: dict[str, Any]) -> list[dict[str, str]]:
     return entries
 
 
+@contextmanager
+def _state_lock(path: Path, *, wait: bool) -> Generator[None]:
+    """锁定独立文件，原子替换 JSON 不影响锁。关闭句柄时自动释放。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".lock").open("a+b") as handle:
+        # 首次建立身份时不等待网络请求。已有回执则给其他写入者短暂的落盘时间。
+        deadline = time.monotonic() + 1.0
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, PermissionError):
+                if not wait or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
+        yield
+
+
 def _load_state(path: Path) -> dict[str, Any]:
-    """读取本地状态；文件不存在或内容损坏时返回空状态。"""
-    loaded = read_json(path, default={})
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _save_state(path: Path, state: dict[str, Any]) -> None:
-    """写入状态文件；使用共享原子 JSON 工具。"""
-    write_json(path, state)
-
-
-def _ensure_client_token(state: dict[str, Any]) -> str:
-    """复用有效的 clientToken；不存在或格式异常时生成新的并写回 state。"""
+    """仅缺少文件时创建空状态。无法确认归属的旧记录不能被覆盖。"""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict) or not isinstance(state.get("owners", {}), dict):
+        raise ValueError("无效的发布记录")
+    store = state.get("owners", {}).get("shop_items", {})
+    if not isinstance(store, dict) or not isinstance(store.get("tokens", {}), dict):
+        raise ValueError("无效的商店发布记录")
+    window = store.get("windowKey")
+    if store and (not isinstance(window, str) or date.fromisoformat(window).isoformat() != window):
+        raise ValueError("无效的商店窗口")
     token = state.get("clientToken")
-    if isinstance(token, str) and 16 <= len(token) <= 512:
-        return token
-    token = str(uuid.uuid4())
-    state["clientToken"] = token
-    return token
+    if "clientToken" in state or store:
+        if not isinstance(token, str) or not 16 <= len(token) <= 512:
+            raise ValueError("无效的发布身份")
+    return state
 
 
 # 聚合站每天以 UTC+8 06:00 作为一个商店窗口的重置边界。
@@ -367,22 +397,25 @@ def shop_window_key(now_ms: int | None = None) -> str:
     return start.date().isoformat()
 
 
-def _shop_owner_tokens(state: dict[str, Any], window_key: str) -> dict[str, Any]:
-    """按手动聚合站规则读取/创建当前窗口的 ownerToken 映射，窗口切换时丢弃旧 token。"""
-    owners = state.get("owners")
-    if not isinstance(owners, dict):
-        owners = {}
-        state["owners"] = owners
-    store = owners.get("shop_items")
-    # 窗口切换时整个 store 重建，旧 ownerToken 不再参与后续管理。
-    if not isinstance(store, dict) or store.get("windowKey") != window_key:
+def _save_batch(
+    path: Path, previous_token: str | None, client_token: str, window_key: str, entries: list[dict[str, str]],
+) -> None:
+    """持锁重读，只合并本次回执，不能把已清理的记录或旧窗口写回来。"""
+    state = _load_state(path)
+    if state.get("clientToken") != previous_token:
+        raise ValueError("发布身份已变化")
+    owners = state.setdefault("owners", {})
+    store: dict[str, Any] = owners.setdefault("shop_items", {})
+    if store.get("windowKey", "") > window_key:
+        return
+    if store.get("windowKey") != window_key:
         store = {"windowKey": window_key, "tokens": {}}
         owners["shop_items"] = store
-    tokens = store.get("tokens")
-    if not isinstance(tokens, dict):
-        tokens = {}
-        store["tokens"] = tokens
-    return tokens
+    tokens = store.setdefault("tokens", {})
+    for entry in entries:
+        tokens[entry["id"]] = entry["ownerToken"]
+    state["clientToken"] = client_token
+    write_json(path, state)
 
 
 def publish_shop_items(
@@ -446,32 +479,41 @@ def publish_shop_items(
             state_path=str(path),
         )
 
-    ensure_running()
-    # 先在内存中准备当前窗口的本地状态与 clientToken，待首个批次成功后再落盘，
-    # 避免网络不可达或请求失败时污染本地 publish_state.json。
-    window_key = shop_window_key(now_ms)
-    state = _load_state(path)
-    client_token = _ensure_client_token(state)
-    tokens = _shop_owner_tokens(state, window_key)
-
     result = ShopPublishResult(skipped_items=skipped_items, state_path=str(path))
+    client_token: str | None = None
     # 聚合站单批最多 50 个名称；逐批提交并立即保存返回的 ownerToken。
     # 任一批次请求失败会直接抛出，后续批次不再尝试。
     for start in range(0, len(valid_items), MAX_BATCH_ITEMS):
         ensure_running()
         chunk = valid_items[start : start + MAX_BATCH_ITEMS]
-        body = {
-            "starCode": identity["starCode"],
-            "authorName": identity["authorName"],
-            "authorUid": identity["authorUid"],
-            "itemNames": chunk,
-            "authorClientToken": client_token,
-        }
-        payload = request_json("POST", f"{ORIGIN}{API_PREFIX}{SHOP_BATCH_PATH}", body)
-        batch_entries = extract_owner_entries(payload)
-        for entry in batch_entries:
-            tokens[entry["id"]] = entry["ownerToken"]
-        _save_state(path, state)
+        with ExitStack() as locks:
+            try:
+                state = _load_state(path)
+                if client_token is not None and state.get("clientToken") != client_token:
+                    raise AggregatorPublishError("发布身份已变化，本批次未上传。")
+                # 首次发布成功前不能落盘，也不能让另一份请求同时生成不同的身份。
+                if "clientToken" not in state:
+                    locks.enter_context(_state_lock(path, wait=False))
+                    state = _load_state(path)
+                    if "clientToken" in state:
+                        locks.close()
+            except (OSError, ValueError):
+                raise AggregatorPublishError("本地发布记录被占用或无法读取，本批次未上传。") from None
+            ensure_running()
+            window_key = shop_window_key(now_ms)
+            if state.get("owners", {}).get("shop_items", {}).get("windowKey", "") > window_key:
+                raise AggregatorPublishError("本地已有更新的商店记录，请检查系统时间，本批次未上传。")
+            previous_token = state.get("clientToken")
+            client_token = previous_token if isinstance(previous_token, str) else str(uuid.uuid4())
+            body = {**identity, "itemNames": chunk, "authorClientToken": client_token}
+            payload = request_json("POST", f"{ORIGIN}{API_PREFIX}{SHOP_BATCH_PATH}", body)
+            batch_entries = extract_owner_entries(payload)
+            try:
+                if previous_token is not None:
+                    locks.enter_context(_state_lock(path, wait=True))
+                _save_batch(path, previous_token, client_token, window_key, batch_entries)
+            except (OSError, ValueError):
+                raise AggregatorPublishError("本批次已上传，但本地发布记录保存失败，请先核对发布结果。") from None
         result.published_items.extend(chunk)
         result.entries.extend(batch_entries)
 
