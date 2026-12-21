@@ -722,6 +722,55 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             self.assertEqual(mcp_server.read_json(path), {"revision": "after"})
             self.assertEqual(set(backups.iterdir()), {current, *history[1:]})
 
+    def test_failed_save_preserves_backup_history_until_a_successful_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            config.write_bytes(b'{"revision": 1}')
+            backups = root / "ai-backups"
+            backups.mkdir()
+            old = backups / "mxu-MaaPetit-20260101-120000-abcdef.json"
+            old.write_bytes(b'{"revision": 0}')
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=backups, MAX_BACKUPS=1):
+                for operation in ("tempfile.mkstemp", "json.dump", "os.replace"):
+                    with self.subTest(operation=operation):
+                        with mock.patch(operation, side_effect=PermissionError("busy")):
+                            with self.assertRaisesRegex(PermissionError, "busy"):
+                                mcp_server.save_config({"revision": 2})
+                        self.assertEqual(config.read_bytes(), b'{"revision": 1}')
+                        self.assertEqual(list(backups.iterdir()), [old])
+                        self.assertEqual(old.read_bytes(), b'{"revision": 0}')
+                        self.assertFalse(list(root.glob(".mxu-ai-*")))
+
+                # Cleanup cannot turn an already committed change into a failed write.
+                with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                    current = root / mcp_server.save_config({"revision": 2})
+                self.assertEqual(mcp_server.read_json(config), {"revision": 2})
+                self.assertEqual(mcp_server.read_json(current), {"revision": 1})
+                self.assertTrue(old.exists())
+                latest = root / mcp_server.save_config({"revision": 3})
+                self.assertEqual(list(backups.iterdir()), [latest])
+                self.assertEqual(mcp_server.read_json(latest), {"revision": 2})
+
+    def test_backup_name_collision_does_not_overwrite_an_existing_snapshot(self):
+        from datetime import datetime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            config.write_bytes(b'{"revision": 0}')
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"), \
+                 mock.patch("maapetit.mcp.config_store.datetime") as clock, \
+                 mock.patch("maapetit.mcp.config_store.uuid4") as uid:
+                clock.now.return_value = datetime(2026, 1, 1, 12)
+                uid.return_value.hex = "abcdef"
+                backup = root / mcp_server.save_config({"revision": 1})
+                with self.assertRaises(FileExistsError):
+                    mcp_server.save_config({"revision": 2})
+                self.assertEqual(mcp_server.read_json(backup), {"revision": 0})
+                self.assertEqual(mcp_server.read_json(config), {"revision": 1})
+                self.assertFalse(list(root.glob(".mxu-ai-*")))
+
     def test_backup_refuses_lossy_rollback_and_keeps_sealed_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -1,4 +1,4 @@
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime
 import errno
 import json
@@ -180,6 +180,12 @@ def _display_backup_path(backup: Path) -> str:
     return str(backup)
 
 
+def _discard_file(path: Path):
+    # Cleanup must neither mask a write error nor prompt a retry after a successful replace.
+    with suppress(OSError):
+        path.unlink()
+
+
 def save_config(config):
     """Back up, then replace in one step, so a failure leaves the old file intact."""
     mcp.BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -187,22 +193,23 @@ def save_config(config):
     previous = read_json(mcp.CONFIG)
     _remove_legacy_webhooks(previous)
     _prepare_backup(previous)
-    backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
     # Same-second suffixes are random. Reserve the current rollback even if the clock went back.
     history = [p for p in mcp.BACKUPS.glob("mxu-MaaPetit-*.json") if p != backup]
     if len(history) >= mcp.MAX_BACKUPS:
         history.sort(key=lambda p: (p.lstat().st_mtime_ns, p.name), reverse=True)
-        for old in history[mcp.MAX_BACKUPS - 1:]:
-            old.unlink(missing_ok=True)
-    handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
-    try:
+    with ExitStack() as rollback:
+        handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
+        rollback.callback(_discard_file, Path(temp))
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             _remove_legacy_webhooks(config)
             json.dump(config, stream, ensure_ascii=False, indent=2)
+        with backup.open("x", encoding="utf-8") as snapshot:
+            rollback.callback(_discard_file, backup)
+            json.dump(previous, snapshot, ensure_ascii=False, indent=2)
         os.replace(temp, mcp.CONFIG)
-    except BaseException:
-        Path(temp).unlink(missing_ok=True)
-        raise
+        rollback.pop_all()
+    for old in history[mcp.MAX_BACKUPS - 1:]:
+        _discard_file(old)
     return _display_backup_path(backup)
 
 
