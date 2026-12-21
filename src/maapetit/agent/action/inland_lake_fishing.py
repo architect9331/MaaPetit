@@ -1659,6 +1659,7 @@ def _run_inland_session(
 
         target_reach_filter = _accept_switched_target if turn_gate is not None else None
         stall_guard = PatrolStallGuard()
+        stall_guard.note_progress(task_time.monotonic())
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
         runtime.log(
@@ -2334,6 +2335,17 @@ def _run_inland_session(
                             counters.aim_cancels,
                             counters.misses,
                         )
+                        direct_escape = stall_guard.force_direct_cast(
+                            task_time.monotonic()
+                        )
+                        if direct_escape and (
+                            (approach_shore and not water_edge_patrol)
+                            or (water_edge_patrol and int(water_dir.get("side", 0)) != 0)
+                        ):
+                            runtime.log(
+                                "连续靠岸或定位未取得进展，本竿跳过靠岸，在当前站位直接瞄准抛竿。",
+                                detail=True,
+                            )
                         school_status, new_skip_until = _run_confirmed_school_session(
                             runtime,
                             adapter,
@@ -2347,8 +2359,14 @@ def _run_inland_session(
                             forward_reach_store=forward_store,
                             posture_scan_view=_scan_turn_view,
                             guard_status=guard_status,
-                            approach_shore=(approach_shore and not water_edge_patrol),
-                            water_bank_side=(int(water_dir.get("side", 0)) if water_edge_patrol else 0),
+                            approach_shore=(
+                                approach_shore and not water_edge_patrol and not direct_escape
+                            ),
+                            water_bank_side=(
+                                int(water_dir.get("side", 0))
+                                if (water_edge_patrol and not direct_escape)
+                                else 0
+                            ),
                             segment_frame=segment_water_only,
                             plan_frame=lambda img: plan_frame(img, None),
                             plan_frame_with_seg=plan_frame,
