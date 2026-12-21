@@ -118,6 +118,9 @@ describe('auto-cook plan', () => {
       auto_max_batch: true,
       stop_when_daily_full: false,
     });
+    // Only the Auto-Explore tab says so: elsewhere the agent runs no entry to explore.
+    expect(autoCookParams(plan).explore).toBeUndefined();
+    expect(autoCookParams(plan, true).explore).toBe(true);
   });
 
   it('saves every change and keeps its own order', async () => {

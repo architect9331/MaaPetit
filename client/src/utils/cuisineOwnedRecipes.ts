@@ -30,6 +30,14 @@ export function ownedRecipeIds(record: CuisineRecord | null | undefined): Set<st
   return knownRecipeIds(record?.collected_recipes?.items ?? []);
 }
 
+/**
+ * 当前账号有没有图鉴数据（同步过万象收藏或勾选过）。没有时「未烹饪」只按待掌握判断，
+ * 自由烹饪专属菜也不知道收没收集。记录里有 collected_recipes 字段（哪怕是空的）就算有。
+ */
+export function hasCuisineAlbumData(record: CuisineRecord | null | undefined, owned: ReadonlySet<string>): boolean {
+  return owned.size > 0 || record?.collected_recipes != null;
+}
+
 /** 本机旧版本的勾选；没有或读不出时为空 */
 export function readLegacyOwnedRecipes(): string[] {
   try {

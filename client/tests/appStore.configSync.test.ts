@@ -295,6 +295,55 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(edited.instances[1].tasks[1].enabledByController).toEqual({ win32_ctrl: false, other: false });
   });
 
+  it.each([
+    [undefined, 'toggle', true, false],
+    ['', 'all', false, true],
+    [undefined, 'once', true, false],
+    ['', 'none', true, false],
+  ] as const)('keeps edits after reload with controller %s (%s)', async (controllerName, edit, before, after) => {
+    setTauriEnv(edit === 'toggle' || edit === 'none');
+    // The UI filters controllers by platform. The host's unfiltered list may start with Win32.
+    useAppStore.setState({
+      projectInterface: { ...TEST_INTERFACE, controller: [{ name: 'linux_ctrl', type: 'Linux' }] },
+    });
+    const config = makeConfig();
+    config.instances[1].controllerName = undefined;
+    const flow = config.instances[0];
+    flow.controllerName = controllerName;
+    flow.tasks[0].enabledByController = { linux_ctrl: before, win32_ctrl: before };
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setConfigPersistenceReady(true);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(before);
+    if (edit === 'all' || edit === 'none') store.selectAllTasks(flow.id, edit === 'all');
+    else if (edit === 'once') store.setTaskRunOnce(flow.id, 'task-1', true);
+    else store.toggleTaskEnabled(flow.id, 'task-1');
+    await flushSaveConfigAsync();
+
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    const task = saved.instances[0].tasks[0];
+    expect(saved.instances[0].controllerName).toBe('linux_ctrl');
+    expect(saved.instances[1].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBe('linux_ctrl');
+    expect(task.enabled).toBe(after);
+    expect(task.enabledByController).toEqual({ linux_ctrl: after, win32_ctrl: before });
+    store.importConfig(saved);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(after);
+  });
+
+  it('leaves the controller implicit until an existing task is edited', () => {
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.controllerName = undefined;
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.toggleTaskEnabled(flow.id, 'removed');
+    store.setTaskRunOnce(flow.id, 'task-1', false);
+    store.toggleTaskExpanded(flow.id, 'task-1');
+    expect(useAppStore.getState().instances[0].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBeUndefined();
+  });
+
   it('uses the default controller only when none is specified', () => {
     const config = makeConfig();
     config.instances[0].controllerName = '';

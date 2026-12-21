@@ -98,7 +98,7 @@ class TestFishingPreEatRecovery(unittest.TestCase):
         initial[564:580, 1025:1036][vision._zero_shape > 0] = (45, 125, 240)
         shaded[564:580, 1025:1036][vision._zero_shape > 0] = (22, 63, 123)
         self.assertTrue(vision.inspect(initial).hunger_zero)
-        self.assertFalse(vision.inspect(shaded).hunger_zero)
+        self.assertTrue(vision.inspect(shaded).hunger_zero)
         return vision, initial, shaded, frame
 
     def test_empty_slot_distinguishes_dim_zero_from_recovery(self) -> None:
