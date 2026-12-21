@@ -27,13 +27,11 @@ import {
   type SessionComparisonMetric,
 } from '@/utils/fishingComparison';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { formatChartDecimal } from '@/utils/fishingDashboard';
 import { Segmented, type SegmentedOption } from '@/components/ui/Segmented';
+import { FishingComparisonChart } from './FishingComparisonChart';
 
 type ModeFilterKey = 'all' | FishingMode;
-
-function formatOne(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(1) : '0.0';
-}
 
 function DeltaBadge({
   value,
@@ -74,7 +72,7 @@ function DeltaBadge({
         <ArrowDownRight className="h-3 w-3" />
       )}
       {sign}
-      {formatOne(value)}
+      {formatChartDecimal(value)}
       {suffix}
     </span>
   );
@@ -112,7 +110,7 @@ export function FishingComparisonCard({
     [data, modeFilter],
   );
   const avgCph = useMemo(() => computeWeightedAverageCph(sessions), [sessions]);
-  const recentBars = useMemo(() => sessions.slice(0, 12).reverse(), [sessions]);
+  const recentSessions = useMemo(() => sessions.slice(0, 12).reverse(), [sessions]);
   const versionRows = useMemo(() => buildVersionComparison(sessions), [sessions]);
 
   const sessionA: ComparableFishingSession | null = useMemo(() => {
@@ -147,11 +145,6 @@ export function FishingComparisonCard({
     [sessionA, sessionB],
   );
 
-  const maxBarCph = useMemo(() => {
-    const peak = recentBars.reduce((m, s) => Math.max(m, s.cph), avgCph);
-    return Math.max(10, Math.ceil((peak * 1.15) / 10) * 10);
-  }, [recentBars, avgCph]);
-
   const maxVerCph = useMemo(() => {
     const peak = versionRows.reduce((m, r) => Math.max(m, r.avgCph), 10);
     return Math.max(10, peak);
@@ -164,17 +157,17 @@ export function FishingComparisonCard({
 
   const formatSessionOption = (s: ComparableFishingSession) => {
     const ver = s.appVersion ? ` · ${formatAppVersionTag(s.appVersion)}` : '';
-    const rate = s.cph > 0 ? ` · ${TC('rateShort', { n: formatOne(s.cph) })}` : '';
+    const rate = s.cph > 0 ? ` · ${TC('rateShort', { n: formatChartDecimal(s.cph) })}` : '';
     return `${s.compactLabel} · ${modeShort(s.mode)}${ver}${rate}`;
   };
 
   const formatMetricValue = (m: SessionComparisonMetric, value: number) => {
     switch (m.key) {
       case 'cph':
-        return value > 0 ? TC('rateShort', { n: formatOne(value) }) : '—';
+        return value > 0 ? TC('rateShort', { n: formatChartDecimal(value) }) : '—';
       case 'catchRatePct':
       case 'failRatePct':
-        return `${formatOne(value)}%`;
+        return `${formatChartDecimal(value)}%`;
       case 'revenuePerHour':
         return value > 0 ? `≈${num(value)}` : '—';
       case 'catches':
@@ -242,107 +235,14 @@ export function FishingComparisonCard({
             </div>
           ) : (
             <>
-              {/* 近期场次效率柱状对比图 */}
-              <div className="rounded-xl border border-border bg-bg-canvas/75 p-3.5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-text-primary">
-                      {TC('chartTitle', { n: recentBars.length })}
-                    </span>
-                    <span className="text-text-muted">{TC('chartHint')}</span>
-                  </div>
-                  {avgCph > 0 && (
-                    <span className="mp-pill mp-pill-gold tabular-nums">
-                      {TC('avgRateBadge', { n: formatOne(avgCph) })}
-                    </span>
-                  )}
-                </div>
-
-                <div className="relative h-[142px] pt-5">
-                  <div
-                    className="grid h-full items-end gap-2"
-                    style={{
-                      gridTemplateColumns: `repeat(${recentBars.length}, minmax(0, 1fr))`,
-                    }}
-                  >
-                    {recentBars.map((s) => {
-                      const isA = s.id === sessionA?.id;
-                      const isB = s.id === sessionB?.id;
-                      const barPct = (s.cph / maxBarCph) * 100;
-                      const aboveAvg = avgCph > 0 && s.cph >= avgCph;
-
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => {
-                            if (s.id === sessionA?.id) return;
-                            setSelectedBId(s.id);
-                          }}
-                          data-mp-tooltip={formatSessionOption(s)}
-                          className="group flex h-full flex-col items-center justify-end gap-1"
-                        >
-                          <span
-                            className={clsx(
-                              'inline-flex items-center gap-1 text-micro font-bold leading-none tabular-nums',
-                              isA
-                                ? 'text-sky-600 dark:text-sky-300'
-                                : isB
-                                  ? 'text-violet-600 dark:text-violet-300'
-                                  : 'text-text-secondary',
-                            )}
-                          >
-                            {s.isBestCph && <Crown className="pointer-events-none h-3.5 w-3.5 text-amber-500" />}
-                            {s.cph > 0 ? formatOne(s.cph) : '—'}
-                          </span>
-
-                          <div className="relative flex h-[78px] shrink-0 w-full items-end justify-center">
-                            <div
-                              style={{ height: `${barPct}%` }}
-                              className={clsx(
-                                'w-full max-w-[36px] rounded-t-lg transition-all duration-200',
-                                isA
-                                  ? 'bg-gradient-to-t from-sky-500 to-cyan-400 ring-2 ring-sky-400/70'
-                                  : isB
-                                    ? 'bg-gradient-to-t from-violet-500 to-fuchsia-400 ring-2 ring-violet-400/70'
-                                    : aboveAvg
-                                      ? 'bg-emerald-500/75 group-hover:bg-emerald-500'
-                                      : 'bg-text-muted/35 group-hover:bg-text-muted/60',
-                              )}
-                            />
-                            {avgCph > 0 && (
-                              <div
-                                className="pointer-events-none absolute -inset-x-1 border-t border-dashed border-amber-500/75"
-                                style={{ bottom: `${(avgCph / maxBarCph) * 100}%` }}
-                              />
-                            )}
-                          </div>
-
-                          <div className="flex h-[26px] shrink-0 flex-col items-center leading-tight max-w-full">
-                            <span
-                              className={clsx(
-                                'truncate max-w-full text-micro font-semibold tabular-nums',
-                                isA
-                                  ? 'text-sky-600 dark:text-sky-300 font-bold'
-                                  : isB
-                                    ? 'text-violet-600 dark:text-violet-300 font-bold'
-                                    : 'text-text-muted',
-                              )}
-                            >
-                              {isA ? 'A' : isB ? 'B' : s.dateShort}
-                            </span>
-                            {s.appVersion && (
-                              <span className="truncate max-w-full text-micro text-text-muted tabular-nums">
-                                {formatAppVersionTag(s.appVersion)}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+              <FishingComparisonChart
+                sessions={recentSessions}
+                avgCph={avgCph}
+                sessionAId={sessionA?.id ?? null}
+                sessionBId={sessionB?.id ?? null}
+                onSelectSessionB={setSelectedBId}
+                formatSessionOption={formatSessionOption}
+              />
 
               {/* A vs B 双场次深度对比 */}
               {pair ? (
@@ -561,7 +461,7 @@ export function FishingComparisonCard({
 
                       <div className="flex items-center gap-2">
                         <span className="text-base font-extrabold text-accent">
-                          {row.avgCph > 0 ? TC('rateShort', { n: formatOne(row.avgCph) }) : '—'}
+                          {row.avgCph > 0 ? TC('rateShort', { n: formatChartDecimal(row.avgCph) }) : '—'}
                         </span>
                         {row.deltaCphPctVsPrev !== null && (
                           <DeltaBadge value={row.deltaCphPctVsPrev} />
@@ -587,13 +487,13 @@ export function FishingComparisonCard({
                       <div className="rounded-lg bg-bg-elevated/80 px-2.5 py-1.5">
                         <div className="text-caption text-text-muted">{TC('bestSessionRate')}</div>
                         <div className="mt-0.5 font-bold text-text-primary">
-                          {row.bestCph > 0 ? TC('rateShort', { n: formatOne(row.bestCph) }) : '—'}
+                          {row.bestCph > 0 ? TC('rateShort', { n: formatChartDecimal(row.bestCph) }) : '—'}
                         </div>
                       </div>
                       <div className="rounded-lg bg-bg-elevated/80 px-2.5 py-1.5">
                         <div className="text-caption text-text-muted">{TC('metrics.catchRatePct')}</div>
                         <div className="mt-0.5 flex items-center gap-1.5 font-bold text-text-primary">
-                          <span>{formatOne(row.catchRatePct)}%</span>
+                          <span>{formatChartDecimal(row.catchRatePct)}%</span>
                           {row.deltaCatchRatePtsVsPrev !== null && (
                             <DeltaBadge value={row.deltaCatchRatePtsVsPrev} unit="pt" />
                           )}
@@ -602,7 +502,7 @@ export function FishingComparisonCard({
                       <div className="rounded-lg bg-bg-elevated/80 px-2.5 py-1.5">
                         <div className="text-caption text-text-muted">{TC('metrics.failRatePct')}</div>
                         <div className="mt-0.5 flex items-center gap-1.5 font-bold text-text-primary">
-                          <span>{formatOne(row.failRatePct)}%</span>
+                          <span>{formatChartDecimal(row.failRatePct)}%</span>
                           {row.deltaFailRatePtsVsPrev !== null && (
                             <DeltaBadge value={row.deltaFailRatePtsVsPrev} unit="pt" invert />
                           )}

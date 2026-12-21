@@ -7,7 +7,7 @@ import { ArrowLeft, Grid2X2, List, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
-import { CollectionCheck } from './CollectionCheck';
+import { CollectIcon } from './CollectIcon';
 import { ProgressSummary } from '../ui/StatusBadge';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
@@ -298,35 +298,51 @@ export function HandbookChoice<T extends string>({
   );
 }
 
+/**
+ * 网格/列表切换，只显示图标。别的视图（星海的地图、生物的游戏图鉴）用 `leading` 放在前面或
+ * `children` 放在后面，也只放图标（`HandbookViewButton`）。
+ */
 export function HandbookLayoutToggle({
   value,
   onChange,
+  leading,
   children,
 }: {
   value: HandbookLayout | null;
+  leading?: ReactNode;
   children?: ReactNode;
   onChange: (layout: HandbookLayout) => void;
 }) {
   const { t } = useTranslation();
   return (
     <div role="group" aria-label={t('handbook.layout')} className="mp-segmented">
+      {leading}
       {(
         [
           ['grid', Grid2X2],
           ['list', List],
         ] as const
       ).map(([mode, Icon]) => (
-        <SegmentedButton
-          key={mode}
-          aria-label={t(`handbook.${mode}`)}
-          active={value === mode} className="!px-2"
-          onClick={() => onChange(mode)}
-        >
+        <HandbookViewButton key={mode} label={t(`handbook.${mode}`)} active={value === mode} onClick={() => onChange(mode)}>
           <Icon size={14} />
-        </SegmentedButton>
+        </HandbookViewButton>
       ))}
       {children}
     </div>
+  );
+}
+
+/** 视图切换里的一个只有图标的按钮，名字放在无障碍标签和悬停提示里 */
+export function HandbookViewButton({ label, active, onClick, children }: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <SegmentedButton aria-label={label} data-mp-tooltip={label} active={active} className="!px-2" onClick={onClick}>
+      {children}
+    </SegmentedButton>
   );
 }
 
@@ -347,24 +363,29 @@ export function HandbookCard({
   onOpen: () => void;
   mark?: { checked: boolean; label: string; onToggle: () => void };
 }) {
+  const iconBox = clsx(
+    'shrink-0 grid place-items-center rounded-md bg-bg-panel border border-border/60 overflow-hidden',
+    layout === 'grid' ? 'w-12 h-12' : 'w-10 h-10',
+  );
+  const iconImage = <HandbookItemIcon name={icon} size={layout === 'grid' ? 42 : 34} rounded />;
   return (
-    <article className="relative min-w-0 mp-surface hover:border-border-strong transition-colors">
+    <article className="relative min-w-0 mp-surface hover:border-border-strong transition-colors flex items-center">
+      {/* 有收集状态的卡片：图标亮着是已收集，点图标切换 */}
+      {mark && (
+        <CollectIcon {...mark} className={clsx(iconBox, 'ml-3.5')}>
+          {iconImage}
+        </CollectIcon>
+      )}
       <button
         type="button"
         onClick={onOpen}
         className={clsx(
           'flex w-full min-w-0 items-center gap-3 rounded-md text-left',
-          layout === 'grid' ? 'p-3.5 pr-11' : 'px-3.5 py-2.5 pr-12',
+          layout === 'grid' ? 'p-3.5' : 'px-3.5 py-2.5',
+          mark && '!pl-3',
         )}
       >
-        <span
-          className={clsx(
-            'shrink-0 grid place-items-center rounded-md bg-bg-panel border border-border/60 overflow-hidden',
-            layout === 'grid' ? 'w-12 h-12' : 'w-10 h-10',
-          )}
-        >
-          <HandbookItemIcon name={icon} size={layout === 'grid' ? 42 : 34} rounded />
-        </span>
+        {!mark && <span className={iconBox}>{iconImage}</span>}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="break-words text-sm font-semibold text-text-primary leading-5">
@@ -381,11 +402,6 @@ export function HandbookCard({
           )}
         </span>
       </button>
-      {mark && (
-        <div className="absolute right-3 top-3">
-          <CollectionCheck {...mark} />
-        </div>
-      )}
     </article>
   );
 }

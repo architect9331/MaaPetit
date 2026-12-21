@@ -277,7 +277,12 @@ async function saveConfigInternal(
     if (receipt.revision < revision) return { ok: true };
     revision = receipt.revision;
     degraded = !!receipt.lockedSecrets.length || !!receipt.storeError;
-    return { ok: true, lockedSecrets: receipt.lockedSecrets, storeError: receipt.storeError };
+    return {
+      ok: true,
+      lockedSecrets: receipt.lockedSecrets,
+      storeError: receipt.storeError,
+      notificationChannelSlots: receipt.notificationChannelSlots,
+    };
   } catch (error) {
     log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {

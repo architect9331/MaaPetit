@@ -379,8 +379,6 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           useAppStore.getState().globalOptionValues,
         );
 
-        log.info(`运行中追加特殊任务 ${specialTask.entry}, pipelineOverride:`, pipelineOverride);
-
         // 调用 PostTask（使用注册表中的 entry）
         const maaTaskId = await maaService.runTask(
           instance.id,
@@ -397,8 +395,8 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           maaTaskId,
           addedTask.customName || t(specialTask.taskDef.label || specialTask.taskName),
         );
-      } catch (err) {
-        log.error(`追加特殊任务失败:`, err);
+      } catch {
+        log.error('追加特殊任务失败:', specialTask.entry);
       }
     }
   };
@@ -456,8 +454,6 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           selectedResourceName,
           useAppStore.getState().globalOptionValues,
         );
-
-        log.info('运行中追加任务:', task.entry, ', pipelineOverride:', pipelineOverride);
 
         // 调用 PostTask
         const maaTaskId = await maaService.runTask(

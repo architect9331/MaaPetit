@@ -1,9 +1,11 @@
+import { receiptFor } from '@/notifications/receipts';
 import { useEffect, useRef, useState } from 'react';
 import { DesktopNotificationCard, type Capability, type DesktopAction } from './DesktopNotificationCard';
 import { invoke } from '@tauri-apps/api/core';
 import type { ChannelDeliveryResult } from '@/notifications/delivery';
 
 type Reply = [boolean, Capability, ChannelDeliveryResult | null];
+const target = { id: 'desktop', type: 'systemNotification' };
 
 export function useDesktopNotification(desktop: boolean, locale?: string) {
   const [[enabled, capability], setState] = useState<[boolean, Capability]>([false, 'unsupported']);
@@ -39,17 +41,13 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
         setEditor('initial');
         setReceipt(undefined);
       }
-      if (result) setReceipt(result);
+      if (test) setReceipt(receiptFor(target, result));
     } catch {
       if (revision.current !== request) return;
       if (enabled !== undefined) setSaveFailed(true);
       // Disabling immediately retires the in-process grant, even if registry persistence failed.
       setState(([active]) => [enabled === false ? false : active, 'unavailable']);
-      if (test) setReceipt({
-        id: 'desktop', type: 'systemNotification', status: 'unknown', success: false,
-        error: null, phase: null, acceptedSegments: 0, totalSegments: null,
-        currentSegment: { index: null, state: 'unknown' }, safeErrorCode: null,
-      });
+      if (test) setReceipt(receiptFor(target, null));
     } finally {
       if (test) setTestRevision(value => value + 1);
       if (!silent) {

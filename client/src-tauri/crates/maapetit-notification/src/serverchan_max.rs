@@ -3,7 +3,7 @@
 //! 官方文档：https://doc.max.ft07.com/api/send/ 、/api/errors-and-limits/ 、/quickstart/
 //! SendKey 严格区分大小写，格式为 scx-<uid>-<24 位字母数字>，专属地址为
 //! https://<uid>.max.ft07.com/v1/send，Authorization: Bearer <SendKey>。
-//! 受理依据：HTTP 200 且 JSON 对象同时带有非空字符串 pushid 与 message_id。
+//! 受理依据：HTTP 200 且 JSON 对象的 pushid 与 message_id 为相同的十进制字符串，无错误信号。
 //!
 //! `/v1/send` 没有幂等键，已发出的请求可能已经受理。因此任何阶段都不自动重试：
 //! HTTP 5xx 不读响应体，直接保留未知状态（`server_chan_max_unavailable`）；
@@ -25,7 +25,9 @@ use super::{
 
 const SERVERCHAN_MAX_TOKEN_LEN: usize = 24;
 const SERVERCHAN_MAX_UID_MAX_LEN: usize = 20;
-const SERVERCHAN_MAX_BODY_MAX_BYTES: usize = 32 * 1024;
+const TITLE_MAX_CHARS: usize = 100;
+const BODY_MAX_BYTES: usize = 32 * 1024;
+const RECEIPT_MAX_BYTES: usize = 16 * 1024;
 
 pub(super) struct ServerChanMax {
     pub(super) send_key: String,
@@ -52,14 +54,25 @@ pub(super) fn server_chan_max_endpoint(uid: &str) -> String {
     format!("https://{uid}.max.ft07.com/v1/send")
 }
 
-pub(super) fn validate_server_chan_max_payload(title: &str, content: &str) -> Result<(), String> {
-    if title.trim().is_empty() {
-        return Err("Server酱 Max 标题不能为空".to_string());
+// The title uses Unicode scalar values, but the body limit counts UTF-8 bytes.
+// Always emit one segment, including for a title-only notification.
+fn split_body(mut text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    while text.len() > BODY_MAX_BYTES {
+        let (part, rest) = text.split_at(text.floor_char_boundary(BODY_MAX_BYTES));
+        parts.push(part);
+        text = rest;
     }
-    if content.len() > SERVERCHAN_MAX_BODY_MAX_BYTES {
-        return Err("Server酱 Max 正文超过 32 KB，请缩短通知内容".to_string());
+    parts.push(text);
+    parts
+}
+
+fn segment_suffix(index: usize, total: usize) -> String {
+    if total == 1 {
+        String::new()
+    } else {
+        format!(" [{index}/{total}]")
     }
-    Ok(())
 }
 
 fn server_chan_max_request(
@@ -81,10 +94,10 @@ fn server_chan_max_request(
 // Named fields reject duplicate receipt keys, matching QqReceipt.
 #[derive(Deserialize)]
 struct ServerChanMaxReceipt {
-    #[serde(default)]
-    pushid: Option<String>,
-    #[serde(default)]
-    message_id: Option<String>,
+    pushid: String,
+    message_id: String,
+    code: Option<i64>,
+    error: Option<serde_json::Value>,
 }
 
 pub(super) fn server_chan_max_confirms_acceptance(body: &[u8]) -> bool {
@@ -101,8 +114,41 @@ pub(super) fn server_chan_max_confirms_acceptance(body: &[u8]) -> bool {
     let Ok(receipt) = serde_json::from_slice::<ServerChanMaxReceipt>(body) else {
         return false;
     };
-    let nonempty = |value: Option<&String>| value.is_some_and(|text| !text.trim().is_empty());
-    nonempty(receipt.pushid.as_ref()) && nonempty(receipt.message_id.as_ref())
+    receipt.error.is_none()
+        && receipt.code.is_none_or(|code| code == 0)
+        && receipt.pushid == receipt.message_id
+        && !receipt.pushid.is_empty()
+        && receipt.pushid.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+// Do not rely on Content-Length. A chunked or inflated response must obey
+// the same bound, and each read shares the request's original deadline.
+async fn read_receipt(mut response: reqwest::Response, end: Deadline) -> Result<Vec<u8>, Failure> {
+    let mut body = Vec::new();
+    while let Some(chunk) = before_deadline(end, response.chunk())
+        .await?
+        .map_err(|error| {
+            report_reqwest_error(
+                NotificationOperation::ServerChanMax,
+                RequestStage::ResponseRead,
+                &error,
+                Some(response.status().as_u16()),
+            );
+            (
+                DeliveryCode::ResponseReadFailed,
+                "无法读取 Server酱 Max 响应".to_string(),
+            )
+        })?
+    {
+        if chunk.len() > RECEIPT_MAX_BYTES - body.len() {
+            return Err((
+                DeliveryCode::ServerChanMaxUnconfirmed,
+                "Server酱 Max 响应过大，无法确认受理。".to_string(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// 只返回白名单中的错误码，避免把服务端任意文本写入日志或用户提示。
@@ -189,27 +235,55 @@ pub(super) struct ServerChanMaxDelivery<'a> {
 
 impl ServerChanMaxDelivery<'_> {
     pub(super) async fn send(&self, request_timeout: Duration) -> Result<(), Failure> {
-        validate_server_chan_max_payload(self.title, self.content)
-            .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
+        let mut title = self.title;
+        if title.trim().is_empty() {
+            return Err((
+                DeliveryCode::InvalidConfig,
+                "Server酱 Max 标题不能为空".to_string(),
+            ));
+        }
+        // Reserve the widest suffix. Retain the full original title in the
+        // body if it would be truncated, then count the actual parts again.
+        let mut parts = split_body(self.content);
+        let longest = segment_suffix(parts.len(), parts.len());
+        let extended;
+        if title.chars().count() + longest.len() > TITLE_MAX_CHARS {
+            extended = format!("{}\n\n{}", self.title, self.content);
+            parts = split_body(&extended);
+            // Avoid a whitespace-only preview if the first 100 characters are padding.
+            title = title.trim_start();
+        }
+        let total = parts.len();
         let operation = NotificationOperation::ServerChanMax;
-        // Time is controlled only by `before_deadline`; a competing client timeout would
-        // make the safe error code depend on which timer wins the race.
         let client = delivery_client(self.progress, operation)?;
-        self.progress
-            .lock()
-            .unwrap()
-            .prepare(1, 1, DeliveryPhase::Connect);
-        let request = server_chan_max_request(
-            &client,
-            self.endpoint,
-            self.send_key,
-            self.title,
-            self.content,
-        )
-        .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
-        let request_end = self.deadline.min(Deadline::now() + request_timeout);
-        let response =
-            send_request(operation, &client, request, request_end, self.progress).await?;
+        for (offset, part) in parts.into_iter().enumerate() {
+            let index = offset + 1;
+            self.progress
+                .lock()
+                .unwrap()
+                .prepare(index, total, DeliveryPhase::Connect);
+            let suffix = segment_suffix(index, total);
+            let mut heading: String = title.chars().take(TITLE_MAX_CHARS - suffix.len()).collect();
+            heading.push_str(&suffix);
+            let request =
+                server_chan_max_request(&client, self.endpoint, self.send_key, &heading, part)
+                    .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
+            // send_request obtains a fresh permit on every iteration. A later
+            // rejection or lost reply must never replay an accepted prefix.
+            let request_end = self.deadline.min(Deadline::now() + request_timeout);
+            let response =
+                send_request(operation, &client, request, request_end, self.progress).await?;
+            self.handle_response(response, request_end).await?;
+            self.progress.lock().unwrap().accept();
+        }
+        Ok(())
+    }
+
+    async fn handle_response(
+        &self,
+        response: reqwest::Response,
+        request_end: Deadline,
+    ) -> Result<(), Failure> {
         let status = response.status();
         let status_code = status.as_u16();
         let retry_after = server_chan_max_retry_after(response.headers());
@@ -243,22 +317,9 @@ impl ServerChanMaxDelivery<'_> {
                 .lock()
                 .unwrap()
                 .record_failure(DeliveryCode::ServerChanMaxRejected, fallback.clone());
-            let body = match before_deadline(request_end, response.bytes()).await {
-                Ok(Ok(body)) => body,
-                Ok(Err(error)) => {
-                    report_reqwest_error(
-                        operation,
-                        RequestStage::ResponseRead,
-                        &error,
-                        Some(status_code),
-                    );
-                    log::warn!("serverchan_max_rejected http_status={status_code} error_code=-");
-                    return Err((DeliveryCode::ServerChanMaxRejected, fallback));
-                }
-                Err(_) => {
-                    log::warn!("serverchan_max_rejected http_status={status_code} error_code=-");
-                    return Err((DeliveryCode::ServerChanMaxRejected, fallback));
-                }
+            let Ok(body) = read_receipt(response, request_end).await else {
+                log::warn!("serverchan_max_rejected http_status={status_code} error_code=-");
+                return Err((DeliveryCode::ServerChanMaxRejected, fallback));
             };
             let code = server_chan_max_error_code(&body);
             log::warn!(
@@ -280,25 +341,9 @@ impl ServerChanMaxDelivery<'_> {
             ));
         }
         if status.is_success() {
-            let body = match before_deadline(request_end, response.bytes()).await {
-                Ok(Ok(body)) => body,
-                Ok(Err(error)) => {
-                    report_reqwest_error(
-                        operation,
-                        RequestStage::ResponseRead,
-                        &error,
-                        Some(status_code),
-                    );
-                    return Err((
-                        DeliveryCode::ResponseReadFailed,
-                        "无法读取 Server酱 Max 响应".to_string(),
-                    ));
-                }
-                Err(failure) => return Err(failure),
-            };
             if status_code == 200 {
+                let body = read_receipt(response, request_end).await?;
                 if server_chan_max_confirms_acceptance(&body) {
-                    self.progress.lock().unwrap().accept();
                     return Ok(());
                 }
                 log::warn!("serverchan_max_unconfirmed http_status=200");

@@ -1,4 +1,4 @@
-"""Tests for Glenn Shop title names and coin-icon card detection."""
+"""Tests for Glenn's Goods title names and coin-icon card detection."""
 from __future__ import annotations
 
 import tempfile

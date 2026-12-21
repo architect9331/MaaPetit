@@ -35,6 +35,8 @@ use win32_overlay::{
 use HitArea::{Header, Island, IslandOrb, Log};
 use OverlayAnchor::{DesktopFree, GameActive, GameMinimized, GameNotReady, NoGameWindow};
 
+pub(crate) const FISHING_OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
+
 const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
 const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
 const MIN_PIXEL_RATIO: f64 = 0.5;
@@ -1019,7 +1021,7 @@ mod win32_overlay {
 
         if !matches!(
             window.label(),
-            super::fishing::window::OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
+            super::FISHING_OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
         ) {
             return;
         }

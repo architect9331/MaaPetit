@@ -34,7 +34,7 @@ import numpy as np
 import numpy.typing as npt
 from maa.custom_action import CustomAction
 
-from maapetit.agent import debug_hud, video_annotations
+from maapetit.agent import debug_hud, star_orders, video_annotations
 from maapetit.agent.adaptive_flick import bank_offset, raw_size, scene_sample
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
@@ -88,7 +88,7 @@ from maapetit.agent.fishing_shared import (
     finish_cast_and_reel,
     try_fallback_eat,
 )
-from maapetit.agent.fishing_bite import BiteProbe
+from maapetit.agent.fishing_bite import BiteProbe, BiteSessionStats
 from maapetit.agent.fishing_stats import FishingSessionTracker
 from maapetit.agent.fishing_stop import (
     FishingStopController,
@@ -259,7 +259,6 @@ from .inland.settings import (
     PIVOT_SETTLE_S,
     STEER_REF_PX_PER_DEG,
     STEER_MAX_SCALE,
-    CAM_CALIBRATION_MIN_SAMPLES,
     CAM_CALIBRATION_MIN_DX,
     CAM_CALIBRATION_MIN_TURN_DEG,
     CAM_CALIBRATION_MIN_PX_PER_DEG,
@@ -802,13 +801,20 @@ def run_inland_lake_fishing(
         sunset_h=sunset_h,
         dead_end_confirm_ticks=2 if active_line_model == "v4" else DEAD_END_CONFIRM_TICKS,
     )
-    patrol.water_edge_mode = water_edge_patrol
-    patrol.legacy_white_line = (not water_edge_patrol) and bank is None and patrol_strategy == "white_line_legacy"
-    patrol.inner_bank = bank
+    legacy_white_line = (
+        (not water_edge_patrol)
+        and bank is None
+        and patrol_strategy == "white_line_legacy"
+    )
+    patrol.configure_route(
+        water_edge_mode=water_edge_patrol,
+        legacy_white_line=legacy_white_line,
+        inner_bank=bank,
+    )
     if fish_detector_fn is None:
         saved_ppd = _load_saved_yaw_px_per_deg()
         if saved_ppd is not None:
-            patrol._cam_px_per_deg_samples = [saved_ppd] * CAM_CALIBRATION_MIN_SAMPLES
+            patrol.seed_cam_calibration(saved_ppd)
     patrol_ref.append(patrol)
     try:
         return _run_inland_session(
@@ -855,11 +861,12 @@ def _format_inland_startup_log(
     }.get(target_quality, target_quality)
     sprint_zh = "直道自动奔跑" if enable_sprint else "全程步行"
     if footprints_vision is not None and footprints_vision.ready:
-        fp_zh = (
-            f"，每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
-            if footprints_state.is_scheduled_mode
-            else "，自动领足迹"
-        )
+        if footprints_state.is_scheduled_mode:
+            fp_zh = f"，每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
+        elif footprints_state.is_periodic_mode:
+            fp_zh = f"，{footprints_state.periodic_interval_label_zh}周期领足迹"
+        else:
+            fp_zh = "，自动领足迹"
     else:
         fp_zh = ""
     if inner_bank is not None:
@@ -995,6 +1002,7 @@ def _track_pond_scans(
     return scan, scan_water
 
 
+@star_orders.patrol
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1077,7 +1085,8 @@ def _run_inland_session(
     footprints_state = HudFootprintsClaimState.from_params(params)
     if footprints_vision is not None:
         warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
-    counters = _SessionCounters()
+    fast_bite_enabled = params.get("fast_bite") is True
+    counters = _SessionCounters(bite_stats=BiteSessionStats(fast=fast_bite_enabled))
     harvest_counts: Counter[str] = Counter()
     skip_zones: list[SkipZone] = []
     skip_fish_until: float = 0.0
@@ -1299,6 +1308,15 @@ def _run_inland_session(
                 if fp_res.triggered:
                     patrol.restore_pitch_quick(runtime, adapter)
                     continue
+
+            if star_orders.pending() and is_idle_hud(f_vision, frame):
+                patrol.stop_walk(adapter)
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                adapter.release()
+                if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
+                    patrol.restore_pitch_quick(runtime, adapter)
+                    skip_zones.clear()
+                continue
 
             if not runtime.stopped:
                 stop_ctrl.patrol()
@@ -1542,7 +1560,7 @@ def _run_inland_session(
                             predictive_lead=cast_strategy.predictive_lead,
                             motion_lead=motion_lead,
                             direct_first_move=cast_strategy.direct_first_move,
-                            fast_bite=params.get("fast_bite") is True,
+                            fast_bite=fast_bite_enabled,
                             bite_timeout=bite_timeout,
                             reel_timeout=reel_timeout,
                             auto_eat=auto_eat,
