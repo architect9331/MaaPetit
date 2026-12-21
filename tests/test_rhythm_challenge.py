@@ -164,6 +164,7 @@ def runtime():
     runner.anchor_roi.side_effect = tuple
     runner.hud_roi.side_effect = tuple
     runner.capture.return_value = np.zeros((80, 120, 3), np.uint8)
+    runner._drain_transition_frame.side_effect = lambda: rhythm.RhythmChallenge._drain_transition_frame(runner)
     runner._accept_prompt.side_effect = lambda screen: rhythm.RhythmChallenge._accept_prompt(runner, screen)
     runner._accept_side_vote.side_effect = lambda frame, screen: rhythm.RhythmChallenge._accept_side_vote(
         runner, frame, screen
@@ -241,6 +242,32 @@ def test_visible_match_panel_prevents_signup_clicks_even_when_seats_unreadable()
     runner.click_panel.assert_not_called()
     runner.click_box.assert_not_called()
     runner.press_key.assert_not_called()
+
+
+@pytest.mark.parametrize("buffered, missed", [(False, False), (True, False), (True, True)])
+def test_signup_confirmation_waits_for_fresh_frame_and_retries(buffered, missed):
+    runner = runtime()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    confirm = label("确认", 655, 449)
+    dialog = [label("发起节奏挑战", 620, 340), confirm]
+    queue = [label("退出匹配", 110, 590), label("匹配中 3/4", 130, 36)]
+    # The panel only opens after a successful click. A buffered capture
+    # returns the previous screen once, even when the game has moved on.
+    pending = False
+
+    def capture():
+        nonlocal pending
+        opened = runner.click_box.call_count > int(missed)
+        visible = pending if buffered else opened
+        pending = opened
+        return np.full((80, 120, 3), int(visible), np.uint8)
+
+    runner.capture.side_effect = capture
+    runner.ocr.side_effect = lambda frame: queue if frame[0, 0, 0] else dialog
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=True)
+    assert runner.click_box.call_count == 1 + int(missed)
+    runner.click_panel.assert_not_called()
 
 
 def test_after_signup_confirmation_does_not_click_blank_during_transition():

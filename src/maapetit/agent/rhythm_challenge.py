@@ -195,9 +195,11 @@ class RhythmChallenge(Runtime):
                 elif submitted_at is None:
                     self._trace("推进报名对话", frame)
                     self.click_panel(600, 600)
+                self._drain_transition_frame()
             elif screen.find("选择街舞音乐", (0, 0, 300, 100)):
                 if self._select_song(frame, screen):
                     submitted_at = task_time.monotonic()
+                self._drain_transition_frame()
             else:
                 prompt = screen.find("^报名$", (840, 320, 300, 205))
                 # The world interaction can briefly reappear before the
@@ -213,6 +215,7 @@ class RhythmChallenge(Runtime):
                     search = None
                     self.press_key("interact")
                     submitted_at = None
+                    self._drain_transition_frame()
                 elif submitted_at is None and not first and (screen.world() or self.ui.is_main_hud(frame)):
                     if search is None or generation != self._viewport_generation:
                         search = SignSearch()
@@ -224,6 +227,11 @@ class RhythmChallenge(Runtime):
         if not self.stopped:
             self.log("报名超时，请检查角色位置、报名交互提示或选曲界面。")
         return False
+
+    def _drain_transition_frame(self) -> None:
+        # The desktop HDR frame pool may still hold a pre-click frame.
+        # Drain it before waiting so the next decision sees the updated UI.
+        self.capture()
 
     def _approach_target(self, search: SignSearch, frame: Frame) -> None:
         move = search.next_move(frame)
@@ -300,6 +308,7 @@ class RhythmChallenge(Runtime):
             self.log(f"正在确认{prompt}。")
             self.click_box(button.box)
             # The signup prompt can briefly reappear while the queue is loading.
+            self._drain_transition_frame()
             self.sleep(0.5)
         else:
             self.sleep(0.2)
