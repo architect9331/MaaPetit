@@ -66,10 +66,13 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.inland_turn_reach import (
     InlandTurnReachGate,
     PendingTurnTarget,
+    apply_side_posture,
     fresh_turn_scan,
+    idle_hud_checkable,
     make_forward_reach_store,
     match_pending_target,
     safe_idle_for_turn,
+    side_posture_key,
     turn_to_forward_view,
 )
 from maapetit.agent.daily.exploration import DialogueDetector
@@ -1554,7 +1557,10 @@ def _run_inland_session(
             _init_water_edge_direction(runtime, start_frame, segment_frame, water_dir)
             audit.note_water_direction(stage="init", water_dir=water_dir, source="water_edge_detect")
 
-        forward_store = make_forward_reach_store(runtime, audit=audit)
+        hud_checkable = idle_hud_checkable(f_vision)
+        forward_store = (
+            make_forward_reach_store(runtime, audit=audit) if hud_checkable else None
+        )
         if forward_store is not None:
             measured = forward_store.measured_directions()
             failed = {
@@ -1567,7 +1573,7 @@ def _run_inland_session(
                 f"失败次数={failed or '无'}；只接受真实标定，缺失方向不筛选。",
                 detail=True,
             )
-        else:
+        elif hud_checkable:
             runtime.log("无法读取画面尺寸，前向可达实测本次不可用；缺失数据不参与筛选。", detail=True)
 
         pending_turn: PendingTurnTarget | None = None
@@ -1753,7 +1759,7 @@ def _run_inland_session(
                         "reason": "transition",
                     },
                     detected=bool(water_side),
-                    bank_side=int(bank.side) if bank is not None else None,
+                    bank_side=bank.side or None if bank is not None else None,
                     bank_plan_found=bool(bank_plan.found) if bank_plan is not None else None,
                     water_mask_px=int(getattr(seg_res, "water_px", 0) or 0) if water_mask is not None else 0,
                 )
@@ -1830,12 +1836,14 @@ def _run_inland_session(
                             castable = []
             approaching_fish = counters.range_retry is not None
             pending_ready_fish: FishShadow | None = None
+            pending_ready_side = ""
             if pending_turn is not None:
                 if turn_gate is None:
                     pending_turn = None
                 elif not turn_gate.safe_idle(frame, guard_status):
-                    runtime.sleep(PATROL_TICK_S)
-                    continue
+                    pending_turn = None
+                    castable = []
+                    skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
                 else:
                     fresh_target, lost_reason = match_pending_target(
                         pending_turn, castable, now=now_t,
@@ -1850,38 +1858,53 @@ def _run_inland_session(
                             )
                         )
                         pending_turn = None
+                        castable = []
                         skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
-                        runtime.sleep(PATROL_TICK_S)
-                        continue
-                    action, _verdict = turn_gate.assess(
-                        pending_turn, fresh_target, motion_lead=motion_lead,
-                    )
-                    if action == "unreachable":
-                        skip_zones.append(
-                            (
-                                fresh_target.cx,
-                                fresh_target.cy,
-                                now_t + SKIP_ZONE_TTL_S,
+                    else:
+                        action, _verdict = turn_gate.assess(
+                            pending_turn, fresh_target, motion_lead=motion_lead,
+                        )
+                        if action == "unreachable":
+                            skip_zones.append(
+                                (
+                                    fresh_target.cx,
+                                    fresh_target.cy,
+                                    now_t + SKIP_ZONE_TTL_S,
+                                )
                             )
-                        )
-                        pending_turn = None
-                        skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
-                        runtime.sleep(PATROL_TICK_S)
-                        continue
-                    if action == "needs_calibration":
-                        turn_gate.attempt_calibration(pending_turn.direction)
-                        pending_turn = PendingTurnTarget(
-                            pending_turn.direction,
-                            fresh_target,
-                            task_time.monotonic(),
-                        )
-                        skip_fish_until = max(
-                            skip_fish_until, task_time.monotonic() + PATROL_TICK_S,
-                        )
-                        runtime.sleep(PATROL_TICK_S)
-                        continue
-                    pending_turn = None
-                    pending_ready_fish = fresh_target
+                            pending_turn = None
+                            castable = []
+                            skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
+                        elif action == "needs_calibration":
+                            calibration_status = turn_gate.attempt_calibration(
+                                pending_turn.direction
+                            )
+                            if calibration_status in ("unavailable", "disabled"):
+                                runtime.log(
+                                    f"{pending_turn.direction}方向前向标定不可用，"
+                                    "本次按无数据放行。",
+                                    detail=True,
+                                )
+                                pending_ready_side = side_posture_key(
+                                    pending_turn.direction
+                                )
+                                pending_turn = None
+                                pending_ready_fish = fresh_target
+                            else:
+                                pending_turn = PendingTurnTarget(
+                                    pending_turn.direction,
+                                    fresh_target,
+                                    task_time.monotonic(),
+                                )
+                                castable = []
+                                runtime.sleep(PATROL_TICK_S)
+                                continue
+                        else:
+                            pending_ready_side = side_posture_key(
+                                pending_turn.direction
+                            )
+                            pending_turn = None
+                            pending_ready_fish = fresh_target
             bank_ready: list[FishShadow] = []
             if pending_ready_fish is None and bank is not None and can_scan_fish and water_mask is not None:
                 careful = bank.anticipate(detected, now_t)
@@ -1910,7 +1933,6 @@ def _run_inland_session(
                 ready_list: list[FishShadow],
                 selected_fish: FishShadow | None,
                 *,
-                unreachable_count: int = 0,
                 selected_rule: str = "",
             ) -> None:
                 try:
@@ -1949,7 +1971,6 @@ def _run_inland_session(
                         int(water_side),
                         bool(scan_discards),
                         tuple(sorted(scan_discards.items())),
-                        unreachable_count,
                         bool(counters.range_retry),
                         len(skip_zones),
                     )
@@ -1968,7 +1989,6 @@ def _run_inland_session(
                         detected=len(detected),
                         eligible=len(castable),
                         ready=len(ready_list),
-                        unreachable=int(unreachable_count),
                         selected=selected_ref,
                         selected_rule=selected_rule or ("bank_ready" if bank is not None else "pond_ready"),
                         detected_fish=detected_refs,
@@ -1981,7 +2001,7 @@ def _run_inland_session(
                         why=scan_skip_reason or None,
                         skip_remaining_s=round(max(0.0, skip_fish_until - now_t), 1),
                         skip_zones=active_skip_zones,
-                        bank_side=int(bank.side) if bank is not None else None,
+                        bank_side=bank.side or None if bank is not None else None,
                         has_water_mask=bool(water_mask is not None),
                         water_px=int(getattr(seg_res, "water_px", 0) or 0) if seg_res is not None else 0,
                         water_side=int(water_side),
@@ -2024,25 +2044,21 @@ def _run_inland_session(
                 video_annotations.publish_fish(
                     detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
                 )
-                if ready_fishes:
-                    best_fish = ready_fishes[0]
-                    braking = bank is not None and patrol.walking
-                    if bank is not None:
-                        bank.sightings.clear()
-                        bank.sightings.observe(detected, best_fish, task_time.monotonic(), target_quality)
-                    video_annotations.publish("path", ())
-                    was_walking = patrol.walking
-                    patrol.stop_walk(adapter)
-                    stopped_walk_at = task_time.monotonic()
-                    patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                    if pending_ready_fish is None and turn_gate is not None:
-                        if not turn_gate.safe_idle(frame, guard_status):
-                            runtime.sleep(PATROL_TICK_S)
-                            continue
+                turn_was_walking: bool | None = None
+                turn_stopped_at: float | None = None
+                if ready_fishes and pending_ready_fish is None and turn_gate is not None:
+                    if not turn_gate.safe_idle(frame, guard_status):
+                        ready_fishes = []
+                        skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
+                    else:
+                        turn_was_walking = patrol.walking
+                        patrol.stop_walk(adapter)
+                        turn_stopped_at = task_time.monotonic()
+                        patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
                         turn_result = turn_to_forward_view(
                             runtime,
                             f_vision,
-                            best_fish,
+                            ready_fishes[0],
                             frame,
                             guard_status=guard_status,
                             scan_view=_scan_turn_view,
@@ -2053,23 +2069,84 @@ def _run_inland_session(
                             and turn_result.target is not None
                             and turn_result.frame is not None
                         ):
-                            pending_turn = PendingTurnTarget(
-                                turn_result.direction,
+                            posture_result = apply_side_posture(
+                                runtime,
+                                f_vision,
                                 turn_result.target,
-                                task_time.monotonic(),
+                                turn_result.frame,
+                                side=side_posture_key(turn_result.direction),
+                                guard_status=guard_status,
+                                pulse_fn=lambda keys, duration: _hold_keys_pulse(
+                                    adapter, keys, duration
+                                ),
+                                scan_view=_scan_turn_view,
                             )
-                        elif turn_result.status == "abandoned":
-                            lost = turn_result.target or best_fish
-                            skip_zones.append(
-                                (
-                                    lost.cx,
-                                    lost.cy,
-                                    task_time.monotonic() + SKIP_ZONE_TTL_S,
+                            if posture_result.status in ("applied", "skipped"):
+                                pending_turn = PendingTurnTarget(
+                                    turn_result.direction,
+                                    posture_result.target or turn_result.target,
+                                    task_time.monotonic(),
                                 )
+                                runtime.sleep(PATROL_TICK_S)
+                                continue
+                            if posture_result.reason == "stopped" or runtime.stopped:
+                                ready_fishes = []
+                                continue
+                            if posture_result.status == "abandoned":
+                                lost = (
+                                    posture_result.target
+                                    or turn_result.target
+                                    or ready_fishes[0]
+                                )
+                                skip_zones.append(
+                                    (
+                                        lost.cx,
+                                        lost.cy,
+                                        task_time.monotonic() + SKIP_ZONE_TTL_S,
+                                    )
+                                )
+                            skip_fish_until = max(
+                                skip_fish_until, now_t + PATROL_TICK_S
                             )
-                            skip_fish_until = task_time.monotonic() + PATROL_TICK_S
-                        runtime.sleep(PATROL_TICK_S)
-                        continue
+                            ready_fishes = []
+                        else:
+                            if turn_result.reason == "stopped" or runtime.stopped:
+                                ready_fishes = []
+                                continue
+                            if (
+                                turn_result.status == "abandoned"
+                                or turn_result.reason == "user_mouse"
+                            ):
+                                lost = turn_result.target or ready_fishes[0]
+                                skip_zones.append(
+                                    (
+                                        lost.cx,
+                                        lost.cy,
+                                        task_time.monotonic() + SKIP_ZONE_TTL_S,
+                                    )
+                                )
+                            skip_fish_until = max(
+                                skip_fish_until, now_t + PATROL_TICK_S
+                            )
+                            ready_fishes = []
+                if ready_fishes:
+                    best_fish = ready_fishes[0]
+                    braking = bank is not None and (
+                        turn_was_walking if turn_was_walking is not None else patrol.walking
+                    )
+                    if bank is not None:
+                        bank.sightings.clear()
+                        bank.sightings.observe(detected, best_fish, task_time.monotonic(), target_quality)
+                    video_annotations.publish("path", ())
+                    was_walking = (
+                        turn_was_walking if turn_was_walking is not None else patrol.walking
+                    )
+                    if turn_stopped_at is None:
+                        patrol.stop_walk(adapter)
+                        stopped_walk_at = task_time.monotonic()
+                        patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                    else:
+                        stopped_walk_at = turn_stopped_at
                     # The patrol frame was captured while still moving. Measure the bank
                     # on the settled confirmation frame and share that mask with detection.
                     # _confirm_inland_fish segments that frame once, then invokes the detector,
@@ -2100,7 +2177,7 @@ def _run_inland_session(
                                     detected=len(detected),
                                     eligible=len(ready_fishes),
                                     water_side=int(water_side),
-                                    bank_side=int(bank.side),
+                                    bank_side=bank.side or None,
                                 )
                             skip_fish_until = (0.0 if bank.sightings.pending is not None
                                                else task_time.monotonic() + 0.25)
@@ -2115,7 +2192,7 @@ def _run_inland_session(
                                 detected=len(detected),
                                 eligible=len(ready_fishes),
                                 water_side=int(water_side),
-                                bank_side=int(bank.side),
+                                bank_side=bank.side or None,
                             )
                         confirmed = locked[0], locked[1]
                         confirmed_water = locked[2]
@@ -2185,6 +2262,9 @@ def _run_inland_session(
                             initial_frame=confirmed[1],
                             water_mask=confirmed_water,
                             initial_water_mask_ready=confirmed_water_ready,
+                            side_posture=pending_ready_side,
+                            posture_scan_view=_scan_turn_view,
+                            guard_status=guard_status,
                             approach_shore=(approach_shore and not water_edge_patrol),
                             water_bank_side=(int(water_dir.get("side", 0)) if water_edge_patrol else 0),
                             segment_frame=segment_water_only,
@@ -2303,7 +2383,7 @@ def _run_inland_session(
                 loop_at_end=(route_end_mode == "turnaround"),
                 at_shore=bool(approach_shore),
                 water_side=int(water_side),
-                bank_side=int(bank.side) if bank is not None else None,
+                bank_side=bank.side or None if bank is not None else None,
                 fish_candidates=len(castable),
                 has_fish=bool(approaching_fish or castable),
                 range_retry=counters.range_retry is not None,

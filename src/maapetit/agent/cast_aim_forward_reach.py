@@ -362,25 +362,32 @@ class ForwardReachStore:
             endpoint=_finite_point(endpoint, label="endpoint"),
             player_center=_finite_point(player_center, label="player_center"),
         )
+        previous_failure = self._failures.get(direction)
         self._measurements[direction] = measurement
         self._failures.pop(direction, None)
-        self.save()
+        if not self.save():
+            self._measurements.pop(direction, None)
+            if previous_failure is not None:
+                self._failures[direction] = previous_failure
+            raise OSError("forward reach measurement could not be persisted")
         return measurement
 
     def mark_failure(self, direction: str, *, reason: str = "") -> int:
+        """Record one failed calibration attempt, even when it cannot persist."""
         if direction not in CARDINAL_DIRECTIONS:
             raise ValueError(f"Unsupported reach direction: {direction!r}")
         if direction in self._measurements:
             return 0
         count = min(MAX_DIRECTION_ATTEMPTS, self.failure_count(direction) + 1)
         self._failures[direction] = count
-        self.save()
+        persisted = self.save()
         self._emit(
             "forward_reach_failure",
             direction=direction,
             attempts=count,
             max_attempts=MAX_DIRECTION_ATTEMPTS,
             reason=reason,
+            persisted=persisted,
         )
         return count
 

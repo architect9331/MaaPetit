@@ -26,10 +26,16 @@ from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegResult
 from maapetit.agent.inland_fishing_vision import (
+    SKIP_ZONE_TTL_S,
     SkipZone,
     filter_castable_inland_fishes,
     inland_cancel_cooldown_s,
     within_pond_cast_reach,
+)
+from maapetit.agent.inland_turn_reach import (
+    TurnScan,
+    apply_side_posture,
+    side_posture_key,
 )
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
@@ -44,7 +50,7 @@ from .settings import (
     WATER_BANK_RETURN_DONE_LINE_DIST_PX,
 )
 from .state import _SessionCounters, _ShoreApproachResult
-from .shore import FishDetectorFn
+from .shore import FishDetectorFn, _hold_keys_pulse
 from .patrol import _ContinuousLinePatrol
 from .audit import _FishAudit
 
@@ -100,6 +106,9 @@ def _run_confirmed_school_session(
     adaptive_predict: bool = False,
     initial_water_mask_ready: bool = False,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
+    side_posture: str = "",
+    posture_scan_view: Callable[[], TurnScan | None] | None = None,
+    guard_status: str = "ok",
     audit: _FishAudit | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
@@ -218,6 +227,11 @@ def _run_confirmed_school_session(
         cur_water = post_water
         cur_water_frame = approach_res.frame if post_water is not None else None
 
+    side_posture_needed = bool(
+        side_posture_key(side_posture)
+        and approach_res is not None
+        and bool(approach_res.keys)
+    )
     chained = 0
     cancel_switches = 0
     last_standing_frame: Frame | None = None
@@ -252,6 +266,58 @@ def _run_confirmed_school_session(
             pair = ring.sightings.pair
             partner = pair[1] if pair is not None and pair[0] is cur_target else None
             wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
+            if side_posture_key(side_posture):
+                side_posture_needed = True
+        if side_posture_needed:
+            side_posture_needed = False
+            if posture_scan_view is None:
+                runtime.log("缺少侧向姿态后的新鲜识别入口，放弃当前鱼影并继续巡逻。", detail=True)
+                skip_zones.append(
+                    (
+                        cur_target.cx,
+                        cur_target.cy,
+                        task_time.monotonic() + SKIP_ZONE_TTL_S,
+                    )
+                )
+                return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
+            posture_result = apply_side_posture(
+                runtime,
+                f_vision,
+                cur_target,
+                cur_frame,
+                side=side_posture,
+                guard_status=guard_status,
+                pulse_fn=lambda keys, duration: _hold_keys_pulse(adapter, keys, duration),
+                scan_view=posture_scan_view,
+            )
+            if posture_result.status == "applied":
+                cur_target = posture_result.target or cur_target
+                cur_frame = posture_result.frame or cur_frame
+                cur_water = posture_result.water_mask
+                cur_water_frame = cur_frame if cur_water is not None else None
+                if ring is not None:
+                    pair = ring.sightings.pair
+                    partner = pair[1] if pair is not None and pair[0] is cur_target else None
+                    wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
+            elif posture_result.status == "skipped":
+                pass
+            elif posture_result.reason == "stopped" or runtime.stopped:
+                return ("stopped", next_skip_until)
+            elif posture_result.status == "deferred":
+                return ("continue", max(next_skip_until, task_time.monotonic() + 0.12))
+            else:
+                runtime.log(
+                    f"抛竿前保持侧向姿态失败（{posture_result.reason}），放弃当前鱼影并继续巡逻。",
+                    detail=True,
+                )
+                skip_zones.append(
+                    (
+                        cur_target.cx,
+                        cur_target.cy,
+                        task_time.monotonic() + SKIP_ZONE_TTL_S,
+                    )
+                )
+                return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
         last_standing_frame = None
         last_standing_seg = None
         outcome = action._fish_confirmed_target(

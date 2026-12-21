@@ -78,12 +78,13 @@ class CastAimUserInputGuard:
             self._own_until = time.monotonic() + _OWN_INPUT_GRACE_S
             self._seen_tick = _last_input_tick()
 
-    def begin_own_input(self) -> None:
+    def begin_own_input(self, *, duration_s: float = _OWN_INPUT_GRACE_S) -> None:
         with self._lock:
             if not self._armed:
                 self._armed = True
                 self._seen_tick = _last_input_tick()
-            self._own_until = time.monotonic() + _OWN_INPUT_GRACE_S
+            grace = max(_OWN_INPUT_GRACE_S, float(duration_s))
+            self._own_until = max(self._own_until, time.monotonic() + grace)
 
     def end_own_input(self) -> None:
         with self._lock:

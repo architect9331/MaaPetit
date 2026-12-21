@@ -1672,6 +1672,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             ) as independent_aim,
             patch.object(ilf._PondAimWindow, "timeout", return_value=3.25),
             patch.object(ilf._PondAimWindow, "observe"),
+            patch.object(_DummyFishingVision, "tool_tab_ready", True),
             patch.object(ilf, "make_forward_reach_store", return_value=FakeStore()),
             patch.object(ilf, "InlandTurnReachGate", lambda *_a, **_kw: gate),
             patch.object(ilf, "turn_to_forward_view", side_effect=fake_turn),

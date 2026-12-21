@@ -87,6 +87,14 @@ class PendingTurnTarget:
         )
 
 
+def idle_hud_checkable(fishing_vision: Any) -> bool:
+    """Return whether vision can tell the idle HUD state apart."""
+    return bool(
+        getattr(fishing_vision, "tool_tab_ready", False)
+        or getattr(fishing_vision, "rod_action_ready", False)
+    )
+
+
 def safe_idle_for_turn(
     runtime: Any,
     fishing_vision: Any,
@@ -363,6 +371,129 @@ def turn_to_forward_view(
             guard.close()
 
 
+SIDE_POSTURE_PULSE_S = 0.10
+SIDE_POSTURE_SETTLE_S = 0.12
+
+
+@dataclass(frozen=True)
+class SidePostureResult:
+    """Outcome of the explicit left/right stance pulse before reach judgment."""
+
+    status: str
+    reason: str
+    side: str
+    target: FishShadow | None = None
+    frame: Any = None
+    seg_res: Any = None
+    water_mask: Any = None
+
+
+def side_posture_key(direction: str) -> str:
+    """Return the WASD side-stance key for a fish seen left/right, else ``""``."""
+    return direction if direction in ("left", "right") else ""
+
+
+def apply_side_posture(
+    runtime: Any,
+    fishing_vision: Any,
+    target: FishShadow,
+    frame: Any,
+    *,
+    side: str,
+    guard_status: str,
+    pulse_fn: Callable[[tuple[str, ...], float], None],
+    scan_view: Callable[[], TurnScan | None],
+    pulse_s: float = SIDE_POSTURE_PULSE_S,
+    settle_s: float = SIDE_POSTURE_SETTLE_S,
+    match_radius_px: float = PENDING_MATCH_RADIUS_PX,
+    guard_factory: Callable[[], Any] | None = None,
+) -> SidePostureResult:
+    """Hold A/D briefly so the character faces the fish's original side.
+
+    The camera stays fixed.  Every result is checked with a fresh capture and
+    detection; a lost target, an unsafe state after moving, or user input
+    interference abandons the fish instead of casting.
+    """
+    normalized = side_posture_key(side)
+    if not normalized:
+        return SidePostureResult("skipped", "no_side_posture", normalized, target, frame)
+    if not safe_idle_for_turn(runtime, fishing_vision, frame, guard_status):
+        return SidePostureResult("deferred", "not_safe_idle", normalized, target, frame)
+    label = "左侧" if normalized == "left" else "右侧"
+    guard: Any = None
+    try:
+        guard = guard_factory() if guard_factory is not None else CastAimUserInputGuard()
+        guard.begin_own_input(duration_s=float(pulse_s) + 0.02)
+        try:
+            pulse_fn((normalized,), float(pulse_s))
+        except TaskStopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a failed posture pulse abandons only this fish
+            runtime.log(
+                f"{label}姿态转向执行失败（{type(exc).__name__}），放弃当前鱼影并继续巡逻。",
+                detail=True,
+            )
+            return SidePostureResult(
+                "abandoned", "posture_pulse_failed", normalized, target, frame
+            )
+        finally:
+            guard.end_own_input()
+        runtime.sleep(float(settle_s))
+        if getattr(runtime, "stopped", False):
+            return SidePostureResult("deferred", "stopped", normalized, target, frame)
+        if guard.interfered:
+            runtime.log(f"{label}姿态调整时检测到用户输入，放弃当前鱼影并继续巡逻。", detail=True)
+            return SidePostureResult("abandoned", "user_input", normalized, target, frame)
+        scan = scan_view()
+        if scan is None:
+            return SidePostureResult("abandoned", "capture_failed", normalized, target, frame)
+        if guard.interfered:
+            runtime.log(f"{label}姿态复核时检测到用户输入，放弃当前鱼影并继续巡逻。", detail=True)
+            return SidePostureResult("abandoned", "user_input", normalized, target, scan.frame)
+        if not safe_idle_for_turn(runtime, fishing_vision, scan.frame, guard_status):
+            runtime.log(f"{label}姿态调整后不再处于安全空闲，放弃当前鱼影并继续巡逻。", detail=True)
+            return SidePostureResult(
+                "abandoned", "not_safe_idle_after_posture", normalized, target, scan.frame
+            )
+        matched = match_fish_shadow(
+            scan.fishes,
+            (float(target.cx), float(target.cy)),
+            max_distance=match_radius_px,
+            is_gold=target.is_gold,
+        )
+        if matched is None:
+            runtime.log(f"{label}姿态调整后未重新识别到目标，放弃当前鱼影并继续巡逻。", detail=True)
+            return SidePostureResult(
+                "abandoned", "target_lost", normalized, target, scan.frame
+            )
+        runtime.log(
+            f"已按{label}姿态完成短按并重新确认鱼影（{matched.cx:.0f},{matched.cy:.0f}）。",
+            detail=True,
+        )
+        return SidePostureResult(
+            "applied",
+            "applied",
+            normalized,
+            matched,
+            scan.frame,
+            scan.seg_res,
+            scan.water_mask,
+        )
+    except TaskStopped:
+        raise
+    except Exception as exc:  # noqa: BLE001 - posture must never break the patrol loop
+        try:
+            runtime.log(f"{label}姿态调整异常（{type(exc).__name__}），放弃当前鱼影并继续巡逻。", detail=True)
+        except Exception:
+            pass
+        return SidePostureResult(
+            "abandoned", "posture_exception", normalized, target, frame
+        )
+    finally:
+        if guard is not None:
+            guard.close()
+
+
 class InlandTurnReachGate:
     """Turn-to-fish target persistence, forward reach judgment and calibration."""
 
@@ -420,10 +551,11 @@ class InlandTurnReachGate:
         if succeeded and anchor is not None and endpoint is not None:
             try:
                 self.store.mark_measured(direction, anchor=anchor, endpoint=endpoint)
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 count = self.store.mark_failure(direction, reason="invalid_measurement")
+                attempt_text = f"第{count}次" if count > 0 else "未能持久化"
                 self.runtime.log(
-                    f"{label}方向前向实测数据无效（第{count}次）：{exc}",
+                    f"{label}方向前向实测数据无效（{attempt_text}）：{exc}",
                     detail=True,
                 )
                 self._emit(
@@ -450,8 +582,9 @@ class InlandTurnReachGate:
             return "measured"
         reason = str(getattr(result, "reason", "") or "failed")
         count = self.store.mark_failure(direction, reason=reason)
+        attempt_text = f"第{count}次" if count > 0 else "未能持久化"
         self.runtime.log(
-            f"{label}方向前向可达标定失败（第{count}次）：{reason}",
+            f"{label}方向前向可达标定失败（{attempt_text}）：{reason}",
             detail=True,
         )
         self._emit("turn_reach_calibration", ok=False, direction=direction, reason=reason, attempts=count)
