@@ -573,11 +573,12 @@ pub async fn maa_begin_manual(
     if desktop_startup == Some(true) {
         let startup = window.state::<super::system::DesktopStartup>();
         let expected = startup
-            .begin(window.label(), &instance_id)
+            .take_claimed(window.label(), &instance_id)
             .ok_or("自动执行请求已过期")?;
         if maapetit_app::prepare::desktop_startup_queue(&project, &project.snapshot(), &instance_id)
             != Some(expected)
         {
+            super::system::startup_finished(window.app_handle());
             return Err("自动执行前配置已变化".into());
         }
         let app = window.app_handle().clone();
@@ -586,11 +587,7 @@ pub async fn maa_begin_manual(
             events.inner().clone(),
             &state,
             instance_id,
-            move || {
-                if runtime::has_quit_after_run_flag() {
-                    app.exit(0);
-                }
-            },
+            move || super::system::startup_finished(&app),
         )
         .await;
     }

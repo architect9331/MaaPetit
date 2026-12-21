@@ -562,10 +562,17 @@ export function useAppStartup(
         try {
           const queue = await invoke<DesktopStartupQueue | null>('claim_desktop_startup');
           if (queue) {
-            const outcome = await taskStartService.startDesktopStartup(
-              useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
-            );
-            if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+            let started = false;
+            try {
+              const outcome = await taskStartService.startDesktopStartup(
+                useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
+              );
+              started = outcome.status === 'started';
+              if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+            } finally {
+              // The host ignores cancellation after maa_begin_manual takes ownership.
+              if (!started) await invoke('cancel_desktop_startup', { instanceId: queue.instanceId });
+            }
           }
         } catch (err) {
           log.error('桌面端自动执行异常:', err);

@@ -408,18 +408,13 @@ pub fn run() {
             app.manage(commands::system::DesktopStartup::split(&mut startup, |id| {
                 maapetit_app::prepare::desktop_startup_queue(&app_config, &snapshot, id)
             }));
-            let quit = runtime::has_quit_after_run_flag();
             let app_handle = app.handle().clone();
             let clock = tauri::async_runtime::spawn(maapetit_app::unattended(
                 app_config.clone(),
                 maa_state.clone(),
                 events.clone(),
                 startup,
-                move || {
-                    if quit {
-                        app_handle.exit(0);
-                    }
-                },
+                move || commands::system::startup_finished(&app_handle),
             ));
             app.manage(std::sync::OnceLock::from(clock));
             // QQ 指令网关：有已配置的 QQ 机器人渠道时自动连 QQ 网关收私聊指令

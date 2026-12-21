@@ -734,6 +734,7 @@ async fn begin_preparation<F: std::future::Future<Output = ()> + Send + 'static>
     finished: impl FnOnce() + Send + 'static,
 ) -> Result<String, String> {
     if id.trim().is_empty() {
+        finished();
         return Err("缺少实例".into());
     }
     let runner = Runner {
@@ -753,6 +754,7 @@ async fn begin_preparation<F: std::future::Future<Output = ()> + Send + 'static>
             Ok(pair) => pair,
             Err(error) => {
                 let _ = ready.send(Err(error));
+                finished();
                 return;
             }
         };
@@ -1056,6 +1058,19 @@ mod tests {
         })
         .await
         .unwrap();
+        // The competing launch must finish even though it never acquired a reservation.
+        let (rejected, rejected_done) = tokio::sync::oneshot::channel();
+        assert!(
+            begin_desktop_startup(&config, events.clone(), &state, "i".into(), move || {
+                let _ = rejected.send(());
+            })
+            .await
+            .is_err()
+        );
+        tokio::time::timeout(Duration::from_secs(5), rejected_done)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(begin_manual(&config, events, &state, "i".into())
             .await
             .is_err());

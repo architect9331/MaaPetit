@@ -259,6 +259,49 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(task.optionValues).toEqual(original);
   });
 
+  it.each([true, false])('keeps the startup controller selection across a save (immediate=%s)', async (immediate) => {
+    setTauriEnv(true);
+    const config = makeConfig();
+    const flow = config.instances[1];
+    flow.tasks[0].enabledByController = { win32_ctrl: false, other: true };
+    flow.tasks.push({
+      id: 'builtin', taskName: '__MXU_SLEEP__', enabled: false,
+      enabledByController: { win32_ctrl: true, other: false }, optionValues: {},
+    });
+    const original = structuredClone(flow.tasks);
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setConfigPersistenceReady(true);
+    store.setActiveInstance(flow.id);
+    expect(hasPendingConfigSave()).toBe(true);
+    if (immediate) await flushSaveConfigAsync();
+    else await vi.advanceTimersByTimeAsync(600);
+
+    expect(h.saved).toHaveLength(1);
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    expect(saved.instances[1].tasks.map((t) => t.enabledByController))
+      .toEqual(original.map((t) => t.enabledByController));
+    expect(saved.instances[1].tasks.map((t) => t.enabled)).toEqual([false, true]);
+    expect(useAppStore.getState().instances[1].selectedTasks.map((t) => t.enabled)).toEqual([false, true]);
+    expect(flow.tasks).toEqual(original);
+
+    store.toggleTaskEnabled(flow.id, 'builtin');
+    await flushSaveConfigAsync();
+    const edited = h.saved.at(-1)!.config as unknown as MxuConfig;
+    expect(edited.instances[1].tasks[1].enabledByController).toEqual({ win32_ctrl: false, other: false });
+  });
+
+  it('uses the default controller only when none is specified', () => {
+    const config = makeConfig();
+    config.instances[0].controllerName = '';
+    config.instances[1].controllerName = 'removed';
+    for (const flow of config.instances) {
+      flow.tasks[0].enabledByController = { win32_ctrl: false, removed: false };
+    }
+    useAppStore.getState().importConfig(config);
+    expect(useAppStore.getState().instances.map((i) => i.selectedTasks[0].enabled)).toEqual([false, true]);
+  });
+
   it('fills missing launch switches without replacing saved values or unrelated fields', () => {
     useAppStore.getState().importConfig(makeConfig());
     const config = makeConfig();

@@ -640,9 +640,38 @@ pub struct DesktopStartupQueue {
     #[serde(skip)]
     resource: Value,
     #[serde(skip)]
-    pre_actions: Value,
+    pre_actions: Vec<Value>,
     #[serde(skip)]
     builtin_options: Vec<Value>,
+}
+
+/// Keep the snapshot stable when configImport.restoreMxuSwitches fills a missing
+/// switch. Only the exact defaults declared in specialTasks.ts are equivalent.
+fn desktop_builtin_options(name: &str, task: &Value) -> Value {
+    let mut values = task["optionValues"].clone();
+    if values.is_null() {
+        values = json!({});
+    }
+    let switches: &[(&str, bool)] = match name {
+        "__MXU_KILLPROC__" => &[("__MXU_KILLPROC_SELF_OPTION__", true)],
+        "__MXU_LAUNCH__" => &[
+            ("__MXU_LAUNCH_WAIT_OPTION__", false),
+            ("__MXU_LAUNCH_SKIP_OPTION__", false),
+            ("__MXU_LAUNCH_CMD_OPTION__", false),
+        ],
+        _ => &[],
+    };
+    if let Some(map) = values.as_object_mut() {
+        for &(key, default) in switches {
+            if map
+                .get(key)
+                .is_some_and(|v| v.is_null() || *v == json!({"type":"switch","value":default}))
+            {
+                map.remove(key);
+            }
+        }
+    }
+    values
 }
 
 /// Only the desktop can assemble the built-in overrides in specialTasks.ts.
@@ -668,7 +697,7 @@ pub fn desktop_startup_queue(
         match name {
             "__MXU_SLEEP__" | "__MXU_WAITUNTIL__" | "__MXU_NOTIFY__" | "__MXU_KILLPROC__"
             | "__MXU_LAUNCH__" | "__MXU_POWER__" | "__MXU_WEBHOOK__" => {
-                builtin_options.push(task["optionValues"].clone());
+                builtin_options.push(desktop_builtin_options(name, task));
             }
             _ if saved
                 .options
@@ -685,7 +714,7 @@ pub fn desktop_startup_queue(
         selected,
         controller: saved.options.controller["name"].clone(),
         resource: saved.options.resource["name"].clone(),
-        pre_actions: saved.instance["preActions"].clone(),
+        pre_actions: items(&saved.instance["preActions"]).to_vec(),
         builtin_options,
     })
 }
@@ -919,6 +948,46 @@ mod tests {
                 let saved = Saved::resolve(&store, &snapshot, &target).unwrap();
                 assert!(saved.queue(None).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn desktop_startup_compares_saved_actions_across_desktop_and_web() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(&root, data.path());
+        let queue = |actions: Value| {
+            let mut snapshot = store.snapshot();
+            snapshot.value = Arc::new(json!({"instances": [{
+                "id":"i", "tasks":[{"id":"t", "taskName":"__MXU_SLEEP__", "enabled":true}],
+                "preActions":actions
+            }]}));
+            desktop_startup_queue(&store, &snapshot, "i").unwrap()
+        };
+        let web = queue(json!([]));
+        assert!(web == queue(Value::Null));
+        let saved = queue(json!([{"id":"a","enabled":true}]));
+        assert!(web != saved);
+        assert!(saved != queue(json!([{"id":"a","enabled":false}])));
+    }
+
+    #[test]
+    fn desktop_startup_accepts_only_the_implicit_builtin_switch_values() {
+        for (task, key, default) in [
+            ("__MXU_KILLPROC__", "__MXU_KILLPROC_SELF_OPTION__", true),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_WAIT_OPTION__", false),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_SKIP_OPTION__", false),
+            ("__MXU_LAUNCH__", "__MXU_LAUNCH_CMD_OPTION__", false),
+        ] {
+            let options = |value| {
+                desktop_builtin_options(
+                    task,
+                    &json!({"optionValues":{(key):{"type":"switch","value":value}}}),
+                )
+            };
+            let missing = desktop_builtin_options(task, &json!({"optionValues":{}}));
+            assert_eq!(missing, options(default));
+            assert_ne!(missing, options(!default));
         }
     }
 

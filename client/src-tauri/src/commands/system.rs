@@ -282,7 +282,8 @@ impl DesktopStartup {
         self.queue.lock().ok()?.clone()
     }
 
-    pub(super) fn begin(&self, label: &str, id: &str) -> Option<DesktopStartupQueue> {
+    /// Beginning and cancelling compete for the same one-shot handoff.
+    pub(super) fn take_claimed(&self, label: &str, id: &str) -> Option<DesktopStartupQueue> {
         if label != "main" || self.claimed.get().is_none() {
             return None;
         }
@@ -296,6 +297,24 @@ pub fn claim_desktop_startup(
     startup: State<'_, DesktopStartup>,
 ) -> Option<DesktopStartupQueue> {
     startup.claim(window.label())
+}
+
+pub(crate) fn startup_finished(app: &tauri::AppHandle) {
+    if runtime::has_quit_after_run_flag() {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+pub fn cancel_desktop_startup(
+    window: tauri::WebviewWindow,
+    startup: State<'_, DesktopStartup>,
+    instance_id: String,
+) {
+    // Once the runner takes ownership it must finish reporting before exit.
+    if startup.take_claimed(window.label(), &instance_id).is_some() {
+        startup_finished(window.app_handle());
+    }
 }
 
 #[tauri::command]
@@ -491,21 +510,21 @@ mod tests {
         let mut native = Some("mixed".into());
         let startup = super::DesktopStartup::split(&mut native, load);
         assert!(native.is_none());
-        assert!(startup.begin("main", "mixed").is_none());
+        assert!(startup.take_claimed("main", "mixed").is_none());
         assert!(startup.claim("overlay").is_none());
         assert_eq!(startup.claim("main").unwrap().instance_id, "mixed");
         assert!(startup.claim("main").is_none());
-        assert!(startup.begin("overlay", "mixed").is_none());
-        assert!(startup.begin("main", "other").is_none());
-        assert!(startup.begin("main", "mixed").is_some());
-        assert!(startup.begin("main", "mixed").is_none());
+        assert!(startup.take_claimed("overlay", "mixed").is_none());
+        assert!(startup.take_claimed("main", "other").is_none());
+        assert!(startup.take_claimed("main", "mixed").is_some());
+        assert!(startup.take_claimed("main", "mixed").is_none());
         assert!(startup.claim("main").is_none());
 
         let mut native = Some("regular".into());
         let startup = super::DesktopStartup::split(&mut native, load);
         assert_eq!(native.as_deref(), Some("regular"));
         assert!(startup.claim("main").is_none());
-        assert!(startup.begin("main", "regular").is_none());
+        assert!(startup.take_claimed("main", "regular").is_none());
     }
 
     #[test]

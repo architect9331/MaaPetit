@@ -96,6 +96,8 @@
 
 ### 任务与历史
 
+- 桌面启动时，主窗口可通过 `claim_desktop_startup` 一次性领取含内置任务的队列。返回值只包含目标自动流 ID 和已选任务的 ID、名称，不包含动作参数。预检失败或取消时，主窗口用 `cancel_desktop_startup({ instanceId })` 结束待处理的请求。
+- `maa_begin_manual` 的可选参数 `desktopStartup: true` 仅用于上述队列。宿主复核保存配置后接管本次启动，后续取消交接不再生效。指定 `--quit-after-run` 时，提前失败或取消也会退出；若已取得运行预约，则等宿主记录结果后再退出。普通手动启动和 HTTP 接口不受影响。
 - IPC　`maa_begin_manual`、`maa_prepare_saved`、`maa_run_task`、`maa_get_task_status`、`maa_stop_task`、`maa_override_pipeline`、`maa_is_running`、`maa_start_tasks`、`run_history`
 - HTTP　`GET /runs`、`POST /maa/instances/:id/tasks/begin`、`POST /maa/instances/:id/tasks/renew`、`POST /maa/instances/:id/tasks/run`、`POST /maa/instances/:id/tasks/start`、`POST /maa/instances/:id/tasks/stop`、`POST /maa/instances/:id/tasks/:task_id/pipeline`
 

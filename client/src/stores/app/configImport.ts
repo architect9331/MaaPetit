@@ -145,9 +145,15 @@ export function prepareConfigImport(
     inst.tasks.every((task) => task.taskName === 'exploration' || !task.enabled) &&
     !inst.schedulePolicies?.length && !inst.preActions?.length && !inst.preAction
   )).map(migrateFlow).map((inst) => {
+    // Match the host's saved selection before an automatic save caches it again.
+    const controller = inst.controllerName
+      ? pi?.controller.find((c) => c.name === inst.controllerName)
+      : pi?.controller[0];
     const normalizedTasks = inst.tasks.map((t) => {
       const taskName = normalizeLegacyTaskName(t.taskName);
-      return taskName === t.taskName ? t : { ...t, taskName };
+      const override = controller && t.enabledByController?.[controller.name];
+      const enabled = typeof override === 'boolean' ? override : t.enabled;
+      return taskName === t.taskName && enabled === t.enabled ? t : { ...t, taskName, enabled };
     });
 
     // 任务 ID 只在当前自动流内唯一。复用 ID 换成其他任务时，也不能继承旧任务的单次运行或面板状态。
