@@ -73,6 +73,8 @@ struct Frame {
     dwm_ready_us: i64,
     display_us: i64,
     display_tail_us: i64,
+    main_to_app_ready_us: i64,
+    input_to_app_ready_us: Option<i64>,
     main_to_dwm_us: i64,
     input_to_dwm_us: Option<i64>,
 }
@@ -111,6 +113,7 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
     let mut writer = csv::Writer::from_path(dir.join("frames.csv"))?;
     let mut tid = None;
     let mut distribution = std::collections::BTreeMap::<&str, Vec<i64>>::new();
+    let mut displays = Vec::new();
     let mut lanes = Vec::new();
     let mut matched = 0;
     let mut last = None;
@@ -179,6 +182,8 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             dwm_ready_us: d.ready(),
             display_us: p.display(),
             display_tail_us: p.display() - d.ready(),
+            main_to_app_ready_us: p.ready() - f.start,
+            input_to_app_ready_us: input.map(|t| p.ready() - t),
             main_to_dwm_us: d.ready() - f.start,
             input_to_dwm_us: input.map(|t| d.ready() - t),
         };
@@ -192,12 +197,18 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             ("06 Present to GPU completion", p.ready() - p.time()),
             ("07 App GPU to DWM completion", d.ready() - p.ready()),
             ("08 Display tail", p.display() - d.ready()),
+            ("Main to app GPU completion", frame.main_to_app_ready_us),
+            ("App GPU active", frame.gpu_active_us),
             ("Main to DWM completion", d.ready() - f.start),
             ("Main to display", p.display() - f.start),
         ] {
             distribution.entry(label).or_default().push(value);
         }
         if let Some(input) = input {
+            distribution
+                .entry("Input to app GPU completion")
+                .or_default()
+                .push(p.ready() - input);
             distribution
                 .entry("Input to DWM completion")
                 .or_default()
@@ -237,6 +248,7 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             }
             prev = end;
         }
+        displays.push(frame.display_us);
         matched += 1;
     }
     writer.flush()?;
@@ -245,6 +257,13 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         matched > 0,
         "no unambiguous DWM matches; check PresentMon clocks and target"
     );
+    if run.scenario != "step" && displays.len() > 1 {
+        displays.sort_unstable();
+        distribution.insert(
+            "Matched display interval",
+            displays.windows(2).map(|w| w[1] - w[0]).collect(),
+        );
+    }
     let mut summary = csv::Writer::from_path(dir.join("summary.csv"))?;
     summary.write_record(["stage", "count", "p50_ms", "p95_ms", "max_ms", "over_5ms"])?;
     for (label, mut values) in distribution {

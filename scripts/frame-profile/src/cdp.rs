@@ -83,24 +83,33 @@ impl Page {
         );
         Ok(serde_json::from_value(result["result"]["value"].clone())?)
     }
-    pub fn start(&mut self) -> Result<()> {
-        self.call("Profiler.enable", json!({}))?;
-        self.call("Profiler.setSamplingInterval", json!({"interval":500}))?;
-        self.call("Profiler.start", json!({}))?;
-        self.call("Tracing.start",json!({
-            "categories":"devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame,blink.user_timing,cc,viz,benchmark,graphics.pipeline,gpu,skia,disabled-by-default-gpu.service,disabled-by-default-skia",
+    pub fn start(&mut self, timing_only: bool) -> Result<()> {
+        if !timing_only {
+            self.call("Profiler.enable", json!({}))?;
+            self.call("Profiler.setSamplingInterval", json!({"interval":500}))?;
+            self.call("Profiler.start", json!({}))?;
+        }
+        let categories = if timing_only {
+            "-*,cc,benchmark,blink.user_timing,devtools.timeline,disabled-by-default-devtools.timeline.frame"
+        } else {
+            "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame,blink.user_timing,cc,viz,benchmark,graphics.pipeline,gpu,skia,disabled-by-default-gpu.service,disabled-by-default-skia"
+        };
+        self.call("Tracing.start", json!({
+            "categories": categories,
             "transferMode":"ReturnAsStream","streamFormat":"proto","bufferUsageReportingInterval":500
         }))?;
         self.eval::<()>("window.__mpMeasureWidth=()=>performance.mark('Viewport '+innerWidth);addEventListener('resize',window.__mpMeasureWidth)")?;
         Ok(())
     }
-    pub fn stop(&mut self, dir: &Path) -> Result<()> {
+    pub fn stop(&mut self, dir: &Path, timing_only: bool) -> Result<()> {
         self.eval::<()>("removeEventListener('resize',window.__mpMeasureWidth);delete window.__mpMeasureWidth;void 0")?;
-        let js = self.call("Profiler.stop", json!({}))?;
-        serde_json::to_writer(
-            BufWriter::new(File::create(dir.join("js.cpuprofile"))?),
-            &js["profile"],
-        )?;
+        if !timing_only {
+            let js = self.call("Profiler.stop", json!({}))?;
+            serde_json::to_writer(
+                BufWriter::new(File::create(dir.join("js.cpuprofile"))?),
+                &js["profile"],
+            )?;
+        }
         self.call("Tracing.end", json!({}))?;
         let done = loop {
             let msg = self.read()?;

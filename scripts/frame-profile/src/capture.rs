@@ -73,6 +73,8 @@ fn now() -> i64 {
 
 #[derive(Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default)]
+    pub timing_only: bool,
     pub target: Target,
     pub epoch_us: i64,
     pub start: i64,
@@ -181,22 +183,28 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     let window = Window::open(&target)?;
     let mut gpu = present(dir, "app", target.gpu, 9)?;
     let mut dwm = present(dir, "desktop", target.dwm, 9)?;
-    let cpu = Session::start(
-        "",
-        &["-on", "PROC_THREAD+LOADER+PROFILE", "-stackwalk", "Profile"],
-        &dir.join("cpu.etl"),
-    )?;
-    let dx = Session::start(
-        "MaaDx",
-        &[
-            "-start",
+    let timing_only = std::env::var_os("PROFILE_TIMING_ONLY").is_some();
+    let sessions = if timing_only {
+        None
+    } else {
+        let cpu = Session::start(
+            "",
+            &["-on", "PROC_THREAD+LOADER+PROFILE", "-stackwalk", "Profile"],
+            &dir.join("cpu.etl"),
+        )?;
+        let dx = Session::start(
             "MaaDx",
-            "-on",
-            "Microsoft-Windows-DxgKrnl:0xFFFF:5",
-        ],
-        &dir.join("gpu.etl"),
-    )?;
-    page.start()?;
+            &[
+                "-start",
+                "MaaDx",
+                "-on",
+                "Microsoft-Windows-DxgKrnl:0xFFFF:5",
+            ],
+            &dir.join("gpu.etl"),
+        )?;
+        Some((cpu, dx))
+    };
+    page.start(timing_only)?;
     let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
     let start = now();
     let mut inputs = Vec::new();
@@ -226,6 +234,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     }
     sleep(Duration::from_millis(250));
     let run = Run {
+        timing_only,
         target,
         epoch_us,
         start,
@@ -234,9 +243,8 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
         inputs,
     };
     fs::write(dir.join("run.json"), serde_json::to_vec_pretty(&run)?)?;
-    drop(dx);
-    drop(cpu);
-    page.stop(dir)?;
+    drop(sessions);
+    page.stop(dir, timing_only)?;
     drop(window);
     ensure!(
         gpu.wait()?.success() && dwm.wait()?.success(),

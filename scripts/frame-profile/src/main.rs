@@ -21,7 +21,8 @@ fn main() -> Result<()> {
             action.clone(),
             args.next().unwrap_or_else(|| "19347".to_owned()).parse()?,
         )?;
-        if env::var_os("PROFILE_SYMBOLS").is_none() {
+        if env::var_os("PROFILE_SYMBOLS").is_none() && env::var_os("PROFILE_TIMING_ONLY").is_none()
+        {
             return Ok(());
         }
     }
@@ -33,15 +34,17 @@ fn main() -> Result<()> {
             &PathBuf::from(args.next().context("missing symbol cache directory")?),
         );
     }
-    let pdb = if action == "export" {
-        PathBuf::from(args.next().context("missing Edge PDB path")?)
-    } else {
-        PathBuf::from(env::var_os("PROFILE_SYMBOLS").unwrap()).join("msedge.dll.pdb")
-    };
-    etw::cpu(&run, &dir, &pdb, &mut tl)?;
-    etw::graphics(&run, &dir, &mut tl)?;
     let tid = frames::join(&run, &dir, &mut tl)?;
-    js::attach(&run, &dir, tid, &mut tl)?;
+    if !run.timing_only {
+        let pdb = if action == "export" {
+            PathBuf::from(args.next().context("missing Edge PDB path")?)
+        } else {
+            PathBuf::from(env::var_os("PROFILE_SYMBOLS").unwrap()).join("msedge.dll.pdb")
+        };
+        etw::cpu(&run, &dir, &pdb, &mut tl)?;
+        etw::graphics(&run, &dir, &mut tl)?;
+        js::attach(&run, &dir, tid, &mut tl)?;
+    }
     for (t, w) in &run.inputs {
         tl.span("Input / SetWindowPos", *t, *t, format!("{w} px"));
     }

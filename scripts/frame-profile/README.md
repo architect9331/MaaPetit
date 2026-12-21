@@ -53,3 +53,11 @@ cargo run --locked -- results/nav sidebar
 - 主线程子阶段是 BeginMainFrame 内同名事件去重后的包含时间，可能相互重叠。零值不排除窗口消息处理时提前布局。GPU active 可跨 Present，不能与墙钟时间相加。
 - `js.cpuprofile` 是独立 V8 采样，JS 行号为开发服务器产物。CPU 栈中仅对含 V8 边界的主线程 ETW 样本追加 ±400 µs 内的最近 JS 样本，保留时间差。它是统计关联。D3D11、驱动栈为 CPU 侧调用，DMA 包为按队列上下文与提交号关联的调度区间，不代表每个着色器的独占执行时长。无法由 DMA 包反推某个像素或控件。
 - `cpu.etl` 和 `gpu.etl` 是全系统采样，可能含其他进程活动。浏览器 trace 也可能含页面数据和本机路径。结果和符号保存在忽略目录，勿上传原始采集物。异常强制终止后用 `xperf -loggers` 检查自己启动的 NT Kernel Logger 和 MaaDx。
+
+## 轻量复测与帧预算
+
+在录制终端设置 `$env:PROFILE_TIMING_ONLY='1'` 后按上面的命令录制到新目录。此模式只开 Chromium 的部分跟踪类别和两路 PresentMon，不采集内核栈、GPU 调度包和 V8 样本，自动输出计时结果。轻量模式的细项可能缺失，零值不能解释为没有开销。用 `Remove-Item Env:PROFILE_TIMING_ONLY` 恢复完整采集。轻量录制使用 BeginMainFrame 的 begin_frame_id 关联同一 renderer 的 PipelineReporter，完整录制优先使用 Commit 的 frameSeqId。
+
+- Main to app GPU completion 从主线程帧开始到 PresentMon 的渲染完成，包含排队。App GPU active 是 PresentMon 报告的 GPU 活跃时长，与其他阶段有重叠。
+- Main to DWM completion 保留桌面合成之前的等待，单列 Display tail。step 才从独立的 SetWindowPos 算输入延迟。任意两段的分位数都不能直接相加或相减。
+- Matched display interval 是相邻成功关联帧的显示时间差，包含缺失匹配和交互停顿，不能直接折算丢帧率。resize 目标输入间隔 16.667 ms，判断 120 Hz 需另外验证显示刷新率和输入频率。

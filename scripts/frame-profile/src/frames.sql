@@ -1,14 +1,14 @@
 -- Match renderer commits to their presented compositor pipeline by Chromium
 -- frame sequence. The first swap after a resize can still show the old page.
 WITH main AS (
-  SELECT s.id,s.ts,s.dur,s.track_id,t.tid
+  SELECT s.id,s.ts,s.dur,s.track_id,t.tid,extract_arg(s.arg_set_id,'debug.begin_frame_id') begin_seq
   FROM slice s JOIN thread_track tt ON tt.id=s.track_id JOIN thread t USING(utid)
   JOIN process p USING(upid)
   WHERE p.pid=$renderer AND t.name='CrRendererMain'
     AND s.name='ProxyMain::BeginMainFrame' AND s.dur>0
 ), costs AS (
   SELECT m.id,m.ts,m.dur,m.tid,
-    max(CASE WHEN s.name='Commit' THEN extract_arg(s.arg_set_id,'debug.frameSeqId') END) AS seq,
+    coalesce(max(CASE WHEN s.name='Commit' THEN extract_arg(s.arg_set_id,'debug.frameSeqId') END),m.begin_seq) AS seq,
     max(CASE WHEN s.name GLOB 'Viewport *' THEN s.ts END) AS resize,
     sum(iif(s.name='FunctionCall',s.dur,0)) AS js,
     sum(iif(s.name='UpdateLayoutTree',s.dur,0)) AS style,
