@@ -1,18 +1,20 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowRight, ArrowLeftRight, ChevronDown, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { Segmented } from '@/components/ui/Segmented';
 import { matchesHandbookQuery } from '@/utils/handbook';
 import { flowerPinyin } from '@/utils/handbookFlowers';
 import { getFlowerIconName } from '@/utils/flowerHybrid';
 import { getFlowerDisplayName, getFamilyName } from '@/utils/flowerLabels';
 import {
-  DYE_COLORS, dyeFlowers, getDyeRecipesByTarget, getDyeResultsByFlowers, getFlowersByDyeColor,
+  DYE_COLORS, dyeFlowers, getDyeFlower, getDyeRecipesByTarget, getDyeResultsByFlowers,
   type DyeColor, type DyeFlower, type DyeRecipe,
-} from '@/utils/flowerHairDye';
-import { HandbookItemIcon } from './handbook/HandbookItemIcon';
-import { SearchInput } from './ui/SearchInput';
-import { Segmented } from './ui/Segmented';
-import { DyeSwatch, FlowerDyeMatrix } from './FlowerDyeMatrix';
+} from './dyeLookup';
+import { DyeFlowerList, FlowerRow, type ChooseFlower } from './DyeFlowerList';
+import { DyeSwatch } from './DyeSwatch';
+import { FlowerDyeMatrix } from './FlowerDyeMatrix';
+import { useDyeDisclosure } from './useDyeDisclosure';
 
 function Formula({ recipe }: { recipe: DyeRecipe }) {
   return (
@@ -26,57 +28,13 @@ function Formula({ recipe }: { recipe: DyeRecipe }) {
   );
 }
 
-type ChooseFlower = (flower: DyeFlower) => void;
-
-function FlowerRow({ flower, onClick }: { flower: DyeFlower; onClick: ChooseFlower }) {
-  const { t } = useTranslation();
-  const { family, color, colors, price, cost } = flower;
-  return (
-    <button type="button" onClick={() => onClick(flower)}
-      className="flex w-full min-w-0 items-center gap-2 rounded-md p-2 text-left hover:bg-bg-hover transition-colors">
-      <HandbookItemIcon name={getFlowerIconName(family, color)} size={36} />
-      <span className="min-w-0 flex-1">
-        <span className="block text-reading font-medium text-text-primary break-words">{getFlowerDisplayName(family, color)}</span>
-        <span className="flex flex-wrap items-center gap-1.5 text-caption text-text-muted">
-          {colors.map(c => <DyeSwatch key={c} color={c} dotOnly />)}
-          {t('flowerWorkbench.priceCoins', { price })}
-        </span>
-      </span>
-      <span className="shrink-0 text-reading font-semibold tabular-nums text-text-primary">×{cost}</span>
-    </button>
-  );
-}
-
-function Candidates({ color, onDetail }: { color: DyeColor; onDetail: ChooseFlower }) {
-  const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const flowers = getFlowersByDyeColor(color);
-  return (
-    <div className="min-w-0 rounded-lg bg-bg-secondary p-2">
-      <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-body font-medium text-text-secondary">
-        <DyeSwatch color={color} />
-        <span className="text-caption text-text-muted">{t('flowerWorkbench.dye.pickOne')}</span>
-      </div>
-      {(expanded ? flowers : flowers.slice(0, 3)).map(flower =>
-        <FlowerRow key={flower.sourceId} flower={flower} onClick={onDetail} />)}
-      {flowers.length > 3 && (
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          className="flex w-full items-center justify-center gap-1 rounded-md py-1.5 text-body text-accent hover:bg-bg-hover">
-          {expanded ? t('flowerWorkbench.dye.collapse') : t('flowerWorkbench.dye.showAll', { count: flowers.length })}
-          <ChevronDown className={expanded ? 'size-4 rotate-180' : 'size-4'} />
-        </button>
-      )}
-    </div>
-  );
-}
-
 function RecipeCard({ recipe, onDetail }: { recipe: DyeRecipe; onDetail: ChooseFlower }) {
   return (
-    <article className="mp-surface min-w-0 space-y-3 p-4">
+    <article className="mp-surface min-w-0 space-y-3 p-4 only:col-span-full">
       <div className="pr-8"><Formula recipe={recipe} /></div>
       <div className="grid gap-3 @[500px]:grid-cols-2">
-        <Candidates color={recipe.a} onDetail={onDetail} />
-        <Candidates color={recipe.b} onDetail={onDetail} />
+        <DyeFlowerList color={recipe.a} onDetail={onDetail} />
+        <DyeFlowerList color={recipe.b} onDetail={onDetail} />
       </div>
     </article>
   );
@@ -96,6 +54,7 @@ function ByColor({ target, onChange, onDetail }: {
           </button>
         ))}
       </div>
+      <DyeFlowerList key={target} color={target} onDetail={onDetail} original />
       <h3 aria-live="polite" className="text-heading font-semibold text-text-primary">
         {t('flowerWorkbench.dye.summary', { color: t(`flowerWorkbench.dye.colors.${target}`), count: recipes.length })}
       </h3>
@@ -115,7 +74,7 @@ function FlowerPicker({ onPick }: { onPick: ChooseFlower }) {
     query, getFlowerDisplayName(family, color), getFlowerIconName(family, color), getFamilyName(family), flowerPinyin[family],
   ));
   return (
-    <div className="space-y-2">
+    <div className="mp-dye-picker space-y-2 pt-3">
       <SearchInput value={query} onChange={setQuery} placeholder={t('flowerWorkbench.dye.search')}
         aria-label={t('flowerWorkbench.dye.search')} />
       <div className="grid max-h-64 gap-1 overflow-y-auto @[500px]:grid-cols-2 @[780px]:grid-cols-3 @[1080px]:grid-cols-4">
@@ -130,22 +89,31 @@ type Pair = [DyeFlower | undefined, DyeFlower | undefined];
 
 function ByFlower({ pair, setPair, onDetail }: { pair: Pair; setPair: (next: Pair) => void; onDetail: ChooseFlower }) {
   const { t } = useTranslation();
-  const [editing, setEditing] = useState<number | null>(pair[0] || pair[1] ? null : 0);
+  const [slot, setSlot] = useState(0);
+  const slotButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const picker = useDyeDisclosure(!pair[0] && !pair[1]);
   const [first, second] = pair.filter((flower): flower is DyeFlower => !!flower);
   const recipes = first ? getDyeResultsByFlowers(first.sourceId, second?.sourceId) : [];
   function change(index: number, flower?: DyeFlower) {
+    slotButtons.current[index]?.focus({ preventScroll: true });
     setPair(index === 0 ? [flower, pair[1]] : [pair[0], flower]);
-    setEditing(flower ? null : index);
+    setSlot(index);
+    picker.setExpanded(!flower);
   }
   return (
     <>
-      <div className="mp-surface space-y-3 p-4">
+      <div className="mp-surface p-4">
         <div className="grid items-center gap-3 @[560px]:grid-cols-[1fr_auto_1fr]">
           {pair.map((flower, index) => (
             <div key={index} className="min-w-0 self-stretch rounded-lg bg-bg-secondary p-2">
               <div className="flex items-center gap-2">
-                <button type="button" className="mp-dex-chip sm" aria-expanded={editing === index}
-                  aria-pressed={editing === index} onClick={() => setEditing(editing === index ? null : index)}>
+                <button type="button" className="mp-dex-chip sm mp-dye-expand" aria-controls={picker.id}
+                  ref={button => { slotButtons.current[index] = button; }}
+                  aria-expanded={picker.expanded && slot === index} aria-pressed={picker.expanded && slot === index}
+                  onClick={() => {
+                    setSlot(index);
+                    picker.setExpanded(!picker.expanded || slot !== index);
+                  }}>
                   {t('flowerWorkbench.dye.slot', { number: index + 1 })}
                   <ChevronDown className="size-4" />
                 </button>
@@ -158,11 +126,11 @@ function ByFlower({ pair, setPair, onDetail }: { pair: Pair; setPair: (next: Pai
             </div>
           ))}
           <button type="button" disabled={!first} className="mp-btn mp-btn-ghost row-start-2 justify-self-center @[560px]:col-start-2 @[560px]:row-start-1"
-            aria-label={t('flowerWorkbench.dye.swap')} onClick={() => { setPair([pair[1], pair[0]]); setEditing(null); }}>
+            aria-label={t('flowerWorkbench.dye.swap')} onClick={() => { setPair([pair[1], pair[0]]); picker.setExpanded(false); }}>
             <ArrowLeftRight className="size-4" />
           </button>
         </div>
-        {editing !== null && <FlowerPicker key={editing} onPick={flower => change(editing, flower)} />}
+        {picker.renderPanel(() => <FlowerPicker key={slot} onPick={flower => change(slot, flower)} />)}
       </div>
       {first && <div aria-live="polite" className="space-y-3">
         <h3 className="text-heading font-semibold text-text-primary">
@@ -188,7 +156,7 @@ export function FlowerHairDye({ initialFlower, onDetail }: { initialFlower?: str
   const { t } = useTranslation();
   const [mode, setMode] = useState<'matrix' | 'target' | 'flowers'>(initialFlower ? 'flowers' : 'matrix');
   const [target, setTarget] = useState<DyeColor>('white');
-  const [pair, setPair] = useState<Pair>(() => [dyeFlowers.find(f => f.sourceId === initialFlower), undefined]);
+  const [pair, setPair] = useState<Pair>(() => [initialFlower ? getDyeFlower(initialFlower) : undefined, undefined]);
   return (
     <div className="@container space-y-4">
       <div className="mp-surface flex flex-wrap items-center gap-x-5 gap-y-3 p-4">
@@ -205,7 +173,6 @@ export function FlowerHairDye({ initialFlower, onDetail }: { initialFlower?: str
       {mode === 'matrix' && <FlowerDyeMatrix renderRecipe={recipe => <RecipeCard recipe={recipe} onDetail={onDetail} />} />}
       {mode === 'target' && <ByColor target={target} onChange={setTarget} onDetail={onDetail} />}
       {mode === 'flowers' && <ByFlower pair={pair} setPair={setPair} onDetail={onDetail} />}
-      <p className="text-caption text-text-muted">{t('flowerWorkbench.dye.source')}</p>
     </div>
   );
 }

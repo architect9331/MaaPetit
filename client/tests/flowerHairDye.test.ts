@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import data from '@/data/handbook/flowerHairDye.json';
+import data from '@/features/flower-dye/flowerHairDye.json';
 import { flowerDetails, flowerTargets } from '@/utils/handbookFlowers';
 import {
   DYE_COLORS, dyeFlowers, getDyeCost, getDyeRecipesByTarget, getDyeResultsByFlowers,
   getFlowerDyeColors, getFlowersByDyeColor, DYE_SHADES, getDyeResult,
-} from '@/utils/flowerHairDye';
+} from '@/features/flower-dye/dyeLookup';
 
 describe('flower hair dye', () => {
   it('covers the whole catalog with one or two distinct dye colors and a known price', () => {
@@ -19,6 +19,16 @@ describe('flower hair dye', () => {
       for (const color of colors) expect(DYE_COLORS).toContain(color);
     }
     expect(DYE_COLORS.map(color => getFlowersByDyeColor(color).length)).toEqual([23, 14, 16, 15, 10, 6, 3, 18, 6, 4]);
+  });
+
+  it('lists single-color flowers first in the original color group and retains catalog quality', () => {
+    const qualities = new Map(Object.values(flowerDetails).map(f => [f.sourceId, f.quality]));
+    for (const color of DYE_COLORS) {
+      const flowers = getFlowersByDyeColor(color, 'singleFirst');
+      const counts = flowers.map(f => f.colors.length);
+      expect(counts).toEqual([...counts].sort());
+      for (const flower of flowers) expect(flower.quality).toBe(qualities.get(flower.sourceId));
+    }
   });
 
   it('has exactly one recipe for every distinct, unordered pair', () => {

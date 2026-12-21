@@ -2803,6 +2803,8 @@ export default {
   // 꽃 교배 워크벤치
   flowerWorkbench: {
     dye: {
+      original: '꽃 색상',
+      originalHint: '두 가지 색의 꽃도 포함됩니다. 아이콘 테두리는 품질을 나타냅니다. 아래에서 염색 레시피를 확인하세요.',
       matrix: '조합표',
       chart: '염색 조합표',
       pairCount: '조합 {{count}}개',
@@ -2813,7 +2815,6 @@ export default {
       byTarget: '머리색으로 찾기',
       byFlower: '꽃으로 찾기',
       hint: '머리색마다 6단계의 색조가 있습니다. 양쪽에서 꽃을 한 종류씩 고르세요. × 뒤의 숫자는 한 번에 필요한 꽃의 수입니다. 두 가지 색의 꽃은 어느 색으로도 쓸 수 있습니다.',
-      source: '커뮤니티 자료 · Gameta, Planet Tender. 실제 결과는 게임에서 확인하세요.',
       summary: '{{color}} 계열 · 조합 {{count}}개',
       pickOne: '한 종류 선택',
       showAll: '모두 보기 ({{count}})',

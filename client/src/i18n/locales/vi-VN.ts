@@ -2845,6 +2845,8 @@ export default {
   // Flower Hybridization Workbench
   flowerWorkbench: {
     dye: {
+      original: 'Màu hoa',
+      originalHint: 'Bao gồm cả hoa hai màu. Viền biểu tượng thể hiện phẩm chất. Xem công thức nhuộm tóc bên dưới.',
       matrix: 'Bảng màu',
       chart: 'Bảng phối màu tóc',
       pairCount: '{{count}} tổ hợp',
@@ -2855,7 +2857,6 @@ export default {
       byTarget: 'Theo màu tóc',
       byFlower: 'Theo hoa',
       hint: 'Mỗi màu tóc có 6 sắc độ. Chọn một loại hoa mỗi bên. Số sau dấu × là số bông cần cho mỗi lần nhuộm. Hoa hai màu có thể dùng cho cả hai màu.',
-      source: 'Dữ liệu cộng đồng từ Gameta và Planet Tender. Hãy kiểm tra kết quả trong trò chơi.',
       summary: '{{color}} · {{count}} công thức',
       pickOne: 'Chọn một loại',
       showAll: 'Xem tất cả ({{count}})',

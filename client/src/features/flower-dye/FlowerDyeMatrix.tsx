@@ -1,41 +1,27 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Grid3X3, Palette, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { DYE_COLORS, DYE_SHADES, getDyeResult, getDyeRecipesByTarget, type DyeColor, type DyeRecipe } from '@/utils/flowerHairDye';
-import { flowerTargets } from '@/utils/handbookFlowers';
-import { getFlowerIconName } from '@/utils/flowerHybrid';
-import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { DYE_COLORS, DYE_SHADES, getDyeFlower, getDyeResult, getDyeRecipesByTarget, type DyeColor, type DyeRecipe } from './dyeLookup';
+import { DyeFlowerIcon } from './DyeFlowerIcon';
+import { DyeSwatch, swatches } from './DyeSwatch';
+import { useDyeFrames } from './useDyeFrames';
 import './flowerDyeMatrix.css';
-
-// Use easily distinguished category markers even where two in-game shades look alike.
-const swatches: Record<DyeColor, string> = {
-  white: '#fff', red: '#ef565f', pink: '#f794bf', purple: '#a273e0', blue: '#5286e8',
-  cyan: '#4bd3d8', green: '#67bc72', yellow: '#f5cf50', orange: '#f79842', black: '#272936',
-};
 
 const examples: Record<DyeColor, string> = {
   white: 'lily-bai', red: 'protea-hong', pink: 'rose-fen', purple: 'stock-zi', blue: 'rose-lan',
   cyan: 'lily-qing', green: 'sunflower-lv', yellow: 'sunflower-huang', orange: 'amaryllis-ju', black: 'lily-heirong',
 };
 
-export function DyeSwatch({ color, dotOnly = false }: { color: DyeColor; dotOnly?: boolean }) {
+function Axis({ color, column, active, ingredient }: {
+  color: DyeColor; column?: boolean; active: boolean; ingredient: boolean;
+}) {
   const { t } = useTranslation();
-  const name = t(`flowerWorkbench.dye.colors.${color}`);
+  const flower = getDyeFlower(examples[color]);
   return (
-    <span className="inline-flex items-center gap-1.5" title={name}>
-      <span className="size-3 shrink-0 rounded-full ring-1 ring-text-secondary/35" style={{ backgroundColor: swatches[color] }} />
-      <span className={dotOnly ? 'sr-only' : undefined}>{name}</span>
-    </span>
-  );
-}
-
-function Axis({ color, column, active }: { color: DyeColor; column?: boolean; active: boolean }) {
-  const { t } = useTranslation();
-  const flower = flowerTargets.get(examples[color]);
-  return (
-    <th scope={column ? 'col' : 'row'} data-active={active}>
+    <th scope={column ? 'col' : 'row'} data-active={active} data-ingredient={ingredient}
+      style={{ '--dye': swatches[color] } as CSSProperties}>
       <div className={column ? 'flex flex-col items-center gap-1 py-1' : 'flex items-center gap-1.5 px-1'}>
-        {flower && <HandbookItemIcon name={getFlowerIconName(flower.family, flower.color)} size={26} rounded />}
+        {flower && <DyeFlowerIcon flower={flower} compact />}
         {t(`flowerWorkbench.dye.colors.${color}`)}
       </div>
     </th>
@@ -61,25 +47,29 @@ export function FlowerDyeMatrix({ renderRecipe }: { renderRecipe: (recipe: DyeRe
   const { t } = useTranslation();
   const [filter, setFilter] = useState<DyeColor | null>(null);
   const [selected, setSelected] = useState<DyeRecipe | null>(null);
-  const [hover, setHover] = useState<DyeRecipe | null>(null);
-  const [focus, setFocus] = useState<DyeRecipe | null>(null);
+  const [cursor, setCursor] = useState<DyeRecipe | null>(null);
   const [tabCell, setTabCell] = useState('white-red');
   const chart = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
-  const active = hover ?? focus ?? selected;
+  const recipes = filter ? getDyeRecipesByTarget(filter) : [];
+  const ingredients = new Set(recipes.flatMap(({ a, b }) => [a, b]));
+  // Pin the exact orientation the user clicked, even across blur and detail navigation.
+  const active = selected ?? cursor;
+  const frames = useDyeFrames(active ? active.a + '-' + active.b : 'white-white', selected ? null : filter);
   const name = (color: DyeColor) => t(`flowerWorkbench.dye.colors.${color}`);
   function highlight(color: DyeColor | null) {
+    setCursor(null);
     setFilter(color === filter ? null : color);
     setSelected(null);
     chart.current?.scrollIntoView?.({ block: 'nearest' });
   }
   function select(recipe: DyeRecipe) {
+    setCursor(null);
     if (selected?.a === recipe.a && selected.b === recipe.b) {
       setSelected(null);
       return;
     }
     if (filter !== recipe.result) setFilter(null);
-    setHover(null);
     setSelected(recipe);
     requestAnimationFrame(() => detail.current?.scrollIntoView?.({ block: 'nearest' }));
   }
@@ -93,54 +83,67 @@ export function FlowerDyeMatrix({ renderRecipe }: { renderRecipe: (recipe: DyeRe
           <div className="flex min-h-7 items-center text-body text-text-secondary" aria-live="polite">
             {filter ? (
               <button type="button" className="mp-dex-chip" aria-pressed onClick={() => highlight(null)}>
-                {t('flowerWorkbench.dye.summary', { color: name(filter), count: getDyeRecipesByTarget(filter).length })}
+                {t('flowerWorkbench.dye.summary', { color: name(filter), count: recipes.length })}
                 <X className="size-3.5" />
               </button>
             ) : t('flowerWorkbench.dye.pairCount', { count: DYE_COLORS.length * (DYE_COLORS.length - 1) / 2 })}
           </div>
         </div>
         <div className="overflow-x-auto snap-x snap-proximity scroll-pl-24">
-          <table className="mp-dye-matrix text-body" aria-label={t('flowerWorkbench.dye.chart')}
-            onBlur={() => setFocus(null)}>
-            <thead>
-              <tr>
-                <th scope="col" className="text-text-muted">{t('flowerWorkbench.dye.material')}</th>
-                {DYE_COLORS.map(b => <Axis key={b} color={b} column active={active?.b === b} />)}
-              </tr>
-            </thead>
-            <tbody>
-              {DYE_COLORS.map((a, row) => (
-                <tr key={a}>
-                  <Axis color={a} active={active?.a === a} />
-                  {DYE_COLORS.map((b, col) => {
-                    const result = getDyeResult(a, b);
-                    if (!result) return <td key={b} className="text-text-muted">—</td>;
-                    const cell = a + '-' + b;
-                    const recipe = { a, b, result };
-                    return (
-                      <td key={b}>
-                        <button type="button" tabIndex={tabCell === cell ? 0 : -1}
-                          aria-label={`${name(a)} + ${name(b)} → ${name(result)}`}
-                          aria-expanded={selected?.a === a && selected.b === b}
-                          data-axis={active?.a === a || active?.b === b}
-                          data-match={filter ? filter === result : undefined}
-                          style={{ '--dye': swatches[result] } as CSSProperties}
-                          onMouseMove={() => {
-                            if (hover?.a !== a || hover.b !== b) setHover(recipe);
-                          }}
-                          onMouseLeave={() => setHover(null)}
-                          onFocus={() => { setTabCell(cell); setFocus(recipe); }}
-                          onKeyDown={event => moveFocus(event, row, col)}
-                          onClick={() => select(recipe)}>
-                          {name(result)}
-                        </button>
-                      </td>
-                    );
-                  })}
+          <div className="mp-dye-stage">
+            <table className="mp-dye-matrix text-body" aria-label={t('flowerWorkbench.dye.chart')}
+              onMouseOver={event => {
+                if (cursor && (event.target as Element).closest('th, td[data-empty]')) setCursor(null);
+              }}
+              onMouseLeave={() => setCursor(null)} onBlur={() => setCursor(null)}>
+              <thead>
+                <tr>
+                  <th scope="col" className="text-text-muted">{t('flowerWorkbench.dye.material')}</th>
+                  {DYE_COLORS.map(b => <Axis key={b} color={b} column active={active?.b === b} ingredient={ingredients.has(b)} />)}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {DYE_COLORS.map((a, row) => (
+                  <tr key={a}>
+                    <Axis color={a} active={active?.a === a} ingredient={ingredients.has(a)} />
+                    {DYE_COLORS.map((b, col) => {
+                      const result = getDyeResult(a, b);
+                      const cell = a + '-' + b;
+                      if (!result) return (
+                        <td key={b} data-empty className="text-text-muted">
+                          <span data-cell={cell}>—</span>
+                        </td>
+                      );
+                      const recipe = { a, b, result };
+                      return (
+                        <td key={b}>
+                          <button type="button" tabIndex={tabCell === cell ? 0 : -1}
+                            data-cell={cell}
+                            aria-label={`${name(a)} + ${name(b)} → ${name(result)}`}
+                            aria-expanded={selected?.a === a && selected.b === b}
+                            data-match={filter ? filter === result : undefined}
+                            style={{ '--dye': swatches[result] } as CSSProperties}
+                            onMouseMove={() => {
+                              if (!selected && (cursor?.a !== a || cursor.b !== b)) setCursor(recipe);
+                            }}
+                            onFocus={() => {
+                              setTabCell(cell);
+                              if (!selected) setCursor(recipe);
+                            }}
+                            onKeyDown={event => moveFocus(event, row, col)}
+                            onClick={() => select(recipe)}>
+                            {name(result)}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div ref={frames} aria-hidden="true" className="mp-dye-frames"
+              style={{ '--frame-color': filter ? swatches[filter] : 'var(--color-accent)' } as CSSProperties} />
+          </div>
         </div>
       </div>
       {selected && (
@@ -150,6 +153,7 @@ export function FlowerDyeMatrix({ renderRecipe }: { renderRecipe: (recipe: DyeRe
               const cell = chart.current?.querySelector<HTMLButtonElement>('td button[aria-expanded=true]');
               setSelected(null);
               cell?.focus();
+              setCursor(null);
             }}>
             <X className="size-4" />
           </button>
@@ -164,7 +168,8 @@ export function FlowerDyeMatrix({ renderRecipe }: { renderRecipe: (recipe: DyeRe
         <div className="grid flex-1 gap-1 @[600px]:grid-cols-2 @[1100px]:grid-cols-1">
           {DYE_COLORS.map(color => (
             <button type="button" key={color} aria-pressed={color === filter} onClick={() => highlight(color)}
-              className="flex min-h-10 items-center justify-between gap-2 rounded-md px-2 text-body font-medium hover:bg-bg-hover aria-pressed:bg-[var(--mp-selected-bg)] aria-pressed:text-choice">
+              style={{ '--dye': swatches[color] } as CSSProperties}
+              className="mp-dye-palette-row flex min-h-10 items-center justify-between gap-2 rounded-md px-2 text-body font-medium hover:bg-bg-hover aria-pressed:text-choice">
               <DyeSwatch color={color} />
               <span aria-hidden="true" className="flex h-6 w-2/3 shrink gap-0.5 overflow-hidden rounded-md ring-1 ring-border">
                 {DYE_SHADES[color].map(hex => <span key={hex} title={hex} className="flex-1" style={{ backgroundColor: hex }} />)}

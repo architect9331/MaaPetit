@@ -1,5 +1,5 @@
-import data from '@/data/handbook/flowerHairDye.json';
-import { flowerTargets, getFlowerDetails } from './handbookFlowers';
+import data from './flowerHairDye.json';
+import { flowerTargets, getFlowerDetails } from '@/utils/handbookFlowers';
 
 // Dye colours are independent of the flower's appearance and breeding colour.
 // https://gameta.gg/petit-planet/zh-hans/flowers/ and https://planettender.com/zh/flowers/hair-dye
@@ -42,12 +42,19 @@ export const dyeFlowers = Array.from(flowerTargets).flatMap(([sourceId, { family
   const colors = getFlowerDyeColors(sourceId);
   const cost = details && getDyeCost(details.price);
   if (!details || !cost || !colors.length) return [];
-  return [{ sourceId, family, color, colors, cost, price: details.price }];
+  return [{ sourceId, family, color, colors, cost, price: details.price, quality: details.quality }];
 });
 export type DyeFlower = typeof dyeFlowers[number];
 
-export function getFlowersByDyeColor(color: DyeColor) {
-  return dyeFlowers.filter(flower => flower.colors.includes(color)).sort((a, b) => a.cost - b.cost);
+const flowersById = new Map(dyeFlowers.map(flower => [flower.sourceId, flower]));
+
+export function getDyeFlower(sourceId: string) {
+  return flowersById.get(sourceId);
+}
+
+export function getFlowersByDyeColor(color: DyeColor, order: 'cost' | 'singleFirst' = 'cost') {
+  return dyeFlowers.filter(flower => flower.colors.includes(color)).sort((a, b) =>
+    order === 'singleFirst' ? a.colors.length - b.colors.length : a.cost - b.cost);
 }
 
 export function getDyeRecipesByTarget(target: DyeColor) {

@@ -2815,6 +2815,8 @@ export default {
   // 花の交配ワークベンチ
   flowerWorkbench: {
     dye: {
+      original: '花の色',
+      originalHint: '2色の花も含みます。アイコンの枠は品質を示します。染髪レシピは下にあります。',
       matrix: '早見表',
       chart: 'ヘアカラー早見表',
       pairCount: '{{count}}通り',
@@ -2825,7 +2827,6 @@ export default {
       byTarget: '髪色から',
       byFlower: '花から',
       hint: '髪色ごとに6段階の濃淡があります。左右から花を1種類ずつ選びます。×の後は1回に必要な本数です。2色の花はどちらの色にも使えます。',
-      source: '参考資料 · Gameta、Planet Tender。実際の結果はゲーム内でご確認ください。',
       summary: '{{color}}系 · {{count}}通り',
       pickOne: '1種類選択',
       showAll: 'すべて表示（{{count}}）',

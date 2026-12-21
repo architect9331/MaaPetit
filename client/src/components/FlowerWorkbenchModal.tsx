@@ -7,7 +7,7 @@ import { useModalFocusTrap } from './ui/Modal';
 import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
-import { FlowerHairDye } from './FlowerHairDye';
+import { useFlowerDye } from '@/features/flower-dye';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
 import { FlowerPlacementPanel, useFlowerScan } from './FlowerPlacementPanel';
 import { FlowerBreedingChart } from './FlowerBreedingChart';
@@ -68,7 +68,6 @@ import {
   Grid3X3,
   Info,
   Maximize2,
-  Palette,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -123,6 +122,7 @@ const GARDEN_SIZE_PRESETS = [
 ] as const;
 
 type WorkbenchTab = 'recipes' | 'simulator' | 'board' | 'collection' | 'dye';
+type FlowerTarget = { family: FlowerFamilyId; color: FlowerColorId };
 
 interface FlowerWorkbenchModalProps {
   open: boolean;
@@ -130,7 +130,7 @@ interface FlowerWorkbenchModalProps {
   navigationBack?: () => void;
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
-  initialTarget?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } | null;
+  initialTarget?: (FlowerTarget & { openDetail?: boolean }) | null;
   jumpSeq?: number;
   onJumpToNeighbor?: (id: string) => void;
   onJumpToStarsea?: (id: string) => void;
@@ -658,15 +658,9 @@ export function FlowerWorkbenchModal({
   };
   const [initial] = useState(() => ({ ...loadFlowerPlan(), maxFlowerCount: loadMaxFlowerCount() }));
   const [tab, setTab] = useState<WorkbenchTab>(initial.showSimulator ? 'simulator' : 'recipes');
-  const [dyeLookup, setDyeLookup] = useState({ sourceId: '', revision: 0 });
-  const lookupDye = (sourceId: string) => {
-    setDyeLookup(previous => ({ sourceId, revision: previous.revision + 1 }));
-    openTab('dye');
-  };
   const [boardTarget, setBoardTarget] = useState<FlowerFamilyId | null>(null);
   const openTab = (next: WorkbenchTab, editFamily: FlowerFamilyId | null = null) => {
-    if (next !== 'dye') setDyeLookup({ sourceId: '', revision: 0 });
-    setDetailColor(null);
+    setDetail(null);
     setBoardTarget(editFamily);
     setTab(next);
   };
@@ -676,7 +670,14 @@ export function FlowerWorkbenchModal({
   const [selectedTargetColor, setSelectedTargetColor] = useState<FlowerColorId>('black_velvet');
 
   const dialog = useRef<HTMLDivElement>(null);
-  const [detailColor, setDetailColor] = useState<FlowerColorId | null>(initialTarget?.openDetail ? initialTarget.color : null);
+  // Details can belong to a different family than the current recipe search.
+  const [detail, setDetail] = useState<FlowerTarget | null>(initialTarget?.openDetail ? initialTarget : null);
+  const openRecipeDetail = (color: FlowerColorId) => setDetail({ family: selectedFamily, color });
+  const dye = useFlowerDye({
+    active: open && tab === 'dye',
+    onOpen: () => openTab('dye'),
+    onDetail: (family, color) => setDetail({ family, color }),
+  });
   const [query, setQuery] = useState('');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
   const [layout, setLayout] = useState<HandbookLayout>('grid');
@@ -699,17 +700,17 @@ export function FlowerWorkbenchModal({
       setProgressFilter('all');
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
-      setTab('recipes');
-      setDetailColor(initialTarget.openDetail ? initialTarget.color : null);
+      openTab('recipes');
+      if (initialTarget.openDetail) setDetail(initialTarget);
     } else if (!isPage) {
-      setDetailColor(null);
+      setDetail(null);
     }
   }, [open, isPage, jumpSeq, initialTarget]);
 
   useModalFocusTrap({
     active: open && !isPage,
     containerRef: dialog,
-    onEscape: detailColor ? () => setDetailColor(null) : navigationBack ?? onClose,
+    onEscape: detail ? () => setDetail(null) : navigationBack ?? onClose,
   });
 
   // 收集进度（本地持久化）
@@ -1150,7 +1151,7 @@ export function FlowerWorkbenchModal({
       badge: `${owned.size}/${totalCatalogColors}`,
       icon: Sparkles,
     },
-    { id: 'dye', label: t('flowerWorkbench.dye.title'), icon: Palette },
+    dye.tab,
   ] as const;
 
   const workbenchContent = (
@@ -1253,25 +1254,16 @@ export function FlowerWorkbenchModal({
 
       {/* 主体滚动区 */}
       <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
-        {tab === 'dye' && (
-          <div hidden={!isPage && !!detailColor}>
-            <FlowerHairDye key={dyeLookup.revision} initialFlower={dyeLookup.sourceId}
-              onDetail={({ family, color }) => {
-                setSelectedFamily(family);
-                setSelectedTargetColor(color);
-                setDetailColor(color);
-              }} />
-          </div>
-        )}
-        {!isPage && detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
-          <HandbookBack onBack={() => setDetailColor(null)} />
-          <FlowerHandbookDetail family={selectedFamily} color={detailColor}
-            onDye={lookupDye}
-            owned={owned.has(flowerKey(selectedFamily, detailColor))} onToggle={() => toggleOwned(selectedFamily, detailColor)}
-            onFlower={setDetailColor} onSimulate={handleSimulateRecipe}
+        {tab === 'dye' && <div hidden={!isPage && !!detail}>{dye.panel}</div>}
+        {!isPage && detail ? <div key={flowerKey(detail.family, detail.color)} className="space-y-4">
+          <HandbookBack onBack={() => setDetail(null)} />
+          <FlowerHandbookDetail family={detail.family} color={detail.color}
+            renderHairDye={dye.renderHairDye}
+            owned={owned.has(flowerKey(detail.family, detail.color))} onToggle={() => toggleOwned(detail.family, detail.color)}
+            onFlower={color => setDetail({ family: detail.family, color })} onSimulate={handleSimulateRecipe}
             onNeighbor={onJumpToNeighbor} onStarsea={onJumpToStarsea} />
           <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
-            <BreedingTreeView node={buildBreedingTree(selectedFamily, detailColor)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
+            <BreedingTreeView node={buildBreedingTree(detail.family, detail.color)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
           </HandbookSection>
         </div> : <>
 
@@ -1409,7 +1401,7 @@ export function FlowerWorkbenchModal({
                             isOwned={owned.has(flowerKey(selectedFamily, color))}
                             onOpen={() => {
                               setSelectedTargetColor(color);
-                              setDetailColor(color);
+                              openRecipeDetail(color);
                             }}
                             onToggleOwned={() => toggleOwned(selectedFamily, color)}
                             onSimulate={handleSimulateRecipe}
@@ -1441,7 +1433,7 @@ export function FlowerWorkbenchModal({
                           isOwned={owned.has(flowerKey(selectedFamily, color))}
                           onOpen={() => {
                             setSelectedTargetColor(color);
-                            setDetailColor(color);
+                            openRecipeDetail(color);
                           }}
                           onToggleOwned={() => toggleOwned(selectedFamily, color)}
                           onSimulate={handleSimulateRecipe}
@@ -1516,7 +1508,7 @@ export function FlowerWorkbenchModal({
                           key={recipe.id}
                           className="flex items-center justify-between gap-2.5 border-b border-border last:border-transparent px-3.5 py-2.5"
                         >
-                          <FlowerFormula recipe={recipe} onFlower={(color) => { setSelectedTargetColor(color); setDetailColor(color); }} />
+                          <FlowerFormula recipe={recipe} onFlower={(color) => { setSelectedTargetColor(color); openRecipeDetail(color); }} />
                           <button
                             type="button"
                             onClick={() => handleSimulateRecipe(recipe)}
@@ -3260,29 +3252,29 @@ export function FlowerWorkbenchModal({
           )}
           </>}
       </div>
-      {isPage && detailColor && (
+      {isPage && detail && (
         <DialogFrame
           open
-          onClose={() => setDetailColor(null)}
-          title={getFlowerDisplayName(selectedFamily, detailColor)}
+          onClose={() => setDetail(null)}
+          title={getFlowerDisplayName(detail.family, detail.color)}
           width={780}
           closeLabel={t('common.close')}
           bodyClassName="space-y-4"
         >
           <FlowerHandbookDetail
-            onDye={lookupDye}
-            family={selectedFamily}
-            color={detailColor}
-            owned={owned.has(flowerKey(selectedFamily, detailColor))}
-            onToggle={() => toggleOwned(selectedFamily, detailColor)}
-            onFlower={setDetailColor}
+            renderHairDye={dye.renderHairDye}
+            family={detail.family}
+            color={detail.color}
+            owned={owned.has(flowerKey(detail.family, detail.color))}
+            onToggle={() => toggleOwned(detail.family, detail.color)}
+            onFlower={color => setDetail({ family: detail.family, color })}
             onSimulate={handleSimulateRecipe}
             onNeighbor={onJumpToNeighbor}
             onStarsea={onJumpToStarsea}
           />
           <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
             <BreedingTreeView
-              node={buildBreedingTree(selectedFamily, detailColor)}
+              node={buildBreedingTree(detail.family, detail.color)}
               owned={owned}
               onSimulateRecipe={handleSimulateRecipe}
             />

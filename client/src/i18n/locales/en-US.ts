@@ -2841,6 +2841,8 @@ export default {
   // Flower Hybridization Workbench
   flowerWorkbench: {
     dye: {
+      original: 'Flower color',
+      originalHint: 'Includes two-tone flowers. Icon borders show quality. Hair dye recipes are listed below.',
       matrix: 'Chart',
       chart: 'Hair dye chart',
       pairCount: '{{count}} combinations',
@@ -2851,7 +2853,6 @@ export default {
       byTarget: 'By hair color',
       byFlower: 'By flower',
       hint: 'Each hair color has 6 shades. Pick one flower per side. × shows how many blooms you need per dye. Two-tone flowers count as either color.',
-      source: 'Community data from Gameta and Planet Tender. Check in-game for current results.',
       summary: '{{color}} · Recipes ({{count}})',
       pickOne: 'Pick one',
       showAll: 'Show all ({{count}})',

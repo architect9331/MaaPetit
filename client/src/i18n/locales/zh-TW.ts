@@ -2773,6 +2773,8 @@ export default {
   // 花朵雜交工作台
   flowerWorkbench: {
     dye: {
+      original: '原花色',
+      originalHint: '含雙色花，圖示外框表示品質。染髮配方見下方。',
       matrix: '對照表',
       chart: '染髮對照表',
       pairCount: '{{count}} 種組合',
@@ -2782,8 +2784,7 @@ export default {
       title: '染髮速查',
       byTarget: '按髮色查',
       byFlower: '按花朵查',
-      hint: '每種髮色有 6 種色調。兩側各選一種花，× 後的數字是每次所需朵數。雙色花可用於兩種花色。',
-      source: '社群資料 · Gameta、Planet Tender，實際效果以遊戲為準。',
+      hint: '每種髮色有 6 種色調。兩側各選一種花，× 後的數字是每次所需朵數。雙色花可用於兩種顏色。',
       summary: '{{color}}系 · {{count}} 種配方',
       pickOne: '任選一種',
       showAll: '展開全部（{{count}}）',
