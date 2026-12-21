@@ -1,8 +1,4 @@
-use super::{
-    automatic_targets::Plan,
-    delivery::AutomaticDelivery,
-    delivery_history::Source,
-};
+use super::{automatic_targets::Plan, delivery::AutomaticDelivery, delivery_history::Source};
 use maapetit_config::AppConfigState;
 use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
 use std::{collections::HashMap, sync::Arc};
@@ -66,8 +62,11 @@ impl Episodes {
     }
 }
 
+const NO_CATCH_MINUTES: &str =
+    include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json");
+
 fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str) {
-    let minutes = include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json").trim();
+    let minutes = NO_CATCH_MINUTES.trim();
     let (names, suffix, body) = match language {
         Some("en-US") => (
             ["Coastal fishing", "Pond fishing", "Bazaar bridge fishing"],
@@ -162,6 +161,13 @@ mod tests {
     }
 
     #[test]
+    fn shared_threshold_is_a_positive_json_integer() {
+        let minutes = serde_json::from_str::<std::num::NonZeroU64>(NO_CATCH_MINUTES)
+            .expect("no_catch_minutes.json must contain a positive integer");
+        assert_eq!(minutes.to_string(), NO_CATCH_MINUTES.trim());
+    }
+
+    #[test]
     fn alerts_identify_the_native_scene_in_every_language() {
         use FishingScene::*;
         for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
@@ -169,7 +175,9 @@ mod tests {
             if lang != "zh-CN" {
                 assert_ne!(message(Coast, Some(lang)), message(Coast, None));
             }
-            assert!(titles.iter().all(|title| title.contains(include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json").trim())));
+            assert!(titles
+                .iter()
+                .all(|title| title.contains(NO_CATCH_MINUTES.trim())));
             assert_eq!(
                 titles
                     .into_iter()
@@ -315,8 +323,10 @@ mod tests {
             stale.await;
             assert!(rx.try_recv().is_err());
         }
-        let history =
-            serde_json::to_value(crate::delivery_history::notification_delivery_history(&config)).unwrap();
+        let history = serde_json::to_value(crate::delivery_history::notification_delivery_history(
+            &config,
+        ))
+        .unwrap();
         let entries = history["automatic"].as_array().unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0]["source"], "fishingNoCatch");

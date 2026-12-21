@@ -16,7 +16,7 @@ import urllib.request
 
 from changelog_fragments import CANONICAL_HEADINGS, FRAGMENTS_DIR, collect_fragments
 from incremental import HISTORY_LIMIT, archive_files, build_updates, parse_semver_key, validate_snapshot
-from release import expected_client_version, re_version, verify_source
+from release import CLIENT_EMBEDDED_INPUTS, expected_client_version, re_version, verify_source
 
 ROOT = Path(__file__).resolve().parents[1]
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -399,11 +399,7 @@ def replace_once(path: Path, old: str, new: str):
     path.write_bytes(updated.encode("utf-8"))
 
 
-CLIENT_CHANGE_PATHS = (
-    "client",
-    "build/update-mirrors.json",
-    "resource/data/diagnostic_images.json",
-)
+CLIENT_CHANGE_PATHS = ("client", *CLIENT_EMBEDDED_INPUTS)
 
 
 def sync_cargo_workspace_version(target_version: str) -> None:
