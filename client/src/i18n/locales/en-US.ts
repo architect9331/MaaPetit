@@ -4172,6 +4172,8 @@ export default {
           timeouts: 'Timed out {{n}}',
           noOcr: '(fish name recognition off)',
           unidentified: 'Unrecognized ×{{n}}',
+          expandMore: 'Show {{n}} more session(s)',
+          collapse: 'Hide sessions',
         },
         footnote: 'How it\'s counted: split by Petit Planet game days (06:00 daily), recording live catch progress from Pond fishing, Coastal Patrol, Galactic Bazaar bridge loop and Always-on Assist auto-reel. Long AFK sessions are saved as you fish; catches are kept even if you stop manually or the run exits abnormally.',
         clearDialog: {

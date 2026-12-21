@@ -4103,6 +4103,8 @@ export default {
           timeouts: '超时 {{n}} 次',
           noOcr: '（未开启鱼名识别）',
           unidentified: '未识别 ×{{n}}',
+          expandMore: '展开其余 {{n}} 场',
+          collapse: '收起记录',
         },
         footnote: '口径说明：按《星布谷地》每日 06:00 游戏日切分，统一记录鱼塘钓鱼、海岸巡逻、星空街市绕桥与常驻辅助自动提竿的实时渔获进度；长挂机会话随钓随存，中途手动停止或异常退出均保留已钓记录。',
         clearDialog: {

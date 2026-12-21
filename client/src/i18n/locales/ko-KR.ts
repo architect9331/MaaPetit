@@ -4122,6 +4122,8 @@ export default {
           timeouts: '시간 초과 {{n}}회',
           noOcr: '(물고기 이름 인식 꺼짐)',
           unidentified: '미인식 ×{{n}}',
+          expandMore: '나머지 {{n}}회 펼치기',
+          collapse: '기록 접기',
         },
         footnote: '집계 기준: Petit Planet 게임 일(매일 06:00 전환) 기준으로 나누어 연못 낚시, 해안 순찰, 은하 바자회 다리 순환, 상시 보조 자동 챔질의 실시간 어획을 기록합니다. 장시간 방치 세션도 낚을 때마다 저장되며, 도중에 수동 중지하거나 비정상 종료해도 낚은 기록은 유지됩니다.',
         clearDialog: {

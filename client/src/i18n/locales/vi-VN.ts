@@ -3948,6 +3948,8 @@ export default {
           timeouts: 'Quá giờ {{n}} lượt',
           noOcr: '(chưa bật nhận dạng tên cá)',
           unidentified: 'Chưa nhận dạng ×{{n}}',
+          expandMore: 'Xem thêm {{n}} lượt',
+          collapse: 'Thu gọn lượt câu',
         },
         footnote: 'Cách tính: chia theo ngày game của Petit Planet (06:00 mỗi ngày), ghi nhận theo thời gian thực cá câu được từ Ao cá, Tuần tra bờ biển, Vòng cầu Chợ Ngân hà và Tự kéo cần thường trú. Các lượt treo máy dài được lưu ngay khi câu; dừng thủ công hay thoát bất thường giữa chừng vẫn giữ lại số cá đã câu.',
         clearDialog: {
