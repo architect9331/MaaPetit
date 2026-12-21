@@ -173,9 +173,9 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     ensure!(
         matches!(
             scenario.as_str(),
-            "resize" | "stall" | "step" | "sidebar" | "manual"
+            "resize" | "pressure" | "stall" | "step" | "sidebar" | "manual"
         ),
-        "expected resize, stall, step, sidebar or manual"
+        "expected resize, pressure, stall, step, sidebar or manual"
     );
     let stall_ms = if scenario == "stall" {
         let ms = std::env::var("PROFILE_STALL_MS")
@@ -228,7 +228,12 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
             page.eval::<()>(r#"(async()=>{for(let i=0;i<8;i++){document.querySelector('button[aria-label$="侧边栏"]').click();await new Promise(r=>setTimeout(r,440))}})()"#)?;
         }
         _ => {
-            inputs = resize(&window, scale, scenario == "step", 1)?;
+            inputs = resize(
+                &window,
+                scale,
+                scenario == "step",
+                if scenario == "pressure" { 4 } else { 1 },
+            )?;
         }
     }
     sleep(Duration::from_millis(250));

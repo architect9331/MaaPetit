@@ -97,7 +97,8 @@ fn unique<T>(mut candidates: impl Iterator<Item = T>) -> Option<T> {
 pub fn cadence(dir: &Path, run: &Run) -> Result<()> {
     let start = run.inputs.first().context("missing resize inputs")?.0;
     let end = run.inputs.last().unwrap().0;
-    let presents = load(&dir.join("app.csv"))?;
+    let (presents, dropped) = load(&dir.join("app.csv"))?;
+    display_intervals(dir, run, &presents, &dropped)?;
     ensure!(
         presents.iter().any(|p| p.display() >= end),
         "capture ended before resize"
@@ -121,13 +122,70 @@ pub fn cadence(dir: &Path, run: &Run) -> Result<()> {
     Ok(())
 }
 
-fn load(path: &Path) -> Result<Vec<Present>> {
+/// Adjacent physical display reports, including those without a Chromium link.
+/// A missed refresh can reflect both skipped submissions and a change in queue time.
+fn display_intervals(dir: &Path, run: &Run, app: &[Present], dropped: &[i64]) -> Result<()> {
+    let (Some(&(start, _)), Some(&(end, _))) = (run.inputs.first(), run.inputs.last()) else {
+        return Ok(());
+    };
+    let mut shown: Vec<_> = app
+        .iter()
+        .filter(|p| (start..=end).contains(&p.display()))
+        .collect();
+    shown.sort_by_key(|p| p.display());
+    let mut out = csv::Writer::from_path(dir.join("intervals.csv"))?;
+    out.write_record([
+        "display_us",
+        "interval_us",
+        "present_spacing_us",
+        "queue_delta_us",
+        "dropped_between",
+    ])?;
+    let mut groups = shown.chunk_by(|a, b| a.display() == b.display());
+    let Some(mut prev) = groups.next() else {
+        return Ok(());
+    };
+    for next in groups {
+        let gap = next[0].display() - prev[0].display();
+        // Multiple swaps on one refresh cannot be assigned to one submission.
+        let detail = match (prev, next) {
+            ([a], [b]) if b.time() > a.time() => {
+                let spacing = b.time() - a.time();
+                let skipped = dropped
+                    .iter()
+                    .filter(|&&t| a.time() < t && t < b.time())
+                    .count();
+                Some((spacing, gap - spacing, skipped))
+            }
+            _ => None,
+        };
+        out.serialize((
+            next[0].display(),
+            gap,
+            detail.map(|d| d.0),
+            detail.map(|d| d.1),
+            detail.map(|d| d.2),
+        ))?;
+        prev = next;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+fn load(path: &Path) -> Result<(Vec<Present>, Vec<i64>)> {
     let mut reader = csv::Reader::from_path(path)?;
     let rows: Vec<Present> = reader.deserialize().collect::<csv::Result<_>>()?;
-    Ok(rows
-        .into_iter()
-        .filter(|p| p.dropped == 0 && p.shown > 0.)
-        .collect())
+    let dropped = rows
+        .iter()
+        .filter(|p| p.dropped != 0)
+        .map(Present::time)
+        .collect();
+    Ok((
+        rows.into_iter()
+            .filter(|p| p.dropped == 0 && p.shown > 0.)
+            .collect(),
+        dropped,
+    ))
 }
 
 pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
@@ -145,8 +203,9 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         String::from_utf8_lossy(&result.stderr)
     );
     let mut rows = csv::Reader::from_reader(result.stdout.as_slice());
-    let app = load(&dir.join("app.csv"))?;
-    let desktop = load(&dir.join("desktop.csv"))?;
+    let (app, dropped) = load(&dir.join("app.csv"))?;
+    display_intervals(dir, run, &app, &dropped)?;
+    let (desktop, _) = load(&dir.join("desktop.csv"))?;
     let mut writer = csv::Writer::from_path(dir.join("frames.csv"))?;
     let mut tid = None;
     let mut distribution = std::collections::BTreeMap::<&str, Vec<i64>>::new();
@@ -161,7 +220,11 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         if f.start < run.start || f.start > run.end {
             continue;
         }
-        if matches!(run.scenario.as_str(), "step" | "resize" | "stall") && f.resize == 0 {
+        if matches!(
+            run.scenario.as_str(),
+            "step" | "resize" | "pressure" | "stall"
+        ) && f.resize == 0
+        {
             continue;
         }
         if run.inputs.first().is_some_and(|(t, _)| f.resize < *t) {

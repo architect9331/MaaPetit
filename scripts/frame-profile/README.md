@@ -93,3 +93,7 @@ cargo run --locked -- results/pressure cadence
 ```
 
 两者都在 950–1480 DIP 间往返两次，目标分别为每秒 60 / 240 次同步 SetWindowPos。调用阻塞会延长总时长，故同时报告首末调用间隔。按输入时间窗内该 WebView2 GPU 进程的 PresentMon 显示时间排序，排除丢弃、合并相同时间戳，输出平均 FPS、超过 25 ms 的间隔次数和最长间隔。25 ms 是针对 60 Hz 的观察阈值。关闭其他浮窗以免混入别的交换链。显示事件不能证明每帧都采用了最新尺寸。原始数据在 app.csv 和 run.json。
+
+用完整混合栈分析高频缩放时，将上文 resize 换为 pressure。目标每秒 240 次同步请求，仍以 run.json 的实际输入时间为准。依赖、符号和调试端口同完整录制。完整录制会改变帧节奏，验证时另跑 cadence。
+
+对有尺寸输入的录制，intervals.csv 按 PresentMon 显示时刻输出相邻间隔，包括没有匹配 Chromium 的帧。interval_us = present_spacing_us + queue_delta_us。后者是两次从 Present 到显示所用时间的差，包含 GPU、桌面合成及刷新等待，不单指排队。dropped_between 统计两次 Present 之间同一 GPU 进程中被丢弃的提交。多个交换链同刻显示或提交顺序不明时留空。按 display_us 对齐 frames.csv，不能把缺少匹配当作掉帧。
