@@ -1,6 +1,6 @@
 # Auto Flower Picking
 
-Follows a tilled-soil road with a white line, holds `F` whenever the game shows a pickup prompt, then returns to the line and continues to the end of the route. It does not recognize flower species or maturity and needs no axe or chopping spots.
+Follows a tilled-soil road with a white line, holds the interact key (default `F`) whenever the game shows a pickup prompt, then returns to the line and continues to the end of the route. It does not recognize flower species or maturity and needs no axe or chopping spots.
 
 ## Route layout
 

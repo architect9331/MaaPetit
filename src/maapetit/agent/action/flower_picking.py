@@ -220,9 +220,9 @@ def run_flower_picking_route(
             if _is_pickup_prompt(hit):
                 picked = _pickup_prompt(runtime, adapter, p_detector, pickup_hold_s, frame)
                 if picked:
-                    flowers_picked += picked
+                    flowers_picked += 1
                     runtime.log(
-                        f"检测到「拾取」提示，已长按交互键拾取（累计 {flowers_picked} 次）。",
+                        f"检测到「拾取」提示，已长按交互键拾取（累计 {flowers_picked} 处）。",
                         detail=True,
                     )
                     nav.reset_after_activity(runtime, adapter, align_camera=align_camera)
