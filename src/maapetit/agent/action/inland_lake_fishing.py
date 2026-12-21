@@ -24,7 +24,9 @@ import json
 import math
 from pathlib import Path
 import statistics
+import sys
 import tempfile
+import traceback
 from typing import Any, Literal, assert_never
 import time as wall_time
 
@@ -783,6 +785,35 @@ def _setup_knock_gate(
         if monitor is not None:
             monitor.stop()
         return None, None
+
+
+def _inland_session_ending(
+    *,
+    runtime_stopped: bool,
+    bank_failed: bool,
+    telemetry_stop_reason: str,
+    stop_reason: str,
+    exception: BaseException | None,
+) -> tuple[str, str, str]:
+    """Classify a session ending from the finally block, including a live exception.
+
+    A TaskStopped unwinding through the finally block is a user stop; any other
+    exception means the session is being aborted and must not be reported as a
+    normal completion. Returns ``(summary_label, audit_ending, stop_reason)``.
+    """
+    if exception is not None and not isinstance(exception, TaskStopped):
+        reason = stop_reason or f"程序异常：{type(exception).__name__}: {exception}"
+        return "因程序异常中断", "exception", reason
+    if exception is not None or runtime_stopped:
+        return "已停止", "stopped", stop_reason or telemetry_stop_reason or "stopped"
+    ending = "已停止" if bank_failed else "已完成"
+    if telemetry_stop_reason and telemetry_stop_reason not in (
+        "completed", "max_steps_reached", "route_end", "user_goal",
+    ):
+        code = "failed"
+    else:
+        code = "completed"
+    return ending, code, stop_reason or telemetry_stop_reason or code
 
 
 def run_inland_lake_fishing(
@@ -2502,19 +2533,28 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
-        summary_ending = "已停止" if runtime.stopped or counters.bank_failed else "已完成"
+        active_exception = sys.exc_info()[1]
+        if active_exception is not None and not isinstance(active_exception, TaskStopped):
+            # The session summary below still runs while the exception unwinds;
+            # mark this session as crashed and keep the full stack for diagnosis
+            # instead of reporting a normal “completed” ending.
+            runtime.log(
+                f"鱼塘自动钓鱼发生未处理异常，正在中止本局（{type(active_exception).__name__}: "
+                f"{active_exception}）。完整堆栈：\n{traceback.format_exc()}",
+                detail=True,
+            )
+            counters.stop_reason = f"程序异常：{type(active_exception).__name__}: {active_exception}"
+        summary_ending, summary_code, summary_stop_reason = _inland_session_ending(
+            runtime_stopped=runtime.stopped,
+            bank_failed=counters.bank_failed,
+            telemetry_stop_reason=counters.telemetry_stop_reason,
+            stop_reason=counters.stop_reason,
+            exception=active_exception,
+        )
         summary_text = _summary(summary_ending)
-        if runtime.stopped:
-            summary_code = "stopped"
-        elif counters.telemetry_stop_reason and counters.telemetry_stop_reason not in (
-            "completed", "max_steps_reached", "route_end", "user_goal",
-        ):
-            summary_code = "failed"
-        else:
-            summary_code = "completed"
         audit.finish(
             ending=summary_code,
-            stop_reason=counters.stop_reason or counters.telemetry_stop_reason or summary_code,
+            stop_reason=summary_stop_reason,
             counters=counters,
             runtime_stopped=runtime.stopped,
             summary_text=summary_text,

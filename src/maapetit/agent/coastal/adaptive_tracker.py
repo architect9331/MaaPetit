@@ -835,7 +835,14 @@ class CoastalAdaptiveTracker:
             self._flick_trial.rejected = reason
 
     def direct_confidence(self, ex: float, ey: float) -> int:
-        """An unobserved minor axis must not throttle an otherwise calibrated cast."""
+        """An unobserved minor axis must not throttle an otherwise calibrated cast.
+
+        Confidence has three levels: 0 = no observation for a significant axis,
+        1 = one observation, 2 = enough observations (or an insignificant axis).
+        Continuous self-learning may count far more than two gain updates, so
+        the raw sample counters must be capped before they leave this method;
+        callers index fixed-size per-level tables with the result.
+        """
         trial = self._flick_trial
         sx, sy = (
             (trial.confidence(0), trial.confidence(1))
@@ -843,7 +850,14 @@ class CoastalAdaptiveTracker:
             else self._reticle_samples
         )
         significant = max(6.0, 0.2 * max(abs(ex), abs(ey)))
-        return min(sx if abs(ex) >= significant else 2, sy if abs(ey) >= significant else 2)
+        x_conf = max(0, min(2, int(sx))) if abs(ex) >= significant else 2
+        y_conf = max(0, min(2, int(sy))) if abs(ey) >= significant else 2
+        return min(x_conf, y_conf)
+
+    def direct_budget(self, ex: float, ey: float) -> int:
+        """Chunk budget for a direct flick, guaranteed to match the 0..2 table."""
+        confidence = max(0, min(2, self.direct_confidence(ex, ey)))
+        return (4, 7, 10)[confidence]
 
     def direct_fraction(self, ex: float, ey: float) -> float:
         confidence = self.direct_confidence(ex, ey)

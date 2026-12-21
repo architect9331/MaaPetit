@@ -1061,7 +1061,7 @@ class _CastAimReticleServo:
             # On high-sensitivity devices retain a margin while reversing overshoot.
             if self._tracker.flick_overran:
                 fraction = min(fraction, 0.90)
-            budget = (4, 7, 10)[self._tracker.direct_confidence(ex, ey)]
+            budget = self._tracker.direct_budget(ex, ey)
             limit = max(abs(dx) / (budget * 460), abs(dy) / (budget * 260))
             if limit > 1.0:
                 fraction = min(fraction, 1.0 / limit)
