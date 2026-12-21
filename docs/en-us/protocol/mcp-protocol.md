@@ -45,6 +45,7 @@ Call first before inspecting or modifying tasks.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
   - `first_run_notice_confirmed` (`boolean`): `bool(config["settings"]["setupVersion"])`.
   - `pages` (`array`) lists each page in configuration order as `{"id": "<instance ID>", "name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}`. When pages share a name, confirm the intended page and pass its `id` as `page`. Tools reject reads and writes if a value matches more than one page by name or ID.
+    - `enabled` reflects the page's selected controller. A missing or empty controller name selects the first controller in the manifest. A boolean in `enabledByController` for that controller takes precedence over the task's `enabled` flag. The same rule applies to task summaries returned by `remove_task`, `reorder_tasks` and `apply_preset`.
   - `requirements` (`string[]`): four pre-flight checks to confirm with the user (`16:9` windowed display, matching Administrator elevation, game keybinds in settings, and unlocked in-game menus).
 
 #### 2. `list_tasks`
@@ -187,7 +188,10 @@ Updates one option value on a task within a configuration page.
     - `switch`: `true` or `false` -> stored as `{"type": "switch", "value": bool}`.
     - `select`: valid `case["name"]` string -> stored as `{"type": "select", "caseName": str}`.
     - `checkbox`: array of valid `case["name"]` strings -> stored as `{"type": "checkbox", "caseNames": [...]}`.
-    - `input` / `hotkey`: `{field_name: string}` object verified against each field's `verify` regex and merged over field defaults -> stored as `{"type": "input"|"hotkey", "values": {...}}`. Secret fields marked `"password": true` cannot be written or cleared via MCP (the tool returns an error directing the user to set them in the desktop client); updating sibling non-secret fields automatically preserves existing `encryptedValues` on disk and returns a redacted `stored` view.
+    - `input` / `hotkey` takes a `{field_name: string}` object. The server checks field names and `verify` patterns. Omitted non-secret fields revert to their defaults. Only the desktop client can set or clear fields marked `"password": true`. Both write modes preserve `encryptedValues` on disk and redact secrets in `stored`.
+  - `merge` (optional boolean, default `false`) can be `true` only for `input` and `hotkey`. First check that `tools/list` includes `merge` in this tool's `inputSchema.properties`. Older servers may ignore the argument.
+    - Supply at least one field. Omitted fields keep their saved strings for the same option type and otherwise use their defaults. An explicit empty string clears a field if validation and the group's `min_filled` rule allow it. Correct any invalid non-empty saved values in the same call.
+    - To change the catch target in `CoastalFishing_CustomStopLimits` and keep the saved time limit, pass `"value": {"target_catches": "50"}, "merge": true`.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 #### 12. `set_game_keys`
@@ -197,6 +201,7 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 - **Arguments**:
   - `option` (`string`, **required**): must be a key in `interface["global_options"]` starting with `"GameKey"` (currently `"GameKey_Skip"`).
   - `value` (any) or `values` (`object`): plain value validated by `checked_value()` (`"f"`, `"space"`, or `"mouse_left"` for `GameKey_Skip`).
+  - `merge` (optional boolean, default `false`) follows the same rules as `set_task_option`. Passing `true` for a `select` option such as `GameKey_Skip` returns an error.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 ## Write Safeguards & Atomic Backups

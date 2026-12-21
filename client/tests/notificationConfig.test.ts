@@ -69,6 +69,18 @@ describe('external notification config migration and normalization', () => {
     expect('qqCommands' in saved).toBe(false);
   });
 
+  it('keeps the automatic switch editable when the host masks all saved channels', () => {
+    const settings = loadExternalNotificationSettings({
+      externalNotification: { configs: [null], delivery: { enable: true, botCommands: true } },
+    } as unknown as AppSettings);
+    expect(settings.configs).toEqual([]);
+    expect(settings.delivery.enable).toBe(true);
+    settings.delivery.enable = false;
+    settings.delivery.botCommands = false;
+    expect(serializeExternalNotificationSettings(settings).delivery)
+      .toMatchObject({ enable: false, botCommands: false });
+  });
+
   it('defaults to disabled with empty configs when no settings exist', () => {
     const s = loadExternalNotificationSettings({});
     expect(s.configs).toHaveLength(0);

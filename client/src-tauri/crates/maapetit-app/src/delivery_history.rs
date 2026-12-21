@@ -260,6 +260,7 @@ pub async fn test_notification(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> ChannelDeliveryResult {
+    let language = crate::report::report_locale(locale.as_deref(), sys_locale::get_locale);
     let request = Uuid::new_v4();
     let id = config.id.clone();
     let kind = config.kind.clone();
@@ -269,7 +270,9 @@ pub async fn test_notification(
         Source::Test,
         None,
         std::iter::once((id.as_str(), kind.as_str())),
-        async { [maapetit_notification::test_external_notification_v2(config, locale).await] },
+        async {
+            [maapetit_notification::test_external_notification_v2(config, Some(language.into())).await]
+        },
     )
     .await;
     receipt

@@ -36,6 +36,7 @@ export interface FishingLastCatch {
 export interface FishingSessionEntry {
   id: string;
   session_id: string;
+  revision?: number;
   mode: FishingMode | string;
   started_at: string;
   updated_at?: string | null;

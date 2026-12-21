@@ -109,11 +109,13 @@ function buildIndex(pages: TocItem[], t: (key: string) => string) {
       entries.push({ key, text: [title, ...aliases].map(searchable).join('\n') });
     };
     for (const key of labels[section] ?? []) add(t(key), key);
-    if (section !== 'game-engine' && section !== 'runtime-hotkeys') continue;
+    if (section !== 'game-engine' && section !== 'runtime-hotkeys' && section !== 'overlays') continue;
     for (const group of projectInterface?.setting ?? []) {
       if (section === 'game-engine'
         ? group.name !== 'game_engine' && !(group.name === 'macos_host' && controller === 'petit_macos')
-        : !['game_keys', 'task_behavior', 'pickup_assist'].includes(group.name)) continue;
+        : section === 'overlays'
+          ? group.name !== 'uid_cover'
+          : !['game_keys', 'task_behavior', 'pickup_assist'].includes(group.name)) continue;
       for (const key of group.option ?? []) {
         if (!windows && (key === 'TaskKeepAwake' || key === 'TaskUidMask')) continue;
         const def = projectInterface?.option?.[key];

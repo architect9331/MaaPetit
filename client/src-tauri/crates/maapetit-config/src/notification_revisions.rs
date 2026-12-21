@@ -47,7 +47,9 @@ pub(crate) struct NotificationRevisions {
     tasks: HashMap<(String, String), TaskRevisions>,
     switches: [u64; SWITCHES.len()],
     channels: HashMap<String, u64>,
-    bot_authorization: u64,
+    query: u64,
+    control: u64,
+    primary_qq: u64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -56,31 +58,7 @@ struct TaskRevisions {
     no_catch: u64,
 }
 
-/// The timer and its revision must read the same options. Keep a missing input
-/// distinct from an explicit null so each task can preserve its legacy parsing.
-pub fn progress_options(task: &Value) -> Option<(&Value, Option<&Value>)> {
-    let (toggle, minutes) = match task["taskName"].as_str()? {
-        "tree_chopping" => (
-            "TreeChopping_IntervalNotify",
-            "TreeChopping_IntervalMinutes",
-        ),
-        "fishing_coastal" => (
-            "CoastalFishing_IntervalNotify",
-            "CoastalFishing_IntervalMinutes",
-        ),
-        "fishing_inland_lake" => (
-            "InlandLakeFishing_IntervalNotify",
-            "InlandLakeFishing_IntervalMinutes",
-        ),
-        "fishing_bazaar_bridge" => (
-            "BazaarFishing_IntervalNotify",
-            "BazaarFishing_IntervalMinutes",
-        ),
-        _ => return None,
-    };
-    let options = &task["optionValues"];
-    Some((&options[toggle], options.get(minutes)))
-}
+use crate::progress_options;
 
 // Ambiguous keys have no owner. Restoring uniqueness starts a fresh revision
 // even if the runner never observed the duplicate between configuration writes.
@@ -176,7 +154,7 @@ impl NotificationRevisions {
                 a == b
             }
         };
-        let channels = channels(next)
+        let channels: HashMap<_, _> = channels(next)
             .map(|(key, value)| {
                 let unchanged = before.get(&key).is_some_and(|old| {
                     if same_fields(old, value) {
@@ -214,35 +192,30 @@ impl NotificationRevisions {
                     .as_bool()
                     .unwrap_or(false)
         };
-        let qq_channels = |notification: &Value| {
-            notification["configs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|channel| channel["type"] == "qqBot" && channel["enabled"] != false)
-                .map(|channel| {
-                    let canonical =
-                        crate::notification(project, channel).unwrap_or_else(|_| channel.clone());
-                    serde_json::json!({
-                        "enabled": channel["enabled"],
-                        "channel": canonical,
-                    })
-                })
-                .collect::<Vec<_>>()
-        };
-        let bot_authorization = if bot_enabled(previous) != bot_enabled(next)
-            || bot_control(previous) != bot_control(next)
-            || qq_channels(previous) != qq_channels(next)
-        {
+        let query = if bot_enabled(previous) != bot_enabled(next) {
             revision
         } else {
-            self.bot_authorization
+            self.query
+        };
+        let control = if bot_control(previous) != bot_control(next) {
+            revision
+        } else {
+            self.control
+        };
+        // Use the same stable key and effective credential revision as automatic
+        // delivery. Changing an unrelated backup account does not revoke a reply.
+        let changed = match (primary_qq(previous), primary_qq(next)) {
+            (Some((old, _)), Some((new, _))) => old != new || channels.get(&new) == Some(&revision),
+            (None, None) => first_qq_slot(previous) != first_qq_slot(next),
+            _ => true,
         };
         Self {
             tasks,
             switches,
             channels,
-            bot_authorization,
+            query,
+            control,
+            primary_qq: if changed { revision } else { self.primary_qq },
         }
     }
 
@@ -258,8 +231,38 @@ impl NotificationRevisions {
     }
 
     pub(crate) fn bot_authorization(&self) -> u64 {
-        self.bot_authorization
+        self.query.max(self.control).max(self.primary_qq)
     }
+
+    pub(crate) fn query(&self) -> u64 {
+        self.query
+    }
+
+    pub(crate) fn control(&self) -> u64 {
+        self.control
+    }
+
+    pub(crate) fn primary_qq(&self) -> u64 {
+        self.primary_qq
+    }
+}
+
+fn first_qq_slot(notification: &Value) -> Option<&Value> {
+    notification["configs"]
+        .as_array()?
+        .iter()
+        .find(|item| item["type"] == "qqBot" && item["enabled"] != false)
+}
+
+// Choose the command owner before validation. A duplicate, missing ID, locked
+// secret or incomplete draft must never route commands to the next account.
+pub(crate) fn primary_qq(notification: &Value) -> Option<(String, &Value)> {
+    let first = first_qq_slot(notification)?;
+    if first.get("enabled").is_some_and(|v| !v.is_boolean()) {
+        return None;
+    }
+    let id = first["id"].as_str().filter(|id| !id.trim().is_empty())?;
+    channels(notification).find(|(_, item)| item["id"] == id)
 }
 
 #[cfg(test)]
@@ -541,4 +544,57 @@ mod tests {
         let after_re_on = after_off.advance(&query_only, &with_control, "project", 13);
         assert_eq!(after_re_on.bot_authorization(), 13);
     }
+
+    #[test]
+    fn command_owner_must_be_the_first_enabled_qq_with_an_unambiguous_explicit_id() {
+        let fallback = json!({"type":"qqBot","id":"other"});
+        for invalid in [
+            json!({"type":"qqBot"}),
+            json!({"type":"qqBot","id":""}),
+            json!({"type":"qqBot","id":" "}),
+            json!({"type":"qqBot","id":"other"}),
+            json!({"type":"qqBot","id":"hook"}),
+            json!({"type":"qqBot","id":"malformed","enabled":"false"}),
+        ] {
+            let value = json!({"configs":[42, {"type":"customWebhook","id":"hook"},invalid,fallback]});
+            assert!(primary_qq(&value).is_none());
+        }
+        let value = json!({"configs":[{"type":"qqBot","enabled":false},fallback]});
+        assert_eq!(primary_qq(&value).unwrap().0, "id:other");
+    }
+
+    #[test]
+    fn independent_commands_and_automatic_delivery_keep_only_their_actual_grants() {
+        let qq = |id: &str, secret: &str| json!({
+            "type":"qqBot","name":"same","id":id,"appId":"a","appSecret":secret,"userOpenid":"user"
+        });
+        let settings = |first: Value, second: Value| config(
+            json!({"botCommands":true,"botControl":true,"enable":true}), vec![first, second]);
+        let before = settings(qq("a", "first"), qq("b", "backup"));
+        let edited = settings(qq("a", "first"), qq("b", "new"));
+        let changed = settings(qq("a", "replaced"), qq("b", "new"));
+        let swapped = settings(qq("b", "new"), qq("a", "first"));
+        let after = NotificationRevisions::default().advance(&before, &edited, "", 1);
+        assert_eq!(after.bot_authorization(), 0);
+        assert_eq!(after.channel("id:b"), 1);
+        let rotated = after.advance(&edited, &changed, "", 2).advance(&changed, &edited, "", 3);
+        assert_eq!(rotated.primary_qq(), 3);
+        assert_eq!(rotated.control(), 0);
+        let moved = rotated.advance(&edited, &swapped, "", 4).advance(&swapped, &edited, "", 5);
+        assert_eq!(moved.primary_qq(), 5);
+        assert_eq!(moved.channel("id:a"), 3);
+        let mut query = edited.clone();
+        query["settings"]["externalNotification"]["delivery"]["botControl"] = json!(false);
+        let only = moved.advance(&edited, &query, "", 6).advance(&query, &edited, "", 7);
+        assert_eq!(only.primary_qq(), 5);
+        assert_eq!(only.control(), 7);
+        assert_eq!(only.query(), 0);
+        let mut duplicate = edited.clone();
+        duplicate["settings"]["externalNotification"]["configs"][1] = json!({"type":"customWebhook","id":"a"});
+        let revoked = only.advance(&edited, &duplicate, "", 8).advance(&duplicate, &edited, "", 9);
+        assert_eq!(revoked.primary_qq(), 9);
+        assert_eq!(revoked.channel("id:a"), 9);
+        assert_eq!(revoked.control(), 7);
+    }
+
 }

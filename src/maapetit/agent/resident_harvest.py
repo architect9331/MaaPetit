@@ -18,6 +18,7 @@ from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.fishing_stats import (
     FishingSessionTracker,
     ResidentAccountResolver,
+    _run_plan_id,
     detect_account_key,
     is_multi_account_stats_enabled,
 )
@@ -56,6 +57,7 @@ class ResidentHarvestCoordinator:
     ) -> None:
         self._log_fn = log_fn
         self._root = root
+        self._run_id = _run_plan_id()
         self.watcher: ResidentHarvestWatcher | None = (
             ResidentHarvestWatcher() if harvest_stats_on else None
         )
@@ -104,6 +106,8 @@ class ResidentHarvestCoordinator:
                     "radiant": entry["radiant_catches"], "discoveries": entry["new_catches"],
                     "top": species.most_common(4),
                 }
+        if self._run_id:
+            fields.update(runId=self._run_id, dayKey=server_day_key())
         packet = emit_harvest(scene, root=self._root, **fields)
         if scene == "idle":
             self._pending = None

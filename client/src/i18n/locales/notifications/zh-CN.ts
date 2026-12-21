@@ -265,6 +265,7 @@ export default {
     historyTitle: "投递历史",
     historyAutomatic: "自动通知",
     historyEmpty: "暂无投递记录。",
+    historyStale: "刷新失败，当前显示上次读取的投递历史。",
     historyUnavailable: "暂时无法读取投递历史。",
     historyPending: "等待回执",
     historyOtherChannel: "其他渠道",

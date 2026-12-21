@@ -42,6 +42,9 @@ use ConfigRecoveryKind::{Reset, Restored};
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
     pub revision: u64,
+    /// Persisted positions in editor order. Omitted for a contiguous list.
+    #[serde(rename = "notificationChannelSlots", skip_serializing_if = "Option::is_none")]
+    notification_channel_slots: Option<Vec<usize>>,
     #[serde(flatten)]
     pub(crate) status: SecretLockStatus,
 }
@@ -86,6 +89,24 @@ impl Snapshot {
 
     pub fn notification_switch_revision(&self, key: &str) -> u64 {
         self.notification.switch(key)
+    }
+
+    /// An automatic delivery slot is not necessarily a command owner.
+    pub fn qq_command_channel(&self) -> Option<&Value> {
+        crate::notification_revisions::primary_qq(&self.value["settings"]["externalNotification"])
+            .map(|(_, channel)| channel)
+    }
+
+    pub fn qq_binding_revision(&self) -> u64 {
+        self.notification.primary_qq()
+    }
+
+    pub fn bot_query_revision(&self) -> u64 {
+        self.notification.query()
+    }
+
+    pub fn bot_control_revision(&self) -> u64 {
+        self.notification.control()
     }
 
     pub fn bot_authorization_revision(&self) -> u64 {
@@ -708,6 +729,7 @@ impl AppConfigState {
         };
         Ok(CommitReceipt {
             revision: next,
+            notification_channel_slots: crate::future_channels::visible_slots(&current.value),
             status,
         })
     }

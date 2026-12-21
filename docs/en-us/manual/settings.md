@@ -41,11 +41,16 @@ To interact with the window itself while click-through is on, **hold `Alt`** to 
 
 ## Hide UID on Windows
 
-**Settings → Runtime & Hotkeys → Task Execution Policy → Hide UID** is on by default. A black bar covers the UID in the bottom-right corner when a manual task, scheduled task or Resident Assist connects to the game window. You can run tasks with Resident Assist off. Changes take effect once saved, even during a run.
+**Settings → Overlays → Hide UID** is on by default. While the game is open, a bar covers the UID in the bottom-right corner, with no task or Resident Assist needed: when no task holds the game window, the app looks for it on the desktop once a second. Changes to the switch and to the style below take effect as soon as they are saved, even during a run. When the game runs on a Windows PC, the LAN WebUI can change both under **Settings → Overlays** too.
 
-The bar lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It stays briefly during handoff between Resident Assist and a queue, then disappears about 1.5 seconds after all tasks end.
+**Cover style** offers:
 
-**Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, switching tasks or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
+- Solid: black (the default), white, or a custom color. For a custom color, enter a code as `#RRGGBB` or `#RGB` (the `#` is optional); the swatch beside it shows the color it recognizes. An empty field uses `#808080`, and a code it cannot read covers in black.
+- Mosaic: blocks made only from the colors just left of the bar (above it sit the game's key hints), frosted with white and updated every frame (about 30 ms); no pixel of the UID is drawn in the bar. When it is selected, a red warning below Cover style says that modes other than a solid color cannot guarantee that the UID stays hidden, that you take the risk of the UID leaking yourself, and that you should check the cover with a screenshot or a short recording first.
+
+The bar covers only the UID text, its top clear of the key hints above it. It lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It goes away when the game closes.
+
+**Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, the first second after the game starts, or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
 
 ## Game Keybinds & Global Hotkeys
 
@@ -75,7 +80,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 
 - In **Startup & General**, choose startup and tray behavior, the startup instance, automatic execution, account statistics and community services.
 - In **Appearance & UI**, adjust animations, enable **Show Option Preview** to see task parameters in the queue, confirm deletions and reset the window layout.
-- Desktop **Overlays** controls fishing and minimap displays. The debug overlay stays in **Developer Tools**.
+- Desktop **Overlays** controls fishing and minimap displays and, on Windows, the UID cover. In the LAN WebUI, this page offers only the UID cover. The debug overlay stays in **Developer Tools**.
 - Use **Display & Engine** for [capture, HDR](connection.md) and recognition. **Runtime & Hotkeys** covers focus loss, wake locks, mouse speed and reconnection.
 - Under **Notifications**, add QQ, WeChat, ServerChan Max, a custom webhook or Windows desktop notifications. [Test each channel](notifications.md), then check the master switch and each automatic switch. Grant bot permissions separately in **Remote Access**. Enable queries before allowing remote start and stop. Expand the AI assistant card on desktop for integration instructions.
 - **Single instance per folder**: For the same system account, only one MaaPetit instance runs for a given app data directory at a time (on Windows and Linux this defaults to the install folder, so separate install folders still run independently; on macOS installs share `~/Library/Application Support/MXU` per account). If you double-click the app or shortcut while the window is minimized to the tray, MaaPetit restores and focuses the existing window instead of starting a second process that would duplicate WebView2 processes and shared log files.
