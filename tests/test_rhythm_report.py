@@ -86,6 +86,7 @@ class TestReportFailures(unittest.TestCase):
             ("no_lock", lambda: rr.RhythmSessionReport(mode="audio", charts=True, end="chart_end"),
              lambda r: None, "completed", rr.NO_LOCK_ROUNDS),
             ("card_dropped", _clean_audio_report, lambda r: setattr(r, "card_dropped", True), "completed", 12),
+            ("relock", _clean_audio_report, lambda r: r.note_plan(13, _plan(chart_round=5, first=1)), "completed", 13),
             ("unplanned_after_lock", _clean_audio_report, unplanned, "completed", 12),
             ("early_end", _clean_audio_report, lambda r: setattr(r, "end", "no_phase"), "completed", 12),
             ("empty_rounds", vision, lambda r: setattr(r, "empty_rounds", 1), "completed", 12),
@@ -140,6 +141,38 @@ class TestReportFailures(unittest.TestCase):
                 self.assertEqual(report.chart_end_round, 9)
                 self.assertEqual(report.failures("completed", 8), ["early_end"])
                 self.assertEqual(report.failures("completed", 9), [])
+
+    def test_a_lock_that_gives_way_is_a_relock(self) -> None:
+        # Locked on another difficulty of the song, its lock dropped (an unlocked plan), then
+        # the chart playing locked: the event names that lock, when it began, and the relock.
+        # A lock on other rounds of the same chart, or taken again after it was dropped,
+        # counts as well; a lock that stays does not.
+        other = _LIBRARY.charts[1]   # 02 星空漫游指北·普通
+        cases: list[tuple[str, list[tuple[int, RoundPlan]], tuple[int, int, int]]] = [
+            ("another chart", [(3, _plan(chart=other, chart_round=2)), (4, _plan(chart=other, chart_round=3)),
+                               (5, _plan(chart_round=4, locked=False)), (6, _plan(chart_round=5))], (3, 6, 1)),
+            ("other rounds", [(3, _plan(chart_round=2)), (4, _plan(chart_round=5, first=2))], (3, 4, 1)),
+            ("taken again", [(3, _plan(chart_round=2)), (4, _plan(chart_round=3, locked=False)),
+                             (5, _plan(chart_round=4)), (6, _plan(chart_round=5))], (3, 5, 1)),
+            ("kept", [(2, _plan(chart_round=1, locked=False)), (3, _plan(chart_round=2)),
+                      (4, _plan(chart_round=3))], (3, 3, 0)),
+        ]
+        for label, plans, (number, lock_round, relocks) in cases:
+            with self.subTest(case=label):
+                report = rr.RhythmSessionReport(mode="audio", charts=True, end="chart_end")
+                for round_no, plan in plans:
+                    report.note_plan(round_no, plan)
+                self.assertEqual((report.locked_chart, report.lock_round, report.relocks),
+                                 (number, lock_round, relocks))
+                rounds = plans[-1][0]
+                self.assertEqual(report.failures("completed", rounds), ["relock"] if relocks else [])
+                if relocks:
+                    event = _event(report, rounds=rounds)
+                    assert event is not None
+                    chart = event["chart"]
+                    assert isinstance(chart, dict)
+                    self.assertEqual((chart["locked"], chart["lock_round"], chart["relocks"]),
+                                     (number, lock_round, relocks))
 
     def test_a_press_inside_the_lag_limit_is_no_failure(self) -> None:
         report = _clean_audio_report()

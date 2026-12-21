@@ -9,9 +9,10 @@ run, so a song that keeps failing cannot use up the day's events of other tasks.
 
 The report holds what the automation did and why, as categories, counts and timings: what
 ran the session and why audio did not, how its clock started, whether the song card was
-read and kept, which library chart locked and when, why rounds had no chart plan, presses
-skipped or sent late, how it ended. It never holds audio, frames, OCR text, the keys of a
-round, or anything about the player or the account.
+read and kept, which library chart it ended locked on, when that lock began and how often
+the lock changed, why rounds had no chart plan, presses skipped or sent late, how it ended.
+It never holds audio, frames, OCR text, the keys of a round, or anything about the player
+or the account.
 
 Failure codes
 -------------
@@ -26,6 +27,8 @@ Failure codes
 - ``no_lock``: a chart library was there, but ``NO_LOCK_ROUNDS`` rounds or more locked no
   chart.
 - ``card_dropped``: the song card's charts kept misfitting and were dropped.
+- ``relock``: a locked chart gave way, and a chart locked again (another chart, the same
+  chart on other rounds, or the same alignment once the lock had been dropped).
 - ``unplanned_after_lock``: a round after the chart locked had no chart plan.
 - ``early_end``: the session ended on silence (no phase, no banner) while a chart was
   locked, before the round that plays the locked chart's last round. Vision ends every
@@ -79,8 +82,9 @@ class RhythmSessionReport:
     card: str = "none"                    # "chart", "song" (no level), "unknown" (not in the library), "none"
     card_dropped: bool = False
     charts: bool = False                  # a chart library was there to align to
-    locked_chart: int | None = None       # the library number of the chart that locked
-    lock_round: int | None = None         # the session round it locked in
+    locked_chart: int | None = None       # the library number of the chart locked last
+    lock_round: int | None = None         # the session round that lock began in
+    relocks: int = 0                      # locks taken after the first (see ``relock``)
     # The session round that plays the locked chart's last round, by its latest plan.
     chart_end_round: int | None = None
     chart_rounds: int = 0                 # rounds pressed from a chart plan
@@ -102,6 +106,10 @@ class RhythmSessionReport:
     fps: list[float] = field(default_factory=list)   # vision: samples per second of each round
     first_round_calibrated: bool = False
     audio_stats: dict[str, object] = field(default_factory=dict)
+    # The lock as plans showed it, (chart number, chart round of tracker round 0), and
+    # whether a plan since was not locked (the tracker dropped it).
+    _lock: tuple[int, int] | None = field(default=None, init=False, repr=False)
+    _lock_lost: bool = field(default=False, init=False, repr=False)
 
     # ------------------------------------------------------------- recording
     def note_press(self, late: float, send: float) -> None:
@@ -112,14 +120,25 @@ class RhythmSessionReport:
         self.send_sum += send
 
     def note_plan(self, round_no: int, plan: RoundPlan) -> None:
-        """Round ``round_no`` (1-based) is pressed from ``plan``."""
+        """Round ``round_no`` (1-based) is pressed from ``plan``.
+
+        A locked plan on another chart or alignment than the lock before it, or after a plan
+        that was not locked (the tracker locks for good: only a dropped lock unlocks its
+        plans), is a lock of its own: ``locked_chart`` and ``lock_round`` follow it."""
         self.chart_rounds += 1
         if plan.locked:
-            if self.lock_round is None:
+            lock = (plan.chart.number, plan.chart_round - plan.tracker_round)
+            if self._lock is None or lock != self._lock or self._lock_lost:
+                if self._lock is not None:
+                    self.relocks += 1
+                self._lock = lock
+                self._lock_lost = False
                 self.lock_round = round_no
                 self.locked_chart = plan.chart.number
             self.chart_end_round = round_no + len(plan.chart.rounds) - 1 - plan.chart_round
             self.max_correction_ms = max(self.max_correction_ms, abs(plan.correction) * 1000.0)
+        elif self._lock is not None:
+            self._lock_lost = True
         if plan.conflict:
             self.conflicts += 1
         self.filled_notes += sum(not n.heard for n in plan.notes)
@@ -155,6 +174,8 @@ class RhythmSessionReport:
             out.append("no_lock")
         if self.card_dropped:
             out.append("card_dropped")
+        if self.relocks:
+            out.append("relock")
         if self.unplanned_after_lock:
             out.append("unplanned_after_lock")
         if (
@@ -216,6 +237,8 @@ class RhythmSessionReport:
                 chart["locked"] = self.locked_chart
                 chart["lock_round"] = self.lock_round
                 chart["max_correction_ms"] = round(self.max_correction_ms, 1)
+                if self.relocks:
+                    chart["relocks"] = self.relocks
             if self.rejections:
                 chart["rejected"] = dict(self.rejections)
             for key, value in (
