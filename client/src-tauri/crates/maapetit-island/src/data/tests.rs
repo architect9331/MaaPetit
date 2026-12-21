@@ -493,3 +493,206 @@ fn selection_change_for_clamps_out_of_range_mode_and_empty_unit_is_preserved() {
     live::apply(&mut cap, &pkt, &bcfg["words"]);
     assert!(!cap.detail.contains('只'));
 }
+
+#[test]
+fn species_panel_hardening_covers_today_fallback_book_prices_i18n_and_missing_attempts() {
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+    // 1. Today mode falls back to latest session last_catch, supports book flat-price,
+    // hides ≈0 for unsold radiant-only catches, omits bogus 100.0% rate when meta.attempts is 0,
+    // and respects non-zh-CN localized words.
+    let bdoc = json!({
+        "stats": {
+            "kinds": {
+                "shore": {
+                    "days": {
+                        "2026-12-20": {
+                            "summary": {"catches": 3, "duration_secs": 300},
+                            "species": {"神秘贝": 2, "波士顿龙虾": 1},
+                            "radiant_species": {"波士顿龙虾": 1},
+                            "species_rarity": {"神秘贝": "normal", "波士顿龙虾": "gold"},
+                            "sessions": [{
+                                "started_at": "2026-12-20T05:00:00Z",
+                                "catches": 3,
+                                "duration_seconds": 300,
+                                "species": {"神秘贝": 2, "波士顿龙虾": 1},
+                                "radiant_species": {"波士顿龙虾": 1},
+                                "species_rarity": {"神秘贝": "normal", "波士顿龙虾": "gold"},
+                                "last_catch": {
+                                    "name": "波士顿龙虾",
+                                    "time": "2026-12-20T05:04:00Z",
+                                    "rarity": "gold",
+                                    "radiant": true
+                                },
+                                "meta": {"maa_run_id": "run-shore", "mode": "assist"}
+                            }]
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let cfg = json!({
+        "lang": "en-US",
+        "theme": "dark",
+        "more": "More",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "sellRadiant": false,
+        "shorePrices": {
+            "神秘贝": {"name": "Mystery Shell", "book": 50.0, "rarity": "normal"},
+            "波士顿龙虾": {"name": "Boston Lobster", "prices": [200, 300, 400], "rarity": "gold"}
+        },
+        "words": {
+            "beachCountUnit": "",
+            "perHour": "/h",
+            "beachSpeciesMeta": "{{kinds}} kinds · {{total}} caught",
+            "filterAll": "All",
+            "filterRadiant": "Radiant {{count}}",
+            "filterGold": "Gold {{count}}",
+            "filterPurple": "Purple {{count}}",
+            "latest": "Latest",
+            "beachMissSummary": "Capture rate {{rate}} · unconfirmed {{unconfirmed}}"
+        }
+    });
+    let out = project_beachcombing(
+        &bdoc,
+        &cfg,
+        Selection {
+            today: true,
+            ..Default::default()
+        },
+        Some("run-shore"),
+        false,
+        now,
+    );
+    let sp = &out["speciesPanel"];
+    assert_eq!(sp["latest_name"], "Boston Lobster");
+    assert_eq!(sp["latest_badge"], "Latest");
+    assert_eq!(sp["meta"], "2 kinds · 3 caught");
+    assert_eq!(sp["filters"], json!(["All", "Radiant 1", "Gold 0", "Purple 0"]));
+    assert_eq!(sp["summary"], "Capture rate — · unconfirmed 0");
+    assert_eq!(out["values"][0], "3");
+    // Book flat price (2 * 50 = 100) is priced even without prices[2] array,
+    // and unsold radiant-only lobster does not render "≈0" in legacy rows.
+    assert_eq!(out["values"][3], "≈100");
+    let legacy_rows = out["tabs"][0]["rows"].as_array().unwrap();
+    assert!(!legacy_rows
+        .iter()
+        .any(|r| r.as_str().unwrap_or_default().contains("≈0")));
+}
+
+#[test]
+fn session_mode_does_not_leak_prior_last_catch_and_today_capture_rate_aligns_numerator() {
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+
+    // 1. In session mode (today == false), a fresh session with 0 catches must NOT
+    // fall back to an earlier session's last_catch.
+    let mixed_shore = json!({
+        "stats": {
+            "kinds": {
+                "shore": {
+                    "days": {
+                        "2026-12-20": {
+                            "summary": {"catches": 16, "duration_secs": 900},
+                            "species": {"海胆": 16},
+                            "sessions": [
+                                {
+                                    "started_at": "2026-12-20T04:00:00Z",
+                                    "catches": 10,
+                                    "duration_seconds": 300,
+                                    "species": {"海胆": 10},
+                                    "last_catch": {"name": "海胆", "time": "2026-12-20T04:04:00Z", "rarity": "normal"},
+                                    "meta": {"maa_run_id": "run-resident", "mode": "assist", "attempts": 0}
+                                },
+                                {
+                                    "started_at": "2026-12-20T04:30:00Z",
+                                    "catches": 6,
+                                    "duration_seconds": 300,
+                                    "species": {"海胆": 6},
+                                    "last_catch": {"name": "海胆", "time": "2026-12-20T04:34:00Z", "rarity": "normal"},
+                                    "meta": {"maa_run_id": "run-auto", "mode": "beachcombing", "attempts": 10, "unconfirmed": 2}
+                                },
+                                {
+                                    "started_at": "2026-12-20T05:00:00Z",
+                                    "catches": 0,
+                                    "duration_seconds": 15,
+                                    "species": {},
+                                    "meta": {"maa_run_id": "run-fresh", "mode": "beachcombing", "attempts": 0}
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let bcfg = beach_config();
+    let fresh = project_beachcombing(
+        &mixed_shore,
+        &bcfg,
+        Selection {
+            today: false,
+            ..Default::default()
+        },
+        Some("run-fresh"),
+        false,
+        now,
+    );
+    assert_eq!(fresh["speciesPanel"]["latest_name"], "");
+
+    // 2. In today mode mixing resident (attempts=0, catches=10) and auto (attempts=10, catches=6),
+    // capture_rate numerator must count only attempts>0 sessions: 6 / 10 = 60.0% (not 100.0%).
+    let today_out = project_beachcombing(
+        &mixed_shore,
+        &bcfg,
+        Selection {
+            today: true,
+            ..Default::default()
+        },
+        Some("run-auto"),
+        false,
+        now,
+    );
+    assert_eq!(today_out["speciesPanel"]["summary"], "捕获率 60.0% · 未确认 2");
+
+    // 3. Same session-mode guard for fishing: fresh session with no last_catch stays empty.
+    let mut fdoc = fixture();
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "mode": "inland_lake",
+            "session_id": "fresh",
+            "meta": {"maa_run_id": "run-fresh-fish"},
+            "started_at": "2026-12-20T05:09:00Z",
+            "duration_secs": 10,
+            "casts": 0,
+            "catches": 0,
+            "fish": {},
+            "status": "running"
+        }));
+    let fcfg = json!({
+        "theme": "dark",
+        "more": "更多",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "prices": {},
+        "words": {"countUnit": "条", "perHour": "/时"}
+    });
+    let fresh_fish = project(
+        &fdoc,
+        &fcfg,
+        Selection {
+            today: false,
+            ..Default::default()
+        },
+        Some("run-fresh-fish"),
+        false,
+        now,
+    );
+    assert_eq!(fresh_fish["speciesPanel"]["latest_name"], "");
+}

@@ -147,7 +147,13 @@ impl Feed {
         let (seq, packet) = super::super::debug::latest_island_state(Some(self.sequence));
         if seq != self.sequence {
             self.sequence = seq;
-            self.telemetry = packet;
+            if self.active {
+                self.telemetry = packet;
+            } else {
+                self.telemetry = None;
+            }
+        } else if !self.active {
+            self.telemetry = None;
         }
         if let Some(rx) = self.pending.as_ref() {
             match rx.try_recv() {

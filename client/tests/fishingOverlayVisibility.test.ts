@@ -223,6 +223,24 @@ describe('fishing overlay visibility & active detection', () => {
         projectInterface: PROJECT_INTERFACE,
       })?.scene,
     ).toBe('beachcombing');
+
+    // Multi-instance: active selected instance runs beachcombing while another instance runs fishing
+    const fishInst = makeInstance('inst-fish-bg', true, [
+      makeTask('t-fish', 'fishing_inland_lake', true),
+    ]);
+    const mixedState = {
+      instances: [beachInst, fishInst],
+      activeInstanceId: 'inst-beach',
+      instanceTaskRunStatus: {
+        'inst-beach': { 't-mail': 'succeeded' as const, 't-beach': 'running' as const },
+        'inst-fish-bg': { 't-fish': 'running' as const },
+      },
+      projectInterface: PROJECT_INTERFACE,
+    };
+    expect(activeIslandActivity(mixedState)).toEqual({ instance: beachInst, scene: 'beachcombing' });
+    expect(beachcombingInstance(mixedState)).toBe(beachInst);
+    expect(fishingInstance(mixedState)).toBe(fishInst);
+    expect(isFishingOverlayActive(mixedState)).toBe(true);
   });
 });
 

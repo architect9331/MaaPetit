@@ -313,6 +313,8 @@ export default {
     beachTargetLangoustine: 'Tôm hùm Na Uy',
     beachTargetClawedLobster: 'Tôm hùm càng',
     beachTargetSpinyLobster: 'Tôm hùm',
+    beachSpeciesMeta: '{{kinds}} loài · {{total}} con',
+    beachMissSummary: 'Tỉ lệ bắt {{rate}} · chưa xác nhận {{unconfirmed}}',
   },
   chrome: {
     task: {

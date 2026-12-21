@@ -153,7 +153,7 @@ pub(in crate::commands::overlay) fn tick(
         f.accent = 0xf59e0b;
         f.progress = 0.;
     } else {
-        if rich {
+        if rich && o.fishing_active {
             if let Some(packet) = feed.telemetry() {
                 maapetit_island::data::live::apply(&mut f, packet, &config["words"]);
             }
@@ -284,7 +284,7 @@ fn compose(
                     if let Ok(mut sp) =
                         serde_json::from_value::<maapetit_island::SpeciesPanel>(source["speciesPanel"].clone())
                     {
-                        let active_filter = host.input.analysis.species_filter.min(3);
+                        let active_filter = host.input.species_filter.min(3);
                         sp.filter = active_filter;
                         sp.items.retain(|item| match active_filter {
                             1 => item.radiant,

@@ -313,6 +313,8 @@ export default {
     beachTargetLangoustine: '海螯虾',
     beachTargetClawedLobster: '螯龙虾',
     beachTargetSpinyLobster: '龙虾',
+    beachSpeciesMeta: '{{kinds}} 种 · {{total}} 只',
+    beachMissSummary: '捕获率 {{rate}} · 未确认 {{unconfirmed}}',
   },
   chrome: {
     task: {

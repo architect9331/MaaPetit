@@ -113,7 +113,10 @@ export function isIslandOverlayActive(params: FishingTaskState): boolean {
   return !!activeIslandActivity(params);
 }
 
-export function activeIslandActivity(params: FishingTaskState): {
+function findIslandActivity(
+  params: FishingTaskState,
+  targetScene?: IslandActivityScene,
+): {
   instance: Pick<Instance, 'id' | 'isRunning' | 'selectedTasks' | 'activeRunId'>;
   scene: IslandActivityScene;
 } | null {
@@ -123,6 +126,9 @@ export function activeIslandActivity(params: FishingTaskState): {
   for (const def of projectInterface?.task ?? []) {
     taskEntriesByName.set(def.name, def.entry);
   }
+
+  const matches = (scene: IslandActivityScene | null): scene is IslandActivityScene =>
+    scene !== null && (targetScene === undefined || scene === targetScene);
 
   const selected = instances.find(inst => inst.id === params.activeInstanceId);
   const candidates = selected ? [selected, ...instances.filter(inst => inst !== selected)] : instances;
@@ -135,7 +141,7 @@ export function activeIslandActivity(params: FishingTaskState): {
       if (runningTasks.length > 0) {
         for (const task of runningTasks) {
           const scene = classifyIslandTask(task, taskEntriesByName);
-          if (scene) return { instance: inst, scene };
+          if (matches(scene)) return { instance: inst, scene };
         }
         continue;
       }
@@ -143,7 +149,7 @@ export function activeIslandActivity(params: FishingTaskState): {
       const nextPendingTask = inst.selectedTasks.find((task) => statuses[task.id] === 'pending');
       if (nextPendingTask) {
         const scene = classifyIslandTask(nextPendingTask, taskEntriesByName);
-        if (scene) return { instance: inst, scene };
+        if (matches(scene)) return { instance: inst, scene };
       }
       continue;
     }
@@ -152,21 +158,26 @@ export function activeIslandActivity(params: FishingTaskState): {
     const firstEnabledTask = inst.selectedTasks.find((task) => task.enabled);
     if (firstEnabledTask) {
       const scene = classifyIslandTask(firstEnabledTask, taskEntriesByName);
-      if (scene) return { instance: inst, scene };
+      if (matches(scene)) return { instance: inst, scene };
     }
   }
 
   return null;
 }
 
+export function activeIslandActivity(params: FishingTaskState): {
+  instance: Pick<Instance, 'id' | 'isRunning' | 'selectedTasks' | 'activeRunId'>;
+  scene: IslandActivityScene;
+} | null {
+  return findIslandActivity(params);
+}
+
 export function fishingInstance(params: FishingTaskState) {
-  const active = activeIslandActivity(params);
-  return active?.scene === 'fish' ? active.instance : null;
+  return findIslandActivity(params, 'fish')?.instance ?? null;
 }
 
 export function beachcombingInstance(params: FishingTaskState) {
-  const active = activeIslandActivity(params);
-  return active?.scene === 'beachcombing' ? active.instance : null;
+  return findIslandActivity(params, 'beachcombing')?.instance ?? null;
 }
 
 export interface OverlaySyncInput {
@@ -343,34 +354,40 @@ export function useFishingOverlaySync(ready: boolean) {
   const lastAutoSceneRef = useRef<IslandActivityScene>('fish');
   const residentRun = useExplorationStore(state =>
     state.enabled && state.status === 'running' ? state.runId ?? null : null);
-  const syncState = useMemo(() => {
-    const resolved = resolveOverlaySyncState({
-      enabled: fishingOverlay.enabled,
+  const syncState = useMemo(
+    () =>
+      resolveOverlaySyncState({
+        enabled: fishingOverlay.enabled,
+        trackActive,
+        uiMode: fishingOverlay.uiMode,
+        islandSceneMode: fishingOverlay.islandScene,
+        showMode: fishingOverlay.showMode,
+        preview: fishingOverlayPreview,
+        activeTaskState,
+        residentRun,
+        lastAutoScene:
+          fishingOverlayPreview && fishingOverlay.islandScene === 'auto'
+            ? 'fish'
+            : lastAutoSceneRef.current,
+      }),
+    [
+      fishingOverlay.enabled,
       trackActive,
-      uiMode: fishingOverlay.uiMode,
-      islandSceneMode: fishingOverlay.islandScene,
-      showMode: fishingOverlay.showMode,
-      preview: fishingOverlayPreview,
+      fishingOverlay.uiMode,
+      fishingOverlay.islandScene,
+      fishingOverlay.showMode,
+      fishingOverlayPreview,
       activeTaskState,
       residentRun,
-      lastAutoScene: lastAutoSceneRef.current,
-    });
-    if (resolved.task) {
-      lastAutoSceneRef.current = resolved.task.scene === 'shore' ? 'beachcombing' : 'fish';
+    ],
+  );
+  useEffect(() => {
+    if (syncState.task) {
+      lastAutoSceneRef.current = syncState.task.scene === 'shore' ? 'beachcombing' : 'fish';
     } else if (fishingOverlayPreview && fishingOverlay.islandScene === 'auto') {
       lastAutoSceneRef.current = 'fish';
     }
-    return resolved;
-  }, [
-    fishingOverlay.enabled,
-    trackActive,
-    fishingOverlay.uiMode,
-    fishingOverlay.islandScene,
-    fishingOverlay.showMode,
-    fishingOverlayPreview,
-    activeTaskState,
-    residentRun,
-  ]);
+  }, [syncState.task, fishingOverlayPreview, fishingOverlay.islandScene]);
   const {
     resourceScene,
     islandScene,

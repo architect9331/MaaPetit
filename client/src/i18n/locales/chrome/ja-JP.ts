@@ -313,6 +313,8 @@ export default {
     beachTargetLangoustine: 'アカザエビ',
     beachTargetClawedLobster: 'オマールエビ',
     beachTargetSpinyLobster: 'ロブスター',
+    beachSpeciesMeta: '{{kinds}} 種 · {{total}} 匹',
+    beachMissSummary: '捕獲率 {{rate}} · 未確認 {{unconfirmed}}',
   },
   chrome: {
     task: {

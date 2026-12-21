@@ -820,7 +820,7 @@ fn switch_scene_resets_analysis_and_non_rich_offset_is_clamped() {
     let mut host = Host::default();
     host.switch_scene("fish");
     host.input.analysis.mode = 4;
-    host.input.analysis.species_filter = 2;
+    host.input.species_filter = 2;
     host.input.analysis.b = 3;
     host.input.analysis.scope = 1;
     host.input.analysis.goal = 1;
@@ -832,7 +832,7 @@ fn switch_scene_resets_analysis_and_non_rich_offset_is_clamped() {
 
     host.switch_scene("beachcombing");
     assert_eq!(host.input.analysis.mode, 0);
-    assert_eq!(host.input.analysis.species_filter, 0);
+    assert_eq!(host.input.species_filter, 0);
     assert_eq!(host.input.analysis.b, 0);
     assert_eq!(host.input.analysis.scope, 0);
     assert_eq!(host.input.analysis.goal, 0);

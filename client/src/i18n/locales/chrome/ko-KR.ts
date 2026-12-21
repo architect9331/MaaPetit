@@ -313,6 +313,8 @@ export default {
     beachTargetLangoustine: '랑구스틴',
     beachTargetClawedLobster: '집게 랍스터',
     beachTargetSpinyLobster: '랍스터',
+    beachSpeciesMeta: '{{kinds}}종 · {{total}}마리',
+    beachMissSummary: '포획률 {{rate}} · 미확인 {{unconfirmed}}',
   },
   chrome: {
     task: {

@@ -14,7 +14,20 @@ pub struct Selection {
     pub goal: u8,
     pub view: u32,
     pub today: bool,
-    pub species_filter: u8,
+}
+
+fn latest_catch<'a>(doc: &'a Value, daily: &'a Value, today: bool) -> &'a Value {
+    if !s(&doc["last_catch"], "name").is_empty() || !today {
+        return &doc["last_catch"];
+    }
+    daily["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|row| &row["last_catch"])
+        .find(|lc| !s(lc, "name").is_empty())
+        .unwrap_or(&doc["last_catch"])
 }
 fn n(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or_default().max(0.)
@@ -304,7 +317,7 @@ pub fn project(
         format!("{mode} · {time} · {duration}")
     };
     let trend = &hourly[hourly.len().saturating_sub(10)..];
-    let last = &doc["last_catch"];
+    let last = latest_catch(doc, daily, today);
     let raw = s(last, "name");
     let item = prices::lookup(c, raw);
     let name = item["name"].as_str().unwrap_or(raw);
@@ -364,9 +377,16 @@ pub fn project(
         let v = l(k);
         if v.is_empty() { fb } else { v }
     };
+    let meta = word_or("speciesMeta", "{{kinds}} 种 · {{total}} 条")
+        .replace("{{kinds}}", &sp.kinds.to_string())
+        .replace("{{total}}", &species_total.to_string());
+    let summary_text = word_or("missSummary", "上鱼率 {{rate}} · 跑鱼 {{escaped}} · 超时 {{timeouts}}")
+        .replace("{{rate}}", &catch_rate)
+        .replace("{{escaped}}", &escaped.to_string())
+        .replace("{{timeouts}}", &timeouts.to_string());
     let species_panel = json!({
         "title": word_or(if today { "speciesToday" } else { "speciesSession" }, if today { "今日渔获鱼种" } else { "本次渔获鱼种" }),
-        "meta": format!("{} 种 · {} {}", sp.kinds, species_total, word_or("countUnit", "条")),
+        "meta": meta,
         "empty": word_or(if today { "emptyToday" } else { "emptySession" }, "暂无上鱼记录"),
         "empty_filter": word_or("emptyFilter", "这个筛选下没有渔获"),
         "radiant_badge": word_or("radiant", "焕彩"),
@@ -375,15 +395,15 @@ pub fn project(
         "latest_name": name,
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
-        "summary": format!("上鱼率 {catch_rate} · 跑鱼 {escaped} · 超时 {timeouts}"),
+        "summary": summary_text,
         "filters": [
             word_or("filterAll", "全部").to_owned(),
-            format!("{} {}", word_or("radiant", "焕彩"), sp.counts[0]),
-            format!("金 {}", sp.counts[1]),
-            format!("紫 {}", sp.counts[2]),
+            word_or("filterRadiant", "焕彩 {{count}}").replace("{{count}}", &sp.counts[0].to_string()),
+            word_or("filterGold", "金 {{count}}").replace("{{count}}", &sp.counts[1].to_string()),
+            word_or("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
-        "filter": sel.species_filter.min(3),
+        "filter": 0,
         "items": sp.entries,
     });
     json!({"scene":"fish","width":484,"height":115,"opacity":0.94,"theme":c["theme"],"today":today,"locked":false,"show_dot":false,"danger":false,
@@ -551,7 +571,7 @@ pub fn project_beachcombing(
         format!("{mode} · {time} · {duration}")
     };
     let trend = &hourly[hourly.len().saturating_sub(10)..];
-    let last = &doc["last_catch"];
+    let last = latest_catch(doc, daily, today);
     let raw = s(last, "name");
     let item = prices::lookup_shore(c, raw);
     let name = item["name"]
@@ -619,34 +639,41 @@ pub fn project_beachcombing(
         .unwrap_or("normal");
     let total_sep: u64 = sp.counts.iter().sum();
     let species_total = if total_sep > 0 { total_sep } else { hits };
-    let (sum_attempts, sum_unconfirmed) = if today {
+    let (raw_attempts, rate_hits, sum_unconfirmed) = if today {
         daily["sessions"]
             .as_array()
             .into_iter()
             .flatten()
-            .fold((0u64, 0u64), |(a, u), r| {
-                let c = n(r, "catches") as u64;
-                let ma = (n(&r["meta"], "attempts") as u64).max(c);
+            .fold((0u64, 0u64, 0u64), |(a, h, u), r| {
+                let ma = n(&r["meta"], "attempts") as u64;
                 let mu = n(&r["meta"], "unconfirmed") as u64;
-                (a + ma, u + mu)
+                let rh = if ma > 0 { n(r, "catches") as u64 } else { 0 };
+                (a + ma, h + rh, u + mu)
             })
     } else {
-        (attempts.max(hits), n(&row["meta"], "unconfirmed") as u64)
+        (attempts, hits, n(&row["meta"], "unconfirmed") as u64)
     };
-    let capture_rate = if sum_attempts > 0 {
+    let capture_rate = if raw_attempts > 0 {
+        let denom = raw_attempts.max(rate_hits);
         format!(
             "{:.1}%",
-            ((hits as f64 / sum_attempts as f64) * 100.).min(100.)
+            ((rate_hits as f64 / denom as f64) * 100.).min(100.)
         )
     } else {
         "—".into()
     };
+    let meta = or_word("beachSpeciesMeta", "{{kinds}} 种 · {{total}} 只")
+        .replace("{{kinds}}", &sp.kinds.to_string())
+        .replace("{{total}}", &species_total.to_string());
+    let summary_text = or_word("beachMissSummary", "捕获率 {{rate}} · 未确认 {{unconfirmed}}")
+        .replace("{{rate}}", &capture_rate)
+        .replace("{{unconfirmed}}", &sum_unconfirmed.to_string());
     let species_panel = json!({
         "title": or_word(
             if today { "beachSpeciesToday" } else { "beachSpeciesSession" },
             if today { "今日赶海物种" } else { "本次赶海物种" }
         ),
-        "meta": format!("{} 种 · {} {unit}", sp.kinds, species_total),
+        "meta": meta,
         "empty": or_word(
             if today { "beachEmptyToday" } else { "beachEmptySession" },
             if today { "今日暂无赶海记录，开始自动赶海后将实时展示" } else { "本次暂无赶海记录，开始自动赶海后将实时展示" }
@@ -658,15 +685,15 @@ pub fn project_beachcombing(
         "latest_name": name,
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
-        "summary": format!("捕获率 {capture_rate} · 未确认 {sum_unconfirmed}"),
+        "summary": summary_text,
         "filters": [
             or_word("filterAll", "全部").to_owned(),
-            format!("{} {}", or_word("radiant", "焕彩"), sp.counts[0]),
-            format!("金 {}", sp.counts[1]),
-            format!("紫 {}", sp.counts[2]),
+            or_word("filterRadiant", "焕彩 {{count}}").replace("{{count}}", &sp.counts[0].to_string()),
+            or_word("filterGold", "金 {{count}}").replace("{{count}}", &sp.counts[1].to_string()),
+            or_word("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
-        "filter": sel.species_filter.min(3),
+        "filter": 0,
         "items": sp.entries,
     });
     json!({

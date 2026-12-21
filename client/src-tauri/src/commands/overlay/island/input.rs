@@ -27,6 +27,7 @@ pub(super) struct Input {
     pub scroll_hover: bool,
     fishing_active: bool,
     pub(super) analysis: Analysis,
+    pub species_filter: u8,
     pub hover: Option<std::time::Instant>,
     pub auto: bool,
     pub suppress_hover: bool,
@@ -170,7 +171,7 @@ impl Input {
             }
             Action::SpeciesFilter(i) => {
                 self.auto = false;
-                self.analysis.species_filter = i.min(3);
+                self.species_filter = i.min(3);
                 self.offset = 0;
             }
             Action::Start => self.offset = 0,
@@ -279,6 +280,9 @@ impl Input {
             }
             self.scroll_hover = matches!(self.down, Some((_, _, Action::Thumb(_))))
                 || last.filter(|_| inside).is_some_and(|(f, (x, y))| {
+                    if f.compact() || f.width == 0 {
+                        return false;
+                    }
                     let scale = 484. / f.width as f32;
                     f.drawer
                         .as_ref()
@@ -290,7 +294,13 @@ impl Input {
                         })
                 });
             self.point = last.filter(|_| inside).and_then(|(f, (x, y))| {
+                if f.compact() || f.width == 0 {
+                    return None;
+                }
                 let drawer = f.drawer.as_ref()?;
+                if !drawer.controls.first().is_some_and(|c| c.1) {
+                    return None;
+                }
                 let n = drawer.trend.len().checked_sub(1)?;
                 let scale = 484. / f.width as f64;
                 let u = (mouse.x - x) as f64 * scale;
@@ -339,7 +349,8 @@ impl Input {
                     continue;
                 };
                 let p = msg.pt;
-                let scale = f.width as f64 / 484.;
+                let logical_w = if f.compact() { 44. } else { 484. };
+                let scale = (f.width.max(1) as f64) / logical_w;
                 let x = ((p.x - pos.0) as f64 / scale) as i32;
                 let y = ((p.y - pos.1) as f64 / scale) as i32;
                 match msg.message {
@@ -352,8 +363,9 @@ impl Input {
                         if let Some((start, origin, pressed)) = self.down {
                             if let Action::Thumb(grab) = pressed {
                                 if let Some(t) = f.drawer.as_ref().and_then(|d| d.scrollbar()) {
+                                    let track = (t.height - t.length).max(1.);
                                     self.offset = (((y - grab) as f32 - t.top)
-                                        / (t.height - t.length)
+                                        / track
                                         * t.max as f32)
                                         .round()
                                         .clamp(0., t.max as f32)
@@ -492,12 +504,12 @@ fn analysis_coalesces_clicks_without_losing_window_actions() {
     assert_eq!(
         serde_json::to_value(input.analysis).unwrap(),
         json!({
-            "tab":3, "mode":0, "b":0, "scope":1, "goal":1, "view":0, "today":true, "species_filter":0
+            "tab":3, "mode":0, "b":0, "scope":1, "goal":1, "view":0, "today":true
         })
     );
     input.offset = 3;
     input.update(Action::SpeciesFilter(2));
-    assert_eq!(input.analysis.species_filter, 2);
+    assert_eq!(input.species_filter, 2);
     assert_eq!(input.offset, 0);
 }
 

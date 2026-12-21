@@ -313,6 +313,8 @@ export default {
     beachTargetLangoustine: 'Langoustine',
     beachTargetClawedLobster: 'Clawed lobster',
     beachTargetSpinyLobster: 'Lobster',
+    beachSpeciesMeta: '{{kinds}} kinds · {{total}} caught',
+    beachMissSummary: 'Capture rate {{rate}} · unconfirmed {{unconfirmed}}',
   },
   chrome: {
     task: {

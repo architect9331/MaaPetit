@@ -184,9 +184,12 @@ pub(super) fn estimate_fish_panel(doc: &Value, day: &Value, c: &Value) -> Specie
             })
             .sum::<f64>();
         let max_price = item["prices"][2].as_f64();
-        let total = max_price.map(|max| {
-            priced |= regular + sell > 0;
-            regular as f64 * unit + sell as f64 * max
+        let total = max_price.and_then(|max| {
+            if regular + sell == 0 {
+                return None;
+            }
+            priced = true;
+            Some(regular as f64 * unit + sell as f64 * max)
         });
         let cook = if item["soup"] == true && (rank == 2 || c["all"] == true) {
             regular
@@ -281,18 +284,25 @@ pub(super) fn estimate_shore_panel(doc: &Value, day: &Value, c: &Value) -> Speci
         let radiant = qty.min(doc["radiant_species"][name].as_u64().unwrap_or_default());
         let regular = qty - radiant;
         let sell = if c["sellRadiant"] == true { radiant } else { 0 };
-        let unit = (0..3)
+        let raw_unit = (0..3)
             .map(|i: usize| {
                 item["prices"][i].as_f64().unwrap_or_default()
                     * c["weights"][i].as_f64().unwrap_or_default()
             })
             .sum::<f64>();
-        let max_price = item["prices"][2].as_f64();
-        let total = max_price.map(|max| {
-            priced |= regular + sell > 0;
+        let book = n(item, "book");
+        let unit = if raw_unit > 0. { raw_unit } else { book };
+        let max_price = item["prices"][2]
+            .as_f64()
+            .or_else(|| (book > 0.).then_some(book));
+        let total = max_price.and_then(|max| {
+            if regular + sell == 0 {
+                return None;
+            }
+            priced = true;
             let value = regular as f64 * unit + sell as f64 * max;
             sum += value;
-            value
+            Some(value)
         });
         let display = item["name"]
             .as_str()

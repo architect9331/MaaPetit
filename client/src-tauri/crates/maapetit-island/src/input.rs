@@ -154,8 +154,13 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                         Action::Ignore
                     };
                 }
-                if drawer.controls[0].1 && (40..68).contains(&row) && x >= 134 {
-                    return Action::Series(((x - 134) / 84).min(3) as u8);
+                if drawer.controls[0].1 {
+                    if (40..68).contains(&row) && x >= 134 {
+                        return Action::Series(((x - 134) / 84).min(3) as u8);
+                    }
+                    if (68..191).contains(&row) {
+                        return Action::Ignore;
+                    }
                 }
                 if drawer.species.is_some() {
                     if (195..221).contains(&row) {
@@ -209,4 +214,38 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
         return Action::Scope(x >= 53);
     }
     Action::Expand
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Drawer, SpeciesPanel};
+
+    #[test]
+    fn clicking_tab0_trend_chart_area_ignores_instead_of_collapsing() {
+        let mut frame = Capsule {
+            width: 484,
+            height: 520,
+            theme: "dark".into(),
+            opacity: 0.9,
+            ..Default::default()
+        };
+        frame.drawer = Some(Drawer {
+            top: 115,
+            controls: vec![
+                ("实时趋势".into(), true),
+                ("场次对比".into(), false),
+                ("版本对比".into(), false),
+                ("策略分析".into(), false),
+            ],
+            species: Some(SpeciesPanel::default()),
+            ..Default::default()
+        });
+        // row = y - 115 = 120 -> inside Tab 0 trend chart (68..191)
+        assert_eq!(hit(&frame, 200, 235), Action::Ignore);
+        // Legend toggle still works on row = 50
+        assert_eq!(hit(&frame, 150, 165), Action::Series(0));
+        // Species filter pill still works on row = 205
+        assert_eq!(hit(&frame, 240, 320), Action::SpeciesFilter(0));
+    }
 }
