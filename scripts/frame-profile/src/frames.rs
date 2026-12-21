@@ -133,7 +133,7 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         if f.start < run.start || f.start > run.end {
             continue;
         }
-        if matches!(run.scenario.as_str(), "step" | "resize") && f.resize == 0 {
+        if matches!(run.scenario.as_str(), "step" | "resize" | "stall") && f.resize == 0 {
             continue;
         }
         if run.inputs.first().is_some_and(|(t, _)| f.resize < *t) {

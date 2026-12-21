@@ -75,6 +75,8 @@ fn now() -> i64 {
 pub struct Run {
     #[serde(default)]
     pub timing_only: bool,
+    #[serde(default)]
+    pub stall_ms: Option<u8>,
     pub target: Target,
     pub epoch_us: i64,
     pub start: i64,
@@ -169,9 +171,21 @@ impl Drop for Window {
 
 pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     ensure!(
-        matches!(scenario.as_str(), "resize" | "step" | "sidebar" | "manual"),
-        "expected resize, step, sidebar or manual"
+        matches!(
+            scenario.as_str(),
+            "resize" | "stall" | "step" | "sidebar" | "manual"
+        ),
+        "expected resize, stall, step, sidebar or manual"
     );
+    let stall_ms = if scenario == "stall" {
+        let ms = std::env::var("PROFILE_STALL_MS")
+            .unwrap_or_else(|_| "12".into())
+            .parse::<u8>()?;
+        ensure!((1..=50).contains(&ms), "PROFILE_STALL_MS must be 1..=50");
+        Some(ms)
+    } else {
+        None
+    };
     let target = Target::find()?;
     let mut page = Page::open(port)?;
     let scale: f64 = page.eval("devicePixelRatio")?;
@@ -204,7 +218,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
         )?;
         Some((cpu, dx))
     };
-    page.start(timing_only)?;
+    page.start(timing_only, stall_ms)?;
     let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as i64 - now();
     let start = now();
     let mut inputs = Vec::new();
@@ -235,6 +249,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     sleep(Duration::from_millis(250));
     let run = Run {
         timing_only,
+        stall_ms,
         target,
         epoch_us,
         start,

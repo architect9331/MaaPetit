@@ -67,8 +67,14 @@ cargo run --locked -- results/nav sidebar
 
 `frame-profile OUTPUT timings` 用已有的 run.json、webview.pftrace、app.csv、desktop.csv 重新生成 frames.csv 和 summary.csv，保留原始录制和混合栈。04a/04b 拆开提交至 Viz 接收及接收至绘制。07a/07b 按匹配桌面帧的 Present 切分。07a 为有符号偏移，包含排队及合成工作。07b 仅表示 Present 后的剩余 GPU 时间。它们都不能代表 DWM 总计算量。
 
-完整跟踪中，receive_to_next_begin_us 在接收至绘制之间出现 Waiting for next BeginFrame 和同轨后续 DisplayScheduler::BeginFrame 时才填值。这些标记没有 surface ID，表示时间重合。轻量模式缺少标记时留空。feedback_to_display_us 为 PresentMon 显示时间减 Chromium 呈现反馈，不能再加到总耗时上。独立翻转可能没有可匹配的 DWM 帧，此时需要直接看 app.csv 的 PresentMode。
+完整跟踪中，receive_to_next_begin_us 在接收至绘制之间出现 Waiting for next BeginFrame 和同轨后续 DisplayScheduler::BeginFrame 时才填值。这些标记没有 surface ID，表示时间重合。缺少标记时留空。feedback_to_display_us 为 PresentMon 显示时间减 Chromium 呈现反馈，不能再加到总耗时上。独立翻转可能没有可匹配的 DWM 帧，此时需要直接看 app.csv 的 PresentMode。
 
 ## 查看 Viz 每一轮实际采用的内容
 
 对完整录制运行 `trace_processor_shell query --format csv -f queries/surfaces.sql OUTPUT/profile.perfetto-trace`。每行是一次聚合引用的一个 Surface 帧，按 Graphics.Pipeline 的 trace ID 连接接收事件与 PipelineReporter。tick 为 Viz 本轮 BeginFrame 序号，seq 为选中内容的来源序号。仅对同一 BeginFrame 源比较序号，静态 Surface 跨轮复用很正常。regular_after_tick_us 为首次常规截止时间相对实际调度回调的偏移，decision_after_tick_us 为实际进入截止处理的偏移。current_tick_send_minus_ack_us 比较该生产线程在当前轮首次派发主帧与首次收到合成帧确认的先后，正值表示先收到确认。缺事件时留空。多显示器、多生产者或多次派发要结合原始轨道核对。
+
+## 复现单次超时后的 Viz 调度
+
+`frame-profile OUTPUT stall` 使用 resize 的输入序列，在第 32 次页面 resize 回调中忙等一次。默认 12 ms，通过 `PROFILE_STALL_MS` 指定 1 到 50 的整数。用 Stall start、Stall end 查看实测时长。回调与窗口请求可能合并。轻量模式也记录 viz 和 graphics.pipeline，便于复用 surfaces.sql。比较相同版本、负载、窗口和录制配置。
+
+实验组可在启动测试进程前把 `--run-all-compositor-stages-before-draw` 追加到该终端的 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`。重启独立开发窗口，确认子进程参数和 deadline 变化。该开关会让合成器等待各阶段，重负载下可能造成阻塞。对照组去掉它并重启。比较输入序列完成时间、首次采用的不同 Surface 帧数、同轮比例、最长连续旧帧数和显示延迟，避免把等待移到上游当成收益。

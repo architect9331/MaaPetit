@@ -83,14 +83,14 @@ impl Page {
         );
         Ok(serde_json::from_value(result["result"]["value"].clone())?)
     }
-    pub fn start(&mut self, timing_only: bool) -> Result<()> {
+    pub fn start(&mut self, timing_only: bool, stall_ms: Option<u8>) -> Result<()> {
         if !timing_only {
             self.call("Profiler.enable", json!({}))?;
             self.call("Profiler.setSamplingInterval", json!({"interval":500}))?;
             self.call("Profiler.start", json!({}))?;
         }
         let categories = if timing_only {
-            "-*,cc,benchmark,blink.user_timing,devtools.timeline,disabled-by-default-devtools.timeline.frame"
+            "-*,cc,viz,graphics.pipeline,benchmark,blink.user_timing,devtools.timeline,disabled-by-default-devtools.timeline.frame"
         } else {
             "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame,blink.user_timing,cc,viz,benchmark,graphics.pipeline,gpu,skia,disabled-by-default-gpu.service,disabled-by-default-skia"
         };
@@ -98,7 +98,23 @@ impl Page {
             "categories": categories,
             "transferMode":"ReturnAsStream","streamFormat":"proto","bufferUsageReportingInterval":500
         }))?;
-        self.eval::<()>("window.__mpMeasureWidth=()=>performance.mark('Viewport '+innerWidth);addEventListener('resize',window.__mpMeasureWidth)")?;
+        // Delay one resize callback, leaving all subsequent frames free to recover.
+        self.eval::<()>(&format!(
+            r#"(() => {{
+            let remaining = 32;
+            window.__mpMeasureWidth = () => {{
+                performance.mark('Viewport ' + innerWidth);
+                if (--remaining === 0 && {0} > 0) {{
+                    performance.mark('Stall start');
+                    const end = performance.now() + {0};
+                    while (performance.now() < end) {{}}
+                    performance.mark('Stall end');
+                }}
+            }};
+            addEventListener('resize', window.__mpMeasureWidth);
+        }})()"#,
+            stall_ms.unwrap_or_default()
+        ))?;
         Ok(())
     }
     pub fn stop(&mut self, dir: &Path, timing_only: bool) -> Result<()> {
