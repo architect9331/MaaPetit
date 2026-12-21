@@ -220,22 +220,13 @@ class CoastalAdaptiveTracker:
             tuple[AimGainCache, tuple[bool, bool], tuple[float, float]]
         ] = []
         self._last_release_attempt: tuple[float, float, SpeedBand] | None = None
-        # Per-cast learning gates.  Turns/losses mark the whole trial dirty so
-        # speed, lead-maximum, delayed-lead and gain learning all skip it.
+        # Per-cast speed learning gate: turns/losses mark the trial dirty and
+        # down-weight its speed evidence.
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
         self._speed_mutation_detected = False
-        self._lead_probe_snapshot: tuple[float, float] | None = None
-        self._lead_probe_attempted = False
-        self._lead_probe_in_progress = False
-        self._lead_probe_completed = False
-        self._release_was_moving = False
-        self._release_observation_required = False
-        self._release_observation_done = False
-        self._adaptive_band_prev: SpeedBand = "unknown"
         self._adaptive_speed_prev: float | None = None
         self._adaptive_speed_prev_at = 0.0
-        self._lead_transition_until = 0.0
         self._diag_runtime: RuntimeProtocol | None = None
         self._learning_audit: AuditSink | None = None
         self._audit_content_size: tuple[int, int] | None = None
@@ -472,48 +463,23 @@ class CoastalAdaptiveTracker:
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
         self._speed_mutation_detected = False
-        self._lead_probe_snapshot = None
-        self._lead_probe_attempted = False
-        self._lead_probe_in_progress = False
-        self._lead_probe_completed = False
-        self._release_was_moving = False
-        self._release_observation_required = False
-        self._release_observation_done = False
-        self._adaptive_band_prev = "unknown"
         self._adaptive_speed_prev = None
         self._adaptive_speed_prev_at = 0.0
-        self._lead_transition_until = 0.0
 
     def begin_cast_learning(self) -> None:
-        """Reset per-cast quality gates and snapshot the lead ceiling."""
+        """Reset per-cast speed learning gates."""
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
         self._speed_mutation_detected = False
-        self._lead_probe_snapshot = (
-            self.moving_speed_range.lead_max_px,
-            self.moving_speed_range.lead_boundary_px,
-        )
-        self._lead_probe_attempted = False
-        self._lead_probe_in_progress = False
-        self._lead_probe_completed = False
-        self._release_was_moving = False
-        self._release_observation_required = False
-        self._release_observation_done = False
-        self._adaptive_band_prev = "unknown"
         self._adaptive_speed_prev = None
         self._adaptive_speed_prev_at = 0.0
-        self._lead_transition_until = 0.0
         store = self._speed_store
         speed_range = self.moving_speed_range
         self._audit_learning(
             "speed", act="begin", clean=self._speed_learning_clean,
             sector=store.sector if store is not None and store.sector else "none",
-            lead_snapshot=list(self._lead_probe_snapshot) if self._lead_probe_snapshot is not None else None,
-            lead_max=speed_range.lead_max_px,
-            lead_boundary=speed_range.lead_boundary_px,
             direct=speed_range.direct_max_speed_px_s,
             predict=speed_range.predict_ceiling_px_s,
-            lead_known=speed_range.lead_max_known,
         )
 
     @property
@@ -540,8 +506,7 @@ class CoastalAdaptiveTracker:
             "移动抛竿学习标记：clean→dirty，"
             f"reason={reason}, sector={sector}, "
             f"direct_max={speed_range.direct_max_speed_px_s:.1f}, "
-            f"predict_ceiling={speed_range.predict_ceiling_px_s:.1f}, "
-            f"lead_max={speed_range.lead_max_px:.1f}。"
+            f"predict_ceiling={speed_range.predict_ceiling_px_s:.1f}。"
         )
         self._audit_learning(
             "speed", act="dirty", reason=reason, sector=sector,
@@ -550,96 +515,6 @@ class CoastalAdaptiveTracker:
 
     def mark_cast_unknown(self, reason: str = "目标不清晰") -> None:
         self.mark_cast_dirty(reason)
-
-    @property
-    def lead_probe_attempted(self) -> bool:
-        return self._lead_probe_attempted
-
-    @property
-    def lead_probe_in_progress(self) -> bool:
-        return self._lead_probe_in_progress
-
-    @property
-    def lead_probe_completed(self) -> bool:
-        return self._lead_probe_completed
-
-    def begin_lead_probe(self) -> None:
-        self._lead_probe_attempted = True
-        self._lead_probe_in_progress = True
-        self._lead_probe_completed = False
-        self._audit_learning(
-            "lead", act="begin", clean=self._speed_learning_clean,
-            lead_max=self.moving_speed_range.lead_max_px,
-            lead_boundary=self.moving_speed_range.lead_boundary_px,
-            lead_known=self.moving_speed_range.lead_max_known,
-            snapshot=list(self._lead_probe_snapshot) if self._lead_probe_snapshot is not None else None,
-        )
-
-    def complete_lead_probe(self, boundary_px: float) -> None:
-        before_max = self.moving_speed_range.lead_max_px
-        before_boundary = self.moving_speed_range.lead_boundary_px
-        self._lead_probe_in_progress = False
-        self._lead_probe_completed = True
-        applied = boundary_px > 0.0
-        if applied:
-            self.moving_speed_range.apply_probed_lead_max(boundary_px)
-        else:
-            self.mark_cast_unknown("提前量探测未锁定")
-        self._audit_learning(
-            "lead", act="complete", boundary_px=boundary_px, applied=applied,
-            before_lead_max=before_max, before_lead_boundary=before_boundary,
-            after_lead_max=self.moving_speed_range.lead_max_px,
-            after_lead_boundary=self.moving_speed_range.lead_boundary_px,
-            lead_known=self.moving_speed_range.lead_max_known,
-            clean=self._speed_learning_clean,
-            reason=self._speed_learning_reason or "none",
-        )
-
-    @property
-    def release_was_moving(self) -> bool:
-        return self._release_was_moving
-
-    @property
-    def release_observation_required(self) -> bool:
-        return self._release_observation_required
-
-    @property
-    def release_observation_done(self) -> bool:
-        return self._release_observation_done
-
-    def mark_release_observation_done(self) -> None:
-        self._release_observation_done = True
-        self._audit_learning(
-            "speed", act="observe_done",
-            clean=self._speed_learning_clean,
-            reason=self._speed_learning_reason or "none",
-        )
-
-    def note_adaptive_band(self, band: SpeedBand, now: float) -> None:
-        """Track band transitions so slowdown can briefly use half lead."""
-        previous = self._adaptive_band_prev
-        if (
-            band == "predict"
-            and self._adaptive_band_prev == "follow"
-            and self.moving_speed_range.lead_max_known
-        ):
-            self._lead_transition_until = now + CAST_AIM_LEAD_TRANSITION_S
-        elif band != "predict":
-            self._lead_transition_until = 0.0
-        self._adaptive_band_prev = band
-        if band != previous:
-            speed_range = self.moving_speed_range
-            self._audit_learning(
-                "speed", act="band", previous=previous, band=band, now=now,
-                lead_max=speed_range.lead_max_px,
-                lead_boundary=speed_range.lead_boundary_px,
-                lead_max_known=speed_range.lead_max_known,
-                direct=speed_range.direct_max_speed_px_s,
-                predict=speed_range.predict_max_speed_px_s,
-                predict_ceiling=speed_range.predict_ceiling_px_s,
-                transition_until=self._lead_transition_until,
-                lead_scale=self.adaptive_lead_scale(now),
-            )
 
     def note_adaptive_speed(self, speed: float, now: float) -> None:
         """Invalidate a cast when the fish's releasable speed jumps abruptly."""
@@ -681,84 +556,11 @@ class CoastalAdaptiveTracker:
             )
             self.mark_cast_dirty("鱼影速度突变")
 
-    def adaptive_lead_scale(self, now: float) -> float:
-        return 0.5 if now < self._lead_transition_until else 1.0
-
     def finish_cast_learning(
         self, runtime: RuntimeProtocol, result: AimResult | None
     ) -> None:
-        """Commit a clean probed ceiling, otherwise restore the old one."""
-        snapshot = self._lead_probe_snapshot
-        self._lead_probe_snapshot = None
-        self._lead_probe_in_progress = False
-        if snapshot is None:
-            return
-        clean_hit = (
-            result is not None
-            and result.status == "hit_cast"
-            and self._speed_learning_clean
-        )
-        if (
-            (self._lead_probe_completed or self._release_observation_required)
-            and clean_hit
-            and not self._release_observation_done
-        ):
-            self.mark_cast_unknown("释放后目标未确认")
-            clean_hit = False
-        if self._lead_probe_completed:
-            reason = self._speed_learning_reason or (
-                result.cancel_reason if result is not None else ""
-            ) or "目标不清晰"
-            if clean_hit:
-                saved = self.flush_moving_speed()
-                saved_text = (
-                    "none" if saved is None else ("true" if saved else "false")
-                )
-                runtime.log(
-                    "移动抛竿提前量已校准：实线稳定边界 "
-                    f"{self.moving_speed_range.lead_boundary_px:.0f}px，"
-                    f"最大使用提前量 {self.moving_speed_range.lead_max_px:.1f}px"
-                    f"（cache_saved={saved_text}）。",
-                    detail=True,
-                )
-                self._audit_learning(
-                    "speed", act="finish", result="calibrated", saved=saved,
-                    clean_hit=True, lead_probe_completed=True,
-                    release_observation_required=self._release_observation_required,
-                    release_observation_done=self._release_observation_done,
-                    snapshot=list(snapshot),
-                    lead_max=self.moving_speed_range.lead_max_px,
-                    lead_boundary=self.moving_speed_range.lead_boundary_px,
-                    state=self.moving_speed_range._audit_state(),
-                    outcome=result.status if result is not None else "none",
-                    reason=reason,
-                )
-            else:
-                self.moving_speed_range.restore_lead_state(snapshot[0], snapshot[1])
-                saved = self.flush_moving_speed()
-                if not runtime.stopped:
-                    saved_text = (
-                        "none" if saved is None else ("true" if saved else "false")
-                    )
-                    runtime.log(
-                        f"移动抛竿提前量未判定为干净校准：{reason}；"
-                        f"连续观测按既有回退规则处理，"
-                        f"cache_saved={saved_text}。",
-                        detail=True,
-                    )
-                self._audit_learning(
-                    "speed", act="finish", result="rolled_back", saved=saved,
-                    clean_hit=False, lead_probe_completed=True,
-                    release_observation_required=self._release_observation_required,
-                    release_observation_done=self._release_observation_done,
-                    snapshot=list(snapshot),
-                    lead_max=self.moving_speed_range.lead_max_px,
-                    lead_boundary=self.moving_speed_range.lead_boundary_px,
-                    state=self.moving_speed_range._audit_state(),
-                    outcome=result.status if result is not None else "none",
-                    cancel_reason=result.cancel_reason if result is not None else "",
-                    reason=reason,
-                )
+        """Flush continuous speed-tier learning at a safe cast boundary."""
+        self.flush_moving_speed()
 
     def attach_moving_speed_store(self, store: MovingSpeedStore) -> bool:
         """Bind a per-view speed store once and load its two learned tiers."""
@@ -789,7 +591,7 @@ class CoastalAdaptiveTracker:
         return self.flush_moving_speed() is not False
 
     def note_release_attempt(
-        self, vx: float, vy: float, band: SpeedBand, *, observe: bool = False
+        self, vx: float, vy: float, band: SpeedBand
     ) -> None:
         # Never fabricate a zero/missing measurement as a speed sample.
         speed = math.hypot(vx, vy)
@@ -806,19 +608,16 @@ class CoastalAdaptiveTracker:
                     if band not in ("direct", "predict")
                     else "invalid_speed"
                 ),
-                band=band, vx=vx, vy=vy, speed=speed, observe=observe,
+                band=band, vx=vx, vy=vy, speed=speed,
                 clean=self._speed_learning_clean,
                 dirty_reason=self._speed_learning_reason or "none",
             )
             return
         self._last_release_attempt = (vx, vy, band)
-        self._release_was_moving = True
-        self._release_observation_required = self._release_observation_required or observe
         speed_range = self.moving_speed_range
         self._audit_learning(
             "speed", act="attempt", result="accepted", band=band,
-            vx=vx, vy=vy, speed=speed, observe=observe,
-            observe_required=self._release_observation_required,
+            vx=vx, vy=vy, speed=speed,
             clean=self._speed_learning_clean,
             dirty_reason=self._speed_learning_reason or "none",
             sector=(
@@ -829,8 +628,6 @@ class CoastalAdaptiveTracker:
             direct=speed_range.direct_max_speed_px_s,
             predict_ceiling=speed_range.predict_ceiling_px_s,
             predict_max=speed_range.predict_max_speed_px_s,
-            lead_max=speed_range.lead_max_px,
-            lead_boundary=speed_range.lead_boundary_px,
         )
 
     def clear_release_attempt(self) -> None:
@@ -1828,7 +1625,6 @@ class CoastalAdaptiveTracker:
             f"predict_ceiling={speed_range.predict_ceiling_px_s:.1f}, "
             f"direct_floor={speed_range.direct_floor_px_s:.1f}, "
             f"predict_floor={speed_range.predict_floor_px_s:.1f}, "
-            f"lead_max={speed_range.lead_max_px:.1f}, "
             f"direct_near={speed_range.direct_near_successes}, "
             f"predict_near={speed_range.predict_near_successes}, "
             f"direct_escapes={speed_range.direct_escapes}, "
@@ -1982,7 +1778,7 @@ class CoastalAdaptiveTracker:
         )
 
     def flush_moving_speed(self) -> bool | None:
-        """Atomically persist changed speed/lead learning, skipping clean state."""
+        """Atomically persist changed speed-tier learning, skipping clean state."""
         store = self._speed_store
         if store is None:
             return None

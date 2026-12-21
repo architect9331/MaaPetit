@@ -43,8 +43,13 @@ from maapetit.agent.cast_aim_learning import (
     view_gain_filename,
     view_sector_for_target,
 )
+from maapetit.agent.cast_aim_fixed_lead import (
+    FIXED_LEAD_DELAY_SOURCE,
+    FixedLeadDelaySampler,
+    LeadDelaySample,
+    fixed_lead_plan,
+)
 from maapetit.agent.cast_aim_prediction import (
-    MAX_LEAD_PX,
     MovingSpeedRange,
     MovingSpeedStore,
 )
@@ -138,52 +143,13 @@ _NUDGE_MIN_TRAVEL_RATIO = 0.30
 _NUDGE_MAX_TRAVEL_RATIO = 1.80
 _NUDGE_MIN_DIRECTION_COS = 0.75
 
-# Adaptive lead calibration: probe in small steps from zero until the solid
-# lock breaks, then keep a safety margin below that measured boundary.
-_CAST_LEAD_PROBE_STEP_PX = 7.0
-# A solid/miss verdict must persist across frames and a step must settle before
-# it is trusted: a one-frame flicker still reports the old reticle state before
-# the new offset has rendered.  These gates are what make a sampled boundary a
-# real solid-lock break instead of an animation artifact.
-_CAST_LEAD_PROBE_CONFIRM_FRAMES = 2
-_CAST_LEAD_PROBE_STOP_FRAMES = 2
-_CAST_LEAD_PROBE_SETTLE_FRAMES = 1
-# Only a real boundary break or an upper-limit solid release may feed the
-# continuous boundary average; early aborts (turn/speed/frame/deadline/retry)
-# are right-censored lower bounds and stay diagnostic-only.
-_CAST_LEAD_PROBE_LEARN_REASONS = ("boundary_break", "upper_limit")
-# Real-observation fallback window for velocity estimation when the tracker
-# cannot produce a multi-frame velocity (vel_samples=0 or stale target).
-_LEAD_OBS_FRESH_MAX_AGE_S = 0.75
-_LEAD_OBS_HISTORY_MAX_AGE_S = 1.5
-_LEAD_OBS_MIN_DT_S = 0.015
-_LEAD_OBS_MAX_DT_S = 0.75
-# Sanity guard against teleport/scan jumps only; not a learned speed tier gate.
-_LEAD_OBS_MAX_SPEED_PX_S = 2400.0
-_LEAD_OBS_SAMPLE_MAX = 12
-# Budget guard for lead probing: use the full geometric worst case from 0 to
-# MAX_LEAD_PX in fixed steps.  Each confirmed position costs confirm frames,
-# each step costs a settle frame, and loss confirmation costs stop frames.
-# The frame estimate is a floor; the live loop period is used instead when it
-# is slower, so a sluggish capture rate cannot let the probe consume the whole
-# deadline.  The same frame/step/wall limits are enforced inside the probe.
-_CAST_LEAD_PROBE_BUDGET_STEPS = max(
-    1, math.ceil(MAX_LEAD_PX / _CAST_LEAD_PROBE_STEP_PX)
-)
-_CAST_LEAD_PROBE_BUDGET_POSITIONS = _CAST_LEAD_PROBE_BUDGET_STEPS + 1
-_CAST_LEAD_PROBE_FRAME_ESTIMATE_S = 0.30
-_CAST_LEAD_PROBE_RELEASE_MARGIN_S = 0.60
-_CAST_LEAD_PROBE_BUDGET_FRAMES = (
-    _CAST_LEAD_PROBE_BUDGET_POSITIONS * _CAST_LEAD_PROBE_CONFIRM_FRAMES
-    + _CAST_LEAD_PROBE_BUDGET_STEPS * _CAST_LEAD_PROBE_SETTLE_FRAMES
-    + _CAST_LEAD_PROBE_STOP_FRAMES
-)
+# Fixed feed-forward lead: apparent target speed x recognition delay x factor.
+# The ceiling is a safety cap on the reported offset, not learned state.
+_FIXED_LEAD_FRESH_MAX_AGE_S = 0.75
 _CAST_RESPONSE_MAX_RETRIES = 2
 _CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
 _CAST_CLAMPED_TIMEOUT_LIMIT = 2
 _CAST_CLAMPED_MIN_SAMPLES = 3
-_CAST_RELEASE_OBSERVATION_S = 0.42
-_CAST_RELEASE_OBSERVATION_STEP_S = 0.06
 _AIM_AUDIT_STATE_HEARTBEAT_S = 1.0
 _AIM_AUDIT_CAST_SEQ = 0
 
@@ -349,7 +315,6 @@ def _aim_audit_speed_snapshot(speed_range: object) -> dict[str, object]:
     def field(name: str, default: object = 0.0) -> object:
         return getattr(speed_range, name, default)
 
-    samples = getattr(speed_range, "lead_boundary_samples", ()) or ()
     return {
         "direct_max": field("direct_max_speed_px_s"),
         "predict_max": field("predict_max_speed_px_s"),
@@ -357,14 +322,6 @@ def _aim_audit_speed_snapshot(speed_range: object) -> dict[str, object]:
         "predict_accepted": field("predict_accepted", 0),
         "direct_updates": field("direct_updates", 0),
         "predict_updates": field("predict_updates", 0),
-        "lead_max": field("lead_max_px"),
-        "lead_boundary": field("lead_boundary_px"),
-        "lead_known": bool(field("lead_max_known", False)),
-        "lead_samples": len(samples),
-        "lead_updates": field("lead_continuous_updates", 0),
-        "lead_source": field("lead_last_source", "") or None,
-        "lead_time_s": field("lead_time_s", 0.0),
-        "probe_max": field("probe_max_speed_px_s", None),
     }
 
 
@@ -379,25 +336,6 @@ def _aim_audit_handle(
         "verify": bool(verify_fish_before_release),
         "track": bool(track_coastal_target),
         "quality": quality_policy,
-    }
-
-
-def _aim_audit_lead_snapshot(probe: _LeadProbeState) -> dict[str, object]:
-    return {
-        "active": probe.active,
-        "offset": probe.offset,
-        "last_stable": probe.last_stable,
-        "steps": probe.steps,
-        "frames": probe.frames,
-        "deadline": probe.deadline,
-        "obs_valid": probe.obs_valid,
-        "obs_motion_valid": probe.obs_motion_valid,
-        "obs_position_ok": probe.obs_position_ok,
-        "obs_source": probe.obs_source,
-        "obs_speed": probe.obs_speed,
-        "obs_vx": probe.obs_vx,
-        "obs_vy": probe.obs_vy,
-        "obs_samples": len(probe.obs_samples),
     }
 
 
@@ -559,101 +497,6 @@ class _AimAudit:
                 raise
 
 
-def _lead_probe_diag(
-    speed_range: MovingSpeedRange,
-    target: _TrackedFish | _AimPhase | None,
-    tracker: CoastalAdaptiveTracker,
-    *,
-    offset_px: float,
-    elapsed_s: float,
-    remaining_s: float,
-) -> str:
-    """One-line, structured probe state for native production logs."""
-    tracked = target if isinstance(target, _TrackedFish) else None
-    speed = 0.0
-    tracking = False
-    if tracked is not None:
-        speed = math.hypot(tracked.vx, tracked.vy)
-        tracking = bool(tracked.vel_samples >= 2 and math.isfinite(speed))
-    if tracking and tracked is not None:
-        band = speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
-    else:
-        band = "unknown"
-    turn = bool(tracked is not None and tracked.turn_detected)
-    speed_mutation = bool(getattr(tracker, "speed_mutation_detected", False))
-    return (
-        f"offset={offset_px:.1f}px, elapsed_ms={max(0.0, elapsed_s) * 1000.0:.0f}, "
-        f"remaining_ms={max(0.0, remaining_s) * 1000.0:.0f}, "
-        f"speed_px_s={speed if math.isfinite(speed) else 0.0:.0f}, "
-        f"band={band}, turn={turn}, speed_mutation={speed_mutation}, "
-        f"tracking={tracking}"
-    )
-
-
-def _lead_probe_budget(
-    now_t: float,
-    aim_deadline: float,
-    loop_period_s: float,
-) -> tuple[float, float, float, float, bool]:
-    """Return remaining/estimate/budget/frame-estimate/budget-short.
-
-    A probe reserves the release margin before the aim deadline and uses the
-    live loop period when it is slower than the nominal frame estimate.  If the
-    remaining budget cannot cover the worst-case confirmed probe, the cast skips
-    probing instead of interrupting the solid lock and running out of time.
-    """
-    remaining_s = max(0.0, float(aim_deadline) - float(now_t))
-    loop_period_s = max(0.0, float(loop_period_s))
-    frame_estimate_s = max(
-        _CAST_LEAD_PROBE_FRAME_ESTIMATE_S, loop_period_s
-    )
-    probe_budget_s = _CAST_LEAD_PROBE_BUDGET_FRAMES * frame_estimate_s
-    estimate_s = probe_budget_s + _CAST_LEAD_PROBE_RELEASE_MARGIN_S
-    budget_short = remaining_s < estimate_s
-    return (
-        remaining_s,
-        estimate_s,
-        probe_budget_s,
-        frame_estimate_s,
-        budget_short,
-    )
-
-
-def _lead_probe_candidate(
-    *,
-    active_tracker: CoastalAdaptiveTracker,
-    speed_range: MovingSpeedRange,
-    probe: _LeadProbeState | None,
-    observation: _LeadObservation,
-    adaptive_enabled: bool,
-    ret_state: str,
-) -> bool:
-    """Shared, velocity-source-consistent predicate for opening/keeping a probe.
-
-    Both the pre-verification gate and ``_advance_lead_probe`` use the exact
-    same observation produced by ``_observe_lead_motion``, so there is no
-    window where one side uses tracker velocity and the other only uses a
-    position-derived observation.  Once a real boundary is known (or a probe
-    was already attempted/completed this cast), later hits learn from real
-    catch/miss outcomes instead of interrupting the line again.
-    """
-    return (
-        adaptive_enabled
-        and probe is not None
-        and not probe.active
-        and ret_state == "hit"
-        and observation.valid
-        and not observation.identity_changed
-        and not observation.stationary
-        and bool(observation.motion_valid)
-        and bool(active_tracker.cast_learning_clean)
-        and not bool(active_tracker.lead_probe_attempted)
-        and not bool(active_tracker.lead_probe_completed)
-        and speed_range.allows_lead_probe(observation.vx, observation.vy)
-    )
-
-
-@dataclass
 class _CastAimReticleHistory:
     prev_ret: CastReticle | None = None
     prev_move: tuple[int, int] | None = None
@@ -1430,552 +1273,9 @@ class _VerifiedHitStep:
     speed_wait_logged: bool = False
     rechecked: bool = False
     verification_attempted: bool = False
-    lead_probe_aborted: bool = False
     recheck_edge_px: float | None = None
     recheck_reason: str | None = None
     recheck_extra: str = ""
-
-
-@dataclass
-class _LeadObservation:
-    """One frame's validated real-observation velocity for lead learning."""
-
-    valid: bool = False
-    motion_valid: bool = False
-    position_ok: bool = False
-    stationary: bool = False
-    identity_changed: bool = False
-    vx: float = 0.0
-    vy: float = 0.0
-    speed: float = 0.0
-    source: str = "none"
-    sample_count: int = 0
-    vel_samples: int = 0
-
-
-def _lead_observation_from_tracker(target: _TrackedFish | None) -> _LeadObservation:
-    """Build one validity-checked observation from a tracker frame.
-
-    Missing/unmeasured velocity stays ``motion_valid=False`` (unknown) so the
-    continuous probe is still allowed from a real position.  Only an explicitly
-    measured zero speed is marked ``stationary`` and skipped as no-motion.
-    """
-    if target is None:
-        return _LeadObservation()
-    vel_samples = int(getattr(target, "vel_samples", 0) or 0)
-    has_velocity = vel_samples >= 2
-    raw_speed = (
-        math.hypot(target.vx, target.vy) if has_velocity else math.nan
-    )
-    finite = math.isfinite(raw_speed)
-    moving = finite and raw_speed > 1e-6
-    stationary = finite and raw_speed <= 1e-6
-    return _LeadObservation(
-        valid=True,
-        motion_valid=moving,
-        position_ok=True,
-        stationary=stationary,
-        vx=target.vx if finite else 0.0,
-        vy=target.vy if finite else 0.0,
-        speed=raw_speed if finite else 0.0,
-        source=(
-            "tracker_velocity"
-            if moving
-            else ("tracker_stationary" if stationary else "position_only")
-        ),
-        vel_samples=vel_samples,
-    )
-
-
-@dataclass
-class _LeadProbeObservationState:
-    """Snapshot of the observation fields before a frame's first observation."""
-
-    identity: object | None
-    last_x: float | None
-    last_y: float | None
-    last_at: float | None
-    samples: list[tuple[float, float, float, float, str]]
-    valid: bool
-    motion_valid: bool
-    position_ok: bool
-    vx: float
-    vy: float
-    speed: float
-    source: str
-    sample_count: int
-
-
-@dataclass
-class _LeadObservationFrame:
-    """One frame's committed lead observation shared by every consumer."""
-
-    at: float
-    target_key: tuple[object, ...] | None
-    observation: _LeadObservation
-    base: _LeadProbeObservationState
-
-
-@dataclass
-class _LeadProbeState:
-    """Mutable state for continuous moving-target lead learning in one cast."""
-
-    active: bool = False
-    offset: float = 0.0
-    last_stable: float = 0.0
-    hit_streak: int = 0
-    loss_streak: int = 0
-    settle: int = 0
-    frames: int = 0
-    steps: int = 0
-    deadline: float = 0.0
-    budget_logged: bool = False
-    gate_logged: bool = False
-    # All observations below come from real target positions/tracker velocity
-    # for one identity; a change of identity clears the history so another
-    # fish can never supply a fallback speed.
-    obs_identity: object | None = None
-    obs_last_x: float | None = None
-    obs_last_y: float | None = None
-    obs_last_at: float | None = None
-    obs_samples: list[tuple[float, float, float, float, str]] = field(default_factory=list)
-    obs_valid: bool = False
-    obs_motion_valid: bool = False
-    obs_position_ok: bool = False
-    obs_vx: float = 0.0
-    obs_vy: float = 0.0
-    obs_speed: float = 0.0
-    obs_source: str = "none"
-    obs_sample_count: int = 0
-    # The observation is computed at most once per loop frame; consumers in the
-    # same frame reuse it so stationarity/identity guards cannot be replayed.
-    obs_frame: _LeadObservationFrame | None = None
-
-    def reset(self) -> None:
-        """Stop probing and clear per-probe counters while retaining observations."""
-        self.active = False
-        self.offset = 0.0
-        self.last_stable = 0.0
-        self.hit_streak = 0
-        self.loss_streak = 0
-        self.settle = 0
-        self.frames = 0
-        self.steps = 0
-        self.deadline = 0.0
-
-
-def _append_lead_observation_sample(
-    probe: _LeadProbeState,
-    now_t: float,
-    vx: float,
-    vy: float,
-    speed: float,
-    source: str,
-) -> None:
-    """Store one real velocity observation, replacing same-frame duplicates."""
-    samples = probe.obs_samples
-    if samples and abs(samples[-1][0] - now_t) < 1e-4:
-        samples[-1] = (now_t, vx, vy, speed, source)
-    else:
-        samples.append((now_t, vx, vy, speed, source))
-    if len(samples) > _LEAD_OBS_SAMPLE_MAX:
-        del samples[: -_LEAD_OBS_SAMPLE_MAX]
-
-
-def _recent_lead_observation_average(
-    probe: _LeadProbeState, now_t: float
-) -> tuple[float, float, float] | None:
-    """Mean of recent same-target real observations as a fallback only."""
-    recent = [
-        sample
-        for sample in probe.obs_samples
-        if -0.05 <= now_t - sample[0] <= _LEAD_OBS_HISTORY_MAX_AGE_S
-    ]
-    if not recent:
-        return None
-    count = float(len(recent))
-    vx = sum(sample[1] for sample in recent) / count
-    vy = sum(sample[2] for sample in recent) / count
-    speed = math.hypot(vx, vy)
-    if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(speed)):
-        return None
-    if speed > _LEAD_OBS_MAX_SPEED_PX_S:
-        return None
-    return vx, vy, speed
-
-
-def _snapshot_lead_observation_state(
-    probe: _LeadProbeState,
-) -> _LeadProbeObservationState:
-    return _LeadProbeObservationState(
-        identity=probe.obs_identity,
-        last_x=probe.obs_last_x,
-        last_y=probe.obs_last_y,
-        last_at=probe.obs_last_at,
-        samples=list(probe.obs_samples),
-        valid=probe.obs_valid,
-        motion_valid=probe.obs_motion_valid,
-        position_ok=probe.obs_position_ok,
-        vx=probe.obs_vx,
-        vy=probe.obs_vy,
-        speed=probe.obs_speed,
-        source=probe.obs_source,
-        sample_count=probe.obs_sample_count,
-    )
-
-
-def _restore_lead_observation_state(
-    probe: _LeadProbeState, state: _LeadProbeObservationState
-) -> None:
-    probe.obs_identity = state.identity
-    probe.obs_last_x = state.last_x
-    probe.obs_last_y = state.last_y
-    probe.obs_last_at = state.last_at
-    probe.obs_samples = list(state.samples)
-    probe.obs_valid = state.valid
-    probe.obs_motion_valid = state.motion_valid
-    probe.obs_position_ok = state.position_ok
-    probe.obs_vx = state.vx
-    probe.obs_vy = state.vy
-    probe.obs_speed = state.speed
-    probe.obs_source = state.source
-    probe.obs_sample_count = state.sample_count
-
-
-def _lead_observation_key_number(value: object) -> object:
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return ("nan",) if math.isnan(number) else number
-    if isinstance(value, str):
-        try:
-            number = float(value)
-        except ValueError:
-            return value
-        return ("nan",) if math.isnan(number) else number
-    return repr(value)
-
-
-def _lead_observation_target_key(
-    target: _TrackedFish | None,
-) -> tuple[object, ...] | None:
-    if target is None:
-        return None
-    return (
-        getattr(target, "identity", None),
-        bool(getattr(target, "is_gold", False)),
-        _lead_observation_key_number(getattr(target, "x", None)),
-        _lead_observation_key_number(getattr(target, "y", None)),
-        _lead_observation_key_number(getattr(target, "last_seen_at", None)),
-        _lead_observation_key_number(getattr(target, "vx", None)),
-        _lead_observation_key_number(getattr(target, "vy", None)),
-        _lead_observation_key_number(getattr(target, "vel_samples", None)),
-    )
-
-
-def _compute_lead_observation(
-    probe: _LeadProbeState,
-    target: _TrackedFish | None,
-    now_t: float,
-) -> _LeadObservation:
-    """Derive one validated velocity observation without inventing motion.
-
-    Priority is: the tracker's own multi-frame velocity when valid, a measured
-    position displacement between two real sightings, then a short same-target
-    average of real observations.  A fresh stationary position is preserved as
-    a real zero-speed observation instead of falling back to an older speed.
-    """
-    obs = _LeadObservation()
-    if not math.isfinite(now_t):
-        probe.obs_valid = False
-        probe.obs_motion_valid = False
-        probe.obs_speed = 0.0
-        probe.obs_vx = 0.0
-        probe.obs_vy = 0.0
-        probe.obs_source = "invalid_time"
-        return obs
-    if target is not None:
-        identity = (getattr(target, "identity", None), bool(getattr(target, "is_gold", False)))
-        if probe.obs_identity is None:
-            probe.obs_identity = identity
-        elif probe.obs_identity != identity:
-            obs.identity_changed = True
-            probe.obs_identity = identity
-            probe.obs_samples.clear()
-            probe.obs_last_x = None
-            probe.obs_last_y = None
-            probe.obs_last_at = None
-    vel_samples = 0
-    fresh = False
-    x = 0.0
-    y = 0.0
-    if target is not None:
-        try:
-            x = float(target.x)
-            y = float(target.y)
-            last_seen = float(getattr(target, "last_seen_at", 0.0))
-        except (TypeError, ValueError):
-            x = math.nan
-            y = math.nan
-            last_seen = math.nan
-        fresh = (
-            math.isfinite(x)
-            and math.isfinite(y)
-            and math.isfinite(last_seen)
-            and -1.0 <= now_t - last_seen <= _LEAD_OBS_FRESH_MAX_AGE_S
-        )
-        raw_samples = getattr(target, "vel_samples", 0)
-        vel_samples = int(raw_samples) if isinstance(raw_samples, (int, float)) else 0
-    obs.vel_samples = vel_samples
-    obs.position_ok = fresh
-    measured = False
-    measured_zero = False
-    if fresh and target is not None:
-        tx = getattr(target, "vx", math.nan)
-        ty = getattr(target, "vy", math.nan)
-        try:
-            vx = float(tx)
-            vy = float(ty)
-        except (TypeError, ValueError):
-            vx = math.nan
-            vy = math.nan
-        speed = math.hypot(vx, vy) if math.isfinite(vx) and math.isfinite(vy) else math.nan
-        if (
-            vel_samples >= 1
-            and math.isfinite(speed)
-            and 0.0 < speed <= _LEAD_OBS_MAX_SPEED_PX_S
-        ):
-            _append_lead_observation_sample(
-                probe, now_t, vx, vy, speed, "tracker_velocity"
-            )
-            obs.vx, obs.vy, obs.speed = vx, vy, speed
-            obs.source = "tracker_velocity"
-            obs.motion_valid = True
-            measured = True
-        elif vel_samples >= 1 and math.isfinite(vx) and math.isfinite(vy) and speed <= 1e-6:
-            obs.source = "tracker_stationary"
-            measured_zero = True
-            measured = True
-        if not measured and probe.obs_last_x is not None and probe.obs_last_y is not None and probe.obs_last_at is not None:
-            dt = now_t - probe.obs_last_at
-            if _LEAD_OBS_MIN_DT_S <= dt <= _LEAD_OBS_MAX_DT_S:
-                dx = x - probe.obs_last_x
-                dy = y - probe.obs_last_y
-                inst_speed = math.hypot(dx, dy) / dt
-                if math.isfinite(inst_speed) and inst_speed <= _LEAD_OBS_MAX_SPEED_PX_S:
-                    if inst_speed > 1e-6:
-                        obs.vx = dx / dt
-                        obs.vy = dy / dt
-                        obs.speed = inst_speed
-                        obs.source = "position_delta"
-                        obs.motion_valid = True
-                        _append_lead_observation_sample(
-                            probe, now_t, obs.vx, obs.vy, inst_speed, "position_delta"
-                        )
-                        measured = True
-                    else:
-                        obs.source = "position_stationary"
-                        measured_zero = True
-                        measured = True
-        probe.obs_last_x = x
-        probe.obs_last_y = y
-        probe.obs_last_at = now_t
-        if not measured:
-            average = _recent_lead_observation_average(probe, now_t)
-            if average is not None:
-                obs.vx, obs.vy, obs.speed = average
-                obs.source = "observation_average"
-                obs.motion_valid = obs.speed > 1e-6
-                obs.valid = True
-            else:
-                obs.source = "position_only"
-                obs.valid = True
-    else:
-        average = _recent_lead_observation_average(probe, now_t)
-        if average is not None:
-            obs.vx, obs.vy, obs.speed = average
-            obs.source = "observation_average"
-            obs.motion_valid = obs.speed > 1e-6
-            obs.valid = True
-        else:
-            obs.source = "stale_or_missing"
-            obs.valid = False
-    if measured_zero:
-        obs.vx = 0.0
-        obs.vy = 0.0
-        obs.speed = 0.0
-        obs.motion_valid = False
-        obs.stationary = True
-        obs.valid = True
-    elif measured:
-        obs.valid = True
-    elif obs.valid and obs.source == "observation_average":
-        obs.stationary = obs.speed <= 1e-6
-    obs.sample_count = len(probe.obs_samples)
-    probe.obs_valid = obs.valid
-    probe.obs_motion_valid = obs.motion_valid
-    probe.obs_position_ok = obs.position_ok
-    probe.obs_vx = obs.vx
-    probe.obs_vy = obs.vy
-    probe.obs_speed = obs.speed
-    probe.obs_source = obs.source
-    probe.obs_sample_count = obs.sample_count
-    return obs
-
-
-def _observe_lead_motion(
-    probe: _LeadProbeState,
-    target: _TrackedFish | None,
-    now_t: float,
-) -> _LeadObservation:
-    """Return this frame's single lead observation for all consumers.
-
-    Every consumer in the same frame receives the same ``_LeadObservation``;
-    only a phase refresh that supplies a newer target snapshot at the same
-    ``now_t`` recomputes it, starting again from the observation state captured
-    before this frame's first observation.  That keeps a same-frame ``dt == 0``
-    from skipping position measurement (and reviving old velocity through the
-    fallback average) and keeps ``identity_changed`` meaningful for the frame.
-    """
-    if not math.isfinite(now_t):
-        probe.obs_frame = None
-        return _compute_lead_observation(probe, target, now_t)
-    target_key = _lead_observation_target_key(target)
-    frame = probe.obs_frame
-    if frame is not None and frame.at == now_t:
-        if frame.target_key == target_key:
-            return frame.observation
-        _restore_lead_observation_state(probe, frame.base)
-    else:
-        frame = _LeadObservationFrame(
-            at=now_t,
-            target_key=target_key,
-            observation=_LeadObservation(),
-            base=_snapshot_lead_observation_state(probe),
-        )
-        probe.obs_frame = frame
-    observation = _compute_lead_observation(probe, target, now_t)
-    frame.target_key = target_key
-    frame.observation = observation
-    return observation
-
-
-def _complete_lead_probe_observed(
-    *,
-    runtime: RuntimeProtocol,
-    active_tracker: CoastalAdaptiveTracker,
-    speed_range: MovingSpeedRange,
-    probe: _LeadProbeState,
-    boundary_px: float,
-    reason: str,
-    target: _TrackedFish | None,
-    now_t: float,
-    aim_started_at: float,
-    aim_deadline: float,
-    frames: int,
-    steps: int,
-    audit: _AimAudit | None = None,
-) -> tuple[float, float]:
-    """Complete a probe; only real boundary/upper-limit samples are learned.
-
-    The speed/lead cache is flushed once at the cast-end boundary, not inside
-    the probe/servo loop. Early aborts because of target turn, speed mutation,
-    frame/step limits, probe deadline or a transient reticle state only prove
-    an upper bound; the last stable offset is a right-censored lower bound,
-    not where the solid line actually broke. Those samples stay
-    diagnostic-only and never enter the boundary running average or overwrite
-    the learned lead ceiling.
-    """
-    before = (speed_range.lead_max_px, speed_range.lead_boundary_px)
-    speed_before = _aim_audit_speed_snapshot(speed_range)
-    learned = reason in _CAST_LEAD_PROBE_LEARN_REASONS and boundary_px > 0.0
-    measured = boundary_px if learned else 0.0
-    if not learned:
-        active_tracker.mark_cast_unknown(f"提前量探测早退:{reason}")
-    active_tracker.complete_lead_probe(measured)
-    if learned:
-        speed_range.observe_lead_boundary(
-            boundary_px,
-            source=probe.obs_source if probe.obs_source != "none" else "probe",
-            speed_px_s=probe.obs_speed,
-            prior_boundary_px=before[1],
-        )
-    after = (speed_range.lead_max_px, speed_range.lead_boundary_px)
-    header = (
-        "移动抛竿提前量持续学习："
-        if learned
-        else "移动抛竿提前量探测早退（仅诊断，不写入边界学习）："
-    )
-    runtime.log(
-        header
-        + f"reason={reason}, boundary={boundary_px:.1f}px, "
-        f"learned={learned}, stored_boundary={measured:.1f}px, "
-        f"lead_max={before[0]:.1f}->{after[0]:.1f}px, "
-        f"lead_boundary={before[1]:.1f}->{after[1]:.1f}px, "
-        f"updated={after != before}, saved=False, deferred=True, "
-        f"lead_known={speed_range.lead_max_known}, "
-        f"source={probe.obs_source or 'none'}, "
-        f"obs_valid={probe.obs_valid}, obs_motion_valid={probe.obs_motion_valid}, "
-        f"obs_position_ok={probe.obs_position_ok}, "
-        f"obs_speed={probe.obs_speed:.1f}px/s, "
-        f"obs_velocity=({probe.obs_vx:.1f},{probe.obs_vy:.1f}), "
-        f"obs_samples={len(probe.obs_samples)}, "
-        f"lead_samples={len(speed_range.lead_boundary_samples)}, "
-        f"updates={speed_range.lead_continuous_updates}, "
-        f"last_source={speed_range.lead_last_source or 'none'}, "
-        f"vel_samples={getattr(target, 'vel_samples', 0) if target is not None else 0}, "
-        f"frames={frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-        f"steps={steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-        f"positions={_CAST_LEAD_PROBE_BUDGET_POSITIONS}, "
-        f"elapsed_ms={max(0.0, now_t - aim_started_at) * 1000.0:.0f}, "
-        f"remaining_ms={max(0.0, aim_deadline - now_t) * 1000.0:.0f}, "
-        f"frame_budget_ms={_CAST_LEAD_PROBE_BUDGET_FRAMES * _CAST_LEAD_PROBE_FRAME_ESTIMATE_S * 1000.0:.0f}。",
-        detail=True,
-    )
-    if audit is not None:
-        try:
-            audit.emit(
-                "lead",
-                kind="probe_end",
-                reason=reason,
-                learned=learned,
-                boundary_px=boundary_px,
-                stored_boundary=measured,
-                updated=after != before,
-                lead_max_before=before[0],
-                lead_boundary_before=before[1],
-                lead_max_after=after[0],
-                lead_boundary_after=after[1],
-                lead_known=speed_range.lead_max_known,
-                source=probe.obs_source or "none",
-                obs_valid=probe.obs_valid,
-                obs_motion_valid=probe.obs_motion_valid,
-                obs_position_ok=probe.obs_position_ok,
-                obs_speed=probe.obs_speed,
-                obs_vx=probe.obs_vx,
-                obs_vy=probe.obs_vy,
-                obs_samples=len(probe.obs_samples),
-                lead_samples=len(speed_range.lead_boundary_samples),
-                updates=speed_range.lead_continuous_updates,
-                last_source=speed_range.lead_last_source or None,
-                vel_samples=getattr(target, "vel_samples", 0) if target is not None else 0,
-                target=_aim_audit_target(target, now_t=now_t),
-                frames=frames,
-                steps=steps,
-                budget_frames=_CAST_LEAD_PROBE_BUDGET_FRAMES,
-                budget_steps=_CAST_LEAD_PROBE_BUDGET_STEPS,
-                positions=_CAST_LEAD_PROBE_BUDGET_POSITIONS,
-                elapsed_ms=max(0.0, now_t - aim_started_at) * 1000.0,
-                remaining_ms=max(0.0, aim_deadline - now_t) * 1000.0,
-                thresholds_before=speed_before,
-                thresholds_after=_aim_audit_speed_snapshot(speed_range),
-                saved=False,
-                deferred=True,
-                persist="deferred_cast_end",
-            )
-        except Exception as exc:
-            if _aim_audit_is_stopped(exc):
-                raise
-    return before
 
 
 def _record_speed_release(
@@ -1984,8 +1284,10 @@ def _record_speed_release(
     active_tracker: CoastalAdaptiveTracker,
     tracked: _TrackedFish | None,
     adaptive_enabled: bool,
+    now: float = 0.0,
     *,
     audit: _AimAudit | None = None,
+    lead_delay: LeadDelaySample | None = None,
 ) -> None:
     """Store a real release observation and explain its measured speed tier.
 
@@ -2018,9 +1320,6 @@ def _record_speed_release(
                 "vel_samples": tracked.vel_samples if tracked is not None else None,
                 "clean": active_tracker.cast_learning_clean,
                 "dirty_reason": active_tracker.cast_learning_reason or "none",
-                "observe": bool(
-                    adaptive_enabled and band == "predict" and active_tracker.cast_learning_clean
-                ),
                 "lead_px": lead_px,
                 "thresholds_before": speed_before,
                 "thresholds_after": _aim_audit_speed_snapshot(speed_range),
@@ -2095,20 +1394,44 @@ def _record_speed_release(
     recorded = accepted_after != accepted_before
     lead_note = "；直接抛竿档，不使用提前量"
     lead_px: float | None = None
+    lead_audit: dict[str, object] | None = None
     if recorded_band == "predict":
-        lead_dx, lead_dy = speed_range.adaptive_offset(tracked.vx, tracked.vy)
-        lead_px = math.hypot(lead_dx, lead_dy)
-        lead_note = (
-            f"；预判档，延迟 {speed_range.lead_time_s:.2f}s / "
-            f"{lead_px:.0f}px（上限 {speed_range.lead_max_px:.1f}px）"
+        lvx, lvy, _, lead_valid = _fresh_tracked_velocity(tracked, now)
+        band = speed_range.band(
+            lvx if lead_valid else 0.0,
+            lvy if lead_valid else 0.0,
+            lead_enabled=adaptive_enabled,
         )
+        plan = fixed_lead_plan(
+            lvx if lead_valid else 0.0,
+            lvy if lead_valid else 0.0,
+            band=band,
+            delay=lead_delay,
+        )
+        lead_px = plan.applied_px
+        lead_note = "；" + plan.log_text()
+        lead_audit = {
+            "lead_px": lead_px,
+            "lead_delay_s": plan.delay_s,
+            "lead_delay_ms": plan.delay_ms,
+            "lead_delay_source": plan.delay_source,
+            "lead_delay_raw_s": plan.delay_raw_s,
+            "lead_delay_valid": plan.delay_valid,
+            "lead_delay_clamped": plan.delay_clamped,
+            "lead_factor": plan.factor,
+            "lead_raw_px": plan.raw_px,
+            "lead_clamped": plan.clamped,
+            "lead_band": plan.band,
+            "lead_applied_px": plan.applied_px,
+            "lead_speed_px_s": plan.speed_px_s,
+            "fixed_lead": plan.audit_fields(),
+        }
     clean = active_tracker.cast_learning_clean
     dirty_reason = active_tracker.cast_learning_reason or "none"
     active_tracker.note_release_attempt(
         tracked.vx,
         tracked.vy,
         recorded_band,
-        observe=adaptive_enabled and recorded_band == "predict" and clean,
     )
     runtime.log(
         "移动抛竿速度学习：释放样本已登记，"
@@ -2118,13 +1441,8 @@ def _record_speed_release(
         f"{active_tracker.speed_learning_diag(speed, recorded_band, updated=False)}。",
         detail=True,
     )
-    if adaptive_enabled and speed_range.lead_max_known:
-        cap_text = (
-            f"提前量≤{speed_range.lead_max_px:.0f}px"
-            f"（测得上限 {speed_range.lead_boundary_px:.0f}px）"
-        )
-    elif adaptive_enabled:
-        cap_text = "提前量尚未测得"
+    if adaptive_enabled:
+        cap_text = f"预判档≤{speed_range.predict_ceiling_px_s:.0f}px/s"
     else:
         cap_text = f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
     runtime.log(
@@ -2140,7 +1458,38 @@ def _record_speed_release(
         band=recorded_band,
         speed_px_s=speed,
         lead_px=lead_px,
+        extra=lead_audit,
     )
+
+
+def _fresh_tracked_velocity(
+    tracked: _TrackedFish | None,
+    now_t: float,
+) -> tuple[float, float, float, bool]:
+    """Return a fresh, identity-scoped tracker velocity or an explicitly invalid one.
+
+    A stopped, turning, stale or under-sampled target must never reuse an older
+    velocity for fixed feed-forward lead.  A measured finite zero speed is a
+    valid stationary sample (direct tier, zero lead); missing evidence is not.
+    """
+    if tracked is None or getattr(tracked, "turn_detected", False):
+        return 0.0, 0.0, 0.0, False
+    try:
+        vx = float(tracked.vx)
+        vy = float(tracked.vy)
+        last_seen = float(getattr(tracked, "last_seen_at", math.nan))
+        samples = int(getattr(tracked, "vel_samples", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0, 0.0, 0.0, False
+    if samples < 2 or not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(last_seen)):
+        return 0.0, 0.0, 0.0, False
+    age = now_t - last_seen
+    if not (-1e-6 <= age <= _FIXED_LEAD_FRESH_MAX_AGE_S):
+        return 0.0, 0.0, 0.0, False
+    speed = math.hypot(vx, vy)
+    if speed > 2400.0:
+        return 0.0, 0.0, 0.0, False
+    return vx, vy, speed, True
 
 
 def _handle_verified_hit(
@@ -2154,7 +1503,6 @@ def _handle_verified_hit(
     center_nudges_done: int,
     speed_range: MovingSpeedRange,
     adaptive_enabled: bool,
-    adaptive_lead_ready: bool,
     speed_wait_logged: bool,
     quality_policy: str,
     track_coastal_target: bool,
@@ -2168,26 +1516,20 @@ def _handle_verified_hit(
     abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
-    lead_probe_offset_px: float = 0.0,
-    aim_started_at: float | None = None,
-    probe: _LeadProbeState | None = None,
-    loop_period_s: float = 0.0,
     audit: _AimAudit | None = None,
+    lead_delay: LeadDelaySample | None = None,
 ) -> _VerifiedHitStep:
     """Handle a verified solid hit: wait for speed, recheck, or learn the tier."""
     tracked = _phase_target(phase)
     tracked = tracked if isinstance(tracked, _TrackedFish) else None
-    has_velocity_estimate = tracked is not None and tracked.vel_samples >= 2
-    measured_speed = 0.0
     rechecked = False
-    if probe is not None:
-        lead_obs = _observe_lead_motion(probe, tracked, now_t)
-    else:
-        lead_obs = _lead_observation_from_tracker(tracked)
-    if math.isfinite(lead_obs.speed) and lead_obs.motion_valid:
-        measured_speed = lead_obs.speed
-    has_velocity_estimate = has_velocity_estimate or (
-        lead_obs.valid and lead_obs.motion_valid
+    if adaptive_enabled and tracked is not None and tracked.turn_detected:
+        active_tracker.mark_cast_dirty("鱼影掉头")
+    _, _, measured_speed, fresh_velocity = _fresh_tracked_velocity(
+        tracked, now_t
+    )
+    has_velocity_estimate = (
+        tracked is not None and tracked.vel_samples >= 2
     )
 
     def _audit_decision(
@@ -2211,9 +1553,6 @@ def _handle_verified_hit(
                 "remaining_ms": max(0.0, aim_deadline - now_t) * 1000.0,
                 "clean": active_tracker.cast_learning_clean,
                 "dirty_reason": active_tracker.cast_learning_reason or None,
-                "lead_max": speed_range.lead_max_px,
-                "lead_boundary": speed_range.lead_boundary_px,
-                "lead_known": speed_range.lead_max_known,
             }
             payload.update(fields)
             audit.decide(action, signature, **payload)
@@ -2227,101 +1566,35 @@ def _handle_verified_hit(
             return None
         return round(value, digits)
 
-    if adaptive_enabled and tracked is not None and tracked.turn_detected:
-        active_tracker.mark_cast_dirty("鱼影掉头")
-    if adaptive_enabled and (has_velocity_estimate or lead_obs.motion_valid):
+    def _band_for(
+        target: _TrackedFish | None, at: float
+    ) -> tuple[str, float, bool]:
+        """Return the raw-tier band plus fresh measured motion when available.
+
+        Tier classification keeps the historical raw tracker-velocity fallback
+        so a single genuine displacement can still release in the direct or
+        predict tier.  ``still_measurable`` requires a fresh, sampled, moving
+        velocity; stale or under-sampled velocity is never used for lead.
+        """
+        if target is None:
+            return "unknown", 0.0, False
+        try:
+            raw_vx = float(target.vx)
+            raw_vy = float(target.vy)
+        except (TypeError, ValueError):
+            return "unknown", 0.0, False
+        if not (math.isfinite(raw_vx) and math.isfinite(raw_vy)):
+            return "unknown", 0.0, False
+        band = speed_range.band(
+            raw_vx, raw_vy, lead_enabled=adaptive_enabled
+        )
+        _, _, tspeed, valid = _fresh_tracked_velocity(target, at)
+        still_measurable = valid and tspeed > 1e-6
+        return band, (tspeed if valid else 0.0), still_measurable
+
+    if adaptive_enabled and fresh_velocity and measured_speed > 1e-6:
         active_tracker.note_adaptive_speed(measured_speed, now_t)
-    candidate = _lead_probe_candidate(
-        active_tracker=active_tracker,
-        speed_range=speed_range,
-        probe=probe,
-        observation=lead_obs,
-        adaptive_enabled=adaptive_enabled,
-        ret_state="hit",
-    )
-    budget_short = False
-    if candidate:
-        remaining_s, estimate_s, budget_s, _, budget_short = _lead_probe_budget(
-            now_t, aim_deadline, loop_period_s
-        )
-        if budget_short and probe is not None and not probe.budget_logged:
-            # Record the skip here as well: verification below may release
-            # before the caller reaches _advance_lead_probe this frame.
-            runtime.log(
-                "移动抛竿提前量探测：剩余时间不足，自动跳过本次持续学习探测。"
-                f"reason=budget_short, offset={probe.offset:.1f}px, "
-                f"lead_max={speed_range.lead_max_px:.1f}px, "
-                f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                f"lead_known={speed_range.lead_max_known}, "
-                f"budget_short=True, "
-                f"budget_ms={budget_s * 1000.0:.0f}, "
-                f"remaining_ms={remaining_s * 1000.0:.0f}, "
-                f"estimate_ms={estimate_s * 1000.0:.0f}, "
-                f"margin_ms={_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0:.0f}, "
-                f"frames={_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-                f"positions={_CAST_LEAD_PROBE_BUDGET_POSITIONS}。",
-                detail=True,
-            )
-            _audit_decision(
-                "probe_skip",
-                "budget_short",
-                ("verified", _audit_round(probe.offset, 1)),
-                probe_offset=probe.offset,
-                candidate=True,
-                budget_short=True,
-                budget_ms=budget_s * 1000.0,
-                remaining_ms=remaining_s * 1000.0,
-                estimate_ms=estimate_s * 1000.0,
-                frames=_CAST_LEAD_PROBE_BUDGET_FRAMES,
-                steps=_CAST_LEAD_PROBE_BUDGET_STEPS,
-                positions=_CAST_LEAD_PROBE_BUDGET_POSITIONS,
-            )
-            probe.budget_logged = True
-    if adaptive_enabled and (
-        active_tracker.lead_probe_in_progress
-        or (candidate and not budget_short)
-    ):
-        # Continuous lead learning: any valid measured motion may open the
-        # probe (even before a first verification and even when the tracker
-        # reports vel_samples=0).  Release waits until the probe ends; the
-        # caller refreshes and advances it immediately after this step.  When
-        # the remaining aim budget cannot finish a confirmed probe, skip it in
-        # this cast instead of interrupting the solid lock.
-        _audit_decision(
-            "probe_proceed",
-            "lead_probe_pending",
-            (
-                bool(probe is not None and probe.active),
-                bool(candidate),
-                budget_short,
-            ),
-            probe_active=bool(probe is not None and probe.active),
-            probe_offset=probe.offset if probe is not None else None,
-            candidate=bool(candidate),
-            budget_short=budget_short,
-            observe=lead_obs.source,
-            obs_valid=lead_obs.valid,
-            obs_motion_valid=lead_obs.motion_valid,
-            obs_speed=lead_obs.speed,
-            obs_vel_samples=lead_obs.vel_samples,
-        )
-        return _VerifiedHitStep(
-            "proceed", phase=phase, ret=ret, now_t=now_t,
-            center_nudges_done=center_nudges_done,
-            speed_wait_logged=speed_wait_logged, rechecked=rechecked,
-        )
-    speed_band = (
-        (
-            speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
-            if adaptive_enabled
-            else speed_range.band(tracked.vx, tracked.vy, lead_enabled=False)
-        )
-        if tracked is not None
-        else "unknown"
-    )
-    if adaptive_enabled and tracked is not None:
-        active_tracker.note_adaptive_band(speed_band, now_t)
+    speed_band, _speed_now, _velocity_now = _band_for(tracked, now_t)
     wait_for_speed = has_velocity_estimate and speed_band in ("follow", "unknown")
     if wait_for_speed:
         # Too fast even for the prediction tier (or invalid speed measurement).
@@ -2341,66 +1614,30 @@ def _handle_verified_hit(
         tracked = tracked if isinstance(tracked, _TrackedFish) else None
         if adaptive_enabled and tracked is not None and tracked.turn_detected:
             active_tracker.mark_cast_dirty("鱼影掉头")
-        if adaptive_enabled:
-            if probe is not None:
-                lead_obs = _observe_lead_motion(probe, tracked, now_t)
-            else:
-                lead_obs = _lead_observation_from_tracker(tracked)
-        still_measurable = (
-            lead_obs.motion_valid
-            and math.isfinite(lead_obs.speed)
-            and (tracked is not None or lead_obs.valid)
-        )
-        if adaptive_enabled and still_measurable:
-            active_tracker.note_adaptive_speed(lead_obs.speed, now_t)
-        speed_band = (
-            (
-                speed_range.adaptive_band(
-                    lead_obs.vx if lead_obs.motion_valid else tracked.vx,
-                    lead_obs.vy if lead_obs.motion_valid else tracked.vy,
-                    lead_enabled=True,
-                )
-                if adaptive_enabled
-                else speed_range.band(
-                    lead_obs.vx if lead_obs.motion_valid else tracked.vx,
-                    lead_obs.vy if lead_obs.motion_valid else tracked.vy,
-                    lead_enabled=False,
-                )
-            )
-            if (still_measurable or lead_obs.motion_valid) and tracked is not None
-            else "unknown"
-        )
-        if adaptive_enabled and tracked is not None:
-            active_tracker.note_adaptive_band(speed_band, now_t)
+        speed_band, measured_speed, still_measurable = _band_for(tracked, now_t)
+        if not still_measurable:
+            speed_band = "unknown"
+        if adaptive_enabled and still_measurable and measured_speed > 1e-6:
+            active_tracker.note_adaptive_speed(measured_speed, now_t)
         wait_for_speed = not still_measurable or speed_band in ("follow", "unknown")
         if wait_for_speed:
             if not speed_wait_logged:
                 if still_measurable and tracked is not None:
-                    if adaptive_enabled and speed_range.lead_max_known:
-                        cap = speed_range.lead_max_px
-                        tier_text = "可预判提前量上限"
-                        unit = "px"
-                    else:
-                        cap = (
-                            speed_range.predict_max_speed_px_s
-                            if adaptive_enabled
-                            else speed_range.direct_max_speed_px_s
-                        )
-                        tier_text = "可预判上限" if adaptive_enabled else "直接抛竿上限"
-                        unit = "px/s"
-                    cap_note = (
-                        f"提前量≤{speed_range.lead_max_px:.0f}px"
-                        if adaptive_enabled and speed_range.lead_max_known
-                        else f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
+                    cap = (
+                        speed_range.predict_max_speed_px_s
+                        if adaptive_enabled
+                        else speed_range.direct_max_speed_px_s
                     )
-                    measured_speed_px_s = (
-                        lead_obs.speed
-                        if lead_obs.motion_valid
-                        else math.hypot(tracked.vx, tracked.vy)
+                    tier_text = (
+                        "可预判上限" if adaptive_enabled else "直接抛竿上限"
+                    )
+                    unit = "px/s"
+                    cap_note = (
+                        f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
                     )
                     runtime.log(
                         "移动抛竿测速：鱼影表观速度 "
-                        f"{measured_speed_px_s:.0f}px/s 超过当前{tier_text} "
+                        f"{measured_speed:.0f}px/s 超过当前{tier_text} "
                         f"{cap:.0f}{unit}；保持实线锁定并跟随鱼影，"
                         "等它减速到范围内再抛竿。"
                         f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，{cap_note}）",
@@ -2412,26 +1649,14 @@ def _handle_verified_hit(
                         "保持锁定并跟随鱼影，等重新测到范围内速度再抛竿。",
                         detail=True,
                     )
-            wait_speed = (
-                lead_obs.speed
-                if lead_obs.motion_valid
-                else (
-                    math.hypot(tracked.vx, tracked.vy)
-                    if tracked is not None
-                    else 0.0
-                )
-            )
             if audit is not None:
                 _audit_decision(
                     "speed_wait",
                     "follow_or_unknown",
-                    (speed_band, _audit_round(wait_speed / 25.0), still_measurable),
+                    (speed_band, _audit_round(measured_speed / 25.0), still_measurable),
                     band=speed_band,
-                    speed=wait_speed,
+                    speed=measured_speed,
                     still_measurable=still_measurable,
-                    observe=lead_obs.source,
-                    obs_valid=lead_obs.valid,
-                    obs_motion_valid=lead_obs.motion_valid,
                     direct_limit=speed_range.direct_max_speed_px_s,
                     predict_limit=speed_range.predict_max_speed_px_s,
                 )
@@ -2439,26 +1664,20 @@ def _handle_verified_hit(
             rechecked = True
         elif speed_wait_logged and tracked is not None:
             reduced_cap = (
-                f"提前量≤{speed_range.lead_max_px:.0f}px"
-                if adaptive_enabled and speed_range.lead_max_known
-                else f"≤{speed_range.predict_max_speed_px_s if adaptive_enabled else speed_range.direct_max_speed_px_s:.0f}px/s"
+                f"≤{speed_range.predict_max_speed_px_s if adaptive_enabled else speed_range.direct_max_speed_px_s:.0f}px/s"
             )
             runtime.log(
                 "移动抛竿测速：鱼影已减速到可放行范围 "
-                f"（{math.hypot(tracked.vx, tracked.vy):.0f}px/s，{reduced_cap}），重新复核实线。",
+                f"（{measured_speed:.0f}px/s，{reduced_cap}），重新复核实线。",
                 detail=True,
             )
             if audit is not None:
                 _audit_decision(
                     "speed_wait_end",
                     "reduced_to_releasable",
-                    (
-                        speed_band,
-                        _audit_round(math.hypot(tracked.vx, tracked.vy) / 25.0),
-                    ),
+                    (speed_band, _audit_round(measured_speed / 25.0)),
                     band=speed_band,
-                    speed=math.hypot(tracked.vx, tracked.vy),
-                    observe=lead_obs.source,
+                    speed=measured_speed,
                 )
             speed_wait_logged = False
     else:
@@ -2466,20 +1685,16 @@ def _handle_verified_hit(
             tier_text = "预判档" if speed_band == "predict" else "直接档"
             runtime.log(
                 "移动抛竿测速：鱼影已减速进入"
-                f"{tier_text}（{math.hypot(tracked.vx, tracked.vy):.0f}px/s），重新复核后可放行。",
+                f"{tier_text}（{measured_speed:.0f}px/s），重新复核后可放行。",
                 detail=True,
             )
             if audit is not None:
                 _audit_decision(
                     "speed_wait_end",
                     "tier_releasable",
-                    (
-                        speed_band,
-                        _audit_round(math.hypot(tracked.vx, tracked.vy) / 25.0),
-                    ),
+                    (speed_band, _audit_round(measured_speed / 25.0)),
                     band=speed_band,
-                    speed=math.hypot(tracked.vx, tracked.vy),
-                    observe=lead_obs.source,
+                    speed=measured_speed,
                 )
         speed_wait_logged = False
 
@@ -2489,33 +1704,8 @@ def _handle_verified_hit(
             "band_not_releasable",
             speed_band,
             band=speed_band,
-            still_measurable=lead_obs.motion_valid,
+            still_measurable=_velocity_now,
             has_velocity_estimate=has_velocity_estimate,
-            observe=lead_obs.source,
-        )
-        return _VerifiedHitStep(
-            "proceed", phase=phase, ret=ret, now_t=now_t,
-            center_nudges_done=center_nudges_done,
-            speed_wait_logged=speed_wait_logged, rechecked=rechecked,
-        )
-    if (
-        adaptive_enabled
-        and adaptive_lead_ready
-        and tracked is not None
-        and speed_range.lead_max_known
-        and speed_band == "predict"
-        and active_tracker.adaptive_lead_scale(now_t) < 1.0
-    ):
-        # Half-lead settling after a slowdown: keep steering with half lead and
-        # only release once the reticle has had time to settle at the new lead.
-        _audit_decision(
-            "lead_settle_wait",
-            "adaptive_lead_scale",
-            _audit_round(active_tracker.adaptive_lead_scale(now_t), 3),
-            band=speed_band,
-            lead_scale=active_tracker.adaptive_lead_scale(now_t),
-            lead_max=speed_range.lead_max_px,
-            lead_boundary=speed_range.lead_boundary_px,
         )
         return _VerifiedHitStep(
             "proceed", phase=phase, ret=ret, now_t=now_t,
@@ -2528,9 +1718,6 @@ def _handle_verified_hit(
         and tracked.vel_samples >= 2
         and math.isfinite(math.hypot(tracked.vx, tracked.vy))
     )
-    # R1 A/B experiment (cycle 0456): ordinary independent casts keep the
-    # shared 40px safety gate and center-nudge/recheck path. Only an explicit
-    # calibration-only caller may opt into release_on_solid.
     recheck_res = _confirm_verified_hit(
         ret=ret,
         phase=phase,
@@ -2560,13 +1747,12 @@ def _handle_verified_hit(
                 source="verified",
                 band=speed_band,
                 speed=measured_speed,
-                observe=lead_obs.source,
                 edge_px=getattr(recheck_res, "edge_px", None),
                 center_nudges=center_nudges_done,
             )
             _record_speed_release(
                 runtime, speed_range, active_tracker, tracked, adaptive_enabled,
-                audit=audit,
+                now_t, audit=audit, lead_delay=lead_delay,
             )
         else:
             _audit_decision(
@@ -2734,111 +1920,6 @@ def _handle_verified_hit(
     )
 
 
-def _observe_release_target(
-    runtime: RuntimeProtocol,
-    *,
-    active_tracker: CoastalAdaptiveTracker,
-    scan_fish: Callable[[Frame, tuple[float, float] | None, bool], list[FishShadow]],
-    obs_target: _TrackedFish,
-    track_coastal_target: bool,
-    quality_policy: str,
-    monotonic_fn: Callable[[], float],
-) -> None:
-    """Observe the released target for the full learning-confirmation window.
-
-    A short reacquire used to end this check early.  Learning now requires the
-    whole window and a fresh, nearby detection of the same fish at its end.
-    """
-    obs_phase: _AimPhase = _ApproachTarget(
-        target=replace(obs_target, first_live_snap=False)
-    )
-    obs_ret = CastReticle(
-        state="miss",
-        cx=int(obs_target.x),
-        cy=int(obs_target.y),
-        score=0.0,
-        coverage=0.0,
-        transitions=0,
-        inner_bright=0,
-    )
-    started_at = monotonic_fn()
-    obs_deadline = started_at + _CAST_RELEASE_OBSERVATION_S
-    release_speed = math.hypot(obs_target.vx, obs_target.vy)
-    seen = 0
-    final_confirmed = False
-    last_reason = "释放后目标未确认"
-    while (
-        monotonic_fn() < obs_deadline
-        and not runtime.stopped
-        and active_tracker.cast_learning_clean
-    ):
-        runtime.sleep(_CAST_RELEASE_OBSERVATION_STEP_S)
-        obs_frame = runtime.capture()
-        if obs_frame is None:
-            # A dropped capture must not be handed to the fish detector; keep
-            # observing until the window closes or a real frame arrives.
-            continue
-        obs_now = monotonic_fn()
-        obs_fishes = scan_fish(obs_frame, None, False)
-        previous_target = _phase_target(obs_phase)
-        previous_seen = (
-            previous_target.last_seen_at
-            if isinstance(previous_target, _TrackedFish)
-            else 0.0
-        )
-        obs_phase = _refresh_phase_from_scan(
-            obs_phase,
-            obs_ret,
-            obs_fishes,
-            obs_now,
-            track_coastal_target=track_coastal_target,
-            quality_policy=quality_policy,
-            runtime=runtime,
-        )
-        current = _phase_target(obs_phase)
-        fresh = (
-            isinstance(current, _TrackedFish)
-            and current.last_seen_at > previous_seen + 1e-6
-        )
-        if not fresh:
-            final_confirmed = False
-            last_reason = "释放后目标丢失"
-            continue
-        if current.turn_detected:
-            active_tracker.mark_cast_dirty("鱼影掉头")
-            final_confirmed = False
-            last_reason = "鱼影掉头"
-            break
-        elapsed = max(0.0, obs_now - started_at)
-        near_radius = min(
-            _CAST_TARGET_SNAP_RADIUS,
-            _COASTAL_CAST_VERIFY_RADIUS + release_speed * elapsed,
-        )
-        near_target = (
-            current.identity is obs_target.identity
-            and current.is_gold == obs_target.is_gold
-            and math.hypot(current.x - obs_target.x, current.y - obs_target.y)
-            <= near_radius
-        )
-        if near_target:
-            seen += 1
-            final_confirmed = True
-        else:
-            final_confirmed = False
-            last_reason = "释放后目标偏离"
-    if (
-        final_confirmed
-        and seen >= 2
-        and active_tracker.cast_learning_clean
-        and not runtime.stopped
-    ):
-        active_tracker.mark_release_observation_done()
-    elif active_tracker.cast_learning_clean and not runtime.stopped:
-        if final_confirmed:
-            last_reason = "释放后目标确认不足"
-        active_tracker.mark_cast_unknown(last_reason)
-
-
 def _resolve_adaptive_steering_lead(
     phase: _AimPhase,
     *,
@@ -2847,57 +1928,27 @@ def _resolve_adaptive_steering_lead(
     speed_range: MovingSpeedRange,
     active_tracker: CoastalAdaptiveTracker | None = None,
     now_t: float | None = None,
-    observed_vx: float | None = None,
-    observed_vy: float | None = None,
-    observed_speed: float | None = None,
+    runtime: RuntimeProtocol | None = None,
+    lead_delay: LeadDelaySample | None = None,
 ) -> tuple[tuple[float, float], bool, bool]:
     """Return (lead, lead_active, speed_blocked) for the current steering tick."""
     adaptive_lead = (0.0, 0.0)
     adaptive_active = False
     tracked = _phase_target(phase)
     tracked = tracked if isinstance(tracked, _TrackedFish) else None
-    tracked_velocity = (
-        tracked is not None
-        and tracked.vel_samples >= 2
-        and math.isfinite(math.hypot(tracked.vx, tracked.vy))
-    )
-    observed_motion = (
-        observed_vx is not None
-        and observed_vy is not None
-        and observed_speed is not None
-        and math.isfinite(observed_vx)
-        and math.isfinite(observed_vy)
-        and math.isfinite(observed_speed)
-        and observed_speed > 1e-6
-    )
-    if observed_motion:
-        eff_vx = float(observed_vx)  # type: ignore[arg-type]
-        eff_vy = float(observed_vy)  # type: ignore[arg-type]
-        eff_speed = float(observed_speed)  # type: ignore[arg-type]
-    elif tracked_velocity and tracked is not None:
-        eff_vx = tracked.vx
-        eff_vy = tracked.vy
-        eff_speed = math.hypot(tracked.vx, tracked.vy)
+    if tracked is not None and now_t is not None:
+        eff_vx, eff_vy, eff_speed, valid = _fresh_tracked_velocity(tracked, now_t)
     else:
-        eff_vx = 0.0
-        eff_vy = 0.0
-        eff_speed = 0.0
-    adaptive_tracking = verify_fish_before_release and (
-        tracked_velocity or observed_motion
-    )
+        eff_vx = eff_vy = eff_speed = 0.0
+        valid = False
+    adaptive_tracking = verify_fish_before_release and valid
     speed_band = (
-        (
-            speed_range.adaptive_band(eff_vx, eff_vy, lead_enabled=True)
-            if adaptive_enabled
-            else speed_range.band(eff_vx, eff_vy, lead_enabled=False)
-        )
+        speed_range.band(eff_vx, eff_vy, lead_enabled=adaptive_enabled)
         if adaptive_tracking
         else "unknown"
     )
-    if active_tracker is not None and now_t is not None:
-        active_tracker.note_adaptive_band(speed_band, now_t)
-        if adaptive_tracking and eff_speed > 0.0:
-            active_tracker.note_adaptive_speed(eff_speed, now_t)
+    if active_tracker is not None and now_t is not None and valid and eff_speed > 1e-6:
+        active_tracker.note_adaptive_speed(eff_speed, now_t)
     speed_blocked = (
         adaptive_tracking and speed_band in ("follow", "unknown")
     ) or (
@@ -2905,24 +1956,31 @@ def _resolve_adaptive_steering_lead(
         and verify_fish_before_release
         and speed_band == "unknown"
     )
+    # Measured-delay fixed feed-forward lead uses only the confirmed target's
+    # current, fresh tracker velocity and a delay measured on this frame path.
+    # Undefined, stale, turning, non-predictive or unmeasured targets receive
+    # no lead at all; a measured zero speed is a valid direct tier.
     if (
         adaptive_enabled
         and adaptive_tracking
-        and speed_band in ("predict", "follow")
+        and valid
+        and eff_speed > 1e-6
+        and speed_band == "predict"
     ):
-        lead_dx, lead_dy = speed_range.adaptive_offset(
-            eff_vx, eff_vy, lead_enabled=True
+        plan = fixed_lead_plan(
+            eff_vx,
+            eff_vy,
+            band=speed_band,
+            delay=lead_delay,
         )
-        if lead_dx != 0.0 or lead_dy != 0.0:
-            scale = (
-                active_tracker.adaptive_lead_scale(now_t)
-                if active_tracker is not None and now_t is not None
-                else 1.0
-            )
-            lead_dx *= scale
-            lead_dy *= scale
-            adaptive_lead = (lead_dx, lead_dy)
+        if plan.applied_px > 0.0:
+            adaptive_lead = (plan.dx, plan.dy)
             adaptive_active = True
+            if runtime is not None:
+                runtime.log(
+                    f"移动抛竿固定提前量：{plan.log_text()}。",
+                    detail=True,
+                )
     return adaptive_lead, adaptive_active, speed_blocked
 
 
@@ -2944,624 +2002,6 @@ def _log_steering_move(
         f"距离 {math.hypot(target.x - ret.cx, target.y - ret.cy):.0f}px，"
         f"输入 {move_delta}，倍率 ({servo.gain_x:.2f},{servo.gain_y:.2f})。", detail=True,
     )
-
-
-def _abort_lead_probe_before_release(
-    *,
-    runtime: RuntimeProtocol,
-    active_tracker: CoastalAdaptiveTracker,
-    speed_range: MovingSpeedRange,
-    probe: _LeadProbeState,
-    phase: _AimPhase,
-    ret: CastReticle,
-    adaptive_enabled: bool,
-    now_t: float,
-    aim_started_at: float,
-    aim_deadline: float,
-    audit: _AimAudit | None = None,
-) -> bool:
-    """Roll back an active lead probe before release only when observation is invalid."""
-    probe_aborted_before_release = False
-    early_probe_target = _phase_target(phase)
-    tracked_target = (
-        early_probe_target if isinstance(early_probe_target, _TrackedFish) else None
-    )
-    observation = _observe_lead_motion(probe, tracked_target, now_t)
-    if adaptive_enabled and probe.active:
-        early_probe_reason: str | None = None
-        if observation.identity_changed:
-            early_probe_reason = "identity_changed"
-        elif not observation.valid:
-            early_probe_reason = "tracking_lost"
-        elif tracked_target is not None and tracked_target.turn_detected:
-            early_probe_reason = "target_turned"
-        elif active_tracker.speed_mutation_detected:
-            early_probe_reason = "speed_mutation"
-        elif (
-            observation.motion_valid
-            and observation.speed <= speed_range.direct_max_speed_px_s + 1e-9
-        ):
-            early_probe_reason = "speed_below_direct"
-        if early_probe_reason is not None:
-            if early_probe_reason == "target_turned":
-                active_tracker.mark_cast_dirty("鱼影掉头")
-            else:
-                active_tracker.mark_cast_unknown("提前量探测中目标状态改变")
-            boundary = probe.last_stable
-            runtime.log(
-                "移动抛竿提前量探测：目标状态改变，先停止当前探测，"
-                "保留已测边界，重新对位后再释放。"
-                f"reason={early_probe_reason}, "
-                f"obs_valid={observation.valid}, obs_source={observation.source}, "
-                f"obs_speed={observation.speed:.1f}px/s, obs_samples={observation.sample_count}, "
-                f"vel_samples={observation.vel_samples}, "
-                f"lead_max={speed_range.lead_max_px:.1f}px, "
-                f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                f"offset={probe.offset:.1f}px, last_stable={boundary:.1f}px, "
-                f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-                f"elapsed_ms={max(0.0, now_t - aim_started_at) * 1000.0:.0f}, "
-                f"remaining_ms={max(0.0, aim_deadline - now_t) * 1000.0:.0f}, "
-                f"ret={ret.state}。",
-                detail=True,
-            )
-            _finish_lead_probe(
-                runtime, active_tracker, speed_range, probe, tracked_target,
-                now_t, aim_started_at, aim_deadline,
-                boundary_px=boundary, reason=early_probe_reason,
-                reset_offset=None, reset_probe=True, audit=audit,
-            )
-            probe_aborted_before_release = True
-    return probe_aborted_before_release
-
-
-def _finish_lead_probe(
-    runtime: RuntimeProtocol,
-    active_tracker: CoastalAdaptiveTracker,
-    speed_range: MovingSpeedRange,
-    probe: _LeadProbeState,
-    target: _TrackedFish | None,
-    now_t: float,
-    aim_started_at: float,
-    aim_deadline: float,
-    *,
-    boundary_px: float,
-    reason: str,
-    reset_offset: float | None,
-    reset_probe: bool = False,
-    audit: _AimAudit | None = None,
-) -> None:
-    """Record one finished probe boundary and restore its loop state."""
-    _complete_lead_probe_observed(
-        runtime=runtime,
-        active_tracker=active_tracker,
-        speed_range=speed_range,
-        probe=probe,
-        boundary_px=boundary_px,
-        reason=reason,
-        target=target,
-        now_t=now_t,
-        aim_started_at=aim_started_at,
-        aim_deadline=aim_deadline,
-        frames=probe.frames,
-        steps=probe.steps,
-        audit=audit,
-    )
-    if reset_probe:
-        probe.reset()
-        return
-    probe.active = False
-    if reset_offset is not None:
-        probe.offset = reset_offset
-    probe.frames = 0
-    probe.steps = 0
-    probe.deadline = 0.0
-
-
-def _advance_lead_probe(
-    *,
-    runtime: RuntimeProtocol,
-    active_tracker: CoastalAdaptiveTracker,
-    speed_range: MovingSpeedRange,
-    probe: _LeadProbeState,
-    phase: _AimPhase,
-    ret: CastReticle,
-    adaptive_enabled: bool,
-    prediction_after_first_verification: bool,
-    now_t: float,
-    aim_started_at: float,
-    aim_deadline: float,
-    loop_period_s: float,
-    audit: _AimAudit | None = None,
-) -> tuple[_TrackedFish | None, float]:
-    """Start or advance the moving-target lead probe for one aim-loop frame.
-
-    Returns the current probe target and its speed so steering can build the
-    staged lead from the probed offset before the first verification completes.
-    """
-    probe_target = _phase_target(phase)
-    tracked_target = (
-        probe_target if isinstance(probe_target, _TrackedFish) else None
-    )
-    observation = _observe_lead_motion(probe, tracked_target, now_t)
-
-    def _audit_lead(kind: str, **fields: object) -> None:
-        if audit is None:
-            return
-        try:
-            payload: dict[str, object] = {
-                "kind": kind,
-                "target": _aim_audit_target(tracked_target, now_t=now_t),
-                "observation": {
-                    "valid": observation.valid,
-                    "motion_valid": observation.motion_valid,
-                    "position_ok": observation.position_ok,
-                    "stationary": observation.stationary,
-                    "identity_changed": observation.identity_changed,
-                    "vx": observation.vx,
-                    "vy": observation.vy,
-                    "speed": report_speed,
-                    "source": observation.source,
-                    "sample_count": observation.sample_count,
-                    "vel_samples": observation.vel_samples,
-                },
-                "thresholds": _aim_audit_speed_snapshot(speed_range),
-                "probe": _aim_audit_lead_snapshot(probe),
-                "adaptive_enabled": adaptive_enabled,
-                "prediction_after_first_verification": prediction_after_first_verification,
-                "elapsed_ms": max(0.0, now_t - aim_started_at) * 1000.0,
-                "remaining_ms": max(0.0, aim_deadline - now_t) * 1000.0,
-                "ret": ret.state,
-                "clean": active_tracker.cast_learning_clean,
-                "dirty_reason": active_tracker.cast_learning_reason or None,
-                "attempted": active_tracker.lead_probe_attempted,
-                "completed": active_tracker.lead_probe_completed,
-                "in_progress": active_tracker.lead_probe_in_progress,
-            }
-            payload.update(fields)
-            audit.emit("lead", **payload)
-        except Exception as exc:
-            if _aim_audit_is_stopped(exc):
-                raise
-
-    probe_tracking = observation.valid
-    probe_speed = observation.speed if observation.motion_valid else 0.0
-    report_speed = observation.speed if probe_speed > 0.0 else 0.0
-    lead_probe_candidate = _lead_probe_candidate(
-        active_tracker=active_tracker,
-        speed_range=speed_range,
-        probe=probe,
-        observation=observation,
-        adaptive_enabled=adaptive_enabled,
-        ret_state=ret.state,
-    )
-    if (
-        not lead_probe_candidate
-        and not probe.active
-        and not probe.gate_logged
-        and ret.state == "hit"
-        and not active_tracker.lead_probe_completed
-    ):
-        if not adaptive_enabled:
-            gate_reason = "adaptive_disabled"
-        elif observation.identity_changed:
-            gate_reason = "identity_changed"
-        elif not observation.valid:
-            gate_reason = "no_valid_observation"
-        elif observation.stationary:
-            gate_reason = "stationary_no_motion"
-        elif not observation.motion_valid:
-            gate_reason = "no_motion_sample"
-        elif not active_tracker.cast_learning_clean:
-            gate_reason = "cast_dirty"
-        elif active_tracker.lead_probe_attempted:
-            gate_reason = "already_attempted"
-        else:
-            gate_reason = "gate_blocked"
-        remaining_s = max(0.0, aim_deadline - now_t)
-        frame_estimate_s = max(_CAST_LEAD_PROBE_FRAME_ESTIMATE_S, loop_period_s)
-        probe_budget_s = _CAST_LEAD_PROBE_BUDGET_FRAMES * frame_estimate_s
-        probe_estimate_s = probe_budget_s + _CAST_LEAD_PROBE_RELEASE_MARGIN_S
-        runtime.log(
-            "移动抛竿提前量探测：未启动，"
-            f"reason={gate_reason}, adaptive_enabled={adaptive_enabled}, "
-            f"prediction_after_first_verification={prediction_after_first_verification}, "
-            f"probe_tracking={probe_tracking}, obs_valid={observation.valid}, "
-            f"obs_stationary={observation.stationary}, "
-            f"obs_source={observation.source}, obs_speed={report_speed:.1f}, "
-            f"obs_velocity=({observation.vx:.1f},{observation.vy:.1f}), "
-            f"obs_samples={observation.sample_count}, "
-            f"vel_samples={observation.vel_samples}, "
-            f"speed_px_s={probe_speed:.1f}, "
-            f"allows_probe={speed_range.allows_lead_probe(observation.vx, observation.vy)}, "
-            f"clean={active_tracker.cast_learning_clean}, "
-            f"dirty_reason={active_tracker.cast_learning_reason or 'none'}, "
-            f"attempted={active_tracker.lead_probe_attempted}, "
-            f"lead_max={speed_range.lead_max_px:.1f}px, "
-            f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-            f"lead_known={speed_range.lead_max_known}, "
-            f"lead_band={speed_range.adaptive_band(observation.vx, observation.vy, lead_enabled=True)}, "
-            f"budget_ok={remaining_s >= probe_estimate_s}, "
-            f"remaining_ms={remaining_s * 1000.0:.0f}, "
-            f"estimate_ms={probe_estimate_s * 1000.0:.0f}, "
-            f"frames={_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-            f"steps={_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-            f"positions={_CAST_LEAD_PROBE_BUDGET_POSITIONS}, "
-            f"frame_estimate_ms={frame_estimate_s * 1000.0:.0f}, "
-            f"ret={ret.state}。",
-            detail=True,
-        )
-        _audit_lead(
-            "probe_skip",
-            reason=gate_reason,
-            band=speed_range.adaptive_band(
-                observation.vx, observation.vy, lead_enabled=True
-            ),
-            allows_probe=speed_range.allows_lead_probe(
-                observation.vx, observation.vy
-            ),
-            budget_ok=remaining_s >= probe_estimate_s,
-            budget_ms=probe_budget_s * 1000.0,
-            estimate_ms=probe_estimate_s * 1000.0,
-            frame_estimate_ms=frame_estimate_s * 1000.0,
-            margin_ms=_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0,
-            budget_frames=_CAST_LEAD_PROBE_BUDGET_FRAMES,
-            budget_steps=_CAST_LEAD_PROBE_BUDGET_STEPS,
-            positions=_CAST_LEAD_PROBE_BUDGET_POSITIONS,
-        )
-        probe.gate_logged = True
-    if lead_probe_candidate:
-        (
-            remaining_s,
-            probe_estimate_s,
-            probe_budget_s,
-            frame_estimate_s,
-            budget_short,
-        ) = _lead_probe_budget(now_t, aim_deadline, loop_period_s)
-        if budget_short:
-            if not probe.budget_logged:
-                runtime.log(
-                    "移动抛竿提前量探测：剩余时间不足，自动跳过本次持续学习探测。"
-                    f"reason=budget_short, offset={probe.offset:.1f}px, "
-                    f"lead_max={speed_range.lead_max_px:.1f}px, "
-                    f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                    f"lead_known={speed_range.lead_max_known}, "
-                    f"obs_source={observation.source}, "
-                    f"obs_valid={observation.valid}, "
-                    f"obs_motion_valid={observation.motion_valid}, "
-                    f"obs_position_ok={observation.position_ok}, "
-                    f"obs_stationary={observation.stationary}, "
-                    f"obs_speed={observation.speed:.1f}px/s, "
-                    f"obs_velocity=({observation.vx:.1f},{observation.vy:.1f}), "
-                    f"obs_samples={observation.sample_count}, "
-                    f"vel_samples={observation.vel_samples}, "
-                    f"adaptive_band={speed_range.adaptive_band(observation.vx, observation.vy, lead_enabled=True)}, "
-                    f"budget_short=True, "
-                    f"budget_ms={probe_budget_s * 1000.0:.0f}, "
-                    f"remaining_ms={remaining_s * 1000.0:.0f}, "
-                    f"estimate_ms={probe_estimate_s * 1000.0:.0f}, "
-                    f"margin_ms={_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0:.0f}, "
-                    f"frames={_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                    f"steps={_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-                    f"positions={_CAST_LEAD_PROBE_BUDGET_POSITIONS}, "
-                    f"frame_estimate_ms={frame_estimate_s * 1000.0:.0f}。",
-                    detail=True,
-                )
-                _audit_lead(
-                    "probe_skip",
-                    reason="budget_short",
-                    band=speed_range.adaptive_band(
-                        observation.vx, observation.vy, lead_enabled=True
-                    ),
-                    budget_ok=False,
-                    budget_short=True,
-                    budget_ms=probe_budget_s * 1000.0,
-                    estimate_ms=probe_estimate_s * 1000.0,
-                    frame_estimate_ms=frame_estimate_s * 1000.0,
-                    margin_ms=_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0,
-                    budget_frames=_CAST_LEAD_PROBE_BUDGET_FRAMES,
-                    budget_steps=_CAST_LEAD_PROBE_BUDGET_STEPS,
-                    positions=_CAST_LEAD_PROBE_BUDGET_POSITIONS,
-                )
-                probe.budget_logged = True
-        else:
-            active_tracker.begin_lead_probe()
-            probe.active = True
-            probe.offset = 0.0
-            probe.last_stable = 0.0
-            probe.hit_streak = 0
-            probe.loss_streak = 0
-            probe.settle = 0
-            probe.frames = 0
-            probe.steps = 0
-            # Reserve the release margin before the aim deadline and never
-            # spend more than the worst-case probe budget on the live loop.
-            probe.deadline = min(
-                aim_deadline - _CAST_LEAD_PROBE_RELEASE_MARGIN_S,
-                now_t + probe_budget_s,
-            )
-            runtime.log(
-                "移动抛竿提前量探测：从 0px 开始逐步外移，确认实线稳定边界。"
-                f"reason=start, "
-                f"lead_max={speed_range.lead_max_px:.1f}px, "
-                f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                f"lead_known={speed_range.lead_max_known}, "
-                f"obs_source={observation.source}, "
-                f"obs_valid={observation.valid}, obs_motion_valid={observation.motion_valid}, "
-                f"obs_position_ok={observation.position_ok}, "
-                f"obs_stationary={observation.stationary}, "
-                f"obs_speed={observation.speed:.1f}px/s, "
-                f"obs_velocity=({observation.vx:.1f},{observation.vy:.1f}), "
-                f"obs_samples={observation.sample_count}, "
-                f"vel_samples={observation.vel_samples}, "
-                f"adaptive_band={speed_range.adaptive_band(observation.vx, observation.vy, lead_enabled=True)}, "
-                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                f"frames={_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={_CAST_LEAD_PROBE_BUDGET_STEPS}, "
-                f"positions={_CAST_LEAD_PROBE_BUDGET_POSITIONS}, "
-                f"frame_estimate_ms={frame_estimate_s * 1000.0:.0f}, "
-                f"budget_ms={probe_budget_s * 1000.0:.0f}, "
-                f"estimate_ms={probe_estimate_s * 1000.0:.0f}, "
-                f"margin_ms={_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0:.0f}, "
-                f"deadline_ms={(probe.deadline - now_t) * 1000.0:.0f}, "
-                f"remaining_ms={remaining_s * 1000.0:.0f}, "
-                f"budget_short={budget_short}。",
-                detail=True,
-            )
-            _audit_lead(
-                "probe_start",
-                reason="start",
-                band=speed_range.adaptive_band(
-                    observation.vx, observation.vy, lead_enabled=True
-                ),
-                budget_short=budget_short,
-                budget_ms=probe_budget_s * 1000.0,
-                estimate_ms=probe_estimate_s * 1000.0,
-                frame_estimate_ms=frame_estimate_s * 1000.0,
-                margin_ms=_CAST_LEAD_PROBE_RELEASE_MARGIN_S * 1000.0,
-                deadline_ms=max(0.0, probe.deadline - now_t) * 1000.0,
-                budget_frames=_CAST_LEAD_PROBE_BUDGET_FRAMES,
-                budget_steps=_CAST_LEAD_PROBE_BUDGET_STEPS,
-                positions=_CAST_LEAD_PROBE_BUDGET_POSITIONS,
-            )
-    if probe.active:
-        probe_offset_before = probe.offset
-        probe.frames += 1
-        probe_target_turned = bool(
-            isinstance(probe_target, _TrackedFish)
-            and probe_target.turn_detected
-        )
-        probe_abort_reason: str | None = None
-        if observation.identity_changed:
-            probe_abort_reason = "identity_changed"
-        elif not observation.valid:
-            probe_abort_reason = (
-                "target_turned" if probe_target_turned else "tracking_lost"
-            )
-        elif probe_target_turned:
-            probe_abort_reason = "target_turned"
-        elif active_tracker.speed_mutation_detected:
-            probe_abort_reason = "speed_mutation"
-        elif (
-            observation.motion_valid
-            and observation.speed <= speed_range.direct_max_speed_px_s + 1e-9
-        ):
-            probe_abort_reason = "speed_below_direct"
-        probe_limit_reason: str | None = None
-        if probe_abort_reason is None:
-            if now_t >= probe.deadline:
-                probe_limit_reason = "probe_deadline"
-        if probe_abort_reason is not None:
-            if probe_abort_reason == "target_turned":
-                active_tracker.mark_cast_dirty("鱼影掉头")
-            else:
-                active_tracker.mark_cast_unknown("提前量探测中目标状态改变")
-            runtime.log(
-                "移动抛竿提前量探测：目标状态已改变，停止当前探测，"
-                "重新对位后再释放。"
-                f"reason={probe_abort_reason}, "
-                f"obs_source={observation.source}, obs_speed={observation.speed:.1f}px/s, "
-                f"obs_samples={observation.sample_count}, "
-                f"lead_max={speed_range.lead_max_px:.1f}px, "
-                f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                f"offset={probe.offset:.1f}px, last_stable={probe.last_stable:.1f}px, "
-                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe_offset_before, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                f"ret={ret.state}, frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                detail=True,
-            )
-            _finish_lead_probe(
-                runtime, active_tracker, speed_range, probe, tracked_target,
-                now_t, aim_started_at, aim_deadline,
-                boundary_px=probe.last_stable, reason=probe_abort_reason,
-                reset_offset=None, reset_probe=True, audit=audit,
-            )
-        elif probe_limit_reason is not None:
-            boundary = probe.last_stable
-            runtime.log(
-                "移动抛竿提前量探测中止：探测预算上限，回退到安全提前量。"
-                f"reason={probe_limit_reason}, "
-                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                f"ret={ret.state}, boundary={boundary:.0f}px, "
-                f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                detail=True,
-            )
-            _finish_lead_probe(
-                runtime, active_tracker, speed_range, probe, tracked_target,
-                now_t, aim_started_at, aim_deadline,
-                boundary_px=boundary,
-                reason=probe_limit_reason or "probe_deadline",
-                reset_offset=boundary, audit=audit,
-            )
-        elif ret.state == "hit":
-            probe.loss_streak = 0
-            if probe.settle > 0:
-                probe.settle -= 1
-            else:
-                probe.hit_streak += 1
-                if probe.hit_streak >= _CAST_LEAD_PROBE_CONFIRM_FRAMES:
-                    probe.last_stable = probe.offset
-                    if probe.offset >= MAX_LEAD_PX - 1e-6:
-                        runtime.log(
-                            f"移动抛竿提前量探测：到上限 {MAX_LEAD_PX:.0f}px 仍为实线，"
-                            "使用安全余量后的提前量。"
-                            f"reason=upper_limit, "
-                            f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                            f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                            f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                            detail=True,
-                        )
-                        _finish_lead_probe(
-                            runtime, active_tracker, speed_range, probe,
-                            tracked_target, now_t, aim_started_at,
-                            aim_deadline, boundary_px=MAX_LEAD_PX,
-                            reason="upper_limit", reset_offset=None,
-                            audit=audit,
-                        )
-                    elif probe.steps >= _CAST_LEAD_PROBE_BUDGET_STEPS:
-                        boundary = probe.offset
-                        runtime.log(
-                            "移动抛竿提前量探测中止：探测步数上限，回退到安全提前量。"
-                            f"reason=step_limit, "
-                            f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                            f"ret={ret.state}, boundary={boundary:.0f}px, "
-                            f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                            f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                            detail=True,
-                        )
-                        _finish_lead_probe(
-                            runtime, active_tracker, speed_range, probe,
-                            tracked_target, now_t, aim_started_at,
-                            aim_deadline, boundary_px=boundary,
-                            reason="step_limit", reset_offset=boundary,
-                            audit=audit,
-                        )
-                    elif probe.frames >= _CAST_LEAD_PROBE_BUDGET_FRAMES:
-                        # The post-frame budget check below ends the probe
-                        # at this confirmed stable offset without stepping.
-                        pass
-                    else:
-                        next_offset = min(
-                            MAX_LEAD_PX,
-                            probe.offset + _CAST_LEAD_PROBE_STEP_PX,
-                        )
-                        if observation.motion_valid and observation.speed > 1e-6:
-                            runtime.log(
-                                f"移动抛竿提前量探测：{probe.offset:.0f}px 处实线稳定，"
-                                f"步进到 {next_offset:.0f}px。"
-                                f"reason=stable_step, "
-                                f"obs_source={observation.source}, obs_speed={observation.speed:.1f}px/s, "
-                                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                                f"next_offset={next_offset:.0f}px, "
-                                f"steps={probe.steps + 1}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                                detail=True,
-                            )
-                            _audit_lead(
-                                "probe_step",
-                                reason="stable_step",
-                                offset_px=probe.offset,
-                                next_offset=next_offset,
-                                steps_before=probe.steps,
-                                steps_after=probe.steps + 1,
-                                frames=probe.frames,
-                                hit_streak=probe.hit_streak,
-                            )
-                            probe.offset = next_offset
-                            probe.steps += 1
-                            probe.hit_streak = 0
-                            probe.settle = _CAST_LEAD_PROBE_SETTLE_FRAMES
-                        else:
-                            runtime.log(
-                                "移动抛竿提前量探测：位置稳定但暂无有效运动方向，"
-                                "等待真实位移后再步进。"
-                                f"reason=awaiting_motion, offset={probe.offset:.1f}px, "
-                                f"obs_source={observation.source}, obs_valid={observation.valid}, "
-                                f"obs_speed={observation.speed:.1f}px/s, "
-                                f"obs_samples={observation.sample_count}, "
-                                f"vel_samples={observation.vel_samples}, "
-                                f"lead_max={speed_range.lead_max_px:.1f}px, "
-                                f"lead_boundary={speed_range.lead_boundary_px:.1f}px, "
-                                f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                                detail=True,
-                            )
-                            if audit is not None:
-                                audit.decide(
-                                    "probe_motion_wait",
-                                    (round(probe.offset, 1), observation.source),
-                                    offset_px=probe.offset,
-                                    source=observation.source,
-                                    obs_valid=observation.valid,
-                                    obs_speed=observation.speed,
-                                    obs_samples=observation.sample_count,
-                                    vel_samples=observation.vel_samples,
-                                    frames=probe.frames,
-                                    steps=probe.steps,
-                                )
-                        probe.hit_streak = 0
-        elif ret.state == "miss":
-            probe.hit_streak = 0
-            probe.loss_streak += 1
-            if probe.loss_streak >= _CAST_LEAD_PROBE_STOP_FRAMES:
-                boundary = probe.last_stable
-                runtime.log(
-                    f"移动抛竿提前量探测：实线在 {boundary:.0f}px 附近断开，"
-                    "记录稳定边界并回退到安全提前量。"
-                    f"reason=boundary_break, "
-                    f"obs_source={observation.source}, obs_speed={observation.speed:.1f}px/s, "
-                    f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe_offset_before, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                    f"boundary={boundary:.0f}px, "
-                    f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                    f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                    detail=True,
-                )
-                _finish_lead_probe(
-                    runtime, active_tracker, speed_range, probe,
-                    tracked_target, now_t, aim_started_at, aim_deadline,
-                    boundary_px=boundary, reason="boundary_break",
-                    reset_offset=boundary, audit=audit,
-                )
-        else:
-            runtime.log(
-                f"移动抛竿提前量探测中止：reason=ret_state_{ret.state}, "
-                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe_offset_before, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                f"ret={ret.state}, frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                detail=True,
-            )
-            active_tracker.mark_cast_unknown("提前量探测中落点异常")
-            _finish_lead_probe(
-                runtime, active_tracker, speed_range, probe, tracked_target,
-                now_t, aim_started_at, aim_deadline,
-                boundary_px=probe.last_stable, reason=f"ret_state_{ret.state}",
-                reset_offset=0.0, audit=audit,
-            )
-
-        if (
-            probe.active
-            and probe.frames >= _CAST_LEAD_PROBE_BUDGET_FRAMES
-        ):
-            # The frame budget covers processed probe frames: this check
-            # runs after the budget-th frame so a boundary confirmed on
-            # that frame is preserved, then stops without another step.
-            boundary = probe.last_stable
-            runtime.log(
-                "移动抛竿提前量探测中止：探测预算上限，回退到安全提前量。"
-                f"reason=frame_limit, "
-                f"{_lead_probe_diag(speed_range, probe_target, active_tracker, offset_px=probe.offset, elapsed_s=now_t - aim_started_at, remaining_s=aim_deadline - now_t)}, "
-                f"ret={ret.state}, boundary={boundary:.0f}px, "
-                f"frames={probe.frames}/{_CAST_LEAD_PROBE_BUDGET_FRAMES}, "
-                f"steps={probe.steps}/{_CAST_LEAD_PROBE_BUDGET_STEPS}。",
-                detail=True,
-            )
-            _finish_lead_probe(
-                runtime, active_tracker, speed_range, probe, tracked_target,
-                now_t, aim_started_at, aim_deadline,
-                boundary_px=boundary, reason="frame_limit",
-                reset_offset=boundary, audit=audit,
-            )
-    return probe_target, probe_speed
 
 
 @dataclass(frozen=True)
@@ -3595,19 +2035,13 @@ def _await_cast_response(
     clamped_timeouts: int,
     retry_pixels: Frame | None,
     retry_used: bool,
-    lead_probe_active: bool = False,
 ) -> _CastResponseWaitOutcome:
-    """Wait for the reticle to answer the last steering command and retry or bail when it does not.
-
-    During an active lead probe a reported ``hit`` can still be the previous
-    offset before the step rendered; wait for the reticle response in that case
-    so the next probe frame does not advance on a stale solid-lock reading.
-    """
+    """Wait for the reticle to answer the last steering command and retry or bail when it does not."""
     retry_now = False
     clamp_recorded = False
     response_waiting = (
-        (trace_approach or (lead_probe_active and response.deadline > 0.0))
-        and (ret.state != "hit" or lead_probe_active)
+        trace_approach
+        and ret.state != "hit"
         and servo.awaiting_response(ret, near=response.near)
     )
     if not response_waiting:
@@ -3881,7 +2315,6 @@ def _handle_cast_hit(
     frame: Frame,
     now_t: float,
     aim_deadline: float,
-    aim_started_at: float,
     center_nudges_done: int,
     speed_range: MovingSpeedRange,
     adaptive_enabled: bool,
@@ -3893,7 +2326,6 @@ def _handle_cast_hit(
     trace_approach: bool,
     verify_fish_before_release: bool,
     hit_allowed: bool,
-    probe: _LeadProbeState,
     last_edge_px: float | None,
     last_recheck_reason: str | None,
     last_recheck_extra: str,
@@ -3903,9 +2335,8 @@ def _handle_cast_hit(
     abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
-    probe_aborted_before_release: bool = False,
-    loop_period_s: float = 0.0,
     audit: _AimAudit | None = None,
+    lead_delay: LeadDelaySample | None = None,
 ) -> _CastHitOutcome:
     """Run verified/direct hit handling for this frame and report the loop action."""
     action: Literal["break", "continue", "proceed"] = "proceed"
@@ -3928,9 +2359,6 @@ def _handle_cast_hit(
             "target": _aim_audit_target(cur_target, now_t=now_t),
             "center_nudges_done": center_nudges_done,
             "remaining_ms": max(0.0, aim_deadline - now_t) * 1000.0,
-            "probe_active": bool(probe is not None and probe.active),
-            "probe_offset": probe.offset if probe is not None else None,
-            "lead_probe_aborted": probe_aborted_before_release,
         }
         payload.update(fields)
         key = (
@@ -3944,7 +2372,6 @@ def _handle_cast_hit(
         ret.state == "hit"
         and hit_allowed
         and verify_fish_before_release
-        and not probe_aborted_before_release
     ):
         verified = _handle_verified_hit(
             runtime=runtime,
@@ -3956,7 +2383,6 @@ def _handle_cast_hit(
             center_nudges_done=center_nudges_done,
             speed_range=speed_range,
             adaptive_enabled=adaptive_enabled,
-            adaptive_lead_ready=prediction_after_first_verification,
             speed_wait_logged=speed_wait_logged,
             quality_policy=quality_policy,
             track_coastal_target=track_coastal_target,
@@ -3970,11 +2396,8 @@ def _handle_cast_hit(
             abort_check=abort_check,
             move_fn=move_fn,
             monotonic_fn=monotonic_fn,
-            lead_probe_offset_px=probe.offset,
-            aim_started_at=aim_started_at,
-            probe=probe,
-            loop_period_s=loop_period_s,
             audit=audit,
+            lead_delay=lead_delay,
         )
         if verified.phase is not None:
             phase = verified.phase
@@ -3988,8 +2411,6 @@ def _handle_cast_hit(
             last_recheck_reason = verified.recheck_reason
         if verified.recheck_extra:
             last_recheck_extra = verified.recheck_extra
-        if verified.lead_probe_aborted:
-            probe.reset()
         if (
             verified.verification_attempted
             and verified.action != "break"
@@ -4020,7 +2441,6 @@ def _handle_cast_hit(
         ret.state == "hit"
         and hit_allowed
         and not verify_fish_before_release
-        and not probe_aborted_before_release
     ):
         direct_res = _confirm_direct_hit(
             frame=frame,
@@ -4059,7 +2479,7 @@ def _handle_cast_hit(
             # later catch/early-retract/timeout can train the speed tiers.
             _record_speed_release(
                 runtime, speed_range, active_tracker, tracked, adaptive_enabled,
-                audit=audit,
+                now_t, audit=audit, lead_delay=lead_delay,
             )
             loop_exit = direct_res.exit_state
             action = "break"
@@ -4075,19 +2495,6 @@ def _handle_cast_hit(
                 direct_center_nudge=direct_res.center_nudge_used,
             )
             action = "continue"
-
-    elif (
-        ret.state == "hit"
-        and hit_allowed
-        and probe_aborted_before_release
-    ):
-        _audit_hit(
-            "release_skip",
-            "probe_aborted_before_release",
-            (type(phase).__name__, ret.state),
-            verify_fish_before_release=verify_fish_before_release,
-            adaptive_enabled=adaptive_enabled,
-        )
 
     return _CastHitOutcome(
         action=action,
@@ -4115,7 +2522,6 @@ def _finalize_cast_aim_loop(
     phase: _AimPhase,
     loop_exit: _LoopExit | None,
     speed_range: MovingSpeedRange,
-    probe: _LeadProbeState,
     adaptive_enabled: bool,
     solid_lock_seen: bool,
     last_edge_px: float | None,
@@ -4151,7 +2557,6 @@ def _finalize_cast_aim_loop(
             "target": _aim_audit_target(_phase_target(phase)),
             "center_nudges_done": center_nudges_done,
             "clamped_timeouts": clamped_timeouts,
-            "probe": _aim_audit_lead_snapshot(probe),
             "handle": _aim_audit_handle(
                 adaptive_enabled,
                 verify_fish_before_release,
@@ -4188,13 +2593,11 @@ def _finalize_cast_aim_loop(
                 timeout_target if isinstance(timeout_target, _TrackedFish) else None
             )
             timeout_band = "unknown"
-            if timeout_tracked is not None and timeout_tracked.vel_samples >= 2:
-                timeout_speed = math.hypot(timeout_tracked.vx, timeout_tracked.vy)
-                if math.isfinite(timeout_speed):
-                    timeout_band = speed_range.adaptive_band(
-                        timeout_tracked.vx,
-                        timeout_tracked.vy,
-                        lead_enabled=adaptive_enabled,
+            if timeout_tracked is not None:
+                tvx, tvy, _, tv = _fresh_tracked_velocity(timeout_tracked, now_timeout)
+                if tv:
+                    timeout_band = speed_range.band(
+                        tvx, tvy, lead_enabled=adaptive_enabled
                     )
             timeout_moving = bool(
                 timeout_tracked is not None and timeout_tracked.moving
@@ -4216,14 +2619,6 @@ def _finalize_cast_aim_loop(
                 f"{last_edge_px:.1f}" if last_edge_px is not None else "n/a"
             )
             clamped_streak = int(getattr(phase, "clamped_streak", 0))
-            probe_active = bool(
-                probe.active
-                or getattr(active_tracker, "lead_probe_in_progress", False)
-            )
-            probe_attempted = bool(
-                getattr(active_tracker, "lead_probe_attempted", False)
-            )
-            lead_max_known = bool(getattr(speed_range, "lead_max_known", False))
             remaining_ms = max(0.0, (aim_deadline - now_timeout) * 1000.0)
             elapsed_ms = max(0.0, (now_timeout - aim_started_at) * 1000.0)
             if hit_locked:
@@ -4239,8 +2634,7 @@ def _finalize_cast_aim_loop(
                 f"clamp={timeout_clamped}, clamped_streak={clamped_streak}, "
                 f"clamped_timeouts={clamped_timeouts}, moving={timeout_moving}, "
                 f"no_recenter={center_nudges_done == 0}, "
-                f"probe_active={probe_active}, probe_attempted={probe_attempted}, "
-                f"lead_max_known={lead_max_known}, speed_band={timeout_band}, "
+                f"speed_band={timeout_band}, "
                 f"last_recheck_reason={last_recheck_reason or 'none'}, "
                 f"last_recheck_extra={last_recheck_extra or 'none'}, "
                 f"phase={type(phase).__name__}, "
@@ -4260,9 +2654,6 @@ def _finalize_cast_aim_loop(
                 clamp=timeout_clamped,
                 clamped_streak=clamped_streak,
                 moving=timeout_moving,
-                probe_active=probe_active,
-                probe_attempted=probe_attempted,
-                lead_max_known=lead_max_known,
                 band=timeout_band,
                 last_recheck_reason=last_recheck_reason,
                 remaining_ms=remaining_ms,
@@ -4356,63 +2747,7 @@ def _finish_cast_aim_after_release(
     monotonic_fn: Callable[[], float],
     audit: _AimAudit | None = None,
 ) -> AimResult:
-    """Observe the released cast when learning requires it, then build the final result."""
-    if isinstance(plan, _ReleaseCastNow):
-        observation_required = (
-            active_tracker.release_observation_required
-            or active_tracker.lead_probe_completed
-        )
-        if (
-            adaptive_enabled
-            and observation_required
-            and active_tracker.cast_learning_clean
-            and not runtime.stopped
-        ):
-            obs_target = plan.target
-            if not isinstance(obs_target, _TrackedFish):
-                active_tracker.mark_cast_unknown("释放后目标不可见")
-            else:
-                _observe_release_target(
-                    runtime,
-                    active_tracker=active_tracker,
-                    scan_fish=scan_fish,
-                    obs_target=obs_target,
-                    track_coastal_target=track_coastal_target,
-                    quality_policy=quality_policy,
-                    monotonic_fn=monotonic_fn,
-                )
-
-    if audit is not None:
-        observation_required = bool(
-            active_tracker.release_observation_required
-            or active_tracker.lead_probe_completed
-        )
-        plan_target = getattr(plan, "target", None)
-        if not isinstance(plan_target, _TrackedFish):
-            plan_target = None
-        payload: dict[str, Any] = {
-            "reason": "release_observation",
-            "plan_kind": type(plan).__name__,
-            "release_kind": getattr(plan, "kind", None),
-            "target": _aim_audit_target(plan_target),
-            "adaptive_enabled": adaptive_enabled,
-            "observation_required": observation_required,
-            "observation_done": bool(active_tracker.release_observation_done),
-            "clean": bool(active_tracker.cast_learning_clean),
-            "lead_probe_completed": bool(active_tracker.lead_probe_completed),
-            "clean_reason": getattr(active_tracker, "_speed_learning_reason", None),
-            "band": (
-                active_tracker.moving_speed_range.band(
-                    plan_target.vx,
-                    plan_target.vy,
-                    lead_enabled=adaptive_enabled,
-                )
-                if plan_target is not None
-                else "unknown"
-            ),
-        }
-        audit.emit("release_observation", **payload)
-
+    """Build the final aim result after the cast release plan was executed."""
     if isinstance(plan, _ReleaseStamina):
         return AimResult("stamina", plan.frame, None)
     if isinstance(plan, _ReleaseStopped) or runtime.stopped:
@@ -4539,51 +2874,6 @@ def _update_aiming_hud(
     )
 
 
-def _resolve_probe_steering_lead(
-    phase: _AimPhase,
-    *,
-    probe: _LeadProbeState,
-    probe_speed: float,
-    verify_fish_before_release: bool,
-    adaptive_enabled: bool,
-    speed_range: MovingSpeedRange,
-    active_tracker: CoastalAdaptiveTracker,
-    now_t: float,
-    prediction_after_first_verification: bool,
-) -> tuple[tuple[float, float], bool, bool]:
-    """Choose the steering lead, letting an active probe supply its offset."""
-    adaptive_lead, adaptive_active, speed_blocked = (
-        _resolve_adaptive_steering_lead(
-            phase,
-            verify_fish_before_release=verify_fish_before_release,
-            adaptive_enabled=adaptive_enabled,
-            speed_range=speed_range,
-            active_tracker=active_tracker,
-            now_t=now_t,
-            observed_vx=probe.obs_vx if probe.obs_motion_valid else None,
-            observed_vy=probe.obs_vy if probe.obs_motion_valid else None,
-            observed_speed=probe.obs_speed if probe.obs_motion_valid else None,
-        )
-    )
-    if probe.active and probe.obs_motion_valid and probe_speed > 1e-6:
-        lead_direction_speed = math.hypot(probe.obs_vx, probe.obs_vy)
-        if lead_direction_speed > 1e-6:
-            adaptive_lead = (
-                probe.obs_vx / lead_direction_speed * probe.offset,
-                probe.obs_vy / lead_direction_speed * probe.offset,
-            )
-        adaptive_active = True
-    elif probe.active:
-        adaptive_lead = (0.0, 0.0)
-        adaptive_active = True
-    if not prediction_after_first_verification and not probe.active:
-        # Keep adaptive micro-probe suppression, but do not move the
-        # reticle ahead of the fish before the first verification
-        # except while the continuous lead probe is actively stepping.
-        adaptive_lead = (0.0, 0.0)
-    return adaptive_lead, adaptive_active, speed_blocked
-
-
 def _aim_and_cast_reticle_v2_core(
     runtime: RuntimeProtocol,
     adapter: ForegroundInputProtocol,
@@ -4618,7 +2908,7 @@ def _aim_and_cast_reticle_v2_core(
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
     - While holding LMB, the camera locks in place and mouse deltas move the 2D cast reticle.
-    - With predictive lead enabled, uses live fish velocity to lead the target by up to 42 px.
+    - With predictive lead enabled, uses the measured capture-to-decision delay for a fixed feed-forward lead (capped at 46 px).
     - Coastal patrol rechecks a solid ring before release, nudges once toward a visible
       off-center fish and rechecks again. A persistent solid ring can still confirm a
       fish hidden by its glow.
@@ -4687,11 +2977,9 @@ def _aim_and_cast_reticle_v2_core(
     cached_ocean: Frame | None = None
     missing_ret_streak = 0
     center_nudges_done = 0
-    probe = _LeadProbeState()
-    speed_range.begin_cast_lead_observation()
-    # Predictive lead is a second-verification tool: the first aim and first
-    # pre-release check stay direct.  Only after that check has been attempted
-    # and did not finish the cast may steering add the learned lead/probe.
+    # Fixed feed-forward lead is a second-verification tool: the first aim and
+    # first pre-release check stay direct.  Only after that check has been
+    # attempted and did not finish the cast may steering add the fixed lead.
     prediction_after_first_verification = False
 
     def _detect_reticle(img: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
@@ -4734,9 +3022,9 @@ def _aim_and_cast_reticle_v2_core(
         last_edge_px: float | None = None
         last_recheck_reason: str | None = None
         last_recheck_extra = ""
-        last_loop_at = aim_started_at
-        loop_period_s = 0.0
-        probe.budget_logged = False
+        lead_delay_sampler = FixedLeadDelaySampler()
+        lead_delay_sample = LeadDelaySample.unavailable()
+        lead_frame_started_at = aim_started_at
 
         def _audit_interval_state(
             ret: CastReticle | None, now_t: float
@@ -4750,11 +3038,10 @@ def _aim_and_cast_reticle_v2_core(
                 valid_speed = False
                 band = "unknown"
                 if tracked is not None:
-                    speed = math.hypot(tracked.vx, tracked.vy)
-                    if tracked.vel_samples >= 2 and math.isfinite(speed):
-                        valid_speed = True
-                        band = speed_range.adaptive_band(
-                            tracked.vx, tracked.vy, lead_enabled=adaptive_enabled
+                    tvx, tvy, speed, valid_speed = _fresh_tracked_velocity(tracked, now_t)
+                    if valid_speed:
+                        band = speed_range.band(
+                            tvx, tvy, lead_enabled=adaptive_enabled
                         )
                 line = (
                     "unknown"
@@ -4774,8 +3061,6 @@ def _aim_and_cast_reticle_v2_core(
                     line,
                     id(tracked.identity) if tracked is not None else None,
                     valid_speed,
-                    bool(probe.active),
-                    round(probe.offset, 1),
                     bool(prediction_after_first_verification),
                     bool(settling),
                     bool(direct_pending),
@@ -4806,7 +3091,6 @@ def _aim_and_cast_reticle_v2_core(
                         ),
                         "clamped_streak": int(getattr(phase, "clamped_streak", 0)),
                     },
-                    "probe": _aim_audit_lead_snapshot(probe),
                     "prediction": {
                         "adaptive_enabled": bool(adaptive_enabled),
                         "verify": bool(verify_fish_before_release),
@@ -4821,9 +3105,6 @@ def _aim_and_cast_reticle_v2_core(
                         "lead_enabled": bool(
                             adaptive_enabled and prediction_after_first_verification
                         ),
-                        "lead_max_known": bool(speed_range.lead_max_known),
-                        "lead_max": speed_range.lead_max_px,
-                        "lead_boundary": speed_range.lead_boundary_px,
                     },
                     "speed": {
                         "valid": valid_speed,
@@ -4864,10 +3145,9 @@ def _aim_and_cast_reticle_v2_core(
 
         while task_time.monotonic() < aim_deadline and not runtime.stopped:
             adapter.check()
+            lead_frame_started_at = task_time.monotonic()
             frame = runtime.capture()
             now_t = task_time.monotonic()
-            loop_period_s = max(0.0, now_t - last_loop_at)
-            last_loop_at = now_t
             evidence.last_frame = frame
             evidence.last_aim_frame = frame
 
@@ -4952,7 +3232,6 @@ def _aim_and_cast_reticle_v2_core(
                 clamped_timeouts=clamped_timeouts,
                 retry_pixels=retry_pixels,
                 retry_used=retry_used,
-                lead_probe_active=probe.active,
             )
             phase = response_wait.phase
             response_retries = response_wait.response_retries
@@ -4995,23 +3274,6 @@ def _aim_and_cast_reticle_v2_core(
             # Gate incidental gold-target hits before the final release check.
             hit_allowed = _is_hit_allowed(cur_target, ret, quality_policy)
 
-            # A lead probe steers the reticle away from the fish.  If the fish
-            # changes state while that probe is still running, stop the probe
-            # and keep the boundary measured so far before this release
-            # decision; a failed probe never masquerades as a measured zero.
-            # The frame must not release: the reticle is still offset.
-            probe_aborted_before_release = _abort_lead_probe_before_release(
-                runtime=runtime,
-                active_tracker=active_tracker,
-                speed_range=speed_range,
-                probe=probe,
-                phase=phase,
-                ret=ret,
-                adaptive_enabled=adaptive_enabled,
-                now_t=now_t,
-                aim_started_at=aim_started_at,
-                aim_deadline=aim_deadline,
-            )
             if ret.state == "hit" and hit_allowed:
                 solid_lock_seen = True
             if ret.state == "hit":
@@ -5027,7 +3289,6 @@ def _aim_and_cast_reticle_v2_core(
                 frame=frame,
                 now_t=now_t,
                 aim_deadline=aim_deadline,
-                aim_started_at=aim_started_at,
                 center_nudges_done=center_nudges_done,
                 speed_range=speed_range,
                 adaptive_enabled=adaptive_enabled,
@@ -5039,7 +3300,6 @@ def _aim_and_cast_reticle_v2_core(
                 trace_approach=trace_approach,
                 verify_fish_before_release=verify_fish_before_release,
                 hit_allowed=hit_allowed,
-                probe=probe,
                 last_edge_px=last_edge_px,
                 last_recheck_reason=last_recheck_reason,
                 last_recheck_extra=last_recheck_extra,
@@ -5049,9 +3309,8 @@ def _aim_and_cast_reticle_v2_core(
                 abort_check=abort_check,
                 move_fn=relative_camera,
                 monotonic_fn=task_time.monotonic,
-                probe_aborted_before_release=probe_aborted_before_release,
-                loop_period_s=loop_period_s,
                 audit=audit,
+                lead_delay=lead_delay_sample,
             )
             phase = hit_outcome.phase
             ret = hit_outcome.ret
@@ -5090,31 +3349,25 @@ def _aim_and_cast_reticle_v2_core(
                 loop_exit = refresh_outcome.loop_exit
                 break
 
-            probe_target, probe_speed = _advance_lead_probe(
-                runtime=runtime,
-                active_tracker=active_tracker,
-                speed_range=speed_range,
-                probe=probe,
-                phase=phase,
-                ret=ret,
-                adaptive_enabled=adaptive_enabled,
-                prediction_after_first_verification=prediction_after_first_verification,
-                now_t=now_t,
-                aim_started_at=aim_started_at,
-                aim_deadline=aim_deadline,
-                loop_period_s=loop_period_s,
+            # Existing aim-frame path timing: frame request -> capture ->
+            # reticle detection -> target refresh -> steering decision.  This
+            # is the measured perception latency for the fixed lead, smoothed
+            # by the sampler; an empty/invalid sample produces no lead.
+            lead_delay_sample = lead_delay_sampler.observe(
+                task_time.monotonic() - lead_frame_started_at,
+                source=FIXED_LEAD_DELAY_SOURCE,
             )
+
             adaptive_lead, adaptive_active, speed_blocked = (
-                _resolve_probe_steering_lead(
+                _resolve_adaptive_steering_lead(
                     phase,
-                    probe=probe,
-                    probe_speed=probe_speed,
                     verify_fish_before_release=verify_fish_before_release,
                     adaptive_enabled=adaptive_enabled,
                     speed_range=speed_range,
                     active_tracker=active_tracker,
                     now_t=now_t,
-                    prediction_after_first_verification=prediction_after_first_verification,
+                    runtime=runtime,
+                    lead_delay=lead_delay_sample,
                 )
             )
 
@@ -5171,7 +3424,7 @@ def _aim_and_cast_reticle_v2_core(
                 runtime.controller, ret, move_delta[0], move_delta[1], move_fn=relative_camera,
                 between_chunks=(lambda: runtime.sleep(_CAST_CHUNK_GAP_S)) if step_outcome.direct else None,
             )
-            if trace_approach or probe.active:
+            if trace_approach:
                 response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=near_correction)
             settling = step_outcome.direct
             runtime.sleep(_CAST_DIRECT_SETTLE_S if settling else _CAST_AIM_STEP_SETTLE_S)
@@ -5184,7 +3437,6 @@ def _aim_and_cast_reticle_v2_core(
             phase=phase,
             loop_exit=loop_exit,
             speed_range=speed_range,
-            probe=probe,
             adaptive_enabled=adaptive_enabled,
             solid_lock_seen=solid_lock_seen,
             last_edge_px=last_edge_px,
@@ -5216,7 +3468,6 @@ def _aim_and_cast_reticle_v2_core(
                     "plan_kind": audit_plan_kind,
                     "phase": type(phase).__name__,
                     "target": _aim_audit_target(_phase_target(phase)),
-                    "probe": _aim_audit_lead_snapshot(probe),
                     "center_nudges_done": center_nudges_done,
                     "elapsed_ms": max(
                         0.0, task_time.monotonic() - audit.created_monotonic
@@ -5774,30 +4025,9 @@ def aim_and_cast_reticle_v2(
                         if initial_speed
                         else None
                     ),
-                    "lead_updated": (
-                        (
-                            final_speed.get("lead_max"),
-                            final_speed.get("lead_boundary"),
-                        )
-                        != (
-                            initial_speed.get("lead_max"),
-                            initial_speed.get("lead_boundary"),
-                        )
-                        if initial_speed
-                        else None
-                    ),
                     "learning": {
                         "clean": getattr(active_tracker, "cast_learning_clean", None),
                         "reason": getattr(active_tracker, "cast_learning_reason", None),
-                        "lead_probe_attempted": getattr(
-                            active_tracker, "lead_probe_attempted", None
-                        ),
-                        "lead_probe_completed": getattr(
-                            active_tracker, "lead_probe_completed", None
-                        ),
-                        "release_observation_done": getattr(
-                            active_tracker, "release_observation_done", None
-                        ),
                     },
                     "result": (
                         None

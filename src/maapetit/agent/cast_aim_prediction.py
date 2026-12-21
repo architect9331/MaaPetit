@@ -7,7 +7,9 @@ from cast outcomes:
 * ``direct_max_speed_px_s`` (<=): the reticle may be released directly without
   any screen-space lead;
 * ``predict_max_speed_px_s`` (<=, and only when the separate lead switch is on):
-  the reticle may lead the target by a bounded amount derived from the range;
+  the reticle may lead the target by the fixed feed-forward amount from
+  ``cast_aim_fixed_lead``: ``min(MAX_LEAD_PX, speed * measured_delay_s * 1.5)``.
+  The delay is measured on the live aim frame path, never learned here;
 * faster than both (or the switch is off): keep aiming/following the shadow at
   its current position and wait until a fresh measurement slows down.
 
@@ -56,25 +58,13 @@ SPEED_CONTINUOUS_WEIGHT_POWER = 4.0
 # Keep the three most recent failure speeds for diagnostics and old-cache
 # compatibility only; threshold updates no longer wait for this list to fill.
 SPEED_RECENT_SAMPLE_LIMIT = 3
-MAX_LEAD_S = 0.36
-MAX_LEAD_PX = 46.0
-# Continuous lead learning keeps a short rolling record of real probed
-# solid-lock boundaries.  The legacy cache fields stay authoritative; these
-# extra fields are optional so older speed files still load unchanged.
-LEAD_BOUNDARY_SAMPLES_MAX = 8
-# The adaptive lead uses a physical delay estimate instead of the legacy
-# gap-derived value.  The first tier keeps a narrow learning range so this
-# delay remains a stable per-machine scale.
-LEAD_BASE_TIME_S = 0.30
-LEAD_MIN_TIME_S = 0.20
-LEAD_MAX_TIME_S = 0.50
-LEAD_MAX_USABLE_RATIO = 0.85
-# Before the first real boundary is measured, keep a conservative quarter of
-# the largest usable lead so a narrow solid-lock radius is not over-driven.
-LEAD_UNKNOWN_FALLBACK_RATIO = 0.25
+# Speed-tier learning only.  Lead computation lives in ``cast_aim_fixed_lead``;
+# legacy lead_* keys in old speed caches are ignored when loading.
 _EPS = 1e-6
 SPEED_CACHE_VERSION = 1
 SpeedBand = Literal["unknown", "direct", "predict", "follow"]
+
+
 LEARNING_AUDIT_PREFIX = "[audit][learn] "
 AuditSink = Callable[[str, Mapping[str, object]], None]
 _AUDIT_SID = uuid4().hex[:8]
@@ -137,19 +127,8 @@ class MovingSpeedRange:
     direct_floor_px_s: float = MIN_SPEED_RANGE_PX_S
     predict_floor_px_s: float = MIN_SPEED_RANGE_PX_S
     # The direct release threshold is intentionally kept near its per-view
-    # starting value.  It is the reference for the per-machine delay estimate.
+    # starting value and caps direct-ceiling promotions.
     reference_direct_px_s: float = INITIAL_DIRECT_SPEED_MAX_PX_S
-    # Maximum reliable screen lead for this view/direction.  Zero means it has
-    # not been measured yet; a probe is then required before predictive casts.
-    lead_max_px: float = 0.0
-    lead_boundary_px: float = 0.0
-    # Continuous lead-learning evidence.  A boundary sample is only appended
-    # from a real solid-lock break/step observation, never from a synthetic
-    # default velocity or another target's history.
-    lead_boundary_samples: list[float] = field(default_factory=list)
-    lead_continuous_updates: int = 0
-    lead_last_source: str = ""
-    lead_last_speed_px_s: float | None = None
 
     def __post_init__(self) -> None:
         self.direct_floor_px_s = max(
@@ -188,35 +167,11 @@ class MovingSpeedRange:
         if not math.isfinite(reference) or reference <= 0.0:
             reference = self.direct_max_speed_px_s
         self.reference_direct_px_s = max(MIN_SPEED_RANGE_PX_S, reference)
-        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(self.lead_boundary_px)))
-        self.lead_max_px = max(0.0, min(MAX_LEAD_PX, float(self.lead_max_px)))
-        if self.lead_boundary_px > 0.0:
-            self.lead_max_px = min(self.lead_max_px, self.lead_boundary_px)
-        cleaned = [
-            round(float(item), 4)
-            for item in self.lead_boundary_samples
-            if isinstance(item, (int, float))
-            and math.isfinite(item)
-            and 0.0 < float(item) <= MAX_LEAD_PX
-        ]
-        self.lead_boundary_samples = cleaned[-LEAD_BOUNDARY_SAMPLES_MAX:]
-        self.lead_continuous_updates = max(0, int(self.lead_continuous_updates))
-        self.lead_last_source = str(self.lead_last_source)[:64]
-        if self.lead_last_speed_px_s is not None and not math.isfinite(
-            float(self.lead_last_speed_px_s)
-        ):
-            self.lead_last_speed_px_s = None
-        # A restored state may carry an old predictive ceiling next to an
-        # already-measured lead.  The lead is authoritative, so mirror it now.
-        self._sync_predict_track()
-        # Transient per-cast flag: a real boundary observed in this cast must
-        # survive its dirty-rollback, while an old cumulative counter must not
-        # disable rollback for every later cast.
-        self._lead_observed_this_cast = False
+        self.predict_max_speed_px_s = self._clamp_predict_ceiling(
+            self.predict_max_speed_px_s
+        )
         # Optional structured-audit callback (non-persisted runtime state).
         self._audit_sink: AuditSink | None = None
-        self._audit_offset_key: tuple[object, ...] | None = None
-        self._audit_offset_at = 0.0
 
     def bind_audit_sink(self, sink: AuditSink | None) -> None:
         """Attach or clear the runtime learning-audit callback."""
@@ -239,11 +194,6 @@ class MovingSpeedRange:
             "direct_floor": self.direct_floor_px_s,
             "predict_floor": self.predict_floor_px_s,
             "reference": self.reference_direct_px_s,
-            "lead_max": self.lead_max_px,
-            "lead_boundary": self.lead_boundary_px,
-            "lead_samples": len(self.lead_boundary_samples),
-            "lead_updates": self.lead_continuous_updates,
-            "lead_time": self.lead_time_s,
             "direct_updates": self.direct_updates,
             "predict_updates": self.predict_updates,
             "direct_accepted": self.direct_accepted,
@@ -314,13 +264,6 @@ class MovingSpeedRange:
             )
             return self.direct_max_speed_px_s >= cap - _EPS
         if band == "predict":
-            if self.predict_ceiling_px_s >= SPEED_HARD_MAX_PX_S - _EPS:
-                return True
-            if self.lead_max_known:
-                cap = MAX_LEAD_PX
-                if self.lead_boundary_px > 0.0:
-                    cap = min(cap, self.lead_boundary_px)
-                return self.lead_max_px >= cap - _EPS
             return self.predict_max_speed_px_s >= SPEED_HARD_MAX_PX_S - _EPS
         return False
 
@@ -328,56 +271,10 @@ class MovingSpeedRange:
     def predict_ceiling_px_s(self) -> float:
         """Authoritative predictive speed ceiling for steering and learning.
 
-        Once a lead ceiling has been measured it is the single source of truth:
-        the largest speed whose required screen lead still fits inside
-        ``lead_max_px``.  Until then the learnable ``predict_max_speed_px_s``
-        prior stands in.  The legacy ``predict_max_speed_px_s`` field mirrors
-        this property whenever the lead ceiling is known.
+        The learned predictive speed tier is the authoritative predictive
+        ceiling; fixed lead never consumes learned lead fields.
         """
-        if self.lead_max_known:
-            ceiling = self.direct_max_speed_px_s + self.lead_max_px / self.lead_time_s
-            return min(SPEED_HARD_MAX_PX_S, ceiling)
         return self.predict_max_speed_px_s
-
-    @property
-    def probe_max_speed_px_s(self) -> float:
-        """Upper bound of the first-probe window while no lead is known yet.
-
-        A probe measures how much screen lead the reticle can hold, so it is
-        worth running up to the fastest speed a full, usable lead could
-        release.  Faster fish stay in follow and never open a probe that could
-        not yield a releasable ceiling.  This keeps the initial window
-        independent of a learned predictive prior that may have collapsed to
-        only a few px/s above the direct tier.
-        """
-        usable_lead = MAX_LEAD_PX * LEAD_MAX_USABLE_RATIO
-        return min(
-            SPEED_HARD_MAX_PX_S,
-            self.direct_max_speed_px_s + usable_lead / self.lead_time_s,
-        )
-
-    @property
-    def max_speed_px_s(self) -> float:
-        """Compatibility alias: the absolute ceiling when lead is enabled."""
-        return self.predict_ceiling_px_s
-
-    def allows_lead_probe(
-        self, vx: float, vy: float, *, lead_enabled: bool = True
-    ) -> bool:
-        """Whether a valid velocity may start the initial lead probe.
-
-        The active probe already requires multi-frame confirmation of a real
-        solid-lock break.  Once a boundary is known, later casts learn through
-        real catch/miss outcomes instead of probing and interrupting every
-        predictive-tier fish; direct-tier fish need no lead and follow-tier
-        fish stay release-gated.
-        """
-        if not lead_enabled or self.lead_max_known:
-            return False
-        speed = self._speed(vx, vy)
-        if speed is None or speed <= self.direct_max_speed_px_s + _EPS:
-            return False
-        return speed <= self.probe_max_speed_px_s + _EPS
 
     def band(self, vx: float, vy: float, *, lead_enabled: bool) -> SpeedBand:
         """Classify a fresh measurement into direct / predict / follow."""
@@ -390,18 +287,6 @@ class MovingSpeedRange:
             return "predict"
         return "follow"
 
-    @property
-    def lead_max_known(self) -> bool:
-        return self.lead_max_px > _EPS
-
-    @property
-    def lead_time_s(self) -> float:
-        """Per-machine lead delay estimate, kept near the direct tier's value."""
-        reference = max(MIN_SPEED_RANGE_PX_S, float(self.reference_direct_px_s))
-        current = max(MIN_SPEED_RANGE_PX_S, float(self.direct_max_speed_px_s))
-        raw = LEAD_BASE_TIME_S * reference / current
-        return min(LEAD_MAX_TIME_S, max(LEAD_MIN_TIME_S, raw))
-
     def _clamp_predict_ceiling(
         self, ceiling: float, *, apply_floor: bool = True
     ) -> float:
@@ -412,325 +297,8 @@ class MovingSpeedRange:
             min(SPEED_HARD_MAX_PX_S, max(floor, float(ceiling))), 4
         )
 
-    def _sync_predict_track(self) -> None:
-        """Mirror the authoritative predictive ceiling into the legacy field."""
-        self.predict_max_speed_px_s = self._clamp_predict_ceiling(
-            self.predict_ceiling_px_s
-        )
-
     def _set_predict_ceiling(self, ceiling: float) -> None:
-        """Write the authoritative predictive ceiling to whichever track owns it.
-
-        With a measured lead the ceiling is converted back into ``lead_max_px``
-        so steering, learning and the legacy speed field cannot drift apart.
-        The learning floor still bounds the mirrored prior, but a measured lead
-        smaller than that floor is not silently widened by a failed cast.
-        """
-        if self.lead_max_known:
-            ceiling = self._clamp_predict_ceiling(ceiling, apply_floor=False)
-            max_lead = MAX_LEAD_PX
-            if self.lead_boundary_px > 0.0:
-                max_lead = min(max_lead, self.lead_boundary_px)
-            lead = (ceiling - self.direct_max_speed_px_s) * self.lead_time_s
-            self.lead_max_px = round(max(0.0, min(max_lead, lead)), 4)
-            self._sync_predict_track()
-            return
         self.predict_max_speed_px_s = self._clamp_predict_ceiling(ceiling)
-
-    def adaptive_band(
-        self, vx: float, vy: float, *, lead_enabled: bool
-    ) -> SpeedBand:
-        """Classify with the measured lead ceiling when it is available.
-
-        Until the first lead ceiling is measured, speeds inside the probe
-        window (``direct < speed <= probe_max``) count as predictive so a
-        medium-speed fish reaches verification and can open the probe.  The
-        narrow learned prior must not park those fish in follow: follow never
-        spends a release attempt or a probe, so the ceiling would never be
-        measured.  Speeds above the usable full-lead range still follow.
-        """
-        speed = self._speed(vx, vy)
-        if speed is None:
-            return self.band(vx, vy, lead_enabled=lead_enabled)
-        if speed <= self.direct_max_speed_px_s + _EPS:
-            # Direct-tier fish need no lead; keep their real release band.
-            return self.band(vx, vy, lead_enabled=lead_enabled)
-        if (
-            lead_enabled
-            and not self.lead_max_known
-            and speed <= self.probe_max_speed_px_s + _EPS
-        ):
-            return "predict"
-        return self.band(vx, vy, lead_enabled=lead_enabled)
-
-    def adaptive_offset(
-        self, vx: float, vy: float, *, lead_enabled: bool = True
-    ) -> tuple[float, float]:
-        """Lead from ``(speed - direct) * delay``, bounded by the probed max.
-
-        While a fish is only followable (required lead above the measured
-        ceiling), keep half of the maximum lead on the reticle so it remains
-        ahead without chasing a target that is still too fast to release.
-        """
-        speed = self._speed(vx, vy)
-        if not lead_enabled or speed is None or speed <= self.direct_max_speed_px_s + _EPS:
-            reason = "lead_off" if not lead_enabled else ("no_speed" if speed is None else "direct")
-            self._audit_adaptive_offset(
-                vx, vy, speed, reason, 0.0, 0.0, 0.0, 0.0, 0.0, False
-            )
-            return 0.0, 0.0
-        required = max(0.0, speed - self.direct_max_speed_px_s) * self.lead_time_s
-        known = self.lead_max_known
-        if known:
-            distance = min(self.lead_max_px, required)
-            cap = self.lead_max_px
-        else:
-            # Unknown-boundary fallback: stay far below the full usable lead
-            # until a real solid-lock boundary is measured, so a narrow lock
-            # radius view is not pushed straight through the reticle limit.
-            cap = (
-                MAX_LEAD_PX
-                * LEAD_MAX_USABLE_RATIO
-                * LEAD_UNKNOWN_FALLBACK_RATIO
-            )
-            distance = min(cap, required)
-        capped = required > cap + _EPS
-        if capped:
-            distance = cap * 0.5
-        if distance <= _EPS:
-            self._audit_adaptive_offset(
-                vx, vy, speed, "zero", required, cap, 0.0, 0.0, 0.0, capped
-            )
-            return 0.0, 0.0
-        dx, dy = vx / speed * distance, vy / speed * distance
-        self._audit_adaptive_offset(
-            vx,
-            vy,
-            speed,
-            "known" if known else "unknown_fallback",
-            required,
-            cap,
-            distance,
-            dx,
-            dy,
-            capped,
-        )
-        return dx, dy
-
-    def _audit_adaptive_offset(
-        self,
-        vx: float,
-        vy: float,
-        speed: float | None,
-        reason: str,
-        required: float,
-        cap: float,
-        distance: float,
-        dx: float,
-        dy: float,
-        capped: bool,
-    ) -> None:
-        """Emit a throttled structured lead-branch audit (branch changes at once)."""
-        if self._audit_sink is None:
-            return
-        key = (reason, bool(capped), round(cap, 2), round(self.direct_max_speed_px_s, 2))
-        now = wall_time.monotonic()
-        periodic = reason in ("known", "unknown_fallback")
-        if key == self._audit_offset_key and (
-            not periodic or now - self._audit_offset_at < 5.0
-        ):
-            return
-        self._audit_offset_key = key
-        self._audit_offset_at = now
-        self._emit_audit(
-            "lead",
-            act="offset",
-            reason=reason,
-            capped=bool(capped),
-            speed=speed if speed is not None else 0.0,
-            vx=vx if speed is not None else 0.0,
-            vy=vy if speed is not None else 0.0,
-            required=required,
-            cap=cap,
-            distance=distance,
-            dx=dx,
-            dy=dy,
-            lead_known=self.lead_max_known,
-            lead_max=self.lead_max_px,
-            lead_boundary=self.lead_boundary_px,
-            direct=self.direct_max_speed_px_s,
-            predict=self.predict_ceiling_px_s,
-        )
-
-    def _lead_max_tightened(self) -> bool:
-        """Whether a learned failure lowered lead_max below boundary*ratio."""
-        return (
-            self.lead_max_known
-            and self.lead_boundary_px > 0.0
-            and self.lead_max_px
-            < self.lead_boundary_px * LEAD_MAX_USABLE_RATIO - 1e-4
-        )
-
-    def begin_cast_lead_observation(self) -> None:
-        """Reset the transient per-cast real-boundary marker."""
-        self._lead_observed_this_cast = False
-
-    def apply_probed_lead_max(self, boundary_px: float) -> None:
-        """Record a measured solid-lock boundary with a small safety margin.
-
-        A tightened success ceiling already learned from failures is preserved
-        instead of being overwritten by the raw boundary ratio.
-        """
-        tightened = self._lead_max_tightened()
-        previous_max = self.lead_max_px
-        before_boundary = self.lead_boundary_px
-        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(boundary_px)))
-        measured_max = round(
-            min(MAX_LEAD_PX, self.lead_boundary_px * LEAD_MAX_USABLE_RATIO), 4
-        )
-        if tightened:
-            self.lead_max_px = min(measured_max, previous_max)
-        else:
-            self.lead_max_px = measured_max
-        self._sync_predict_track()
-        self._emit_audit(
-            "lead",
-            act="probed_apply",
-            boundary_px=boundary_px,
-            measured_max=measured_max,
-            tightened=bool(tightened),
-            before_lead_max=previous_max,
-            before_boundary=before_boundary,
-            after_lead_max=self.lead_max_px,
-            after_boundary=self.lead_boundary_px,
-            predict=self.predict_ceiling_px_s,
-        )
-
-    def observe_lead_boundary(
-        self,
-        boundary_px: float,
-        *,
-        source: str = "probe",
-        speed_px_s: float | None = None,
-        prior_boundary_px: float | None = None,
-    ) -> tuple[float, float]:
-        """Continuously fold one real probed boundary into the learned state.
-
-        Returns the ``(lead_max_px, lead_boundary_px)`` values from before the
-        update so callers can log the exact before/after transition.  The
-        legacy ``apply_probed_lead_max`` remains an immediate overwrite for
-        compatibility; this method keeps a rolling real-observation average
-        and records enough source metadata for later threshold tuning.
-        """
-        before = (self.lead_max_px, self.lead_boundary_px)
-        tightened = self._lead_max_tightened()
-        previous_max = self.lead_max_px
-        value = float(boundary_px)
-        if not math.isfinite(value) or value <= 0.0:
-            self._emit_audit(
-                "lead",
-                act="boundary",
-                source=source,
-                reason="invalid_boundary",
-                boundary_px=value,
-                before_lead_max=before[0],
-                before_boundary=before[1],
-                after_lead_max=self.lead_max_px,
-                after_boundary=self.lead_boundary_px,
-            )
-            return before
-        value = min(MAX_LEAD_PX, value)
-        samples = list(self.lead_boundary_samples)
-        prior = (
-            self.lead_boundary_px
-            if prior_boundary_px is None
-            else float(prior_boundary_px)
-        )
-        if (
-            not samples
-            and math.isfinite(prior)
-            and prior > 0.0
-            and abs(min(MAX_LEAD_PX, prior) - value) > 1e-4
-        ):
-            samples.append(round(min(MAX_LEAD_PX, prior), 4))
-        samples.append(round(value, 4))
-        samples = samples[-LEAD_BOUNDARY_SAMPLES_MAX:]
-        mean = sum(samples) / len(samples)
-        self.lead_boundary_samples = samples
-        self.lead_boundary_px = round(max(0.0, min(MAX_LEAD_PX, mean)), 4)
-        measured_max = round(
-            min(MAX_LEAD_PX, self.lead_boundary_px * LEAD_MAX_USABLE_RATIO), 4
-        )
-        if tightened:
-            self.lead_max_px = min(measured_max, previous_max)
-        else:
-            self.lead_max_px = measured_max
-        self.lead_continuous_updates += 1
-        self._lead_observed_this_cast = True
-        self.lead_last_source = str(source)[:64]
-        if speed_px_s is not None and math.isfinite(float(speed_px_s)):
-            self.lead_last_speed_px_s = round(float(speed_px_s), 4)
-        self._sync_predict_track()
-        self._emit_audit(
-            "lead",
-            act="boundary",
-            source=source,
-            reason="updated",
-            boundary_px=value,
-            prior_boundary=prior,
-            speed_px_s=speed_px_s,
-            measured_max=measured_max,
-            tightened=bool(tightened),
-            samples_n=len(samples),
-            sample_mean=round(mean, 4),
-            sample_list=samples,
-            before_lead_max=before[0],
-            before_boundary=before[1],
-            after_lead_max=self.lead_max_px,
-            after_boundary=self.lead_boundary_px,
-            lead_updates=self.lead_continuous_updates,
-            predict=self.predict_ceiling_px_s,
-        )
-        return before
-
-    def restore_lead_state(self, lead_max_px: float, lead_boundary_px: float) -> None:
-        """Restore a per-cast lead snapshot and refresh the mirrored prior.
-
-        Rollback is bypassed only when this cast recorded a real boundary
-        observation (the transient per-cast flag), so dirty/unknown casts keep
-        measured evidence while later casts can still restore normally even
-        though historical cumulative updates are non-zero.
-        """
-        if self._lead_observed_this_cast:
-            self._sync_predict_track()
-            self._emit_audit(
-                "lead",
-                act="restore",
-                kept_observed=True,
-                requested_lead_max=lead_max_px,
-                requested_boundary=lead_boundary_px,
-                after_lead_max=self.lead_max_px,
-                after_boundary=self.lead_boundary_px,
-            )
-            return
-        before = (self.lead_max_px, self.lead_boundary_px)
-        self.lead_max_px = max(0.0, min(MAX_LEAD_PX, float(lead_max_px)))
-        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(lead_boundary_px)))
-        if self.lead_boundary_px > 0.0:
-            self.lead_max_px = min(self.lead_max_px, self.lead_boundary_px)
-        self._sync_predict_track()
-        self._emit_audit(
-            "lead",
-            act="restore",
-            kept_observed=False,
-            requested_lead_max=lead_max_px,
-            requested_boundary=lead_boundary_px,
-            before_lead_max=before[0],
-            before_boundary=before[1],
-            after_lead_max=self.lead_max_px,
-            after_boundary=self.lead_boundary_px,
-            predict=self.predict_ceiling_px_s,
-        )
 
     def within_range(self, vx: float, vy: float, *, lead_enabled: bool = True) -> bool:
         """Whether this speed may be released rather than only followed."""
@@ -803,7 +371,6 @@ class MovingSpeedRange:
                 )
                 return None
             self.direct_max_speed_px_s = promoted
-            self._sync_predict_track()
             self.direct_updates += 1
             self._emit_audit(
                 "speed", act="score", outcome="catch", band="direct",
@@ -890,13 +457,10 @@ class MovingSpeedRange:
                 )
                 return False
             self.direct_max_speed_px_s = tightened
-            if self.lead_max_known:
-                self._sync_predict_track()
-            else:
-                self.predict_max_speed_px_s = max(
-                    self.predict_max_speed_px_s,
-                    tightened + SPEED_MIN_PREDICT_GAP_PX_S,
-                )
+            self.predict_max_speed_px_s = max(
+                self.predict_max_speed_px_s,
+                tightened + SPEED_MIN_PREDICT_GAP_PX_S,
+            )
             self.direct_updates += 1
             self._emit_audit(
                 "speed", act="score", outcome="miss", band="direct",
@@ -990,8 +554,6 @@ class MovingSpeedRange:
         )
         self.predict_max_speed_px_s = round(self.predict_max_speed_px_s, 4)
         self.predict_floor_px_s = round(self.predict_floor_px_s, 4)
-        if self.lead_max_known:
-            self._sync_predict_track()
         after = (
             self.direct_floor_px_s,
             self.predict_floor_px_s,
@@ -1012,21 +574,6 @@ class MovingSpeedRange:
             after_predict=after[3],
             **self._audit_state(),
         )
-
-    @property
-    def lead_s(self) -> float:
-        """Compatibility alias for the physical per-machine lead delay."""
-        return self.lead_time_s
-
-    def offset(
-        self, vx: float, vy: float, *, lead_enabled: bool = True
-    ) -> tuple[float, float]:
-        """Compatibility alias for the bounded physical lead offset."""
-        return self.adaptive_offset(vx, vy, lead_enabled=lead_enabled)
-
-    def lead_px(self, vx: float, vy: float, *, lead_enabled: bool = True) -> float:
-        dx, dy = self.offset(vx, vy, lead_enabled=lead_enabled)
-        return math.hypot(dx, dy)
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -1066,19 +613,6 @@ class MovingSpeedRange:
                 if isinstance(item, (int, float)) and math.isfinite(item):
                     result.append(round(float(item), 4))
             return result[-SPEED_RECENT_SAMPLE_LIMIT:]
-        def lead_speeds(name: str) -> list[float]:
-            value = raw.get(name)
-            if not isinstance(value, list):
-                return []
-            result: list[float] = []
-            for item in value:
-                if (
-                    isinstance(item, (int, float))
-                    and math.isfinite(item)
-                    and 0.0 < float(item) <= MAX_LEAD_PX
-                ):
-                    result.append(round(float(item), 4))
-            return result[-LEAD_BOUNDARY_SAMPLES_MAX:]
         return cls(
             direct_max_speed_px_s=direct,
             predict_max_speed_px_s=predict,
@@ -1098,16 +632,6 @@ class MovingSpeedRange:
             direct_floor_px_s=number("direct_floor_px_s", MIN_SPEED_RANGE_PX_S),
             predict_floor_px_s=number("predict_floor_px_s", MIN_SPEED_RANGE_PX_S),
             reference_direct_px_s=number("reference_direct_px_s", direct),
-            lead_max_px=number("lead_max_px", 0.0),
-            lead_boundary_px=number("lead_boundary_px", 0.0),
-            lead_boundary_samples=lead_speeds("lead_boundary_samples"),
-            lead_continuous_updates=max(0, integer("lead_continuous_updates")),
-            lead_last_source=(
-                str(raw.get("lead_last_source"))
-                if isinstance(raw.get("lead_last_source"), str)
-                else ""
-            ),
-            lead_last_speed_px_s=optional("lead_last_speed_px_s"),
         )
 
 
