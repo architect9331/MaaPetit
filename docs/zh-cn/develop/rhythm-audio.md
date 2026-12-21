@@ -133,7 +133,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 - 会话时钟（帧时间、相位与按键排程）使用 `time.perf_counter()`，与音频块的 `t` 是同一个时钟，`clock_offset` 恒为 0。Windows 上 Python 3.12 的 `time.monotonic()` 每 15.6 ms 才走一格，按键时间会随之抖动。
 - 谱面 offset 相对 `t_listen` 计算，排程时加在 `t_play` 上，再加 `bar_period - bar_dur` 的修正，两次轮询的时机正好抵消：按键时间等于 `note.t + bar_period + AUDIO_REPLAY_BIAS`，即示范音之后一个标准 bar 再加 bias，与 banner 识别延迟和相位轮询都无关。音符时间按音频块的 `t` 换算，同一段连续音频内的时间差精确到采样。
 - 从 LISTEN banner 进场时，详细日志记一次 banner 比首个 whoosh 晚多少（whoosh 被盖住时记一次从 3-2-1 倒数还是从 banner 起步）。每轮记一行：用了谱面时写谱面轮次、方向与谱型、补按了几个未检出的音（还没锁定时，网格与会话给出的 LISTEN 起点相差 30 ms 以上也写网格校正：第一轮的起点来自 banner，开头的音也可能把起点挪动整十六分），没用谱面时写原因；再加按键实际按下时间相对计划时间的平均与最晚偏差，以及发键耗时，用来核对按键是否按计划落下。
-- 按键落点由 replay bias 决定：视觉为 `DEFAULT_REPLAY_BIAS = -0.055 s`，音频为 `AUDIO_REPLAY_BIAS = -0.13 s`。游戏的声音到达进程回环比对应的画面晚约 0.1 s：实机录制里，横幅比 whoosh、主持人的动作比它的音、屏幕下方的按键图标亮起比玩家的 PERFECT 音，都早约 0.1 s。旧值 -0.0175 s（视觉 bias 加姿态分类器约 37.5 ms 的滞后）假设采到的声音就在拍上，结果按键比主持人的拍晚约 113 ms：PERFECT 音比主持人的音晚 103–120 ms，按键图标亮起比主持人起手晚约 112 ms，两种测法一致。新值补上这段输出延迟和按键输入延迟。
+- 按键落点由 replay bias 决定：视觉为 `DEFAULT_REPLAY_BIAS = -0.055 s`，音频为 `AUDIO_REPLAY_BIAS = -0.13 s`。游戏的声音到达进程回环比对应的画面晚约 0.1 s：实机录制里，横幅比 whoosh、主持人的动作比它的音、屏幕下方的按键图标亮起比玩家的 PERFECT 音，都早约 0.1 s。旧值 -0.0175 s（视觉 bias 加姿态分类器约 37.5 ms 的滞后）假设采到的声音就在拍上，结果按键比主持人的拍晚约 113 ms：PERFECT 音比主持人的音晚 103–120 ms，按键图标亮起比主持人起手晚约 112 ms，两种测法一致。新值补上这段输出延迟和按键输入延迟。实机上视觉按键还会再提前 `VISION_CAPTURE_LAG = 0.07 s`（见「视觉对齐谱面」的按键一条）。
 - PLAY 期间新检出的音符按 offset 插入待点击列表，插入位置不会早于已经点击的游标。
 
 ## 谱面锁定
@@ -183,7 +183,7 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 - 起点：会话自己截到的第一个 banner 是精确起点。从 LISTEN 进场时，第一轮的起点是入口帧，常常偏晚（首个 banner 本身也可能出现得晚：16 场录屏里入口帧比 banner 网格中位晚 42 ms，最多晚 0.91 s），所以起点取这一轮的 PLAY banner（都在网格 ±25 ms 内，慢歌也一样）。这时追踪器的第 0 轮就是这一轮，它的 LISTEN 小节在 PLAY banner 前一个 bar 开始（`begin(..., play=True, listened=True)`）；入口之前没截到的音没有证据，按这一轮其余的动作和同键谱型补上。PLAY 切换不算数时，从下一个 LISTEN banner 起步。
 - 曲目卡：会话开始时交给追踪器（`know()`），与音频相同；只有卡片后从 LISTEN 进场的首场偏向谱面的第一轮。
 - 网格拟合：锁定后只用 banner 拟合网格（`fit_notes=False`）。动作起点的离散约是 banner 的两倍，而且一场里的动作可能连续几轮整体比表里晚 10–20 ms，混进拟合会把 bar 带斜：离线回放里，一首歌的按键从头到尾从早 4.5 ms 漂到早 11 ms，只用 banner 后误差稳定在 -6.6 到 -0.2 ms。
-- 按键：谱面音在网格上的时间加一个 bar，再加 `VISION_GRID_LAG = 0.027 s` 和视觉的 `DEFAULT_REPLAY_BIAS`。原来按「动作起点 + bar + bias」按键，0.027 s 是这些音的平均滞后，按谱面时所有键都取这个值。换算下来按键在 banner 网格加 bar 之前 28 ms，与音频的 `AUDIO_REPLAY_BIAS` 加上声音晚到回环的约 0.1 s 一致。
+- 按键：谱面音在网格上的时间加一个 bar，再加 `VISION_GRID_LAG = 0.027 s` 和视觉的 `DEFAULT_REPLAY_BIAS`。原来按「动作起点 + bar + bias」按键，0.027 s 是这些音的平均滞后，按谱面时所有键都取这个值。按录屏视频的时间换算，按键在 banner 网格加 bar 之前 28 ms。实机截到的画面却比会话给它记的时间旧：截图链路有延迟，视觉每秒也只采约 26 帧。实测两首困难歌，视觉按键比同一首歌音频模式的按键晚 62–72 ms（看游戏音频里玩家按键音相对谱面网格的位置），所以实机上视觉按键再提前 `VISION_CAPTURE_LAG = 0.07 s`，按看到的动作回放的轮次也一样；离线回放用视频时间戳，不加这一项。
 - 不用谱面的轮次（还没出谱、对不上、谱库外的歌、谱库读不到）按看到的动作回放，与原来的视觉识别相同。视觉看得到每一个动作，所以一轮解析出至少 `VISION_UNMATCHED_MIN = 2` 个动作、谱面的音却一个都没对上时，这一轮也不用谱面（未用谱面原因 `unmatched`）：游戏卡顿会让之后的轮次整体偏离锁定的网格，banner 也跟着偏，锁定拟合却把偏开的 banner 当离群点剔除，仍停在旧网格上。
 
 各键的动作滞后取 16 场实机录屏（30、60、120 fps）里 831 个音相对各场 banner 网格的中位数，不同帧率之间相差不到 5 ms：
@@ -271,6 +271,7 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 | `TEMPO_WEIGHT_START` / `TEMPO_WEIGHT_MIN` | 0.3 / 0.01 | `rhythm_audio_runtime.py` | 新 whoosh 观测影响拍长的起始与最小权重 |
 | `TEMPO_WEIGHT_DECAY_BARS` | 34.0 | `rhythm_audio_runtime.py` | 权重从 0.3 衰减到 0.01 所跨的小节数（约 17 轮） |
 | `DEFAULT_REPLAY_BIAS` | -0.055 s | `rhythm_vision.py` | 视觉链路按键提前量 |
+| `VISION_CAPTURE_LAG` | 0.07 s | `rhythm_vision.py` | 实机截到的画面比会话记下的时间旧多少（截图链路加采样，实测）；实机上视觉按键在 `DEFAULT_REPLAY_BIAS` 之外再提前这么多，离线回放不加 |
 | `AUDIO_REPLAY_BIAS` | -0.13 s | `rhythm_vision.py` | 音频链路按键提前量（游戏音频输出延迟加按键输入，实测） |
 | `CHART_LATE_SKIP_SEC` | 0.05 s | `rhythm_vision.py` | 迟到超过这么久的谱面音和检出音跳过 |
 | `CHART_GRID_LOG_SEC` | 0.03 s | `rhythm_vision.py` | 还没锁定的谱面，网格与会话给出的 LISTEN 起点相差这么多时，日志写网格校正 |
@@ -382,6 +383,7 @@ uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests
 
 - 优先只录游戏进程的声音。系统不支持进程回环（早于 build 20348）或拿不到游戏进程时，改录默认播放设备的全部声音：这时游戏要从默认播放设备输出，其他程序的声音也会录进来。游戏被静音时录不到声音，这一场改用视觉识别。
 - `AUDIO_REPLAY_BIAS` 是在一台机器上、一局简单歌里实测的。进程回环的时间戳比整机回环晚 9–19 ms，每条流不同，按键输入延迟也随帧率变化，换一台机器可能偏约 ±10 ms。每局用「按键到玩家 PERFECT 音」的往返时间自校准可以消除这部分，目前还没做。
+- `VISION_CAPTURE_LAG` 是在一台机器上、两首困难歌里实测的（视觉每秒约 26 帧）。截图链路的延迟和采样帧率随机器而变，换一台机器可能不同。每局用「按键到屏幕下方按键图标亮起」的往返时间自校准可以消除这部分，目前还没做。
 - A 的 -136.3 ms 是在当前音效和一首困难曲上校准的；游戏更换音效后需要重新生成模板并复核该偏移。
 - 模板来自当前游戏版本。版本更新更换音效后，按 `resource/audio/rhythm/README.md` 的说明重建；曲目卡的音效模板 `song_card.npy` 和标题模板 `song_card_header.png` 也一样，音效模板失效时仍能按标题读卡。
 - 3-2-1 必须落在采集历史（6 s）内；中途进场没有倒数时，谱库里的歌照样按轮次对齐，谱库外的歌退回 `bar / 4` 网格，精度会下降。

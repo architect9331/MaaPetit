@@ -30,6 +30,8 @@ Tunables (module constants)
 - `DEFAULT_REPLAY_BIAS = -0.055 s` (visual pose onsets) and
   `AUDIO_REPLAY_BIAS = -0.13 s` (audio onsets; the game's audio output latency to the
   loopback plus key input, measured live).
+- `VISION_CAPTURE_LAG = 0.07 s`: how much older a live frame is than its time stamp; on
+  the real clock vision presses lead by it as well (measured live).
 - `RHYTHM_KEY_HOLD_SEC = 0.022 s`, `PLAY_CAPTURE_LOCKOUT_SEC = 0.095 s`.
 - `BANNER_MATCH_THRESHOLD = 0.72`, `HOST_MIN_CONFIDENCE = 0.45`.
 - `POSE_RUN_MIN_PEAK_SCORE = 0.68`, `POSE_RUN_MIN_PEAK_MARGIN = 0.08`.
@@ -179,6 +181,14 @@ POSE_RUN_MIN_PEAK_MARGIN = 0.08
 # and key-down IPC + game input frame add ~35-45ms; -0.055s centers key-down inside
 # the PERFECT window across both 30 FPS and 60 FPS captures.
 DEFAULT_REPLAY_BIAS = -0.055
+
+# A live frame shows the game as it was about this long before the time the session stamps
+# it (the capture midpoint): the capture pipeline lags, and vision samples ~26 FPS. The
+# vision timing here was calibrated on video time stamps, which have none of it, so on the
+# real clock vision presses lead by this too (``run_rhythm_session``'s ``capture_lag``).
+# Measured live on two hard songs: vision presses registered 62-72 ms after the audio presses
+# of the same songs (the player's press sounds against the chart grid in the game audio).
+VISION_CAPTURE_LAG = 0.07
 
 # Audio onsets are the host's sounds as captured, and the game's audio reaches the
 # process loopback ~0.1s after the frame that goes with it (banner vs whoosh, host move
@@ -1776,6 +1786,7 @@ def run_rhythm_session(
     initial_frame: Frame | None = None,
     initial_ts: float | None = None,
     replay_bias: float = DEFAULT_REPLAY_BIAS,
+    capture_lag: float | None = None,
     audio: RhythmAudioSource | None = None,
     audio_bias: float = AUDIO_REPLAY_BIAS,
     log_fn: Callable[[str], None] | None = None,
@@ -1793,6 +1804,10 @@ def run_rhythm_session(
 
     Session times (``now_fn``, ``initial_ts``) are on ``time.perf_counter()``, the clock of
     the game audio blocks; any other ``now_fn`` is a simulated clock and is never spun on.
+    A frame captured on the real clock is ``capture_lag`` (by default ``VISION_CAPTURE_LAG``)
+    older than its time stamp, so vision presses lead by that as well; a simulated clock
+    replays recorded frames at the times they were shown and leads by none unless given one.
+    Audio presses are timed by the audio blocks and never take it.
 
     The result's ``report`` says what went wrong, for the anonymous failure event
     (``rhythm_report``).
@@ -1815,6 +1830,12 @@ def run_rhythm_session(
         if candidate.begin(now, song):
             audio_rounds = candidate
             report.mode = "audio"
+    # Every key-down lands at ``t_play + note.offset + press_bias``. Audio notes take
+    # ``replay_bias`` off again (``_AudioRounds``); vision notes are timed by frames that show
+    # the game ``capture_lag`` before their stamps.
+    if capture_lag is None:
+        capture_lag = VISION_CAPTURE_LAG if real_clock else 0.0
+    press_bias = replay_bias if audio_rounds is not None else replay_bias - capture_lag
     vision_rounds = _VisionRounds(vision)
     vision_chart: _VisionChart | None = None
     if audio_rounds is None and charts is not None:
@@ -1931,7 +1952,7 @@ def run_rhythm_session(
             # whenever a scheduled note is approaching (within PLAY_CAPTURE_LOCKOUT_SEC).
             if phase == "PLAY" and next_note_idx < len(pending_notes):
                 note = pending_notes[next_note_idx]
-                target_t = t_play + note.offset + replay_bias
+                target_t = t_play + note.offset + press_bias
                 rem = target_t - now_fn()
                 if note.kind in ("CHART", "AUDIO") and rem < -CHART_LATE_SKIP_SEC:
                     report.late_skips += 1
@@ -2138,7 +2159,7 @@ def run_rhythm_session(
             wait = max(0.0, step - elapsed)
             if next_note_idx < len(pending_notes):
                 note = pending_notes[next_note_idx]
-                rem = (t_play + note.offset + replay_bias) - now_fn()
+                rem = (t_play + note.offset + press_bias) - now_fn()
                 wait = min(wait, max(0.0, rem))
             if wait > 0.002:
                 if real_clock and wait <= 0.022:

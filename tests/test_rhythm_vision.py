@@ -750,6 +750,7 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         listen_end: float,
         play_end: float,
         note_windows: list[tuple[float, float, str]],
+        capture_lag: float | None = None,
     ) -> tuple[rv.RhythmSessionResult, list[tuple[str, int, float]]]:
         clock = [100.0]
         key_events: list[tuple[str, int, float]] = []
@@ -838,6 +839,7 @@ class TestRhythmSessionScheduler(unittest.TestCase):
                 initial_frame=init_frame,
                 initial_ts=100.0,
                 replay_bias=-0.055,
+                capture_lag=capture_lag,
             )
         finally:
             rv._compute_fps_invariant_motion_metrics = orig_metrics
@@ -866,6 +868,26 @@ class TestRhythmSessionScheduler(unittest.TestCase):
         # t_play is ~102.808, calibrated delta is +0.40s, replay_bias=-0.055s -> 1st key ~103.58s (NOT 103.18s)
         self.assertAlmostEqual(downs[0][1] - 102.808, 0.775, delta=0.03)
         self.assertAlmostEqual(downs[3][1] - 102.808, 2.375, delta=0.03)
+
+    def test_replayed_poses_lead_by_the_capture_lag(self) -> None:
+        # A live frame is older than its time stamp: every replayed pose is pressed that much
+        # earlier, and nothing else about the round changes.
+        downs: list[list[tuple[int, float]]] = []
+        for lag in (None, 0.07):
+            res, events = self._run_scheduler_scenario(
+                initial_phase="LISTEN",
+                listen_start=100.0,
+                listen_end=102.80,
+                play_end=106.00,
+                note_windows=[(0.43, 0.70, "W"), (1.23, 1.50, "D"), (1.63, 1.90, "A"), (2.03, 2.30, "W")],
+                capture_lag=lag,
+            )
+            self.assertEqual(res.notes_played, 4)
+            downs.append([(vk, ts) for kind, vk, ts in events if kind == "down"])
+        plain, early = downs
+        self.assertEqual([vk for vk, _ in early], [vk for vk, _ in plain])
+        for (_, t_plain), (_, t_early) in zip(plain, early):
+            self.assertAlmostEqual(t_early, t_plain - 0.07, delta=0.002)
 
     def test_mid_song_play_entry_never_calibrates_first_observed_listen(self) -> None:
         # Entering mid-song on PLAY: subsequent LISTEN round has rounds == 0 when finishing,
@@ -1028,6 +1050,7 @@ def _run_audio_session(
     song: SongCard | None = None,
     initial_ts: float = 100.0,
     adapter: _FakeAdapter | None = None,
+    capture_lag: float | None = None,
 ) -> tuple[rv.RhythmSessionResult, _FakeController]:
     if controller is None:
         controller = _FakeController(clock)
@@ -1042,6 +1065,7 @@ def _run_audio_session(
         initial_phase="LISTEN",
         initial_frame={"phase": "LISTEN"},
         initial_ts=initial_ts,
+        capture_lag=capture_lag,
         audio=audio,
         log_fn=log_fn,
         song=song,
@@ -1455,6 +1479,17 @@ class TestRhythmSessionChart(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("谱面 03 星空漫游指北·困难 R05/13，已锁定，网格校正 +0ms，方向 AW（谱型 XY）", lines[0])
         self.assertIn("2 次按键相对计划", lines[0])
+
+    def test_the_capture_lag_leaves_audio_presses_alone(self) -> None:
+        # Audio presses are timed by the audio blocks: only vision presses lead by the lag.
+        downs = []
+        for lag in (0.0, 0.07):
+            clock = [100.0]
+            audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+            _res, controller = _run_audio_session(clock, audio, capture_lag=lag)
+            downs.append(controller.downs())
+        self.assertEqual(len(downs[0]), 2)
+        self.assertEqual(downs[1], downs[0])
 
     def test_an_unlocked_plan_logs_a_grid_off_the_sessions_start(self) -> None:
         # The first round's grid can sit off the LISTEN start the session gave (the
@@ -2041,8 +2076,9 @@ class TestVisionChart(unittest.TestCase):
 class TestRhythmSessionVisionChart(unittest.TestCase):
     """A vision session with the chart library presses the chart on the banners' grid."""
 
-    def _run(self, c: rc.Chart, *, rounds: int, entry: float, card: SongCard | None,
-             seed: int = 5) -> tuple[list[tuple[float, str]], _FakeController, list[str], rv.RhythmSessionResult]:
+    def _run(self, c: rc.Chart, *, rounds: int, entry: float, card: SongCard | None, seed: int = 5,
+             capture_lag: float | None = None,
+             ) -> tuple[list[tuple[float, str]], _FakeController, list[str], rv.RhythmSessionResult]:
         bar = c.bar
         origin = 100.0
         rng = random.Random(seed)
@@ -2100,6 +2136,7 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
                 initial_phase="LISTEN",
                 initial_frame=frame_at(origin + entry),
                 initial_ts=origin + entry,
+                capture_lag=capture_lag,
                 log_fn=logs.append,
                 song=card,
                 charts=_LIBRARY,
@@ -2127,6 +2164,16 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
         self.assert_pressed(presses, controller, range(len(presses)))
         self.assertEqual(res.report.chart_rounds, 3)
         self.assertEqual(res.report.card, "chart")
+
+    def test_chart_presses_lead_by_the_capture_lag(self) -> None:
+        # A live frame is older than its time stamp: every chart press comes that much earlier.
+        c = _LIBRARY.charts[17]
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        presses, controller, _logs, res = self._run(c, rounds=3, entry=0.40, card=card, capture_lag=0.07)
+
+        self.assert_pressed([(t - 0.07, key) for t, key in presses], controller, range(len(presses)))
+        self.assertEqual(len(controller.downs()), len(presses))
+        self.assertEqual(res.report.chart_rounds, 3)
 
     def test_a_play_switch_the_guard_held_back_does_not_place_the_grid(self) -> None:
         # The entry frame came 0.4 s before PLAY: the PLAY switch waits out MIN_BAR_SWITCH_SEC,
