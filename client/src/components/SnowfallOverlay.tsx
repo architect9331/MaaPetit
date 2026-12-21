@@ -44,24 +44,36 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
     })();
     let width = 0;
     let height = 0;
-    let flakes: Flake[] = [];
+    const flakes: Flake[] = [];
     let frame = 0;
     let lastPaint = 0;
     const interval = 1000 / 24;
     let nextPaint = 0;
 
-    const resize = () => {
-      const bounds = canvas.getBoundingClientRect();
-      width = Math.max(1, bounds.width);
-      height = Math.max(1, bounds.height);
+    let pendingSize: DOMRectReadOnly | undefined;
+    let resizeAfter = 0;
+
+    const resize = (bounds: DOMRectReadOnly) => {
+      const nextWidth = Math.max(1, bounds.width);
+      const nextHeight = Math.max(1, bounds.height);
+      for (const flake of flakes) {
+        flake.x *= nextWidth / width;
+        flake.y *= nextHeight / height;
+      }
+      width = nextWidth;
+      height = nextHeight;
       const scale = Math.min(window.devicePixelRatio || 1, 1.25, Math.sqrt(2_100_000 / (width * height)));
-      canvas.width = Math.round(width * scale);
-      canvas.height = Math.round(height * scale);
+      const pixelsX = Math.max(1, Math.round(width * scale));
+      const pixelsY = Math.max(1, Math.round(height * scale));
+      if (canvas.width !== pixelsX) canvas.width = pixelsX;
+      if (canvas.height !== pixelsY) canvas.height = pixelsY;
       context.setTransform(scale, 0, 0, scale, 0, 0);
       const count = Math.max(42, Math.min(105, Math.round((width * height) / 9400)));
-      flakes = Array.from({ length: count }, (_, index) => {
+      if (flakes.length > count) flakes.length = count;
+      while (flakes.length < count) {
+        const index = flakes.length;
         const depth = index % 7 === 0 ? 3 : index % 3;
-        return {
+        flakes.push({
           x: random() * width,
           y: random() * height,
           radius: depth === 0 ? 2.4 + random() * 1.6 : depth === 1 ? 1.5 + random() : 1 + random(),
@@ -69,13 +81,18 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
           drift: (random() - 0.5) * (depth === 3 ? 34 : 20),
           phase: random() * Math.PI * 2,
           depth,
-        };
-      });
+        });
+      }
     };
     const paint = (timestamp: number) => {
       if (document.hidden || reducedMotion.matches) return;
       frame = requestAnimationFrame(paint);
       if (timestamp < nextPaint) return;
+      if (pendingSize && (!width || timestamp >= resizeAfter)) {
+        resize(pendingSize);
+        pendingSize = undefined;
+      }
+      if (!width) return;
       nextPaint = Math.max(nextPaint + interval, timestamp + interval * 0.5);
       const delta = Math.min(0.08, (timestamp - (lastPaint || timestamp)) / 1000);
       lastPaint = timestamp;
@@ -115,7 +132,12 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
         }
       }
     };
-    const observer = new ResizeObserver(resize);
+    // Changing the backing store clears it. Scale the live canvas during a drag,
+    // then resize and redraw together on the next snow frame after it settles.
+    const observer = new ResizeObserver(([entry]) => {
+      pendingSize = entry.contentRect;
+      resizeAfter = performance.now() + 120;
+    });
     const sync = () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
