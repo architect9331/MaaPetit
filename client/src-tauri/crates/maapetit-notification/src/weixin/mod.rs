@@ -1,5 +1,7 @@
 //! Opt-in, desktop-only iLink verification. Only confirmed sessions enter the system credential store.
 mod delivery;
+mod status;
+pub use status::Fault;
 mod vault;
 use base64::{engine::general_purpose::STANDARD, Engine};
 pub(super) use delivery::deliver;
@@ -14,23 +16,17 @@ use std::{
 use tokio::sync::oneshot;
 
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
-const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
-pub(super) const REVOKED: &str = "微信会话已失效，请解除本地绑定后重新扫码。";
-pub(super) const CONSENT_EXPIRED: &str = "微信自动接收授权已变化。";
-pub(super) const CHANGED: &str = "微信绑定已变更，请重新读取。";
-const INVALID: &str = "微信返回缺少必要字段，已停止。";
-const EXPIRED: &str = "会话已取消或超时，请重新绑定。";
-type Result<T> = std::result::Result<T, &'static str>;
+type Result<T> = std::result::Result<T, Fault>;
 
 fn random() -> Result<String> {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).map_err(|_| "随机数生成失败")?;
+    getrandom::getrandom(&mut bytes).map_err(|_| Fault::Entropy)?;
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
 fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or(INVALID)
+        .ok_or(Fault::Invalid)
 }
 fn metadata() -> Value {
     json!({"channel_version":concat!("3.0.0-beta-1/MaaPetit-",env!("CARGO_PKG_VERSION")),
@@ -47,13 +43,13 @@ fn request(path: &str, get: bool) -> Result<reqwest::RequestBuilder> {
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(36))
         .build()
-        .map_err(|_| NETWORK)?;
+        .map_err(|_| Fault::Network)?;
     let url = format!("{ROOT}/ilink/bot/{path}");
     let r = if get {
         client.get(url)
     } else {
         let mut n = [0u8; 4];
-        getrandom::getrandom(&mut n).map_err(|_| NETWORK)?;
+        getrandom::getrandom(&mut n).map_err(|_| Fault::Network)?;
         client
             .post(url)
             .header("AuthorizationType", "ilink_bot_token")
@@ -65,19 +61,18 @@ fn request(path: &str, get: bool) -> Result<reqwest::RequestBuilder> {
     Ok(r.header("iLink-App-Id", APP_ID)
         .header("iLink-App-ClientVersion", "196608"))
 }
-const LONG_POLL_TIMEOUT: &str = "微信长轮询超时";
-fn transport_error(e: reqwest::Error) -> &'static str {
+fn transport_error(e: reqwest::Error) -> Fault {
     if e.is_timeout() && !e.is_connect() {
-        LONG_POLL_TIMEOUT
+        Fault::PollTimeout
     } else {
-        NETWORK
+        Fault::Network
     }
 }
 
 async fn response(req: reqwest::RequestBuilder) -> Result<Value> {
     let r = req.send().await.map_err(transport_error)?;
     if !r.status().is_success() {
-        return Err("微信接口未返回成功状态，请核对应用授权。");
+        return Err(Fault::Http);
     }
     let v = read_json(r).await?;
     check_response(&v)?;
@@ -88,23 +83,23 @@ async fn read_json(mut r: reqwest::Response) -> Result<Value> {
     let mut bytes = Vec::new();
     while let Some(data) = r.chunk().await.map_err(transport_error)? {
         if bytes.len() + data.len() > 1024 * 1024 {
-            return Err("微信响应超出本机读取限制。");
+            return Err(Fault::Oversize);
         }
         bytes.extend_from_slice(&data);
     }
-    serde_json::from_slice(&bytes).map_err(|_| "微信响应无法解析为 JSON。")
+    serde_json::from_slice(&bytes).map_err(|_| Fault::Malformed)
 }
 
 fn check_response(v: &Value) -> Result<()> {
     if v["ret"] == -14 || v["errcode"] == -14 {
-        return Err(REVOKED);
+        return Err(Fault::Revoked);
     }
     if !v.is_object()
         || ["ret", "errcode"]
             .iter()
             .any(|k| v.get(*k).is_some_and(|n| n != 0))
     {
-        return Err("微信返回业务错误，未自动重试。");
+        return Err(Fault::Rejected);
     }
     Ok(())
 }
@@ -139,10 +134,28 @@ impl Pending {
     }
 }
 
+/// Only the active binding owns a strong reference. Copies carried by a plan
+/// or pending request cannot extend the grant, even through an off/on cycle.
+#[derive(Clone, Debug)]
+pub(super) struct Permit(Weak<()>);
+
+impl Permit {
+    fn current(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl PartialEq for Permit {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for Permit {}
+
 struct ActiveBinding {
     recipient: String,
     automatic: bool,
-    consent_revision: u64,
     // Prepared requests only borrow the current grant. Revocation, replacement
     // or unlink drops its sole owner without blocking on the credentials lock.
     consent: Arc<()>,
@@ -180,12 +193,12 @@ async fn transaction<T: Send + 'static>(
     operation: impl FnOnce(&mut Sessions) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(move || {
-        let mut state = STATE.lock().map_err(|_| CHANGED)?;
+        let mut state = STATE.lock().map_err(|_| Fault::Changed)?;
         let epoch = binding_epoch();
-        let grant = state.active.as_ref().map(|active| active.consent_revision);
+        let grant = state.active.as_ref().map(|active| active.automatic);
         let result = operation(&mut state);
         let change = if epoch != binding_epoch()
-            || grant != state.active.as_ref().map(|active| active.consent_revision)
+            || grant != state.active.as_ref().map(|active| active.automatic)
         {
             view::record(state.active.as_ref(), result.as_ref().err().copied())
         } else {
@@ -198,13 +211,13 @@ async fn transaction<T: Send + 'static>(
         result
     })
     .await
-    .map_err(|_| CHANGED)?
+    .map_err(|_| Fault::Changed)?
 }
 
 impl Sessions {
     fn check_target(&self, replace_id: Option<&str>) -> Result<()> {
         if self.active.as_ref().map(|active| active.id.as_str()) != replace_id {
-            return Err(EXPIRED);
+            return Err(Fault::Expired);
         }
         Ok(())
     }
@@ -225,9 +238,9 @@ impl Sessions {
             .pending
             .as_mut()
             .filter(|p| p.session.id == id)
-            .ok_or(EXPIRED)?;
+            .ok_or(Fault::Expired)?;
         if pending.poll.as_ref().is_some_and(|tx| !tx.is_closed()) {
-            return Err("上次请求尚未结束");
+            return Err(Fault::Busy);
         }
         let (tx, rx) = oneshot::channel();
         pending.poll = Some(tx);
@@ -241,7 +254,7 @@ impl Sessions {
                 .as_ref()
                 .is_some_and(|p| p.session.id == session.id)
         {
-            return Err(EXPIRED);
+            return Err(Fault::Expired);
         }
         self.pending = Some(Pending::new(session));
         Ok(())
@@ -259,7 +272,6 @@ impl Sessions {
         self.active = Some(ActiveBinding {
             recipient: masked_owner(&binding.owner),
             automatic: binding.automatic,
-            consent_revision: 0,
             consent: Arc::new(()),
             id: id.clone(),
             identity: binding.identity(),
@@ -287,7 +299,7 @@ impl Sessions {
             .as_ref()
             .map(|p| &p.session)
             .filter(|s| s.id == id && !s.context.is_empty() && !s.expired(Instant::now()))
-            .ok_or(EXPIRED)?;
+            .ok_or(Fault::Expired)?;
         let binding = vault::Binding::new(
             s.token.clone(),
             s.owner.clone(),
@@ -346,7 +358,7 @@ impl Sessions {
             .active
             .as_ref()
             .filter(|active| active.id == id)
-            .ok_or(CHANGED)?;
+            .ok_or(Fault::Changed)?;
         let loaded = vault::with_held(|store| {
             let binding = store.verified(&active.identity)?;
             Ok(operation(store, binding))
@@ -356,19 +368,19 @@ impl Sessions {
             Err(_) => {
                 *self = Self::default();
                 bump_binding_epoch();
-                Err(CHANGED)
+                Err(Fault::Changed)
             }
         }
     }
 }
 pub async fn start(replace_id: Option<String>) -> Result<Value> {
-    let _guard = START.try_lock().map_err(|_| "上次请求尚未结束")?;
+    let _guard = START.try_lock().map_err(|_| Fault::Busy)?;
     let replace_id = transaction(move |state| {
         state.check_target(replace_id.as_deref())?;
         if let Some(active) = &state.active {
             vault::with_held(|store| store.verified(&active.identity))?;
         } else if vault::with_local(vault::Vault::load)?.is_some() {
-            return Err(CHANGED);
+            return Err(Fault::Changed);
         }
         Ok(replace_id)
     })
@@ -391,7 +403,7 @@ impl Session {
         s.qr = field(&v, "qrcode")?.into();
         let content = field(&v, "qrcode_img_content")?;
         let svg = qrcode::QrCode::new(content.as_bytes())
-            .map_err(|_| INVALID)?
+            .map_err(|_| Fault::Invalid)?
             .render::<qrcode::render::svg::Color>()
             .min_dimensions(240, 240)
             .build();
@@ -413,13 +425,13 @@ impl Session {
                 self.failures = 0;
                 self.bind(&value)
             }
-            Err(LONG_POLL_TIMEOUT) if !submitted_pin => Ok(json!({
-                "stage":status, "note":"本次状态查询超时，正在继续等待微信确认，请勿重复扫码。"
+            Err(Fault::PollTimeout) if !submitted_pin => Ok(json!({
+                "stage":status, "noteCode":"retry", "note":"本次状态查询超时，正在继续等待微信确认，请勿重复扫码。"
             })),
-            Err(NETWORK) if !submitted_pin && self.failures < 3 => {
+            Err(Fault::Network) if !submitted_pin && self.failures < 3 => {
                 self.failures += 1;
                 Ok(
-                    json!({"stage":status,"note":"电脑与微信服务的连接暂时中断，正在重新查询扫码状态。"}),
+                    json!({"stage":status,"noteCode":"retry","note":"电脑与微信服务的连接暂时中断，正在重新查询扫码状态。"}),
                 )
             }
             Err(e) => Err(e),
@@ -430,7 +442,7 @@ impl Session {
         let status = field(v, "status")?;
         match status {
             "wait" => Ok(
-                json!({"stage":"wait","note":"微信服务尚未确认扫码。若手机已报错，请取消本次绑定，保留原有连接。"}),
+                json!({"stage":"wait","noteCode":"retry","note":"微信服务尚未确认扫码。若手机已报错，请取消本次绑定，保留原有连接。"}),
             ),
             "scaned" => {
                 self.scanned = true;
@@ -445,7 +457,7 @@ impl Session {
                     field(v, "baseurl")?,
                     "https://ilinkai.weixin.qq.com" | "https://ilinkai.weixin.qq.com/"
                 ) {
-                    return Err("服务地址不在已核对范围，已停止。");
+                    return Err(Fault::UntrustedHost);
                 }
                 self.owner = field(v, "ilink_user_id")?.into();
                 self.bot = field(v, "ilink_bot_id")?.into();
@@ -454,38 +466,42 @@ impl Session {
                 self.challenge = format!("MaaPetit-{}", &random()?[..12]);
                 Ok(json!({"stage":"context","challenge":self.challenge}))
             }
-            "expired" => Err(EXPIRED),
-            "verify_code_blocked" => Err("PIN 已锁定，停止绑定。"),
-            "binded_redirect" => Err("已有绑定，未接管原连接。"),
-            "scaned_but_redirect" => Err("需要切换服务主机，已停止。"),
-            _ => Err("不支持此验证步骤，已停止。"),
+            "expired" => Err(Fault::Expired),
+            "verify_code_blocked" => Err(Fault::PinLocked),
+            "binded_redirect" => Err(Fault::BoundElsewhere),
+            "scaned_but_redirect" => Err(Fault::Redirect),
+            _ => Err(Fault::UnknownStep),
         }
     }
 
     fn activation<'a>(&self, m: &'a Value) -> Result<&'a str> {
         if m.get("group_id").is_some_and(|g| g != "") {
-            return Err("已忽略群消息，请在本人单聊中发送。");
+            return Err(Fault::Group);
         }
         if m["message_type"] != 1 || m["from_user_id"] != self.owner || m["to_user_id"] != self.bot
         {
-            return Err("消息的发送人或接收方与扫码绑定不匹配，仍在等待本人私聊。");
+            return Err(Fault::WrongOwner);
         }
-        let items = m["item_list"]
-            .as_array()
-            .ok_or("请单独发送纯文本校验码。")?;
+        let items = m["item_list"].as_array().ok_or(Fault::TextRequired)?;
         if self.challenge.is_empty()
             || items.len() != 1
             || items[0]["type"] != 1
             || items[0]["text_item"]["text"].as_str().map(str::trim)
                 != Some(self.challenge.as_str())
         {
-            return Err("校验码不匹配，请复制当前完整校验码，单独发送纯文本。");
+            return Err(Fault::Mismatch);
         }
-        field(m, "context_token").map_err(|_| "消息缺少会话上下文，请在本人单聊中重新发送校验码。")
+        field(m, "context_token").map_err(|_| Fault::ContextRequired)
     }
 
-    fn waiting(&self, note: &str) -> Value {
-        json!({"stage":"context","challenge":self.challenge,"note":note})
+    fn waiting(&self, note: Option<Fault>) -> Value {
+        let (code, message) = match note {
+            None => (None, ""),
+            Some(Fault::PollTimeout) => (Some("retry"), "仍在等待微信消息，无需重新扫码。"),
+            Some(Fault::Network) => (Some("retry"), "网络暂时中断，正在重试接收。"),
+            Some(fault) => (Some("wrong_chat"), fault.hint()),
+        };
+        json!({"stage":"context","challenge":self.challenge,"noteCode":code,"note":message})
     }
 
     // getupdates may omit zero-valued ret, empty msgs and an unchanged cursor.
@@ -493,10 +509,10 @@ impl Session {
     fn receive(&mut self, reply: Result<Value>) -> Result<Value> {
         let batch = match reply {
             Ok(v) => v,
-            Err(LONG_POLL_TIMEOUT) => return Ok(self.waiting("仍在等待微信消息，无需重新扫码。")),
-            Err(NETWORK) if self.failures < 3 => {
+            Err(Fault::PollTimeout) => return Ok(self.waiting(Some(Fault::PollTimeout))),
+            Err(Fault::Network) if self.failures < 3 => {
                 self.failures += 1;
-                return Ok(self.waiting("网络暂时中断，正在重试接收。"));
+                return Ok(self.waiting(Some(Fault::Network)));
             }
             Err(e) => return Err(e),
         };
@@ -504,9 +520,9 @@ impl Session {
         let messages = match batch.get("msgs") {
             None | Some(Value::Null) => &[][..],
             Some(Value::Array(items)) => items.as_slice(),
-            _ => return Err("微信消息列表格式异常。"),
+            _ => return Err(Fault::MalformedBatch),
         };
-        let mut note = "";
+        let mut note = None;
         for message in messages {
             match self.activation(message) {
                 Ok(ctx) => {
@@ -515,7 +531,7 @@ impl Session {
                     self.cursor.clear();
                     return Ok(json!({"stage":"verify"}));
                 }
-                Err(reason) => note = reason,
+                Err(reason) => note = Some(reason),
             }
         }
         if let Ok(cursor) = field(&batch, "get_updates_buf") {
@@ -529,7 +545,7 @@ pub async fn poll(id: String, pin: Option<String>) -> Result<Value> {
     let (mut session, mut cancelled) = transaction(move |state| state.begin_poll(&id)).await?;
     let out = tokio::select! {
         biased;
-        _ = &mut cancelled => return Err(EXPIRED),
+        _ = &mut cancelled => return Err(Fault::Expired),
         result = session.poll(pin) => result?,
     };
     transaction(move |state| state.commit_poll(session)).await?;
@@ -539,7 +555,7 @@ pub async fn poll(id: String, pin: Option<String>) -> Result<Value> {
 impl Session {
     async fn poll(&mut self, pin: Option<String>) -> Result<Value> {
         if !self.context.is_empty() {
-            return Err("请确认本人单聊");
+            return Err(Fault::AwaitConfirmation);
         }
         let out = if self.token.is_empty() {
             let mut req = request("get_qrcode_status", true)?.query(&[("qrcode", &self.qr)]);
@@ -548,7 +564,7 @@ impl Session {
                     .filter(|p| {
                         (1..=12).contains(&p.len()) && p.bytes().all(|n| n.is_ascii_digit())
                     })
-                    .ok_or("PIN 格式错误")?;
+                    .ok_or(Fault::InvalidPin)?;
                 req = req.query(&[("verify_code", code)]);
             }
             self.scan_status(response(req).await)?
@@ -576,13 +592,13 @@ pub async fn confirm(id: String) -> Result<Value> {
             }
             vault::with_local(|store| {
                 if store.load()?.is_some() {
-                    return Err(CHANGED);
+                    return Err(Fault::Changed);
                 }
                 store.save(binding)
             })
         });
         // Only a candidate that expired before writing can leave the original binding intact.
-        if result == Err(EXPIRED) {
+        if result == Err(Fault::Expired) {
             state.cancel(&id);
             return Ok(json!({ "code": "candidate_expired" }));
         }
@@ -600,39 +616,42 @@ pub async fn clear(id: String) -> Result<()> {
 }
 
 pub async fn restore() -> Result<Value> {
-    let _guard = START.try_lock().map_err(|_| "微信正在绑定，请稍后重试。")?;
+    let _guard = START.try_lock().map_err(|_| Fault::Pairing)?;
     transaction(Sessions::restore).await
 }
 
 impl ActiveBinding {
     fn set_consent(&mut self, enabled: bool) {
         if self.automatic != enabled {
-            self.consent_revision += 1;
             self.consent = Arc::new(());
             self.automatic = enabled;
         }
     }
 
-    fn permits_automatic(&self, handle: &str) -> bool {
-        self.automatic && self.automatic_handle() == handle
+    fn permit(&self) -> Permit {
+        Permit(Arc::downgrade(&self.consent))
     }
 
-    fn automatic_handle(&self) -> String {
-        format!("{}:{}", self.id, self.consent_revision)
+    fn automatic_target(&self) -> Option<crate::NotificationConfig> {
+        self.automatic.then(|| crate::NotificationConfig {
+            id: self.id.clone(),
+            kind: "clawbotLive".into(),
+            weixin: Some(self.permit()),
+            ..Default::default()
+        })
+    }
+
+    fn matches(&self, id: &str, permit: Option<&Permit>) -> bool {
+        self.id == id && permit.is_none_or(|grant| *grant == self.permit())
     }
 }
 
-/// Capture the current binding and consent for one automatic event.
-pub fn automatic_recipient() -> Option<String> {
+/// The ID correlates history. Only this adapter can attach the automatic grant.
+pub fn automatic_recipient() -> Option<crate::NotificationConfig> {
     if option_env!("VITE_CLAWBOT_LAB") == Some("1") {
         return None;
     }
-    let state = STATE.lock().ok()?;
-    state
-        .active
-        .as_ref()
-        .filter(|active| active.automatic)
-        .map(ActiveBinding::automatic_handle)
+    STATE.lock().ok()?.active.as_ref()?.automatic_target()
 }
 
 pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {
@@ -642,7 +661,11 @@ pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {
             Ok(store.save(&binding))
         })?;
         state.finish_write(write)?;
-        state.active.as_mut().ok_or(CHANGED)?.set_consent(enabled);
+        state
+            .active
+            .as_mut()
+            .ok_or(Fault::Changed)?
+            .set_consent(enabled);
         Ok(())
     })
     .await
@@ -657,30 +680,42 @@ pub async fn unlink() -> Result<()> {
     .await
 }
 
-pub(super) const TOO_LONG: &str = "超过微信通知单条限制，请使用简洁通知";
-
 pub(super) fn too_long(mut text: impl Iterator<Item = char>) -> bool {
     text.nth(WEIXIN_REPLY_LIMIT).is_some()
 }
 
-pub(super) async fn prepare(
-    id: String,
-    text: String,
-    manual: bool,
-) -> Result<(reqwest::RequestBuilder, Option<Weak<()>>)> {
-    transaction(move |state| {
-        let (id, consent) = if manual {
-            (id, None)
-        } else {
-            let active = state
+impl Sessions {
+    fn delivery_permit(&self, id: &str, permit: Option<Permit>, manual: bool) -> Result<Permit> {
+        // Manual delivery is the desktop-only fixed sample. It never grants
+        // permission to send arbitrary reports or reuse the ID as a permit.
+        if manual {
+            return self
                 .active
                 .as_ref()
-                .filter(|active| active.permits_automatic(&id))
-                .ok_or(CONSENT_EXPIRED)?;
-            (active.id.clone(), Some(Arc::downgrade(&active.consent)))
-        };
+                .filter(|a| a.id == id)
+                .map(ActiveBinding::permit)
+                .ok_or(Fault::Changed);
+        }
+        permit
+            .filter(|grant| {
+                self.active
+                    .as_ref()
+                    .is_some_and(|active| active.automatic && active.matches(id, Some(grant)))
+            })
+            .ok_or(Fault::ConsentExpired)
+    }
+}
+
+async fn prepare(
+    id: String,
+    permit: Option<Permit>,
+    text: String,
+    manual: bool,
+) -> Result<(reqwest::RequestBuilder, Permit)> {
+    transaction(move |state| {
+        let grant = state.delivery_permit(&id, permit, manual)?;
         let request = state.with_binding(&id, |_, binding| binding.text_request(&text, manual))?;
-        Ok((request, consent))
+        Ok((request, grant))
     })
     .await
 }
@@ -688,10 +723,10 @@ pub(super) async fn prepare(
 impl vault::Binding {
     fn text_request(&self, text: &str, manual: bool) -> Result<reqwest::RequestBuilder> {
         if !manual && !self.automatic {
-            return Err("微信渠道已关闭");
+            return Err(Fault::Disabled);
         }
         if too_long(text.chars()) {
-            return Err(TOO_LONG);
+            return Err(Fault::TooLong);
         }
         Ok(request("sendmessage", false)?
             .bearer_auth(&self.token)
@@ -717,12 +752,12 @@ pub(super) enum SendOutcome {
 fn classify(reply: Result<Value>) -> SendOutcome {
     let value = match reply {
         Ok(value) => value,
-        Err(LONG_POLL_TIMEOUT) => return SendOutcome::Unknown("读取微信响应超时。".into()),
-        Err(NETWORK) => return SendOutcome::Unknown("读取微信响应时连接中断。".into()),
+        Err(Fault::PollTimeout) => return SendOutcome::Unknown("读取微信响应超时。".into()),
+        Err(Fault::Network) => return SendOutcome::Unknown("读取微信响应时连接中断。".into()),
         Err(_) => return SendOutcome::Unknown("无法解析微信响应。".into()),
     };
     match check_response(&value) {
-        Err(REVOKED) => return SendOutcome::Revoked,
+        Err(Fault::Revoked) => return SendOutcome::Revoked,
         // 实测 sendmessage 成功时只返回 {"message_id": ...}（没有 ret/errcode）
         Ok(())
             if value["ret"] == 0
@@ -746,7 +781,7 @@ fn classify(reply: Result<Value>) -> SendOutcome {
     SendOutcome::Unknown("微信响应缺少有效的投递状态。".into())
 }
 
-pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome {
+async fn send(id: &str, req: reqwest::RequestBuilder, grant: Option<&Permit>) -> SendOutcome {
     let outcome = match req.send().await {
         Ok(r) if r.status().is_success() => classify(read_json(r).await),
         Ok(r) => SendOutcome::Unknown(format!("微信接口返回 HTTP {}。", r.status().as_u16())),
@@ -755,19 +790,20 @@ pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome 
         Err(_) => SendOutcome::Unknown("微信请求未完成。".into()),
     };
     if outcome == SendOutcome::Revoked {
-        suspend_active(id).await;
+        suspend_active(id, grant).await;
     }
     outcome
 }
 
 /// 服务端判定会话失效时，与自动通知发送路径一致地暂停本地绑定。
-async fn suspend_active(id: &str) {
+async fn suspend_active(id: &str, grant: Option<&Permit>) {
+    let grant = grant.cloned();
     let id = id.to_owned();
     let suspended = transaction(move |state| {
         if let Some(active) = state
             .active
             .as_ref()
-            .filter(|active| active.id == id || active.automatic_handle() == id)
+            .filter(|active| active.matches(&id, grant.as_ref()))
         {
             let identity = active.identity;
             *state = Sessions::default();
@@ -776,12 +812,12 @@ async fn suspend_active(id: &str) {
                 store.verified(&identity)?;
                 store.suspend()
             })?;
-            return Err(REVOKED);
+            return Err(Fault::Revoked);
         }
         Ok(())
     })
     .await;
-    if suspended.is_err() && suspended != Err(REVOKED) {
+    if suspended.is_err() && suspended != Err(Fault::Revoked) {
         log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
     }
 }
@@ -804,7 +840,7 @@ async fn active_bot() -> std::result::Result<Option<(String, String, String, Str
                 // 与 with_binding 一致：凭据已失效时清空活动绑定和挂起验证。
                 *state = Sessions::default();
                 bump_binding_epoch();
-                return Err(CHANGED);
+                return Err(Fault::Changed);
             }
         };
         Ok(Some((id, binding.token, binding.owner, binding.bot)))
@@ -844,7 +880,7 @@ pub async fn poll_commands(
         return Ok(None);
     };
     if !expected_binding_matches(expected_binding, &binding_id) {
-        return Err(CHANGED.into());
+        return Err(Fault::Changed.to_string());
     }
     let reply = response(
         request("getupdates", false)
@@ -855,16 +891,16 @@ pub async fn poll_commands(
     .await;
     let batch = match reply {
         Ok(value) => value,
-        Err(LONG_POLL_TIMEOUT) => {
+        Err(Fault::PollTimeout) => {
             return Ok(Some(CommandUpdate {
                 messages: Vec::new(),
                 cursor: cursor.to_string(),
                 binding_id,
             }))
         }
-        Err(REVOKED) => {
-            suspend_active(&binding_id).await;
-            return Err(REVOKED.into());
+        Err(Fault::Revoked) => {
+            suspend_active(&binding_id, None).await;
+            return Err(Fault::Revoked.to_string());
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -1027,7 +1063,7 @@ pub async fn reply_command_checked(
                     "item_list": [{"type": 1, "text_item": {"text": chunk}}]
                 }
             }));
-        match send(&id, req).await {
+        match send(&id, req, None).await {
             SendOutcome::Candidate => {}
             SendOutcome::Revoked => return Err("微信会话已失效".into()),
             SendOutcome::Rejected(code) => {
@@ -1138,24 +1174,33 @@ mod tests {
     fn scan_queries_survive_timeouts_without_replaying_a_pin() {
         let mut session = Session::default();
         assert_eq!(
-            session.scan_status(Err(LONG_POLL_TIMEOUT)).unwrap()["stage"],
+            session.scan_status(Err(Fault::PollTimeout)).unwrap()["stage"],
             "wait"
         );
         for _ in 0..3 {
-            assert_eq!(session.scan_status(Err(NETWORK)).unwrap()["stage"], "wait");
+            assert_eq!(
+                session.scan_status(Err(Fault::Network)).unwrap()["stage"],
+                "wait"
+            );
         }
-        assert_eq!(session.scan_status(Err(NETWORK)), Err(NETWORK));
+        assert_eq!(
+            session.scan_status(Err(Fault::Network)),
+            Err(Fault::Network)
+        );
         session.scan_status(Ok(json!({"status":"scaned"}))).unwrap();
         assert_eq!(
-            session.scan_status(Err(LONG_POLL_TIMEOUT)).unwrap()["stage"],
+            session.scan_status(Err(Fault::PollTimeout)).unwrap()["stage"],
             "scaned"
         );
         assert_eq!(
-            session.scan_status(Err(NETWORK)).unwrap()["stage"],
+            session.scan_status(Err(Fault::Network)).unwrap()["stage"],
             "scaned"
         );
-        assert_eq!(session.scan_status(Err(REVOKED)), Err(REVOKED));
-        for error in [NETWORK, LONG_POLL_TIMEOUT] {
+        assert_eq!(
+            session.scan_status(Err(Fault::Revoked)),
+            Err(Fault::Revoked)
+        );
+        for error in [Fault::Network, Fault::PollTimeout] {
             session
                 .scan_status(Ok(json!({"status":"need_verifycode"})))
                 .unwrap();
@@ -1181,7 +1226,7 @@ mod tests {
             assert_eq!(s.cursor, "old");
         }
         assert_eq!(
-            s.receive(Err(LONG_POLL_TIMEOUT)).unwrap()["stage"],
+            s.receive(Err(Fault::PollTimeout)).unwrap()["stage"],
             "context"
         );
         let msg = json!({"from_user_id":"owner","to_user_id":"bot","message_type":1,"context_token":"fixture",
@@ -1196,9 +1241,9 @@ mod tests {
     fn only_transient_receive_errors_retry_and_never_confirm() {
         let mut s = Session::default();
         for _ in 0..3 {
-            assert!(s.receive(Err(NETWORK)).is_ok());
+            assert!(s.receive(Err(Fault::Network)).is_ok());
         }
-        assert!(s.receive(Err(NETWORK)).is_err());
+        assert!(s.receive(Err(Fault::Network)).is_err());
         for bad in [
             json!({"ret":-14}),
             json!({"ret":0,"errcode":42}),
@@ -1213,7 +1258,11 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(s.cursor, "next");
-        assert!(out["note"].as_str().unwrap().contains("群消息"));
+        assert_eq!(out["noteCode"], "wrong_chat");
+        for fault in [Fault::PollTimeout, Fault::Network] {
+            assert_eq!(s.receive(Err(fault)).unwrap()["noteCode"], "retry");
+        }
+        assert!(s.receive(Ok(json!({}))).unwrap()["noteCode"].is_null());
         assert!(s.context.is_empty());
     }
 
@@ -1234,7 +1283,7 @@ mod tests {
         }
         assert!(matches!(
             Sessions::default().with_binding("no-session", |_, _| Ok(())),
-            Err(CHANGED)
+            Err(Fault::Changed)
         ));
     }
 
@@ -1257,7 +1306,10 @@ mod tests {
                 matches!(reply(v), SendOutcome::Unknown(detail) if !detail.contains("private"))
             );
         }
-        assert!(matches!(classify(Err(NETWORK)), SendOutcome::Unknown(_)));
+        assert!(matches!(
+            classify(Err(Fault::Network)),
+            SendOutcome::Unknown(_)
+        ));
     }
 
     #[test]
@@ -1272,7 +1324,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             binding.text_request("report", false),
-            Err("微信渠道已关闭")
+            Err(Fault::Disabled)
         ));
         assert!(binding.text_request(&"字".repeat(1801), true).is_err());
         let req = binding
@@ -1318,36 +1370,64 @@ mod tests {
 
     #[test]
     fn automatic_delivery_requires_the_current_consent_even_for_the_same_binding() {
-        let mut binding = ActiveBinding {
-            consent_revision: 0,
+        let binding = ActiveBinding {
             consent: Arc::new(()),
             automatic: true,
-            id: "bound".into(),
+            id: "receipt:has:colons".into(),
             recipient: String::new(),
             identity: [0; 32],
         };
-        let first = binding.automatic_handle();
-        let prepared = Arc::downgrade(&binding.consent);
-        binding.set_consent(true);
-        assert_eq!(prepared.strong_count(), 1);
-        assert!(binding.permits_automatic(&first));
-        assert!(!binding.permits_automatic("bound"));
-        binding.set_consent(false);
-        assert!(!binding.permits_automatic(&first));
-        binding.set_consent(true);
-        assert!(!binding.permits_automatic(&first));
-        assert!(binding.permits_automatic(&binding.automatic_handle()));
-        assert_eq!(prepared.strong_count(), 0);
-        let replacement = Arc::downgrade(&binding.consent);
-        drop(binding);
-        assert_eq!(replacement.strong_count(), 0);
+        let mut state = Sessions {
+            active: Some(binding),
+            pending: None,
+        };
+        let original = state.active.as_ref().unwrap().automatic_target().unwrap();
+        let id = &original.id;
+        let permit = state
+            .delivery_permit(id, original.weixin.clone(), false)
+            .unwrap();
+        state.active.as_mut().unwrap().set_consent(true);
+        assert!(permit.current());
+        assert_eq!(
+            Some(original.clone()),
+            state.active.as_ref().unwrap().automatic_target()
+        );
+        for forged_id in [id.clone(), format!("{id}:0"), format!("{id}:2")] {
+            let forged: crate::NotificationConfig = serde_json::from_value(json!({
+                "type":"clawbotLive", "id":forged_id, "weixin":true, "permit":"0"
+            }))
+            .unwrap();
+            assert_eq!(
+                state.delivery_permit(&forged.id, forged.weixin, false),
+                Err(Fault::ConsentExpired)
+            );
+        }
+        state.active.as_mut().unwrap().set_consent(false);
+        assert!(state.active.as_ref().unwrap().automatic_target().is_none());
+        assert!(!permit.current());
+        let sample = state.delivery_permit(id, None, true).unwrap();
+        state.active.as_mut().unwrap().set_consent(true);
+        assert!(!sample.current());
+        assert_eq!(
+            state.delivery_permit(id, original.weixin.clone(), false),
+            Err(Fault::ConsentExpired)
+        );
+        let resumed = state.active.as_ref().unwrap();
+        assert!(!resumed.matches(id, Some(&permit)));
+        let new = resumed.automatic_target().unwrap();
+        assert_eq!(new.id, original.id);
+        assert_ne!(new, original);
+        let live = state.delivery_permit(id, new.weixin, false).unwrap();
+        assert!(resumed.matches(id, Some(&live)));
+        drop(state.active.take());
+        assert!(!live.current());
+        assert_eq!(state.delivery_permit(id, None, true), Err(Fault::Changed));
     }
 
     #[test]
     fn replacing_requires_the_current_handle_and_explicit_confirmation() {
         let mut state = Sessions {
             active: Some(ActiveBinding {
-                consent_revision: 0,
                 consent: Arc::new(()),
                 automatic: false,
                 id: "old".into(),
@@ -1375,8 +1455,8 @@ mod tests {
         state.cancel("stale");
         let before = binding_epoch();
         assert_eq!(
-            state.confirm("new".into(), |_| Err("failed")),
-            Err("failed")
+            state.confirm("new".into(), |_| Err(Fault::Storage)),
+            Err(Fault::Storage)
         );
         assert!(state.active.is_none() && state.pending.is_none());
         assert_ne!(binding_epoch(), before);

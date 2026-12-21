@@ -22,6 +22,8 @@ const NON_TEXT_INPUT_TYPES = new Set([
   'submit',
 ]);
 
+const BROWSER_CTRL_KEYS = new Set(['f', 's', 'u', 'p', 'g', 'j', 'h', 'd', 'n', 't', 'w']);
+
 const log = loggers.app;
 
 export function useAppHotkeys(bindings: AppBindings) {
@@ -86,53 +88,17 @@ export function useAppHotkeys(bindings: AppBindings) {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const blockRefresh = import.meta.env.PROD && !devMode;
+      const browserCombo = (e.ctrlKey || e.metaKey) && (
+        BROWSER_CTRL_KEYS.has(key) || (e.shiftKey && key === 'i') || (blockRefresh && key === 'r')
+      );
 
-      // F5 - 刷新（生产环境下，开发模式关闭时屏蔽）
-      if (e.key === 'F5' && import.meta.env.PROD && !devMode) {
+      // 桌面端阻止浏览器默认动作后，仍允许用户绑定的组合键走本地分发和注册失败回退。
+      if (browserCombo || (blockRefresh && e.key === 'F5')) {
+        const consumed = e.defaultPrevented;
         e.preventDefault();
-        return;
-      }
-
-      // Ctrl/Cmd 组合键
-      if (isCtrlOrMeta) {
-        // Ctrl+R 刷新（生产环境下，开发模式关闭时屏蔽）
-        if (e.key.toLowerCase() === 'r' && import.meta.env.PROD && !devMode) {
-          e.preventDefault();
-          return;
-        }
-
-        const blockedKeys = [
-          'f', // 搜索
-          's', // 保存
-          'u', // 查看源代码
-          'p', // 打印
-          'g', // 查找下一个
-          'j', // 下载
-          'h', // 历史记录
-          'd', // 书签
-          'n', // 新窗口
-          't', // 新标签页
-          'w', // 关闭标签页
-        ];
-
-        if (blockedKeys.includes(e.key.toLowerCase())) {
-          e.preventDefault();
-          return;
-        }
-
-        // Ctrl+Shift 组合键
-        if (e.shiftKey) {
-          const blockedShiftKeys = [
-            'i', // 开发者工具
-            't', // 恢复标签页
-            'n', // 新隐私窗口
-          ];
-          if (blockedShiftKeys.includes(e.key.toLowerCase())) {
-            e.preventDefault();
-            return;
-          }
-        }
+        if (!isTauri() || consumed || e.isComposing) return;
       }
 
       // 应用内快捷键：开始/结束任务（默认 F10/F11，可在设置中自定义，支持组合键）
@@ -144,7 +110,9 @@ export function useAppHotkeys(bindings: AppBindings) {
         return;
       }
 
-      const { hotkeys } = useAppStore.getState();
+      const { hotkeys, currentPage } = useAppStore.getState();
+      // 保留单独的 F5 刷新限制和设置页的搜索快捷键。
+      if ((blockRefresh && combo === 'F5') || (combo === 'Ctrl+F' && currentPage === 'settings')) return;
       // 桌面端仅跳过已成功注册的按键。远程 Web 保持原有的全局模式行为。
       if (hotkeys?.globalEnabled && (!isTauri() || isGlobalHotkeyActive(combo))) return;
 

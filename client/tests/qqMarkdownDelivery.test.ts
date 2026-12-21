@@ -32,6 +32,17 @@ it('uses the selected format once without a legacy probe on lost IPC response', 
   expect(invoke).toHaveBeenCalledExactlyOnceWith('test_external_notification_v2', { config: qq, locale: 'zh-CN' });
 });
 
+it.each([
+  ['zh-Hant', 'zh-CN'],
+  ['ja-JP', 'en-US'],
+  ['unsupported', 'en-US'],
+])('uses the report template language for a fixed manual test (%s)', async (language, locale) => {
+  const config = { ...qq, id: language };
+  invoke.mockClear().mockResolvedValueOnce({ id: config.id, type: config.type, success: true });
+  await testExternalNotification(config, language);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('test_external_notification_v2', { config, locale });
+});
+
 it('keeps plain and webhook channels unchanged in a single batch', async () => {
   invoke.mockClear().mockResolvedValueOnce([]);
   const plain = { ...qq, id: 'plain', format: 'plain' } as const;

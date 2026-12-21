@@ -29,8 +29,10 @@ interface TaskSettingsProps {
   sectionNames: readonly string[];
   includeOption?: (key: string) => boolean;
   embedded?: boolean;
+  /** The search key of the card these rows sit in: a search that finds the card shows its rows too. */
+  cardKey?: string;
 }
-export function TaskSettingsSection({ sectionNames, includeOption, embedded }: TaskSettingsProps) {
+export function TaskSettingsSection({ sectionNames, includeOption, embedded, cardKey }: TaskSettingsProps) {
   const show = useSettingMatch();
   const project = useAppStore((state) => state.projectInterface);
   const backendOS = useAppStore((state) => state.backendOS);
@@ -49,7 +51,7 @@ export function TaskSettingsSection({ sectionNames, includeOption, embedded }: T
         const keys = (section.option ?? []).filter(
           (key) =>
             project.option?.[key] &&
-            (show(key) || (embedded && show(key === 'GameDisplayProfile' ? 'settings.cards.displayAndCapture' : 'settings.cards.engineAndCompat'))) &&
+            (show(key) || (cardKey !== undefined && show(cardKey))) &&
             (!includeOption || includeOption(key)) &&
             (isWindowsOS(backendOS) || (key !== 'TaskKeepAwake' && key !== 'TaskUidMask')),
         );

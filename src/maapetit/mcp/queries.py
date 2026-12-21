@@ -1,11 +1,15 @@
 from maapetit import mcp
 from . import ToolError
+from .config_store import config_in_use
 from .task_schema import (
     visible,
     canonical_task_name,
     task_definitions,
     option_keys,
     _visible_presets,
+    _visible_task_entries,
+    _page_controller,
+    _task_enabled,
     _redact_option_value,
     describe_option,
     page_of,
@@ -17,7 +21,7 @@ def get_setup_status(_):
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
     config = mcp.load_config()
-    is_running = mcp.running()
+    is_running = mcp.running() or config_in_use()
     status = {
         "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
         "can_write": mcp.ALLOW_WRITE and not is_running and config is not None, "write_enabled": mcp.ALLOW_WRITE,
@@ -29,11 +33,12 @@ def get_setup_status(_):
     }
     if config:
         status["first_run_notice_confirmed"] = bool(config.get("settings", {}).get("setupVersion"))
-        status["pages"] = [{"name": page.get("name"), "tasks": [
-            {"task": canonical_task_name(task.get("taskName")), "enabled": task.get("enabled", False)}
-            for task in page.get("tasks", [])
-            if (defn := definitions.get(canonical_task_name(task.get("taskName")))) is None or visible(defn)
-        ]} for page in config.get("instances", [])]
+        for page in config.get("instances", []):
+            controller = _page_controller(page, interface)
+            status["pages"].append({"id": page.get("id"), "name": page.get("name"), "tasks": [
+                {"task": canonical_task_name(task.get("taskName")), "enabled": _task_enabled(task, controller)}
+                for _, task in _visible_task_entries(page, definitions)
+            ]})
     return status
 
 
@@ -71,7 +76,8 @@ def list_presets(_):
 def get_task_options(args):
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
-    task = task_definitions(interface).get(task_name)
+    definitions = task_definitions(interface)
+    task = definitions.get(task_name)
     if not task or not visible(task):
         raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
     keys = []
@@ -79,8 +85,12 @@ def get_task_options(args):
         option_keys(key, interface["options"], keys)
     result = {"options": [describe_option(key, interface["options"][key]) for key in keys]}
     page = args.get("page")
+    task_id, index = args.get("task_id"), args.get("index")
+    if not page and (task_id is not None or index is not None):
+        raise ToolError("使用 task_id 或 index 查询当前值时需要提供 page。")
     if page:
-        saved = task_of(page_of(mcp.load_config(), page), task_name).get("optionValues", {})
+        instance = page_of(mcp.load_config(), page)
+        saved = task_of(instance, task_name, definitions, task_id=task_id, index=index).get("optionValues", {})
         result["current"] = {
             key: _redact_option_value(interface["options"][key], saved[key])
             for key in keys if key in saved

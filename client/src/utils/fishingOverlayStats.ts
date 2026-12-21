@@ -16,6 +16,8 @@ import {
 } from '@/utils/fishRarity';
 import i18n from '@/i18n';
 import { calculateCatchRatePct } from '@/utils/fishingStats';
+import { runSession } from './harvestSnapshot';
+import { estimateFishingProfit, loadFishingProfitSettings } from './fishingProfit';
 
 /** 估算系数：参考图鉴基础/最高售价的 0.8 折算实际平均售价 */
 export const ESTIMATED_PRICE_FACTOR = 0.8;
@@ -67,6 +69,7 @@ export interface OverlaySpeciesItem {
   count: number;
   rarity: FishRarity;
   radiantCount: number;
+  radiantRevenue?: number;
   estimatedRevenue: number | null;
   hasPrice: boolean;
 }
@@ -111,7 +114,7 @@ export function splitRadiantOverlaySpecies(
         count: radiantQty,
         rarity: item.rarity,
         isRadiant: true,
-        estimatedRevenue: unitEst !== null ? Math.round(unitEst * radiantQty) : null,
+        estimatedRevenue: item.radiantRevenue ?? (unitEst !== null ? Math.round(unitEst * radiantQty) : null),
         hasPrice: item.hasPrice,
       });
     }
@@ -123,7 +126,9 @@ export function splitRadiantOverlaySpecies(
         count: regularQty,
         rarity: item.rarity,
         isRadiant: false,
-        estimatedRevenue: unitEst !== null ? Math.round(unitEst * regularQty) : null,
+        estimatedRevenue: item.radiantRevenue !== undefined && item.estimatedRevenue !== null
+          ? item.estimatedRevenue - item.radiantRevenue
+          : unitEst !== null ? Math.round(unitEst * regularQty) : null,
         hasPrice: item.hasPrice,
       });
     }
@@ -786,12 +791,17 @@ function sessionTimestamp(session: FishingSessionEntry): number {
 function pickLatestSessionForOverlay(
   response: FishingStatsResponse | null,
   todayKey: string,
+  runId?: string | null,
 ): PickedSession | null {
   const days = response?.stats?.days;
   if (!days) return null;
 
   // 1. Prefer an actively running session (today first, then any day).
   const todayDoc = days[todayKey];
+  if (runId) {
+    const session = runSession(todayDoc?.sessions, runId);
+    return session ? { dayKey: todayKey, dayDoc: todayDoc, session } : null;
+  }
   if (todayDoc?.sessions?.length) {
     const runningToday = [...todayDoc.sessions].reverse().find((s) => s.status === 'running');
     if (runningToday) {
@@ -873,6 +883,29 @@ function computeDeltaVsHistoricalAvg(
   return Math.round(((targetCph - baseCph) / baseCph) * 1000) / 10;
 }
 
+// Match the dashboard KPI (best of direct sale and cooking), including star
+// weights and retained radiant fish. Classic HUD keeps its explicit 0.8 formula.
+function islandProfit(
+  doc: FishingSessionEntry | FishingDayDoc | undefined,
+  species: OverlaySpeciesItem[],
+  fishRarity = doc?.fish_rarity,
+) {
+  const estimate = estimateFishingProfit({
+    fish: doc?.fish, fishRarity, radiantFish: doc?.radiant_fish,
+  }, loadFishingProfitSettings());
+  const rows = new Map(estimate.rows.map(row => [row.name, row]));
+  for (const item of species) {
+    const row = rows.get(item.name);
+    item.hasPrice = !!row;
+    item.estimatedRevenue = row ? Math.round(row.directWeighted + row.soupNetGain) : null;
+    if (row) item.radiantRevenue = row.billableCount === row.count ? row.radiantCount * row.unitMax : 0;
+  }
+  return {
+    estimatedRevenue: Math.round(Math.max(estimate.directWeighted, estimate.soupStrategyWeighted)),
+    hasAnyPricedFish: estimate.pricedCount > 0,
+  };
+}
+
 /**
  * 构建支持「单次自动化钓鱼 (`session`)」与「今日汇总 (`today`)」双维度的悬浮窗视图模型。
  * 原有 `buildFishingOverlayViewModel` 保持不变，供经典悬浮窗继续使用。
@@ -881,12 +914,16 @@ export function buildFishingOverlayViewModelForScope(
   response: FishingStatsResponse | null,
   scope: FishingOverlayDataScope,
   now: Date = new Date(),
+  runId?: string | null,
 ): FishingOverlayViewModel {
   const todayKey = petitServerDayKey(now.getTime());
-  const picked = pickLatestSessionForOverlay(response, todayKey);
+  const picked = pickLatestSessionForOverlay(response, todayKey, runId);
 
   if (scope === 'today') {
     const todayVm = buildFishingOverlayViewModel(response, now);
+    Object.assign(todayVm, islandProfit(response?.stats.days[todayKey], todayVm.species));
+    todayVm.avgRevenuePerFish = todayVm.totalCatches > 0
+      ? Math.round(todayVm.estimatedRevenue / todayVm.totalCatches * 10) / 10 : 0;
     if (!picked) {
       return { ...todayVm, dataScope: 'today', activeSession: null };
     }
@@ -944,8 +981,6 @@ export function buildFishingOverlayViewModelForScope(
   const fishRarityMap = { ...(dayDoc.fish_rarity ?? {}), ...(session.fish_rarity ?? {}) };
   const radiantMap = session.radiant_fish ?? {};
 
-  let estimatedRevenue = 0;
-  let hasAnyPricedFish = false;
   const species: OverlaySpeciesItem[] = [];
   let namedGold = 0;
   let namedPurple = 0;
@@ -955,22 +990,12 @@ export function buildFishingOverlayViewModelForScope(
     const rarity = getFishRarity(name, fishRarityMap[name]);
     if (rarity === 'gold') namedGold += count;
     else if (rarity === 'purple') namedPurple += count;
-    const unitPrice = lookupFishHandbookPrice(name);
-    const rev =
-      unitPrice !== null ? Math.round(unitPrice * ESTIMATED_PRICE_FACTOR * count) : null;
-    if (rev !== null) {
-      estimatedRevenue += rev;
-      hasAnyPricedFish = true;
-    }
     species.push({
-      name,
-      count,
-      rarity,
-      radiantCount: Math.max(0, radiantMap[name] ?? 0),
-      estimatedRevenue: rev,
-      hasPrice: unitPrice !== null,
+      name, count, rarity, radiantCount: Math.max(0, radiantMap[name] ?? 0),
+      estimatedRevenue: null, hasPrice: false,
     });
   }
+  const { estimatedRevenue, hasAnyPricedFish } = islandProfit(session, species, fishRarityMap);
 
   species.sort((a, b) => {
     const rDiff = raritySortRank(a.rarity) - raritySortRank(b.rarity);
