@@ -8,7 +8,7 @@
 import { create } from 'zustand';
 import i18n from '@/i18n';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { parseDishScan, type DishScan } from '@/utils/dishPlan';
+import { parseDishScan, type DishScan, type Policy } from '@/utils/dishPlan';
 import { getConfigDir, joinPath, isTauri, isWindowsOS } from '@/utils/paths';
 
 const INSTANCE_ID = 'maapetit-cuisine-scan';
@@ -26,7 +26,17 @@ function notifyToast(kind: 'success' | 'error', message: string): void {
  */
 export type CuisineScanKind = 'inventory' | 'recipes' | 'autoCook' | 'foodScan' | 'foodSelect';
 
+interface DishDraft {
+  mode: Policy['mode'];
+  values: Record<Policy['mode'], string>;
+  buff: boolean;
+  perfect: boolean;
+  edits: ReadonlyMap<string, number>;
+}
+
 interface CuisineScanState {
+  draft: DishDraft;
+  editPlan: (patch: Partial<DishDraft>) => void;
   food: DishScan | null;
   active: AbortController | null;
   kind: CuisineScanKind | null;
@@ -37,7 +47,16 @@ interface CuisineScanState {
   messageKind: CuisineScanKind | null;
 }
 
-export const useCuisineScan = create<CuisineScanState>(() => ({
+export const useCuisineScan = create<CuisineScanState>((set) => ({
+  draft: { mode: 'ratio', values: { ratio: '2', reserve: '5000' }, buff: false, perfect: false, edits: new Map() },
+  editPlan: patch => set(state => {
+    if (state.active) return state;
+    return {
+      draft: { ...state.draft, ...patch },
+      // A previous preselection only describes the submitted plan.
+      ...(state.messageKind === 'foodSelect' ? { messageKind: null, message: '' } : {}),
+    };
+  }),
   food: null,
   active: null,
   kind: null,
@@ -117,7 +136,9 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       params.names = Object.fromEntries(CUISINE_RECIPES.map(recipe => [
         recipe.id, [EN_RECIPE_NAMES[recipe.name], getRecipeName(recipe)],
       ]));
-      if (kind === 'foodScan') useCuisineScan.setState({ food: null });
+      if (kind === 'foodScan') {
+        useCuisineScan.setState(state => ({ food: null, draft: { ...state.draft, edits: new Map() } }));
+      }
     }
     if (kind === 'inventory') {
       // 扫描前把万象收藏的最新收集情况写进料理记录，扫描用它缩小识别候选

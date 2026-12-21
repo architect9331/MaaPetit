@@ -23,12 +23,12 @@ vi.mock('@/stores/cuisineRecordStore', async () => {
 });
 
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+import { scanDishes, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 
 type RunOptions = { signal: AbortSignal; onSuccess: () => Promise<void>; onError: (message: string, aborted: boolean) => void };
 
 beforeEach(() => {
-  useCuisineScan.setState({ active: null, kind: null, stopping: false, message: '', messageKind: null });
+  useCuisineScan.setState(useCuisineScan.getInitialState());
   host.sync = null;
   host.run.mockReset();
   host.load.mockClear();
@@ -36,6 +36,21 @@ beforeEach(() => {
 });
 
 describe('cuisine scans from the workbench', () => {
+  it('freezes the submitted dish plan and drops only per-stack edits on rescan', async () => {
+    const { editPlan } = useCuisineScan.getState();
+    editPlan({ mode: 'reserve', buff: true, edits: new Map([['1/53', 2]]) });
+    const submitted = useCuisineScan.getState().draft;
+    useCuisineScan.setState({ active: new AbortController(), kind: 'foodSelect' });
+    editPlan({ mode: 'ratio', buff: false, edits: new Map() });
+    expect(useCuisineScan.getState().draft).toBe(submitted);
+    useCuisineScan.setState({ active: null, kind: null, messageKind: 'foodSelect', message: 'selected' });
+    editPlan({ perfect: true });
+    expect(useCuisineScan.getState().message).toBe('');
+    await scanDishes();
+    expect(host.run).toHaveBeenCalledOnce();
+    expect(useCuisineScan.getState().draft).toEqual({ ...submitted, perfect: true, edits: new Map() });
+  });
+
   it('follows the game account again after a scan, so the update shows', async () => {
     host.run.mockImplementation(async ({ onSuccess }: RunOptions) => onSuccess());
     await startRecipeScan();

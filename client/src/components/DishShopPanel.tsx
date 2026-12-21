@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, ChevronRight, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
 import { cuisineScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
-import { planDishes, type DishScan, type Policy } from '@/utils/dishPlan';
+import { planDishes, type DishScan } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { getRecipeName } from '@/utils/cuisineRecipes';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
@@ -51,11 +51,7 @@ function range(low: number, high: number, digits = 0) {
 function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; scan: React.ReactNode }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { t } = useTranslation();
-  const [mode, setMode] = useState<Policy['mode']>('ratio');
-  const [values, setValues] = useState({ ratio: '2', reserve: '5000' });
-  const [buff, setBuff] = useState(false);
-  const [perfect, setPerfect] = useState(false);
-  const [edits, setEdits] = useState(new Map<string, number>());
+  const { draft: { mode, values, buff, perfect, edits }, editPlan } = useCuisineScan();
   const protectedSlots = useMemo(() => new Set(food.dishes.filter(
     d => (d.buff && buff) || (d.perfect && perfect),
   ).map(d => d.slot)), [food, buff, perfect]);
@@ -86,19 +82,19 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="inline-flex items-center gap-2">
-          <Segmented size="sm" value={mode} onChange={setMode} options={[
-            { value: 'ratio', label: t('dishShop.ratio') }, { value: 'reserve', label: t('dishShop.reserve') },
+          <Segmented size="sm" value={mode} onChange={mode => editPlan({ mode })} options={[
+            { value: 'ratio', label: t('dishShop.ratio'), disabled }, { value: 'reserve', label: t('dishShop.reserve'), disabled },
           ]} />
           <input className="mp-input mp-control-sm w-24 text-right tabular-nums" type="number" min="0"
             step={mode === 'ratio' ? .1 : 1} aria-label={t('dishShop.' + mode)} value={values[mode]}
-            onChange={event => setValues({ ...values, [mode]: event.target.value })} />
+            disabled={disabled} onChange={event => editPlan({ values: { ...values, [mode]: event.target.value } })} />
           <span tabIndex={0} data-mp-tooltip={t(mode === 'ratio' ? 'dishShop.ratioHint' : 'dishShop.reserveHint')}>
             <Info size={15} className="text-text-muted" />
           </span>
         </div>
-        {([['buffKeep', buff, setBuff], ['perfectKeep', perfect, setPerfect]] as const).map(([key, on, change]) =>
+        {([['buffKeep', 'buff', buff], ['perfectKeep', 'perfect', perfect]] as const).map(([key, field, on]) =>
           <button key={key} type="button" role="switch" aria-checked={on}
-            className="inline-flex items-center gap-2" onClick={() => change(!on)}>
+            className="inline-flex items-center gap-2" disabled={disabled} onClick={() => editPlan({ [field]: !on })}>
             <SwitchTrack compact checked={on} /> {t('dishShop.' + key)}
           </button>)}
         <div className="ml-auto flex items-center gap-3">
@@ -120,7 +116,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
           </div>)}
         {short && <span role="alert">{t('dishShop.shortage')}</span>}
         <div className="ml-auto flex items-center gap-2">
-          {edits.size > 0 && <button className="mp-btn mp-btn-sm mp-btn-ghost" onClick={() => setEdits(new Map())}>
+          {edits.size > 0 && <button className="mp-btn mp-btn-sm mp-btn-ghost" disabled={disabled} onClick={() => editPlan({ edits: new Map() })}>
             <RotateCcw size={14} /> {t('dishShop.reset')}
           </button>}
           <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
@@ -183,7 +179,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
                             const next = new Map(edits);
                             if (e.target.value === '') next.delete(level.key);
                             else next.set(level.key, Number(e.target.value));
-                            setEdits(next);
+                            editPlan({ edits: next });
                           }} />
                       </td>
                       <td className="r">{(level.sell * level.price).toLocaleString()}</td>
