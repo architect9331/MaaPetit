@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from maapetit.agent.cast_aim_reach import CastAimReachMap
 from maapetit.agent import video_annotations
 from maapetit.agent.adaptive_flick import bank_offset
@@ -53,6 +53,11 @@ from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn, _hold_keys_pulse
 from .patrol import _ContinuousLinePatrol
 from .audit import _FishAudit
+
+
+def _fresh_frame_or(fallback: Any, fresh: Any) -> Any:
+    """Pick a posture-check frame by identity; numpy arrays reject truth tests."""
+    return fallback if fresh is None else fresh
 
 
 def _run_confirmed_school_session(
@@ -292,7 +297,7 @@ def _run_confirmed_school_session(
             )
             if posture_result.status == "applied":
                 cur_target = posture_result.target or cur_target
-                cur_frame = posture_result.frame or cur_frame
+                cur_frame = _fresh_frame_or(cur_frame, posture_result.frame)
                 cur_water = posture_result.water_mask
                 cur_water_frame = cur_frame if cur_water is not None else None
                 if ring is not None:

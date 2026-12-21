@@ -26,6 +26,7 @@ from maapetit.agent.inland_turn_reach import (
     turn_to_forward_view,
 )
 from maapetit.agent.task_control import TaskStopped
+from maapetit.agent.action.inland.school import _fresh_frame_or
 
 
 def make_fish(cx: float, cy: float, *, gold: bool = False) -> FishShadow:
@@ -441,10 +442,20 @@ class SidePostureTests(unittest.TestCase):
         self.assertEqual(pulses, [(("right",), 0.10)])
         self.assertEqual(scans, [1])
         self.assertEqual(len(guard.begin_durations), 1)
-        self.assertGreaterEqual(guard.begin_durations[0], 0.12)
+        self.assertGreaterEqual(guard.begin_durations[0], 0.25)
         self.assertEqual(guard.ended, 1)
         self.assertTrue(guard.closed)
         self.assertIn(0.12, runtime.sleeps)
+
+    def test_side_posture_frame_selection_never_truth_tests_arrays(self) -> None:
+        class _ArrayFrame:
+            def __bool__(self) -> bool:
+                raise ValueError("truth value is ambiguous")
+
+        fresh = _ArrayFrame()
+        fallback = _ArrayFrame()
+        self.assertIs(_fresh_frame_or(fallback, fresh), fresh)
+        self.assertIs(_fresh_frame_or(fallback, None), fallback)
 
     def test_side_posture_lost_or_interfered_abandons_without_scanning(self) -> None:
         runtime = FakeRuntime()

@@ -423,7 +423,11 @@ def apply_side_posture(
     guard: Any = None
     try:
         guard = guard_factory() if guard_factory is not None else CastAimUserInputGuard()
-        guard.begin_own_input(duration_s=float(pulse_s) + 0.02)
+        # Our key-release tick can arrive after the pulse; cover the settle wait so
+        # Windows' shared last-input clock cannot flag our own A/D tap as a user.
+        guard.begin_own_input(
+            duration_s=float(pulse_s) + float(settle_s) + 0.15
+        )
         try:
             pulse_fn((normalized,), float(pulse_s))
         except TaskStopped:
