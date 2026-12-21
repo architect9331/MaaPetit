@@ -62,3 +62,9 @@ cargo run --locked -- results/nav sidebar
 - Main to DWM completion 保留桌面合成之前的等待，单列 Display tail。step 才从独立的 SetWindowPos 算输入延迟。任意两段的分位数都不能直接相加或相减。
 - Matched display interval 是相邻成功关联帧的显示时间差，包含缺失匹配和交互停顿，不能直接折算丢帧率。resize 目标输入间隔 16.667 ms，判断 120 Hz 需另外验证显示刷新率和输入频率。
 - 用 `trace_processor_shell query --format csv -f queries/renderer.sql OUTPUT/profile.perfetto-trace` 导出相邻主帧结束点之间的任务耗时。按 start_us 对齐 frames.csv。task_us 包含 prior_task_us，后者覆盖当前主帧开始前的 RunTask，含抢占、阻塞及其他工作。窗口可能含多次尺寸更新，也可能跨越空闲期。它用于识别帧外工作，不能直接加到延迟或当作 CPU 独占时间。
+
+## 分析合成等待
+
+`frame-profile OUTPUT timings` 用已有的 run.json、webview.pftrace、app.csv、desktop.csv 重新生成 frames.csv 和 summary.csv，保留原始录制和混合栈。04a/04b 拆开提交至 Viz 接收及接收至绘制。07a/07b 按匹配桌面帧的 Present 切分。07a 为有符号偏移，包含排队及合成工作。07b 仅表示 Present 后的剩余 GPU 时间。它们都不能代表 DWM 总计算量。
+
+完整跟踪中，receive_to_next_begin_us 在接收至绘制之间出现 Waiting for next BeginFrame 和同轨后续 DisplayScheduler::BeginFrame 时才填值。这些标记没有 surface ID，表示时间重合。轻量模式缺少标记时留空。feedback_to_display_us 为 PresentMon 显示时间减 Chromium 呈现反馈，不能再加到总耗时上。独立翻转可能没有可匹配的 DWM 帧，此时需要直接看 app.csv 的 PresentMode。

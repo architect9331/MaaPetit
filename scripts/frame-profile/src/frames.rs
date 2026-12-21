@@ -14,6 +14,9 @@ struct Pipeline {
     commit_end: i64,
     activated: i64,
     submitted: i64,
+    received: i64,
+    feedback: i64,
+    next_begin: i64,
     draw: i64,
     swap: i64,
     js: i64,
@@ -66,6 +69,12 @@ struct Frame {
     commit_to_activation_us: i64,
     activation_to_submit_us: i64,
     submit_to_draw_us: i64,
+    submit_to_receive_us: Option<i64>,
+    receive_to_draw_us: Option<i64>,
+    receive_to_next_begin_us: Option<i64>,
+    feedback_to_display_us: Option<i64>,
+    app_ready_to_dwm_present_us: i64,
+    dwm_present_to_ready_us: i64,
     draw_to_present_us: i64,
     gpu_finish_after_present_us: i64,
     gpu_active_us: i64,
@@ -175,6 +184,12 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             commit_to_activation_us: f.activated - f.commit_end,
             activation_to_submit_us: f.submitted - f.activated,
             submit_to_draw_us: f.draw - f.submitted,
+            submit_to_receive_us: (f.received > 0).then_some(f.received - f.submitted),
+            receive_to_draw_us: (f.received > 0).then_some(f.draw - f.received),
+            receive_to_next_begin_us: (f.next_begin > 0).then_some(f.next_begin - f.received),
+            feedback_to_display_us: (f.feedback > 0).then_some(p.display() - f.feedback),
+            app_ready_to_dwm_present_us: d.time() - p.ready(),
+            dwm_present_to_ready_us: d.ready() - d.time(),
             draw_to_present_us: p.time() - f.draw,
             gpu_finish_after_present_us: p.ready() - p.time(),
             gpu_active_us: (p.active * 1000.).round() as i64,
@@ -189,6 +204,22 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
         };
         writer.serialize(&frame)?;
         for (label, value) in [
+            ("04a Submit to receive", frame.submit_to_receive_us),
+            ("04b Receive to draw", frame.receive_to_draw_us),
+            (
+                "Viz wait marker: receive to next BeginFrame",
+                frame.receive_to_next_begin_us,
+            ),
+            (
+                "Display minus Chromium feedback",
+                frame.feedback_to_display_us,
+            ),
+        ] {
+            if let Some(us) = value {
+                distribution.entry(label).or_default().push(us);
+            }
+        }
+        for (label, value) in [
             ("01 Main frame", f.commit_end - f.start),
             ("02 Commit to activation", f.activated - f.commit_end),
             ("03 Activation to submit", f.submitted - f.activated),
@@ -196,6 +227,11 @@ pub fn join(run: &Run, dir: &Path, out: &mut Timeline) -> Result<u32> {
             ("05 Viz draw to Present", p.time() - f.draw),
             ("06 Present to GPU completion", p.ready() - p.time()),
             ("07 App GPU to DWM completion", d.ready() - p.ready()),
+            (
+                "07a DWM Present minus app ready",
+                frame.app_ready_to_dwm_present_us,
+            ),
+            ("07b DWM Present to ready", frame.dwm_present_to_ready_us),
             ("08 Display tail", p.display() - d.ready()),
             ("Main to app GPU completion", frame.main_to_app_ready_us),
             ("App GPU active", frame.gpu_active_us),

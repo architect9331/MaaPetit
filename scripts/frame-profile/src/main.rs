@@ -15,7 +15,7 @@ fn main() -> Result<()> {
             .context("usage: frame-profile OUTPUT SCENARIO [PORT]")?,
     );
     let action = args.next().context("missing scenario")?;
-    if !matches!(action.as_str(), "symbols" | "export") {
+    if !matches!(action.as_str(), "symbols" | "export" | "timings") {
         capture::record(
             &dir,
             action.clone(),
@@ -35,6 +35,9 @@ fn main() -> Result<()> {
         );
     }
     let tid = frames::join(&run, &dir, &mut tl)?;
+    if action == "timings" {
+        return Ok(());
+    }
     if !run.timing_only {
         let pdb = if action == "export" {
             PathBuf::from(args.next().context("missing Edge PDB path")?)
