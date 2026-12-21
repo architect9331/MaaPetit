@@ -1137,7 +1137,7 @@ NO_BANNER_EXIT_SEC = 4.2
 # 4-beat bar at 170 BPM is 1.41s, so 0.85s safely prevents bounce/fade glitches).
 MIN_BAR_SWITCH_SEC = 0.85
 # A switch less than this after the guard ran out may have waited for it (an entry frame
-# late in the LISTEN bar): its banner came earlier, so its time does not place the chart
+# late in the bar before it): its banner came earlier, so its time does not place the chart
 # grid (``_VisionChart``).
 BANNER_TIMED_SLACK_SEC = 0.1
 # Cap LISTEN capture only if a machine returns frames faster than ~65 FPS (<15ms).
@@ -1637,16 +1637,17 @@ class _VisionChart:
 
     The tracker takes the parsed LISTEN onsets moved onto the banner grid
     (``VisionDetection``, ``VisionEvidence``) and, as its whooshes, the first frames of the
-    banners the session timed itself. It starts on the first of them: the PLAY banner of
-    the round the session entered on LISTEN (the resident loop's 0.1 s poll frames that
-    LISTEN banner late, a slow song's first one half a beat late as well), or the next
-    LISTEN banner. The song card's charts are applied then (``know``); its first round is
-    favoured when the tracker starts on the round the session entered on, right after the
-    card. A round whose chart round fits is pressed on the chart's grid, one bar after
-    each note's grid time plus ``VISION_GRID_LAG``, with the keys its parsed notes give
-    under the round's same-key pattern; otherwise its parsed notes are pressed, also when
-    the round parsed ``VISION_UNMATCHED_MIN`` or more poses and the plan matched none of
-    them (``unmatched``).
+    banners the session timed itself. It starts on the first of them: the PLAY banner of a
+    round whose LISTEN banner the session did not time (the resident loop's 0.1 s poll
+    frames the LISTEN banner it enters on late, a slow song's first one half a beat late as
+    well; the switch guard holds back a LISTEN switch right after an entry late in a PLAY
+    bar), or the next LISTEN banner. The song card's charts are applied then (``know``);
+    its first round is favoured when the tracker starts on the round the session entered
+    on, right after the card. A round whose chart round fits is pressed on the chart's
+    grid, one bar after each note's grid time plus ``VISION_GRID_LAG``, with the keys its
+    parsed notes give under the round's same-key pattern; otherwise its parsed notes are
+    pressed, also when the round parsed ``VISION_UNMATCHED_MIN`` or more poses and the plan
+    matched none of them (``unmatched``).
     """
 
     def __init__(
@@ -1843,7 +1844,7 @@ def run_rhythm_session(
             charts, song=song, entry_ts=now, initial_phase=initial_phase, log_fn=log_fn, report=report,
         )
     # Vision: ``t_listen`` is a LISTEN banner the session saw first itself (not the
-    # resident loop's entry frame), for the chart's grid.
+    # resident loop's entry frame, nor a switch the guard held back), for the chart's grid.
     listen_timed = False
 
     pending_notes: list[RhythmNote] = []
@@ -2041,7 +2042,8 @@ def run_rhythm_session(
                             audio_rounds.next_round()
                         phase = "LISTEN"
                         t_listen = ts
-                        listen_timed = True
+                        # A switch the guard held back shows a banner that came earlier.
+                        listen_timed = ts - phase_entered_at >= MIN_BAR_SWITCH_SEC + BANNER_TIMED_SLACK_SEC
                         phase_entered_at = ts
                         vision_rounds.clear()
                         pending_notes = []

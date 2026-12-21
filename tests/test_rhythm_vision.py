@@ -2077,7 +2077,7 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
     """A vision session with the chart library presses the chart on the banners' grid."""
 
     def _run(self, c: rc.Chart, *, rounds: int, entry: float, card: SongCard | None, seed: int = 5,
-             capture_lag: float | None = None,
+             capture_lag: float | None = None, initial_phase: str = "LISTEN",
              ) -> tuple[list[tuple[float, str]], _FakeController, list[str], rv.RhythmSessionResult]:
         bar = c.bar
         origin = 100.0
@@ -2133,7 +2133,7 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
                 sleep_fn=_virtual_sleep(clock),
                 is_stopped=lambda: clock[0] > origin + 2 * rounds * bar + 10.0,
                 now_fn=lambda: clock[0],
-                initial_phase="LISTEN",
+                initial_phase=initial_phase,
                 initial_frame=frame_at(origin + entry),
                 initial_ts=origin + entry,
                 capture_lag=capture_lag,
@@ -2190,6 +2190,33 @@ class TestRhythmSessionVisionChart(unittest.TestCase):
             self.assertIn("；谱面 18", line)
         first_round = len(c.rounds[0].notes)
         self.assert_pressed(presses, controller, range(first_round, len(presses)))
+
+    def test_a_listen_switch_the_guard_held_back_does_not_place_the_grid(self) -> None:
+        # The entry frame came on a PLAY banner 0.4 s before the next LISTEN banner: that
+        # LISTEN switch waits out MIN_BAR_SWITCH_SEC, so its time is late, and the grid starts
+        # at the round's PLAY banner instead. Every banner the chart is given lies on the grid.
+        c = _LIBRARY.charts[17]
+        card = SongCard(numbers=(18,), song=c.song, level="hard", seen_at=70.0, keep_until=500.0, text=c.song)
+        given: list[tuple[float, str]] = []
+        banner = rv._VisionChart.banner
+
+        def spy(chart: rv._VisionChart, t: float, phase: str, round_index: int) -> None:
+            given.append((t, phase))
+            banner(chart, t, phase, round_index)
+
+        with mock.patch.object(rv._VisionChart, "banner", spy):
+            presses, controller, logs, _res = self._run(
+                c, rounds=4, entry=2 * c.bar - 0.40, card=card, initial_phase="PLAY")
+
+        self.assertEqual(given[0][1], "PLAY")
+        for t, _phase in given:
+            self.assertAlmostEqual(t, 100.0 + round((t - 100.0) / c.bar) * c.bar, delta=0.02)
+        rounds = [line for line in logs if line.startswith("节奏挑战第 ")]
+        self.assertEqual(len(rounds), 3, logs)
+        for line in rounds[1:]:
+            self.assertIn("；谱面 18", line)
+        later = len(c.rounds[0].notes) + len(c.rounds[1].notes)
+        self.assert_pressed(presses, controller, range(later, len(presses)))
 
     def test_a_whole_locked_session_reports_no_failure(self) -> None:
         # Vision ends on the no-banner timeout after the last round: with the chart locked and
