@@ -23,7 +23,10 @@ def test_picker_anchors_partial_last_page_by_quantity():
         patch("maapetit.agent.glenn_food.picker_open", return_value=True),
         patch("maapetit.agent.glenn_food.next_picker_page", return_value=MagicMock()),
     ):
-        view = ShopView(Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1), panel="picker")
+        view = ShopView(
+            Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1),
+            panel="picker",
+        )
         assert servings(view, MagicMock(), 29, 897) == [31] * 28 + [29]
 
 
@@ -70,11 +73,12 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
         patch("maapetit.agent.glenn_food.selected", return_value=True),
         patch("maapetit.agent.glenn_food.picker_open", side_effect=[True, True, False]),
         patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
+        pytest.raises(Unreadable, match="price"),
     ):
-        with pytest.raises(Unreadable, match="price"):
-            pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4], None)
+        pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4], None)
     assert view.panel == "shop"
     assert view.click.call_args.args == (521, 544)
+
 
 def test_shop_switch_account_stops_before_any_game_input(tmp_path):
     from maapetit.agent.action import glenn_food as action
@@ -82,9 +86,14 @@ def test_shop_switch_account_stops_before_any_game_input(tmp_path):
     with (
         patch.object(action, "app_root", return_value=tmp_path),
         patch.object(action, "shop_uid", return_value="100000002"),
-        patch.object(action, "read_json", side_effect=[
-            [{"name": "料理", "id": "料理"}], {"scan": "s", "uid": "100000001"},
-        ]),
+        patch.object(
+            action,
+            "read_json",
+            side_effect=[
+                [{"name": "料理", "id": "料理"}],
+                {"scan": "s", "uid": "100000001"},
+            ],
+        ),
         patch.object(action, "filter_food") as start,
     ):
         with pytest.raises(Unreadable, match="账号"):
@@ -104,9 +113,9 @@ def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "price_coins", return_value=stale),
         patch.object(food, "wait_frame", return_value=MagicMock()),
+        pytest.raises(Unreadable, match="翻页"),
     ):
-        with pytest.raises(Unreadable, match="翻页"):
-            servings(MagicMock(), MagicMock(), 28, 896)
+        servings(MagicMock(), MagicMock(), 28, 896)
 
 
 @pytest.mark.parametrize(("remaining", "before", "after"), [(15, 294, 296), (14, 294, 330), (1, 308, 330)])
@@ -117,7 +126,11 @@ def test_picker_uses_row_motion_even_when_prices_are_identical(remaining, before
     view = Mock(stopped=False, capture=lambda: next(frames))
     with (
         patch.object(food, "picker_open", return_value=True),
-        patch.object(food, "price_coins", side_effect=lambda y: [(y, 350)] * 7 + [(y + 105, 350)] * 7),
+        patch.object(
+            food,
+            "price_coins",
+            side_effect=lambda y: [(y, 350)] * 7 + [(y + 105, 350)] * 7,
+        ),
     ):
         assert food.next_picker_page(view, before, remaining) == after
 
@@ -134,7 +147,7 @@ def test_stationary_inventory_with_duplicate_boundary_icons_is_not_a_new_page():
     for row in range(6):
         slots = [SimpleNamespace(cx=920 + 68 * col, cy=100 + 68 * row) for col in range(4)]
         for slot in slots:
-            frame[slot.cy-18:slot.cy+18, slot.cx-18:slot.cx+18] = 40 * (row % 5)
+            frame[slot.cy - 18 : slot.cy + 18, slot.cx - 18 : slot.cx + 18] = 40 * (row % 5)
         rows.append(slots)
     assert overlap(frame, frame, rows, rows) == 6
     with pytest.raises(Unreadable):
@@ -156,3 +169,17 @@ def test_short_final_row_requires_an_edge_probe():
         scroll.assert_called_once_with(rt, frame, -5)
     with patch.object(food, "grid_rows", return_value=[]), pytest.raises(Unreadable):
         list(food.grid(rt))
+
+
+def test_reserve_checks_only_the_required_retained_stacks():
+    mixed = Dish(0, "a", 70, False, False, [31, 53])
+    small = Dish(1, "b", 30, True, False, [30])
+    large = Dish(2, "c", 50, True, False, [22, 24, 26])
+    dishes = [mixed, small, large]
+    assert selection(dishes, {"0": [1]}, 70) == {0: (mixed, {0})}
+    assert selection(dishes, {"0": [1]}, 220) == {
+        0: (mixed, {0}),
+        2: (large, {0, 1, 2}),
+    }
+    with pytest.raises(Unreadable):
+        selection(dishes, {"0": [1]}, 251)

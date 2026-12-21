@@ -230,6 +230,6 @@ export function scanDishes(): Promise<void> {
   return startScan('foodScan', { scan: crypto.randomUUID() });
 }
 
-export function selectDishes(scan: string, sell: Record<number, number[]>): Promise<void> {
-  return startScan('foodSelect', { scan, sell });
+export function selectDishes(scan: string, sell: Record<number, number[]>, reserve: number): Promise<void> {
+  return startScan('foodSelect', { scan, sell, reserve });
 }

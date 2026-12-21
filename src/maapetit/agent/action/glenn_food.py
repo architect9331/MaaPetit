@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from maa.custom_action import CustomAction
@@ -31,7 +31,11 @@ from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_te
 from maapetit.paths import app_root
 
 
-def selection(dishes: list[Dish], plan: dict[str, list[int]]) -> dict[int, tuple[Dish, set[int]]]:
+def selection(
+    dishes: list[Dish],
+    plan: dict[str, list[int]],
+    reserve: int = 0,
+) -> dict[int, tuple[Dish, set[int]]]:
     if not isinstance(plan, dict) or not plan:
         raise ValueError("请先选择待售料理")
     targets = {}
@@ -49,6 +53,18 @@ def selection(dishes: list[Dish], plan: dict[str, list[int]]) -> dict[int, tuple
         )
         targets[dish.slot] = (dish, available.difference(indices))
     require(len(targets) == len(plan), "方案与扫描记录不符")
+    # Partly sold stacks are checked anyway. Verify only enough other stacks
+    # to prove the reserve, preferring larger contributions to minimize clicks.
+    require(type(reserve) is int and reserve >= 0, "储备力气无效")
+    missing = reserve - sum(dish.stamina * len(keep) for dish, keep in targets.values())
+    if missing > 0:
+        retained = [dish for dish in dishes if dish.slot not in targets]
+        for dish in sorted(retained, key=lambda d: d.stamina * len(d.prices), reverse=True):
+            targets[dish.slot] = (dish, set(range(len(dish.prices))))
+            missing -= dish.stamina * len(dish.prices)
+            if missing <= 0:
+                break
+    require(missing <= 0, "力气储备不足")
     return targets
 
 
@@ -95,7 +111,11 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         previous = read_json(path, {})
         require(previous.get("scan") == token, "扫描已过期")
         require(previous.get("uid") == uid, "游戏账号已变化，请重新扫描")
-        targets = selection([Dish(**row) for row in previous["dishes"]], params["sell"])
+        targets = selection(
+            [Dish(**row) for row in previous["dishes"]],
+            params["sell"],
+            params.get("reserve", 0),
+        )
 
     filter_food(rt)
     dishes = []
@@ -129,11 +149,17 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
             break
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
-        runtime.log(f"已勾选 {len(dishes)} 格料理，请在游戏中核对后自行出售")
+        runtime.log(f"已勾选 {len(params['sell'])} 格料理，请在游戏中核对后自行出售")
     else:
         write_json(
             path,
-            {"scan": token, "uid": uid, "time": datetime.now(timezone.utc).isoformat(), "dishes": dishes, "skipped": skipped},
+            {
+                "scan": token,
+                "uid": uid,
+                "time": datetime.now(UTC).isoformat(),
+                "dishes": dishes,
+                "skipped": skipped,
+            },
         )
         runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
 

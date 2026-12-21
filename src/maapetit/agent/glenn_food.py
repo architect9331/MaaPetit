@@ -221,7 +221,7 @@ def normalize(name: str) -> str:
 
 
 def read_stamina(text: str) -> int:
-    energy = re.search(r"strength\s*[+＋]?\s*(\d+)|(\d+)\s*(?:力气|力氣|体力|體力)", text, re.I)
+    energy = re.search(r"strength\s*[+＋]?\s*(\d+)|(\d+)\s*(?:力气|力氣|体力|體力)", text, re.IGNORECASE)
     if not energy:
         raise Unreadable("未读到体力")
     return int(energy[1] or energy[2])
@@ -540,6 +540,10 @@ def inspect(
                 == (old.name, old.stamina, old.buff, old.perfect, len(old.prices), sum(old.prices)),
                 "库存属性或价格已变化",
             )
+            if len(keep) == count:
+                # Reserve witness only. Quantity and strength are verified;
+                # finally deselects this stack without opening its price picker.
+                return old
             expected = old.prices
         prices = [total]
         if count > 1:

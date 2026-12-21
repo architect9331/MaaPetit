@@ -120,7 +120,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             <RotateCcw size={14} /> {t('dishShop.reset')}
           </button>}
           <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
-            onClick={() => void selectDishes(food.scan, plan.sell)}>
+            onClick={() => void selectDishes(food.scan, plan.sell, mode === 'reserve' ? Math.ceil(value) : 0)}>
             <CheckCheck size={16} /> {t('dishShop.select')}
           </button>
         </div>
