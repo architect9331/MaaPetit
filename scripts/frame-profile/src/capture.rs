@@ -3,15 +3,20 @@ use crate::cdp::Page;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsString,
     fs,
-    path::Path,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
     process::{Child, Command},
     thread::sleep,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{CloseHandle, HWND, RECT},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+    System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    },
     UI::{
         HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
         WindowsAndMessaging::{
@@ -25,11 +30,29 @@ use windows_sys::Win32::{
 pub struct Target {
     pub hwnd: isize,
     pub app: u32,
+    pub app_path: Option<PathBuf>,
     pub renderer: u32,
     pub gpu: u32,
     pub browser: u32,
     pub dwm: u32,
     pub edge: String,
+}
+
+// Get-Process.Path can be empty when the desktop app runs elevated.
+fn executable_path(pid: u32) -> Option<PathBuf> {
+    let mut buffer = vec![0u16; 32768];
+    let mut len = buffer.len() as u32;
+    // SAFETY: the handle is used only while open, and len bounds the writable UTF-16 buffer.
+    let success = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        ok
+    };
+    (success != 0).then(|| OsString::from_wide(&buffer[..len as usize]).into())
 }
 
 impl Target {
@@ -56,7 +79,12 @@ $d=Get-CimInstance Win32_Process -Filter "Name='dwm.exe'"|Where-Object SessionId
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        Ok(serde_json::from_slice(&out.stdout)?)
+        let mut target: Self = serde_json::from_slice(&out.stdout)?;
+        target.app_path = executable_path(target.app);
+        if let Some(path) = &target.app_path {
+            eprintln!("Host executable: {}", path.display());
+        }
+        Ok(target)
     }
 }
 
@@ -72,7 +100,14 @@ fn now() -> i64 {
 }
 
 #[derive(Serialize, Deserialize)]
+struct Frontend {
+    vite_client: bool,
+    entry: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct Run {
+    frontend: Option<Frontend>,
     #[serde(default)]
     pub timing_only: bool,
     #[serde(default)]
@@ -193,6 +228,19 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
         page.eval::<bool>("location.hostname==='localhost' && !!window.__TAURI__")?,
         "wrong page"
     );
+    let frontend: Frontend = page.eval(
+        r#"(() => {
+            const paths = Array.from(document.querySelectorAll('script[type="module"][src]'))
+                .map(s => new URL(s.src))
+                .filter(u => u.origin === location.origin)
+                .map(u => u.pathname);
+            return {
+                vite_client: paths.includes('/@vite/client'),
+                entry: paths.find(p => p.startsWith('/src/') || p.startsWith('/assets/')) ?? null
+            };
+        })()"#,
+    )?;
+    eprintln!("Frontend: {}", serde_json::to_string(&frontend)?);
     fs::create_dir(dir)?;
     let window = Window::open(&target)?;
     let mut gpu = present(dir, "app", target.gpu, 9)?;
@@ -223,6 +271,7 @@ pub fn record(dir: &Path, scenario: String, port: u16) -> Result<()> {
     }
     sleep(Duration::from_millis(250));
     let run = Run {
+        frontend: Some(frontend),
         timing_only,
         stall_ms,
         target,
@@ -279,6 +328,7 @@ pub fn cadence(dir: &Path, rate: u64, native: bool) -> Result<()> {
     let start = now();
     let inputs = resize(&window, f64::from(dpi) / 96., false, rate)?;
     let run = Run {
+        frontend: None,
         timing_only: !native,
         stall_ms: None,
         target,

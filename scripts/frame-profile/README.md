@@ -15,6 +15,8 @@ pnpm --dir client dev:app
 
 打开要测的页面，保持开发窗口在前台、非最大化，关闭多余的开发窗口、浮窗和 DevTools。采集器选本会话中唯一的 mxu 主窗口、其 WebView2 子进程里工作集最大的 renderer，以及本会话工作集最大的 DWM。多 WebView 时检查 run.json 的进程号和页面。热更新后先完整重载并确认测试界面。
 
+比较录制前先核对 `run.json`。分开看 `target.app_path`（宿主程序路径）和 `frontend`（同源模块入口路径、是否加载 Vite 客户端）。例如 `target/debug/mxu.exe` 也能加载 `/assets/` 下的打包前端。路径只能提示构建目录，具体优化等级还要看当时的 Cargo 配置和构建参数。无调试端口的 cadence 和 native 不探测前端。旧录制缺少这些字段时仍可导出。
+
 第二个终端执行下面的命令。调整工具路径。每次录制使用新目录。
 
 ```powershell
