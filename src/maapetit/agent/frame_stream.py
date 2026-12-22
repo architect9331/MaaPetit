@@ -1,113 +1,144 @@
-"""Demand-driven WGC frames for rapid foreground feedback on Win32 FramePool."""
+"""Event-driven frames from the desktop client's WGC reader."""
 
 from __future__ import annotations
 
+import json
 import logging
+import mmap
+import struct
+import subprocess
 import sys
-from collections.abc import Callable, Generator
+import time
+from collections.abc import Generator
 from contextlib import contextmanager
-from threading import Event
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO
+from uuid import uuid4
 
-import cv2
+import numpy as np
 from maa.define import MaaWin32ScreencapMethodEnum
 
 from maapetit.agent.img_types import Frame
+from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maa.controller import Controller
-    from windows_capture import Frame as CaptureFrame
-    from windows_capture import InternalCaptureControl
-
-type ReadFrame = Callable[[], Frame | None]
 
 
-def _uses_raw_frames(info: dict[str, object]) -> bool:
-    # The desktop HDR proxy reports "custom" even when forwarding unmodified
-    # FramePool pixels. A failed HDR capture can also report tonemap=False,
-    # so check the requested mode and monitor before bypassing the proxy.
-    match info:
-        case {"type": "win32"}:
-            return True
-        case {"type": "custom", "hdr_tonemap": False, "hdr_mode": "off"}:
-            return True
-        case {"type": "custom", "hdr_tonemap": False, "hdr_mode": "auto", "hdr_monitor_active": False}:
-            return True
-        case _:
-            return False
+class ReadFrame:
+    """One consumer. The producer only writes after receiving our next request."""
+
+    def __init__(self, send: BinaryIO, receive: BinaryIO, pixels: Frame):
+        self._send = send
+        self._receive = receive
+        self._pixels = pixels
+        self._after = 0
+        self._closed = False
+
+    def after_input(self) -> None:
+        # WGC SystemRelativeTime uses 100 ns QPC ticks.
+        self._after = max(self._after, time.perf_counter_ns() // 100)
+
+    def __call__(self) -> Frame | None:
+        if self._closed:
+            return None
+        try:
+            self._send.write(struct.pack("<q", self._after))
+            self._send.flush()
+            reply = self._receive.read(8)
+            if len(reply) == 8:
+                (stamp,) = struct.unpack("<q", reply)
+                if stamp > self._after:
+                    self._after = stamp
+                    # OCR may keep the pixels after the next capture.
+                    return self._pixels.copy()
+        except OSError:
+            logging.getLogger(__name__).debug("Frame transport closed", exc_info=True)
+        self._closed = True
+        logging.getLogger(__name__).warning(
+            "Frame stream ended, reverting to controller"
+        )
+        return None
+
+
+def _client() -> Path:
+    root = app_root()
+    exe = root / "mxu.exe"
+    if not exe.is_file() and (root / "client/src-tauri/Cargo.toml").is_file():
+        return root / "client/src-tauri/target/debug/mxu.exe"
+    return exe
 
 
 @contextmanager
-def frame_stream(controller: Controller, target: tuple[int, int]) -> Generator[ReadFrame | None]:
-    """Use the already measured Maa geometry. Fall back permanently on a stall or resize."""
+def frame_stream(
+    controller: Controller, target: tuple[int, int]
+) -> Generator[ReadFrame | None]:
+    """Use the controller's geometry and HDR policy. Unsupported controllers stay on Maa."""
     try:
         info = controller.info if sys.platform == "win32" else None
     except (AttributeError, OSError, RuntimeError):
         info = None
     if (
         not isinstance(info, dict)
-        or not _uses_raw_frames(info)
+        or info.get("type") not in ("win32", "custom")
         or info.get("screencap_method") != MaaWin32ScreencapMethodEnum.FramePool
         or type(info.get("hwnd")) is not int
         or not info["hwnd"]
+        or not _client().is_file()
     ):
         yield None
         return
 
-    ready = Event()
-    ready.set()
-    image: Frame | None = None
-    closed = False
+    mode = "off" if info["type"] == "win32" else info.get("hdr_mode")
+    if mode not in ("auto", "force", "off"):
+        yield None
+        return
+    key = uuid4().hex
+    width, height = target
     try:
-        from windows_capture import WindowsCapture
-
-        size = controller.resolution
-        capture = WindowsCapture(
-            window_hwnd=info["hwnd"], cursor_capture=False, draw_border=False, minimum_update_interval=1
+        header = json.dumps(
+            {
+                "id": key,
+                "source": controller.resolution,
+                "target": target,
+                "hwnd": info["hwnd"],
+                "mode": mode,
+                "brightness": info.get("hdr_brightness", 100),
+            }
+        ).encode()
+        memory = mmap.mmap(
+            -1, width * height * 3, tagname=f"Local\\MaaPetitFrames-{key}"
         )
-
-        @capture.event
-        def on_frame_arrived(frame: CaptureFrame, control: InternalCaptureControl) -> None:
-            nonlocal image
-            if ready.is_set():
-                return
-            if (frame.width, frame.height) == size:
-                # The mapped BGRA buffer is borrowed until the callback returns.
-                # Downsample four-channel pixels before allocating an owned BGR copy.
-                pixels = frame.frame_buffer
-                if size != target:
-                    pixels = cv2.resize(pixels, target, interpolation=cv2.INTER_AREA)
-                image = cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
-            ready.set()
-
-        @capture.event
-        def on_closed() -> None:
-            nonlocal closed
-            closed = True
-            ready.set()
-
-        handle = capture.start_free_threaded()
-    except (ImportError, OSError, RuntimeError, ValueError):
-        logging.getLogger(__name__).debug("WGC unavailable", exc_info=True)
+    except (OSError, RuntimeError, ValueError):
         yield None
         return
 
-    def read() -> Frame | None:
-        nonlocal image, closed
-        if closed:
-            return None
-        image = None
-        ready.clear()
-        if closed or not ready.wait(0.2) or image is None:
-            closed = True
-            ready.set()
-            return None
-        return image
-
-    try:
-        yield read
-    finally:
+    with memory:
         try:
-            handle.stop()
-        except (OSError, RuntimeError):
-            logging.getLogger(__name__).warning("WGC shutdown failed", exc_info=True)
+            process = subprocess.Popen(
+                [str(_client()), "--frame-reader"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except OSError:
+            yield None
+            return
+        with process:
+            assert process.stdin and process.stdout
+            try:
+                process.stdin.write(struct.pack("<H", len(header)) + header)
+                process.stdin.flush()
+            except OSError:
+                process.kill()
+                yield None
+                return
+            pixels = np.ndarray((height, width, 3), dtype=np.uint8, buffer=memory)
+            try:
+                yield ReadFrame(process.stdin, process.stdout, pixels)
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    process.kill()

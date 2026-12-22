@@ -68,16 +68,23 @@ class ShopView:
             round(ay + (y - ay) * self.runtime.capture_vertical_scale),
         )
 
+    def after_input(self) -> None:
+        if self.reader:
+            self.reader.after_input()
+
     def click(self, x: int, y: int, *, post_delay: float):
+        self.after_input()
         if post_delay:
             return self.runtime.click(*self.point(x, y), post_delay=post_delay)
         with self.during_click(x, y):
             return True
 
     def during_click(self, x: int, y: int):
+        self.after_input()
         return self.runtime.foreground_click(*self.point(*safe_point(x, y)))
 
     def move(self, x: int, y: int):
+        self.after_input()
         return self.runtime.move(*self.point(x, y))
 
     def ocr(self, *, roi: Sequence[int], frame: Frame | None = None) -> list[OCRHit]:

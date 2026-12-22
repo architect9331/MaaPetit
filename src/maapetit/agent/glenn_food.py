@@ -61,6 +61,7 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
     require(rt.move(x, y), "无法定位滚动区域")
     # Let Unity see the new pointer position before sending the wheel event.
     rt.capture()
+    rt.after_input()
     require(rt.runtime.scroll_hovered(*rt.point(x, y), dy=120 * ticks), "滚动失败")
     return rt.capture()
 
@@ -252,6 +253,7 @@ def scan_prices(
             coins = price_coins(frame)
             require(len(coins) == 14, "逐份列表页不完整")
             bounds = coins[0][0], coins[-1][0]
+            rt.after_input()
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
             frame = next_picker_page(rt, bounds, remaining - 14, read_only=True)
         # At most eight pages (99 servings). No pending work crosses a stack.
@@ -285,6 +287,7 @@ def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
             if keep:
                 wheel(rt, 641, 329, -3)
             else:
+                rt.after_input()
                 require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
             bounds = min(c.y for c in cells), max(c.y for c in cells)
             frame = next_picker_page(rt, bounds, remaining - 14)
