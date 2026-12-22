@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, get_ident
 from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
@@ -197,7 +199,7 @@ def test_scan_wont_scroll_away_from_residual_selection():
         patch.object(food, "scroll_grid") as scroll,
         pytest.raises(Unreadable, match="残留"),
     ):
-        list(food.grid(rt, food.ScanCursor()))
+        list(food.grid(rt, food.ScanCursor(Mock())))
     scroll.assert_not_called()
 
 
@@ -267,38 +269,64 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_detail_read_overlaps_release_but_never_outlives_it(fail):
-    from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.glenn_food import ScanCursor
 
-    events = []
-    context = Mock()
-    context.get_node_data.return_value = {}
-    context.tasker.stopping = False
-    runtime = Runtime(context)
-    job = Mock()
-    job.wait.side_effect = lambda: events.append("join") or Mock(succeeded=True)
-    runtime.controller = Mock()
-    runtime.controller.post_touch_down.side_effect = lambda *pt: events.append(pt) or Mock()
-    runtime.controller.post_touch_up.side_effect = lambda: events.append("release") or job
+    reading, releasing = Event(), Event()
+    main = get_ident()
     previous = Mock(cancel_btn_xy=(965, 180))
     current = Mock()
-    cursor = ScanCursor(previous)
-    view = ShopView(runtime)
+    view = Mock()
+    verified = Mock()
 
     def read():
-        with cursor.focus(view, current):
-            events.append("read")
-            if fail:
-                raise Unreadable("bad OCR")
+        assert get_ident() != main
+        reading.set()
+        assert releasing.wait(2)
+        if fail:
+            raise Unreadable("bad OCR")
+        return "dish"
 
-    with patch("maapetit.agent.glenn_food.verify_released", side_effect=lambda rt, slot: events.append(slot)):
+    def verify(rt, slot):
+        assert get_ident() == main
+        assert slot is previous
+        assert reading.wait(2)
+        releasing.set()
+        return verified
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch("maapetit.agent.glenn_food.verify_released", side_effect=verify),
+    ):
+        cursor = ScanCursor(worker, previous)
         if fail:
             with pytest.raises(Unreadable, match="bad OCR"):
-                read()
+                cursor.focus(view, current, read)
         else:
-            read()
-    assert events == [(965, 180), "release", "read", "join", previous]
-    assert cursor.previous is current
+            assert cursor.focus(view, current, read) == "dish"
+            assert cursor.before_click(view) is verified
+        assert cursor.previous is current
+    view.click.assert_called_once_with(965, 180, post_delay=0)
+
+
+def test_failed_game_action_drains_pending_recognition_before_retry():
+    from maapetit.agent.glenn_food import ScanCursor
+
+    reading, failed, complete = Event(), Event(), Event()
+
+    def read():
+        reading.set()
+        assert failed.wait(2)
+        complete.set()
+
+    def advance():
+        assert reading.wait(2)
+        failed.set()
+        raise Unreadable("lost focus")
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with pytest.raises(Unreadable, match="lost focus"):
+            ScanCursor(worker).read_while(read, advance)
+        assert complete.is_set()
 
 
 def test_failed_press_still_releases_before_aborting():
@@ -354,7 +382,7 @@ def test_release_frame_is_consumed_once_and_does_not_cross_pages():
 
     view = Mock()
     released = np.zeros((1, 1, 3), np.uint8)
-    cursor = ScanCursor(released=released)
+    cursor = ScanCursor(Mock(), released=released)
     assert cursor.before_click(view) is released
     view.capture.assert_not_called()
     assert cursor.before_click(view) is view.capture.return_value

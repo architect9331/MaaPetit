@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Iterator
+from concurrent.futures import Executor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 
 import cv2
@@ -461,6 +462,7 @@ def clear_slot(rt: ShopView, slot: GridSlot) -> None:
 
 @dataclass
 class ScanCursor:
+    worker: Executor
     # Keep the detail panel open between adjacent stacks. Release the previous
     # stack only after the new one has focus. No selection crosses a page.
     previous: GridSlot | None = None
@@ -471,22 +473,29 @@ class ScanCursor:
         frame, self.released = self.released, None
         return frame if frame is not None else rt.capture()
 
-    @contextmanager
-    def focus(self, rt: ShopView, slot: GridSlot) -> Generator[None, None, None]:
+    def read_while[T, U](self, read: Callable[[], T], advance: Callable[[], U]) -> tuple[T, U]:
+        """One immutable image in flight. Only the action thread touches the game."""
+        job = self.worker.submit(copy_context().run, read)
+        try:
+            observed = advance()
+        except BaseException:
+            # Neither retries nor cleanup may use the Maa context concurrently.
+            if not job.cancel():
+                wait([job])
+            raise
+        return job.result(), observed
+
+    def focus[T](self, rt: ShopView, slot: GridSlot, read: Callable[[], T]) -> T:
         previous, self.previous = self.previous, slot
         if previous is None:
-            yield
-            return
-        # The new detail frame is immutable. Only the old badge needs a fresh frame.
-        try:
-            with rt.during_click(*previous.cancel_btn_xy):
-                yield
-        except Unreadable:
-            # Retry may clear the new slot, so settle the old one first.
-            rt.runtime.check_stopped()
-            verify_released(rt, previous)
-            raise
-        self.released = verify_released(rt, previous)
+            return read()
+
+        def release() -> Frame:
+            require(safe_click(rt, *previous.cancel_btn_xy, post_delay=0), "取消勾选失败")
+            return verify_released(rt, previous)
+
+        details, self.released = self.read_while(read, release)
+        return details
 
     def clear(self, rt: ShopView) -> None:
         self.released = None
@@ -571,6 +580,30 @@ def pick_servings(
     return prices
 
 
+def read_details(
+    rt: ShopView, frame: Frame, slot: GridSlot, names: dict[str, str], opening: bool
+) -> tuple[str, int, int, int] | None:
+    hits = sorted(
+        rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
+    )
+    label = "".join(h.text for h in hits if h.box[1] < 57)
+    name = names.get(normalize(label))
+    if not name:
+        # Short Chinese titles can merge with the divider in the larger crop.
+        # The first title can still be sliding when the panel becomes legible.
+        source = rt.capture() if opening else frame
+        title = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
+        name = names.get(normalize("".join(hit.text for hit in title)))
+        if not name:
+            return None
+    stamina = read_stamina(" ".join(h.text for h in hits))
+    count = read_selected_quantity(rt, frame, slot)
+    if not count or count > 99 or not stamina:
+        raise Unreadable(f"{label} 数量或体力异常")
+    total = amount(rt, frame)
+    return name, stamina, count, total
+
+
 def inspect(
     rt: ShopView,
     index: int,
@@ -602,27 +635,17 @@ def inspect(
     retain = False
     try:
         opening = not cursor or not cursor.previous
-        with cursor.focus(rt, slot) if cursor else nullcontext():
+        def read() -> tuple[str, int, int, int] | None:
+            # The first slot runs synchronously, after recording it for cleanup.
             if opening:
-                frame = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
-            hits = sorted(
-                rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
-            )
-            label = "".join(h.text for h in hits if h.box[1] < 57)
-            name = names.get(normalize(label))
-            if not name:
-                # Short Chinese titles can merge with the divider in the larger crop.
-                # The first title can still be sliding when the panel becomes legible.
-                source = rt.capture() if opening else frame
-                title = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
-                name = names.get(normalize("".join(hit.text for hit in title)))
-                if not name:
-                    return None
-            stamina = read_stamina(" ".join(h.text for h in hits))
-            count = read_selected_quantity(rt, frame, slot)
-            if not count or count > 99 or not stamina:
-                raise Unreadable(f"{label} 数量或体力异常")
-            total = amount(rt, frame)
+                detail = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
+                return read_details(rt, detail, slot, names, True)
+            return read_details(rt, frame, slot, names, False)
+
+        details = cursor.focus(rt, slot, read) if cursor else read()
+        if details is None:
+            return None
+        name, stamina, count, total = details
         keep: set[int] = set()
         expected = None
         if target:

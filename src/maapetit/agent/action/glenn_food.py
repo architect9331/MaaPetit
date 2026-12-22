@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -121,9 +122,10 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         )
 
     stream = nullcontext(None) if selecting else frame_stream(runtime.controller, runtime.viewport.frame_size)
-    with stream as reader:
+    with stream as reader, ThreadPoolExecutor(max_workers=1, thread_name_prefix="glenn-ocr") as worker:
         rt.reader = reader
-        dishes, skipped = _scan(rt, params, targets, names)
+        cursor = None if selecting else ScanCursor(worker)
+        dishes, skipped = _scan(rt, params, targets, names, cursor)
     runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
@@ -147,13 +149,13 @@ def _scan(
     params: dict[str, Any],
     targets: dict[int, tuple[Dish, set[int]]],
     names: dict[str, str],
+    cursor: ScanCursor | None,
 ) -> tuple[list[dict[str, Any]], int]:
     runtime = rt.runtime
     selecting = "sell" in params
     filter_food(rt)
     dishes = []
     skipped = 0
-    cursor = None if selecting else ScanCursor()
     for index, slot in grid(rt, cursor):
         if selecting and index not in targets:
             continue
