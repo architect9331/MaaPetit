@@ -206,3 +206,19 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 - [ ] Nothing beside the pond blocks the track (trees beside the road shifted inward or swapped with low shrubs; no white furniture).
 - [ ] A fishing rod is in the inventory and portable food is in the quick bar.
 - [ ] Before starting, stand on the white line with the camera facing roughly along the line (line running up the screen).
+
+## Six-pond fishing (Windows)
+
+Arrange six ponds in two rows of three around a closed path with four right-angle stops and no forks. Each corner needs a solid bank to stop the character. The route runs clockwise with a 90° right turn between stops. Equip a rod, return to the idle HUD and keep the game in the foreground.
+
+| Stop | Face | Fishing order |
+| --- | --- | --- |
+| Southwest a1 | West | A3, A2 |
+| Northwest a2 | North | A1 |
+| Northeast b1 | East | B3, B2 |
+| Southeast b2 | South | B1 |
+
+1. Face the divider between A3 and A2 at a1. Enable **Test route only (one lap)** and check that the character returns to a1. This test neither casts nor eats.
+2. To calibrate, face the divider at a1 or b1 and run **Six-pond calibration (stationary)**. Then face the raised pond at a2 or b2 and select **Pond 1 only**. Test casts can cost stamina. The two rows share calibration by pond number at the same content size.
+3. Return to a1 and disable the route test. Try one lap first. Setting both limits to zero keeps the patrol running until stopped or interrupted. If the task loses its position, it releases the movement keys and tries to find a stop along the loop.
+4. With auto eat enabled and portable food equipped, you can opt to eat during long crossings after consecutive stamina readings below 7. Debug logging is off by default. Patrol and calibration logs go to `logs/six_runs/` and `logs/six_calibration/` respectively.

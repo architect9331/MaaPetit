@@ -36,6 +36,23 @@ class StaminaService:
             state.backoff = backoff
         return state
 
+    def try_portable_food(self, frame: Frame) -> bool:
+        """Send one nonblocking tap for a confirmed low reading while moving.
+
+        The caller checks the HUD again on subsequent frames. Never wait for
+        an animation or retry a key while a movement key is still held.
+        """
+        if not self.auto_eat or self.runtime.stopped or not self.vision.ready:
+            return False
+        if task_time.monotonic() < self.metrics.grace_until:
+            return False
+        if getattr(getattr(self.vision, "bag_backoff", None), "paused", False):
+            return False
+        status = self.vision.inspect(frame)
+        if not status.hud_visible or not status.food_configured:
+            return False
+        return self.runtime.press_key("food", post_delay=0.0)
+
     def low_signal(self, frame: Frame) -> bool:
         """A fresh tool toast overrides the grace period for a lingering zero."""
         if self.vision.ready or self.vision.toast_ready:
