@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, ChevronRight, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
-import { cuisineScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { getRecipeName } from '@/utils/cuisineRecipes';
@@ -12,7 +12,7 @@ import { Segmented } from './ui/Segmented';
 export function DishShopPanel() {
   const { t } = useTranslation();
   const { food, kind, messageKind, message, stopping } = useCuisineScan();
-  const available = cuisineScanAvailable();
+  const available = dishScanAvailable();
   const active = kind === 'foodScan' || kind === 'foodSelect';
   const scan = active ? (
     <button className="mp-btn mp-btn-sm mp-btn-danger" disabled={stopping} onClick={stopCuisineScan}>
@@ -24,8 +24,8 @@ export function DishShopPanel() {
       {food ? <RefreshCw size={15} /> : <ScanLine size={16} />} {t('dishShop.scan')}
     </button>
   );
-  const status = !available ? t('cookingWorkbench.inventoryScanDesktopOnly')
-    : messageKind === 'foodSelect' || (messageKind === 'foodScan' && !food) ? message : '';
+  const status = !available ? t('dishShop.windows')
+    : messageKind === 'foodSelect' || messageKind === 'foodScan' ? message : '';
   return (
     <section className="shrink-0 space-y-4 text-sm text-text-primary">
       {status && <p role="status" className="text-text-secondary">{status}</p>}

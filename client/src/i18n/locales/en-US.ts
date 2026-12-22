@@ -3421,6 +3421,7 @@ export default {
 
   // Cooking Recipe Workbench
   dishShop: {
+    windows: "Scan dishes in the Windows desktop app.",
     tab: "Dish sales",
     scan: "Scan dishes",
     scanning: "Reading serving prices…",

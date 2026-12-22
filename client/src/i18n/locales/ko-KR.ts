@@ -3377,6 +3377,7 @@ export default {
 
   // 요리 레시피 워크벤치
   dishShop: {
+    windows: "Windows 데스크톱 앱에서 요리를 스캔하세요.",
     tab: "요리 정리",
     scan: "요리 스캔",
     scanning: "개별 가격 확인 중…",

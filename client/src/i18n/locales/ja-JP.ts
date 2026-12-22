@@ -3389,6 +3389,7 @@ export default {
 
   // 料理レシピワークベンチ
   dishShop: {
+    windows: "料理のスキャンには Windows デスクトップ版をご利用ください。",
     tab: "料理の整理",
     scan: "料理をスキャン",
     scanning: "売値を確認中…",

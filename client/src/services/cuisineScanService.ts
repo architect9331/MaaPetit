@@ -9,7 +9,7 @@ import { create } from 'zustand';
 import i18n from '@/i18n';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 import { parseDishScan, type DishScan, type Policy } from '@/utils/dishPlan';
-import { getConfigDir, joinPath, isTauri } from '@/utils/paths';
+import { getConfigDir, joinPath, isTauri, isWindowsOS } from '@/utils/paths';
 
 const INSTANCE_ID = 'maapetit-cuisine-scan';
 
@@ -70,6 +70,11 @@ export function cuisineScanAvailable(): boolean {
   return isTauri();
 }
 
+// The serving picker uses the Win32 foreground wheel under the pointer.
+export function dishScanAvailable(): boolean {
+  return cuisineScanAvailable() && isWindowsOS();
+}
+
 export function stopCuisineScan(): void {
   const { active, stopping } = useCuisineScan.getState();
   if (!active || stopping) return;
@@ -122,7 +127,8 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
 };
 
 async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
-  if (useCuisineScan.getState().active || !cuisineScanAvailable()) return;
+  const shop = kind === 'foodScan' || kind === 'foodSelect';
+  if (useCuisineScan.getState().active || !(shop ? dishScanAvailable() : cuisineScanAvailable())) return;
   const scan = SCANS[kind];
   const active = new AbortController();
   let startedRecordTask = false;
@@ -130,15 +136,14 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
   useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: kind });
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
-    if (kind === 'foodScan' || kind === 'foodSelect') {
+    if (shop) {
       const { CUISINE_RECIPES, getRecipeName } = await import('@/utils/cuisineRecipes');
       const { EN_RECIPE_NAMES } = await import('@/utils/cuisineRecipesEn');
+      const { localizedPackName } = await import('@/utils/handbook');
+      params.request = crypto.randomUUID();
       params.names = Object.fromEntries(CUISINE_RECIPES.map(recipe => [
-        recipe.id, [EN_RECIPE_NAMES[recipe.name], getRecipeName(recipe)],
+        recipe.id, [EN_RECIPE_NAMES[recipe.name], localizedPackName(recipe.name, 'zh-TW'), getRecipeName(recipe)],
       ]));
-      if (kind === 'foodScan') {
-        useCuisineScan.setState(state => ({ food: null, draft: { ...state.draft, edits: new Map() } }));
-      }
     }
     if (kind === 'inventory') {
       // 扫描前把万象收藏的最新收集情况写进料理记录，扫描用它缩小识别候选
@@ -150,17 +155,17 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
         return;
       }
     }
-    const shop = kind === 'foodScan' || kind === 'foodSelect';
-    if (shop) params.request = crypto.randomUUID();
     let completed = false;
-    async function progress() {
+    async function readProgress() {
       const { readTextFile } = await import('@tauri-apps/plugin-fs');
       const path = joinPath(await getConfigDir(), 'glenn-food-progress.json');
       const raw = await readTextFile(path).catch(() => '');
       if (!raw) return;
       const state = JSON.parse(raw);
-      if (state.request === params.request) return state;
+      if (state?.request === params.request) return state;
     }
+    // Progress is optional, including while the agent is replacing the file.
+    const progress = () => readProgress().catch(() => undefined);
     const { runWorkbenchTask } = await import('./workbenchTask');
     startedRecordTask = !shop;
     await runWorkbenchTask({
@@ -173,7 +178,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       pollIntervalMs: 1000,
       poll: shop ? async () => {
         if (completed) return;
-        const state = await progress().catch(() => undefined);
+        const state = await progress();
         if (state?.slot && !completed && useCuisineScan.getState().active === active) {
           const counts = i18n.t('dishShop.progress', { slot: state.slot, checked: state.checked });
           useCuisineScan.setState({ message: i18n.t(scan.running) + ' ' + counts });
@@ -185,7 +190,8 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
         if (kind === 'foodScan') {
           const { readTextFile } = await import('@tauri-apps/plugin-fs');
           const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
-          useCuisineScan.setState({ food: parseDishScan(raw, String(params.scan)) });
+          const food = parseDishScan(raw, String(params.scan));
+          useCuisineScan.setState(state => ({ food, draft: { ...state.draft, edits: new Map() } }));
         } else if (kind !== 'foodSelect') {
           reloaded = true;
           await showCurrentAccount();

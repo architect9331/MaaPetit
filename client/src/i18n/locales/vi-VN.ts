@@ -3339,6 +3339,7 @@ export default {
 
   // Cooking Recipe Workbench
   dishShop: {
+    windows: "Hãy quét món ăn trong ứng dụng máy tính Windows.",
     tab: "Bán món ăn",
     scan: "Quét món",
     scanning: "Đang đọc giá từng phần…",

@@ -3360,6 +3360,7 @@ export default {
 
   // 料理食谱工作台
   dishShop: {
+    windows: "请在 Windows 桌面客户端扫描料理。",
     tab: "料理处置",
     scan: "扫描料理",
     scanning: "正在逐份读取售价…",

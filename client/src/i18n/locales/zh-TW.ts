@@ -3347,6 +3347,7 @@ export default {
 
   // 料理食譜工作台
   dishShop: {
+    windows: "請在 Windows 桌面用戶端掃描料理。",
     tab: "料理處置",
     scan: "掃描料理",
     scanning: "正在逐份讀取售價…",
