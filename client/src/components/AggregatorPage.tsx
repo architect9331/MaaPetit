@@ -934,6 +934,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   }, [activePanel, feed.failure, t]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
   // Keep the header mounted across tabs. The cart owns its scroll panes.
+  // With no local matches there is no virtual row to trigger the next page.
+  const searchingTrades = activePanel === 'channel' && trade && localPinyinSearch
+    && search.trim() === debounced && !items.length && feed.hasNextPage && !feed.failure;
+  useEffect(() => {
+    if (searchingTrades) loadMore?.();
+  }, [searchingTrades, loadMore]);
+
   return <PageFrame as="section" scrollKey={scrollKey} className={clsx('aggregator-surface w-full', activePanel === 'shoppingList' && 'mp-page-split')} aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
@@ -1080,7 +1087,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
+      {searchingTrades || (feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
         <MarketSkeleton view={view} channel={channel} writable={market.canPost} count={24} />
       )
         : !items.length ? (
