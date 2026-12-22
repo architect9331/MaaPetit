@@ -7,7 +7,7 @@ import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import type { AggregatorFetchResponse } from '../src/market/contract';
+import type { AggregatorFetchResponse, AggregatorListData } from '../src/market/contract';
 import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
 
 describe('aggregator errors shown to users', () => {
@@ -75,6 +75,23 @@ describe('channel and reset view model', () => {
     expect(sortClientItems(items, 'recent').map(i => i.id)).toEqual([2, 1]);
     expect(sortClientItems(items, 'oldest').map(i => i.id)).toEqual([1, 2]);
     expect(items.map(i => i.id)).toEqual([1, 2]);
+  });
+  it('ranks whole players before pagination and leaves missing prices last in either direction', () => {
+    const response = {
+      endpoint: 'vegetable_prices', data: { pagination: { page: 1, limit: 4, total: 4 }, items: [
+        { id: 1, star_code: 'AB12CD34', crops_data: '土豆:46' },
+        { id: 2, star_code: 'XY12CD34', crops_data: '土豆:48' },
+        { id: 3, star_code: 'AB12CD34', crops_data: '草莓:23' },
+        { id: 4, star_code: 'DE12CD34', crops_data: '草莓:41' },
+      ].map(item => ({ ...item, created_at: '2026-12-08 12:10:00' })) },
+    } as AggregatorFetchResponse<AggregatorListData>;
+    const page = (ascending: boolean, page: number) => buildAggregatorPageView('vegetable_price', response, {
+      cropOrder: { crop: '草莓', ascending }, localOrder: 'recent', localSearchPaginated: true, page, limit: 1, now,
+    }).listings[0];
+    expect(page(false, 1).item.id).toBe(4);
+    expect(page(true, 1).records.map(row => row.id)).toEqual([1, 3]);
+    expect(page(true, 3).item.id).toBe(2);
+    expect(page(false, 3).item.id).toBe(2);
   });
   it('re-paginates vegetable_price and featured_flower local search matches starting from page 1 (#261)', () => {
     // 24 non-matching items (page 1) followed by 3 matching items on later pages, including 2 from the same player.

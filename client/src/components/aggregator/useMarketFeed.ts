@@ -38,13 +38,11 @@ interface MarketFilters {
   serverSearchFallback: boolean;
   fullShop: boolean;
   habitat: boolean;
-  crop: string;
-  order: 'asc' | 'desc';
   flower: string;
 }
 
 export function useMarketFeed({
-  source, channel, page, limit, language, search, exact, serverSearchFallback, fullShop, habitat, crop, order, flower,
+  source, channel, page, limit, language, search, exact, serverSearchFallback, fullShop, habitat, flower,
 }: MarketFilters) {
   const market = marketFor(source);
   const shop = channel === 'shop';
@@ -57,7 +55,9 @@ export function useMarketFeed({
   // browsing on the first batch for providers that support product pagination.
   const fullCatalog = shop && (market.searchCatalogLocally || fullShop || localPinyinSearch
     || page * limit > market.productBatch);
-  const aggregateAllPages = localSearchActive || fullCatalog;
+  // A crop query removes other quotes. Rank complete player listings before slicing the UI page.
+  const prices = channel === 'vegetable_price';
+  const aggregateAllPages = prices || localSearchActive || fullCatalog;
   const fetchPage = shop || aggregateAllPages ? 1 : page;
   const fetchLimit = shop ? market.productBatch : aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : limit;
   const fetchSearch = hasServerSearch && !localPinyinSearch && search
@@ -68,13 +68,12 @@ export function useMarketFeed({
     limit: fetchLimit,
     ...(fetchSearch ? { search: fetchSearch } : {}),
     ...(shop && market.groupedProducts ? { habitat, shop: { kind: 'products' as const } } : {}),
-    ...(channel === 'vegetable_price' ? { crop, sort: 'price' as const, order } : {}),
     ...(channel === 'featured_flower' ? { flower } : {}),
     ...(source === 'cn' ? {} : { source }),
-  }), [channel, fetchPage, fetchLimit, fetchSearch, shop, market, habitat, crop, order, flower, source]);
+  }), [channel, fetchPage, fetchLimit, fetchSearch, shop, market, habitat, flower, source]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: market.searchCatalogLocally && localSearchActive && !shop ? 80 : LOCAL_SEARCH_MAX_PAGES,
+    maxPages: prices || (market.searchCatalogLocally && localSearchActive && !shop) ? 80 : LOCAL_SEARCH_MAX_PAGES,
     preserveSearch: shop && Boolean(fetchSearch),
   });
   return {

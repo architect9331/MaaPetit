@@ -31,7 +31,7 @@ vi.mock('react', async importOriginal => {
 });
 vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
-  return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, aggregated: fixture.source !== 'cn', loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
+  return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, aggregated: fixture.channel === 'vegetable_price' || fixture.source !== 'cn', loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
 });
 vi.mock('../src/services/aggregatorService', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/services/aggregatorService')>();

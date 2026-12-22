@@ -446,6 +446,7 @@ export function buildAggregatorPageView(
     search?: string;
     shopFilters?: AggregatorShopFilters;
     localOrder: LocalItemOrder;
+    cropOrder?: { crop: string; ascending: boolean };
     page: number;
     limit: number;
     localSearchPaginated: boolean;
@@ -492,6 +493,16 @@ export function buildAggregatorPageView(
       records: [item],
       crops: null as CropPrice[] | null,
     }));
+
+  if (channel === 'vegetable_price' && options.cropOrder) {
+    const { crop, ascending } = options.cropOrder;
+    const price = (listing: AggregatorListing) => listing.crops?.find(row => row.crop === crop)?.price;
+    allListings.sort((left, right) => {
+      const a = price(left), b = price(right);
+      if (a === undefined || b === undefined) return Number(a === undefined) - Number(b === undefined);
+      return ascending ? a - b : b - a;
+    });
+  }
 
   if (options.localSearchPaginated) {
     const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));

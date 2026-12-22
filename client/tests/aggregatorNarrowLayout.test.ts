@@ -44,6 +44,7 @@ vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal =
     ...actual,
     useAggregatorFeed: () => ({
       response: fixture.response,
+      aggregated: fixture.channel === 'vegetable_price',
       loading: false,
       error: '',
       reset: false,

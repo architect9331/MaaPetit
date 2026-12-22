@@ -20,7 +20,7 @@ import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
 import { X, Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
-import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, type CropPrice } from '@/services/aggregatorService';
+import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
 import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
@@ -203,7 +203,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     setOverlay({ type: 'publish' });
   };
   const [serverSearchFallback, setServerSearchFallback] = useState(false);
-  const [page, setPage] = useState(1), [limit, setLimit] = useState(24), [crop, setCrop] = useState(''), [flower, setFlower] = useState(''), [habitat, setHabitat] = useState(false), [order, setOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1), [limit, setLimit] = useState(24), [flower, setFlower] = useState(''), [habitat, setHabitat] = useState(false);
+  const [priceSort, setPriceSort] = useState('');
   const [shopFilters, setShopFilters] = useState<AggregatorShopFilters>(EMPTY_SHOP_FILTERS);
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
@@ -229,7 +230,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const resetForSource = useCallback((source: AggregatorSource) => {
     prevSourceRef.current = source;
     setPage(1);
-    setCrop('');
+    setPriceSort('');
     setFlower('');
     setHabitat(false);
     setShopFilters(EMPTY_SHOP_FILTERS);
@@ -288,7 +289,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     source: aggregatorSource, channel, page, limit, language: i18n.language, search: debounced,
     exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
     serverSearchFallback, fullShop: shopFilterOpen || hasShopFilters || selectedOrder !== 'recent',
-    habitat, crop, order, flower,
+    habitat, flower,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
   const shopScopeKey = `${aggregatorSource}|${channel}|${debounced}|${habitat ? '1' : '0'}`;
@@ -308,6 +309,18 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     && responseBelongsToWindow(shopSnapshot.response, feed.now);
   const displayResponse = response ?? (keepShopDisplayDuringScan ? shopSnapshot.response : null);
   const effectiveLocalSearchPaginated = keepShopDisplayDuringScan ? shopSnapshot.aggregated : aggregateAllPages;
+  const season = useMemo(() => {
+    if (channel !== 'vegetable_price') return [];
+    if (feed.crops?.length) return feed.crops;
+    return [...new Set(displayResponse?.data.items.flatMap(item => vegetablePrices(item).map(row => row.crop)))];
+  }, [channel, feed.crops, displayResponse]);
+  const priceFields = season.map(crop => ({
+    crop, label: marketItemName(crop, i18n.language),
+    value: `desc:${crop}`, reverse: `asc:${crop}`, direction: 'desc' as const,
+  }));
+  const activePrice = priceFields.find(field => field.value === priceSort || field.reverse === priceSort) ?? priceFields[0];
+  const sortCrop = activePrice?.crop;
+  const ascending = activePrice?.reverse === priceSort;
   // Rebuild the catalog on window rollover, not on every countdown tick.
   const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now);
   const { isProductCatalog, baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
@@ -315,13 +328,14 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       search: clientSearch,
       shopFilters: useShopCatalog ? shopFilters : undefined,
       localOrder,
+      cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
       page,
       limit,
       localSearchPaginated: effectiveLocalSearchPaginated,
       now: windowStart,
       language: i18n.language,
     }),
-    [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, sortCrop, ascending, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -380,7 +394,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const nextReset = market.hasResetSchedule ? nextChannelResetMs(channel, feed.now) : null;
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
-    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
+    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setPriceSort(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
   };
   const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); if (localSearchActive) setPage(1); };
   useEffect(() => {
@@ -756,8 +770,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const tableActions = view === 'list' && !isCompactList && channel !== 'vegetable_price'
     ? listings.map(({ records }) => itemActions(records[0])) : [];
   const showActionColumn = tableActions.some(Boolean);
-  const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); };
-  const hasActiveFilters = Boolean(search.trim() || debounced.trim() || crop || flower || habitat || hasShopFilters);
+  const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); };
+  const hasActiveFilters = Boolean(search.trim() || debounced.trim() || flower || habitat || hasShopFilters);
 
   const isCropChannel = channel === 'vegetable_price';
   const copyPricesButton = isCropChannel && (
@@ -775,11 +789,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       }} />
   );
   const sortControl = isCropChannel ? (
-    <SortControl<'asc' | 'desc'>
+    <SortControl
       ariaLabel={t('aggregator.sort')}
-      value={order}
-      options={[{ label: t('aggregator.price'), value: 'desc', direction: 'desc', reverse: 'asc' }]}
-      onChange={next => { setOrder(next); setPage(1); }}
+      value={ascending ? activePrice.reverse : activePrice?.value ?? ''}
+      options={priceFields}
+      onChange={next => { setPriceSort(next); setPage(1); }}
     />
   ) : (
     <SortControl ariaLabel={t(useShopCatalog ? 'aggregator.catalogSort' : 'aggregator.pageSort')} value={localOrder}
@@ -791,22 +805,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       <House size={14} />{t('aggregator.habitatOnly')}
     </button>
   );
-  const filterChip = (value: string) => (
+  const flowerFilters = channel === 'featured_flower' && ['', ...FEATURED_FLOWER_TYPES].map(value => (
     <button key={value} type="button" className="mp-dex-chip shrink-0"
-      aria-pressed={(isCropChannel ? crop : flower) === value}
-      onClick={() => {
-        (isCropChannel ? setCrop : setFlower)(value);
-        setPage(1);
-      }}>
+      aria-pressed={flower === value}
+      onClick={() => { setFlower(value); setPage(1); }}>
       {value ? localName(value) : t('aggregator.all')}
     </button>
-  );
-  const marketFilters = (isCropChannel || channel === 'featured_flower') && <>
-    {filterChip('')}
-    {isCropChannel && feed.crops === null
-      ? [0, 1, 2].map(slot => <span key={slot} aria-hidden="true" className="mp-dex-chip invisible shrink-0">{t('aggregator.all')}</span>)
-      : (isCropChannel ? feed.crops ?? [] : FEATURED_FLOWER_TYPES).map(filterChip)}
-  </>;
+  ));
   const clearFiltersButton = (
     <Button variant="quiet" iconOnly icon={<FunnelX size={16} />}
       ariaLabel={t('aggregator.clearFilters')} tooltip={t('aggregator.clearFilters')}
@@ -960,8 +965,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             {sortControl}
             <div data-tab-wheel-scroll="true" className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {habitatFilter}
-              {channel === 'vegetable_price' && <>{marketFilters}{copyPricesButton}</>}
-              {channel === 'featured_flower' && <>{marketFilters}</>}
+              {copyPricesButton}
+              {flowerFilters}
               {hasActiveFilters && clearFiltersButton}
             </div>
           </div>
@@ -971,10 +976,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0 flex-1">
           <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-[268px] lg:flex-none lg:w-[210px] xl:w-[248px] shrink-0">{searchInput}</form>
           {habitatFilter}
-          {channel === 'vegetable_price' && <div data-tab-wheel-scroll="true" className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{marketFilters}</div>}
-          {channel === 'vegetable_price' && <>{sortControl}{copyPricesButton}</>}
-          {channel === 'featured_flower' && <div data-tab-wheel-scroll="true" className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{marketFilters}</div>}
-          {!isCropChannel && sortControl}
+          {channel === 'featured_flower' && <div data-tab-wheel-scroll="true" className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{flowerFilters}</div>}
+          {sortControl}
+          {copyPricesButton}
           {clearFiltersButton}
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-auto">
@@ -1086,7 +1090,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           )
         )
           : isCropChannel ? (
-            <CropPriceListings season={crop ? [crop] : feed.crops ?? []} listings={listings} view={view} note={meaningfulNote}
+            <CropPriceListings season={season} listings={listings} view={view} note={meaningfulNote}
               seller={({ item, records }) => identity(item, formatItemTimestamp(item.published_at ?? item.created_at, feed.now),
                 records.some(activeStatus))}
               writable={market.canPost} actions={record => itemActions(record, false)}
