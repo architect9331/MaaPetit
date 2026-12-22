@@ -122,7 +122,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
             params.get("reserve", 0),
         )
 
-    stream = nullcontext(None) if selecting else frame_stream(runtime.controller, runtime.viewport.frame_size)
+    stream = frame_stream(runtime.controller, runtime.viewport.frame_size)
     recognizer = nullcontext(None) if selecting else ocr_worker(root / "resource")
     with stream as reader, recognizer as worker:
         rt.reader = reader
