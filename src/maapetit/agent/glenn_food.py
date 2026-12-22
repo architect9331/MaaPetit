@@ -243,12 +243,24 @@ def verified_prices(prices: list[int], count: int, total: int) -> list[int]:
     return prices
 
 
+@contextmanager
+def pending_read[T](worker: Executor, read: Callable[[], T]) -> Generator[Future[T]]:
+    """Keep Maa recognition serial and scoped to the current inventory slot."""
+    job = worker.submit(read)
+    del read  # Do not retain a finished page's screenshot until the entire stack closes.
+    try:
+        yield job
+    finally:
+        # Drain any active call before recovery or teardown uses its context.
+        if not job.done() and not job.cancel():
+            wait([job])
+
 def scan_prices(
     rt: ShopView,
     frame: Frame,
     count: int,
     total: int,
-    cursor: ScanCursor,
+    worker: Executor,
     dismiss: Callable[[], None] | None = None,
 ) -> list[int]:
     # Each wheel tick moves 70 px. Three ticks advance almost exactly two
@@ -257,7 +269,7 @@ def scan_prices(
         pages = []
         for remaining in range(count, 0, -14):
             require(picker_open(frame), "逐份选择已关闭")
-            pages.append(reads.enter_context(cursor.reading(partial(_read_page, frame, remaining))))
+            pages.append(reads.enter_context(pending_read(worker, partial(_read_page, frame, remaining))))
             if remaining <= 14:
                 if dismiss:
                     dismiss()
@@ -286,7 +298,7 @@ def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
     keep = target.keep
     if not keep:
         # The stack is already selected. Inspect it without touching any checks.
-        prices = scan_prices(rt, frame, count, sum(expected), ScanCursor(target.worker))
+        prices = scan_prices(rt, frame, count, sum(expected), target.worker)
         require(prices == expected, "单价已变化")
         return prices
     prices = []
@@ -572,23 +584,11 @@ class ScanCursor:
         frame, self.released = self.released, None
         return frame if frame is not None else rt.capture()
 
-    @contextmanager
-    def reading[T](self, read: Callable[[], T]) -> Generator[Future[T]]:
-        """Keep Maa recognition serial and scoped to the current inventory slot."""
-        job = self.worker.submit(read)
-        del read  # Do not retain a finished page's screenshot until the entire stack closes.
-        try:
-            yield job
-        finally:
-            # Drain any active call before recovery or teardown uses its context.
-            if not job.done() and not job.cancel():
-                wait([job])
-
     def focus[T](self, rt: ShopView, slot: GridSlot, read: Callable[[], T]) -> T:
         previous, self.previous = self.previous, slot
         assert previous is not None
 
-        with self.reading(read) as details:
+        with pending_read(self.worker, read) as details:
             require(safe_click(rt, *previous.cancel_btn_xy, post_delay=0), "取消勾选失败")
             self.released = verify_released(rt, previous)
             return details.result()
@@ -600,47 +600,28 @@ class ScanCursor:
             self.previous = None
 
 
-def pick_servings(
-    rt: ShopView,
-    slot: GridSlot,
-    count: int,
-    total: int,
-    operation: ScanCursor | Selection,
-) -> list[int]:
-    cursor = operation if isinstance(operation, ScanCursor) else None
-    if cursor is not None:
-        with Picker(rt, slot, count) as picker:
-            frame = picker.open(read_only=True)
-
-            def dismiss() -> None:
-                closed = picker.close(confirm=False)
-                if cursor.upcoming:
-                    wait_for_hover(rt, closed, cursor.upcoming)
-                    cursor.released = closed
-
-            return scan_prices(rt, frame, count, total, cursor, dismiss)
-    assert isinstance(operation, Selection)
-    return select_servings(rt, slot, count, operation)
-
-
-def select_servings(rt: ShopView, slot: GridSlot, count: int, target: Selection) -> list[int]:
-    keep = target.keep
-    # The slider removes earlier entries from the current selection.
-    # Use it only as a starting point. Verify actual checks on every page.
-    reduced_to_one = count - len(keep) + 2 < len(keep)
-    if reduced_to_one:
-        require(
-            rt.runtime.swipe(
-                *rt.point(812, 477), *rt.point(626, 471), duration_ms=90, end_hold_ms=30, post_delay=0
-            ),
-            "调整数量失败",
-        )
-        require_frame(rt, lambda img: target.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
+def scan_servings(rt: ShopView, slot: GridSlot, count: int, total: int, cursor: ScanCursor) -> list[int]:
     with Picker(rt, slot, count) as picker:
-        frame = picker.open(read_only=not keep, reduced=reduced_to_one)
-        prices = servings(rt, frame, target)
-        picker.close(confirm=bool(keep))
-        return prices
+        frame = picker.open(read_only=True)
+
+        def dismiss() -> None:
+            closed = picker.close(confirm=False)
+            if cursor.upcoming:
+                wait_for_hover(rt, closed, cursor.upcoming)
+                cursor.released = closed
+
+        return scan_prices(rt, frame, count, total, cursor.worker, dismiss)
+
+
+def select_servings(
+    rt: ShopView, slot: GridSlot, target: Selection, *, reduced: bool, verify: Callable[[], None] | None = None
+) -> Frame:
+    with Picker(rt, slot, len(target.dish.prices)) as picker:
+        frame = picker.open(read_only=not target.keep, reduced=reduced)
+        if verify:
+            verify()
+        servings(rt, frame, target)
+        return picker.close(confirm=bool(target.keep))
 
 
 def cancel_hovered(img: Frame) -> bool:
@@ -842,6 +823,50 @@ def opening_details(
     return worker.submit(_read_details, fresh, slot, names).result()
 
 
+def preselect(
+    rt: ShopView, slot: GridSlot, frame: Frame, names: dict[str, str], target: Selection
+) -> bool:
+    """Return whether to retain the selection. A reserve witness is always released."""
+    dish, keep = target.dish, target.keep
+    count = len(dish.prices)
+    expected = (dish.name, dish.stamina, count, sum(dish.prices))
+    changed = "库存属性或价格已变化"
+    reduced = count - len(keep) + 2 < len(keep)
+    # Only opening the picker is speculative. No slider or check changes
+    # until the original panel has been recognized and matched.
+    adjust_visible = frame[224, 587, 1] > 170 and frame[531, 812, 1] < 110
+    if count > 1 and len(keep) < count and not reduced and adjust_visible:
+        with pending_read(target.worker, partial(_read_details, frame, slot, names)) as details:
+            def verify() -> None:
+                require(details.result() == expected, changed)
+
+            closed = select_servings(rt, slot, target, reduced=False, verify=verify)
+    else:
+        require(opening_details(rt, target.worker, frame, slot, names) == expected, changed)
+        if len(keep) == count or count == 1:
+            return len(keep) != count
+        if reduced:
+            # The slider removes earlier entries. Verify actual checks on every page.
+            require(
+                rt.runtime.swipe(
+                    *rt.point(812, 477), *rt.point(626, 471), duration_ms=90, end_hold_ms=30, post_delay=0
+                ),
+                "调整数量失败",
+            )
+            require_frame(rt, lambda img: target.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
+        closed = select_servings(rt, slot, target, reduced=reduced)
+
+    wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
+    matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
+
+    def verified(img: Frame) -> bool:
+        return target.worker.submit(matches, img).result()
+
+    if not verified(closed):
+        require_frame(rt, verified, f"第 {dish.slot + 1} 格勾选数量或售价与方案不符")
+    return True
+
+
 def inspect(
     rt: ShopView,
     index: int,
@@ -868,47 +893,27 @@ def inspect(
             if not selected(after, slot) and market_refusal(rt, after) and not market_refusal(rt, before):
                 return None
         raise Unreadable("无法确认选中状态")
-    retain = False
-    try:
-        if cursor and cursor.previous:
-            # The worker receives pixels and a controller-free OCR instance.
-            # Only the action thread may call the remote context or controller.
-            details = cursor.focus(rt, slot, partial(_read_details, frame, slot, names))
-        else:
-            if cursor:
-                cursor.previous = slot
-            details = opening_details(rt, operation.worker, frame, slot, names)
-        if details is None:
-            return None
-        name, stamina, count, total = details
-        if isinstance(operation, Selection):
-            old, keep = operation.dish, operation.keep
-            require(
-                (name, stamina, buff, perfect, count, total)
-                == (old.name, old.stamina, old.buff, old.perfect, len(old.prices), sum(old.prices)),
-                "库存属性或价格已变化",
-            )
-            if len(keep) == count:
-                # Reserve witness only. Quantity and strength are verified;
-                # finally deselects this stack without opening its price picker.
-                return old
-        prices = [total]
-        if count > 1:
-            if cursor:
-                cursor.released = None
-            prices = pick_servings(rt, slot, count, total, operation)
-        if isinstance(operation, Selection):
-            if count > 1:
-                wanted = [p for i, p in enumerate(prices) if i not in operation.keep]
-                matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
-                require_frame(
-                    rt,
-                    lambda img: operation.worker.submit(matches, img).result(),
-                    f"第 {index + 1} 格勾选数量或售价与方案不符",
-                )
-            retain = True
-        return Dish(index, name, stamina, buff, perfect, prices)
-    finally:
-        if not retain and not rt.stopped and cursor is None and rt.panel == "shop":
-            require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "请检查待售列表")
-            clear_slot(rt, slot)
+    if isinstance(operation, Selection):
+        retain = False
+        try:
+            require((buff, perfect) == (operation.dish.buff, operation.dish.perfect), "库存属性或价格已变化")
+            retain = preselect(rt, slot, frame, names, operation)
+            return operation.dish
+        finally:
+            if not retain and not rt.stopped and rt.panel == "shop":
+                require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "请检查待售列表")
+                clear_slot(rt, slot)
+
+    if operation.previous:
+        details = operation.focus(rt, slot, partial(_read_details, frame, slot, names))
+    else:
+        operation.previous = slot
+        details = opening_details(rt, operation.worker, frame, slot, names)
+    if details is None:
+        return None
+    name, stamina, count, total = details
+    prices = [total]
+    if count > 1:
+        operation.released = None
+        prices = scan_servings(rt, slot, count, total, operation)
+    return Dish(index, name, stamina, buff, perfect, prices)

@@ -12,6 +12,7 @@ from maapetit.agent.glenn_food import (
     Dish,
     Selection,
     Unreadable,
+    pending_read,
     read_price_row,
     servings,
     verified_prices,
@@ -84,7 +85,7 @@ def test_shop_stamina_order(text, stamina):
 
 
 def test_failed_price_read_cancels_picker_before_retrying_grid():
-    from maapetit.agent.glenn_food import pick_servings
+    from maapetit.agent.glenn_food import select_servings
 
     view = Mock(stopped=False, panel="shop")
     popup = MagicMock()
@@ -97,7 +98,8 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
         patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
         pytest.raises(Unreadable, match="price"),
     ):
-        pick_servings(view, Mock(), 3, 10, Selection(Mock(), Dish(0, "料理", 70, False, False, [3, 3, 4]), {0}))
+        target = Selection(Mock(), Dish(0, "料理", 70, False, False, [3, 3, 4]), {0})
+        select_servings(view, Mock(), target, reduced=False, verify=Mock())
     assert view.panel == "shop"
     assert view.click.call_args.args == (521, 544)
 
@@ -348,7 +350,6 @@ def test_detail_read_overlaps_release_but_never_outlives_it(fail):
 
 
 def test_failed_game_action_drains_pending_recognition_before_retry():
-    from maapetit.agent.glenn_food import ScanCursor
 
     reading, failed, complete = Event(), Event(), Event()
 
@@ -363,7 +364,7 @@ def test_failed_game_action_drains_pending_recognition_before_retry():
         raise Unreadable("lost focus")
 
     with ThreadPoolExecutor(max_workers=1) as worker:
-        with pytest.raises(Unreadable, match="lost focus"), ScanCursor(worker).reading(read):
+        with pytest.raises(Unreadable, match="lost focus"), pending_read(worker, read):
             advance()
         assert complete.is_set()
 
@@ -485,7 +486,7 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
         patch.object(food, "price_rows", side_effect=rows),
         patch.object(food, "next_picker_page", side_effect=advance),
     ):
-        assert food.scan_prices(view, first, 15, 65, food.ScanCursor(worker), dismiss) == [4] * 14 + [9]
+        assert food.scan_prices(view, first, 15, 65, worker, dismiss) == [4] * 14 + [9]
 
 
 @pytest.mark.parametrize("tail", [1, 4, 7, 8, 11, 14])
@@ -599,7 +600,7 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
         patch.object(food, "page_cells", side_effect=read_page),
         patch.object(food, "next_picker_page", side_effect=[2, 3]),
     ):
-        prices = food.scan_prices(view, 1, 29, 45, food.ScanCursor(worker), closed.set)
+        prices = food.scan_prices(view, 1, 29, 45, worker, closed.set)
     assert prices == [1] * 14 + [2] * 14 + [3]
 
 
@@ -642,7 +643,7 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
 
     import cv2
 
-    from maapetit.agent.glenn_food import ScanCursor, _read_page
+    from maapetit.agent.glenn_food import _read_page
     from maapetit.agent.image_ocr import ocr_worker
     from maapetit.paths import app_root
 
@@ -656,8 +657,7 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
     with ocr_worker(app_root() / "resource") as (worker, ready):
         ready.result(timeout=10)
         assert worker.submit(os.getpid).result(timeout=10) != os.getpid()
-        cursor = ScanCursor(worker)
-        with cursor.reading(partial(_read_page, frame, 1)) as page:
+        with pending_read(worker, partial(_read_page, frame, 1)) as page:
             assert [cell.price for cell in page.result(timeout=10)] == [42]
 
 
@@ -742,3 +742,22 @@ def test_check_uses_rim_contrast_and_ignores_bright_dish(paper, rim):
     assert not checked(image, cell)
     cv2.circle(image, (50, 50), 32, (rim, rim, rim), 5)
     assert checked(image, cell)
+
+
+def test_speculative_picker_never_changes_checks_if_details_changed(target):
+    from maapetit.agent import glenn_food as food
+
+    frame = np.full((720, 1280, 3), 225, np.uint8)
+    frame[531, 812] = 60
+    view = Mock(panel="shop", stopped=False)
+    with (
+        patch.object(food, "_read_details", return_value=("料理", 70, 2, 65)),
+        patch.object(food.Picker, "open", return_value=frame),
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food.Picker, "close") as close,
+        patch.object(food, "servings") as adjust,
+        pytest.raises(Unreadable, match="库存"),
+    ):
+        food.preselect(view, Mock(), frame, {}, target([31, 33]))
+    close.assert_called_once_with(confirm=False)
+    adjust.assert_not_called()
