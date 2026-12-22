@@ -41,7 +41,6 @@ from maapetit.agent.navigation.map_session import (
     MAP_HEADER_ROI,
     MAP_PORTRAIT_XS,
     MAP_PORTRAIT_Y,
-    MAP_SELECTED_NAME_ROI,
     MAP_TABS_ROI,
     MAP_TRACK_BTN_FALLBACK,
     MAP_TRACK_BTN_ROI,

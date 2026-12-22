@@ -76,6 +76,19 @@ class NavigationBaseTests(unittest.TestCase):
         self.assertFalse(is_map_overlay_frame(beach))
         self.assertFalse(is_map_overlay_frame(np.zeros((0, 0, 3), dtype=np.uint8)))
 
+    def test_beacon_nav_reexports_map_layout_constants(self) -> None:
+        from maapetit.agent.navigation import beacon_nav, map_session
+        for name in (
+            "MAP_CLOSE_PT",
+            "MAP_HEADER_ROI",
+            "MAP_PORTRAIT_XS",
+            "MAP_PORTRAIT_Y",
+            "MAP_TABS_ROI",
+            "MAP_TRACK_BTN_FALLBACK",
+            "MAP_TRACK_BTN_ROI",
+        ):
+            self.assertEqual(getattr(beacon_nav, name), getattr(map_session, name))
+
     def test_panorama_hooks_tile_preprocessor_and_player_mask(self) -> None:
         rng = np.random.default_rng(42)
         world = rng.integers(80, 200, size=(320, 640, 3), dtype=np.uint8)
