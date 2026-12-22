@@ -179,8 +179,9 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(html).toContain(i18n.t('aggregator.quantity'));
   });
 
-  it('groups reminders by product and keeps reminder-only items out of the cart', () => {
-    const html = renderToStaticMarkup(createElement(ShoppingList, {
+  it('shows pending counts on cart items and keeps every reminder in the separate panel', () => {
+    const render = (panelOpen: boolean) => renderToStaticMarkup(createElement(ShoppingList, {
+      panelOpen, closePanel: vi.fn(),
       items: [{ itemName: '蓝莓', quantity: 4 }],
       nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),
       onReminder: vi.fn(), onSaveReminders: () => true,
@@ -190,12 +191,20 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
         { id: 'c', itemName: '小麦', remindAt: fixture.now },
       ],
     }));
-    expect(html.match(/<article/g)).toHaveLength(2);
-    expect(html.match(/<time /g)).toHaveLength(3);
+    const cart = render(false);
+    expect(cart.match(/<article/g)).toHaveLength(1);
+    expect(cart).toContain('蓝莓 (1)');
+    expect(cart).not.toContain('小麦');
+    expect(cart).not.toContain('<time ');
+    const html = render(true);
+    const [items, reminders] = html.split('<aside');
+    expect(items).not.toContain('<time ');
+    expect(reminders).toContain('小麦');
+    expect(reminders.match(/<time /g)).toHaveLength(3);
     expect(html.match(/<input /g)).toHaveLength(1);
     expect(html).toContain(i18n.t('aggregator.subscriptions.sent'));
     expect(html).toContain(i18n.t('aggregator.subscriptions.pending'));
-    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
+    expect(reminders).not.toContain(i18n.t('aggregator.addShoppingItem'));
   });
 
   it('keeps multi-button consignment and wanted cards wrapped cleanly with header status badges', () => {

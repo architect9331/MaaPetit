@@ -156,7 +156,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller,
     <span className="tabular-nums">{count}</span>
   </>;
   return <>
-    <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[290px] max-w-full'}>
+    <div className={item ? 'flex-[1_1_300px] min-w-0' : 'w-[clamp(140px,32cqw,290px)] max-w-full'}>
       <div className="flex min-h-9 items-center">
         {codes.length ? <>
           <SellerCodeStrip codes={codes} renderCode={renderCode} />

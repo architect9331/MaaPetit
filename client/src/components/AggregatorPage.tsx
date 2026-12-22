@@ -19,7 +19,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, BellRing, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -50,7 +50,7 @@ import {
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
-import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
+import { QuantityControl, ReminderBadge, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
 import { ShoppingReminderDialog } from './aggregator/ShoppingReminderDialog';
 import {
@@ -242,6 +242,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     return () => { active = false; };
   }, [addingReminder, activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
   const [subscriptions, setSubscriptions] = useState(loadAggregatorItemSubscriptions);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const pendingReminders = subscriptions.filter(item => !item.sentAt).length;
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
@@ -912,7 +914,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     ? JSON.stringify([activePanel, shopScopeKey, selectedOrder, view])
     : JSON.stringify([activePanel, channel, aggregatorSource, page, flower, debounced, localOrder, view]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
-  return <PageFrame as="section" scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
+  return <PageFrame as="section" split={activePanel === 'shoppingList'} scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
       navigation={
@@ -948,11 +950,16 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             items={accountMenuItems}
           />
           {activePanel === 'shoppingList' && isDesktopRuntime ? (
-            <Button variant="primary" icon={<BellPlus size={16} />} collapseLabel
-              ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.hint')}
-              onClick={() => setOverlay({ type: 'reminder', name: '' })}>
-              {t('aggregator.subscriptions.add')}
-            </Button>
+            <>
+              <Button iconOnly className="relative" icon={<BellRing size={16} className={remindersOpen ? 'text-accent' : ''} />}
+                trailing={<ReminderBadge count={pendingReminders} />}
+                aria-expanded={remindersOpen} aria-controls={remindersOpen ? 'shopping-reminders' : undefined}
+                ariaLabel={t('aggregator.subscriptions.title') + ' (' + pendingReminders + ')'}
+                tooltip={t('aggregator.subscriptions.title')} onClick={() => setRemindersOpen(open => !open)} />
+              <Button variant="primary" iconOnly icon={<Plus size={16} />}
+                ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')}
+                onClick={() => setOverlay({ type: 'reminder', name: '' })} />
+            </>
           ) : (
             <Button
               variant="primary"
@@ -968,11 +975,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         </>
       }
     />
-    <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
+    <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className={activePanel === 'shoppingList'
+      ? '@container flex min-h-0 flex-1 flex-col' : '@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3'}>
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
           renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
+          panelOpen={remindersOpen && isDesktopRuntime} closePanel={() => setRemindersOpen(false)}
           onSaveReminders={saveSubscriptions}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
@@ -1234,7 +1243,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
     {overlay?.type === 'reminder' && (
       <ShoppingReminderDialog name={overlay.name} displayName={localName(overlay.name)} source={aggregatorSource}
-        subscriptions={subscriptions} onChange={saveSubscriptions} onClose={() => setOverlay(null)}
+        subscriptions={subscriptions} onChange={next => {
+          if (!saveSubscriptions(next)) return false;
+          setRemindersOpen(true);
+          return true;
+        }} onClose={() => setOverlay(null)}
         notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} />
     )}
     {overlay?.type === 'report_risk' && (
