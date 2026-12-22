@@ -19,6 +19,11 @@ const fixture = vi.hoisted(() => ({
   now: Date.parse('2026-12-15T14:00:00+08:00'),
 }));
 
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
+  convertFileSrc: (path: string, scheme: string) => `${scheme}://localhost/${path}`,
+}));
+
 vi.mock('zustand', async importOriginal => {
   const actual = await importOriginal<typeof import('zustand')>();
   const wrap = (store: { getState: () => unknown }) =>
