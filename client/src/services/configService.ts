@@ -98,7 +98,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'sendKey', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -119,6 +119,8 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
       || (sensitive && !emptyString && !protectedValue)
     ) {
       delete record[key];
+      // A restored target must not send to the whole chat after losing its topic.
+      if (record.type === 'telegram' && key === 'messageThreadId') record.enabled = false;
       changed = true;
     } else if (stripCredentialFields(record[key], key)) {
       changed = true;
@@ -291,7 +293,16 @@ async function saveConfigInternal(
       notificationChannelSlots: receipt.notificationChannelSlots,
     };
   } catch (error) {
-    log.error('保存配置失败:', error);
+    const hasChannelSecrets = config.settings.externalNotification?.configs?.some(channel => {
+      switch (channel?.type) {
+        case 'qqBot': return !!channel.appSecret;
+        case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
+        case 'serverChanMax': return !!channel.sendKey;
+        case 'telegram': return !!(channel.botToken || channel.chatId || channel.messageThreadId);
+      }
+    });
+    if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
+    else log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {
       const kind = error.detail;
       if (kind === 'mixedKeyRejected' || kind === 'lockedDeleteForbidden' || kind === 'staleDegradedView') {
@@ -303,7 +314,11 @@ async function saveConfigInternal(
       // Let the store finish draining its write queue before fetching the winning revision.
       setTimeout(() => window.dispatchEvent(new Event('config-conflict')), 0);
     }
-    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
+    // Development preview storage is plaintext. A channel save needs the host vault.
+    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
+      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram')) {
+        return { ok: false };
+      }
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
         return { ok: true };

@@ -16,12 +16,6 @@ import maapetit.agent.navigation as navigation
 from maapetit.agent.navigation import models
 from maapetit.agent.navigation.map_panorama import ISLAND_2D_CONFIG, IslandPanoramaCache
 from maapetit.agent.navigation.map_session import is_map_overlay_frame
-from maapetit.agent.navigation.strategies import (
-    GridSweepConfig,
-    GridSweepStrategy,
-    WaypointConfig,
-    WaypointStrategy,
-)
 
 
 class NavigationBaseTests(unittest.TestCase):
@@ -71,18 +65,6 @@ class NavigationBaseTests(unittest.TestCase):
         ):
             self.assertTrue(hasattr(models, proto), f"missing Protocol: {proto}")
 
-    def test_strategies_init_only_exports_grid_and_waypoint(self) -> None:
-        self.assertIsNotNone(GridSweepConfig)
-        self.assertIsNotNone(GridSweepStrategy)
-        self.assertIsNotNone(WaypointConfig)
-        self.assertIsNotNone(WaypointStrategy)
-        import maapetit.agent.navigation.strategies as st_mod
-
-        self.assertEqual(
-            set(st_mod.__all__),
-            {"GridSweepConfig", "GridSweepStrategy", "WaypointConfig", "WaypointStrategy"},
-        )
-
     def test_inlined_is_map_overlay_frame(self) -> None:
         # 合法 M 图深灰底栏 BGR=(59, 64, 65)。
         map_frame = np.full((720, 1280, 3), (180, 200, 210), dtype=np.uint8)
@@ -93,6 +75,19 @@ class NavigationBaseTests(unittest.TestCase):
         beach = np.full((720, 1280, 3), (66, 65, 60), dtype=np.uint8)
         self.assertFalse(is_map_overlay_frame(beach))
         self.assertFalse(is_map_overlay_frame(np.zeros((0, 0, 3), dtype=np.uint8)))
+
+    def test_beacon_nav_reexports_map_layout_constants(self) -> None:
+        from maapetit.agent.navigation import beacon_nav, map_session
+        for name in (
+            "MAP_CLOSE_PT",
+            "MAP_HEADER_ROI",
+            "MAP_PORTRAIT_XS",
+            "MAP_PORTRAIT_Y",
+            "MAP_TABS_ROI",
+            "MAP_TRACK_BTN_FALLBACK",
+            "MAP_TRACK_BTN_ROI",
+        ):
+            self.assertEqual(getattr(beacon_nav, name), getattr(map_session, name))
 
     def test_panorama_hooks_tile_preprocessor_and_player_mask(self) -> None:
         rng = np.random.default_rng(42)

@@ -1,14 +1,14 @@
 /**
- * 自动流里「自动做菜（重构版）」的「菜谱清单」和「保留数量」选项（input_type
+ * 自动流里「自动做菜」的「菜谱清单」和「单独保留」选项（input_type
  * `cooking_plan`、`cooking_reserve`）。
  *
  * 选项值是 JSON 文本，形状和工作台「自动做菜」页签交给智能体的 `plan`、`reserve` 参数相同
  * （见 cookingAutoCookPlan.ts 的 autoCookParams），智能体用同一套解析：
- * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，
+ * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id、几种食材的 id 数组或 null], "target": "unlock"}]`，
  *   portions 为 0 表示做到食材用完，target 只在「自动探索」页签发起时出现（另带 explore: true）。
  *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
  * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
- *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「食材星级范围」），keep 是每个星级至少留几个
+ *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「默认可用星级」），keep 是每个星级至少留几个
  *   （0～999，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
  *   （留在列表里方便再改，智能体忽略）。旧格式 `{"材料 id": 0～999}`（所有星级合计）也能读，智能体照旧遵守。
  * 空文本按空清单处理。
@@ -26,7 +26,7 @@ export type CookingOptionKind = 'plan' | 'reserve';
 export interface PlanOptionItem {
   recipe: string;
   portions: number;
-  materials?: (string | null)[];
+  materials?: (string | string[] | null)[];
   target?: 'cook' | 'unlock';
 }
 
@@ -54,7 +54,8 @@ function isPlanItem(item: unknown): item is PlanOptionItem {
     typeof recipe === 'string' &&
     isCount(portions) &&
     (materials === undefined ||
-      (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string'))) &&
+      (Array.isArray(materials) &&
+        materials.every((slot) => slot === null || [slot].flat().every((id) => typeof id === 'string')))) &&
     (target === undefined || target === 'cook' || target === 'unlock')
   );
 }

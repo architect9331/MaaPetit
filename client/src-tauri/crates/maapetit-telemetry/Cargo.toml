@@ -31,3 +31,10 @@ image = { version = "=0.25.9", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 winsafe = { workspace = true, features = ["advapi", "kernel"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Sentry 0.49 使用 reqwest 0.13，诊断附件上传仍用工作区的 0.12。
+sentry-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"

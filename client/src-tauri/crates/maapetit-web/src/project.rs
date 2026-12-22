@@ -36,6 +36,7 @@ pub(super) async fn get_config(State(state): State<WebState>) -> impl IntoRespon
 
 /// Commit the explicitly editable fields only.
 pub(super) async fn put_config(
+    axum::Extension(access): axum::Extension<session::Access>,
     State(state): State<WebState>,
     Json(change): Json<maapetit_config::ConfigChange>,
 ) -> impl IntoResponse {
@@ -43,9 +44,14 @@ pub(super) async fn put_config(
         .change
         .clone()
         .filter(|id| id.len() <= 96 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'));
-    match state.app_config.apply_web(change) {
+    let local = match access.check() {
+        Ok(local) => local,
+        Err(code) => return code.into_response(),
+    };
+    match state.app_config.apply_web_with_access(change, local) {
         Ok(receipt) => {
             maapetit_app::apply_capture_settings(&state.app_config);
+            maapetit_telemetry::reconcile_from_config(&state.app_config);
             emit_config_changed(&state.events, receipt.revision, id);
             Json(receipt).into_response()
         }
@@ -69,7 +75,8 @@ pub(super) async fn preflight(
     Json(maapetit_app::preflight::reminders(
         state
             .app_config
-            .project().map_or(&serde_json::Value::Null, |p| p.options),
+            .project()
+            .map_or(&serde_json::Value::Null, |p| p.options),
         &movement,
         &[],
     ))

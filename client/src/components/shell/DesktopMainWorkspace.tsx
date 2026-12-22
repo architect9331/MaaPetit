@@ -331,11 +331,22 @@ export function DesktopMainWorkspace() {
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [flowRevealToken, setFlowRevealToken] = useState(0);
   const [showRecentlyClosed, setShowRecentlyClosed] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
+  const [renameDraft, setRenameDraft] = useState<{
+    id: string;
+    name: string;
+    mobile: boolean;
+  } | null>(null);
   const [mobileFlowSheetOpen, setMobileFlowSheetOpen] = useState(false);
   const [closeConfirm, setCloseConfirm] = useState<CloseConfirmData>(null);
   const { state: menuState, show: showMenu, hide: hideMenu } = useContextMenu();
+
+  // A newly mounted editor would auto-focus before the breakpoint effect can clear the draft.
+  const editing = renameDraft?.mobile === isMobile ? renameDraft : null;
+  const editingId = editing?.id;
+  const closeMobileFlowSheet = useCallback(() => {
+    setMobileFlowSheetOpen(false);
+    setRenameDraft(null);
+  }, []);
 
   const closableFlowTabIds = useMemo(() => {
     if (isMobile) return new Set<string>();
@@ -399,10 +410,9 @@ export function DesktopMainWorkspace() {
   useEffect(() => {
     setAddFlowOpen(false);
     setQuickPickOpen(false);
-    setMobileFlowSheetOpen(false);
-    setEditingId(null);
+    closeMobileFlowSheet();
     hideMenu();
-  }, [isMobile, hideMenu]);
+  }, [isMobile, hideMenu, closeMobileFlowSheet]);
 
   // Resizable Queue width (260–440px clamped to available width) & Logs drawer height (160–min(480px, 60vh))
   const [queueWidth, setQueueWidth] = useState(() =>
@@ -604,11 +614,18 @@ export function DesktopMainWorkspace() {
     }
   };
 
+  const startRename = ({ id, name }: (typeof instances)[number]) => {
+    setRenameDraft({ id, name, mobile: isMobile });
+  };
+
+  const setEditName = (name: string) => {
+    setRenameDraft((draft) => draft && { ...draft, name });
+  };
+
   const handleSaveRename = () => {
-    if (editingId && editName.trim()) {
-      renameInstance(editingId, editName.trim());
-    }
-    setEditingId(null);
+    const name = editing?.name.trim();
+    if (editing && name) renameInstance(editing.id, name);
+    setRenameDraft(null);
   };
 
   const handleExportFlowToClipboard = useCallback(
@@ -666,10 +683,7 @@ export function DesktopMainWorkspace() {
         id: 'rename',
         label: t('contextMenu.renameInstance', '重命名'),
         shortcut: t('contextMenu.doubleClick'),
-        onClick: () => {
-          setEditingId(inst.id);
-          setEditName(inst.name);
-        },
+        onClick: () => startRename(inst),
       },
       {
         id: 'duplicate',
@@ -952,22 +966,20 @@ export function DesktopMainWorkspace() {
                   })}
                   onSelect={(id) => setActiveInstance(id)}
                   editable={{
-                    editing: editingId
+                    editing: editing
                       ? {
-                          id: editingId,
-                          value: editName,
+                          id: editing.id,
+                          value: editing.name,
                           onChange: setEditName,
                           onCommit: handleSaveRename,
-                          onCancel: () => setEditingId(null),
+                          onCancel: () => setRenameDraft(null),
                         }
                       : null,
                     closeLabel: t('common.close'),
                     renameHint: t('titleBar.renameInstance'),
                     onStartEdit: (id) => {
                       const inst = instances.find((entry) => entry.id === id);
-                      if (!inst) return;
-                      setEditingId(id);
-                      setEditName(inst.name);
+                      if (inst) startRename(inst);
                     },
                     onClose: (id) => {
                       const inst = instances.find((entry) => entry.id === id);
@@ -1352,10 +1364,7 @@ export function DesktopMainWorkspace() {
       {isMobile && mobileFlowSheetOpen && (
         <MobileSheet
           open
-          onClose={() => {
-            setMobileFlowSheetOpen(false);
-            setEditingId(null);
-          }}
+          onClose={closeMobileFlowSheet}
           title={t('redesign.nav.instances', '切换与管理自动流')}
           maxHeight="80dvh"
         >
@@ -1367,7 +1376,7 @@ export function DesktopMainWorkspace() {
                 </div>
                 {instances.map((inst) => {
                   const isActive = inst.id === activeInstance?.id;
-                  const isEditingThis = editingId === inst.id;
+                  const isEditingThis = editing?.id === inst.id;
                   return (
                     <div
                       key={inst.id}
@@ -1382,7 +1391,7 @@ export function DesktopMainWorkspace() {
                         <div className="flex-1 flex items-center gap-1.5 min-w-0">
                           <input
                             type="text"
-                            value={editName}
+                            value={editing.name}
                             autoFocus
                             onChange={(e) => setEditName(e.target.value)}
                             onKeyDown={(e) => {
@@ -1391,7 +1400,7 @@ export function DesktopMainWorkspace() {
                               if (e.key === 'Escape') {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                setEditingId(null);
+                                setRenameDraft(null);
                               }
                             }}
                             className="flex-1 min-w-0 h-8 px-2 text-reading rounded-sm border border-accent bg-bg-elevated text-text-primary focus:outline-none"
@@ -1410,7 +1419,7 @@ export function DesktopMainWorkspace() {
                             type="button"
                             onClick={() => {
                               setActiveInstance(inst.id);
-                              setMobileFlowSheetOpen(false);
+                              closeMobileFlowSheet();
                             }}
                             className="flex-1 min-w-0 flex items-center gap-2 text-left text-reading"
                           >
@@ -1435,10 +1444,7 @@ export function DesktopMainWorkspace() {
                             <button
                               type="button"
                               aria-label={t('contextMenu.rename', '重命名')}
-                              onClick={() => {
-                                setEditingId(inst.id);
-                                setEditName(inst.name);
-                              }}
+                              onClick={() => startRename(inst)}
                               className="w-7 h-7 rounded-sm inline-flex items-center justify-center text-text-muted hover:bg-bg-hover hover:text-text-primary"
                             >
                               <Pencil className="w-3.5 h-3.5" />
@@ -1448,7 +1454,7 @@ export function DesktopMainWorkspace() {
                                 type="button"
                                 aria-label={t('common.close')}
                                 onClick={() => {
-                                  setMobileFlowSheetOpen(false);
+                                  closeMobileFlowSheet();
                                   handleRequestCloseInstances([inst.id], inst.name);
                                 }}
                                 className="w-7 h-7 rounded-sm inline-flex items-center justify-center text-text-muted hover:bg-error/10 hover:text-error"
@@ -1484,7 +1490,7 @@ export function DesktopMainWorkspace() {
                         type="button"
                         onClick={() => {
                           duplicateInstance(activeInstance.id);
-                          setMobileFlowSheetOpen(false);
+                          closeMobileFlowSheet();
                         }}
                         className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover text-left"
                       >
@@ -1517,7 +1523,7 @@ export function DesktopMainWorkspace() {
                         type="button"
                         disabled={exportDisabled}
                         onClick={() => {
-                          setMobileFlowSheetOpen(false);
+                          closeMobileFlowSheet();
                           handleExportFlowToClipboard(activeInstance);
                         }}
                         className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
@@ -1529,7 +1535,7 @@ export function DesktopMainWorkspace() {
                         type="button"
                         disabled={exportDisabled}
                         onClick={() => {
-                          setMobileFlowSheetOpen(false);
+                          closeMobileFlowSheet();
                           handleExportFlowToFile(activeInstance);
                         }}
                         className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
@@ -1551,7 +1557,7 @@ export function DesktopMainWorkspace() {
               <button
                 type="button"
                 onClick={() => {
-                  setMobileFlowSheetOpen(false);
+                  closeMobileFlowSheet();
                   handleCreateBlankFlow();
                 }}
                 className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-semibold text-accent hover:bg-bg-hover text-left"
@@ -1566,7 +1572,7 @@ export function DesktopMainWorkspace() {
                     key={preset.name}
                     type="button"
                     onClick={() => {
-                      setMobileFlowSheetOpen(false);
+                      closeMobileFlowSheet();
                       handleCreateFromPreset(preset.name, label);
                     }}
                     className="w-full h-10 px-2.5 rounded-md flex items-center justify-between gap-2 text-reading text-text-primary hover:bg-bg-hover text-left"
@@ -1589,7 +1595,7 @@ export function DesktopMainWorkspace() {
               <button
                 type="button"
                 onClick={() => {
-                  setMobileFlowSheetOpen(false);
+                  closeMobileFlowSheet();
                   void handleImportNewFlow('clipboard');
                 }}
                 className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading text-text-primary hover:bg-bg-hover text-left"
@@ -1600,7 +1606,7 @@ export function DesktopMainWorkspace() {
               <button
                 type="button"
                 onClick={() => {
-                  setMobileFlowSheetOpen(false);
+                  closeMobileFlowSheet();
                   void handleImportNewFlow('file');
                 }}
                 className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading text-text-primary hover:bg-bg-hover text-left"

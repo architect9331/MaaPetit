@@ -37,8 +37,7 @@ from maapetit.agent.fishing_vision import (
     is_map_overlay_frame,
 )
 from maapetit.agent.stamina import engine as food_mod
-from maapetit.agent.game_keys import GameKeys
-from maapetit.agent.food_vision import FoodStatus, perform_safe_eat
+from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, MAP_HEADER_ROI, MAP_TABS_ROI, VK_M, _is_map_open
@@ -814,7 +813,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
             ),
         )
         with patch.object(food_mod.task_time, "monotonic", side_effect=lambda: clock[0]):
-            ok, eaten, latest = perform_safe_eat(
+            ok, eaten, latest = food_mod.perform_safe_eat(
                 rt,
                 fv,
                 "hud_toast",

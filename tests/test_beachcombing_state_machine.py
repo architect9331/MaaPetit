@@ -21,7 +21,7 @@ from maapetit.agent.beachcombing_ai import (
 )
 from maapetit.agent.daily.exploration import DialogueHit
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE
-from maapetit.agent.food_vision import FoodStatus
+from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.game_keys import GameKeys
 from maapetit.agent.network_recovery import NetworkOk, NetworkRecovered, NetworkStopped
 from maapetit.agent.task_control import TaskStopped

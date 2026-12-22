@@ -6,8 +6,8 @@ through one component makes every other component's observations stale too. It i
 re-exported from ``maapetit.agent.next.l1``; ``tests/test_next_layers.py`` checks that no
 other production module imports it.
 
-Inputs borrowed from stable-edition action modules (the exception list):
-``recipe_explore.native_inventory_input`` for ``native_click`` and ``native_wheel``.
+``native_click`` and ``native_wheel`` go through ``native_input``, the foreground Win32 path. They exist on
+Windows only; elsewhere both report ``NOT_SENT`` and the caller goes on with its next way.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+import sys
 from typing import Any
 
 import cv2
@@ -23,9 +24,11 @@ from maapetit.agent.game_view import GameViewport, ocr_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import TaskStopped, active_session
 
+from .native_input import native_input
 from .ops import NOT_SENT, REPEAT_INTERVAL, STALE, Command, Observation, Sent, TextHit
 
 STOPPED = "任务已停止"
+WINDOWS = sys.platform == "win32"
 
 
 def runtime_ops(context: Any) -> "RuntimeOps":
@@ -140,20 +143,24 @@ class RuntimeOps:
     def press(self, key: int, *, post_delay: float = 0.08) -> Command:
         return self._send(lambda: self._rt.press_key(key, post_delay=post_delay))
 
-    def native_click(self, x: int, y: int, *, basis: Observation | None = None) -> Command:
-        # Foreground Win32 click with a borrowed cursor; the stable edition's retry path.
-        from maapetit.agent.action.recipe_explore import native_inventory_input
+    def _native(self, x: int, y: int, *, wheel: int = 0, basis: Observation | None = None) -> Command:
+        """Foreground Win32 click or wheel with a borrowed cursor; the retry path.
 
-        return self._send(lambda: native_inventory_input(self._rt, x, y), basis=basis)
+        The Linux and macOS controllers already send everything to the foreground, so there is no
+        second path to retry with: not sent (a stop and a stale ``basis`` still come first)."""
+        if not WINDOWS and not self.stopped and (basis is None or self.is_current(basis)):
+            return NOT_SENT
+        return self._send(lambda: native_input(self._rt, x, y, wheel=wheel), basis=basis)
+
+    def native_click(self, x: int, y: int, *, basis: Observation | None = None) -> Command:
+        return self._native(x, y, basis=basis)
 
     def wheel(self, x: int, y: int, *, dy: int, ticks: int, basis: Observation | None = None) -> Command:
         return self._send(lambda: self._rt.scroll(x, y, dy=dy, steps=ticks, step_interval=0.04, post_delay=0.23),
                           basis=basis)
 
     def native_wheel(self, x: int, y: int, *, delta: int, basis: Observation | None = None) -> Command:
-        from maapetit.agent.action.recipe_explore import native_inventory_input
-
-        return self._send(lambda: native_inventory_input(self._rt, x, y, wheel=delta), basis=basis)
+        return self._native(x, y, wheel=delta, basis=basis)
 
     def drag(self, start: tuple[int, int], end: tuple[int, int], *, duration_ms: int,
              end_hold_ms: int = 0, post_delay: float = 0.22, basis: Observation | None = None) -> Command:
@@ -189,16 +196,26 @@ class RuntimeOps:
 
         ``anchor="auto"`` reads a reference ROI the way ``Runtime.ocr`` does by default
         (panel, HUD and world placements together); detected boxes stay ``"world"``."""
+        left, top, sx, sy = 0, 0, 1.0, 1.0
         if zoom != 1.0:
             x, y, w, h = roi
+            left, top, sx, sy = x, y, zoom * width_scale, zoom
             crop = image[y:y + h, x:x + w]
             if crop.size == 0:
                 return []
             image = cv2.resize(crop, None, fx=zoom * width_scale, fy=zoom, interpolation=cv2.INTER_CUBIC)
             roi = (0, 0, image.shape[1], image.shape[0])
         hits = ocr_roi(self._rt.ocr, frame=image, roi=roi, anchor="world" if zoom != 1.0 else anchor)
-        scored = ((str(hit.text), float(getattr(hit, "score", 1.0))) for hit in hits)
-        return [TextHit(text, score) for text, score in scored if score >= min_score]
+
+        def place(hit: Any) -> tuple[int, int, int, int] | None:
+            box = getattr(hit, "box", None)
+            if not isinstance(box, (tuple, list)) or len(box) != 4:
+                return None
+            bx, by, bw, bh = box
+            return round(left + bx / sx), round(top + by / sy), round(bw / sx), round(bh / sy)
+
+        scored = ((str(hit.text), float(getattr(hit, "score", 1.0)), place(hit)) for hit in hits)
+        return [TextHit(text, score, box) for text, score, box in scored if score >= min_score]
 
     def account_key(self, observation: Observation) -> str | None:
         from maapetit.agent.fishing_stats import detect_account_key

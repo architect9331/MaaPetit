@@ -5,14 +5,8 @@ aggregatorService.ts 以及 Rust aggregator_mutate）：同样走
 ``POST /api/shop/shop/items/batch``，提交星码/UID/昵称、商品名列表与
 authorClientToken，并解析响应里的条目 id 与 ownerToken。
 
-本地状态保存在 ``config/aggregator/publish_state.json``：clientToken 会长期复用，
-ownerToken 按商店窗口（每天 06:00 UTC+8 切换）保存；窗口切换后丢弃旧窗口条目。
-
-当前自动发布状态只在本地文件留档，桌面端手动聚合站的「我的发布」仍读取 WebView
-localStorage，暂不直接合并。两边尚未统一 ownerToken 存储和关闭/删除回写，直接合并还会
-遇到 06:00 窗口切换、200 条 token 上限、多频道查询隔离、并发写入和缓存失效等风险；
-局域网 Web 模式与桌面端存储位置也不同，且 ownerToken 属于凭证，桥接时需避免日志或接口泄露；
-后续先改造手动聚合站的 ownerToken 存储与查询流程，再合并自动与手动查询。
+宿主按数据目录保管自动发布凭证。Agent 通过专用子进程的标准管道提交批次回执，
+不向任务历史、页面或命令行传递令牌。没有宿主时仍可查询公开目录。
 """
 from __future__ import annotations
 
@@ -25,11 +19,11 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
+import os
+import subprocess
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
@@ -47,7 +41,7 @@ MAX_ITEM_NAME_LEN = 15
 _CATALOG_STOP_POLL_S = 0.05
 
 # 本地发布状态文件：保存 clientToken 与按商店窗口划分的 ownerToken。
-DEFAULT_STATE_PATH = data_directory(app_root()) / "config" / "aggregator" / "publish_state.json"
+STATE_DIRECTORY = data_directory(app_root()) / "config" / "aggregator"
 
 # 星空码、UID 与条目 id 的格式校验。
 _STAR_CODE_RE = re.compile(r"^[A-Z0-9]{8}$")
@@ -71,9 +65,9 @@ class ShopPublishResult:
     published_items: list[str] = field(default_factory=list)
     # 因超长或目录校验未通过而跳过的商品名。
     skipped_items: list[str] = field(default_factory=list)
-    # 服务端返回的 id -> ownerToken 条目，供后续管理/关闭发布使用。
+    # 只返回公开条目 id。
     entries: list[dict[str, str]] = field(default_factory=list)
-    # 本次使用的本地状态文件路径。
+    # 本次使用的本地状态目录。
     state_path: str = ""
 
 
@@ -322,25 +316,26 @@ def extract_owner_entries(payload: dict[str, Any]) -> list[dict[str, str]]:
     return entries
 
 
-def _load_state(path: Path) -> dict[str, Any]:
-    """读取本地状态；文件不存在或内容损坏时返回空状态。"""
-    loaded = read_json(path, default={})
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _save_state(path: Path, state: dict[str, Any]) -> None:
-    """写入状态文件；使用共享原子 JSON 工具。"""
-    write_json(path, state)
-
-
-def _ensure_client_token(state: dict[str, Any]) -> str:
-    """复用有效的 clientToken；不存在或格式异常时生成新的并写回 state。"""
-    token = state.get("clientToken")
-    if isinstance(token, str) and 16 <= len(token) <= 512:
-        return token
-    token = str(uuid.uuid4())
-    state["clientToken"] = token
-    return token
+def _host_store(window_key: str, client: str | None = None, tokens: dict[str, str] | None = None) -> str:
+    """Only the fixed host command can migrate or update automatic receipts."""
+    host = os.environ.get("MAAPETIT_PUBLISH_HOST")
+    if not host or not Path(host).is_absolute():
+        raise AggregatorPublishError("自动发布需要桌面或无头宿主，请从宿主启动任务")
+    try:
+        result = subprocess.run(
+            [host, "--aggregator-agent-store"],
+            input=json.dumps({"windowKey": window_key, "clientToken": client, "tokens": tokens or {}}).encode(),
+            capture_output=True,
+            timeout=20,
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        value = result.stdout.decode("utf-8")
+        if not 16 <= len(value) <= 512 or (client and value != client):
+            raise ValueError
+        return value
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise AggregatorPublishError("发布凭证不可用，请检查系统凭据库及数据目录") from None
 
 
 # 聚合站每天以 UTC+8 06:00 作为一个商店窗口的重置边界。
@@ -367,24 +362,6 @@ def shop_window_key(now_ms: int | None = None) -> str:
     return start.date().isoformat()
 
 
-def _shop_owner_tokens(state: dict[str, Any], window_key: str) -> dict[str, Any]:
-    """按手动聚合站规则读取/创建当前窗口的 ownerToken 映射，窗口切换时丢弃旧 token。"""
-    owners = state.get("owners")
-    if not isinstance(owners, dict):
-        owners = {}
-        state["owners"] = owners
-    store = owners.get("shop_items")
-    # 窗口切换时整个 store 重建，旧 ownerToken 不再参与后续管理。
-    if not isinstance(store, dict) or store.get("windowKey") != window_key:
-        store = {"windowKey": window_key, "tokens": {}}
-        owners["shop_items"] = store
-    tokens = store.get("tokens")
-    if not isinstance(tokens, dict):
-        tokens = {}
-        store["tokens"] = tokens
-    return tokens
-
-
 def publish_shop_items(
     items: Sequence[str],
     *,
@@ -392,7 +369,6 @@ def publish_shop_items(
     author_uid: str = "",
     author_name: str = "",
     catalog_check: bool = True,
-    state_path: Path | str | None = None,
     request_json: Callable[..., dict[str, Any]] = _request_json,
     now_ms: int | None = None,
     stop_check: Callable[[], bool] | None = None,
@@ -406,7 +382,7 @@ def publish_shop_items(
             raise TaskStopped("任务已停止")
 
     identity = normalize_identity(star_code, author_uid, author_name)
-    path = Path(state_path) if state_path is not None else DEFAULT_STATE_PATH
+    path = STATE_DIRECTORY
 
     # 过滤空值、重复名与超过 15 字的名称，先整理出可提交列表。
     valid_items: list[str] = []
@@ -447,17 +423,20 @@ def publish_shop_items(
         )
 
     ensure_running()
-    # 先在内存中准备当前窗口的本地状态与 clientToken，待首个批次成功后再落盘，
-    # 避免网络不可达或请求失败时污染本地 publish_state.json。
     window_key = shop_window_key(now_ms)
-    state = _load_state(path)
-    client_token = _ensure_client_token(state)
-    tokens = _shop_owner_tokens(state, window_key)
 
     result = ShopPublishResult(skipped_items=skipped_items, state_path=str(path))
+    expected_client: str | None = None
     # 聚合站单批最多 50 个名称；逐批提交并立即保存返回的 ownerToken。
     # 任一批次请求失败会直接抛出，后续批次不再尝试。
     for start in range(0, len(valid_items), MAX_BATCH_ITEMS):
+        ensure_running()
+        if shop_window_key(now_ms) != window_key:
+            raise AggregatorPublishError("商店窗口已切换，已停止剩余批次，请核对发布记录")
+        client_token = _host_store(window_key)
+        if expected_client is not None and client_token != expected_client:
+            raise AggregatorPublishError("发布身份已变化，本批次未上传。")
+        expected_client = client_token
         ensure_running()
         chunk = valid_items[start : start + MAX_BATCH_ITEMS]
         body = {
@@ -469,10 +448,17 @@ def publish_shop_items(
         }
         payload = request_json("POST", f"{ORIGIN}{API_PREFIX}{SHOP_BATCH_PATH}", body)
         batch_entries = extract_owner_entries(payload)
-        for entry in batch_entries:
-            tokens[entry["id"]] = entry["ownerToken"]
-        _save_state(path, state)
+        try:
+            if not batch_entries:
+                raise AggregatorPublishError("管理回执为空")
+            _host_store(window_key, client_token, {e["id"]: e["ownerToken"] for e in batch_entries})
+            if len(batch_entries) != len(chunk):
+                raise AggregatorPublishError("管理回执不完整")
+        except (OSError, ValueError, AggregatorPublishError):
+            raise AggregatorPublishError(
+                "聚合站已受理本批商品，但管理凭证保存失败。请先核对发布记录，勿重复发布"
+            ) from None
         result.published_items.extend(chunk)
-        result.entries.extend(batch_entries)
+        result.entries.extend({"id": e["id"]} for e in batch_entries)
 
     return result

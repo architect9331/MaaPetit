@@ -671,6 +671,7 @@ class Exploration(Runtime):
             viewport.to_capture(x2, y2),
             duration_ms=max(80, int(duration_ms)),
             end_hold_ms=max(0, int(end_hold_ms)),
+            frame_size=viewport.frame_size,
             stopped=lambda: self.stopped,
             ready=adapter.foreground,
             sleep_fn=self._assist_pause,
@@ -691,7 +692,8 @@ class Exploration(Runtime):
     ) -> bool:
         if self.stopped or not adapter.foreground():
             return False
-        sx, sy = self._input_viewport().to_capture(x, y)
+        viewport = self._input_viewport()
+        sx, sy = viewport.to_capture(x, y)
         ok = scroll_controller(
             self.controller,
             sx,
@@ -699,6 +701,7 @@ class Exploration(Runtime):
             0,
             int(dy),
             steps=max(1, int(steps)),
+            frame_size=viewport.frame_size,
             stopped=lambda: self.stopped,
             ready=adapter.foreground,
             sleep_fn=self._assist_pause,
@@ -1207,7 +1210,7 @@ class Exploration(Runtime):
             def _reset_jump_prompt_missing_streak() -> None:
                 # Any tick that can't (or didn't) evaluate the jump prompt — unfocused,
                 # minimized, stopped, dialogue-guarded, a skipped/failed capture, or a
-                # blocking feature (rhythm/footprints) that just `continue`d past it — must
+                # blocking feature (rhythm/fishing/footprints) that just `continue`d past it — must
                 # zero the missing-prompt streak so two misses separated by an interruption
                 # can't be miscounted as consecutive. The latch itself (jump_prompt_consumed)
                 # is left untouched.
@@ -1839,6 +1842,37 @@ class Exploration(Runtime):
                                 f"自动提竿第 {reels} 次完成（{name_tag}状态：{result.outcome}，红线控线 {result.red_events} 次{bg_tag}）。",
                                 detail=True,
                             )
+                            now_f = wall_time.monotonic()
+                            walking_frames = 0
+                            dialogue_burst_active = False
+                            dialogue_miss_since = None
+                            dialogue_exit_latched = False
+                            last_teardrop_sig = None
+                            last_teardrop_at = 0.0
+                            typing_acted_sig = None
+                            last_choice_sig = None
+                            last_choice_at = 0.0
+                            bg_key_stall_count = 0
+                            bg_key_last_sig = None
+                            _reset_choice_cache()
+                            harvest_last_passive_sig = None
+                            harvest_coord.reset_dialogue_sig()
+                            # Reeling blocked for up to 45s (plus catch dialogue settle);
+                            # invalidate the stale pre-fishing frame, reset the auto_jump
+                            # missing-prompt streak, and advance overdue deadlines before
+                            # capturing a fresh frame on the next tick.
+                            _reset_jump_prompt_missing_streak()
+                            if dialogue_on:
+                                schedule.intervals["dialogue"] = self._dialogue_poll_interval(
+                                    foreground=adapter.foreground(),
+                                    can_bg_capture=can_bg_capture,
+                                    burst_active=False,
+                                )
+                            schedule.checked("fishing", now_f, acted=True)
+                            for name in schedule.next_check:
+                                if name != "fishing" and schedule.next_check[name] <= now_f:
+                                    schedule.checked(name, now_f, acted=False)
+                            continue
                     schedule.checked("fishing", wall_time.monotonic(), acted=fishing_acted)
 
                 if "harvest_stats" in due and harvest_coord.watcher is not None:

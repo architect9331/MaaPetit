@@ -744,11 +744,19 @@ fn update_code_status_file(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "账号表格式无效。".to_string())?;
 
-    // Merge legacy bare-digit UID bucket if present.
+    // Manual edits don't change current_uid. Leave progress and other journals at their original key.
     let mut merged_legacy = BTreeMap::new();
     if let Some(bare_uid) = target_key.strip_prefix("CN:") {
-        if let Some(legacy_bucket) = accounts_obj.remove(bare_uid) {
-            merged_legacy = extract_bucket_records(&legacy_bucket);
+        if let Some(legacy_bucket) = accounts_obj.get_mut(bare_uid) {
+            merged_legacy = extract_bucket_records(legacy_bucket);
+            if let Some(fields) = legacy_bucket.as_object_mut() {
+                for field in ["redeemed_codes", "redeemed_records", "redeem_updated_at"] {
+                    fields.remove(field);
+                }
+                if fields.is_empty() {
+                    accounts_obj.remove(bare_uid);
+                }
+            }
         }
     }
 
@@ -946,6 +954,38 @@ mod tests {
                 "activeTotal": 4, "total": 6,
             })
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn manual_redemption_preserves_other_progress_for_the_legacy_uid() {
+        let root = make_temp_root("legacy-progress");
+        let path = root.join("config/account_state.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let progress = json!({"2026-12-07": {"mail": {"status": "done"}}});
+        let state = json!({
+            "current_uid": "100000001",
+            "accounts": {
+                "100000001": {
+                    "redeemed_codes": ["OLD"],
+                    "redeemed_records": {"OLD": {"status": "redeemed"}},
+                    "daily_progress": progress,
+                }
+            }
+        });
+        std::fs::write(&path, state.to_string()).unwrap();
+        let key = Some("CN:100000001".to_string());
+        update_code_status_file(&root, key.clone(), "OLD", false).unwrap();
+        update_code_status_file(&root, key, "NEW", true).unwrap();
+
+        let saved = read_json(&path).unwrap().unwrap();
+        let active = saved["current_uid"].as_str().unwrap();
+        assert_eq!(saved["accounts"][active]["daily_progress"], progress);
+        let accounts = &saved["accounts"];
+        assert!(accounts[active].get("redeemed_codes").is_none());
+        assert!(accounts[active].get("redeemed_records").is_none());
+        assert_eq!(accounts["CN:100000001"]["redeemed_codes"], json!(["NEW"]));
+        assert!(accounts["CN:100000001"]["redeemed_records"].get("OLD").is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 

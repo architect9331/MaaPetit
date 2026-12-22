@@ -385,6 +385,25 @@ def _ensure_accounts_map(state: dict[str, object]) -> dict[str, object]:
     return accounts
 
 
+def _move_daily_progress(legacy: dict[str, object], current: dict[str, object]) -> None:
+    """Daily progress follows current_uid, which both Python writers switch to the CN key."""
+    days = legacy.get("daily_progress")
+    target = current.get("daily_progress", {})
+    if not isinstance(days, dict) or not isinstance(target, dict):
+        return
+    merged: dict[str, object] = {str(k): v for k, v in days.items()}
+    for key, modules in target.items():
+        day = str(key)
+        if day in merged:
+            previous = merged[day]
+            if not isinstance(previous, dict) or not isinstance(modules, dict):
+                return  # Leave both journals intact if we cannot reconcile their shape.
+            modules = {**previous, **modules}
+        merged[day] = modules
+    current["daily_progress"] = merged
+    del legacy["daily_progress"]
+
+
 def _ensure_normalized_bucket(accounts: dict[str, object], normalized_key: str) -> dict[str, object]:
     raw_bucket = accounts.get(normalized_key)
     bucket: dict[str, object] = (
@@ -393,7 +412,7 @@ def _ensure_normalized_bucket(accounts: dict[str, object], normalized_key: str) 
     # Merge any legacy bare-digit UID bucket (e.g. "123456789") into "CN:123456789".
     if normalized_key.startswith("CN:"):
         bare_uid = normalized_key[3:]
-        legacy_bucket = accounts.pop(bare_uid, None)
+        legacy_bucket = accounts.get(bare_uid)
         if isinstance(legacy_bucket, dict):
             existing_codes: list[str] = []
             raw_done = bucket.get("redeemed_codes")
@@ -418,6 +437,18 @@ def _ensure_normalized_bucket(accounts: dict[str, object], normalized_key: str) 
                     if ks and ks not in records:
                         records[ks] = v
                 bucket["redeemed_records"] = records
+            # Footprints and other journals still read the bare UID. Only remove migrated data.
+            remaining = {
+                str(k): v for k, v in legacy_bucket.items()
+                if k not in ("redeemed_codes", "redeemed_records", "redeem_updated_at")
+            }
+            _move_daily_progress(remaining, bucket)
+            if "redeem_updated_at" in legacy_bucket:
+                bucket.setdefault("redeem_updated_at", legacy_bucket.get("redeem_updated_at"))
+            if remaining:
+                accounts[bare_uid] = remaining
+            else:
+                del accounts[bare_uid]
     accounts[normalized_key] = bucket
     return bucket
 

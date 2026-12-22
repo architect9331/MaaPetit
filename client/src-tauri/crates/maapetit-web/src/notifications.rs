@@ -1,5 +1,6 @@
 //! Browser adapters for explicit notification tests and new QQ bindings.
 use super::*;
+use maapetit_app::qq_botkey;
 use maapetit_notification as notify;
 
 #[derive(serde::Deserialize)]
@@ -41,4 +42,26 @@ pub(super) async fn poll(Json(binding): Json<Binding>) -> impl IntoResponse {
         .await
         .map(Json)
         .map_err(|_| StatusCode::BAD_GATEWAY)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BotKeyRequest {
+    credentials: qq_botkey::Credentials,
+}
+
+pub(super) async fn botkey_start(
+    axum::Extension(lease): axum::Extension<session::Lease>,
+    State(state): State<WebState>,
+    Json(request): Json<BotKeyRequest>,
+) -> impl IntoResponse {
+    Json(qq_botkey::start_until(state.app_config, request.credentials, lease.expired()))
+}
+
+pub(super) async fn botkey_poll(Json(binding): Json<Binding>) -> impl IntoResponse {
+    Json(qq_botkey::poll(&binding.session_id))
+}
+
+pub(super) async fn botkey_cancel(Json(binding): Json<Binding>) -> impl IntoResponse {
+    Json(qq_botkey::cancel(&binding.session_id).await)
 }

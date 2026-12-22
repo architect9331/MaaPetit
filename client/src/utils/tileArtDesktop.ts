@@ -4,15 +4,29 @@ const types = new Map([
   ['avif', 'image/avif'], ['csv', 'text/csv'],
 ]);
 
-const guideLinks = new Set([
-  'https://github.com/xShadowMoon/PetitPlanet-TileArt',
-  'https://www.bilibili.com/video/BV1gFyTzaEwu/',
-]);
+type ImportKind = 'image' | 'csv';
 
-export async function readDrop(path: string) {
+// WebView2's HTML file input can silently fail in an elevated Windows app.
+// Only a path returned by the native picker (or a native drop) reaches readFile.
+export async function pickDrawing(kind: ImportKind) {
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const csv = kind === 'csv';
+  const path = await open({
+    multiple: false,
+    directory: false,
+    filters: [{
+      name: csv ? 'CSV' : 'Images',
+      extensions: csv ? ['csv'] : [...types.keys()].filter(ext => ext !== 'csv'),
+    }],
+  });
+  return path ? readDrop(path, kind) : null;
+}
+
+export async function readDrop(path: string, kind?: ImportKind) {
   const name = path.split(/[\\/]/).pop() ?? '';
   const type = types.get(name.slice(name.lastIndexOf('.') + 1).toLowerCase());
   if (!type || !name.includes('.')) throw new Error('unsupported');
+  if (kind && (type === 'text/csv') !== (kind === 'csv')) throw new Error('unsupported');
   const limit = (type === 'text/csv' ? 4 : 16) * 1024 * 1024;
   const { stat, readFile } = await import('@tauri-apps/plugin-fs');
   const info = await stat(path);
@@ -20,12 +34,6 @@ export async function readDrop(path: string) {
   const bytes = await readFile(path);
   if (bytes.byteLength !== info.size) throw new Error('changed');
   return new File([new Uint8Array(bytes)], name, { type });
-}
-
-export async function openGuideLink(url: unknown) {
-  if (typeof url !== 'string' || !guideLinks.has(url)) throw new Error('link');
-  const { openUrl } = await import('@tauri-apps/plugin-opener');
-  await openUrl(url);
 }
 
 export async function saveDrawing(name: unknown, blob: unknown) {

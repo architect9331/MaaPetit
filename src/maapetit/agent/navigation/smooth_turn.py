@@ -115,6 +115,7 @@ class SmoothTurnServo:
         self.locked_side: str = ""
         self._start_at: float | None = None
         self._rollback_goal: tuple[int, str, str] | None = None  # (target_yaw, side, reason)
+        self._fallback_reason: str = "no_ocean_seen"
         self.reset(close_to_rock=close_to_rock)
 
     @property
@@ -136,12 +137,14 @@ class SmoothTurnServo:
         self.locked_side = ""
         self._start_at = None
         self._rollback_goal = None
+        self._fallback_reason = "no_ocean_seen"
 
     def invalidate_lock(self, reason: str = "post_pitch_verify_failed") -> SmoothTurnStep:
         """压回最俯视复核未通过时显式清空锁定方向并切回 `fallback`，保留 `net_yaw_dx` 供外层回正。"""
         self.stage = "fallback"
         self.locked_side = ""
         self._rollback_goal = None
+        self._fallback_reason = reason
         return SmoothTurnStep(
             action="fallback",
             target_side="",
@@ -158,11 +161,12 @@ class SmoothTurnServo:
             return self._step_rollback()
         self.stage = "fallback"
         self.locked_side = ""
+        self._fallback_reason = "no_target_side_ocean" if self.best_any is not None else "no_ocean_seen"
         return SmoothTurnStep(
             action="fallback",
             target_side="",
             total_yaw_dx=self.net_yaw_dx,
-            reason="no_target_side_ocean" if self.best_any is not None else "no_ocean_seen",
+            reason=self._fallback_reason,
         )
 
     def _step_rollback(self) -> SmoothTurnStep:
@@ -264,7 +268,7 @@ class SmoothTurnServo:
             )
         if self.stage == "fallback":
             return SmoothTurnStep(
-                action="fallback", target_side="", total_yaw_dx=self.net_yaw_dx, reason="no_ocean_seen"
+                action="fallback", target_side="", total_yaw_dx=self.net_yaw_dx, reason=self._fallback_reason
             )
         if self.stage == "backoff":
             self.stage = "turn"

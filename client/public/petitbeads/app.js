@@ -90,7 +90,7 @@ const state = {
   prints: true,
   zoom: 1,
   pan: { x: 0, y: 0 },
-  filter: null,
+  filters: new Set(),
   hover: -1,
   pinned: -1,
 }
@@ -118,13 +118,12 @@ function closeMenus() {
     m.previousElementSibling.setAttribute('aria-expanded', false)
   })
 }
+menu('#aspect', '#ratios')
 menu('#angle', '#angles')
 menu('#lighting', '#lights')
-$('#lights label').onclick = (e) => e.stopPropagation()
-$('#csvPrints').onchange = $('#prints').onchange = (e) => {
+$('#prints').onchange = (e) => {
   state.prints = e.target.checked
-  if (!state.prints && typeof state.filter === 'string') filterBy(null)
-  else reraster()
+  reraster()
 }
 $$('[data-light]').forEach(
   (b) =>
@@ -135,7 +134,7 @@ $$('[data-light]').forEach(
 )
 menu('#export', '#exports')
 document.addEventListener('click', closeMenus)
-$('#sizeInfo').onclick = $('#help').onclick = () => $('#guide').showModal()
+$('#help').onclick = () => $('#guide').showModal()
 $$('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()))
 $$('dialog').forEach(
   (d) =>
@@ -222,10 +221,30 @@ function dirty() {
   $('#dimensions').textContent = state.model.w + ' × ' + state.model.h + ' 格（待更新）'
 }
 form.oninput = (e) => {
-  if (e.target.id === 'file' || e.target.id === 'csvPrints') return
+  if (e.target.id === 'file') return
   palette()
   dirty()
 }
+function applyAspect(keep) {
+  const img = state.source
+  if (!img || $('#aspect').disabled) return
+  const other = keep === 'width' ? 'height' : 'width'
+  const fixed = $('#' + keep), target = $('#' + other)
+  if (!fixed.reportValidity()) return
+  const value = Beads.proportionalSize(fixed.valueAsNumber, img[keep], img[other])
+  if (value > +target.max) {
+    const limit = Math.floor(+target.max * img[keep] / img[other])
+    const suggestion = limit ? '请将' + (keep === 'width' ? '宽' : '高') + '调至 ' + limit + ' 格以内' : '请改为固定另一边'
+    toast('按原图比例计算需要 ' + value + ' 格，超过 ' + target.max + ' 格上限。' + suggestion)
+    return
+  }
+  target.value = value
+  dirty()
+  refreshPreview()
+}
+$$('[data-keep]').forEach((button) => {
+  button.onclick = () => applyAspect(button.dataset.keep)
+})
 $('#resetSettings').onclick = () => {
   form.reset()
   state.ids = ids
@@ -245,9 +264,13 @@ function showSource(img, name) {
   $('#sourceTitle').textContent = imported ? '清单缩略图' : '原始图片'
   original.getContext('2d').drawImage(img, 0, 0, original.width, original.height)
   state.source = img
+  const hasImage = !imported && img !== example
+  $('#aspect').disabled = !hasImage
+  $('#aspect').title = hasImage ? '保留宽或高，按原图比例计算另一边' : '请先上传图片'
+  closeMenus()
   $('#example').hidden = img === example
   $('#tag').hidden = img !== example
-  $('#filename').textContent = name || '支持拖拽或粘贴图片'
+  $('#filename').textContent = name || ($('#adminHint').hidden ? '支持拖拽或粘贴图片' : '')
 }
 let uploadId = 0
 async function upload(file) {
@@ -318,7 +341,12 @@ async function showExample() {
   }
 }
 $('#example').onclick = showExample
-$('#loadCSV').onclick = $('.thumbnail').onclick = $('.upload').onclick = () => $('#file').click()
+function chooseFile(kind) {
+  if (desktop) window.parent.postMessage({ type: 'tile-art:pick', kind }, '*')
+  else $('#file').click()
+}
+$('#loadCSV').onclick = () => chooseFile('csv')
+$('.thumbnail').onclick = $('.upload').onclick = () => chooseFile('image')
 $('#file').onchange = (e) => {
   upload(e.target.files[0])
   e.target.value = ''
@@ -350,8 +378,9 @@ document.addEventListener('drop', (event) => {
 // sandbox. Only share the target rectangle and accept the user-dropped File.
 function publishDropZone() {
   if (window.parent === window) return
-  const rect = canDrop() ? dropZone.getBoundingClientRect().toJSON() : null
-  const drag = desktop && canDrop() && !$('#viewer').classList.contains('expanded')
+  const visible = canDrop() && !$('#viewer').classList.contains('expanded')
+  const rect = visible ? dropZone.getBoundingClientRect().toJSON() : null
+  const drag = desktop && canDrop()
   window.parent.postMessage({
     type: 'tile-art:drop-zone', rect,
     width: drag ? $('#help').getBoundingClientRect().left : 0,
@@ -363,13 +392,19 @@ for (const node of [dropZone, $('header'), $('.spacer')]) layoutObserver.observe
 document.querySelectorAll('dialog').forEach((dialog) => {
   new MutationObserver(publishDropZone).observe(dialog, { attributeFilter: ['open'] })
 })
-window.addEventListener('scroll', publishDropZone, { passive: true })
+window.addEventListener('scroll', () => {
+  document.documentElement.toggleAttribute('data-scrolled', window.scrollY > 0)
+  publishDropZone()
+}, { passive: true })
 window.addEventListener('resize', publishDropZone)
 window.addEventListener('message', (event) => {
   if (window.parent === window || event.source !== window.parent) return
   if (event.data?.type === 'tile-art:layout') {
     const root = document.documentElement
     root.dataset.theme = event.data.dark ? 'dark' : 'light'
+    for (const [key, value] of Object.entries(event.data.palette || {})) {
+      root.style.setProperty('--' + key, value)
+    }
     if (desktop) {
       root.dataset.desktop = ''
       root.style.setProperty('--caption-width', event.data.right + 'px')
@@ -379,7 +414,12 @@ window.addEventListener('message', (event) => {
     draw()
     return
   }
-  if (event.data?.type === 'tile-art:link-error') return toast('无法打开链接，请检查系统浏览器')
+  if (desktop && event.data?.type === 'tile-art:privileges' && event.data.elevated) {
+    $('#adminHint').hidden = false
+    $('.thumbnail').title = '点击选择图片'
+    if (!state.source || state.source === example) $('#filename').textContent = ''
+    return
+  }
   if (event.data?.type === 'tile-art:save-error') return toast('保存失败，请检查文件扩展名或保存位置')
   if (event.data?.type === 'tile-art:saved') return toast(event.data.saved ? '已保存图纸' : '已取消保存')
   if (!canDrop()) return
@@ -393,18 +433,10 @@ window.addEventListener('message', (event) => {
       break
     case 'tile-art:drop-error':
       highlightDrop(false)
-      toast('请拖入有效图片（不超过 16 MiB）或逐格清单 CSV（不超过 4 MiB）')
+      toast('无法导入，请检查文件权限、格式和大小（图片 ≤ 16 MiB，CSV ≤ 4 MiB）')
       break
   }
 })
-if (desktop) {
-  for (const link of $$('#guide a')) {
-    link.onclick = (e) => {
-      e.preventDefault()
-      window.parent.postMessage({ type: 'tile-art:open', url: link.href }, '*')
-    }
-  }
-}
 publishDropZone()
 async function generate() {
   await texReady
@@ -427,7 +459,7 @@ async function generate() {
 function present() {
   const { w, h } = state.model
   state.hover = state.pinned = -1
-  state.filter = null
+  state.filters.clear()
   $('#export').disabled = false
   $('#generate').innerHTML = icon('sparkles') + '生成预览'
   $('#dimensions').textContent = w + ' × ' + h + ' 格'
@@ -460,31 +492,62 @@ const sorted = (m) =>
   [...m.counts].sort(
     ([a, x], [b, y]) => Number(typeof a === 'string') - Number(typeof b === 'string') || y - x,
   )
+const materialButtons = new Map()
 function materials() {
   const entries = sorted(state.model)
-  $('#summary').textContent = '共 ' + entries.length + ' 种材料'
+  materialButtons.clear()
   $('#list').replaceChildren()
   for (const [key, count] of entries) {
     const b = document.createElement('button')
     const road = typeof key === 'number'
     const name = road ? tiles[key].name : key
     b.innerHTML = swatch(key) + (road ? '<b>' + code(key) + '</b>' : '') + name + '<em>× ' + count + '</em>'
-    b.setAttribute('aria-pressed', key === state.filter)
-    b.onclick = () => filterBy(key === state.filter ? null : key)
+    materialButtons.set(key, b)
+    b.onclick = () => {
+      if (!state.filters.delete(key)) {
+        state.filters.add(key)
+        if (!road) state.prints = true
+      }
+      syncMaterials()
+      reraster()
+    }
     $('#list').append(b)
   }
-  $('#unfilter').hidden = state.filter === null
-  if (state.filter !== null) $('#unfilter span').textContent = tiles[state.filter]?.name || state.filter
+  syncMaterials()
 }
-function filterBy(key) {
+function syncMaterials() {
+  const selected = state.filters
+  const names = []
+  let tile = false, stamp = false
+  for (const [key, button] of materialButtons) {
+    const active = selected.has(key)
+    button.setAttribute('aria-pressed', active)
+    if (!active) continue
+    if (typeof key === 'number') tile = true
+    else stamp = true
+    names.push(tiles[key]?.name || key)
+  }
+  // A mixed selection needs both symbols at once, just like the combined PNG.
+  $('#combined').hidden = !(tile && stamp)
+  if (tile && stamp) state.step = 'all'
+  else if (tile || stamp) state.step = tile ? 'tile' : 'stamp'
+  else if (state.step === 'all') state.step = 'tile'
+
+  const count = selected.size
+  $('#summary').textContent = count
+    ? '已选 ' + count + ' / ' + materialButtons.size + ' 种'
+    : '共 ' + materialButtons.size + ' 种材料'
+  $('#clearMaterials').hidden = $('#unfilter').hidden = !count
+  $('#unfilter span').textContent = count === 1 ? names[0] : '已选 ' + count + ' 种材料'
+  $('#unfilter').title = names.join('、') + '（点击清空高亮）'
+}
+function clearMaterials() {
   if (!state.model) return
-  if (typeof key === 'string') state.prints = true
-  if (state.plan && key !== null) state.step = typeof key === 'number' ? 'tile' : 'stamp'
-  state.filter = key
-  materials()
+  state.filters.clear()
+  syncMaterials()
   reraster()
 }
-$('#unfilter').onclick = () => filterBy(null)
+$('#unfilter').onclick = $('#clearMaterials').onclick = clearMaterials
 function showCell() {
   const i = state.pinned >= 0 ? state.pinned : state.hover
   const m = state.model
@@ -495,7 +558,9 @@ function showCell() {
       (state.plan
         ? state.step === 'tile'
           ? '从左上角开始，按字母铺地砖'
-          : '对照线条形状和朝向添加印花'
+          : state.step === 'stamp'
+            ? '对照线条形状和朝向添加印花'
+            : '字母表示地砖，线条表示印花'
         : '点击格子查看详情')
     return
   }
@@ -512,7 +577,9 @@ function reraster() {
   if (!state.model) return
   $$('[data-step]').forEach((b) => {
     b.setAttribute('aria-pressed', b.dataset.step === state.step)
-    b.disabled = b.dataset.step === 'tile' ? !state.model.roads : !state.model.prints
+    b.disabled =
+      (b.dataset.step === 'tile' && !state.model.roads) ||
+      (b.dataset.step === 'stamp' && !state.model.prints)
   })
   $('#lighting').parentNode.hidden = state.plan
   $$('[data-light]').forEach((b) => {
@@ -520,10 +587,9 @@ function reraster() {
     b.setAttribute('aria-pressed', chosen)
     if (chosen) $('#lighting span').textContent = b.textContent
   })
-  $('#csvPrints').checked = $('#prints').checked = state.prints
-  $('#csvPrints').disabled = $('#prints').disabled = !state.model.prints
-  $('#lighting').classList.toggle('mutedPrints', !!state.model.prints && !state.prints)
-  raster = Drawing.raster(state.model, state.plan, state.filter, state.step, state)
+  $('#prints').checked = state.prints
+  $('#prints').disabled = !state.model.prints
+  raster = Drawing.raster(state.model, state.plan, state.filters, state.step, state)
   draw()
 }
 function updateView() {
@@ -532,7 +598,7 @@ function updateView() {
     b.setAttribute('aria-pressed', state.plan === (b.dataset.view === 'plan')),
   )
   $('#grid').parentNode.hidden = $('#angle').parentNode.hidden = state.plan
-  $('#csvPrints').parentNode.hidden = state.plan
+  $('#prints').parentNode.hidden = state.plan
   $('#steps').hidden = !state.plan
   $('#angle span').textContent = state.angle && !state.plan ? '透视图' : '俯视图'
   $$('[data-angle]').forEach((b) =>
@@ -545,8 +611,6 @@ $$('[data-view]').forEach(
   (b) =>
     (b.onclick = () => {
       state.plan = b.dataset.view === 'plan'
-      if (state.plan && state.filter !== null)
-        state.step = typeof state.filter === 'number' ? 'tile' : 'stamp'
       updateView()
     }),
 )
@@ -554,7 +618,7 @@ $$('[data-step]').forEach(
   (b) =>
     (b.onclick = () => {
       state.step = b.dataset.step
-      filterBy(null)
+      reraster()
     }),
 )
 $$('[data-angle]').forEach(
@@ -609,7 +673,7 @@ function setZoom(value, x, y) {
   const next = clamp(value, 0.5, 16)
   const delta = 1 - next / state.zoom
   const cx = board.clientWidth / 2,
-    cy = board.clientHeight / 2 - 18
+    cy = board.clientHeight / 2 - (board.clientWidth < 500 ? 15.5 : 18)
   state.pan.x += delta * ((x ?? cx) - cx - state.pan.x)
   state.pan.y += delta * ((y ?? cy) - cy - state.pan.y)
   state.zoom = next
@@ -700,7 +764,7 @@ document.addEventListener('keydown', (e) => {
   else if ($('#viewer').classList.contains('expanded')) $('#expand').click()
   else {
     state.pinned = -1
-    filterBy(null)
+    clearMaterials()
   }
 })
 

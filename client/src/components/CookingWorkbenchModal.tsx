@@ -7,7 +7,8 @@ import { DialogFrame } from './ui/DialogFrame';
 import { Segmented } from './ui/Segmented';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { NeighborGiftFilterRow } from './CookingNeighborFilter';
-import { EMPTY_NEIGHBOR_GIFT_FILTER, matchesNeighborGift, type NeighborGiftFilter } from '@/utils/cookingNeighborGifts';
+import { matchesNeighborGift } from '@/utils/cookingNeighborGifts';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
@@ -16,6 +17,7 @@ import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import {
   BookOpen,
+  Coins,
   Compass,
   Flame,
   Plus,
@@ -57,6 +59,7 @@ import {
   StatusFilterRow,
   SyncCookingStationButton,
 } from './CookingRecipeStatus';
+import { DishShopPanel } from './DishShopPanel';
 import { CookingInventoryPanel } from './CookingInventoryPanel';
 import { CookingAutoCookPanel, PlanButton } from './CookingAutoCookPanel';
 import { useAutoCookPlanStore, useExplorePlanStore } from '@/stores/cookingAutoCookPlanStore';
@@ -126,7 +129,7 @@ export function CookingWorkbenchModal({
 }: CookingWorkbenchModalProps) {
   const { t } = useTranslation();
   const isPage = variant === 'page';
-  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore'>('recipes');
+  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore' | 'food'>('recipes');
 
   const dialog = useRef<HTMLDivElement>(null);
   const [detailId, setDetailId] = useState(initialRecipeId ?? null);
@@ -167,6 +170,8 @@ export function CookingWorkbenchModal({
     [cuisineRecord, owned],
   );
   // 卡片右下角和详情里的「+自动做菜」（自由烹饪专属菜没收集时是「+自动探索」）
+  // 「待确认」的菜不算未解锁：工具还不知道，图标照常亮着
+  const isLocked = (recipeId: string) => statusById.get(recipeId)?.status === 'locked';
   const planButton = (recipe: CuisineRecipe) => <PlanButton recipe={recipe} info={statusById.get(recipe.id)} />;
   // 只随库存重算：改状态、勾图鉴时不用把每道菜的槽位组合再试一遍
   const inventory = cuisineRecord?.inventory ?? null;
@@ -420,6 +425,7 @@ export function CookingWorkbenchModal({
       badge: exploreCount > 0 ? `${exploreCount}` : undefined,
       icon: Compass,
     },
+    { id: 'food', label: t('dishShop.tab'), icon: Coins },
   ] as const;
 
   // 食谱收集进度，点击展开收集明细（页面放在页头，弹窗放在菜谱页顶部）
@@ -462,8 +468,8 @@ export function CookingWorkbenchModal({
               }}
             />
           }
-          context={collectionPill}
-          actions={<AlbumControls />}
+          context={tab === 'food' ? null : collectionPill}
+          actions={tab === 'food' ? null : <AlbumControls />}
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
@@ -869,6 +875,7 @@ export function CookingWorkbenchModal({
                           key={recipe.id}
                           recipe={recipe}
                           onOpen={() => setDetailId(recipe.id)}
+                          locked={isLocked(recipe.id)}
                           statusSlot={
                             <RecipeStatusControl
                               recipeId={recipe.id}
@@ -887,6 +894,7 @@ export function CookingWorkbenchModal({
                   <CookingCatalogList
                     recipes={filteredRecipes}
                     onOpen={(recipeId) => setDetailId(recipeId)}
+                    isLocked={isLocked}
                     renderStatus={(recipeId) => (
                       <>
                         <RecipeStatusControl
@@ -920,6 +928,7 @@ export function CookingWorkbenchModal({
           )}
 
           {/* ── Tab 2: 库存（只列库存材料） ── */}
+          {tab === 'food' && <DishShopPanel />}
           {tab === 'inventory' && <CookingInventoryPanel inventory={cuisineRecord?.inventory ?? null} />}
 
           {/* ── Tab 3: 自动做菜（只在这里发起时用这里的方案） ── */}

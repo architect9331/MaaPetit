@@ -118,7 +118,13 @@ def settled_reason(status: str, reason: str) -> dict[str, object]:
         return {"reason_code": "unknown"}
     if isinstance(reason, _ReachedLimit) and type(reason.value) is int and reason.value > 0:
         return {"reason_code": reason.code, "reason_value": reason.value}
-    code = {"手动停止": "manual", "体力耗尽": "stamina", "联机生机值已耗尽": "coop_energy"}.get(reason)
+    code = {
+        "手动停止": "manual",
+        "体力耗尽": "stamina",
+        "快捷栏已无食物": "food_depleted",
+        "快捷栏未配置食物": "food_unassigned",
+        "联机生机值已耗尽": "coop_energy",
+    }.get(reason)
     return {"reason_code": code or "unknown"}
 
 

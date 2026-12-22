@@ -1,0 +1,2 @@
+- (导航) 清理过期的平滑转镜伺服副本，兼容导出统一指向唯一实现，避免后续改错文件。 @yayoinoyume
+- (导航兼容) 转向配置默认后退时长由 0.18 秒改为 0.48 秒；旧字段 post_cruise_dx 改为 late_search_dx，失败步骤的 target_side 为空字符串。 @yayoinoyume

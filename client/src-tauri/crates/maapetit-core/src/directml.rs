@@ -5,6 +5,8 @@ pub struct DirectmlAdapter {
     id: Option<String>,
     index: u32,
     name: String,
+    #[serde(rename = "indirectDisplay")]
+    indirect_display: bool,
 }
 
 #[cfg(not(windows))]
@@ -39,13 +41,68 @@ fn enumerate() -> windows::core::Result<Vec<DirectmlAdapter>> {
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 || name.contains("Basic Render") {
             continue;
         }
+        let driver = indirect_display_driver(desc.AdapterLuid);
         devices.push(DirectmlAdapter {
             id: adapter_id(&desc),
             index,
-            name,
+            indirect_display: driver.is_some(),
+            name: driver.filter(|s| !s.is_empty()).unwrap_or(name),
         });
     }
     Ok(devices)
+}
+
+/// D3DKMT_ADAPTERTYPE bitfields. Match ort_ctypes, including for USB displays
+/// and virtual machines. A ROOT path or a shared DXGI name alone proves nothing.
+#[cfg(any(windows, test))]
+fn is_indirect_display(flags: u32) -> bool {
+    const RENDER_SUPPORTED: u32 = 1 << 0;
+    const INDIRECT_DISPLAY_DEVICE: u32 = 1 << 6;
+    flags & INDIRECT_DISPLAY_DEVICE != 0 && flags & RENDER_SUPPORTED == 0
+}
+
+/// DXGI can report the backing GPU's name for every indirect display. Query
+/// the display side by LUID. Some("") keeps the classification on older WDDM.
+#[cfg(windows)]
+fn indirect_display_driver(luid: windows::Win32::Foundation::LUID) -> Option<String> {
+    use windows::Wdk::Graphics::Direct3D::*;
+
+    let mut open = D3DKMT_OPENADAPTERFROMLUID {
+        AdapterLuid: luid,
+        ..Default::default()
+    };
+    // SAFETY: each query uses its documented output type and byte size. No
+    // pointers escape the calls. Close the acquired handle on every outcome.
+    unsafe {
+        if D3DKMTOpenAdapterFromLuid(&mut open).is_err() {
+            return None;
+        }
+        let mut kind = D3DKMT_ADAPTERTYPE::default();
+        let status = D3DKMTQueryAdapterInfo(&mut D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_ADAPTERTYPE,
+            pPrivateDriverData: std::ptr::from_mut(&mut kind).cast(),
+            PrivateDriverDataSize: std::mem::size_of_val(&kind) as u32,
+        });
+        let indirect = status.is_ok() && is_indirect_display(kind.Anonymous.Value);
+        let mut driver = D3DKMT_DRIVER_DESCRIPTION::default();
+        let named = indirect
+            && D3DKMTQueryAdapterInfo(&mut D3DKMT_QUERYADAPTERINFO {
+                hAdapter: open.hAdapter,
+                Type: KMTQAITYPE_DRIVER_DESCRIPTION,
+                pPrivateDriverData: std::ptr::from_mut(&mut driver).cast(),
+                PrivateDriverDataSize: std::mem::size_of_val(&driver) as u32,
+            })
+            .is_ok();
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
+            hAdapter: open.hAdapter,
+        });
+        match (indirect, named) {
+            (false, _) => None,
+            (true, false) => Some(String::new()),
+            (true, true) => Some(decode_wide_string(&driver.DriverDescription)),
+        }
+    }
 }
 
 /// Match ctypes WCHAR fields even when the buffer contains data after the terminator.
@@ -90,6 +147,14 @@ fn fingerprint(vendor: u32, device: u32, subsystem: u32, path: &str) -> String {
     let identity = path.to_ascii_lowercase();
     let key = format!("{vendor:08x}:{device:08x}:{subsystem:08x}:{identity}");
     format!("{:x}", Sha256::digest(key.as_bytes()))
+}
+
+#[test]
+fn only_indirect_displays_without_render_support_are_marked() {
+    assert!(is_indirect_display(0x342)); // GameViewer
+    assert!(!is_indirect_display(0x343)); // render capable
+    assert!(!is_indirect_display(0x231b)); // RTX 3060
+    assert!(!is_indirect_display(0));
 }
 
 #[test]

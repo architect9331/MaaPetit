@@ -176,6 +176,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [todayKey, setTodayKey] = useState(() => petitServerDayKey());
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const multiAccountStats = useAppStore((state) => state.multiAccountStats ?? true);
+  const botQueriesEnabled = useAppStore(
+    (state) => tauriRuntime && state.externalNotification?.delivery?.botCommands === true,
+  );
   const multiAccountStatsRef = useRef(multiAccountStats);
   multiAccountStatsRef.current = multiAccountStats;
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
@@ -926,11 +929,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           <div className={`flex min-w-0 flex-nowrap items-center gap-2 max-w-full ${
             sortedAccounts.length > 1 || activeAccount?.uid ? '' : 'max-lg:hidden empty:hidden'
           }`}>
-            {sortedAccounts.length > 1 ? (
+            {sortedAccounts.length > 1 || (botQueriesEnabled && effectiveMultiAccount && activeAccount?.uid) ? (
               <SelectDropdown
                 ariaLabel={t('stats.page.header.switchAccount')}
                 value={activeAccountKey}
                 onChange={handleAccountChange}
+                onReselect={botQueriesEnabled ? rememberSelectedFishingAccountKey : undefined}
                 align="start"
                 minMenuWidth={220}
                 title={activeAccount ? formatFishingAccountOption(activeAccount, revealUid) : undefined}

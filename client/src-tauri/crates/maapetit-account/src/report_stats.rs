@@ -38,6 +38,8 @@ pub enum FishingStop {
     CatchLimit { count: std::num::NonZeroU64 },
     Manual,
     Stamina,
+    FoodDepleted,
+    FoodUnassigned,
     CoopEnergy,
     TimeLimit { minutes: std::num::NonZeroU64 },
 }
@@ -250,6 +252,8 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
         let reason = match code {
             "manual" => FishingStop::Manual,
             "stamina" => FishingStop::Stamina,
+            "food_depleted" => FishingStop::FoodDepleted,
+            "food_unassigned" => FishingStop::FoodUnassigned,
             "coop_energy" => FishingStop::CoopEnergy,
             "catch_limit" => FishingStop::CatchLimit {
                 count: parameter()?,
@@ -264,6 +268,8 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<FishingStop> {
     let stop = match stats.agreed("stop_reason")?.as_str()? {
         "手动停止" => FishingStop::Manual,
         "体力耗尽" => FishingStop::Stamina,
+        "快捷栏已无食物" => FishingStop::FoodDepleted,
+        "快捷栏未配置食物" => FishingStop::FoodUnassigned,
         "联机生机值已耗尽" => FishingStop::CoopEnergy,
         reason => {
             // FishingStopController records this fixed label with the policy's integer minutes.
@@ -313,10 +319,30 @@ mod tests {
     #[test]
     fn malformed_structured_values_never_fall_back_to_the_legacy_label() {
         for value in [json!("3"), json!(false), json!(-1), json!(0), json!(1.5), Value::Null] {
-            for code in ["catch_limit", "time_limit", "manual", "stamina", "coop_energy"] {
+            for code in [
+                "catch_limit",
+                "time_limit",
+                "manual",
+                "stamina",
+                "coop_energy",
+                "food_depleted",
+                "food_unassigned",
+            ] {
                 let entry = json!({"reason_code": code, "reason_value": value, "stop_reason":"手动停止"});
                 assert!(confirmed_stop(&SessionStats::new(&entry)).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn legacy_food_stops_require_an_exact_label_and_no_structured_reason() {
+        for label in ["快捷栏已无食物", "快捷栏未配置食物"] {
+            let mut row = json!({"stop_reason": label});
+            assert!(confirmed_stop(&SessionStats::new(&row)).is_some());
+            row["reason_code"] = json!("unknown");
+            assert!(confirmed_stop(&SessionStats::new(&row)).is_none());
+            let extra = json!({"stop_reason": format!("{label} private diagnostic")});
+            assert!(confirmed_stop(&SessionStats::new(&extra)).is_none());
         }
     }
 

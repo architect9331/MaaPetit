@@ -77,10 +77,7 @@ const Drawing = (() => {
       }
     }
   }
-  function matches(c, filter) {
-    return filter === null || c.tile === filter || stamps[c.stamp]?.name === filter
-  }
-  function raster(model, plan, filter = null, layer = 'all', { lighting = 'sun', prints = true } = {}) {
+  function raster(model, plan, filters = null, layer = 'all', { lighting = 'sun', prints = true } = {}) {
     const { w, h, cells } = model
     const s = Math.min(plan ? 56 : 40, Math.floor(4800 / Math.max(w, h)))
     const out = canvas(w * s, h * s),
@@ -123,11 +120,18 @@ const Drawing = (() => {
       }
     }
     if (!plan) Terrain.light(ctx, lighting)
-    if (filter !== null) {
-      ctx.fillStyle = '#f2f7f2d9'
-      cells.forEach((c, i) => {
-        if (!matches(c, filter)) ctx.fillRect((i % w) * s, Math.floor(i / w) * s, s, s)
-      })
+    if (filters?.size) {
+      // Layer switches temporarily hide selections without removing them.
+      const showTiles = !plan || layer !== 'stamp'
+      const showStamps = plan ? layer !== 'tile' : prints
+      const visible = new Set([...filters].filter((key) => typeof key === 'number' ? showTiles : showStamps))
+      if (visible.size) {
+        ctx.fillStyle = '#f2f7f2d9'
+        cells.forEach((c, i) => {
+          if (visible.has(c.tile) || visible.has(stamps[c.stamp]?.name)) return
+          ctx.fillRect((i % w) * s, Math.floor(i / w) * s, s, s)
+        })
+      }
     }
     return out
   }
@@ -231,8 +235,8 @@ const Drawing = (() => {
       const font = exporting ? 14 : step < 11 ? 10 : 12
       ctx.font = '500 ' + font + 'px Segoe UI, sans-serif'
       const dim = dark && !exporting
-      const axisColor = dim ? '#b9cdc3' : '#627b70'
-      const axisBacking = dim ? '#202823ed' : '#ffffffde'
+      const axisColor = exporting ? '#627b70' : dim ? '#cacaca' : '#535353'
+      const axisBacking = dim ? '#242424ed' : '#ffffffde'
       ctx.fillStyle = axisColor
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
@@ -244,7 +248,7 @@ const Drawing = (() => {
           if (y < 26) {
             ctx.fillStyle = axisBacking
             ctx.fillRect(x - 12, 0, 24, 20)
-            ctx.fillStyle = dim ? axisColor : '#36574b'
+            ctx.fillStyle = exporting ? '#36574b' : dim ? axisColor : '#333333'
           }
           ctx.fillText(i, x, Math.max(10, y - 15))
         }
@@ -255,7 +259,7 @@ const Drawing = (() => {
           if (x < 28) {
             ctx.fillStyle = axisBacking
             ctx.fillRect(0, y - 9, 24, 18)
-            ctx.fillStyle = dim ? axisColor : '#36574b'
+            ctx.fillStyle = exporting ? '#36574b' : dim ? axisColor : '#333333'
           }
           ctx.fillText(i, Math.max(21, x - 10), y)
         }
@@ -266,7 +270,7 @@ const Drawing = (() => {
     ctx.stroke()
     if (active >= 0) {
       outline(active % w, Math.floor(active / w), 1, 1)
-      ctx.strokeStyle = '#10563b'
+      ctx.strokeStyle = '#2563eb'
       ctx.lineWidth = 4
       ctx.stroke()
       ctx.strokeStyle = 'white'

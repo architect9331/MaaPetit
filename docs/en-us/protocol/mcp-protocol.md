@@ -210,13 +210,15 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 
 ## Write Safeguards & Atomic Backups
 
+If a legacy configuration still contains password inputs in ordinary values, MCP stops before writing a backup. Open and save the configuration on the desktop, close the client, then retry.
+
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
 1. **Permission gate**: `ALLOW_WRITE` must be `True` (`--allow-write` CLI flag). Otherwise the tool aborts and instructs the user to enable write access under `Settings -> AI Assistant`.
 2. **Exclusive access**. MCP checks for a desktop client using `tasklist` on Windows, `/proc` on Linux or `ps` on macOS. Before loading the configuration for a change, MCP also tries to hold the current data directory's `config/host.lock` through backup and atomic replacement. If the desktop client, headless service (`maapetitd`) or another writer holds the lock, the write fails immediately. Detection or locking errors also block writes. Read tools remain available. The lock file may remain after exit and does not need to be deleted.
 3. **Initialized config check**: `config/mxu-MaaPetit.json` must already exist from at least one normal app launch so first-run defaults and instance IDs are intact.
 4. **Rolling backup + atomic replace**:
-   - Saves a snapshot of `config/mxu-MaaPetit.json` to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json` after applying the backup privacy checks.
-   - Always keeps the current snapshot. Of the previous `mxu-MaaPetit-*.json` files, it keeps the 19 most recently modified, breaking ties by filename, for a total of at most `MAX_BACKUPS = 20`.
-   - Writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/` and commits via `os.replace(temp, CONFIG)`, cleaning up the temp file on any exception.
+   - After the backup privacy checks, MCP writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/`. It then creates a snapshot of `config/mxu-MaaPetit.json` at `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`. If that name already exists, the save fails.
+   - MCP replaces the configuration with `os.replace(temp, CONFIG)`. If writing or replacing fails, MCP preserves the original configuration and all prior backups and tries to remove only the newly created files.
+   - After a successful replacement, MCP keeps the current snapshot and the 19 most recently modified `mxu-MaaPetit-*.json` backups, breaking ties by filename. If an old backup cannot be removed, the save still succeeds. The count may exceed `MAX_BACKUPS = 20` until MCP retries cleanup on the next successful save.
    - Formats the returned `backup` path relative to `ROOT` when possible, falling back to `DATA_DIR`-relative or full path when `MAAPETIT_DATA_DIR` / macOS `.app` stores data outside `ROOT`.
