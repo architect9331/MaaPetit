@@ -314,8 +314,10 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 20
             } else if matches!(r.shop, Some(ShopQuery::Products)) {
                 100
-            } else if e == AggregatorEndpoint::ShopItems && source != AggregatorSource::Cn {
-                // GameTA returns an entire catalog or seller list in one response.
+            } else if source != AggregatorSource::Cn
+                && matches!(e, AggregatorEndpoint::ShopItems | AggregatorEndpoint::VegetablePrices)
+            {
+                // Gameta returns the entire catalog or market. Pagination happens locally.
                 1000
             } else {
                 50

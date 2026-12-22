@@ -31,7 +31,7 @@ export async function fetchAggregatedPages(
   const { page: _ignoredPage, limit: _ignoredLimit, search: requestSearch, ...rest } = request;
   const base = preserveSearch && requestSearch ? { ...rest, search: requestSearch } : rest;
   const pageSize = request.shop?.kind === 'products' ? 100
-    : request.endpoint === 'shop_items' && request.source && isGametaSource(request.source) ? 1000
+    : (request.endpoint === 'shop_items' || request.endpoint === 'vegetable_prices') && isGametaSource(request.source) ? 1000
     : LOCAL_SEARCH_PAGE_LIMIT;
   const first = await aggregatorFetch<AggregatorListData>({
     ...base,

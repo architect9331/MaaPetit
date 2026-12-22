@@ -1354,11 +1354,15 @@ fn gameta_source_enum_validation_and_normalization() {
         endpoint: AggregatorEndpoint::VegetablePrices,
         source: Some(AggregatorSource::GametaAsia),
         search: Some("瓜".repeat(80)),
+        limit: Some(1200),
         ..Default::default()
     };
     let normalized = normalize(&req).unwrap();
     assert!(normalized.key.starts_with("gameta_asia:vegetable_prices:"));
     assert_eq!(normalized.query["search"].chars().count(), 64);
+    assert_eq!(normalized.limit, 1000);
+    let cn = AggregatorFetchRequest { source: None, ..req };
+    assert_eq!(normalize(&cn).unwrap().limit, 50);
 
     let entry = CacheEntry {
         response: AggregatorFetchResponse {
