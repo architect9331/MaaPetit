@@ -1,5 +1,5 @@
 import {
-  aggregatorWindowKey, aggregatorWindowStartMs, isValidCropPrice, isValidStarCode,
+  aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice, isValidStarCode,
   normalizeStarCode, parseCropsData, type CropPrice,
 } from '@/market/listingRules';
 export {
@@ -680,14 +680,25 @@ export function setAggregatorIdentity(identity: AggregatorIdentity): AggregatorI
   writeLocal('identity', normalized); return normalized;
 }
 
+export function vegetablePrices(item: AggregatorItem): CropPrice[] {
+  const prices = parseCropsData(item.crops_data);
+  if (prices.length) return prices;
+  const price = Number(item.related_value);
+  if (item.related_name && Number.isFinite(price) && price > 0) return [{ crop: item.related_name, price }];
+
+  // Some CN tickets retain only the generated title. Never infer a price from free-form notes.
+  const match = /^(\S+)\s+(\d+)碎钱$/.exec(typeof item.title === 'string' ? item.title.trim() : '');
+  if (!match || !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, match[1]) || !isValidCropPrice(match[1], Number(match[2]))) return [];
+  return [{ crop: match[1], price: Number(match[2]) }];
+}
+
 export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }
 export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetablePlayer[] {
   const groups = new Map<string, MergedVegetablePlayer>();
   for (const item of items) {
     const key = item.author_uid ? `uid:${item.author_uid}` : item.star_code ? `star:${item.star_code}` : `item:${item.id}`;
     const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode: item.star_code ?? '', crops: [], items: [] };
-    const prices = parseCropsData(item.crops_data);
-    if (!prices.length && item.related_name && Number.isFinite(Number(item.related_value))) prices.push({ crop: item.related_name, price: Number(item.related_value) });
+    const prices = vegetablePrices(item);
     // Input is sorted by the selected server ordering; preserve its first observation.
     for (const price of prices) if (!group.crops.some(c => c.crop === price.crop)) group.crops.push(price);
     group.items.push(item); groups.set(key, group);

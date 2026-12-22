@@ -10,7 +10,7 @@ import {
   mergeVegetablePlayers,
   nextVegetableResetMs,
   normalizeStarCode,
-  parseCropsData,
+  vegetablePrices,
   splitShopItemNames,
   type CropPrice,
 } from '@/services/aggregatorService';
@@ -40,7 +40,7 @@ export function getVegetableReportTarget(
   formatName: (name: string) => string = (name) => name,
   separator = '、',
 ): string {
-  const crops = parseCropsData(item.crops_data).map(entry => formatName(entry.crop));
+  const crops = vegetablePrices(item).map(entry => formatName(entry.crop));
   if (crops.length) return [...new Set(crops)].join(separator);
   const related = String(item.related_name ?? '').trim();
   return related ? formatName(related) : fallback;
@@ -383,7 +383,7 @@ export function filterClientItems(
       if (item.gameta_catalog_item && /^#?\d+$/.test(keyword)) {
         return String(item.id) === 'glenn-cat-' + keyword.replace(/^#/, '');
       }
-      const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
+      const parsedCropList = channel === 'vegetable_price' ? vegetablePrices(item) : [];
       const parsedCrops = parsedCropList.map((entry) => `${entry.crop}:${entry.price}`).join(' ');
       const localizedCrops = language
         ? parsedCropList.map((entry) => marketItemName(entry.crop, language)).join(' ')

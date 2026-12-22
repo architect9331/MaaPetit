@@ -20,7 +20,7 @@ import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
 import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
-import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, parseCropsData, type CropPrice } from '@/services/aggregatorService';
+import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
 import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, formatCountdownHMS, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
@@ -705,7 +705,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       return <div key={String(record.id)} data-vegetable-record={String(record.id)}
         className="flex flex-wrap items-center justify-between gap-1.5">
         {records.length > 1 && <span className="text-xs font-medium text-text-secondary truncate max-w-[140px]">
-          {parseCropsData(record.crops_data).map(price => localName(price.crop)).join(' / ') || localName(String(record.related_name ?? record.title ?? ''))}
+          {vegetablePrices(record).map(price => localName(price.crop)).join(' / ') || localName(String(record.related_name ?? record.title ?? ''))}
         </span>}
         {actions}
       </div>;

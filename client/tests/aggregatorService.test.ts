@@ -303,6 +303,15 @@ describe('standalone dev cache host', () => {
 });
 
 describe('crop data helpers and production transport', () => {
+  it('recovers only valid generated CN titles when structured prices are absent', () => {
+    const groups = mergeVegetablePlayers([
+      { id: 1, crops_data: '', related_name: '', related_value: 0, title: '草莓 28碎钱' },
+      { id: 2, title: '草莓 28碎钱', crops_data: '土豆:40' },
+      { id: 3, title: '草莓 99碎钱' },
+      { id: 4, title: '收草莓 28碎钱' },
+    ]);
+    expect(groups.map(group => group.crops)).toEqual([[{ crop: '草莓', price: 28 }], [{ crop: '土豆', price: 40 }], [], []]);
+  });
   it('parses crops_data formats and merges by stable player identity', () => {
     expect(parseCropsData('辣椒:19, 小麦：12')).toEqual([{ crop: '辣椒', price: 19 }, { crop: '小麦', price: 12 }]);
     expect(parseCropsData('{"辣椒":19}')).toEqual([{ crop: '辣椒', price: 19 }]);
