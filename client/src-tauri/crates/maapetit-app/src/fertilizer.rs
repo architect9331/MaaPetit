@@ -40,7 +40,7 @@ impl Timer {
     fn valid(&self) -> bool {
         self.id.len() == 32
             && self.id.bytes().all(|b| b.is_ascii_hexdigit())
-            && (self.bags == 2 || (10..=75).contains(&self.bags) && self.bags % 5 == 0)
+            && (self.bags == 2 || (10..=75).contains(&self.bags) && self.bags.is_multiple_of(5))
             && self.minutes == self.bags.max(10) * 16
             && self.started_at > 0
             && self
