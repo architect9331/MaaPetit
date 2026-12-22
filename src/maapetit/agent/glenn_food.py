@@ -586,7 +586,9 @@ def inspect(
         icon = before[y - 25 : y + 25, x - 25 : x + 25]
         require(rt.move(x, y), "定位背包格子失败")
         wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
-    for _ in range(2):
+    # Scans retry the whole slot after checking the screen and clearing any
+    # previous selection. Preselection aborts on errors and must retry here.
+    for _ in range(1 if cursor else 2):
         require(safe_click(rt, slot.cx, slot.cy, post_delay=0), "选中失败")
         frame = wait_frame(rt, lambda img: selected(img, slot), 0.32)
         if frame is not None:
