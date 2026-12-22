@@ -53,7 +53,6 @@ const SellerCodeStrip = memo(function SellerCodeStrip({ codes, renderCode }: {
     };
     const resize = new ResizeObserver(measure);
     resize.observe(strip);
-    measure();
     return () => resize.disconnect();
   }, [codes, uniform]);
 
@@ -67,7 +66,10 @@ const SellerCodeStrip = memo(function SellerCodeStrip({ codes, renderCode }: {
   </div>;
 });
 
-export function SellerButton({ item, itemName, source, renderCode, renderSeller }: {
+export type SellerCache = Map<string, { sellers: Sellers; codes: string[]; visible: number }>;
+
+export function SellerButton({ item, itemName, source, renderCode, renderSeller, cache }: {
+  cache?: SellerCache;
   item?: AggregatorItem;
   itemName: string;
   source: AggregatorSource;
@@ -80,9 +82,14 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller 
   const timer = useRef<number | undefined>(undefined);
   const activated = useRef(false);
   const pending = useRef<Promise<Sellers> | null>(null);
-  const [sellers, setSellers] = useState(() => previewSellers(item));
-  const [codes, setCodes] = useState(() => shuffleCodes(sellers.rows));
-  const [visible, setVisible] = useState(20);
+  const key = String(item?.id ?? name);
+  const saved = cache?.get(key);
+  const [sellers, setSellers] = useState(() => saved?.sellers ?? previewSellers(item));
+  const [codes, setCodes] = useState(() => saved?.codes ?? shuffleCodes(sellers.rows));
+  const [visible, setVisible] = useState(saved?.visible ?? 20);
+  useEffect(() => {
+    cache?.set(key, { sellers, codes, visible });
+  }, [cache, key, sellers, codes, visible]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);

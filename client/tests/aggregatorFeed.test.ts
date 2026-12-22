@@ -345,3 +345,31 @@ it('keeps distinct products without record IDs across overlapping shop pages', a
   }, false, () => false, 2, false);
   expect(result?.data.items.map(i => i.item_name)).toEqual(['灯', '椅', '桌']);
 });
+
+it('appends CN products once per page and ignores a late batch after search changes', async () => {
+  vi.stubGlobal('window', { setInterval, clearInterval });
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  let request: AggregatorFetchRequest = { endpoint: 'shop_items', shop: { kind: 'products' }, page: 1 };
+  let finish!: () => void;
+  network.fetch.mockImplementation(async ({ page, search }) => {
+    if (page === 3) await new Promise<void>(resolve => { finish = resolve; });
+    return { endpoint: 'shop_items', windowKey: aggregatorWindowKey('shop_items'), data: {
+      grouped: true, pagination: { page, limit: 2, total: search ? 1 : 6 },
+      items: (search ? [search] : [page, page + 1]).map(item_name => ({ item_name })),
+    } };
+  });
+  let feed!: ReturnType<typeof useAggregatorFeed>;
+  harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
+  harness.render();
+  await vi.waitFor(() => expect(feed.moreProducts).toBe(true));
+  await Promise.all([feed.load(false, true), feed.load(false, true)]);
+  expect(network.fetch).toHaveBeenCalledTimes(2);
+  expect(feed.response?.data.items.map(item => item.item_name)).toEqual([1, 2, 3]);
+  const pending = feed.load(false, true);
+  request = { ...request, search: '星球' };
+  harness.render();
+  finish();
+  await pending;
+  await vi.waitFor(() => expect(feed.response?.data.items).toEqual([{ item_name: '星球' }]));
+  expect(feed.moreProducts).toBe(false);
+});

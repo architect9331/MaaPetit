@@ -53,8 +53,7 @@ export function useMarketFeed({
   const habitatLocalPinyin = shop && habitat && localPinyinSearch;
   // A full catalog is needed for cross-page filters and sorting. Keep ordinary
   // browsing on the first batch for providers that support product pagination.
-  const fullCatalog = shop && (market.searchCatalogLocally || fullShop || localPinyinSearch
-    || page * limit > market.productBatch);
+  const fullCatalog = shop && (market.searchCatalogLocally || fullShop || localPinyinSearch);
   // A crop query removes other quotes. Rank complete player listings before slicing the UI page.
   const prices = channel === 'vegetable_price';
   const aggregateAllPages = prices || localSearchActive || fullCatalog;

@@ -367,6 +367,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       : EMPTY_SHOP_FACETS),
     [useShopCatalog, facetSourceItems, shopFilters, debounced, habitat, response, feed.aggregated],
   );
+  const appendProducts = useCallback(() => { void feed.load(false, true); }, [feed.load]);
   const shopScannedCount = response?.data.items?.length ?? 0;
   const shopUpstreamTotal = Number(response?.data.pagination?.upstreamTotal ?? response?.data.pagination?.total ?? shopScannedCount);
   const toggleShopFilter = (group: ShopFilterGroupKey, value: string) => {
@@ -883,7 +884,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     },
   ];
 
-  return <PageFrame as="section" scrollKey={`${activePanel}:${channel}:${page}`} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
+  const scrollKey = useShopCatalog
+    ? JSON.stringify([activePanel, shopScopeKey, shopFilters, selectedOrder, view])
+    : `${activePanel}:${channel}:${page}`;
+  return <PageFrame as="section" scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
       navigation={
@@ -1085,8 +1089,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               writable={market.canPost} actions={record => itemActions(record, false)}
             />
           )
-          : isProductCatalog ? <GlennShop items={items}
-              key={`${aggregatorSource}:${displayResponse?.fetchedAt}`} renderSeller={(seller, update) => <>
+          : isProductCatalog ? <>
+            <GlennShop items={items}
+              loadMore={feed.moreProducts && !feed.loading && !feed.error && feed.visible ? appendProducts : undefined}
+              key={`${shopScopeKey}:${displayResponse?.fetchedAt}`} renderSeller={(seller, update) => <>
                 <div className="min-w-0">
                   {identity(seller)}
                   {seller.notes && <p className="text-xs text-text-secondary break-words">{seller.notes}</p>}
@@ -1095,6 +1101,14 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               </>} source={aggregatorSource} view={view}
               nameOf={itemName} actions={itemActions}
               renderCode={codeControl} />
+            {feed.moreProducts && (feed.loading || feed.error) && (
+              <div role="status" className="shrink-0 text-center text-caption text-text-muted">
+                {feed.loading ? t('common.loading') : <button type="button" className={compactBtn} onClick={appendProducts}>
+                  {t('aggregator.retrySync')}
+                </button>}
+              </div>
+            )}
+          </>
           : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = !activeStatus(item);
@@ -1151,7 +1165,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
         </>}
       </div>
-      {activePanel === 'channel' && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
+      {activePanel === 'channel' && !useShopCatalog && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
     </footer>
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}

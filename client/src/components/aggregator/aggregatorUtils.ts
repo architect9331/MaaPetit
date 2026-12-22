@@ -474,6 +474,11 @@ export function buildAggregatorPageView(
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
     : sortClientItems(filteredItems, options.localOrder);
+  if (isProductCatalog) {
+    // Products have their own virtual viewport. Do not slice twice or allocate ticket listings.
+    const total = options.localSearchPaginated ? orderedItems.length : Number(data?.pagination?.total ?? orderedItems.length);
+    return { isProductCatalog, baseItems, items: orderedItems, listings: [], total, totalPages: 1, page: 1 };
+  }
   const seenListingKeys = new Map<string, number>();
   const uniqueListingKey = (raw: string) => {
     const count = seenListingKeys.get(raw) ?? 0;
@@ -523,15 +528,11 @@ export function buildAggregatorPageView(
   const total = Number(response?.data.pagination?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
-  // A CN product batch can span several UI pages before the full scan is requested.
-  const start = (page - 1) * safeLimit;
-  const preview = channel === 'shop' && data?.grouped && Number(data.pagination?.limit) > safeLimit;
-  const visible = preview ? allListings.slice(start, start + safeLimit) : allListings;
   return {
     isProductCatalog,
     baseItems,
-    items: preview ? visible.map(entry => entry.item) : orderedItems,
-    listings: visible,
+    items: orderedItems,
+    listings: allListings,
     total,
     totalPages,
     page,

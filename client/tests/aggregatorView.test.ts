@@ -313,15 +313,16 @@ describe('five language completeness', () => {
   });
 });
 
-it('pages within the first grouped batch without losing the upstream product count', () => {
+it('exposes the entire loaded product batch to the virtual viewport', () => {
   const items = Array.from({ length: 100 }, (_, i) => ({ id: i, item_name: String(i), seller_count: 100 - i }));
   const data = { items, grouped: true, pagination: { page: 1, limit: 100, total: 874 } };
   const view = buildAggregatorPageView('shop', { data } as AggregatorFetchResponse<typeof data>, {
     page: 3, limit: 24, localOrder: 'planetsDesc', now, localSearchPaginated: false,
   });
-  expect(view.totalPages).toBe(37);
-  expect(view.items).toHaveLength(24);
-  expect(view.items[0].item_name).toBe('48');
+  expect(view.totalPages).toBe(1);
+  expect(view.total).toBe(874);
+  expect(view.items).toHaveLength(100);
+  expect(view.items[99].item_name).toBe('99');
 });
 
 it('finds a GameTA product by exact numeric ID while retaining the catalog row', () => {
