@@ -46,12 +46,12 @@ function response(endpoint: string, items: AggregatorItem[]) {
 }
 beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
 describe('F-01 reset wording', () => {
-  it('renders one reset notice and current periodic footer with no response', () => {
+  it('renders one reset notice without exposing the internal cache window', () => {
     fixture.channel = 'vegetable_price'; fixture.reset = true;
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     const resetNotice = i18n.t('aggregator.resetNotice').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     expect(html.match(new RegExp(resetNotice, 'g'))).toHaveLength(1);
-    expect(html).toContain('2026-12-08#12'); expect(html).not.toContain(i18n.t('aggregator.rolling'));
+    expect(html).not.toContain('2026-12-08#12');
   });
   it('shows the accepted current-window data without the reset notice', () => {
     fixture.channel = 'vegetable_price'; fixture.response = response('vegetable_prices', [{ id: 'new', crops_data: '小麦:24' }]);

@@ -743,7 +743,6 @@ export default {
     "publisher": "Người đăng",
     "details": "Chi tiết",
     "actions": "Thao tác",
-    "rolling": "Tin đăng liên tục",
     "pageSize": "Số mục mỗi trang",
     "perPage": "{{count}} / trang",
     "previousPage": "Trang trước",
@@ -762,11 +761,6 @@ export default {
     "confirmHelper": "Xác nhận người hỗ trợ",
     "confirmHelperHint": "Xác nhận người hỗ trợ đã chọn cho yêu cầu này.",
     "sync": {
-        "loading": "Đang chờ đồng bộ",
-        "memory_cache": "Đã lưu đệm",
-        "disk_cache": "Bản chụp cục bộ",
-        "network_fresh": "Vừa đồng bộ",
-        "network_304": "304 không thay đổi",
         "stale_fallback": "Dùng dữ liệu đệm dự phòng"
     },
     "validation": {

@@ -742,7 +742,6 @@ export default {
     "publisher": "게시자",
     "details": "상세",
     "actions": "작업",
-    "rolling": "지속 게시 정보",
     "pageSize": "페이지당 항목 수",
     "perPage": "페이지당 {{count}}개",
     "previousPage": "이전 페이지",
@@ -761,11 +760,6 @@ export default {
     "confirmHelper": "도움 제공자 확정",
     "confirmHelperHint": "선택한 신청자를 이 구매 요청의 도움 제공자로 확정합니다.",
     "sync": {
-        "loading": "동기화 대기",
-        "memory_cache": "캐시 적중",
-        "disk_cache": "로컬 스냅샷",
-        "network_fresh": "방금 동기화됨",
-        "network_304": "304 변경 없음",
         "stale_fallback": "캐시로 대체"
     },
     "validation": {

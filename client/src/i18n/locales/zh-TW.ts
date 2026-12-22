@@ -742,7 +742,6 @@ export default {
     "publisher": "發佈者",
     "details": "詳情",
     "actions": "操作",
-    "rolling": "長期滾動資訊",
     "pageSize": "每頁筆數",
     "perPage": "{{count}} 筆/頁",
     "previousPage": "上一頁",
@@ -761,11 +760,6 @@ export default {
     "confirmHelper": "確認這位幫手",
     "confirmHelperHint": "確認後將由選取的幫手協助完成此次求購。",
     "sync": {
-        "loading": "等待同步",
-        "memory_cache": "快取命中",
-        "disk_cache": "本機快照",
-        "network_fresh": "剛剛同步",
-        "network_304": "304 無變更",
         "stale_fallback": "降級快取"
     },
     "validation": {

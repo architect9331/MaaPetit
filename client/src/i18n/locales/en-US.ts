@@ -742,7 +742,6 @@ export default {
     "publisher": "Publisher",
     "details": "Details",
     "actions": "Actions",
-    "rolling": "Rolling listings",
     "pageSize": "Items per page",
     "perPage": "{{count}} / page",
     "previousPage": "Previous page",
@@ -761,11 +760,6 @@ export default {
     "confirmHelper": "Confirm helper",
     "confirmHelperHint": "Confirm the selected helper for this request.",
     "sync": {
-        "loading": "Waiting for sync",
-        "memory_cache": "Cached",
-        "disk_cache": "Local snapshot",
-        "network_fresh": "Just synced",
-        "network_304": "304 unchanged",
         "stale_fallback": "Cached fallback"
     },
     "validation": {

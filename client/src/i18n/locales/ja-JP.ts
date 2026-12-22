@@ -742,7 +742,6 @@ export default {
     "publisher": "投稿者",
     "details": "詳細",
     "actions": "操作",
-    "rolling": "継続掲載",
     "pageSize": "表示件数",
     "perPage": "{{count}}件/ページ",
     "previousPage": "前のページ",
@@ -761,11 +760,6 @@ export default {
     "confirmHelper": "この応募者を確定",
     "confirmHelperHint": "選択した応募者にこの募集の手伝いを依頼します。",
     "sync": {
-        "loading": "同期待ち",
-        "memory_cache": "キャッシュ",
-        "disk_cache": "ローカル保存",
-        "network_fresh": "同期済み",
-        "network_304": "304 変更なし",
         "stale_fallback": "キャッシュで代替"
     },
     "validation": {

@@ -742,7 +742,6 @@ export default {
     "publisher": "发布者",
     "details": "详情",
     "actions": "操作",
-    "rolling": "长期滚动信息",
     "pageSize": "每页条数",
     "perPage": "{{count}} 条/页",
     "previousPage": "上一页",
@@ -761,11 +760,6 @@ export default {
     "confirmHelper": "确认这位帮手",
     "confirmHelperHint": "确认后将由选中的帮手协助完成本次求购。",
     "sync": {
-        "loading": "等待同步",
-        "memory_cache": "缓存命中",
-        "disk_cache": "本地快照",
-        "network_fresh": "刚刚同步",
-        "network_304": "304 无变更",
         "stale_fallback": "降级缓存"
     },
     "validation": {
