@@ -696,7 +696,10 @@ def read_label(
         key = normalize(confident_line(rt, title))
         if name := names.get(key):
             try:
-                return name, read_stamina(confident_line(rt, frame[282:311, 646:818].copy()))
+                # The shorter Chinese “增加 … 力气” line needs less padding.
+                # Use the displayed title, since the client and game locales can differ.
+                strength = frame[282:311, 646:818] if key.isascii() else frame[284:309, 663:801]
+                return name, read_stamina(confident_line(rt, strength.copy()))
             except Unreadable:
                 pass
         elif key:
