@@ -37,6 +37,7 @@ vi.mock('@/stores/appStore', () => ({
 }));
 
 import { installUpdate, restartApp, matchGitHubAsset, extractChangelogForVersion, resolveUpdateCompletion, peekUpdateCompleteInfo,
+  stripReleaseDownloadSection,
   getPendingUpdateInfo, savePendingUpdateInfo, clearPendingUpdateInfo,
   saveUpdateCompleteInfo, clearUpdateCompleteInfo, consumeUpdateCompleteInfo, getLastSeenAppVersion, setLastSeenAppVersion } from '@/services/updateService';
 const info = { previousVersion: '0.2.1', newVersion: '0.2.2', releaseNote: '', timestamp: 1 };
@@ -304,5 +305,53 @@ describe('installUpdate concurrency', () => {
 
     expect(invokeMock).toHaveBeenLastCalledWith('restart_app', { afterUpdate: true });
     expect(relaunchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('release download section stripping', () => {
+  const markedNote = [
+    '<!-- MAAPETIT-DOWNLOAD-TABLE:START -->',
+    '### 下载指引',
+    '',
+    '| 系统 | 下载 | 说明 |',
+    '| --- | --- | --- |',
+    '| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://example.invalid/setup.exe) | 推荐安装包 |',
+    '<!-- MAAPETIT-DOWNLOAD-TABLE:END -->',
+    '',
+    '### ✨ 新功能',
+    '- 新增自动更新日志过滤',
+  ].join('\n');
+
+  it('strips marked download guidance while preserving changelog body (LF and CRLF)', () => {
+    expect(stripReleaseDownloadSection(markedNote)).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+    expect(stripReleaseDownloadSection(markedNote.replace(/\n/g, '\r\n'))).toBe('### ✨ 新功能\r\n- 新增自动更新日志过滤');
+    expect(stripReleaseDownloadSection('### ✨ 新功能\n- plain')).toBe('### ✨ 新功能\n- plain');
+    expect(stripReleaseDownloadSection('')).toBe('');
+    expect(stripReleaseDownloadSection(null)).toBe('');
+  });
+
+  it('sanitizes persisted update completion and pending update notes', async () => {
+    vi.mocked(exists).mockReset().mockResolvedValue(true);
+    saveUpdateCompleteInfo({ previousVersion: '0.3.0-beta.3', newVersion: '0.3.0-beta.4', releaseNote: markedNote, timestamp: 1 });
+    expect(peekUpdateCompleteInfo()?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+
+    const resolved = resolveUpdateCompletion(
+      '0.3.0-beta.4',
+      '0.3.0-beta.3',
+      { previousVersion: '0.3.0-beta.3', newVersion: '0.3.0-beta.4', releaseNote: markedNote, timestamp: 1 },
+      '',
+      false,
+    );
+    expect(resolved?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+
+    savePendingUpdateInfo({
+      versionName: 'v0.3.0-beta.4',
+      channel: 'beta',
+      releaseNote: markedNote,
+      downloadSavePath: 'beta.zip',
+      timestamp: 1,
+    });
+    const pending = await getPendingUpdateInfo('v0.3.0-beta.3', 'beta');
+    expect(pending?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
   });
 });

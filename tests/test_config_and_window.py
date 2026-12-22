@@ -187,7 +187,7 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         self.assertIn("MaaPetit-v0.1.11-win-x86_64.zip", notes)
         self.assertIn("| Windows |", notes)
         self.assertIn("releases/download/v0.1.11/MaaPetit-v0.1.11-win-x86_64.zip", notes)
-        self.assertNotIn(".patch.zip", notes)
+        self.assertIn(".patch.zip", notes)
 
     def test_tauri_startup_avoids_local_appdata_dependencies(self) -> None:
         import tomllib
