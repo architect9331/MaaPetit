@@ -194,10 +194,7 @@ def checked(frame: Frame, cell: Cell) -> bool:
     return int(np.count_nonzero(patch > 247)) > 540
 
 
-def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
-    if not cells:
-        return
-    frame = rt.capture()
+def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]], frame: Frame) -> None:
     for _ in range(3):
         require(picker_open(frame), "逐份选择已关闭")
         for cell, wanted in cells:
@@ -240,7 +237,7 @@ def scan_prices(
     count: int,
     total: int,
     cursor: ScanCursor,
-    dismiss: Callable[[], None],
+    dismiss: Callable[[], None] | None = None,
 ) -> list[int]:
     # Each wheel tick moves 70 px. Three ticks advance almost exactly two
     # rows. Read the trailing overlap from the bottom using the known count.
@@ -250,7 +247,8 @@ def scan_prices(
             require(picker_open(frame), "逐份选择已关闭")
             pages.append(reads.enter_context(cursor.reading(partial(_read_page, frame, remaining))))
             if remaining <= 14:
-                dismiss()
+                if dismiss:
+                    dismiss()
                 break
             coins = price_coins(frame)
             require(len(coins) == 14, "逐份列表页不完整")
@@ -274,6 +272,11 @@ def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
     expected = target.dish.prices
     count = len(expected)
     keep = target.keep
+    if not keep:
+        # The stack is already selected. Inspect it without touching any checks.
+        prices = scan_prices(rt, frame, count, sum(expected), ScanCursor(target.worker))
+        require(prices == expected, "单价已变化")
+        return prices
     prices = []
     for remaining in range(count, 0, -14):
         cells = target.worker.submit(_read_page, frame, remaining).result()
@@ -281,16 +284,11 @@ def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
         for cell in cells:
             index = len(prices)
             require(expected[index] == cell.price, "单价已变化")
-            if keep:
-                checks.append((cell, index not in keep))
+            checks.append((cell, index not in keep))
             prices.append(cell.price)
-        match_checks(rt, checks)
+        match_checks(rt, checks, frame)
         if remaining > 14:
-            if keep:
-                wheel(rt, 641, 329, -3)
-            else:
-                rt.after_input()
-                require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+            wheel(rt, 641, 329, -3)
             bounds = min(c.y for c in cells), max(c.y for c in cells)
             frame = next_picker_page(rt, bounds, remaining - 14)
     return verified_prices(prices, count, sum(expected))
@@ -602,9 +600,9 @@ def pick_servings(
 
             def dismiss() -> None:
                 closed = picker.close(confirm=False)
+                wait_for_hover(rt, closed, cursor.upcoming or slot)
                 if cursor.upcoming:
                     cursor.released = closed
-                    wait_for_hover(rt, closed, cursor.upcoming)
 
             return scan_prices(rt, frame, count, total, cursor, dismiss)
     assert isinstance(operation, Selection)
@@ -625,7 +623,7 @@ def select_servings(rt: ShopView, slot: GridSlot, count: int, target: Selection)
         )
         require_frame(rt, lambda img: target.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
     with Picker(rt, slot, count) as picker:
-        frame = picker.open(read_only=False, reduced=reduced_to_one)
+        frame = picker.open(read_only=not keep, reduced=reduced_to_one)
         prices = servings(rt, frame, target)
         picker.close(confirm=bool(keep))
         return prices
