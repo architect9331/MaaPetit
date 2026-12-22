@@ -237,6 +237,7 @@ export function selectAggregatorVegetablePriceAlertBatch(
 }
 
 export interface VegetablePriceFetchResult {
+  truncated?: boolean;
   items: AggregatorItem[];
   stale?: boolean;
   windowKey?: string;
@@ -253,7 +254,7 @@ export interface DispatchVegetablePriceSubscriptionsResult {
 export async function dispatchAggregatorVegetablePriceSubscriptions(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   checkedAt: number,
-  fetchItems: () => Promise<VegetablePriceFetchResult>,
+  fetchItems: (crop?: string) => Promise<VegetablePriceFetchResult>,
   sendAlert: (content: string, batch: readonly AggregatorVegetablePriceAlert[]) => Promise<SubscriptionResult>,
   formatAlerts: (alerts: readonly AggregatorVegetablePriceAlert[]) => string,
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
@@ -280,7 +281,27 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   if (!isActive()) return empty;
   if (response.stale || response.windowKey !== expectedWindowKey) return { ...empty, hadFailures: true };
   const alerts = findAggregatorVegetablePriceAlerts(pending, response.items, checkedAt, options.source);
-  const hadFailures = false;
+  let hadFailures = false;
+  // A capped market-wide scan can miss lower-priced crops entirely.
+  if (response.truncated && (!options.source || options.source === 'cn')) {
+    const covered = new Set(alerts.map(alert => alert.subscription.crop));
+    for (const subscription of pending) {
+      if (covered.has(subscription.crop)) continue;
+      if (!isActive()) return empty;
+      try {
+        const top = await fetchItems(subscription.crop);
+        if (top.stale || top.windowKey !== expectedWindowKey) {
+          hadFailures = true;
+          continue;
+        }
+        alerts.push(...findAggregatorVegetablePriceAlerts([subscription], top.items, checkedAt, options.source));
+      } catch (error) {
+        options.onFetchError?.(error);
+        hadFailures = true;
+      }
+    }
+    if (!isActive()) return empty;
+  }
   const { batch, hasMore } = selectAggregatorVegetablePriceAlertBatch(
     alerts,
     getLatestSubscriptions(),

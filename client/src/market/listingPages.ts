@@ -46,6 +46,7 @@ export async function fetchAggregatedPages(
     : reportedTotal > 0
       ? Math.ceil(reportedTotal / effectivePageSize)
       : 1;
+  let truncated = inferredPages > safeMaxPages;
   let targetPages = Math.min(
     safeMaxPages,
     Math.max(1, inferredPages, first.data?.hasMore ? 2 : 1),
@@ -83,6 +84,7 @@ export async function fetchAggregatedPages(
     const nextReportedTotal = Number(next.data?.pagination?.total ?? 0);
     const nextReportedLimit = Number(next.data?.pagination?.limit ?? 0);
     const nextPageSize = nextReportedLimit > 0 ? nextReportedLimit : effectivePageSize;
+    if (nextReportedPages > safeMaxPages || nextReportedTotal > safeMaxPages * nextPageSize) truncated = true;
     if (nextReportedPages > targetPages) {
       targetPages = Math.min(safeMaxPages, nextReportedPages);
     } else if (nextReportedTotal > 0) {
@@ -119,6 +121,7 @@ export async function fetchAggregatedPages(
     data: {
       ...first.data,
       items,
+      hasMore: truncated || Boolean(responses[responses.length - 1].data.hasMore),
       pagination: {
         page: 1,
         limit: pageSize,

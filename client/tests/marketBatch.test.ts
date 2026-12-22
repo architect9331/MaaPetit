@@ -488,3 +488,18 @@ it.each([1, 10, 17])('reads the same two quote pages for %i crop subscriptions',
   expect(m.submit).toHaveBeenCalledTimes(1);
   expect(m.read().lastNotifiedPrice).toBe(24);
 });
+
+it('checks the missing crop directly when the market exceeds the page budget', async () => {
+  const m = market('vegetable_prices');
+  host.fetch.mockImplementation(async ({ page, crop }) => ({
+    ...m.response(), data: {
+      items: [{ id: page, crops_data: crop ? '小麦:24' : '番茄:48' }],
+      pagination: { page, limit: 100, total: 4001 },
+    },
+  }));
+  m.run();
+  await flush();
+  expect(host.fetch).toHaveBeenCalledTimes(41);
+  expect(host.fetch.mock.calls[40][0]).toMatchObject({ page: 1, crop: '小麦', sort: 'price', order: 'desc' });
+  expect(m.read().lastNotifiedPrice).toBe(24);
+});

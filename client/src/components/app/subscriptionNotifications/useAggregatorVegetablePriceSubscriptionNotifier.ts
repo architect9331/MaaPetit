@@ -1,5 +1,7 @@
 import { useMarketPolling, type MarketPolicy } from './useMarketPolling';
 import { fetchAggregatedPages, pricePageBudget } from '@/market/listingPages';
+import { aggregatorFetch } from '@/services/aggregatorService';
+import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 
 import { loggers } from '@/utils/logger';
@@ -25,14 +27,20 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
     const result = await dispatchAggregatorVegetablePriceSubscriptions(
       subscriptions,
       checkedAt,
-      async () => {
+      async (crop) => {
+        if (crop) {
+          const top = await aggregatorFetch<AggregatorListData>({
+            endpoint: 'vegetable_prices', crop, sort: 'price', order: 'desc', page: 1, limit: 10,
+          });
+          return { items: top.data.items, stale: top.stale, windowKey: top.windowKey };
+        }
         const external = source && source !== 'cn';
         const response = await fetchAggregatedPages({
           endpoint: 'vegetable_prices',
           ...(external ? { source } : {}),
         }, false, () => !current(), pricePageBudget(source), false);
         return response
-          ? { items: response.data.items, stale: response.stale, windowKey: response.windowKey }
+          ? { items: response.data.items, truncated: response.data.hasMore, stale: response.stale, windowKey: response.windowKey }
           : { items: [], stale: true };
       },
       (content, batch) => persistVegetablePriceDispatch(batch, requestId,

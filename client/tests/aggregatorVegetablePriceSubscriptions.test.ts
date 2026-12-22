@@ -153,6 +153,20 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(result.hadFailures).toBe(true);
   });
 
+  it.each([true, false])('supplements only uncovered crops after a capped scan (stale=%s)', async stale => {
+    const now = Date.now();
+    const windowKey = aggregatorWindowKey('vegetable_prices', now);
+    const subscriptions = [{ id: 'one', crop: '小麦', target: 18 }, { id: 'two', crop: '番茄', target: 24 }];
+    const fetch = vi.fn(async (crop?: string) => crop
+      ? { items: [{ id: 2, crops_data: '小麦:24' }], stale, windowKey }
+      : { items: [{ id: 1, crops_data: '番茄:48' }], truncated: true, windowKey });
+    const result = await dispatchAggregatorVegetablePriceSubscriptions(subscriptions, now,
+      fetch, async () => true, () => '', () => subscriptions);
+    expect(fetch.mock.calls).toEqual([[], ['小麦']]);
+    expect(result.delivered.map(alert => alert.price)).toEqual(stale ? [48] : [48, 24]);
+    expect(result.hadFailures).toBe(stale);
+  });
+
   it('refills the batch when subscriptions are deleted mid-flight and marks retry when delivery fails', async () => {
     const checkedAt = Date.parse('2026-12-14T13:00:00+08:00');
     const windowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
