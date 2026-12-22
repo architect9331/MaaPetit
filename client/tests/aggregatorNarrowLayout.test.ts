@@ -179,9 +179,9 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(html).toContain(i18n.t('aggregator.quantity'));
   });
 
-  it('shows pending counts on cart items and keeps every reminder in the separate panel', () => {
+  it('shows pending counts on cart items and limits the separate panel to the selected product', () => {
     const render = (panelOpen: boolean) => renderToStaticMarkup(createElement(ShoppingList, {
-      panelOpen, closePanel: vi.fn(), notificationConfigured: true, onOpenNotificationSettings: vi.fn(),
+      selected: panelOpen ? '蓝莓' : null, closePanel: vi.fn(), notificationConfigured: true, onOpenNotificationSettings: vi.fn(),
       items: [{ itemName: '蓝莓', quantity: 4 }],
       nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),
       onReminder: vi.fn(), onSaveReminders: () => true,
@@ -199,14 +199,14 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     const html = render(true);
     const [items, reminders] = html.split('<aside');
     expect(items).not.toContain('<time ');
-    expect(reminders).toContain('小麦');
-    expect(reminders.match(/<time /g)).toHaveLength(3);
+    expect(reminders).not.toContain('小麦');
+    expect(reminders.match(/<time /g)).toHaveLength(2);
     expect(items.match(/<input /g)).toHaveLength(1);
     expect(items).toContain(i18n.t('aggregator.subscriptions.title') + ' 蓝莓 (1)');
     expect(items).not.toContain(i18n.t('aggregator.subscriptions.add'));
     expect(reminders).toContain(i18n.t('aggregator.subscriptions.add') + ' 蓝莓');
-    expect(reminders).toContain(i18n.t('aggregator.subscriptions.itemPlaceholder'));
-    expect(reminders.match(/<article/g)).toHaveLength(2);
+    expect(reminders).not.toContain(i18n.t('aggregator.subscriptions.itemPlaceholder'));
+    expect(reminders).not.toContain('<h3');
     expect(html).toContain(i18n.t('aggregator.subscriptions.sent'));
     expect(html).toContain(i18n.t('aggregator.subscriptions.pending'));
     expect(reminders).not.toContain(i18n.t('aggregator.addShoppingItem'));

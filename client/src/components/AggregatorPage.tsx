@@ -19,7 +19,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, BellRing, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -240,7 +240,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     return () => { active = false; };
   }, [activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
   const [subscriptions, setSubscriptions] = useState(loadAggregatorItemSubscriptions);
-  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderProduct, setReminderProduct] = useState<string | null>(null);
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
@@ -448,6 +448,16 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     if (!quantities.has(normalizeShoppingName(product.itemName)) && shoppingList.length >= MAX_SHOPPING_ITEMS) {
       toast.info(t('aggregator.shoppingLimit', { count: MAX_SHOPPING_ITEMS }));
       return;
+    }
+    const key = normalizeShoppingName(product.itemName);
+    if (quantity === 0 && quantities.has(key)) {
+      const saved = loadAggregatorItemSubscriptions();
+      const remaining = saved.filter(entry => normalizeShoppingName(entry.itemName) !== key);
+      if (remaining.length !== saved.length && !saveSubscriptions(remaining)) {
+        toast.error(t('aggregator.subscriptions.saveFailed'));
+        return;
+      }
+      if (key === reminderProduct) setReminderProduct(null);
     }
     const next = setShoppingQuantity(shoppingList, product, quantity);
     setShoppingList(next);
@@ -889,11 +899,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   );
   const sourceLabel = t(`settings.aggregatorSource.short.${aggregatorSource}`);
   const accountMenuItems: ActionMenuItem[] = [
-    ...(isDesktopRuntime && activePanel === 'shoppingList' ? [{
-      label: t('aggregator.subscriptions.title'),
-      icon: <BellRing className="size-4" />,
-      onSelect: () => setRemindersOpen(true),
-    }] : []),
     ...(market.canPost
       ? [
           {
@@ -952,11 +957,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       }
       actions={
         <>
-          <ActionMenu
+          {activePanel !== 'shoppingList' && <ActionMenu
             label={t('aggregator.identityTitle')}
             icon={<UserRound className="size-4" />}
             items={accountMenuItems}
-          />
+          />}
           {activePanel !== 'shoppingList' && (
             <Button
               variant="primary"
@@ -978,9 +983,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
           renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
-          panelOpen={remindersOpen && isDesktopRuntime} closePanel={() => setRemindersOpen(false)}
+          selected={isDesktopRuntime ? reminderProduct : null} closePanel={() => setReminderProduct(null)}
           onSaveReminders={saveSubscriptions}
-          onReminder={isDesktopRuntime ? () => setRemindersOpen(true) : undefined}
+          onReminder={isDesktopRuntime ? setReminderProduct : undefined}
           notificationConfigured={notificationConfigured} onOpenNotificationSettings={openNotificationSettings} />
       ) : (
       <>
