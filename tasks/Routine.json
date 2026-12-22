@@ -1,5 +1,35 @@
 {
   "option": {
+    "Bazaar_ReturnHome": {
+      "type": "switch",
+      "label": "$option.Bazaar_ReturnHome.label",
+      "description": "$option.Bazaar_ReturnHome.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_ClaimBazaarDaily": {
+              "custom_action_param": {
+                "return_home": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_ClaimBazaarDaily": {
+              "custom_action_param": {
+                "return_home": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "Mail_DeleteRead": {
       "type": "select",
       "label": "$option.Mail_DeleteRead.label",
@@ -688,6 +718,9 @@
         "petit_linux_gamescope",
         "petit_linux_portal",
         "petit_macos"
+      ],
+      "option": [
+        "Bazaar_ReturnHome"
       ]
     },
     {

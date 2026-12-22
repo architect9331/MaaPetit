@@ -592,6 +592,55 @@ def _claim_japanese_bazaar_card(runtime, hit) -> bool:
     )
 
 
+def _return_from_japanese_bazaar(runtime, is_in_bazaar) -> bool:
+    """Leave only the verified market HUD; require two consecutive home-island HUD frames."""
+    leave_roi = (730, 0, 150, 100)
+    home_roi = (1000, 0, 240, 100)
+    clicked = False
+    home_frames = 0
+    deadline = task_time.monotonic() + 45.0
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        frame = runtime.capture()
+        bazaar = is_in_bazaar(runtime, frame)
+        if runtime.stopped:
+            return False
+        if bazaar:
+            home_frames = 0
+            if not clicked:
+                hit = runtime.find_text("離れる", roi=leave_roi, frame=frame, exact=True)
+                if runtime.stopped:
+                    return False
+                if hit is not None:
+                    # Real 720p OCR boxes: (769, 62, 52, 19), (776, 63, 44, 15).
+                    # The text itself is outside the clickable door icon above it.
+                    x, y, w, h = map(int, hit.box)
+                    icon_x, icon_y = x + w // 2, y - 24
+                    if not (755 <= icon_x <= 835 and 48 <= y <= 82 and 20 <= w <= 85 and 8 <= h <= 35):
+                        runtime.log("離れるボタンの位置を確認できないため、クリックしません。")
+                        return False
+                    runtime.log("マーケットの離れるアイコンを選択します。")
+                    if not runtime.click(icon_x, icon_y, post_delay=0.8, hold_alt=True):
+                        return False
+                    clicked = True
+        else:
+            # The market has F5 マーケガイド; the island instead has L トレイル
+            # and K 惑星建設. A loading screen or other panel is never success.
+            trail = runtime.find_text("トレイル", roi=home_roi, frame=frame)
+            build = runtime.find_text("惑星建設", roi=home_roi, frame=frame)
+            if runtime.stopped:
+                return False
+            if clicked and trail is not None and build is not None:
+                home_frames += 1
+                if home_frames >= 2:
+                    runtime.log("自分の島に戻りました。")
+                    return True
+            else:
+                home_frames = 0
+        runtime.sleep(0.5)
+    runtime.log("帰島を確認できませんでした。追加のクリックは行いません。")
+    return False
+
+
 @agent_action("maapetit.claim_bazaar_daily")
 class ClaimBazaarDailyAction(CustomAction):
     """Claim completed 每日交游 rewards inside 星空街市 -> 街市导览."""
@@ -599,6 +648,8 @@ class ClaimBazaarDailyAction(CustomAction):
     def run(self, context, argv):
         from maapetit.agent.navigation.beacon_nav import is_in_bazaar, travel_to_bazaar
 
+        params = parse_custom_param(getattr(argv, "custom_action_param", None))
+        return_home = params.get("return_home", False) is True
         runtime = Runtime(context, allow_background=True)
         runtime.log("开始执行【星空街市 · 每日交游领奖】……")
 
@@ -688,6 +739,13 @@ class ClaimBazaarDailyAction(CustomAction):
         from maapetit.agent.telemetry import record_task_metrics
 
         record_task_metrics(claimed=claimed)
+        if return_home:
+            if not japanese:
+                runtime.log("自動帰島は日本語版のマーケット画面に対応しています。帰島操作を中止します。")
+                return False
+            if not _return_from_japanese_bazaar(runtime, is_in_bazaar):
+                runtime.log(f"報酬受取 {claimed} 件。帰島未確認のためタスクを中止します。")
+                return False
         extra = f"（{cap_info}）" if cap_info else ""
         runtime.log(f"【星空街市 · 每日交游领奖】完成：共领取 {claimed} 项奖励{extra}。")
         return True

@@ -216,6 +216,8 @@
   "option.GameKey_Backpack.label": "バッグキー",
   "option.GameKey_Backpack.case.e": "E（推奨）",
   "option.GameKey_Interact.label": "インタラクトキー",
+  "option.Bazaar_ReturnHome.label": "受取後に自動帰島（日本語ゲーム画面）",
+  "option.Bazaar_ReturnHome.description": "デイリー交流報酬の受取処理後、自分の島に戻ります。日本語ゲーム画面のみ対応。",
   "option.Mail_DeleteRead.label": "受取後に既読メールを削除",
   "option.Mail_DeleteRead.description": "標準では一括受取のみ行います。オンにすると受取後に「既読を削除」も実行します。",
   "option.Mail_DeleteRead.case.keep": "既読メールを残す（推奨）",

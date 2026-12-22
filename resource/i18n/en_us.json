@@ -225,6 +225,8 @@
   "option.GameKey_Backpack.label": "Backpack Key",
   "option.GameKey_Backpack.case.e": "E (Recommended)",
   "option.GameKey_Interact.label": "Interact Key",
+  "option.Bazaar_ReturnHome.label": "Return home after claiming (Japanese game UI)",
+  "option.Bazaar_ReturnHome.description": "Return to your own planet after Daily Social reward claims. Only supports the Japanese in-game UI.",
   "option.Mail_DeleteRead.label": "Delete Read Mail After Claiming",
   "option.Mail_DeleteRead.description": "By default only clicks Claim All to keep records; when enabled, also clicks Delete Read afterwards.",
   "option.Mail_DeleteRead.case.keep": "Keep read mail (Recommended)",

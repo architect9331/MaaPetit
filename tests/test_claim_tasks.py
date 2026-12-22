@@ -36,6 +36,43 @@ from maapetit.agent.claim_assist import (
 )
 
 
+class TestJapaneseBazaarReturnHome(unittest.TestCase):
+    def test_return_requires_verified_market_icon_and_two_home_frames(self):
+        rt = mock.Mock(stopped=False)
+        rt.capture.side_effect = ["market", "loading", "home", "home"]
+        rt.click.return_value = True
+        def find(label, *, frame, **kwargs):
+            if frame == "market" and label == "離れる":
+                return _FakeHit(label, (769, 62, 52, 19))
+            if frame == "home" and label in ("トレイル", "惑星建設"):
+                return _FakeHit(label, (1000, 30, 90, 20))
+            return None
+        rt.find_text.side_effect = find
+        with mock.patch.object(claim_tasks.task_time, "monotonic", side_effect=range(10)):
+            self.assertTrue(claim_tasks._return_from_japanese_bazaar(rt, lambda _r, f: f == "market"))
+        rt.click.assert_called_once_with(795, 38, post_delay=0.8, hold_alt=True)
+
+    def test_return_refuses_misplaced_label_and_does_not_retry(self):
+        rt = mock.Mock(stopped=False)
+        rt.find_text.return_value = _FakeHit("離れる", (500, 62, 52, 19))
+        with mock.patch.object(claim_tasks.task_time, "monotonic", side_effect=range(10)):
+            self.assertFalse(claim_tasks._return_from_japanese_bazaar(rt, lambda *_: True))
+        rt.click.assert_not_called()
+        rt.find_text.return_value = _FakeHit("離れる", (769, 62, 52, 19))
+        rt.click.return_value = True
+        with mock.patch.object(claim_tasks.task_time, "monotonic", side_effect=[0, 1, 2, 46]):
+            self.assertFalse(claim_tasks._return_from_japanese_bazaar(rt, lambda *_: True))
+        rt.click.assert_called_once()
+
+    def test_option_defaults_off(self):
+        import json
+        from pathlib import Path
+        data = json.loads((Path(__file__).resolve().parents[1] / "tasks/Routine.json").read_text(encoding="utf-8"))
+        option = data["option"]["Bazaar_ReturnHome"]
+        self.assertEqual(option["default_case"], "No")
+        self.assertFalse(next(c for c in option["cases"] if c["name"]=="No")["pipeline_override"]["MaaPetit_ClaimBazaarDaily"]["custom_action_param"]["return_home"])
+
+
 class TestJapaneseBazaar(unittest.TestCase):
     def test_reward_card_requires_completed_state(self):
         hit = _FakeHit("受け取る", (305, 554, 80, 20))

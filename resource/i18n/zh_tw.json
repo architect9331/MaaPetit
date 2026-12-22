@@ -225,6 +225,8 @@
   "option.GameKey_Backpack.label": "背包鍵",
   "option.GameKey_Backpack.case.e": "E（推薦）",
   "option.GameKey_Interact.label": "互動鍵",
+  "option.Bazaar_ReturnHome.label": "領獎後自動返回星球（日語遊戲介面）",
+  "option.Bazaar_ReturnHome.description": "每日交遊領獎後返回自己的星球。僅支援日語遊戲介面。",
   "option.Mail_DeleteRead.label": "領完後刪除已讀飛件",
   "option.Mail_DeleteRead.description": "預設僅點擊「領取全部」保留紀錄；開啟後會在領完後順帶點擊「刪除已讀」。",
   "option.Mail_DeleteRead.case.keep": "保留已讀飛件（推薦）",
