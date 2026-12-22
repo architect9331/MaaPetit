@@ -198,16 +198,6 @@ export function detectWindowRollover(
   };
 }
 
-export function getResetEndpointsForChannel(channel: AggregatorChannel): AggregatorEndpoint[] {
-  if (channel === 'vegetable_price') {
-    return ['vegetable_prices', 'vegetable_preset', 'vegetable_export'];
-  }
-  if (channel === 'shop') {
-    return ['shop_items'];
-  }
-  return [];
-}
-
 /** Extract safe (id, ownerToken) pairs from any creation mutation response shape. */
 export function extractOwnerEntriesFromMutationResponse(
   response: AggregatorMutateResponse<unknown>,
@@ -300,11 +290,6 @@ export function getItemAuthorName(item: AggregatorItem): string {
   const raw = item.author_name ?? item.authorName;
   return typeof raw === 'string' ? raw.trim() : '';
 }
-
-export const LOCAL_SEARCH_CHANNELS: readonly AggregatorChannel[] = [
-  'vegetable_price',
-  'featured_flower',
-] as const;
 
 export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
   return channel === 'vegetable_price' || channel === 'featured_flower';
