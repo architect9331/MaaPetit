@@ -109,6 +109,7 @@ def test_shop_switch_account_stops_before_any_game_input(tmp_path):
 
     with (
         patch.object(action, "app_root", return_value=tmp_path),
+        patch.object(ShopView, "capture"),
         patch.object(action, "shop_uid", return_value="100000002"),
         patch.object(action, "ocr_worker", return_value=nullcontext((Mock(), Mock()))),
         patch.object(
@@ -293,6 +294,7 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
     context.tasker.stopping = True
     with (
         patch.object(action, "app_root", return_value=tmp_path),
+        patch.object(ShopView, "capture"),
         patch.object(action, "shop_uid", return_value="100000002"),
         patch.object(action, "read_json", return_value=[{"name": "料理", "id": "料理"}]),
         patch.object(action, "filter_food"),

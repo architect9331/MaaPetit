@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import BrokenExecutor, Future
+from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -29,6 +30,7 @@ from maapetit.agent.glenn_food import (
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
 from maapetit.agent.image_ocr import ocr_worker
+from maapetit.agent.img_types import Frame
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts
@@ -80,13 +82,13 @@ def report(params: dict[str, Any], **details: object) -> None:
     write_json(path, {"request": params.get("request"), **details}, sync=False)
 
 
-def shop_uid(rt: ShopView, ready: Future[None]) -> str:
+def shop_uid(rt: ShopView, ready: Future[None], first: Frame) -> str:
     # The larger HUD ROI also catches the sort selector here. Read only the
     # labelled bottom strip, without repairing partial digits from local accounts.
     previous = None
-    for _ in range(3):
-        frame = rt.capture()
-        ready.result()
+    ready.result()
+    for attempt in range(3):
+        frame = first if attempt == 0 else rt.capture()
         hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
         uid = extract_uid_from_texts(
             h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
@@ -113,9 +115,14 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     require(names, "未加载菜谱")
     selecting = "sell" in params
     # Load the local models during the first controller capture.
-    with ocr_worker(root / "resource") as (worker, ready):
+    with ocr_worker(root / "resource") as (worker, ready), ExitStack() as stack:
         rt = ShopView(runtime, worker)
-        uid = shop_uid(rt, ready)
+        # Maa establishes the actual viewport. Start WGC while the recognition
+        # process loads its models, before requesting the second UID sample.
+        first = rt.capture()
+        rt.reader = stack.enter_context(frame_stream(runtime.controller, runtime.viewport.frame_size))
+        uid = shop_uid(rt, ready, first)
+        del first
         targets = {}
         if selecting:
             previous = read_json(path, {})
@@ -127,9 +134,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                 params.get("reserve", 0),
             )
 
-        with frame_stream(runtime.controller, runtime.viewport.frame_size) as reader:
-            rt.reader = reader
-            dishes, skipped = _scan(rt, params, targets, names)
+        dishes, skipped = _scan(rt, params, targets, names)
     runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
