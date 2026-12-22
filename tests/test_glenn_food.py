@@ -728,3 +728,17 @@ def test_tone_mapped_star_needs_gold_rim_as_well_as_cream_fill():
     assert badges(frame, slot) == (False, False)
     frame[64:68, 20:40] = (190, 220, 238)
     assert badges(frame, slot) == (False, True)
+
+
+@pytest.mark.parametrize(("paper", "rim"), [(228, 254), (213, 237)])
+def test_check_uses_rim_contrast_and_ignores_bright_dish(paper, rim):
+    import cv2
+
+    from maapetit.agent.glenn_food import checked
+
+    image = np.full((100, 100, 3), paper, dtype=np.uint8)
+    cell = Cell(50, 99, 31)
+    cv2.circle(image, (50, 50), 22, (255, 255, 255), -1)
+    assert not checked(image, cell)
+    cv2.circle(image, (50, 50), 32, (rim, rim, rim), 5)
+    assert checked(image, cell)

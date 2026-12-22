@@ -27,7 +27,7 @@ from maapetit.agent.glenn_sell_vision import (
     slot_visual_signature,
 )
 from maapetit.agent.image_ocr import ImageOCR, worker_ocr
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.task_control import task_time
 
 
@@ -187,11 +187,23 @@ def price_rows(rt: ImageOCR, frame: Frame, remaining: int = 14) -> list[list[Cel
     return rows
 
 
+def _rim_mask() -> MaskBool:
+    y, x = np.ogrid[-37:38, -37:38]
+    radius_sq = x * x + y * y
+    return (radius_sq >= 26**2) & (radius_sq <= 38**2)
+
+
+_RIM = _rim_mask()
+
+
 def checked(frame: Frame, cell: Cell) -> bool:
     # A selected serving has a bright circular border, outside the icon.
     x, y = cell.x, cell.y - 49
     patch = frame[y - 37 : y + 38, x - 37 : x + 38, 1]
-    return int(np.count_nonzero(patch > 247)) > 540
+    # Compare against the paper around this icon. HDR tone mapping can
+    # put even the brightest selected border below the SDR background.
+    paper = float(patch[:6, :6].mean())
+    return int(np.count_nonzero((patch > paper + 10) & _RIM)) > 540
 
 
 def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]], frame: Frame) -> None:
@@ -454,7 +466,9 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
         slots = [slot for row in rows[skip:] for slot in row]
         for i, slot in enumerate(slots):
             if cursor:
-                cursor.upcoming = slots[i + 1] if i + 1 < len(slots) else None
+                # Selected icons do not animate on hover. At a page boundary
+                # observe a released neighbour before clicking the cancel badge.
+                cursor.upcoming = slots[(i + 1) % len(slots)] if len(slots) > 1 else None
             yield index, slot
             index += 1
         if cursor:
@@ -600,8 +614,8 @@ def pick_servings(
 
             def dismiss() -> None:
                 closed = picker.close(confirm=False)
-                wait_for_hover(rt, closed, cursor.upcoming or slot)
                 if cursor.upcoming:
+                    wait_for_hover(rt, closed, cursor.upcoming)
                     cursor.released = closed
 
             return scan_prices(rt, frame, count, total, cursor, dismiss)
