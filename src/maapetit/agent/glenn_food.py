@@ -579,7 +579,9 @@ def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
     blue, green, red = cv2.split(badge)
     # The top center is inside the star. An ordinary gold tile also has a
     # cream background, but only outside its curved edge in the lower left.
-    cream = cv2.inRange(badge[:8, 6:16], (150, 212, 230), (230, 255, 255))
+    cream = cv2.inRange(
+        badge[:8, 6:16], np.array([150, 212, 230], dtype=np.uint8), np.array([230, 255, 255], dtype=np.uint8)
+    )
     rim = (cv2.subtract(red, blue) > 110) & (cv2.subtract(green, blue) > 65)
     perfect = cv2.countNonZero(cream) > 24 and np.count_nonzero(rim) > 60
     return cv2.countNonZero(buff) > 80, perfect

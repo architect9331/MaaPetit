@@ -13,7 +13,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Thread
-from typing import TYPE_CHECKING, BinaryIO
+from typing import IO, TYPE_CHECKING
 from uuid import uuid4
 
 import numpy as np
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 class ReadFrame:
     """One consumer. The producer only writes after receiving our next request."""
 
-    def __init__(self, send: BinaryIO, receive: BinaryIO, pixels: Frame):
+    def __init__(self, send: IO[bytes], receive: IO[bytes], pixels: Frame):
         self._send = send
         self._receive = receive
         self._pixels = pixels
@@ -39,7 +39,7 @@ class ReadFrame:
         self._request_since: float | None = None
 
     def guard(
-        self, process: subprocess.Popen, done: Event, timeout: float = 2.0
+        self, process: subprocess.Popen[bytes], done: Event, timeout: float = 2.0
     ) -> None:
         # Only guard a blocked pipe round trip. A slow OCR or idle controller
         # can legitimately go a long time without asking for a frame.

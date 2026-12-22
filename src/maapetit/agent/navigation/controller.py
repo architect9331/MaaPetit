@@ -95,7 +95,7 @@ def _send_mouse_events(user32, *events: MouseEvent) -> int:
     inputs = (MouseInput * len(events))(*(MouseInput(type=0, payload=InputPayload(mouse=e)) for e in events))
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(MouseInput), ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
-    return user32.SendInput(len(inputs), inputs, ctypes.sizeof(MouseInput))
+    return int(user32.SendInput(len(inputs), inputs, ctypes.sizeof(MouseInput)))
 
 
 def send_mouse(user32, flags, *, dx=0, dy=0, data=0) -> bool:
