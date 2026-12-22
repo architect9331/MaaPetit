@@ -73,7 +73,11 @@ def frame_stream(controller: Controller, target: tuple[int, int]) -> Generator[R
                 return
             if (frame.width, frame.height) == size:
                 # The mapped BGRA buffer is borrowed until the callback returns.
-                image = cv2.cvtColor(frame.frame_buffer, cv2.COLOR_BGRA2BGR)
+                # Downsample four-channel pixels before allocating an owned BGR copy.
+                pixels = frame.frame_buffer
+                if size != target:
+                    pixels = cv2.resize(pixels, target, interpolation=cv2.INTER_AREA)
+                image = cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
             ready.set()
 
         @capture.event
@@ -98,8 +102,6 @@ def frame_stream(controller: Controller, target: tuple[int, int]) -> Generator[R
             closed = True
             ready.set()
             return None
-        if size != target:
-            return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
         return image
 
     try:
