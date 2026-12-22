@@ -33,11 +33,11 @@ const COLLECTED_SOURCES: [&str; 2] = ["album", "manual"];
 /// Material categories that 万象收藏 covers. Forage and basic materials are not in it.
 const COLLECTED_CATEGORIES: [&str; 4] = ["aquatic", "coastal", "crop", "flower"];
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn cuisine_dir(root: &Path) -> PathBuf {
+pub(crate) fn cuisine_dir(root: &Path) -> PathBuf {
     root.join("config/cuisine")
 }
 
@@ -201,7 +201,7 @@ fn clean_inventory(value: &Value) -> Option<Value> {
     Some(inventory)
 }
 
-fn valid_material_id(id: &str) -> bool {
+pub(crate) fn valid_material_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -500,6 +500,21 @@ fn response(selected: &str, active: Option<&str>, keys: &[String], record: Value
     json!({ "selected_key": selected, "active_key": active, "accounts": accounts, "record": record })
 }
 
+/// Hold `config/cuisine/store.lock` (creating the folder) until the returned file is dropped.
+pub(crate) fn lock_store(root: &Path) -> Result<std::fs::File, String> {
+    let dir = cuisine_dir(root);
+    std::fs::create_dir_all(&dir).map_err(|_| "无法创建料理记录目录。")?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("store.lock"))
+        .map_err(|_| "无法打开料理记录锁文件。")?;
+    lock.lock().map_err(|_| "无法锁定料理记录。")?;
+    Ok(lock)
+}
+
 pub(crate) fn read_cuisine_record_in(
     root: &Path,
     account_key: Option<&str>,
@@ -535,16 +550,7 @@ pub(crate) fn update_cuisine_record_in(
         return Err("料理记录修改格式无效。".into());
     }
     let (selected, active) = select_key(root, account_key)?;
-    let dir = cuisine_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|_| "无法创建料理记录目录。")?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-        .map_err(|_| "无法打开料理记录锁文件。")?;
-    lock.lock().map_err(|_| "无法锁定料理记录。")?;
+    let _lock = lock_store(root)?;
 
     let path = record_path(root, &selected);
     let mut record = read_record(&path)?;

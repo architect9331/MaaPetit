@@ -4,11 +4,13 @@ import clsx from 'clsx';
 import { Check, Compass, Flame, Plus, Square } from 'lucide-react';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { ConfirmDialog } from './ConfirmDialog';
+import { IngredientGroupManager } from './IngredientGroupManager';
 import { AutoCookAddRecipe, AutoCookPlanList, AutoCookReserveList } from './CookingAutoCookPlanEditor';
 import type { CuisineInventory } from '@/services/cuisineRecordService';
 import { cuisineScanAvailable, startAutoCook, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { useAutoCookPlanStore, useExplorePlanStore } from '@/stores/cookingAutoCookPlanStore';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
+import { useIngredientGroups } from '@/hooks/useIngredientGroups';
 import { hasCuisineAlbumData, ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
 import { getRecipeStatus } from '@/utils/cuisineRecipeStatus';
 import {
@@ -230,7 +232,8 @@ export function CookingAutoCookPanel({
     value: String(stars),
     label: t(`cookingWorkbench.autoCookStars_${stars}`),
   }));
-  const limits: StockLimits = { maxQuality: plan.maxQuality, maxStars: plan.maxStars, reserve: plan.reserve };
+  const groups = useIngredientGroups();
+  const limits: StockLimits = { maxQuality: plan.maxQuality, maxStars: plan.maxStars, reserve: plan.reserve, groups };
 
   return (
     <section className="shrink-0 space-y-3" data-cooking-autocook={explore ? 'explore' : ''}>
@@ -278,6 +281,7 @@ export function CookingAutoCookPanel({
             triggerClassName="mp-control-sm"
           />
         </label>
+        <IngredientGroupManager />
         {plan.entries.length > 0 && (
           <button type="button" onClick={clear} className="mp-btn mp-btn-sm mp-btn-ghost mp-btn-destructive ml-auto">
             {t('cookingWorkbench.autoCookClear')}

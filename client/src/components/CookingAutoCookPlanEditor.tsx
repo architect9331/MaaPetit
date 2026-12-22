@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { SearchInput } from './ui/SearchInput';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { CookingSlotIngredients } from './CookingSlotIngredients';
 import { useProficiencyLabel } from './CookingRecipeStatus';
 import type { CuisineInventory } from '@/services/cuisineRecordService';
 import {
@@ -22,15 +23,19 @@ import {
   NO_STAR_LEVEL,
   addPlanEntry,
   addReserve,
+  chosenMaterials,
   estimateServings,
   explorable,
   materialShortages,
+  pickLevels,
+  pickStock,
   movePlanEntry,
   needsUnlock,
   recipeRounds,
   removePlanEntry,
   removeReserve,
   parseReserveCount,
+  resolveSlot,
   reserveLevels,
   reserveStars,
   reserveStock,
@@ -38,37 +43,40 @@ import {
   setPlanPortions,
   setReserveLevel,
   slotCandidates,
+  slotMaterials,
   isLegacyReserve,
   totalStock,
   usableStock,
   type AutoCookPlanEntry,
+  type SlotMaterials,
+  type SlotPick,
   type ReserveLevel,
   type ReserveValue,
   type StockLimits,
 } from '@/utils/cookingAutoCookPlan';
+import { useIngredientGroups } from '@/hooks/useIngredientGroups';
+import { useIngredientGroupStore } from '@/stores/ingredientGroupStore';
 import { cookingItems } from '@/utils/handbookCooking';
+import { listGroups } from '@/utils/ingredientGroups';
 import { localizedItemName } from '@/utils/handbook';
 import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel, type CuisineRecipe, type DishCategoryId } from '@/utils/cuisineRecipes';
 import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
 
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
 
+/** 解锁和熟练度。菜谱列表外的菜（什锦类）没有这两项，写「不适用」会被看成做不了，所以不写 */
+const hasStatus = (info: RecipeStatusInfo | undefined) => info !== undefined && info.status !== 'na';
+
 function StatusText({ info }: { info: RecipeStatusInfo | undefined }) {
   const { t } = useTranslation();
   const tierLabel = useProficiencyLabel();
-  if (!info) return null;
+  if (!info || !hasStatus(info)) return null;
   const text =
     info.status === 'unlocked'
       ? info.proficiency !== null
         ? tierLabel(info.proficiency)
         : t('cookingWorkbench.statusUnlocked')
-      : t(
-          info.status === 'locked'
-            ? 'cookingWorkbench.statusLocked'
-            : info.status === 'na'
-              ? 'cookingWorkbench.statusNotApplicable'
-              : 'cookingWorkbench.statusUnknown',
-        );
+      : t(info.status === 'locked' ? 'cookingWorkbench.statusLocked' : 'cookingWorkbench.statusUnknown');
   return <span className={clsx(info.status === 'locked' && 'text-warning')}>{text}</span>;
 }
 
@@ -217,10 +225,11 @@ export function AutoCookAddRecipe({
                     <HandbookItemIcon name={recipe.name} size={22} />
                     <span className="min-w-0 flex-1 truncate font-semibold text-text-primary">{getRecipeName(recipe)}</span>
                     <span className="shrink-0 text-caption text-text-secondary">
-                      <StatusText info={info} />
+                      {info?.status === 'na' ? !unlearned && getCategoryLabel(recipe.category) : <StatusText info={info} />}
                       {unlearned && (
-                        <span className="ml-1 text-warning">
-                          · {t(ask ? 'cookingWorkbench.autoCookUnlearned' : 'cookingWorkbench.autoCookUnlearnedSkip')}
+                        <span className={clsx('text-warning', hasStatus(info) && 'ml-1')}>
+                          {hasStatus(info) && '· '}
+                          {t(ask ? 'cookingWorkbench.autoCookUnlearned' : 'cookingWorkbench.autoCookUnlearnedSkip')}
                         </span>
                       )}
                     </span>
@@ -238,59 +247,65 @@ export function AutoCookAddRecipe({
 
 /**
  * 每个槽位用什么食材：默认交给游戏自动放（自由烹饪专属的菜由智能体选范围内最便宜的），
- * 也可以指定一种（按可用数量从多到少排）
+ * 也可以指定一种或几种（按可用数量从多到少排）
  */
-function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
+function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }: {
   recipe: CuisineRecipe;
   entry: AutoCookPlanEntry;
   inventory: CuisineInventory | null;
   limits: StockLimits;
-  onSet: (slot: number, material: string | null) => void;
+  onSet: (slot: number, material: SlotMaterials) => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
   const itemName = useItemName();
+  const custom = useIngredientGroupStore((state) => state.groups);
   const slots = slotCandidates(recipe);
   if (!slots.length) return null;
   const stock = (id: string) => usableStock(inventory, id, limits);
-  const shortages = inventory ? materialShortages(entry, stock) : [];
+  const stockOf = (pick: SlotPick) => pickStock(inventory, pick, limits);
+  const totalOf = (picks: readonly SlotPick[]) => picks.reduce((sum, pick) => sum + stockOf(pick), 0);
+  const allGroups = listGroups(custom);
+  const picks = slots.map((candidates, slot) => resolveSlot(entry.materials[slot], candidates, limits.groups) ?? []);
+  const shortages = inventory ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits), picks) : [];
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[54px] text-caption text-text-secondary">
       {slots.map((candidates, slot) => {
         const ingredient = recipe.ingredients[slot];
         const label = ingredient ? getSlotLabel(ingredient) : `${slot + 1}`;
-        const options = [
-          { value: '', label: t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto') },
-          ...[...candidates]
-            .sort((a, b) => stock(b) - stock(a))
-            .map((id) => {
-              const name = itemName(id);
-              return {
-                value: id,
-                label: inventory ? t('cookingWorkbench.autoCookMaterialStock', { name, count: stock(id) }) : name,
-              };
-            }),
-        ];
+        const options = [...candidates]
+          .sort((a, b) => stock(b) - stock(a))
+          .map((id) => ({ id, name: itemName(id), stock: inventory ? stock(id) : undefined }));
+        // 一种都放不进这一格的组不列
+        const groups = allGroups.flatMap(({ ref, name }) => {
+          const members = resolveSlot(ref, candidates, limits.groups);
+          return members ? [{ ref, name, count: members.length, stock: inventory ? totalOf(members) : undefined }] : [];
+        });
         return (
           <span key={slot} className="inline-flex items-center gap-1" data-autocook-slot={slot}>
             <span className="text-text-muted">{label}</span>
-            <SelectDropdown
-              value={entry.materials[slot] ?? ''}
+            <CookingSlotIngredients
+              value={chosenMaterials(entry.materials[slot])}
               options={options}
-              onChange={(value) => onSet(slot, value || null)}
+              groups={groups}
+              total={picks[slot].length ? { count: picks[slot].length, stock: inventory ? totalOf(picks[slot]) : undefined } : undefined}
+              autoLabel={t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto')}
+              onChange={(ids) => onSet(slot, slotMaterials(ids))}
               ariaLabel={t('cookingWorkbench.autoCookMaterial', { slot: label })}
               disabled={disabled}
-              triggerClassName="mp-control-sm"
-              minMenuWidth={200}
-              maxMenuHeight={300}
-              align="start"
             />
           </span>
         );
       })}
       {shortages.map((short) => (
-        <span key={short.id} className="basis-full text-warning" data-autocook-short={short.id}>
-          {t('cookingWorkbench.autoCookMaterialShort', { name: itemName(short.id), have: short.have, need: short.need })}
+        <span key={short.ids.join()} className="basis-full text-warning" data-autocook-short={short.ids.join()}>
+          {t('cookingWorkbench.autoCookMaterialShort', {
+            name: short.ids.length === 1
+              ? itemName(short.ids[0]) + (short.maxStars ? ` (${t(`cookingWorkbench.groupStars_${short.maxStars}`)})` : '')
+              : t('cookingWorkbench.autoCookMaterialGroup', { name: itemName(short.ids[0]), count: short.ids.length }),
+            have: short.have,
+            need: short.need,
+          })}
         </span>
       ))}
     </div>
@@ -330,8 +345,11 @@ export function AutoCookPlanList({
   const { t } = useTranslation();
   // The estimate only changes with the dishes, their chosen ingredients, the ranges and the record;
   // the option editor parses its value again on every render, so go by what they hold.
-  const dishesKey = entries.map((entry) => `${entry.recipe}:${entry.materials.join(',')}`).join('|');
-  const limitsKey = JSON.stringify([limits.maxQuality ?? null, limits.maxStars ?? null, limits.reserve ?? {}]);
+  const dishesKey = entries.map((entry) => `${entry.recipe}:${JSON.stringify(entry.materials)}`).join('|');
+  const limitsKey = JSON.stringify([
+    limits.maxQuality ?? null, limits.maxStars ?? null, limits.reserve ?? {},
+    [...(limits.groups ?? [])].filter(([ref]) => dishesKey.includes(ref)),
+  ]);
   const servingsByRecipe = useMemo(() => {
     const servings = new Map<string, number | null>();
     for (const entry of entries) {
@@ -367,7 +385,8 @@ export function AutoCookPlanList({
             <div className="min-w-[140px] flex-1">
               <div className="truncate text-body font-semibold text-text-primary">{getRecipeName(recipe)}</div>
               <div className="truncate text-caption text-text-secondary">
-                {getCategoryLabel(recipe.category)} · <StatusText info={info} />
+                {getCategoryLabel(recipe.category)}
+                {hasStatus(info) && <> · <StatusText info={info} /></>}
               </div>
             </div>
             {unlearned && (
@@ -430,7 +449,7 @@ export function AutoCookPlanList({
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
-            <SlotMaterials
+            <SlotIngredientRow
               recipe={recipe}
               entry={entry}
               inventory={inventory}
@@ -674,9 +693,14 @@ export function AutoCookReserveList({
 }) {
   const { t } = useTranslation();
   const itemName = useItemName();
+  const groups = useIngredientGroups();
   const candidates = useMemo(() => {
-    const chosen = new Set(entries.flatMap((entry) => entry.materials.filter((id): id is string => !!id)));
     const accepted = new Set<string>();
+    const chosen = new Set(entries.flatMap((entry) => {
+      const recipe = recipeById.get(entry.recipe);
+      const slots = recipe ? slotCandidates(recipe) : [];
+      return entry.materials.flatMap((value, slot) => (resolveSlot(value, slots[slot] ?? [], groups) ?? []).map(({ id }) => id));
+    }));
     for (const entry of entries) {
       const recipe = recipeById.get(entry.recipe);
       if (recipe) for (const slot of slotCandidates(recipe)) for (const id of slot) accepted.add(id);
@@ -684,7 +708,7 @@ export function AutoCookReserveList({
     return [...accepted]
       .filter((id) => cookingItems[id] && !(id in reserve))
       .sort((a, b) => Number(chosen.has(b)) - Number(chosen.has(a)) || totalStock(inventory, b) - totalStock(inventory, a));
-  }, [entries, reserve, inventory]);
+  }, [entries, reserve, inventory, groups]);
   const reserved = Object.keys(reserve).filter((id) => cookingItems[id]);
   if (!reserved.length && !candidates.length) {
     return emptyText ? <p className="text-xs text-text-secondary" data-autocook-reserve="empty">{emptyText}</p> : null;
