@@ -466,3 +466,31 @@ def test_tail_rebound_requires_exact_rows_and_only_allows_reading(tail, read_onl
     ):
         final = food.next_picker_page(view, (293, 399), tail, read_only=read_only)
     assert final == ("rebound" if read_only else "clamp")
+
+
+@pytest.mark.parametrize("title,energy", [("Fish Stew", "Strength +55"), ("鱼汤", "增加 55 力气")])
+def test_single_line_label_uses_known_title_and_strength(title, energy):
+    from maapetit.agent import glenn_food as food
+
+    frame = np.full((720, 1280, 3), 220, np.uint8)
+    view = Mock()
+    with patch.object(food, "recognize_line", side_effect=[[(title, 0.99)], [(energy, 0.99)]]):
+        assert food.read_label(view, frame, {food.normalize(title): "stew"}, False) == ("stew", 55)
+    view.ocr.assert_not_called()
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
+    from maapetit.agent import glenn_food as food
+
+    frame = np.full((720, 1280, 3), 220, np.uint8)
+    if wrapped:
+        frame[212:214, 700:742] = 35
+    view = Mock()
+    view.ocr.return_value = [
+        Mock(text="Mixed", box=(1, 20)), Mock(text="Soup", box=(1, 37)), Mock(text="Strength +80", box=(1, 100))
+    ]
+    names = {"soup": "short", "mixedsoup": "full"}
+    with patch.object(food, "recognize_line", side_effect=[[("Soup", 0.99)], [("Strength +60", 0.8)]]) as line:
+        assert food.read_label(view, frame, names, False) == ("full", 80)
+    assert line.call_count == (0 if wrapped else 2)

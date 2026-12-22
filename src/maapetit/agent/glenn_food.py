@@ -611,9 +611,30 @@ def pick_servings(
     return prices
 
 
-def read_details(
-    rt: ShopView, frame: Frame, slot: GridSlot, names: dict[str, str], opening: bool
-) -> tuple[str, int, int, int] | None:
+def fast_label(rt: ShopView, frame: Frame, names: dict[str, str]) -> tuple[str, int] | None:
+    # A wrapped title reaches above the single-line band. Never match just
+    # its second line to a shorter recipe.
+    if np.any(frame[207:216, 610:850, 2] < 150):
+        return None
+
+    def line(crop: Frame) -> str:
+        hits = recognize_line(rt.context, crop.copy())
+        return hits[0][0] if len(hits) == 1 and hits[0][1] >= 0.95 else ""
+
+    name = names.get(normalize(line(frame[211:243, 578:877])))
+    if not name:
+        return None
+    try:
+        return name, read_stamina(line(frame[282:311, 623:841]))
+    except Unreadable:
+        return None
+
+
+def read_label(
+    rt: ShopView, frame: Frame, names: dict[str, str], opening: bool
+) -> tuple[str, int] | None:
+    if not opening and (label_pair := fast_label(rt, frame, names)) is not None:
+        return label_pair
     hits = sorted(
         rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
     )
@@ -628,9 +649,19 @@ def read_details(
         if not name:
             return None
     stamina = read_stamina(" ".join(h.text for h in hits))
+    return name, stamina
+
+
+def read_details(
+    rt: ShopView, frame: Frame, slot: GridSlot, names: dict[str, str], opening: bool
+) -> tuple[str, int, int, int] | None:
+    label = read_label(rt, frame, names, opening)
+    if label is None:
+        return None
+    name, stamina = label
     count = read_selected_quantity(rt, frame, slot)
     if not count or count > 99 or not stamina:
-        raise Unreadable(f"{label} 数量或体力异常")
+        raise Unreadable(f"{name} 数量或体力异常")
     total = amount(rt, frame)
     return name, stamina, count, total
 
