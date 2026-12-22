@@ -5,7 +5,7 @@ import {
   resetLockedConfigSecrets as resetLockedConfigSecretsApi,
   saveConfig,
 } from '@/services/configService';
-import { makeLegacyChannelId, remapLegacyChannelIds } from '@/utils/lockedSecrets';
+import { remapLegacyChannelIds } from '@/utils/lockedSecrets';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -13,10 +13,10 @@ import {
   type CredentialStatus,
 } from '@/services/credentialService';
 import { applyTheme, resolveThemeMode } from '@/themes';
-import type { MirrorChyanSettings, MxuConfig, SavedTask } from '@/types/config';
+import type { ExternalNotificationConfig, MirrorChyanSettings, MxuConfig, SavedTask } from '@/types/config';
 import { defaultMirrorChyanSettings, normalizeAutoUpdateInterval } from '@/types/config';
 import type { OptionValue, ProjectInterface } from '@/types/interface';
-import { serializeExternalNotificationSettings } from '@/utils/notificationConfig';
+import { reconcileLegacyChannelSlots, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 import { preparePasswordOptionValues } from '@/utils/passwordOptionValues';
 import { loggers } from '@/utils/logger';
 import { shallow } from 'zustand/shallow';
@@ -220,11 +220,9 @@ export function createConfigPersistence(getState: AppStore['getState']) {
 
         // 同步托盘设置到后端（仅 Tauri 环境）
         const minimizeToTray = config.settings.minimizeToTray ?? false;
-        if (minimizeToTray) {
-          syncMinimizeToTray(minimizeToTray).catch((err) => {
-            loggers.app.error('同步托盘设置失败:', err);
-          });
-        }
+        syncMinimizeToTray(minimizeToTray).catch((err) => {
+          loggers.app.error('同步托盘设置失败:', err);
+        });
 
         // 同步 Windows HDR 画面兼容设置到后端原子配置（仅 Tauri 环境）
         const loadedHdrMode = normalizeHdrCaptureMode(config.settings.hdrCaptureMode);
@@ -400,6 +398,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             language: ba?.language ?? state.language,
             backgroundImage: ba?.backgroundImage ?? state.backgroundImage,
             backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
+            winterSnowEnabled: isWebUI ? ba?.winterSnowEnabled : state.winterSnowEnabled,
             backgroundBlur: ba?.backgroundBlur ?? state.backgroundBlur,
             confirmBeforeDelete: state.confirmBeforeDelete,
             interfaceMotionEnabled: state.interfaceMotionEnabled,
@@ -493,7 +492,10 @@ export function createConfigPersistence(getState: AppStore['getState']) {
     });
   }
 
-  async function drainConfigSaveQueue(): Promise<boolean> {
+  // Only the outgoing snapshot uses the new recipient until the host confirms it.
+  type Pairing = { draft: ExternalNotificationConfig; next: ExternalNotificationConfig };
+
+  async function drainConfigSaveQueue(pairing?: Pairing): Promise<boolean> {
     let lastSaved = true;
     let lastFailedSnapshot: string | null = null;
     while (true) {
@@ -503,19 +505,19 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         break;
       }
       const config = generateConfig();
-      const serialized = JSON.stringify(config);
-      // 上传快照里旧版无 id 渠道的数组下标就是落盘后的新下标；保存成功后据此重映射合成键。
-      // 只记录真正发生变化的映射，避免每次保存都写回相同的对象。
-      const uploadedChannels = config.settings.externalNotification?.configs ?? [];
-      const legacyIdRemap = new Map<string, string>();
-      for (const [index, channel] of uploadedChannels.entries()) {
-        if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
-        const original = makeLegacyChannelId(channel.legacyChannelIndex);
-        const nextId = makeLegacyChannelId(index);
-        if (nextId !== original) legacyIdRemap.set(original, nextId);
+      const pending = pairing;
+      pairing = undefined;
+      const beforePairing = pending && JSON.stringify(config);
+      if (pending) {
+        const { configs, delivery } = state.externalNotification;
+        config.settings.externalNotification = serializeExternalNotificationSettings({
+          delivery,
+          configs: configs.map(channel => channel === pending.draft ? pending.next : channel),
+        });
       }
-      const legacyIdRemapChanged = legacyIdRemap.size > 0;
-      if (serialized === _lastPersistedConfigJson) {
+      const serialized = JSON.stringify(config);
+      // Even identical re-pairings need a receipt. A previous response may have been lost.
+      if (!pending && serialized === _lastPersistedConfigJson) {
         break;
       }
       if (serialized === lastFailedSnapshot) {
@@ -543,7 +545,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             toast.error(i18n.t('config.lockedMixedKeyRejected'));
           }
           try {
-            if (!await reloadAfterSecretChange(generation, serialized)) return false;
+            if (!await reloadAfterSecretChange(generation, beforePairing ?? serialized)) return false;
             if (res.errorKind === 'staleDegradedView') {
               toast.info(i18n.t('config.staleDegradedViewReloaded'));
             }
@@ -563,10 +565,20 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         continue;
       }
       lastFailedSnapshot = null;
+      if (pending && generation === _configPersistenceGeneration) {
+        const latest = getState();
+        if (latest.externalNotification.configs.includes(pending.draft)) {
+          latest.updateExternalNotificationConfig(pending.draft.id, pending.next);
+        } else {
+          // A newer edit or deletion superseded this snapshot while it was in flight.
+          _queuedImmediateFlush = true;
+        }
+      }
       const exitedDegraded =
         res.lockedSecrets !== undefined &&
         ((hadLockedBeforeSave && res.lockedSecrets.length === 0) ||
           (hadStoreErrorBeforeSave && !res.storeError));
+      let persisted = serialized;
       if (res.lockedSecrets !== undefined && generation === _configPersistenceGeneration) {
         const latestState = getState();
         // 退出降级模式时等待重载成功后再清空锁定态，避免重载失败却误判已退出降级。
@@ -576,24 +588,17 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             storeError: res.storeError ?? null,
           });
         }
-        // 保存后磁盘数组顺序即新的运行期下标：按上传快照重映射旧版无 id 渠道的合成键，
-        // 否则删除前序渠道后下一次保存会按旧下标匹配，导致锁定状态/密文错位。
-        if (legacyIdRemapChanged) {
-          latestState.applyLegacyChannelIdRemap(legacyIdRemap);
-          // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
-          // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
-          for (const [index, channel] of uploadedChannels.entries()) {
-            if ('legacyChannelIndex' in channel) {
-              channel.legacyChannelIndex = index;
-            }
-          }
+        const remap = reconcileLegacyChannelSlots(
+          config.settings.externalNotification?.configs ?? [],
+          res.notificationChannelSlots,
+        );
+        if (remap.size) {
+          latestState.applyLegacyChannelIdRemap(remap);
+          persisted = JSON.stringify(config);
         }
       }
       if (generation === _configPersistenceGeneration) {
-        _lastPersistedConfigJson =
-          legacyIdRemapChanged && res.lockedSecrets !== undefined
-            ? JSON.stringify(config)
-            : serialized;
+        _lastPersistedConfigJson = persisted;
         if (exitedDegraded) {
           try {
             await reloadAfterSecretChange(generation, _lastPersistedConfigJson);
@@ -614,7 +619,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
 
   function persistConfigIfDirty(
     _state: AppState & { projectInterface: ProjectInterface },
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; pairing?: Pairing },
   ): Promise<boolean> {
     if (_activeConfigSave) {
       if (options?.immediate) {
@@ -622,7 +627,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       }
       return _activeConfigSave;
     }
-    const run = drainConfigSaveQueue().finally(() => {
+    const run = drainConfigSaveQueue(options?.pairing).finally(() => {
       if (_activeConfigSave === run) {
         _activeConfigSave = null;
         _queuedImmediateFlush = false;
@@ -630,6 +635,22 @@ export function createConfigPersistence(getState: AppStore['getState']) {
     });
     _activeConfigSave = run;
     return run;
+  }
+
+  async function commitPairedChannel(
+    draft: ExternalNotificationConfig,
+    next: ExternalNotificationConfig,
+    current: () => boolean,
+  ) {
+    while (_activeConfigSave) await _activeConfigSave;
+    const state = getState();
+    const { configs } = state.externalNotification;
+    if (!current() || !canPersistConfig(state) || state.lockedSecrets.length
+      || !draft.id || next.id !== draft.id || next.type !== draft.type
+      || !configs.includes(draft) || configs.filter(c => c.id === draft.id).length !== 1) return false;
+    await persistConfigIfDirty(state, { pairing: { draft, next } });
+    const latest = getState();
+    return !latest.lockedSecrets.length && latest.externalNotification.configs.includes(next);
   }
 
   // 防抖保存配置
@@ -685,6 +706,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             language: state.language,
             backgroundImage: state.backgroundImage,
             backgroundOpacity: state.backgroundOpacity,
+            winterSnowEnabled: state.winterSnowEnabled,
             backgroundBlur: state.backgroundBlur,
             customAccents: state.customAccents,
             windowSize: state.windowSize,
@@ -855,6 +877,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
   }
   return {
     createConfigPersistenceSlice,
+    commitPairedChannel,
     subscribe,
     hasPendingConfigSave,
     flushPendingConfig,

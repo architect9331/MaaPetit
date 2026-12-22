@@ -10,7 +10,7 @@ use crate::{
 use chrono::NaiveTime;
 use serde::de::IgnoredAny;
 use serde_json::{
-    json, Map, Value,
+    json, Value,
     Value::{Array, Null, Object},
 };
 use std::{collections::HashSet, io::Result as IoResult};
@@ -72,60 +72,8 @@ const TASK: &[&str] = &[
     "customName",
 ];
 
-/// A missing type denotes a select in ProjectInterface v2.
-fn option_view(def: &Value, value: &Value) -> Option<Value> {
-    let kind = def["type"].as_str().unwrap_or("select");
-    if value["type"] != kind {
-        return None;
-    }
-    let view = match kind {
-        "select" => select(value, &["type", "caseName"]),
-        "checkbox" => select(value, &["type", "caseNames"]),
-        "switch" => select(value, &["type", "value"]),
-        "input" | "hotkey" => {
-            let mut input = select(value, &["type"]);
-            let mut fields = Map::new();
-            for field in def["inputs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(def["hotkeys"].as_array().into_iter().flatten())
-            {
-                if field["password"] == true
-                    || matches!(
-                        field["input_type"].as_str(),
-                        Some("file" | "directory" | "folder")
-                    )
-                {
-                    continue;
-                }
-                if let Some(name) = field["name"].as_str() {
-                    if let Some(text) = value["values"][name].as_str() {
-                        fields.insert(name.to_owned(), json!(text));
-                    }
-                }
-            }
-            input["values"] = Object(fields);
-            input
-        }
-        _ => return None,
-    };
-    Some(view)
-}
-
-fn options(values: &Value, project: Option<&Value>) -> Value {
-    Object(
-        values
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, value)| {
-                let def = project?["option"].get(key)?;
-                Some((key.clone(), option_view(def, value)?))
-            })
-            .collect(),
-    )
-}
+mod access;
+use access::{merge_options, options};
 
 fn task_view(task: &Value, project: Option<&Value>) -> Value {
     let mut visible = select(task, TASK);
@@ -232,42 +180,10 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
     Ok(())
 }
 
-/// Preserve password, encrypted and path fields omitted from a client snapshot.
-fn merge_options(
-    target: &mut Value,
-    options: &Value,
-    project: Option<&Value>,
-) -> Result<(), CommitError> {
-    if !target.is_object() {
-        *target = json!({});
-    }
-    for (key, value) in options.as_object().into_iter().flatten() {
-        let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
-            continue;
-        };
-        let value = option_view(def, value).ok_or(Invalid("选项类型与项目声明不符"))?;
-        if let Some(fields) = value["values"].as_object() {
-            if !target[key].is_object() {
-                target[key] = json!({});
-            }
-            target[key]["type"] = value["type"].clone();
-            if !target[key]["values"].is_object() {
-                target[key]["values"] = json!({});
-            }
-            for (name, text) in fields {
-                target[key]["values"][name] = text.clone();
-            }
-        } else {
-            target[key] = value;
-        }
-    }
-    Ok(())
-}
-
 /// Normalize Bot command authorization keys before projecting or saving,
 /// preserving legacy `qqCommands` booleans and stripping non-boolean values.
 fn delivery_view(delivery: &Value) -> Value {
-    let mut view = select(delivery, DELIVERY);
+    let mut view = select(delivery, crate::channel_fields::DELIVERY_FIELDS);
     if view.get("botCommands").and_then(Value::as_bool).is_none() {
         // A malformed/null new key falls back to the legacy boolean instead of
         // leaving a non-boolean value in the browser projection.
@@ -295,7 +211,19 @@ fn notification_inputs<'a>(
     let mut ids = HashSet::new();
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
-    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+    let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
+    for (index, item) in items.iter().enumerate() {
+        // A placeholder carries no editable data. Only the checked host
+        // revision can supply its contents when the channels are merged.
+        if item.is_null() {
+            if !saved
+                .get(index)
+                .is_some_and(crate::future_channels::hidden_slot)
+            {
+                return Err(Invalid("无效的通知渠道占位"));
+            }
+            continue;
+        }
         let old = if let Some(slot) = item.get("legacyChannelIndex") {
             let index = slot
                 .as_u64()
@@ -333,10 +261,22 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     let mut channels = Vec::new();
     for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
         let policy = crate::channel_fields::stored(item).ok_or(Invalid("未知通知渠道"))?;
+        crate::channel_fields::validate(item).map_err(Invalid)?;
         let fields = policy.editable;
         let secret = policy.primary;
         let mut channel = select(item, &["id", "type"]);
-        if !item[secret].as_str().is_some_and(|v| !v.trim().is_empty()) && old["type"] == item["type"] {
+        let supplied = |key: &str| item[key].as_str().is_some_and(|s| !s.trim().is_empty());
+        if policy.replace_together && !(supplied(secret) && supplied("chatId")) {
+            // An incomplete browser draft may pause an existing destination, never
+            // redirect its stored token or erase its topic. Blank fields are a
+            // masked round trip and may accompany a switch-only change.
+            if fields.iter().any(|&key| supplied(key)) && item["enabled"] != false {
+                return Err(Invalid("请完整填写 Telegram 令牌和聊天 ID"));
+            }
+            if old["type"] == item["type"] {
+                channel = old.clone();
+            }
+        } else if !supplied(secret) && old["type"] == item["type"] {
             channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
@@ -384,25 +324,9 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     Ok(json!({"delivery": delivery,"configs":channels}))
 }
 
-/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
-const DELIVERY: &[&str] = &[
-    "enable",
-    "sendWhenComplete",
-    "sendWhenError",
-    "sendWhenStopped",
-    "sendOnRadiantCatch",
-    "radiantWhale",
-    "detailLevel",
-    "includeFishingStats",
-    "botCommands",
-    "botControl",
-];
-
 fn canonical_task_name(v: &Value) -> Option<&str> {
     match v.as_str() {
-        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
-            Some("start_game")
-        }
+        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => Some("start_game"),
         other => other,
     }
 }
@@ -453,7 +377,18 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| select(v, &["id", "type", "enabled", "format"]))
+                .enumerate()
+                .map(|(index, channel)| {
+                    if crate::future_channels::hidden_slot(channel) {
+                        return Null;
+                    }
+                    let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel.get("id").is_none() || channel["id"] == "" {
+                        visible["id"] = json!("");
+                        visible["legacyChannelIndex"] = json!(index);
+                    }
+                    visible
+                })
                 .collect();
             view["settings"]["externalNotification"] =
                 json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});
@@ -522,17 +457,44 @@ impl AppConfigState {
 
     /// Merge a complete ordered instance selection against exactly its base revision.
     pub fn apply_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
+        self.apply_web_with_access(change, true)
+    }
+
+    pub fn apply_web_with_access(
+        &self,
+        change: ConfigChange,
+        manage: bool,
+    ) -> Result<CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
         if change.revision != snapshot.revision {
             return Err(Conflict {
                 actual: snapshot.revision,
             });
         }
-        let incoming = &change.config;
+        let config = change.merge(&snapshot.value, self.interface(), manage)?;
+        let mut receipt = self.write_revision(change.revision, Replace(config))?;
+        receipt
+            .status
+            .locked_secrets
+            .retain(|e| !matches!(e.scope, ExternalNotification { .. }));
+        receipt.status.store_error = None;
+        Ok(receipt)
+    }
+}
+
+impl ConfigChange {
+    /// Validate the complete edit against the host snapshot before opening a write transaction.
+    fn merge(
+        &self,
+        previous_config: &Value,
+        project: Option<&Value>,
+        manage: bool,
+    ) -> Result<Value, CommitError> {
+        let incoming = &self.config;
         if !incoming["settings"].is_object() {
             return Err(Invalid("缺少设置"));
         }
-        let mut config = (*snapshot.value).clone();
+        let mut config = previous_config.clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
         // Older clients omit the clock setting. Keep the host's selection in that case.
@@ -556,7 +518,7 @@ impl AppConfigState {
         merge_options(
             &mut config["globalOptionValues"],
             &incoming["globalOptionValues"],
-            self.interface(),
+            project,
         )?;
         let mut instances = Vec::new();
         for selection in unique(&incoming["instances"])? {
@@ -571,8 +533,7 @@ impl AppConfigState {
             ] {
                 if let Some(name) = selection[key].as_str().filter(|s| !s.is_empty()) {
                     if instance[key] != name
-                        && !self
-                            .interface()
+                        && !project
                             .and_then(|p| p[scope].as_array())
                             .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
                     {
@@ -599,7 +560,7 @@ impl AppConfigState {
                             .as_str()
                             .and_then(|value| value.strip_prefix("registered:"))
                             .ok_or(Invalid("前置程序未在宿主登记"))?;
-                        let mut matching = snapshot.value["instances"]
+                        let mut matching = previous_config["instances"]
                             .as_array()
                             .into_iter()
                             .flatten()
@@ -639,8 +600,7 @@ impl AppConfigState {
                             .strip_prefix("__MXU_PRETASK__")
                             .map_or(("task", name), |n| ("pretask", n)),
                     };
-                    let declared = self
-                        .interface()
+                    let declared = project
                         .and_then(|p| p[scope].as_array())
                         .is_some_and(|defs| defs.iter().any(|def| def["name"] == entry));
                     if !declared || !task["taskName"].is_string() {
@@ -649,24 +609,17 @@ impl AppConfigState {
                     saved = json!({});
                 }
                 replace(&mut saved, task, TASK);
-                merge_options(
-                    &mut saved["optionValues"],
-                    &task["optionValues"],
-                    self.interface(),
-                )?;
+                merge_options(&mut saved["optionValues"], &task["optionValues"], project)?;
                 tasks.push(saved);
             }
             instance["tasks"] = Array(tasks);
             instances.push(instance);
         }
         config["instances"] = Array(instances);
-        let mut receipt = self.write_revision(change.revision, Replace(config))?;
-        receipt
-            .status
-            .locked_secrets
-            .retain(|e| !matches!(e.scope, ExternalNotification { .. }));
-        receipt.status.store_error = None;
-        Ok(receipt)
+        if !manage && !access::unchanged(previous_config, &config, project) {
+            return Err(Invalid("请在宿主或通过本机回环管理凭证"));
+        }
+        Ok(config)
     }
 }
 
@@ -693,7 +646,7 @@ mod tests {
     fn delivery_projection_keeps_bot_command_switch() {
         let delivery = select(
             &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
-            DELIVERY,
+            crate::channel_fields::DELIVERY_FIELDS,
         );
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
@@ -804,10 +757,7 @@ mod tests {
             json!({"botControl":"true"}),
         ] {
             let incoming = json!({"configs":[],"delivery":delivery});
-            assert!(matches!(
-                notifications(&saved, &incoming),
-                Err(Invalid(_))
-            ));
+            assert!(matches!(notifications(&saved, &incoming), Err(Invalid(_))));
         }
     }
 
@@ -826,7 +776,8 @@ mod tests {
 
     #[test]
     fn projection_falls_back_from_null_new_switch_to_legacy() {
-        let delivery = delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
+        let delivery =
+            delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
         assert!(delivery.get("botControl").is_none());
@@ -958,7 +909,10 @@ mod tests {
         );
         assert!(store.snapshot().value["instances"][0]["preActions"].is_null());
         assert!(store.snapshot().value["settings"]["devMode"].is_null());
-        read["settings"].as_object_mut().unwrap().remove("gameServer");
+        read["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gameServer");
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
@@ -998,6 +952,88 @@ mod tests {
     }
 
     #[test]
+    fn paired_qq_credentials_survive_web_save_and_reopen_without_web_disclosure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = AppConfigState::acquire(root, root).unwrap();
+        let mut config = store.web_config()["config"].take();
+        let channel = json!({
+            "id":"paired", "type":"qqBot", "enabled":false, "format":"markdown",
+            "appId":"123456789", "appSecret":"{{SECRET_77l4khkf}}", "userOpenid":"private-recipient"
+        });
+        config["settings"]["externalNotification"] = json!({"configs":[channel]});
+        store.apply_web(ConfigChange { _locks: None, revision: 0, config, change: None }).unwrap();
+        let sealed = store.snapshot();
+        assert!(!sealed.value.to_string().contains("pairing-fixture"));
+        assert!(sealed.value["settings"]["externalNotification"]["configs"][0]["appSecret"]
+            .as_str().unwrap().starts_with("enc:v2:"));
+        drop(store);
+
+        let reopened = AppConfigState::acquire(root, root).unwrap();
+        let browser = reopened.web_config();
+        assert_eq!(browser["config"]["settings"]["externalNotification"]["configs"][0],
+            json!({"type":"qqBot", "id":"paired", "enabled":false, "format":"markdown"}));
+        assert_eq!(reopened.desktop_config().unwrap()["config"]["settings"]["externalNotification"]["configs"][0], channel);
+    }
+
+    #[test]
+    fn telegram_incomplete_web_edits_pause_without_retargeting_or_blocking_other_settings() {
+        let saved = json!({"configs":[{"id":"tg","type":"telegram","enabled":true,
+            "botToken":"stored", "chatId":"-1234", "messageThreadId":"42"}]});
+        for field in ["chatId", "messageThreadId", "botToken"] {
+            let mut draft = json!({"delivery":{"sendWhenError":false},"configs":[
+                {"id":"tg","type":"telegram","enabled":false}
+            ]});
+            draft["configs"][0][field] = json!("123");
+            let next = notifications(&saved, &draft).unwrap();
+            let mut paused = saved["configs"][0].clone();
+            paused["enabled"] = json!(false);
+            assert_eq!(next["configs"][0], paused);
+            assert_eq!(next["delivery"]["sendWhenError"], false);
+        }
+    }
+
+    #[test]
+    fn scrubbing_a_plaintext_topic_pauses_the_restored_chat() {
+        for topic in [json!("123"), json!(123), Value::Null] {
+            let mut target = json!({"id":"tg","type":"telegram","enabled":true,
+                "botToken":"enc:v2:token", "chatId":"enc:v2:chat", "messageThreadId":topic});
+            crate::redact::strip_credential_fields(&mut target);
+            assert_eq!(target["enabled"], false);
+            assert!(target.get("messageThreadId").is_none());
+            assert_eq!(target["chatId"], "enc:v2:chat");
+        }
+    }
+
+    #[test]
+    fn telegram_web_view_and_backup_hide_destination_and_prevent_token_reuse() {
+        let root = temp_dir().join(format!("maapetit-tele-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"tg","type":"telegram","enabled":false,
+            "botToken":"synthetic-telegram-secret", "chatId":"-7654321", "messageThreadId":"42"}]});
+        let mut backup = json!({"settings":{"externalNotification":saved}});
+        let view = store.project_config(&backup);
+        crate::redact::strip_credential_fields(&mut backup);
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(edit["configs"], json!([{"id":"tg","type":"telegram","enabled":false}]));
+        assert_eq!(backup["settings"]["externalNotification"]["configs"], edit["configs"]);
+        assert_eq!(notifications(&saved, &edit).unwrap()["configs"], saved["configs"]);
+        for field in ["botToken", "chatId", "messageThreadId"] {
+            for invalid in [Value::Null, json!(42)] {
+                let mut broken = saved.clone();
+                broken["configs"][0][field] = invalid;
+                assert!(notifications(&saved, &broken).is_err());
+            }
+        }
+        edit["configs"][0]["chatId"] = json!("-12345");
+        edit["configs"][0]["enabled"] = json!(true);
+        assert!(notifications(&saved, &edit).is_err());
+        edit["configs"][0]["botToken"] = json!("new-token");
+        let replaced = notifications(&saved, &edit).unwrap();
+        assert!(replaced["configs"][0].get("messageThreadId").is_none());
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_hidden_and_preserved_on_web_edits() {
         let root = temp_dir().join(format!("maapetit-serverchan-{}", process_id()));
         let store = AppConfigState::open(&root, &root);
@@ -1005,7 +1041,8 @@ mod tests {
         let replacement = "scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1";
         assert_eq!(key.rsplit_once('-').unwrap().1.len(), 24);
         assert_eq!(replacement.rsplit_once('-').unwrap().1.len(), 24);
-        let saved = json!({"configs":[{"id":"scm","type":"serverChanMax","enabled":false,"sendKey":key}]});
+        let saved =
+            json!({"configs":[{"id":"scm","type":"serverChanMax","enabled":false,"sendKey":key}]});
         let view = store.project_config(&json!({"settings":{"externalNotification":saved}}));
         assert_eq!(
             view["settings"]["externalNotification"]["configs"][0],
@@ -1104,11 +1141,18 @@ mod tests {
 
     #[test]
     fn blank_web_credentials_preserve_only_the_original_channel() {
-        for (kind, key) in [("qqBot", "appSecret"), ("customWebhook", "url"), ("serverChanMax", "sendKey")] {
+        for (kind, key) in [
+            ("qqBot", "appSecret"),
+            ("customWebhook", "url"),
+            ("serverChanMax", "sendKey"),
+        ] {
             let saved = json!({"configs":[{"type":kind,"id":"a",(key):"private"}]});
             for blank in ["", "  "] {
                 let input = json!({"configs":[{"type":kind,"id":"a",(key):blank}]});
-                assert_eq!(notifications(&saved, &input).unwrap()["configs"][0][key], "private");
+                assert_eq!(
+                    notifications(&saved, &input).unwrap()["configs"][0][key],
+                    "private"
+                );
             }
             let mut backup = saved.clone();
             crate::redact::strip_credential_fields(&mut backup);

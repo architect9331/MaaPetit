@@ -461,6 +461,31 @@ mod multi_account_tests {
     }
 
     #[test]
+    fn telegram_protects_all_fields_and_never_falls_back_to_the_whole_chat_on_reset() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let project = "telegram-locked";
+        let channel = serde_json::json!({"id":"tg", "type":"telegram", "enabled":true,
+            "botToken":"123456:synthetic-telegram-sentinel", "chatId":"-987654321", "messageThreadId":"19"});
+        let mut stored = serde_json::json!({"settings":{"externalNotification":{"configs":[channel]}}});
+        transform_with_store(&owner, project, &mut stored, Operation::Seal).unwrap();
+        let saved = &stored["settings"]["externalNotification"]["configs"][0];
+        for field in ["botToken", "chatId", "messageThreadId"] {
+            assert!(saved[field].as_str().unwrap().starts_with("enc:v2:"));
+        }
+        let locked = open_lenient_with_store(&other, project, stored.clone());
+        assert_eq!(locked.locked_secrets.len(), 3);
+        let opened = open_lenient_with_store(&owner, project, stored.clone());
+        assert_eq!(opened.config["settings"]["externalNotification"]["configs"][0], channel);
+        stored["settings"]["externalNotification"]["configs"][0]["messageThreadId"] =
+            serde_json::json!("enc:v2:broken");
+        let reset = reset_locked_with_store(&owner, project, &mut stored);
+        let target = &reset.config["settings"]["externalNotification"]["configs"][0];
+        assert_eq!(target["enabled"], false);
+        assert_eq!(target["messageThreadId"], "");
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_locked_and_reset_disables_the_channel() {
         let store_a = MemStore::default();
         let store_b = MemStore::default();
@@ -546,6 +571,33 @@ mod multi_account_tests {
         let original = &stored["settings"]["externalNotification"]["configs"];
         assert_eq!(saved[0], original[1]);
         assert_eq!(saved[1], original[0]);
+    }
+
+    #[test]
+    fn hidden_future_channel_preserves_locked_legacy_slot() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let mut stored = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
+            "configs":[{"type":"future","url":"enc:v2:opaque"},
+                       {"id":"","type":"customWebhook","url":"https://example.invalid"}]
+        }}});
+        transform_with_store(&owner, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        let mut previous = stored.clone();
+        let mut slot = 1;
+        for _ in 0..2 {
+            let mut edit = serde_json::json!({"version":"1.0","settings":{"externalNotification":{
+                "configs":[{"id":"","legacyChannelIndex":slot,"type":"customWebhook","url":""}]
+            }}});
+            crate::future_channels::preserve(&previous, &mut edit).unwrap();
+            let result = seal_preserving_locked_with_store(
+                &other, "MaaPetit", &previous, edit, Operation::Seal, true,
+            ).unwrap();
+            assert_eq!(result.config, stored);
+            assert_eq!(result.status.locked_secrets.len(), 1);
+            assert!(!result.deleted_locked_secrets);
+            slot = crate::future_channels::visible_slots(&result.config).unwrap()[0];
+            previous = result.config;
+        }
     }
 
     #[test]

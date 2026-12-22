@@ -1,7 +1,7 @@
-"""Automated Glen Shop daily-caught fish selection action (MVP: never clicks sell confirm).
+"""Automated Glenn's Goods daily-caught fish selection action (MVP: never clicks sell confirm).
 
 Reads today's 06:00-UTC+8 game-day fishing ledger for the current account, scans the
-4-column Creatures (`生物`) inventory grid in Glen Shop's sell screen, selects eligible
+4-column Creatures (`生物`) inventory grid in Glenn's Goods sell screen, selects eligible
 slots, adjusts quantities to satisfy per-(species, star) reservations and optional daily
 quotas, and stops with items selected for manual review.
 """
@@ -79,7 +79,7 @@ SlotCategoryOutcome = Literal["aquatic", "non_aquatic", "unknown"]
 
 @dataclass(frozen=True)
 class GlenSellRunResult:
-    """Outcome of a single Glen Shop auto-selection run."""
+    """Outcome of a single Glenn's Goods auto-selection run."""
 
     succeeded: bool
     stop_reason: str
@@ -436,7 +436,7 @@ def run_glen_auto_select_daily_fish(
     *,
     root: Path | None = None,
 ) -> GlenSellRunResult:
-    """Execute the Glen Shop fish auto-selection loop (never clicks sell)."""
+    """Execute the Glenn's Goods fish auto-selection loop (never clicks sell)."""
     config = GlenSellConfig.from_params(params)
     frame = runtime.capture()
     if runtime.stopped:
@@ -584,7 +584,7 @@ def run_glen_auto_select_daily_fish(
 
 @agent_action("maapetit.glen_auto_select_daily_fish")
 class GlenAutoSelectDailyFishAction(CustomAction):
-    """Auto-select today's caught fish in Glen Shop without clicking the final sell button."""
+    """Auto-select today's caught fish in Glenn's Goods without clicking the final sell button."""
 
     def run(self, context, argv):
         params = parse_custom_param(getattr(argv, "custom_action_param", None), "格连自动勾选当日钓获鱼参数")

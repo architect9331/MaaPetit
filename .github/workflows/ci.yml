@@ -76,9 +76,13 @@ jobs:
             rust:
               - 'client/package.json'
               - 'client/src-tauri/**'
+              - 'tasks/**'
+              - 'resource/i18n/zh_cn.json'
+              - 'resource/i18n/en_us.json'
               - 'rust-toolchain.toml'
               - 'build/update-mirrors.json'
               - 'resource/data/diagnostic_images.json'
+              - 'src/maapetit/agent/no_catch_minutes.json'
               - 'client/src/data/aggregatorWikiIcons.json'
               - '.github/workflows/ci.yml'
             docs:

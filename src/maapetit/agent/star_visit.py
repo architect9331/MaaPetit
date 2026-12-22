@@ -13,7 +13,7 @@ from maapetit.agent.daily.runtime import Runtime, RESOURCE
 from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT, hud_point, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.mac.controller import MacController
-from maapetit.agent.ort_ctypes import create_ort_session
+from maapetit.agent.ort_ctypes import DmlCacheKey, _dml_enabled, create_ort_session, dml_cache_key
 from maapetit.agent.mac.star_clipboard import ClipboardNotice, MacTextClipboard
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.visit_status import has_visit_skip_prompt, star_visit_rejection, visit_status_text
@@ -161,7 +161,7 @@ def filled_cells(frame: Frame, paste: Point, visit: Point) -> int:
 
 
 @lru_cache(maxsize=1)
-def _local_ocr():
+def _local_ocr(_selection: DmlCacheKey):
     folder = RESOURCE / "model/ocr"
     keys = [""] + (folder / "keys.txt").read_text(encoding="utf8").splitlines() + [" "]
     return create_ort_session(
@@ -187,7 +187,7 @@ def _matches_target(cells: list[Frame], code: str) -> bool:
 def _read_label(line: Frame) -> str:
     """Recognize a single grayscale line locally, without logging private text."""
     try:
-        model, keys = _local_ocr()
+        model, keys = _local_ocr(dml_cache_key(_dml_enabled()))
         if model is None:
             return ""
         width = round(line.shape[1] * 48 / line.shape[0])
@@ -255,7 +255,7 @@ def _multiplayer_entry(rt: Runtime, frame: Frame, gray: Frame) -> Point | None:
 
 
 def open_panel(rt: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> Frame | None:
-    # Glen Shop's multiplayer path, but never select My Star Code or change access.
+    # Glenn's Goods multiplayer path, but never select My Star Code or change access.
     stage = 0
     escapes = 0
     for _ in range(13):

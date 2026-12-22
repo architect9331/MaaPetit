@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
 import { cookingDetails, cookingItems } from '@/utils/handbookCooking';
 import {
+  MATERIAL_PRICES,
+  getMaterialById,
+  isMaterialAllowedForAppliance,
+  type MaterialPriceEntry,
+} from '@/utils/materialPrices';
+import {
   AUTO_COOK_MAX_DISHES,
   AUTO_COOK_PLAN_KEY,
   autoCookParams,
@@ -18,7 +24,9 @@ import {
   reserveParam,
   reserveStock,
   sanitizeReserve,
+  parseReserveCount,
   setReserveKeep,
+  setReserveLevel,
   setReserveStars,
   totalStock,
   usableStock,
@@ -118,6 +126,9 @@ describe('auto-cook plan', () => {
       auto_max_batch: true,
       stop_when_daily_full: false,
     });
+    // Only the Auto-Explore tab says so: elsewhere the agent runs no entry to explore.
+    expect(autoCookParams(plan).explore).toBeUndefined();
+    expect(autoCookParams(plan, true).explore).toBe(true);
   });
 
   it('saves every change and keeps its own order', async () => {
@@ -320,6 +331,23 @@ describe('the reserve per star level', () => {
     expect(reserveStock(stock({ [fancy]: [0, 0, 4] }), fancy, undefined, { maxQuality: 'blue' })).toMatchObject({ usable: 0, qualityOut: true });
   });
 
+  it('reads a count, and inf or -1 as keeping all', () => {
+    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseReserveCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
+    // Typed over a count that is still in the box, too.
+    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseReserveCount)).toEqual(Array(8).fill('all'));
+    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseReserveCount)).toEqual(Array(8).fill(null));
+  });
+
+  it('closes a star level with all kept and opens it with a count, never closing the last one', () => {
+    // Saving 3★ leaves 1★ and 2★ usable.
+    expect(setReserveLevel({ 41002: { keep: { 1: 4 } } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [1, 2], keep: { 1: 4 } } });
+    expect(setReserveLevel({ 41002: { stars: [1, 2], keep: {} } }, '41002', 3, 6)).toEqual({ 41002: { stars: [1, 2, 3], keep: { 3: 6 } } });
+    // A usable level only changes its count: the default star levels still apply.
+    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 2, 2)).toEqual({ 41002: { keep: { 1: 2 } } });
+    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 'all', 2)).toEqual({ 41002: { stars: [2], keep: {} } });
+    expect(setReserveLevel({ 41002: { stars: [3], keep: {} } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [3], keep: {} } });
+  });
+
   it('switches an old-format row to per star level on the first change, without splitting the total', () => {
     const old = { 41002: 4, 41006: 2 };
     expect(setReserveKeep(old, '41002', 2, 3)).toEqual({ 41002: { keep: { 2: 3 } }, 41006: 2 });
@@ -384,5 +412,66 @@ describe('chosen ingredients and stock', () => {
     expect(materialShortages(entry, (id) => stock[id] ?? 0)).toEqual([{ id: 'a', have: 9, need: 10 }]);
     expect(materialShortages({ ...entry, portions: 0 }, (id) => stock[id] ?? 0)).toEqual([]);
     expect(materialShortages({ ...entry, materials: [null, null, null] }, () => 0)).toEqual([]);
+  });
+
+  it('aligns every recipe slot definition with its handbook slotCandidates at the exact same index', () => {
+    let checked = 0;
+    for (const dish of CUISINE_RECIPES) {
+      const candidateSlots = slotCandidates(dish);
+      if (candidateSlots.length === 0) continue;
+      checked += 1;
+      expect(candidateSlots, dish.name).toHaveLength(dish.ingredients.length);
+      candidateSlots.forEach((candidateIds, index) => {
+        const slot = dish.ingredients[index];
+        const known = candidateIds
+          .map((id) => getMaterialById(Number(id)))
+          .filter((entry): entry is MaterialPriceEntry => entry !== undefined);
+        expect(known.length, `${dish.name}[${index}]`).toBeGreaterThan(0);
+
+        const accepts = new Set(slot.accepts);
+        for (const material of known) {
+          const tags = material.cookingTags ?? [];
+          expect(
+            tags.some((tag) => accepts.has(tag)),
+            `${dish.name}[${index}] (${slot.label}) unexpected candidate ${material.name}`,
+          ).toBe(true);
+        }
+        for (const tag of slot.accepts) {
+          expect(
+            known.some((material) => material.cookingTags?.includes(tag)),
+            `${dish.name}[${index}] (${slot.label}) tag ${tag} unrepresented`,
+          ).toBe(true);
+        }
+
+        const qualities = new Set(known.map((material) => material.quality));
+        if (slot.quality === 'purple') {
+          expect([...qualities], `${dish.name}[${index}] purple quality`).toEqual([2]);
+        } else if (slot.quality === 'gold') {
+          expect([...qualities], `${dish.name}[${index}] gold quality`).toEqual([3]);
+        } else {
+          const hasLowQuality = MATERIAL_PRICES.some(
+            (material) =>
+              material.quality < 2 &&
+              isMaterialAllowedForAppliance(material, dish.appliance) &&
+              (material.cookingTags ?? []).some((tag) => accepts.has(tag)),
+          );
+          if (hasLowQuality) {
+            expect(Math.min(...qualities), `${dish.name}[${index}] normal quality`).toBeLessThan(2);
+          }
+        }
+      });
+    }
+    expect(checked).toBeGreaterThan(140);
+
+    expect(recipe('甜瓜珍色花茶').ingredients.map((s) => [s.label, s.quality])).toEqual([
+      ['甜瓜', 'normal'],
+      ['鲜花', 'purple'],
+      ['甜瓜', 'normal'],
+    ]);
+    expect(recipe('珍蔬麦饮').ingredients.map((s) => [s.label, s.quality])).toEqual([
+      ['小麦', 'normal'],
+      ['蔬菜类', 'purple'],
+      ['小麦', 'normal'],
+    ]);
   });
 });

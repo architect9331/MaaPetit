@@ -13,7 +13,7 @@ batch. The same ingredient has one stack per star level and quality; the stars s
 stack's upper left. The real cursor stays where it last clicked and can hide that badge.
 
 The list itself is the free-cooking list, so cells, rings and the minus badge reuse the
-inventory detectors (``cooking_inventory``, ``recipe_vision.minus_centers``).
+inventory detectors (``cooking_inventory``, ``cooking_ingredients.minus_centers``).
 """
 
 from __future__ import annotations
@@ -29,20 +29,16 @@ from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
-from maapetit.agent.recipe_inventory import INVENTORY_TABS
-from maapetit.agent.recipe_vision import SWATCHES, minus_centers, stack_stars
 
+from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars
 from .cooking_inventory import (
-    LIST_AREA,
+    FREE_LIST,
     MIN_THUMB_DRAG,
     RING_RADIUS,
-    TRACK_BOTTOM,
-    TRACK_TOP,
     TRACK_X,
-    VIEW_BOTTOM,
-    VIEW_TOP,
     CookingInventoryVision,
     DetectionFailed,
+    ListLayout,
     StaleBudget,
     cell_centers,
     identify,
@@ -159,22 +155,40 @@ class PopupBar:
     count: int | None
 
 
-def _bubble_count(ops: BasicOps, frame: Frame, box: tuple[int, int, int, int]) -> int | None:
+def _bubble_count(
+    ops: BasicOps,
+    frame: Frame,
+    box: tuple[int, int, int, int],
+    scales: tuple[float, float] = (1.0, 1.0),
+) -> int | None:
     """The number in a yellow bubble inside ``box`` (x0, y0, x1, y1)."""
+    sx = max(0.4, float(scales[0]))
+    sy = max(0.5, float(scales[1]))
     x0, y0, x1, y1 = box
-    band = frame[max(0, y0):y1, max(0, x0):x1]
+    bx0, by0 = max(0, x0), max(0, y0)
+    band = frame[by0:y1, bx0:x1]
     if band.size == 0:
         return None
     hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
     yellow = ((hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 170)).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(yellow)
+    min_area = round(100 * sx * sy)
+    max_w = round(90 * sx)
+    max_h = round(60 * sy)
+    in_x, in_y = round(6 * sx), round(2 * sy)
+    out_x, out_y = round(4 * sx), round(2 * sy)
+    min_roi_w, min_roi_h = max(4, round(8 * sx)), max(4, round(8 * sy))
+    trim_h = round(9 * sy)
+    width_scale = sy / sx
     for index in sorted(range(1, count), key=lambda i: -stats[i, cv2.CC_STAT_AREA])[:2]:
         bx, by, bw, bh, area = (int(v) for v in stats[index])
-        if area < 100 or bw > 90 or bh > 60:
+        if area < min_area or bw > max_w or bh > max_h:
             continue
-        for roi in ((x0 + bx + 6, y0 + by + 2, max(8, bw - 12), max(8, bh - 9)),
-                    (x0 + bx - 4, y0 + by - 2, bw + 8, bh + 4)):
-            for hit in ops.read(frame, roi, zoom=2.0, min_score=0.3):
+        for roi in (
+            (bx0 + bx + in_x, by0 + by + in_y, max(min_roi_w, bw - 2 * in_x), max(min_roi_h, bh - trim_h)),
+            (bx0 + bx - out_x, by0 + by - out_y, bw + 2 * out_x, bh + 2 * out_y),
+        ):
+            for hit in ops.read(frame, roi, zoom=2.0, width_scale=width_scale, min_score=0.3):
                 digits = "".join(ch for ch in unicodedata.normalize("NFKC", hit.text) if ch.isdecimal())
                 if digits and 1 <= int(digits) <= 99:
                     return int(digits)
@@ -258,6 +272,11 @@ class IngredientPicker:
         self._scaled: dict[tuple[str, float, float], list[_Template]] = {}
         self.pages = 0  # page turns and seeks so far, for the log
 
+
+    @property
+    def _list(self) -> ListLayout:
+        """Where the list sits now (the inventory vision's ``layout``; free cooking without one)."""
+        return self._inventory.layout if self._inventory is not None else FREE_LIST
     def names(self) -> tuple[str, ...]:
         """Every ingredient there is a picture of, for a slot whose candidates are not known."""
         return tuple(self._icons)
@@ -364,12 +383,13 @@ class IngredientPicker:
         taken from its badge instead (realtest 2026-12-20: 苹果 in a slot that takes it alone).
         A badge over a stack the list edge cuts adds nothing: its count is cut too."""
         panel = observation.panel()
-        every = cell_centers(panel)
+        layout = self._list
+        every = cell_centers(panel, layout)
         rings = [ring for ring in every if not ring[2]]
         for center in self._badged(panel):
             if any(abs(center[0] - x) <= 14 and abs(center[1] - y) <= 14 for _, (x, y), _ in every):
                 continue  # its ring was found, whole or cut
-            if center[1] - RING_RADIUS < VIEW_TOP or center[1] + RING_RADIUS > VIEW_BOTTOM:
+            if center[1] - RING_RADIUS < layout.view[0] or center[1] + RING_RADIUS > layout.view[1]:
                 continue  # the list edge cuts it
             rings.append((_ring_rank(panel, center), center, None))
         found = []
@@ -388,14 +408,14 @@ class IngredientPicker:
 
     def _badged(self, panel: Frame) -> list[tuple[int, int]]:
         """The centres of the stacks in use (under a minus badge), in panel coordinates."""
-        left, top, right, bottom = LIST_AREA
+        left, top, right, bottom = self._list.list_area
         return [(left + 20 + x + BADGE_TO_CELL[0], top + y + BADGE_TO_CELL[1])
                 for x, y in minus_centers(panel[top:bottom, left + 20:right + 1])]
 
     def badges(self, observation: Observation) -> list[tuple[tuple[int, int], tuple[int, int]]]:
         """(minus button, its stack's centre) for every stack in use, in frame coordinates."""
         panel = observation.panel()
-        left, top, right, bottom = LIST_AREA
+        left, top, right, bottom = self._list.list_area
         found = []
         for x, y in minus_centers(panel[top:bottom, left + 20:right + 1]):
             px, py = left + 20 + x, top + y
@@ -406,16 +426,41 @@ class IngredientPicker:
     def popup(self, observation: Observation) -> PopupBar | None:
         """The ``− n +`` bar of the stack just clicked: its "+" is a white cross on a dark disc."""
         frame = observation.frame
-        sx, sy = observation.scales
+        if frame.size == 0:
+            return None
+        sx = max(0.4, float(observation.scales[0]))
+        sy = max(0.5, float(observation.scales[1]))
         x0, y0, x1, y1 = POPUP_AREA
-        x0, x1 = round(x0 * sx), round(x1 * sx)
-        y0, y1 = round(360 + (y0 - 360) * sy), round(360 + (y1 - 360) * sy)
-        area = frame[y0:y1, x0:x1]
+        scaled = sx != 1.0 or sy != 1.0
+        if not scaled:
+            area = frame[y0:y1, x0:x1]
+        else:
+            fx0, fx1 = round(x0 * sx), round(x1 * sx)
+            fy0, fy1 = round(360 + (y0 - 360) * sy), round(360 + (y1 - 360) * sy)
+            if frame[max(0, fy0):fy1, max(0, fx0):fx1].size == 0:
+                return None
+            # Restore POPUP_AREA to reference geometry the same way Observation.panel() does.
+            area_to_frame = np.array(
+                [[sx, 0.0, x0 * sx], [0.0, sy, 360.0 + (y0 - 360.0) * sy]],
+                dtype=np.float32,
+            )
+            area = cv2.warpAffine(
+                frame,
+                area_to_frame,
+                (x1 - x0, y1 - y0),
+                flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
         if area.size == 0:
             return None
         hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
         white = ((hsv[..., 1] <= 60) & (hsv[..., 2] >= 225)).astype(np.uint8)
         count, _, stats, centroids = cv2.connectedComponentsWithStats(white)
+        ring_x = max(1, round(16 * sx))
+        ring_y = max(1, round(16 * sy))
+        pad_x = round(10 * sx)
+        bubble_top = round(46 * sy)
+        bubble_bottom = round(6 * sy)
         for index in range(1, count):
             bx, by, bw, bh, area_px = (int(v) for v in stats[index])
             if not (12 <= bw <= 26 and 12 <= bh <= 26 and abs(bw - bh) <= 5):
@@ -427,13 +472,21 @@ class IngredientPicker:
             patch = white[by:by + bh, bx:bx + bw]
             if patch[bh // 2, :].mean() < 0.7 or patch[:, bw // 2].mean() < 0.7 or patch[:3, :3].mean() > 0.3:
                 continue
-            px, py = x0 + int(centroids[index][0]), y0 + int(centroids[index][1])
+            if not scaled:
+                px, py = x0 + int(centroids[index][0]), y0 + int(centroids[index][1])
+            else:
+                px, py = observation.panel_point(x0 + float(centroids[index][0]), y0 + float(centroids[index][1]))
             # The disc around it is dark.
-            ring = frame[max(0, py - 16):py + 17, max(0, px - 16):px + 17]
+            ring = frame[max(0, py - ring_y):py + ring_y + 1, max(0, px - ring_x):px + ring_x + 1]
             if ring.size == 0 or float(np.median(cv2.cvtColor(ring, cv2.COLOR_BGR2HSV)[..., 2])) > 160:
                 continue
             minus = (px - round(POPUP_SPAN * sx), py)
-            bubble = _bubble_count(self._ops, frame, (minus[0] - 10, py - 46, px - 10, py - 6))
+            bubble = _bubble_count(
+                self._ops,
+                frame,
+                (minus[0] - pad_x, py - bubble_top, px - pad_x, py - bubble_bottom),
+                scales=(sx, sy),
+            )
             return PopupBar(minus, (px, py), bubble)
         return None
 
@@ -474,7 +527,7 @@ class IngredientPicker:
 
     def at_top(self, observation: Observation) -> bool:
         thumb = self.thumb(observation)
-        return thumb is None or thumb[0] <= TRACK_TOP
+        return thumb is None or thumb[0] <= self._list.track[0]
 
     def scroll(self, observation: Observation, *, upward: bool = False) -> Observation | None:
         """One page of the slot list (``CookingInventoryVision.scroll``), tried in
@@ -498,17 +551,18 @@ class IngredientPicker:
             if thumb is None:
                 return observation
             lo, hi = thumb
-            target = top - SEEK_MARGIN - before * thumb_step(hi - lo + 1)
-            target = max(TRACK_TOP, min(target, TRACK_BOTTOM - (hi - lo)))
+            track_top, track_bottom = self._list.track
+            target = top - SEEK_MARGIN - before * thumb_step(hi - lo + 1, self._list)
+            target = max(track_top, min(target, track_bottom - (hi - lo)))
             mid = (lo + hi) // 2
             if target >= lo:
                 if target - lo < MIN_THUMB_DRAG:
                     return observation
                 end = mid + target - lo
-            elif target <= TRACK_TOP:
-                if lo <= TRACK_TOP:
+            elif target <= track_top:
+                if lo <= track_top:
                     return observation
-                end = TRACK_TOP - 5  # past the top, as ``scroll`` goes up: the thumb stops there
+                end = track_top - 5  # past the top, as ``scroll`` goes up: the thumb stops there
             else:
                 end = mid - max(lo - target, MIN_THUMB_DRAG)
             command = self._ops.drag(observation.panel_point(TRACK_X, mid), observation.panel_point(TRACK_X, end),
@@ -524,7 +578,7 @@ class IngredientPicker:
     def _layout(self, observation: Observation) -> tuple[object, ...]:
         """Where the list stands on a picture: its scroll thumb and its rings."""
         panel = observation.panel()
-        return self._inventory.thumb(observation), tuple(center for _, center, _ in cell_centers(panel))
+        return self._inventory.thumb(observation), tuple(center for _, center, _ in cell_centers(panel, self._list))
 
     def settled(self, observation: Observation) -> Observation:
         """The list once it holds still: a picture on which the thumb and the rings stand where the

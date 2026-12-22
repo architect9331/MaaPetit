@@ -713,6 +713,8 @@ impl TaskGroup {
             return Err((reservation, err));
         }
         let pi_envs = request.pi_envs.get_or_insert_with(Default::default);
+        // Override any inherited value even when desktop diagnostics are off.
+        pi_envs.insert("PI_MAAPETIT_ISLAND_TIMING".into(), u8::from(crate::island_trace::enabled()).to_string());
         pi_envs.insert("PI_MAAPETIT_ACCOUNT_REF_KEY".into(), reservation.harvest.account_key());
         pi_envs.insert(
             "PI_MAAPETIT_RUN_PLAN".into(),
@@ -796,7 +798,7 @@ impl TaskGroup {
                 return None;
             }
             let detail = tasker.get_task_detail(event.task).ok()??;
-            let scene = crate::FishingScene::running(&detail)?;
+            let scene = crate::no_catch::running(&detail)?;
             if !owned()
                 || !matches!(latest.has_changed(), Ok(false))
                 || *latest.borrow() != Some(event)

@@ -8,9 +8,9 @@ Ported from the stable edition at e13f8338:
 - ``recipe_vision.inventory``: cell finding, split from identification so that
   cells we cannot name are still counted and reported.
 
-Icon identification, star and digit checks call the stable edition's pure
-functions (``IngredientAtlas.identify``, ``stack_stars``, ``quantity_has_digit``,
-``stack_count``, ``minus_centers``) directly.
+Icon identification, star and digit checks are the pure functions of ``cooking_ingredients``
+(``IngredientAtlas.identify``, ``stack_stars``, ``quantity_has_digit``, ``stack_count``,
+``minus_centers``).
 
 Every input here is aimed from an observation and names it (``basis``). When L1 refuses one as
 stale, the action looks again and decides from the new picture (``StaleBudget``).
@@ -33,10 +33,18 @@ from maapetit.agent.img_types import Frame
 
 from maapetit.agent.next.l1 import BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
-from maapetit.agent.recipe_inventory import category_index, stack_count
-from maapetit.agent.recipe_vision import SWATCHES, IngredientAtlas, minus_centers, quantity_has_digit, stack_stars
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking_ingredients import (
+    INVENTORY_TABS,
+    SWATCHES,
+    IngredientAtlas,
+    category_index,
+    minus_centers,
+    quantity_has_digit,
+    stack_count,
+    stack_stars,
+)
 from .cooking_resources import IngredientPictures
 
 # Free cooking: the list area, its scroll track and the category strip (720p panel coordinates).
@@ -45,9 +53,13 @@ TRACK_X = 385
 TRACK_TOP, TRACK_BOTTOM = 140, 616
 CLIP_BOTTOM = TRACK_BOTTOM - 16  # a ring reaching below this line is cut by the list's lower edge
 STRIP_TOP, STRIP_BOTTOM, STRIP_FIRST, STRIP_STEP = 133, 596, 180, 65
+STRIP_REACH = 10  # how far past the strip's edges a selected box may reach
+STRIP_ARROW_MARGIN, STRIP_EDGE_MARGIN = 20, 12  # a category this near an arrow, or the strip's plain edge, is out of view
 CATEGORY_ROI = (99, 111, 145, 29)
 MODE_ROI = (65, 654, 153, 44)  # bottom-left button text, HUD anchored
 CATALOG_ROI = (1038, 12, 115, 35)  # 烹饪能力, top right, HUD anchored
+EXPLORE_ROI = (128, 14, 96, 28)  # 探索菜肴 over the dish name on the 探索菜肴 page, top left
+EXPLORE_BACK = (1220, 39)  # the back arrow of the 探索菜肴 page, top right (x HUD anchored)
 TOGGLE_POINT = (36, 34)  # x, distance from the bottom edge
 ALL_CATEGORY = "全部"
 GIANT_WORDS = ("巨型", "巨大", "特大")
@@ -73,6 +85,69 @@ WHOLE_SPAN = VIEW_BOTTOM - VIEW_TOP - 2 * RING_RADIUS
 MAX_PAGE_SHIFT = WHOLE_SPAN - ROW_PITCH
 PAGE_SHIFT = MAX_PAGE_SHIFT - ROW_PITCH / 2
 MIN_THUMB_DRAG = 10  # thumb px: shorter drags may not register
+
+
+@dataclass(frozen=True)
+class ListLayout:
+    """Where the stack list sits. Free cooking and the cooking screen's slot lists share one
+    place (the constants above); the 探索菜肴 page draws the same list with its top ``top`` px
+    lower, the band it shows ending ``bottom`` px lower and the scroll track ``track_end`` px
+    lower; ``scan_bottom`` is where the thumb search stops and ``strip_end`` how much lower the
+    category strip's down arrow sits (screenshots of 2026-12-20: the columns, the row pitch and
+    the track column stay; the whole left side moves down, and the strip shows six categories
+    and its arrow at 636 where free cooking shows seven and the arrow at 596)."""
+
+    top: int = 0
+    bottom: int = 0
+    track_end: int = 0
+    scan_bottom: int = 657
+    strip_end: int = 0
+
+    @property
+    def list_area(self) -> tuple[int, int, int, int]:
+        left, top, right, bottom = LIST_AREA
+        return left, top + self.top, right, bottom + self.bottom
+
+    @property
+    def view(self) -> tuple[int, int]:
+        return VIEW_TOP + self.top, VIEW_BOTTOM + self.bottom
+
+    @property
+    def track(self) -> tuple[int, int]:
+        return TRACK_TOP + self.top, TRACK_BOTTOM + self.track_end
+
+    @property
+    def clip_bottom(self) -> int:
+        return CLIP_BOTTOM + self.bottom
+
+    @property
+    def strip(self) -> tuple[int, int, int]:
+        """The category strip's top, bottom and first category centre."""
+        return STRIP_TOP + self.top, STRIP_BOTTOM + self.strip_end, STRIP_FIRST + self.top
+
+    @property
+    def category_roi(self) -> tuple[int, int, int, int]:
+        x, y, w, h = CATEGORY_ROI
+        return x, y + self.top, w, h
+
+    @property
+    def scroll_view(self) -> float:
+        """Content one thumb length moves: ``SCROLL_VIEW`` for the band free cooking shows."""
+        top, bottom = self.view
+        return SCROLL_VIEW * (bottom - top) / (VIEW_BOTTOM - VIEW_TOP)
+
+    @property
+    def max_page_shift(self) -> float:
+        top, bottom = self.view
+        return bottom - top - 2 * RING_RADIUS - ROW_PITCH
+
+    @property
+    def page_shift(self) -> float:
+        return self.max_page_shift - ROW_PITCH / 2
+
+
+FREE_LIST = ListLayout()
+EXPLORE_LIST = ListLayout(70, 46, 39, 662, 40)
 # The most units one stack shows. The recorded lists have many stacks at 99 (several
 # ingredients) and none above; one unit shows no number at all, so a count drawn on a stack
 # is 2 to 99 without a leading zero.
@@ -89,14 +164,15 @@ def shown_count(text: str) -> int | None:
     return None
 
 
-def thumb_step(length: int) -> int:
+def thumb_step(length: int, layout: ListLayout = FREE_LIST) -> int:
     """How far to drag a thumb ``length`` px long for one page down.
 
     Aims at ``PAGE_SHIFT`` and drags at least ``MIN_THUMB_DRAG``, but never so far that the
     content could move more than ``MAX_PAGE_SHIFT`` with the thumb read a pixel off: a short
     thumb (a long list) moves a lot of content per pixel."""
-    aim = max(MIN_THUMB_DRAG, round(PAGE_SHIFT * length / SCROLL_VIEW))
-    return max(1, min(aim, math.floor(MAX_PAGE_SHIFT * length / SCROLL_VIEW) - 1))
+    view = layout.scroll_view
+    aim = max(MIN_THUMB_DRAG, round(layout.page_shift * length / view))
+    return max(1, min(aim, math.floor(layout.max_page_shift * length / view) - 1))
 
 
 class DetectionFailed(RuntimeError):
@@ -147,24 +223,27 @@ def _mask(image: Frame, low, high) -> Frame:
     return cv2.inRange(image, np.asarray(low, dtype=np.uint8), np.asarray(high, dtype=np.uint8))
 
 
-def inventory_thumb(panel: Frame) -> tuple[int, int] | None:
+def inventory_thumb(panel: Frame, layout: ListLayout = FREE_LIST) -> tuple[int, int] | None:
     """The list's scroll thumb as (top, bottom), or None when no thumb is visible."""
-    column = panel[135:657, TRACK_X, :3].astype(np.int16)
+    top, bottom = layout.list_area[1] - 1, layout.scan_bottom
+    column = panel[top:bottom, TRACK_X, :3].astype(np.int16)
     target = np.array([184, 207, 212], dtype=np.int16)
     rows = np.flatnonzero(np.max(np.abs(column - target), axis=1) <= 9)
     if len(rows) >= 12 and rows[-1] - rows[0] < len(rows) + 8:
-        return int(rows[0]) + 135, int(rows[-1]) + 135
+        return int(rows[0]) + top, int(rows[-1]) + top
     return None
 
 
-def has_empty_track(panel: Frame) -> bool:
-    track = panel[216:624, TRACK_X, :3].astype(np.int16)
+def has_empty_track(panel: Frame, layout: ListLayout = FREE_LIST) -> bool:
+    track_top, track_bottom = layout.track
+    track = panel[track_top + 76:track_bottom + 8, TRACK_X, :3].astype(np.int16)
     return np.count_nonzero(np.max(np.abs(track - TRACK_COLOR), axis=1) <= 3) > 80
 
 
-def track_absent(panel: Frame) -> bool:
+def track_absent(panel: Frame, layout: ListLayout = FREE_LIST) -> bool:
     """No scroll track and no thumb anywhere in the track column: a list that fits one screen."""
-    column = panel[TRACK_TOP - 5:TRACK_BOTTOM + 1, TRACK_X, :3].astype(np.int16)
+    track_top, track_bottom = layout.track
+    column = panel[track_top - 5:track_bottom + 1, TRACK_X, :3].astype(np.int16)
     track = np.max(np.abs(column - TRACK_COLOR), axis=1) <= 3
     thumb = np.max(np.abs(column - THUMB_COLOR), axis=1) <= 9
     return int(np.count_nonzero(track | thumb)) < 6
@@ -193,39 +272,84 @@ def grid_row(y: float, reference: float) -> int | None:
     return round(rows) if abs(rows - round(rows)) <= 0.3 else None
 
 
-def strip_position(panel: Frame, current: int | None, target: int) -> tuple[int, bool] | None:
+def strip_icons(panel: Frame, layout: ListLayout = FREE_LIST) -> list[int]:
+    """Centres of the category icons drawn on the strip, top to bottom.
+
+    Every icon stands out from the cream list background; a run of such rows at least 12 px tall
+    is one icon. The 探索菜肴 page of 2026-12-20 16:21 showed seven of the eight categories
+    (水果类 to 其他, 全部 scrolled out above) at 222, 286, ... 610 and no arrows."""
+    strip_top, strip_bottom, _ = layout.strip
+    top = max(0, strip_top - 40)
+    band = panel[top:strip_bottom, 45:85].astype(np.int16)
+    differs = np.abs(band - np.array(LIST_BACKGROUND, np.int16)).max(axis=2) > 45
+    rows = (differs.sum(axis=1) > 4).tolist() + [False]
+    centres: list[int] = []
+    start = None
+    for y, on in enumerate(rows):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            if y - start >= 12:
+                centres.append(top + (start + y - 1) // 2)
+            start = None
+    return centres
+
+
+def strip_position(panel: Frame, current: int | None, target: int,
+                   layout: ListLayout = FREE_LIST) -> tuple[int, bool] | None:
     """Return (y, is_arrow) on the category strip, in panel coordinates (``tab_position``, free mode)."""
+    strip_top, strip_bottom, strip_first = layout.strip
 
     def arrow(y: int) -> bool:
         hsv = cv2.cvtColor(panel[y - 8:y + 8, 56:76], cv2.COLOR_BGR2HSV)
         return cv2.countNonZero(_mask(hsv, (15, 32, 215), (42, 255, 255))) >= 90
 
-    up, down = arrow(STRIP_TOP), arrow(STRIP_BOTTOM)
-    first = STRIP_FIRST
+    up, down = arrow(strip_top), arrow(strip_bottom)
+    first = strip_first
     if up and not down:
-        first = STRIP_BOTTOM - 29 - 7 * STRIP_STEP
+        first = strip_bottom - 29 - 7 * STRIP_STEP
+    selected = False
     if current is not None:
-        mask = _mask(panel[STRIP_TOP:STRIP_BOTTOM, 33:95], (0, 30, 55), (75, 94, 123))
+        # The selected box of a category at the strip's edge reaches a little past it (the
+        # 探索菜肴 page draws 水果类 at 222, its box from 198, with the strip from 203).
+        top = max(0, strip_top - STRIP_REACH)
+        mask = _mask(panel[top:strip_bottom + STRIP_REACH, 33:95], (0, 30, 55), (75, 94, 123))
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             x, y, w, h = cv2.boundingRect(contour)
             if 44 <= w <= 55 and 44 <= h <= 55 and abs(x + w // 2 - 31) <= 4:
-                first = STRIP_TOP + y + h // 2 - current * STRIP_STEP
+                first = top + y + h // 2 - current * STRIP_STEP
+                selected = True
                 break
+    if not selected and not up and not down and current in (0, len(INVENTORY_TABS) - 1):
+        # The strip scrolls without arrows and the selected category is out of view. With one
+        # category hidden that can only mean the strip sits at its other end: 全部 selected and
+        # out of view shows 水果类 at the top, 其他 out of view shows 全部 there.
+        icons = strip_icons(panel, layout)
+        steps = [b - a for a, b in zip(icons, icons[1:])]
+        if len(icons) == len(INVENTORY_TABS) - 1 and all(abs(step - STRIP_STEP) <= 8 for step in steps):
+            shown = target - (1 if current == 0 else 0)
+            if 0 <= shown < len(icons):
+                return icons[shown], False
+            # The hidden one: scroll the strip toward it (the caller drags it like an arrow).
+            return (strip_top, True) if shown < 0 else (strip_bottom, True)
     y = first + target * STRIP_STEP
-    if y < STRIP_TOP + 20:
-        return (STRIP_TOP, True) if up else None
-    if y > STRIP_BOTTOM - 20:
-        return (STRIP_BOTTOM, True) if down else None
+    # Out of view: scroll toward it, by its arrow or, on a strip without arrows (the 探索菜肴
+    # page), by dragging the strip (the caller drags for both). A category under an arrow cannot
+    # be clicked; without one the strip ends at its own edge.
+    if y < strip_top + (STRIP_ARROW_MARGIN if up else STRIP_EDGE_MARGIN):
+        return strip_top, True
+    if y > strip_bottom - (STRIP_ARROW_MARGIN if down else STRIP_EDGE_MARGIN):
+        return strip_bottom, True
     return y, False
 
 
-def cell_centers(panel: Frame) -> list[tuple[int, tuple[int, int], str | None]]:
+def cell_centers(panel: Frame, layout: ListLayout = FREE_LIST) -> list[tuple[int, tuple[int, int], str | None]]:
     """Every stack ring in the list as (rank, centre, clipped), whatever its icon.
 
     ``clipped`` is "top" or "bottom" when the list edge cuts the ring by four pixels or more.
     """
-    left, top, right, bottom = LIST_AREA
+    left, top, right, bottom = layout.list_area
     area = panel[top:bottom, left:right]
     found: list[tuple[int, tuple[int, int], str | None]] = []
     for rank, color in enumerate(SWATCHES):
@@ -255,7 +379,7 @@ def cell_centers(panel: Frame) -> list[tuple[int, tuple[int, int], str | None]]:
             if h <= w - 4:
                 if y <= 1:
                     clipped = "top"
-                elif top + y + h >= CLIP_BOTTOM:
+                elif top + y + h >= layout.clip_bottom:
                     clipped = "bottom"
             if not any(abs(center[0] - u) < 12 and abs(center[1] - v) < 12 for _, (u, v), _ in found):
                 found.append((rank, center, clipped))
@@ -460,6 +584,7 @@ class CookingInventoryVision:
         self._matcher: RankMatcher | None = None
         self._digits = DigitReader()
         self._scroll_method: str | None = None  # the way that last moved the list
+        self.layout = FREE_LIST  # where the list sits: free cooking, or the 探索菜肴 page
 
     def set_candidates(self, candidates: Mapping[int, Collection[str]] | None) -> None:
         """Names a stack of each background rank can be. Enables ``RankMatcher`` for unnamed stacks."""
@@ -497,24 +622,30 @@ class CookingInventoryVision:
         elif hud == "top_right":
             # x from the right edge (``hud_x``), y from the top edge.
             roi = (hud_x(x, sx), round(y * sy), round(w * sx), round(h * sy))
+        elif hud == "top_left":
+            roi = (round(x * sx), round(y * sy), round(w * sx), round(h * sy))
         return [text_key(hit.text) for hit in self._ops.read(observation.frame, roi)]
 
     def mode(self, observation: Observation) -> str | None:
-        """``"free"`` in free cooking, ``"catalog"`` on the recipe list, else None."""
+        """``"free"`` in free cooking, ``"catalog"`` on the recipe list, ``"explore"`` on the
+        探索菜肴 page of a dish, else None."""
         texts = self._text(observation, MODE_ROI, hud="bottom_left")
         if any("退出自由烹饪" in text for text in texts):
             return "free"
         if any("自由烹饪" in text for text in texts) or any(
                 "烹饪能力" in text for text in self._text(observation, CATALOG_ROI, hud="top_right")):
             return "catalog"
+        if any("探索菜肴" in text for text in self._text(observation, EXPLORE_ROI, hud="top_left")):
+            return "explore"
         return None
 
     def category(self, observation: Observation) -> str:
-        hits = self._ops.read(observation.panel(), CATEGORY_ROI, zoom=2.0, width_scale=observation.scales[0])
+        hits = self._ops.read(observation.panel(), self.layout.category_roi, zoom=2.0,
+                              width_scale=observation.scales[0])
         return next((text_key(hit.text) for hit in hits), "")
 
     def thumb(self, observation: Observation) -> tuple[int, int] | None:
-        return inventory_thumb(observation.panel())
+        return inventory_thumb(observation.panel(), self.layout)
 
     @staticmethod
     def content_shift(before: tuple[int, int], after: tuple[int, int]) -> float:
@@ -534,18 +665,19 @@ class CookingInventoryVision:
         when there is no stack). One missing piece is not proof, so the answer is False.
         """
         panel = observation.panel()
-        if inventory_thumb(panel) is not None or not track_absent(panel):
+        if inventory_thumb(panel, self.layout) is not None or not track_absent(panel, self.layout):
             return False
         if any(cell.clipped for cell in cells):
             return False
         # The four columns only: the category strip reaches into LIST_AREA on the left.
         left, right = COLUMN_X[0] - RING_RADIUS - 6, COLUMN_X[-1] + RING_RADIUS + 6
+        view_top, view_bottom = self.layout.view
         if not cells:
-            return blank(panel, left, VIEW_TOP, right, VIEW_BOTTOM)
+            return blank(panel, left, view_top, right, view_bottom)
         last = max(cells, key=lambda cell: (cell.center[1] // 20, cell.center[0]))
         x, y = last.center
         below = y + RING_RADIUS + 4
-        if not (below + ROW_PITCH <= VIEW_BOTTOM and blank(panel, left, below, right, round(below + ROW_PITCH))):
+        if not (below + ROW_PITCH <= view_bottom and blank(panel, left, below, right, round(below + ROW_PITCH))):
             return False
         # A last row that fills all four columns leaves no room on the right to look at.
         return grid_column(x) == len(COLUMN_X) - 1 or blank(panel, x + RING_RADIUS + 4, y - RING_RADIUS, right, y + RING_RADIUS)
@@ -594,10 +726,10 @@ class CookingInventoryVision:
 
     def cells(self, observation: Observation) -> PageCells:
         panel = observation.panel()
-        left, top, right, bottom = LIST_AREA
+        left, top, right, bottom = self.layout.list_area
         selected = len(list(minus_centers(panel[top:bottom, left + 20:right + 1])))
         cells = []
-        for rank, center, clipped in cell_centers(panel):
+        for rank, center, clipped in cell_centers(panel, self.layout):
             if self._ops.stopped:
                 raise TaskStopped("任务已停止")  # never hand back half a page as if it were whole
             name = identify(panel, self._pictures.atlas, center, rank)
@@ -621,6 +753,11 @@ class CookingInventoryVision:
         no longer holds (nothing sent: look again before deciding)."""
         return self._ops.click(*observation.hud_point(*TOGGLE_POINT), basis=observation)
 
+    def leave_explore(self, observation: Observation) -> Command:
+        """Click the back arrow of the 探索菜肴 page seen on ``observation``."""
+        sx, sy = observation.scales
+        return self._ops.click(hud_x(EXPLORE_BACK[0], sx), round(EXPLORE_BACK[1] * sy), basis=observation)
+
     def select_category(self, target: int, label: str) -> Observation:
         """Click a category on the strip until its label shows (``select_inventory_tab``, free mode)."""
         def shows(read: str) -> bool:
@@ -635,7 +772,7 @@ class CookingInventoryVision:
             if shows(current_label):
                 return observation
             current = category_index(current_label)
-            point = strip_position(observation.panel(), current, target)
+            point = strip_position(observation.panel(), current, target, self.layout)
             if self._ops.stopped:
                 raise TaskStopped("任务已停止")
             if point is None:
@@ -663,7 +800,7 @@ class CookingInventoryVision:
                     # It may have landed: click again only if the header shows it did not, and aim
                     # that click from the picture that shows it.
                     observation = self._ops.observe()
-                    point = strip_position(observation.panel(), current, target)
+                    point = strip_position(observation.panel(), current, target, self.layout)
                     if self.category(observation) != current_label or point is None or point[1]:
                         attempt += 1
                         continue  # something changed: decide again from this picture
@@ -691,7 +828,8 @@ class CookingInventoryVision:
         """One way to move the list a page, aimed from ``basis`` (whose thumb is ``thumb``)."""
         top, bottom = thumb
         mid = (top + bottom) // 2
-        end = TRACK_TOP - 5 if upward else min(TRACK_BOTTOM, mid + thumb_step(bottom - top + 1))
+        track_top, track_bottom = self.layout.track
+        end = track_top - 5 if upward else min(track_bottom, mid + thumb_step(bottom - top + 1, self.layout))
         dy = 120 if upward else -120
         # Three ticks: the stable edition's four keep a row of overlap, not a whole row on both pages.
         ticks = 8 if upward else 3
@@ -721,13 +859,14 @@ class CookingInventoryVision:
         """
         thumb = self.thumb(observation)
         if not thumb:
-            if has_empty_track(observation.panel()):
+            if has_empty_track(observation.panel(), self.layout):
                 raise DetectionFailed("检测到食材滚动轨道，但未识别到滑块，尚未查完。")
             return observation if upward else None
         lo, hi = thumb
-        if upward and lo <= TRACK_TOP:
+        track_top, track_bottom = self.layout.track
+        if upward and lo <= track_top:
             return observation
-        if not upward and hi >= TRACK_BOTTOM - 2:
+        if not upward and hi >= track_bottom - 2:
             return None
         # The free-cooking list ignores the wheel on some setups, and every attempt moves the
         # real cursor (seize input), so drag the scrollbar first and keep whatever worked.
@@ -766,7 +905,8 @@ class CookingInventoryVision:
             if not after or abs((after[1] - after[0]) - (hi - lo)) > 4:
                 raise DetectionFailed("食材滚动条发生异常变化，无法确认查找进度。")
             delta = after[0] - lo
-            if not upward and self.content_shift(thumb, after) > MAX_PAGE_SHIFT:
+            shift = (after[0] - thumb[0]) * self.layout.scroll_view / max(thumb[1] - thumb[0] + 1, 1)
+            if not upward and shift > self.layout.max_page_shift:
                 raise DetectionFailed("食材滚动跨度超过一屏减一行，可能漏过一行。")
             if delta * (-1 if upward else 1) > 0:
                 if method != self._scroll_method:

@@ -956,6 +956,46 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
 }
 
 #[test]
+fn delayed_finish_and_cancel_cannot_consume_the_next_drag_on_the_same_window() {
+    let mut state = OverlayState::default();
+    let anchor = DesktopFree {
+        work_area: work_rect(),
+        game_foreground_rect: None,
+    };
+    assert!(state.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        placement_mode: "desktop".into(),
+        position: "custom".into(),
+        desktop_custom_x: Some(92.0),
+        desktop_custom_y: Some(76.0),
+        ..Default::default()
+    }));
+    assert!(state.begin_drag(anchor));
+    let first = state.drag_id().unwrap();
+    assert!(state.begin_drag(anchor));
+    let second = state.drag_id().unwrap();
+
+    // A late native read or a failed handle lookup belongs to the old gesture.
+    let (saved, layout) = state.finish_drag(first, anchor, 1.0, (140, 90));
+    assert!(saved.is_none() && layout.is_none());
+    state.cancel_drag(first);
+    assert_eq!(state.desktop_anchor_request(), Some(Some((92, 76))));
+    assert_eq!(state.drag_id(), Some(second));
+    assert!(matches!(
+        state.plan_reconcile_step(true, Some(true), anchor, 1.0, true, Instant::now()),
+        NoAction
+    ));
+
+    let (saved, _) = state.finish_drag(second, anchor, 1.0, (290, 175));
+    let result = saved.unwrap();
+    assert_eq!((result.custom_x, result.custom_y), (290.0, 175.0));
+    assert_eq!(state.drag_id(), None);
+    assert!(state.finish_drag(second, anchor, 1.0, (92, 76)).0.is_none());
+    assert_eq!(state.desktop_anchor_request(), Some(Some((290, 175))));
+}
+
+#[test]
 fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     let mut st = OverlayState::default();
     let work = work_rect();
@@ -1070,6 +1110,7 @@ fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
     ));
     let mut sent = false;
     plan.complete(
+        |visible| assert!(visible),
         |_| true,
         |cfg| {
             let mut st = state
@@ -1216,7 +1257,7 @@ fn dynamic_island_custom_position_preserves_horizontal_center_across_syncs_and_d
 }
 
 #[test]
-fn dynamic_island_poll_reports_telemetry_and_orb_hit_only_when_visible() {
+fn dynamic_island_telemetry_tracks_visibility_and_harvest_standby() {
     let mut state = OverlayState::default();
     let anchor = work_rect();
     assert!(state.apply_synced_options(FishingOverlayOptions {
@@ -1260,20 +1301,10 @@ fn dynamic_island_poll_reports_telemetry_and_orb_hit_only_when_visible() {
     assert!(!state.poll(false, Instant::now()).island_telemetry_active);
     state.options.visible = true;
 
-    // Visible window activates telemetry and reports right-aligned orb hit area.
+    // Visible overlays still activate telemetry.
     state.window_is_hidden = false;
     let visible_poll = state.poll(true, Instant::now());
     assert!(visible_poll.island_telemetry_active);
-    assert_eq!(visible_poll.island_orb_hit, Some((48, 160, OrbAlign::Right)));
-
-    // Preview custom drag forces center-aligned orb matching horizontal center compensation.
-    state.options.preview = true;
-    state.preview_custom_pos = Some((400.0, 40.0));
-    let preview_drag_poll = state.poll(true, Instant::now());
-    assert_eq!(
-        preview_drag_poll.island_orb_hit,
-        Some((48, 160, OrbAlign::Center))
-    );
 }
 
 #[test]
@@ -1315,7 +1346,8 @@ fn desktop_mode_persists_multi_monitor_coords_and_preserves_island_center() {
         game_foreground_rect: None,
     };
     assert!(state.begin_drag(desktop_anchor));
-    let (drag_result, _) = state.finish_drag(desktop_anchor, 1.0, (2300, 120));
+    let id = state.drag_id().unwrap();
+    let (drag_result, _) = state.finish_drag(id, desktop_anchor, 1.0, (2300, 120));
     let saved = drag_result.expect("desktop drag must persist");
     assert_eq!(saved.placement_mode, "desktop");
     assert_eq!(saved.position, "custom");
@@ -1515,6 +1547,37 @@ fn desktop_restore_keeps_resize_and_layout_after_hidden_work_area_and_dpi_change
 }
 
 #[test]
+fn visibility_trace_only_follows_committed_transitions_outside_the_lock() {
+    let state = Mutex::new(OverlayState::default());
+    state.lock().unwrap().apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        ..Default::default()
+    });
+    let mut transitions = Vec::new();
+    for (visible, anchor) in [
+        (false, GameActive(test_rect())),
+        (true, GameActive(test_rect())),
+        (true, GameMinimized(test_rect())),
+        (false, GameMinimized(test_rect())),
+        (false, GameActive(test_rect())),
+    ] {
+        let action = state.lock().unwrap().plan_reconcile_step(
+            true, Some(visible), anchor, 1.0, true, Instant::now(),
+        );
+        Plan { state: &state, action }.complete(
+            |shown| {
+                assert_eq!(shown, !state.try_lock().unwrap().window_is_hidden);
+                transitions.push(shown);
+            },
+            |_| true,
+            |_| false, // Retransmitting a failed config event is not a new visibility transition.
+        );
+    }
+    assert_eq!(transitions, [true, false, true]);
+}
+
+#[test]
 fn failed_capture_hides_until_retry_and_recovers_without_repeated_alerts() {
     let state = Mutex::new(OverlayState::default());
     let options = FishingOverlayOptions {
@@ -1548,7 +1611,7 @@ fn failed_capture_hides_until_retry_and_recovers_without_repeated_alerts() {
         ));
         assert_eq!(attempt.capture_failed(at), i == 0);
         assert!(matches!(attempt.effect(), Effect::Hide));
-        attempt.complete(|_| panic!(), |config| !config.visible);
+        attempt.complete(|_| panic!("already hidden"), |_| panic!(), |config| !config.visible);
         assert!(matches!(plan(at, true).effect(), Effect::Hide));
         assert!(matches!(
             plan(at + Duration::from_secs(29), false).effect(),
@@ -1558,12 +1621,12 @@ fn failed_capture_hides_until_retry_and_recovers_without_repeated_alerts() {
     }
     let recovered = plan(now + Duration::from_secs(60), false);
     assert!(matches!(recovered.effect(), Place { show: true, .. }));
-    recovered.complete(|_| true, |config| config.visible);
+    recovered.complete(|visible| assert!(visible), |_| true, |config| config.visible);
     assert!(state.lock().unwrap().capture_retry_after.is_none());
 
     let mut failed = plan(now + Duration::from_secs(61), true);
     assert!(failed.capture_failed(now + Duration::from_secs(61)));
-    failed.complete(|_| true, |_| true);
+    failed.complete(|visible| assert!(!visible), |_| true, |_| true);
     state
         .lock()
         .unwrap()
@@ -1614,6 +1677,7 @@ fn lock_unpoisoned_and_plan_recover_after_poisoned_local_mutex() {
     assert!(plan.is_current());
     let mut emitted_visible = None;
     plan.complete(
+        |visible| assert!(visible),
         |_| true,
         |cfg| {
             emitted_visible = Some(cfg.visible);

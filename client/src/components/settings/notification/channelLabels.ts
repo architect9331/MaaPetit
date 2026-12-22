@@ -5,6 +5,7 @@ import type { ExternalNotificationConfig } from '@/types/config';
 const storedLabels = {
   customWebhook: 'notification.channelCustomWebhook',
   qqBot: 'notification.channelQqBot',
+  telegram: 'notification.channelTelegram',
   serverChanMax: 'notification.channelServerChanMax',
 } as const satisfies Record<ExternalNotificationConfig['type'], string>;
 
@@ -29,6 +30,14 @@ export function availableChannels(t: (key: string) => string, desktop: boolean, 
       label: t(channelLabels.clawbotLive),
       aliases: [t('notification.wxName'), 'Weixin', '微信', 'ClawBot'],
     }] : []),
-    ...stored.map(kind => ({ kind, label: t(storedLabels[kind]), aliases: [] })),
+    ...stored.map(kind => ({
+      kind,
+      label: t(storedLabels[kind]),
+      aliases: kind === 'qqBot'
+        ? ['BotKey', 'AppID', 'AppSecret']
+        : kind === 'telegram'
+          ? ['Tele', 'TG', 'Bot Token']
+          : [],
+    })),
   ];
 }

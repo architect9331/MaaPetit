@@ -2,50 +2,50 @@ import { useSettingMatch } from '@/components/settings/settingFilter';
 import { ActionMenu } from '../ui/ActionMenu';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { defaultWebhookBody } from '@/notifications/webhook';
 import { NotificationPreview } from './notification/NotificationPreview';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
 import { Plus, QrCode, Send } from 'lucide-react';
-import { command } from '@/services/hostClient';
+import { createQqBinding, type BindingView } from './notification/qqBinding';
+import { QqBotKeyPanel } from './notification/qqBotKey/QqBotKeyPanel';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
-import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
+import type { ExternalNotificationConfig } from '@/types/config';
 import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
 import { availableChannels, channelLabels } from './notification/channelLabels';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
+import { WebhookAccess } from './notification/WebhookAccess';
 import { useDesktopNotification } from './notification/useDesktopNotification';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportMarkdownPreview, reportPreview } from '@/services/reportPreview';
+import { reportPreview } from '@/services/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
-import { testKey } from '@/utils/notificationDeliveryHistory';
+import { channelKey } from '@/notifications/delivery';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
-type BindState = {
-  phase: 'waiting' | 'scanned' | 'expired' | 'error';
-  qrImage: string;
-  qrUrl: string;
-  message?: string;
-};
+function scanning(phase?: BindingView['phase']) {
+  return phase === 'waiting' || phase === 'scanned';
+}
 
 const bindingLabels = {
   scanned: 'notification.qqBindScanned',
   waiting: 'notification.qqBindWaiting',
   expired: 'notification.qqBindExpired',
+  changed: 'notification.qqBindChanged',
   error: 'notification.failedBind',
 };
 
@@ -53,9 +53,26 @@ const inputClassName =
   'w-full rounded-md border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted mp-field';
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
+function newDraft(id: string, type: Exclude<ExternalNotificationConfig['type'], 'qqBot'>): ExternalNotificationConfig {
+  switch (type) {
+    case 'customWebhook': return { id, type, url: '', headers: '', body: defaultWebhookBody() };
+    case 'serverChanMax': return { id, type, sendKey: '' };
+    case 'telegram': return { id, type, enabled: false, botToken: '', chatId: '', messageThreadId: '' };
+  }
+}
+
+function hasDraftInput(config: ExternalNotificationConfig) {
+  switch (config.type) {
+    case 'customWebhook':
+      return config.url.trim() || config.headers.trim() || (config.body.trim() && config.body.trim() !== defaultWebhookBody());
+    case 'serverChanMax': return config.sendKey.trim();
+    case 'telegram': return config.botToken.trim() || config.chatId.trim() || config.messageThreadId.trim();
+  }
+}
+
 export function NotificationSection() {
   const show = useSettingMatch();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const {
     language,
     externalNotification,
@@ -87,208 +104,78 @@ export function NotificationSection() {
     notificationHistory.latest?.source === 'test' ? notificationHistory.latest : null,
     local.testRevision,
   );
-  const { delivery, configs } = externalNotification;
+  const { delivery, configs: savedChannels } = externalNotification;
+  // Opening an editor must not create a saved destination or turn on delivery.
+  const [drafts, setDrafts] = useState<{
+    config: ExternalNotificationConfig;
+    deliveryAtOpen: typeof delivery;
+  }[]>([]);
+  const configs = [...savedChannels, ...drafts.map(draft => draft.config)];
   const hasLocked = hasLockedSecrets(lockedSecrets);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resettingLocked, setResettingLocked] = useState(false);
-  const [bindStates, setBindStates] = useState<Record<string, BindState>>({});
-  // 已配渠道默认折叠为摘要行，新建或未配置/扫码中自动展开
+  const [binding, setBinding] = useState<BindingView>();
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
-  const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
-  const mountedRef = useRef(true);
-  const bindSeqRef = useRef<Record<string, number>>({});
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      Object.values(pollTimers.current).forEach(clearInterval);
-      pollTimers.current = {};
-    };
-  }, []);
+  const [{ start: startBind, stop: stopBindPolling }] = useState(() =>
+    createQqBinding(setBinding, id => setExpandedOverrides(prev => ({ ...prev, [id]: false }))),
+  );
+  useEffect(() => () => stopBindPolling(), [stopBindPolling]);
 
   const isChannelExpanded = (config: ExternalNotificationConfig, configured: boolean): boolean => {
-    const bindPhase = bindStates[config.id]?.phase;
-    if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
-    if (config.id in expandedOverrides) return expandedOverrides[config.id];
-    return !configured && (
-      config.type === 'qqBot'
-      || (config.type === 'customWebhook' && !config.url.trim())
-      || (config.type === 'serverChanMax' && !config.sendKey.trim())
-    );
+    const bindPhase = binding?.id === config.id ? binding.phase : undefined;
+    if (scanning(bindPhase)) return true;
+    const override = expandedOverrides[config.id];
+    if (typeof override === 'boolean') return override;
+    return !configured && config.type === 'qqBot';
   };
 
-  const pinChannelExpanded = (id: string) => {
-    setExpandedOverrides((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
+  const isDraft = (config: ExternalNotificationConfig) => drafts.some(draft => draft.config === config);
+
+  const discardDraft = (id: string) => {
+    setDrafts(previous => previous.filter(draft => draft.config.id !== id));
   };
 
   const toggleChannelExpanded = (config: ExternalNotificationConfig, configured: boolean) => {
     const next = !isChannelExpanded(config, configured);
-    if (!next && bindStates[config.id]) {
+    if (!next) {
       stopBindPolling(config.id);
-      setBindStates((prev) => {
-        if (!(config.id in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[config.id];
-        return copy;
-      });
+      if (isDraft(config)) discardDraft(config.id);
     }
     setExpandedOverrides((prev) => ({ ...prev, [config.id]: next }));
   };
 
-  const enableDeliveryOnFirstAdd = () => {
-    // 首次添加渠道时顺带打开总开关，避免配完却没生效
-    if (!delivery.enable) setExternalNotificationDelivery({ enable: true });
-  };
-
-  const handleAdd = () => {
-    const id = generateId();
-    const config: ExternalNotificationConfig = {
-      id,
-      type: 'customWebhook',
-      url: '',
-      headers: '',
-      body: '{"title":"{title}","content":"{content}"}',
-    };
+  const saveNewChannel = (config: ExternalNotificationConfig, deliveryAtOpen: typeof delivery) => {
     addExternalNotificationConfig(config);
-    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
-    enableDeliveryOnFirstAdd();
-  };
-
-  const handleAddQq = () => {
-    const id = generateId();
-    const config: ExternalNotificationConfig = {
-      id,
-      type: 'qqBot',
-      format: 'plain',
-      appId: '',
-      appSecret: '',
-      userOpenid: '',
-    };
-    addExternalNotificationConfig(config);
-    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
-    enableDeliveryOnFirstAdd();
-  };
-
-  const handleAddServerChanMax = () => {
-    const id = generateId();
-    const config: ExternalNotificationConfig = {
-      id,
-      type: 'serverChanMax',
-      sendKey: '',
-    };
-    addExternalNotificationConfig(config);
-    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
-    enableDeliveryOnFirstAdd();
-  };
-
-  const stopBindPolling = (id: string) => {
-    bindSeqRef.current[id] = (bindSeqRef.current[id] ?? 0) + 1;
-    const timer = pollTimers.current[id];
-    if (timer) {
-      clearInterval(timer);
-      delete pollTimers.current[id];
+    // A later preference edit or host reload supersedes the add-time default.
+    if (config.enabled !== false && !delivery.enable && deliveryAtOpen === delivery) {
+      setExternalNotificationDelivery({ enable: true });
     }
   };
 
-  /** 发起 QQ 扫码绑定：拿到二维码后每 2.5 秒轮询，绑定成功即回填凭据到渠道配置。 */
-  const startBind = async (config: QqBotNotificationConfig) => {
-    if (hasLockedSecrets(useAppStore.getState().lockedSecrets)) return;
-    stopBindPolling(config.id);
-    const seq = bindSeqRef.current[config.id];
-    let start: { sessionId: string; qrUrl: string; qrImage: string };
-    try {
-      start = await command('qq_bind_start', '/notifications/qq/start');
-    } catch (error) {
-      if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) return;
-      setBindStates((prev) => ({
-        ...prev,
-        [config.id]: { phase: 'error', qrImage: '', qrUrl: '', message: String(error) },
-      }));
+  const openEditor = (type: ExternalNotificationConfig['type']) => {
+    const id = generateId();
+    if (type === 'qqBot') {
+      // QR binding updates an existing channel by id.
+      saveNewChannel({ id, type, format: 'plain', appId: '', appSecret: '', userOpenid: '' }, delivery);
+    } else {
+      const config = newDraft(id, type);
+      setDrafts(previous => [...previous, { config, deliveryAtOpen: delivery }]);
+    }
+    setExpandedOverrides(previous => ({ ...previous, [id]: true }));
+  };
+
+  const editChannel = (config: ExternalNotificationConfig) => {
+    const draft = drafts.find(item => item.config.id === config.id);
+    if (!draft) {
+      updateExternalNotificationConfig(config.id, config);
       return;
     }
-    const stillPresent = useAppStore
-      .getState()
-      .externalNotification.configs.some((c) => c.id === config.id);
-    if (!mountedRef.current || bindSeqRef.current[config.id] !== seq || !stillPresent) return;
-    setBindStates((prev) => ({
-      ...prev,
-      [config.id]: { phase: 'waiting', qrImage: start.qrImage, qrUrl: start.qrUrl },
-    }));
-    let polling = false;
-    const timer = setInterval(() => {
-      if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) {
-        clearInterval(timer);
-        return;
-      }
-      // 上一轮轮询未返回时跳过本轮，避免慢网络下请求重叠、旧响应覆盖新状态
-      if (polling) return;
-      polling = true;
-      void (async () => {
-        let result: {
-          state: string;
-          message?: string | null;
-          appId?: string | null;
-          appSecret?: string | null;
-          userOpenid?: string | null;
-        };
-        try {
-          result = await command('qq_bind_poll', '/notifications/qq/poll', { sessionId: start.sessionId });
-        } catch {
-          // 单次轮询失败不中断绑定流程，等下一轮
-          return;
-        }
-        if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) return;
-        if (result.state === 'bound' && result.appId && result.appSecret && result.userOpenid) {
-          stopBindPolling(config.id);
-          const latest = useAppStore
-            .getState()
-            .externalNotification.configs.find((c) => c.id === config.id);
-          if (latest?.type === 'qqBot' && !hasLockedSecrets(useAppStore.getState().lockedSecrets)) {
-            updateExternalNotificationConfig(config.id, {
-              ...latest,
-              appId: result.appId,
-              appSecret: result.appSecret,
-              userOpenid: result.userOpenid,
-            });
-          }
-          setBindStates((prev) => {
-            const next = { ...prev };
-            delete next[config.id];
-            return next;
-          });
-          // 绑定成功后自动折叠为单行摘要
-          setExpandedOverrides((prev) => ({ ...prev, [config.id]: false }));
-        } else if (result.state === 'waiting' || result.state === 'scanned') {
-          setBindStates((prev) =>
-            prev[config.id]
-              ? {
-                  ...prev,
-                  [config.id]: {
-                    ...prev[config.id],
-                    phase: result.state as 'waiting' | 'scanned',
-                    message: result.message ?? undefined,
-                  },
-                }
-              : prev,
-          );
-        } else {
-          stopBindPolling(config.id);
-          setBindStates((prev) => ({
-            ...prev,
-            [config.id]: {
-              phase: result.state === 'expired' ? 'expired' : 'error',
-              qrImage: '',
-              qrUrl: start.qrUrl,
-              message: result.message ?? undefined,
-            },
-          }));
-        }
-      })().finally(() => {
-        polling = false;
-      });
-    }, 2500);
-    pollTimers.current[config.id] = timer;
+    if (hasDraftInput(config)) {
+      discardDraft(config.id);
+      saveNewChannel(config, draft.deliveryAtOpen);
+    } else {
+      setDrafts(previous => previous.map(item => item.config.id === config.id ? { ...item, config } : item));
+    }
   };
 
   const channelName = (config: ExternalNotificationConfig) => {
@@ -304,15 +191,20 @@ export function NotificationSection() {
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
+  const showStats = show('notification.reportGroup', 'notificationReport.includeFishingStats', 'notification.fishing');
+  const showFishing = show(
+    'notification.reportGroup', 'notification.fishing', 'notification.special', 'radiantCatch.style',
+    'notificationReport.catchPreviewTitle', 'notification.intervals',
+  );
+  const showReport = showStats || showFishing || show('notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat');
   const showDesktop = desktop && local.visible;
   const formatOnly = !show('notification.addDestination') && show('notification.qqFormat');
-  const addChannel = { customWebhook: handleAdd, qqBot: handleAddQq, serverChanMax: handleAddServerChanMax };
   const destinations = availableChannels(t, desktop, local.supported).flatMap(({ kind, label }) => {
     if (kind === 'systemNotification') {
       return showDesktop ? [] : [{ id: kind, label, onSelect: local.add }];
     }
     if (kind === 'clawbotLive') return weixin.add ? [weixin.add] : [];
-    return [{ id: kind, label, disabled: hasLocked, onSelect: addChannel[kind] }];
+    return [{ id: kind, label, disabled: hasLocked, onSelect: () => openEditor(kind) }];
   });
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
@@ -415,35 +307,8 @@ export function NotificationSection() {
         </div>
       </div>
 
-      {show('notification.fishing', 'notificationReport.includeFishingStats') && <FishingNotifications whale={delivery.radiantWhale === true}
-        onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
-        language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
-        targets={desktop ? receivers : undefined}
-        onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })}>
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.includeFishingStats')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <SwitchButton
-              ariaLabel={t('notificationReport.includeFishingStats')}
-              value={delivery.includeFishingStats}
-              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
-            />
-          </div>
-        </div>
-      </FishingNotifications>}
-      {desktop && show() && (
-        <>
-          <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.aggregator')}</h3>
-          <SubscriptionLinks />
-        </>
-      )}
-
-      <h3 hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
-      <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="mp-card">
+      {showReport && <h3 className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>}
+      {showReport && <div className="mp-card">
         <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
@@ -487,11 +352,11 @@ export function NotificationSection() {
               <figcaption className="sr-only">{label}</figcaption>
               <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
                 {previewFormat === 'markdown' ? (
-                  <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+                  <QqMarkdownPreview markdown={example.markdown} />
                 ) : (
                   <pre className="whitespace-pre-wrap break-words font-sans">
                     {previewFormat === 'json'
-                      ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                      ? defaultWebhookBody(example, 2)
                       : [example.title, example.content].join('\n')}
                   </pre>
                 )}
@@ -499,7 +364,33 @@ export function NotificationSection() {
             </figure>
           ))}
         </NotificationPreview>}
-      </div>
+        <div hidden={!showStats} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.includeFishingStats')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notificationReport.includeFishingStats')}
+              value={delivery.includeFishingStats}
+              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
+            />
+          </div>
+        </div>
+        {showFishing && <FishingNotifications whale={delivery.radiantWhale === true}
+          onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
+          language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
+          targets={desktop ? receivers : undefined}
+          onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })} />}
+      </div>}
+
+      {desktop && show() && (
+        <>
+          <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.aggregator')}</h3>
+          <SubscriptionLinks />
+        </>
+      )}
 
       {hasLocked && (
         <div className="mp-card p-4 border border-warning/40 bg-warning/5 space-y-2">
@@ -543,7 +434,7 @@ export function NotificationSection() {
 
       <div hidden={!show('notification.addDestination')} className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) + Number(showDesktop) })}
+          {t('notification.channelsTitle', { count: savedChannels.length + Number(desktop && weixin.bound) + Number(showDesktop) })}
         </h3>
         <ActionMenu
           icon={<Plus className="size-4" />}
@@ -560,7 +451,6 @@ export function NotificationSection() {
       {show('notification.addDestination') && showDesktop && local.panel}
       {show('notification.addDestination') && desktop && weixin.panel}
 
-      {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
       {show('notification.addDestination', 'notification.qqFormat') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
         if (formatOnly && config.type !== 'qqBot') return null;
         const formatControls = config.type === 'qqBot' && !duplicate && !channelLocked && (
@@ -572,21 +462,25 @@ export function NotificationSection() {
                 type="button"
                 aria-pressed={(config.format ?? 'plain') === format}
                 className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
-                onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
+                onClick={() => editChannel({ ...config, format })}
               >
                 {format === 'plain' ? t('notification.qqPlain') : 'Markdown'}
               </button>
             ))}
           </div>
         );
-        const channelDelivery = notificationHistory.manual.get(testKey(config));
+        const channelDelivery = notificationHistory.manual.get(channelKey(config));
         const testing = channelDelivery?.result === null;
-        const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
+        const bindState = config.type === 'qqBot' && binding?.id === config.id ? binding : undefined;
+        // A blank Web form may represent credentials already held by the host.
+        const incompleteTelegram = config.type === 'telegram' && !configured && !config.enabled
+          && (desktop || isDraft(config) || Boolean(config.botToken || config.chatId || config.messageThreadId));
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
+        const awaitingScan = scanning(bindState?.phase);
         const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
-          : bindState ? t(bindingLabels[bindState.phase])
+          : bindState ? (expanded && !awaitingScan ? null : t(bindingLabels[bindState.phase]))
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
-          : !desktop ? t('notification.unavailable') : null;
+          : !desktop && !(config.type === 'qqBot' && configured) ? t('notification.unavailable') : null;
 
         return (
           <article key={JSON.stringify([config.id, duplicate ? index : null])} className="mp-card">
@@ -605,9 +499,9 @@ export function NotificationSection() {
                       configured && 'font-mono',
                     )}
                   >
-                    {bindState && !channelLocked
+                    {awaitingScan && !channelLocked
                       ? t('notification.qqScanTip')
-                      : summary ?? t(desktop ? 'notification.setup' : 'notification.desktopStatus')}
+                      : summary ?? (!bindState && t(desktop ? 'notification.setup' : 'notification.desktopStatus'))}
                   </div>
                 </div>
               </div>
@@ -615,15 +509,15 @@ export function NotificationSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <ChannelAutomatic
                   channel={label}
-                  disabled={channelLocked || duplicate}
+                  disabled={channelLocked || duplicate || incompleteTelegram}
                   value={!duplicate && config.enabled !== false}
-                  onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
+                  onChange={(enabled) => editChannel({ ...config, enabled })}
                 />
                 {configured && (
                   <button
                     hidden={!expanded}
                     type="button"
-                    onClick={() => void testExternalNotification(config, uiLanguage(i18n.resolvedLanguage))}
+                    onClick={() => void testExternalNotification(config, language)}
                     disabled={testing || channelLocked}
                     className="mp-btn mp-btn-sm disabled:opacity-60 [&[hidden]]:!hidden"
                   >
@@ -636,7 +530,8 @@ export function NotificationSection() {
                     type="button"
                     onClick={() => {
                       stopBindPolling(config.id);
-                      removeExternalNotificationConfig(config.id, index);
+                      if (isDraft(config)) discardDraft(config.id);
+                      else removeExternalNotificationConfig(config.id, index);
                     }}
                     className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error"
                   >
@@ -668,10 +563,8 @@ export function NotificationSection() {
                       <input
                         type="url"
                         value={config.url}
-                        onFocus={() => pinChannelExpanded(config.id)}
                         onChange={(e) => {
-                          pinChannelExpanded(config.id);
-                          updateExternalNotificationConfig(config.id, {
+                          editChannel({
                             ...config,
                             url: e.target.value,
                           });
@@ -690,7 +583,7 @@ export function NotificationSection() {
                       <textarea
                         value={config.headers}
                         onChange={(e) =>
-                          updateExternalNotificationConfig(config.id, {
+                          editChannel({
                             ...config,
                             headers: e.target.value,
                           })
@@ -713,7 +606,7 @@ export function NotificationSection() {
                       <textarea
                         value={config.body}
                         onChange={(e) =>
-                          updateExternalNotificationConfig(config.id, {
+                          editChannel({
                             ...config,
                             body: e.target.value,
                           })
@@ -728,7 +621,32 @@ export function NotificationSection() {
                         className={inputClassName}
                       />
                     </div>
+                    {desktop && configured && <WebhookAccess config={config} preventGrant={hasLocked} />}
                   </>
+                )}
+
+                {config.type === 'telegram' && (
+                  <div className="space-y-3">
+                    {(['botToken', 'chatId', 'messageThreadId'] as const).map(field => (
+                      <label key={field} className="block">
+                        <span className={labelClassName}>{t('notification.' + field)}</span>
+                        <input
+                          type={field === 'botToken' ? 'password' : 'text'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={config[field]}
+                          onChange={event => editChannel({
+                            ...config, [field]: event.target.value, enabled: false,
+                          })}
+                          disabled={channelLocked || hasLocked}
+                          placeholder={channelLocked || hasLocked ? t('config.lockedSecretPlaceholder') : undefined}
+                          className={inputClassName}
+                        />
+                      </label>
+                    ))}
+                    <p className="text-xs leading-5 text-text-secondary">{t('notification.telegramHint')}</p>
+                    {!desktop && <p className="text-xs text-warning">{t('notification.telegramWebHint')}</p>}
+                  </div>
                 )}
 
                 {config.type === 'serverChanMax' && (
@@ -743,10 +661,8 @@ export function NotificationSection() {
                         spellCheck={false}
                         aria-label={t('notification.serverChanSendKey')}
                         value={config.sendKey}
-                        onFocus={() => pinChannelExpanded(config.id)}
                         onChange={(e) => {
-                          pinChannelExpanded(config.id);
-                          updateExternalNotificationConfig(config.id, {
+                          editChannel({
                             ...config,
                             sendKey: e.target.value,
                           });
@@ -786,6 +702,11 @@ export function NotificationSection() {
                       {config.format === 'markdown' && (
                         <p className="text-xs leading-5 text-text-secondary">{t('notification.qqMarkdownHint')}</p>
                       )}
+                      <QqBotKeyPanel config={config} disabled={channelLocked || hasLocked}
+                        onSelect={() => {
+                          setExpandedOverrides(prev => ({ ...prev, [config.id]: true }));
+                          stopBindPolling(config.id);
+                        }}>
                       {!bindState && (
                         <>
                           <p className="text-xs leading-5 text-text-secondary">
@@ -825,7 +746,7 @@ export function NotificationSection() {
 
                       {bindState && (
                         <div className="flex flex-wrap items-start gap-5">
-                          {(bindState.phase === 'waiting' || bindState.phase === 'scanned') &&
+                          {awaitingScan &&
                             bindState.qrImage && (
                               <div className="w-[144px] h-[144px] p-2 rounded-md border border-border-strong bg-white shrink-0 flex items-center justify-center">
                                 <img
@@ -836,7 +757,7 @@ export function NotificationSection() {
                               </div>
                             )}
                           <div className="flex-1 min-w-[220px] space-y-2">
-                            {(bindState.phase === 'waiting' || bindState.phase === 'scanned') && (
+                            {awaitingScan && (
                               <>
                                 <div className="text-sm font-semibold text-text-primary">
                                   {t('notification.qqScanTip')} ·{' '}
@@ -858,27 +779,12 @@ export function NotificationSection() {
                                 )}
                               </>
                             )}
-                            {bindState.phase === 'expired' && (
+                            {!awaitingScan && (
                               <>
-                                <p className="text-xs text-error">
-                                  {t('notification.qqBindExpired')}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => void startBind(config)}
-                                  className="mp-btn mp-btn-sm"
-                                >
-                                  <QrCode className="w-3.5 h-3.5" />
-                                  <span>{t('notification.qqBindButton')}</span>
-                                </button>
-                              </>
-                            )}
-                            {bindState.phase === 'error' && (
-                              <>
-                                <p className="text-xs text-error">
-                                  {t('notification.qqBindFailed', {
-                                    error: bindState.message ?? '',
-                                  })}
+                                <p role="status" className="text-xs text-error">
+                                  {bindState.phase === 'error' && bindState.message
+                                    ? t('notification.qqBindFailed', { error: bindState.message })
+                                    : t(bindingLabels[bindState.phase])}
                                 </p>
                                 <button
                                   type="button"
@@ -893,6 +799,7 @@ export function NotificationSection() {
                           </div>
                         </div>
                       )}
+                      </QqBotKeyPanel>
                     </div>
                   );
                 })()}
@@ -909,7 +816,14 @@ export function NotificationSection() {
         );
       })}
 
-      {show('notification.historyTitle') && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show('notification.historyTitle') && 'snapshot' in deliveryHistory && (
+        <>
+          {deliveryHistory.status === 'stale' && (
+            <p className="text-xs text-text-muted" role="status">{t('notification.historyStale')}</p>
+          )}
+          <NotificationHistory snapshot={deliveryHistory.snapshot} />
+        </>
+      )}
       {show('notification.historyTitle') && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
       {show('notification.historyTitle') && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>

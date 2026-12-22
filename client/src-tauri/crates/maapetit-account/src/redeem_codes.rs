@@ -7,9 +7,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::account_state::valid_account_key;
-use maapetit_storage::read_json;
-use maapetit_storage::{get_app_data_dir, get_exe_directory, write_atomic};
+use super::account_rules::{normalize_account_key, valid_account_key};
+use maapetit_storage::{get_app_data_dir, get_exe_directory, read_json, write_atomic};
 
 pub const REDEEM_CODES_API_URL: &str = "https://petiti-planet.holyfox.net/api/codes";
 const CACHE_TTL_SECS: i64 = 10 * 60;
@@ -66,20 +65,6 @@ fn now_server_rfc3339() -> String {
         .with_timezone(&server_offset())
         .format("%Y-%m-%dT%H:%M:%S%:z")
         .to_string()
-}
-
-pub(crate) fn normalize_account_key(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "default" {
-        return "default".to_string();
-    }
-    if valid_account_key(trimmed) {
-        return trimmed.to_string();
-    }
-    if (6..=32).contains(&trimmed.len()) && trimmed.bytes().all(|c| c.is_ascii_digit()) {
-        return format!("CN:{trimmed}");
-    }
-    "default".to_string()
 }
 
 fn parse_rfc3339_ts(raw: Option<&str>) -> Option<i64> {
@@ -759,11 +744,19 @@ fn update_code_status_file(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "账号表格式无效。".to_string())?;
 
-    // Merge legacy bare-digit UID bucket if present.
+    // Manual edits don't change current_uid. Leave progress and other journals at their original key.
     let mut merged_legacy = BTreeMap::new();
     if let Some(bare_uid) = target_key.strip_prefix("CN:") {
-        if let Some(legacy_bucket) = accounts_obj.remove(bare_uid) {
-            merged_legacy = extract_bucket_records(&legacy_bucket);
+        if let Some(legacy_bucket) = accounts_obj.get_mut(bare_uid) {
+            merged_legacy = extract_bucket_records(legacy_bucket);
+            if let Some(fields) = legacy_bucket.as_object_mut() {
+                for field in ["redeemed_codes", "redeemed_records", "redeem_updated_at"] {
+                    fields.remove(field);
+                }
+                if fields.is_empty() {
+                    accounts_obj.remove(bare_uid);
+                }
+            }
         }
     }
 
@@ -879,17 +872,7 @@ pub async fn set_redeem_code_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("maapetit-redeem-test-{label}-{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::make_temp_root;
 
     #[test]
     fn parses_api_and_legacy_catalog_payloads() {
@@ -930,7 +913,7 @@ mod tests {
 
     #[test]
     fn groups_codes_stably_and_counts_expiry_independently_of_records() {
-        let root = make_temp_dir("summary");
+        let root = make_temp_root("summary");
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::write(
             root.join("config/account_state.json"),
@@ -975,8 +958,40 @@ mod tests {
     }
 
     #[test]
+    fn manual_redemption_preserves_other_progress_for_the_legacy_uid() {
+        let root = make_temp_root("legacy-progress");
+        let path = root.join("config/account_state.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let progress = json!({"2026-12-07": {"mail": {"status": "done"}}});
+        let state = json!({
+            "current_uid": "100000001",
+            "accounts": {
+                "100000001": {
+                    "redeemed_codes": ["OLD"],
+                    "redeemed_records": {"OLD": {"status": "redeemed"}},
+                    "daily_progress": progress,
+                }
+            }
+        });
+        std::fs::write(&path, state.to_string()).unwrap();
+        let key = Some("CN:100000001".to_string());
+        update_code_status_file(&root, key.clone(), "OLD", false).unwrap();
+        update_code_status_file(&root, key, "NEW", true).unwrap();
+
+        let saved = read_json(&path).unwrap().unwrap();
+        let active = saved["current_uid"].as_str().unwrap();
+        assert_eq!(saved["accounts"][active]["daily_progress"], progress);
+        let accounts = &saved["accounts"];
+        assert!(accounts[active].get("redeemed_codes").is_none());
+        assert!(accounts[active].get("redeemed_records").is_none());
+        assert_eq!(accounts["CN:100000001"]["redeemed_codes"], json!(["NEW"]));
+        assert!(accounts["CN:100000001"]["redeemed_records"].get("OLD").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn discovers_multi_account_union_and_updates_status() {
-        let root = make_temp_dir("multi");
+        let root = make_temp_root("multi");
         std::fs::create_dir_all(root.join("config/fishing_stats/CN")).unwrap();
         std::fs::create_dir_all(root.join("config")).unwrap();
 

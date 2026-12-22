@@ -107,6 +107,13 @@ pub(crate) fn clear() {
     trace.incidents = Default::default();
 }
 
+// Clone only the visible tail, never the entire diagnostic ring per frame.
+#[cfg(windows)]
+pub(crate) fn island_tail(limit: usize) -> (Vec<Arc<Value>>, usize) {
+    let trace = TRACE.lock().unwrap();
+    (trace.entries.iter().rev().take(limit.clamp(1,9)).map(|(_,event)| Arc::clone(event)).collect(),trace.entries.len())
+}
+
 pub(crate) fn snapshot() -> (Vec<Arc<Value>>, u64) {
     let trace = TRACE.lock().unwrap();
     (

@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.hoisted(() => vi.fn());
+const transport = vi.hoisted(() => ({ desktop: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 vi.mock('@/utils/paths', async () => {
   const actual = await vi.importActual<typeof import('@/utils/paths')>('@/utils/paths');
   return {
     ...actual,
-    isTauri: () => true,
+    isTauri: () => transport.desktop,
     getCacheDir: async () => '/mock/cache',
   };
 });
@@ -41,6 +42,25 @@ describe('configuration commit queue', () => {
   });
 });
 
+it('does not save Telegram credentials in browser storage on a failed development write', async () => {
+  const setItem = vi.fn();
+  transport.desktop = false;
+  vi.stubGlobal('window', { location: { protocol: 'http:', hostname: 'localhost', host: 'localhost' } });
+  vi.stubGlobal('localStorage', { setItem });
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+  try {
+    const telegram = { type: 'telegram' as const, id: 'tg', enabled: false, botToken: 'private', chatId: '123', messageThreadId: '' };
+    const { defaultExternalNotificationSettings } = await import('@/types/config');
+    const externalNotification = { ...defaultExternalNotificationSettings, configs: [telegram] };
+    expect(await saveConfig('', { ...config, settings: { externalNotification } })).toEqual({ ok: false });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(setItem).not.toHaveBeenCalled();
+  } finally {
+    transport.desktop = true;
+    vi.unstubAllGlobals();
+  }
+});
+
 it('only suppresses matching commits, including out-of-order delivery', () => {
   const own = configChange(config);
   const other = { revision: own.revision + 1, change: 'other:1' };
@@ -64,10 +84,12 @@ it('does not adopt another writer’s revision while saving a locked form', asyn
   const lockedSecrets = [{ field: 'url' }];
   invoke.mockResolvedValueOnce({ revision: base, config, lockedSecrets });
   await refreshConfiguration(() => true);
-  invoke.mockResolvedValueOnce({ revision: base + 1, lockedSecrets })
+  invoke.mockResolvedValueOnce({ revision: base + 1, lockedSecrets, notificationChannelSlots: [1] })
     .mockResolvedValueOnce({ revision: base + 2, config, lockedSecrets });
   const before = invoke.mock.calls.length;
-  expect(await saveConfig('/data', config)).toMatchObject({ ok: true, lockedSecrets });
+  expect(await saveConfig('/data', config)).toMatchObject({
+    ok: true, lockedSecrets, notificationChannelSlots: [1],
+  });
   expect(invoke.mock.calls.length - before).toBe(1);
   expect(configChange(config).revision).toBe(base + 1);
   expect(needsConfigRefresh({ revision: base + 2, change: 'other' })).toBe(true);

@@ -455,6 +455,9 @@ impl<'a> ConfigCipher<'a> {
                     .and_then(Value::as_array_mut)
                 {
                     for (idx, channel) in channels.iter_mut().enumerate() {
+                        if crate::future_channels::opaque(channel) {
+                            continue;
+                        }
                         let id = channel["id"].as_str().unwrap_or_default().to_owned();
                         for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                             let field_path =
@@ -733,6 +736,9 @@ fn scan_locked_snapshot_with_slot(
         .and_then(Value::as_array)
     {
         for (idx, channel) in channels.iter().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
@@ -948,6 +954,9 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
@@ -1155,6 +1164,7 @@ fn open_lenient_with_store(
     mut config: Value,
 ) -> OpenConfigResponse {
     remove_legacy_webhooks(&mut config);
+    crate::future_channels::mask(&mut config);
     let (snap, loaded_slot) = scan_locked_snapshot_with_slot(store, project, &config);
     let skip_paths = mask_locked_fields_for_open(&mut config, &snap);
     let mut opener =
@@ -1222,6 +1232,9 @@ fn apply_reset_locked_with_snapshot(
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             let policy = crate::channel_fields::stored(channel);
@@ -1236,7 +1249,7 @@ fn apply_reset_locked_with_snapshot(
                     if let Some(slot) = channel.get_mut(field) {
                         *slot = JsonString(String::new());
                     }
-                    if policy.as_ref().is_none_or(|fields| fields.primary == field) {
+                    if policy.as_ref().is_none_or(|fields| fields.requires_reset(field)) {
                         cleared_critical = true;
                     }
                 }
@@ -1416,6 +1429,9 @@ fn seal_preserving_locked_with_store_and_view(
         .and_then(Value::as_array_mut)
     {
         for (index, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let slot = channel
                 .as_object_mut()
                 .and_then(|c| c.remove("legacyChannelIndex"));
@@ -1494,6 +1510,9 @@ fn seal_preserving_locked_with_store_and_view(
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let raw_channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let (channel_id, empty_id_index) = if let Some(orig_idx) =
                 legacy_slots.get(&idx).copied().or_else(|| {
@@ -1900,6 +1919,7 @@ pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
     // They cannot deserialize as a delivery target without a type.
     if channel.get("type").is_some() {
         crate::channel_fields::stored(channel).ok_or(INVALID)?;
+        crate::channel_fields::validate(channel)?;
     }
     transform(project, &mut copy, Open)?;
     Ok(copy["externalNotification"]["configs"][0].take())
@@ -1995,6 +2015,20 @@ mod tests {
             notification("MaaPetit", target).unwrap()["url"],
             "https://example.invalid"
         );
+    }
+
+    #[test]
+    fn malformed_destination_cannot_be_persisted_or_opened_for_delivery() {
+        let pin = ProjectKey::default();
+        for key in ["botToken", "chatId", "messageThreadId"] {
+            for invalid in [Value::Null, json!(12345), json!({"id":"private"})] {
+                let mut channel = json!({"id":"tg", "type":"telegram"});
+                channel[key] = invalid;
+                assert!(notification("telegram-invalid", &channel).is_err());
+                let config = json!({"settings":{"externalNotification":{"configs":[channel]}}});
+                assert!(pin.prepare("telegram-invalid", None, &json!({}), Replace(config)).is_err());
+            }
+        }
     }
 
     #[test]

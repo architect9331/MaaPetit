@@ -9,7 +9,8 @@ const host = vi.hoisted(() => ({
 // The service listens for the global 停止任务 event on the document; Node has none.
 vi.stubGlobal('document', new EventTarget());
 
-vi.mock('@/utils/paths', () => ({ isTauri: () => true, isWindowsOS: () => true }));
+// Any desktop system: Linux and macOS clients scan and cook too.
+vi.mock('@/utils/paths', () => ({ isTauri: () => true, isWindowsOS: () => false }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/services/cuisineCollectedSync', () => ({
   syncCollectedIngredients: () => (host.sync ? host.sync() : Promise.resolve(true)),
@@ -75,6 +76,7 @@ describe('cuisine scans from the workbench', () => {
     task.release?.();
     await running;
     expect(useCuisineScan.getState()).toMatchObject({ active: null, stopping: false });
-    expect(useCuisineRecordStore.getState().chosenKey).toBe('CN:200002'); // a stopped scan changes nothing
+    expect(useCuisineRecordStore.getState().chosenKey).toBe('CN:200002'); // a stopped scan keeps the account shown
+    expect(host.load).toHaveBeenCalledTimes(1); // and shows what the agent wrote before the stop
   });
 });

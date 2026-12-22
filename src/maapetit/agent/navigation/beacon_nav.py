@@ -35,7 +35,15 @@ from maapetit.agent.vision import anisotropic_scale
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.jump_vision import has_jump_prompt as _has_jump_prompt
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+# MAP_* layout constants are defined in map_session; re-exported for existing callers.
 from maapetit.agent.navigation.map_session import (
+    MAP_CLOSE_PT,
+    MAP_HEADER_ROI,
+    MAP_PORTRAIT_XS,
+    MAP_PORTRAIT_Y,
+    MAP_TABS_ROI,
+    MAP_TRACK_BTN_FALLBACK,
+    MAP_TRACK_BTN_ROI,
     TargetSearchDiagnostic,
     select_map_target as _select_map_target_shared,
     switch_map_category_tab as _switch_map_category_tab,
@@ -46,18 +54,6 @@ from maapetit.agent.task_control import task_time
 if TYPE_CHECKING:
     from maapetit.agent.daily.exploration import DialogueDetector
 
-
-# Calibrated 1280x720 ROIs from real 《星布谷地》 screenshots.
-MAP_HEADER_ROI = (900, 12, 260, 72)  # "区域负荷显示"
-MAP_TABS_ROI = (50, 500, 440, 88)  # "友邻" | "设施" | "房屋"
-MAP_PORTRAITS_ROI = (30, 570, 1020, 125)
-MAP_PORTRAIT_Y = 628
-MAP_PORTRAIT_XS = (107, 211, 315, 418, 521, 625, 729, 833, 937)
-# 覆盖有亲密度栏的友邻（名字被顶至 y≈315..365）与无亲密度栏的功能 NPC（y≈444..482）。
-MAP_SELECTED_NAME_ROI = (960, 260, 310, 240)
-MAP_TRACK_BTN_ROI = (960, 475, 310, 115)
-MAP_TRACK_BTN_FALLBACK = (1135, 527)
-MAP_CLOSE_PT = (1222, 40)
 
 BEACON_SEARCH_ROI = (20, 40, 1240, 610)  # Covers steeply pitched-down/up cameras while excluding outer HUD strips.
 BEACON_THRESHOLD = 0.82

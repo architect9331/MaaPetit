@@ -425,3 +425,51 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
     expect(html).toContain(i18n.t('aggregator.itemFilter.scopeHint', { scanned: 300, total: 5000 }));
   });
 });
+
+describe("CN Glenn's Goods catalog recovery", () => {
+  const now = Date.parse('2026-12-16T10:00:00+08:00');
+  const options = { now, localOrder: 'recent' as const, page: 1, limit: 24, localSearchPaginated: true };
+  function response(...items: AggregatorItem[]) {
+    return {
+      endpoint: 'shop_items',
+      data: { items, pagination: { page: 1, limit: 24, total: items.length } },
+    } as AggregatorFetchResponse<AggregatorListData>;
+  }
+
+  it('uses the same recovered tags for keyword search, facets, cards and pagination', () => {
+    const raw = Object.freeze({ id: 1, item_name: ' 棕色有线电视 ', catalog_colors: null });
+    const view = buildAggregatorPageView('shop', response(raw, { id: 2, item_name: '灰色暖绒眼罩' }), {
+      ...options, search: '玻璃',
+      shopFilters: { ...EMPTY_SHOP_FILTERS, colors: ['棕色'], materials: ['木制'] },
+    });
+    expect(view.total).toBe(1);
+    expect(view.listings[0].item.catalog_category).toBe('家具');
+    expect(collectAggregatorShopFacets(view.baseItems).materials).toEqual(expect.arrayContaining(['玻璃', '金属', '木制']));
+    expect(raw.catalog_colors).toBeNull();
+  });
+
+  it('preserves upstream groups including single tags and ignores unknown or approximate names', () => {
+    const server = {
+      id: 1, item_name: '薄荷头戴式耳机', catalog_category: '服饰', catalog_color: '绿色',
+      catalog_materials: '|金属|', catalog_style: '浪漫', catalog_quality: '蓝色',
+    };
+    const view = buildAggregatorPageView('shop', response(server, { id: 2, item_name: '薄荷头戴式耳机·新' }), {
+      ...options, shopFilters: EMPTY_SHOP_FILTERS,
+    });
+    expect(extractShopItemMetadata(view.items.find(i => i.id === 1)!)).toMatchObject({
+      colors: ['绿色'], materials: ['金属'], styles: ['浪漫'], quality: '蓝色', itemType: '头饰',
+    });
+    expect(view.items.find(i => i.id === 2)?.catalog_category).toBeUndefined();
+  });
+
+  it('keeps external and non-shop views untouched and never guesses unknown attributes', () => {
+    const raw = { id: 1, item_name: '医用输液架' };
+    const resp = response(raw);
+    expect(buildAggregatorPageView('shop', resp, options).items[0]).toBe(raw);
+    const cn = { ...options, shopFilters: EMPTY_SHOP_FILTERS };
+    expect(buildAggregatorPageView('wanted', resp, cn).items[0]).toBe(raw);
+    expect(extractShopItemMetadata(buildAggregatorPageView('shop', resp, cn).items[0])).toMatchObject({
+      category: '家具', colors: [], materials: [], quality: '',
+    });
+  });
+});

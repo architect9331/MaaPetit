@@ -16,14 +16,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any
-from uuid import uuid4
 
 from maapetit.agent import fishing_stats
 from maapetit.agent.creature_catalog import (
@@ -31,22 +28,22 @@ from maapetit.agent.creature_catalog import (
     HarvestKind,
     resolve_creature_rarity,
 )
-from maapetit.agent.client_events import emit_harvest_session_committed
+from maapetit.agent.client_events import CatchTiming, emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
-from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.file_io import write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
-from maapetit.agent.fishing_stats import (
+from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
-    _UidOcrRuntime,
-    _next_revision,
-    _reconcile_running_sessions,
-    _run_plan_id,
+    UidOcrRuntime,
     detect_account_key,
     is_multi_account_stats_enabled,
+    is_valid_game_uid,
     normalize_account_key,
 )
 from maapetit.agent.img_types import Frame
 from maapetit.agent.runtime_paths import data_directory
+from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path, read_ledger_for_update
+from maapetit.agent.stats_sessions import SessionProgress, next_revision, reconcile_running_sessions, run_plan_id
 from maapetit.paths import app_root
 
 ROOT = app_root()
@@ -63,39 +60,7 @@ def harvest_stats_dir(root: Path | None = None) -> Path:
 
 
 def harvest_stats_path(root: Path | None = None, account_key: str = "default") -> Path:
-    base = harvest_stats_dir(root)
-    normalized = normalize_account_key(account_key)
-    if normalized.startswith("CN:"):
-        return base / "CN" / f"{normalized[3:]}.json"
-    return base / "default.json"
-
-
-@contextmanager
-def _harvest_stats_lock(root: Path | None = None):
-    lock_path = harvest_stats_dir(root) / "store.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
-        handle.seek(0, 2)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return ledger_path(harvest_stats_dir(root), account_key)
 
 
 def _empty_kind_totals() -> dict[str, Any]:
@@ -326,6 +291,12 @@ def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
         else:
             entry.pop("last_catch", None)
 
+        clean_app_version = fishing_stats._sanitize_app_version(entry.get("app_version"))
+        if clean_app_version is not None:
+            entry["app_version"] = clean_app_version
+        else:
+            entry.pop("app_version", None)
+
         for sname, qty in species_map.items():
             merged_species[sname] = merged_species.get(sname, 0) + qty
         for sname, qty in radiant_map.items():
@@ -447,23 +418,18 @@ def _recompute_kind_totals(days: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return totals
 
 
-def _ensure_ledger_shape(doc: Any, account_key: str) -> dict[str, Any]:
-    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+def _load_harvest_ledger(path: Path, account_key: str) -> dict[str, Any]:
+    doc = read_ledger_for_update(path, "harvest_stats", SCHEMA_VERSION)
+    if doc is None:
         return _blank_ledger(account_key)
     doc["account_key"] = account_key
-    kinds = doc.get("kinds")
-    if not isinstance(kinds, dict):
-        kinds = {}
-        doc["kinds"] = kinds
+    kinds = doc["kinds"]
     for kind in VALID_KINDS:
         kdoc = kinds.get(kind)
-        if not isinstance(kdoc, dict):
+        if kdoc is None:
             kinds[kind] = _blank_kind_ledger()
-        else:
-            if not isinstance(kdoc.get("days"), dict):
-                kdoc["days"] = {}
-            if not isinstance(kdoc.get("totals"), dict):
-                kdoc["totals"] = _empty_kind_totals()
+        elif not isinstance(kdoc.get("totals"), dict):
+            kdoc["totals"] = _empty_kind_totals()
     return doc
 
 
@@ -522,13 +488,15 @@ def _migrate_legacy_default_locked(
     # Only auto-migrate when there are no other CN accounts yet (or only this target exists).
     if any(p.resolve() != target_path.resolve() for p in existing_cn):
         return False
-    legacy_doc = read_json(default_path, default=None)
-    if not isinstance(legacy_doc, dict) or legacy_doc.get("schema_version") != SCHEMA_VERSION:
+    try:
+        legacy_doc = read_ledger_for_update(default_path, "harvest_stats", SCHEMA_VERSION)
+    except (OSError, ValueError):
+        # Defer migration without blocking writes to an independent, healthy account.
         return False
-    legacy_kinds = legacy_doc.get("kinds")
-    if not isinstance(legacy_kinds, dict):
+    if legacy_doc is None:
         return False
-    target_doc = _ensure_ledger_shape(read_json(target_path, default=None), normalized)
+    legacy_kinds = legacy_doc["kinds"]
+    target_doc = _load_harvest_ledger(target_path, normalized)
     for kind in VALID_KINDS:
         src_k = legacy_kinds.get(kind)
         if isinstance(src_k, dict):
@@ -554,7 +522,7 @@ def try_migrate_legacy_default_harvest_ledger(
 ) -> bool:
     try:
         now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
-        with _harvest_stats_lock(root):
+        with ledger_lock(harvest_stats_dir(root)):
             return _migrate_legacy_default_locked(root, account_key, now_iso)
     except Exception:
         return False
@@ -566,6 +534,7 @@ def upsert_harvest_session(
     session_id: str,
     started_at: str,
     day_key: str,
+    mode: str = "assist",
     catches: int = 0,
     purple_catches: int = 0,
     gold_rarity_catches: int = 0,
@@ -580,6 +549,7 @@ def upsert_harvest_session(
     hourly: Mapping[str, Any] | None = None,
     last_catch: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
+    app_version: str | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -607,7 +577,7 @@ def upsert_harvest_session(
         "id": session_id,
         "session_id": session_id,
         "kind": kind,
-        "mode": "assist",
+        "mode": str(mode or "assist")[:32],
         "started_at": started_at,
         "updated_at": now_iso,
         "ended_at": ended_at,
@@ -635,11 +605,14 @@ def upsert_harvest_session(
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
+    clean_app_version = fishing_stats._sanitize_app_version(app_version)
+    if clean_app_version is not None:
+        entry["app_version"] = clean_app_version
 
-    with _harvest_stats_lock(root):
+    with ledger_lock(harvest_stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
             _migrate_legacy_default_locked(root, normalized_account_key, now_iso)
-        doc = _ensure_ledger_shape(read_json(path, default=None), normalized_account_key)
+        doc = _load_harvest_ledger(path, normalized_account_key)
         kind_doc = doc["kinds"][kind]
         days = kind_doc["days"]
         day_doc = days.get(day_key)
@@ -652,7 +625,11 @@ def upsert_harvest_session(
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
-                entry["revision"] = max(entry["revision"], _next_revision(existing))
+                entry["revision"] = max(entry["revision"], next_revision(existing))
+                if "app_version" not in entry:
+                    existing_ver = fishing_stats._sanitize_app_version(existing.get("app_version"))
+                    if existing_ver is not None:
+                        entry["app_version"] = existing_ver
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -661,7 +638,7 @@ def upsert_harvest_session(
         day_doc["sessions"] = sessions
         days[day_key] = day_doc
         active_key = (day_key, str(session_id)) if entry["status"] == "running" else None
-        touched_days = _reconcile_running_sessions(
+        touched_days = reconcile_running_sessions(
             days, active_session_key=active_key, interrupted_reason="异常中断",
         )
         touched_days.add(day_key)
@@ -706,7 +683,7 @@ def _closed_session(
         if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
             return None
         if candidate != path and (
-            not fishing_stats._has_legacy_default_marker(doc)
+            not has_legacy_default_marker(doc)
             or doc.get("account_key") != f"CN:{candidate.stem}"
         ):
             return None
@@ -724,7 +701,7 @@ def _closed_session(
         return match
     # Fishing can migrate to the oldest account, not necessarily the current one.
     for candidate in (path.parent / "CN").glob("*.json"):
-        if not fishing_stats.is_valid_game_uid(candidate.stem):
+        if not is_valid_game_uid(candidate.stem):
             continue
         migrated = lookup(candidate)
         if migrated is not None:
@@ -742,16 +719,13 @@ def amend_closed_catch(
     if not (is_new or is_radiant) or not account_key or not day_key:
         return False
     fish = kind == "fish"
-    lock = fishing_stats._stats_lock if fish else _harvest_stats_lock
-    path = (fishing_stats.stats_path if fish else harvest_stats_path)(root, account_key)
-    with lock(root):
+    directory = fishing_stats.stats_dir(root) if fish else harvest_stats_dir(root)
+    path = ledger_path(directory, account_key)
+    with ledger_lock(directory):
         match = _closed_session(path, kind=kind, day_key=day_key, session_id=session_id, name=name)
         if match is None:
             return False
         path, doc, entry = match
-        ledger = doc if fish else doc["kinds"][kind]
-        days = ledger["days"]
-        day = days[day_key]
         last = entry.get("last_catch") or {}
         if is_radiant:
             counts = entry.setdefault("radiant_fish" if fish else "radiant_species", {})
@@ -763,10 +737,15 @@ def amend_closed_catch(
             entry["new_catches"] = entry.get("new_catches", 0) + 1
             if not fish and last.get("name") == name:
                 last["is_new"] = True
-        entry["revision"] = _next_revision(entry)
+        entry["revision"] = next_revision(entry)
         doc["updated_at"] = entry["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-        days[day_key] = (fishing_stats._recompute_day if fish else _recompute_day)(day)
-        ledger["totals"] = (fishing_stats._recompute_totals if fish else _recompute_kind_totals)(days)
+        if fish:
+            fishing_stats.rebuild_fishing_days(doc, (day_key,))
+        else:
+            ledger = doc["kinds"][kind]
+            days = ledger["days"]
+            days[day_key] = _recompute_day(days[day_key])
+            ledger["totals"] = _recompute_kind_totals(days)
         write_json(path, doc)
     # A migrated default session now belongs to the destination account. Never
     # hold the ledger lock during pipe I/O, or retry a committed correction.
@@ -777,14 +756,16 @@ def amend_closed_catch(
     return True
 
 
-class HarvestSessionTracker:
+class HarvestSessionTracker(SessionProgress):
     """Incremental live tracker for one resident harvest kind (`shore` or `insect`)."""
 
     def __init__(
         self,
         kind: HarvestKind,
         *,
+        mode: str = "assist",
         meta: Mapping[str, Any] | None = None,
+        app_version: str | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -794,8 +775,10 @@ class HarvestSessionTracker:
         if kind not in VALID_KINDS:
             raise ValueError(f"Invalid harvest kind: {kind!r}")
         self.kind: HarvestKind = kind
-        self._run_id = _run_plan_id()
+        self.mode: str = str(mode or "assist")[:32]
+        self._run_id = run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
+        self.app_version: str | None = fishing_stats.resolve_session_app_version(app_version)
         self.root = root
         self.account_key = (
             normalize_account_key(account_key)
@@ -804,7 +787,7 @@ class HarvestSessionTracker:
         )
         self._account_resolver = ResidentAccountResolver(root=self.root)
         if self.account_key != "default":
-            self._account_resolver.confirmed_key = self.account_key
+            self._account_resolver.confirm_account(self.account_key)
         self.min_flush_interval_s = max(0.0, float(min_flush_interval_s))
         self._clock = clock if clock is not None else time.monotonic
         self._now_dt_fn = now_dt if now_dt is not None else server_now
@@ -812,16 +795,11 @@ class HarvestSessionTracker:
         cur_dt = server_now(self._now_dt_fn())
         self.day_key = server_day_key(cur_dt)
         self.started_at = cur_dt.isoformat(timespec="seconds")
-        self.session_id = f"{self.kind}-{uuid4().hex[:10]}"
+        super().__init__(self.kind)
         self._start_clock = self._clock()
         self._last_hourly_clock = self._start_clock
         self._last_hourly_dt = cur_dt
-        self._last_flush_mono = 0.0
-        self._flushed_once = False
-        self.committed: dict[str, Any] | None = None
-        self._finished = False
 
-        self.catches = 0
         self.purple_catches = 0
         self.gold_rarity_catches = 0
         self.radiant_catches = 0
@@ -892,27 +870,48 @@ class HarvestSessionTracker:
     def _elapsed_secs(self) -> int:
         return max(1, int(round(self._clock() - self._start_clock)))
 
+    def matches_activity(self, session_id: str, revision: int) -> bool:
+        if self.committed is None or self.session_id != session_id:
+            return False
+        current = self.committed["revision"]
+        return type(current) is int and current == revision
+
+    def committed_activity(self) -> dict[str, Any] | None:
+        """The HUD may replay a successful write, never an unflushed observation."""
+        entry = self.committed
+        if not entry:
+            return None
+        species = Counter(entry["species"])
+        return {
+            "caught": True, "sessionId": entry["session_id"], "revision": entry["revision"],
+            "name": entry.get("last_catch", {}).get("name", ""),
+            "catches": entry["catches"], "species": len(species),
+            "gold": entry["gold_rarity_catches"], "purple": entry["purple_catches"],
+            "radiant": entry["radiant_catches"], "discoveries": entry["new_catches"],
+            "top": species.most_common(4),
+        }
+
     def bind_account_key(self, account_key: str | None) -> bool:
         if not is_multi_account_stats_enabled(self.root):
             return False
         normalized = normalize_account_key(account_key)
-        if normalized == "default" or self.account_key != "default" or self._flushed_once:
+        if normalized == "default" or self.account_key != "default" or self.committed is not None:
             return False
         self.account_key = normalized
-        self._account_resolver.confirmed_key = normalized
+        self._account_resolver.confirm_account(normalized)
         try_migrate_legacy_default_harvest_ledger(normalized, root=self.root)
         return True
 
     def try_detect_account(
         self,
-        runtime: _UidOcrRuntime,
+        runtime: UidOcrRuntime,
         frame: Frame | None = None,
         *,
         resolver: ResidentAccountResolver | None = None,
     ) -> str:
         if not is_multi_account_stats_enabled(self.root):
             return self.account_key
-        if self.account_key == "default" and not self._flushed_once:
+        if self.account_key == "default" and self.committed is None:
             active_resolver = resolver if resolver is not None else self._account_resolver
             raw_detected = detect_account_key(runtime, frame=frame, root=self.root)
             detected = active_resolver.resolve(raw_detected)
@@ -928,7 +927,9 @@ class HarvestSessionTracker:
         is_radiant: bool = False,
         is_new: bool = False,
         meta: Mapping[str, Any] | None = None,
-    ) -> None:
+        timing: CatchTiming | None = None,
+    ) -> tuple[str, str]:
+        self._note_catch(timing)
         cur_dt = self._advance_hourly_time()
         clean_name = str(species_name or "").strip()[:24]
         self.catches += 1
@@ -960,6 +961,7 @@ class HarvestSessionTracker:
             "is_new": bool(is_new),
         }
         self.flush(force=True)
+        return self.day_key, self.session_id
 
     def upgrade_recent_catch(
         self,
@@ -972,6 +974,8 @@ class HarvestSessionTracker:
         if not is_radiant and not is_new:
             return False
         clean_name = str(species_name or "").strip()[:24]
+        if not self.accepts_upgrade(None) or clean_name not in self.species:
+            return False
         changed = False
         if is_radiant:
             self.radiant_catches += 1
@@ -989,6 +993,10 @@ class HarvestSessionTracker:
             self.flush(force=True)
         return changed
 
+    @property
+    def has_progress(self) -> bool:
+        return super().has_progress or self.mode == "beachcombing"
+
     def flush(
         self,
         *,
@@ -997,7 +1005,7 @@ class HarvestSessionTracker:
         stop_reason: str = "",
         ended_at: str | None = None,
     ) -> bool:
-        if self.catches <= 0 and not self._flushed_once:
+        if not self.has_progress:
             return False
         now_m = time.monotonic()
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
@@ -1013,6 +1021,7 @@ class HarvestSessionTracker:
             session_id=self.session_id,
             started_at=self.started_at,
             day_key=self.day_key,
+            mode=self.mode,
             catches=self.catches,
             purple_catches=self.purple_catches,
             gold_rarity_catches=self.gold_rarity_catches,
@@ -1027,18 +1036,13 @@ class HarvestSessionTracker:
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta={"maa_run_id": self._run_id, **details},
+            app_version=self.app_version,
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,
         )
         if ok:
-            previous = self.committed
-            self.committed = committed
-            self._last_flush_mono = now_m
-            self._flushed_once = True
-            emit_harvest_session_committed(
-                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
-            )
+            self._record_commit(committed, now_m, account_key=self.account_key, day_key=self.day_key)
         return ok
 
     def finish(

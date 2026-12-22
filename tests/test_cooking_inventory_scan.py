@@ -47,7 +47,7 @@ from maapetit.agent.next.l2.cooking_inventory import (
     cell_centers,
     inventory_thumb,
 )
-from maapetit.agent.recipe_vision import SWATCHES
+from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
 from maapetit.agent.next.l3 import CookingMacros, MacroFailed, PageReading
 from maapetit.agent.next.l3.cooking import PageGrid, ShiftEstimate, place, row_offsets
 from maapetit.agent.next.l4.cooking_inventory_scan import (
@@ -673,6 +673,89 @@ class MacroTest(unittest.TestCase):
         self.assertIsNone(write_refusal(scan))
 
 
+class ExploreListLayoutTest(unittest.TestCase):
+    """The 探索菜肴 page draws the list 70 px lower, its band ending 46 px lower and its track
+    39 px lower (screenshots of 2026-12-20)."""
+
+    @staticmethod
+    def frame(rows, thumb):
+        from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, THUMB_COLOR
+        from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
+
+        frame = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
+        for y in rows:
+            for x in COLUMN_X:
+                cv2.circle(frame, (x, y), 29, tuple(int(v) for v in SWATCHES[0]), -1)
+        frame[:, 700:] = (40, 60, 30)  # the scene right of the panel
+        frame[thumb[0]:thumb[1] + 1, 383:388] = THUMB_COLOR
+        return frame
+
+    def test_rings_thumb_and_cut_edge_where_the_explore_page_draws_them(self):
+        from maapetit.agent.next.l2.cooking_inventory import (
+            EXPLORE_LIST, FREE_LIST, cell_centers, inventory_thumb, thumb_step)
+
+        frame = self.frame([243, 313, 640], (209, 254))
+        cells = cell_centers(frame, EXPLORE_LIST)
+        self.assertEqual(sorted({center[1] for _, center, _ in cells}), [243, 313, 640])
+        cut = frame.copy()
+        cut[EXPLORE_LIST.view[1]:, :700] = (212, 234, 236)  # the band ends: the last row is cut there
+        clipped = {center[1]: edge for _, center, edge in cell_centers(cut, EXPLORE_LIST)}
+        self.assertEqual((clipped.get(243), clipped.get(313)), (None, None))
+        self.assertEqual(clipped.get(640), "bottom")
+        self.assertEqual(inventory_thumb(frame, EXPLORE_LIST), (209, 254))
+        self.assertEqual((EXPLORE_LIST.track, EXPLORE_LIST.view), ((210, 655), (206, 657)))
+        self.assertLess(thumb_step(45, EXPLORE_LIST), thumb_step(45, FREE_LIST))  # a shorter band a page
+
+    def test_the_strip_arrow_below_the_sixth_category_scrolls_to_vegetables(self):
+        """Run of 2026-12-20 11:44: 谷物 selected, 蔬菜类 under the strip's down arrow at 636."""
+        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, STRIP_STEP, strip_position
+
+        panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+        cv2.rectangle(panel, (39, 549), (87, 597), (30, 50, 80), -1)  # the selected 谷物 at 573
+        cv2.rectangle(panel, (58, 630), (73, 642), (60, 200, 245), -1)  # the yellow down arrow
+        self.assertEqual(EXPLORE_LIST.strip, (203, 636, 250))
+        self.assertEqual(strip_position(panel, 5, 4, EXPLORE_LIST), (573 - STRIP_STEP, False))
+        self.assertEqual(strip_position(panel, 5, 6, EXPLORE_LIST), (636, True))
+
+
+    def test_a_strip_scrolled_past_the_selected_category_is_read_from_its_icons(self):
+        """Run of 2026-12-20 16:21: the 探索菜肴 page of 番笋红宋汤 opened on 全部 with the strip
+        scrolled one category down, so 水果类 to 其他 sat at 222, 286, ... 610, no arrows and no
+        selected box in view; clicking where a strip at its top puts them (250 and down) missed
+        蔬菜类 and 水果类."""
+        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, strip_icons, strip_position
+
+        panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+        centres = [222, 286, 349, 415, 480, 545, 610]
+        for y in centres:
+            cv2.circle(panel, (63, y), 16, (39, 65, 89), -1)  # the dark icons
+        self.assertEqual(strip_icons(panel, EXPLORE_LIST), centres)
+        # 全部 (0) is selected and out of view: the icons are 水果类 (1) to 其他 (7).
+        self.assertEqual(strip_position(panel, 0, 6, EXPLORE_LIST), (545, False))  # 蔬菜类
+        self.assertEqual(strip_position(panel, 0, 1, EXPLORE_LIST), (222, False))  # 水果类
+        self.assertEqual(strip_position(panel, 0, 7, EXPLORE_LIST), (610, False))  # 其他
+        # 其他 (7) selected and out of view: the strip is at its top, 全部 first.
+        self.assertEqual(strip_position(panel, 7, 6, EXPLORE_LIST), (610, False))
+        self.assertEqual(strip_position(panel, 7, 0, EXPLORE_LIST), (222, False))
+        # Back to 全部 from 水果类 at the top: scroll the strip (drag) instead of guessing.
+        self.assertEqual(strip_position(panel, 0, 0, EXPLORE_LIST), (203, True))
+
+    def test_a_category_selected_at_the_edge_of_a_strip_without_arrows(self):
+        """The 探索菜肴 page's strip has no arrows. 水果类 selected at 222: its box reaches above
+        the strip's top (203) and is still read; the one at 222 can be clicked, and 全部, hidden
+        above, is reached by dragging the strip. The same at the bottom for 其他."""
+        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, STRIP_STEP, strip_position
+
+        panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+        cv2.rectangle(panel, (39, 198), (87, 246), (30, 50, 80), -1)  # the selected 水果类 at 222
+        self.assertEqual(strip_position(panel, 1, 2, EXPLORE_LIST), (222 + STRIP_STEP, False))
+        self.assertEqual(strip_position(panel, 1, 0, EXPLORE_LIST), (203, True))
+        panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
+        cv2.rectangle(panel, (39, 586), (87, 634), (30, 50, 80), -1)  # the selected 蔬菜类 at 610
+        self.assertEqual(strip_position(panel, 6, 5, EXPLORE_LIST), (610 - STRIP_STEP, False))
+        self.assertEqual(strip_position(panel, 6, 7, EXPLORE_LIST), (636, True))  # 其他 below: drag
+
+
 class AlignmentTest(unittest.TestCase):
     @staticmethod
     def grid(*rows, top=171.0):
@@ -1092,9 +1175,9 @@ class ReplayTest(unittest.TestCase):
     def test_recorded_pages_name_most_cells(self):
         import cv2
 
-        from maapetit.agent.recipe_vision import IngredientAtlas
+        from maapetit.agent.next.l2.cooking_resources import ingredient_pictures
 
-        atlas = IngredientAtlas(ROOT / "resource/data/cuisine_ingredient_icons.npz")
+        atlas = ingredient_pictures().atlas
         vision = CookingInventoryVision(FakeOps([np.zeros((720, 1280, 3), np.uint8)]), atlas)  # type: ignore[arg-type]
         total = named = 0
         for path in sorted(Path(os.environ["MAAPETIT_TEST_FRAMES"]).glob("*.png")):

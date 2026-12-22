@@ -94,6 +94,40 @@ def parse_fishing_stop_policy(
     )
 
 
+class _ReachedLimit(str):
+    """Keep the existing local label while preserving the policy decision for settlement."""
+
+    code: Literal["catch_limit", "time_limit"]
+    value: int
+
+    def __new__(cls, code: Literal["catch_limit", "time_limit"], value: int) -> _ReachedLimit:
+        label = f"已钓够 {value} 条" if code == "catch_limit" else _duration_label(value)
+        instance = super().__new__(cls, label)
+        instance.code = code
+        instance.value = value
+        return instance
+
+
+def _duration_label(minutes: int) -> str:
+    return f"已达到 {minutes} 分钟"
+
+
+def settled_reason(status: str, reason: str) -> dict[str, object]:
+    """Only a settled decision may travel from the local journal to a report."""
+    if status not in ("completed", "stopped"):
+        return {"reason_code": "unknown"}
+    if isinstance(reason, _ReachedLimit) and type(reason.value) is int and reason.value > 0:
+        return {"reason_code": reason.code, "reason_value": reason.value}
+    code = {
+        "手动停止": "manual",
+        "体力耗尽": "stamina",
+        "快捷栏已无食物": "food_depleted",
+        "快捷栏未配置食物": "food_unassigned",
+        "联机生机值已耗尽": "coop_energy",
+    }.get(reason)
+    return {"reason_code": code or "unknown"}
+
+
 class FishingStopController:
     """Tracks active execution time and evaluates catch/duration stop conditions."""
 
@@ -157,17 +191,17 @@ class FishingStopController:
     def catch_reason(self, catches: int) -> str | None:
         target = self.policy.effective_target_catches
         if target > 0 and catches >= target:
-            return f"已钓够 {target} 条"
+            return _ReachedLimit("catch_limit", target)
         return None
 
     def duration_reason(self) -> str | None:
         limit_s = self.policy.max_duration_seconds
         if limit_s > 0.0 and self.elapsed_seconds() >= limit_s:
-            return f"已达到 {self.policy.max_duration_minutes} 分钟"
+            return _ReachedLimit("time_limit", self.policy.max_duration_minutes)
         return None
 
     def duration_reason_label(self) -> str:
-        return self.duration_reason() or f"已达到 {self.policy.max_duration_minutes} 分钟"
+        return self.duration_reason() or _duration_label(self.policy.max_duration_minutes)
 
     def is_duration_reached(self) -> bool:
         return self.duration_reason() is not None

@@ -1,5 +1,5 @@
 import { Slider } from '@/components/ui/Slider';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, ArrowDown, ArrowLeft, ArrowUp, Check, CirclePlay, Copy, FileInput, FileOutput, FolderOpen, Footprints, Gift, ListPlus, Loader2, Maximize, Minus, MousePointer2, Plus, Redo2, Route, Square, Trash2, Undo2, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -27,6 +27,63 @@ import { RouteMapCanvas, type MapCanvasHandle, type MapInfo } from './RouteMapCa
 
 const field = 'w-full rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs mp-field';
 const HISTORY_LIMIT = 100;
+const BLOCKING_MODAL_SELECTOR =
+  '[role="dialog"], [aria-modal="true"], [data-mp-blocking-modal="true"], dialog[open]';
+const EDITABLE_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+
+/** True when a dialog/modal other than an enclosing container around `editorRoot` is open. */
+export function hasOpenBlockingModal(editorRoot?: Element | null): boolean {
+  if (typeof document === 'undefined') return false;
+  for (const modal of document.querySelectorAll(BLOCKING_MODAL_SELECTOR)) {
+    if (!editorRoot || !modal.contains(editorRoot)) return true;
+  }
+  return false;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
+  return EDITABLE_TAGS.has(target.tagName.toUpperCase()) || target.isContentEditable;
+}
+
+export type RouteEditorShortcut = 'undo' | 'redo' | 'delete' | 'escape' | 'toggleAdd';
+
+export function resolveRouteEditorShortcut(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented' | 'isComposing' | 'target'>,
+  options: {
+    hasBlockingModal: boolean;
+    selected: number | null;
+    readOnly: boolean;
+  },
+): RouteEditorShortcut | null {
+  if (event.defaultPrevented || event.isComposing) return null;
+  if (options.hasBlockingModal) return null;
+  if (isEditableTarget(event.target)) return null;
+
+  const key = event.key.toLowerCase();
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && !event.altKey && key === 'z') {
+    return event.shiftKey ? 'redo' : 'undo';
+  }
+  if (mod && !event.altKey && key === 'y') {
+    return 'redo';
+  }
+  if (
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    !mod &&
+    !event.altKey &&
+    options.selected !== null &&
+    !options.readOnly
+  ) {
+    return 'delete';
+  }
+  if (event.key === 'Escape') {
+    return 'escape';
+  }
+  if (key === 'a' && !mod && !event.altKey) {
+    return 'toggleAdd';
+  }
+  return null;
+}
 
 /** Key points name their key, so a recorded run of attacks or bell presses reads at a glance. */
 function pointLabel(point: RoutePoint) {
@@ -77,10 +134,30 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function NumberField({ label, value, min, max, step = 1, onChange }: {
   label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
 }) {
-  return <Field label={label}><input type="number" className={field} value={value} min={min} max={max} step={step}
-    onChange={(event) => {
-      const next = Number(event.target.value);
-      if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next)));
+  // A number input can report an empty string or drop a trailing decimal point.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const text = draft.trim();
+    if (!/^(?:\d+|\d*\.\d+)$/.test(text)) return;
+    const next = Number(text);
+    if (next === value || next < min || next > max) return;
+    // All route steps are reciprocal integers (1, 0.5, 0.1). Scale before checking the grid.
+    if (Number.isInteger(next * (1 / step))) onChange(next);
+  };
+  return <Field label={label}><input type="text" inputMode={step === 1 ? 'numeric' : 'decimal'}
+    className={field} value={draft ?? String(value)} onChange={(event) => setDraft(event.target.value)}
+    onBlur={commit}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.currentTarget.blur();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        setDraft(null);
+      }
     }} /></Field>;
 }
 
@@ -153,7 +230,7 @@ function PointInspector({ point, index, known, map, readOnly, onChange, onRemove
     {action === 'key' && <div className="grid grid-cols-2 gap-2">
       <div className="col-span-2"><Field label={t('routeEditor.key')}><SelectDropdown align="start" ariaLabel={t('routeEditor.key')} disabled={readOnly} value={String(params.key ?? '')} onChange={(val) => set('key', val)} triggerClassName="!h-8 text-xs" minMenuWidth={160} options={ROUTE_KEYS.map(([id]) => ({ value: id, label: routeKeyLabel(id) }))} /></Field></div>
       <NumberField label={t('routeEditor.holdSeconds')} value={Number(params.hold ?? 0.1)} min={0} max={10} step={0.1} onChange={(value) => set('hold', value)} />
-      <NumberField label={t('routeEditor.times')} value={Number(params.times ?? 1)} min={1} max={50} onChange={(value) => set('times', Math.round(value))} />
+      <NumberField label={t('routeEditor.times')} value={Number(params.times ?? 1)} min={1} max={50} onChange={(value) => set('times', value)} />
     </div>}
     {action === 'teleport' && <Field label={t('routeEditor.teleportTo')}>
       <CheckpointEditor value={params.checkpoint as Checkpoint | undefined} known={known} map={map} fallback={point} disabled={readOnly}
@@ -186,9 +263,13 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
   const [showChests, setShowChests] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<RouteSummary | null>(null);
   const [history, setHistory] = useState<{ past: RouteDocument[]; future: RouteDocument[] }>({ past: [], future: [] });
+  const rootRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<MapCanvasHandle>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dragStart = useRef<RouteDocument | null>(null);
+  const currentRoute = useRef<RouteDocument | null>(null);
+  const pendingSave = useRef<{ document: RouteDocument; promise: Promise<string> } | null>(null);
+  const navigationRequest = useRef(0);
   const { status, recording, finished } = useRouteStudioStore();
   const busy = status !== 'idle';
 
@@ -225,36 +306,83 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
   }, [imagePath]);
 
   // Every edit is one undo step and saves shortly after, so nothing needs a save button.
-  const commit = useCallback((next: RouteDocument, previous?: RouteDocument) => {
-    setRoute((current) => {
-      const base = previous ?? current;
-      if (base) setHistory((value) => ({ past: [...value.past, base].slice(-HISTORY_LIMIT), future: [] }));
-      return next;
-    });
+  const commit = useCallback((next: RouteDocument, previous = route) => {
+    if (previous) setHistory((value) => ({ past: [...value.past, previous].slice(-HISTORY_LIMIT), future: [] }));
+    setRoute(next);
     setSaved(false);
-  }, []);
+  }, [route]);
+
+  useLayoutEffect(() => {
+    currentRoute.current = route;
+    return () => {
+      currentRoute.current = null;
+      navigationRequest.current++;
+    };
+  }, [route]);
+
+  // Share a write for the same snapshot. A later edit (including undo) must reach disk last.
+  const save = useCallback((document: RouteDocument) => {
+    const pending = pendingSave.current;
+    if (pending?.document === document) return pending.promise;
+    const write = () => saveUserRoute(document);
+    const promise: Promise<string> = (pending ? pending.promise.then(write, write) : write()).then((path) => {
+      if (currentRoute.current === document && pendingSave.current?.promise === promise) {
+        setSaved(true);
+        void refresh();
+      }
+      return path;
+    }).finally(() => {
+      if (pendingSave.current?.promise === promise) pendingSave.current = null;
+    });
+    pendingSave.current = { document, promise };
+    return promise;
+  }, [refresh]);
 
   useEffect(() => {
     if (!route || saved || readOnly) return;
     const timer = window.setTimeout(() => {
-      saveUserRoute(route).then(() => { setSaved(true); void refresh(); }).catch((error) => toast.error(String(error)));
+      save(route).catch((error) => toast.error(String(error)));
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [route, saved, readOnly, refresh]);
+  }, [route, saved, readOnly, save]);
 
-  const open = useCallback(async (summary: RouteSummary) => {
+  const navigate = async (target: { kind: 'open'; summary: RouteSummary } | { kind: 'import'; file: File }
+    | { kind: 'new' } | { kind: 'close' }) => {
+    const request = ++navigationRequest.current;
     try {
-      const document = await readRoute(summary);
+      if (route && !readOnly && !saved) await save(route);
+      if (request !== navigationRequest.current) return;
+      if (target.kind === 'close') return onClose();
+
+      let document: RouteDocument;
+      if (target.kind === 'open') {
+        document = await readRoute(target.summary);
+      } else if (target.kind === 'import') {
+        document = parseRouteFile(await target.file.text());
+        if (!maps.some((item) => item.id === document.map)) throw new Error(t('routeEditor.unsupportedMap'));
+      } else {
+        const mapId = map?.id ?? recordMap;
+        const title = maps.find((item) => item.id === mapId)?.title ?? '';
+        document = newRoute(mapId, t('routeEditor.defaultTitle', { map: title, n: routes.user.length + 1 }));
+      }
+      if (request !== navigationRequest.current) return;
       setRoute(document);
-      setReadOnly(summary.builtin);
+      setReadOnly(target.kind === 'open' && target.summary.builtin);
       setSelected(null);
-      setSaved(true);
+      setSaved(target.kind === 'open');
       setHistory({ past: [], future: [] });
-      setTimeout(() => canvas.current?.fit(), 60);
+      if (target.kind === 'new') setTool('add');
+      else setTimeout(() => canvas.current?.fit(), 60);
+      if (target.kind === 'import') toast.success(t('routeEditor.imported'));
     } catch (error) {
-      toast.error(t('routeEditor.openFailed', { error: String(error) }));
+      if (request !== navigationRequest.current) return;
+      if (target.kind === 'import') {
+        toast.error(t('routeEditor.importFailed', { error: error instanceof Error ? error.message : String(error) }));
+      } else if (target.kind === 'open') {
+        toast.error(t('routeEditor.openFailed', { error: String(error) }));
+      } else toast.error(String(error));
     }
-  }, [t]);
+  };
 
   const undo = useCallback(() => {
     setHistory((value) => {
@@ -295,22 +423,25 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (pendingDelete) return;
-      const target = event.target as HTMLElement;
-      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      const action = resolveRouteEditorShortcut(event, {
+        hasBlockingModal: pendingDelete !== null || hasOpenBlockingModal(rootRef.current),
+        selected,
+        readOnly,
+      });
+      if (!action) return;
+      if (action === 'undo') {
         event.preventDefault();
-        if (event.shiftKey) redo(); else undo();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        undo();
+      } else if (action === 'redo') {
         event.preventDefault();
         redo();
-      } else if ((event.key === 'Delete' || event.key === 'Backspace') && selected !== null && !readOnly) {
+      } else if (action === 'delete' && selected !== null) {
         event.preventDefault();
         removePoint(selected);
-      } else if (event.key === 'Escape') {
+      } else if (action === 'escape') {
         setSelected(null);
         setTool('select');
-      } else if (event.key.toLowerCase() === 'a' && !event.ctrlKey) {
+      } else if (action === 'toggleAdd') {
         setTool((value) => value === 'add' ? 'select' : 'add');
       }
     };
@@ -318,17 +449,6 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', keydown);
   }, [undo, redo, removePoint, selected, readOnly, pendingDelete]);
 
-  const createRoute = (mapId = map?.id ?? recordMap) => {
-    const title = maps.find((item) => item.id === mapId)?.title ?? '';
-    const next = newRoute(mapId, t('routeEditor.defaultTitle', { map: title, n: routes.user.length + 1 }));
-    setRoute(next);
-    setReadOnly(false);
-    setSelected(null);
-    setSaved(false);
-    setHistory({ past: [], future: [] });
-    setTool('add');
-    return next;
-  };
   const saveAsCopy = () => {
     if (!route) return;
     setRoute({ ...route, id: newRouteId(), title: `${route.title}${t('routeEditor.copySuffix')}` });
@@ -337,26 +457,13 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
   };
   const remove = async (summary: RouteSummary) => {
     setPendingDelete(null);
-    // Close it first, or a pending autosave could write the deleted route back.
+    navigationRequest.current++;
+    // Cancel the debounce and let any already-started write finish before deleting the file.
     if (route?.id === summary.id) setRoute(null);
+    const pending = pendingSave.current;
+    if (pending?.document.id === summary.id) await pending.promise.catch(() => undefined);
     await deleteUserRoute(summary.id).catch((error) => toast.error(String(error)));
     void refresh();
-  };
-  const importFile = async (file?: File) => {
-    if (!file) return;
-    try {
-      const next = parseRouteFile(await file.text());
-      if (!maps.some((item) => item.id === next.map)) throw new Error(t('routeEditor.unsupportedMap'));
-      setRoute(next);
-      setReadOnly(false);
-      setSelected(null);
-      setSaved(false);
-      setHistory({ past: [], future: [] });
-      setTimeout(() => canvas.current?.fit(), 60);
-      toast.success(t('routeEditor.imported'));
-    } catch (error) {
-      toast.error(t('routeEditor.importFailed', { error: error instanceof Error ? error.message : String(error) }));
-    }
   };
   const exportRoute = async () => {
     if (!route) return;
@@ -411,9 +518,8 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
       return;
     }
     try {
-      const path = readOnly ? routes.builtin.find((item) => item.id === route.id)?.path : await saveUserRoute(route);
+      const path = readOnly ? routes.builtin.find((item) => item.id === route.id)?.path : await save(route);
       if (!path) throw new Error(t('routeEditor.missingFile'));
-      setSaved(true);
       await runRoute(path, mode, start);
     } catch (error) {
       toast.error(String(error));
@@ -421,7 +527,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
   };
   const addToTasks = async () => {
     if (!route || readOnly) return;
-    const path = await saveUserRoute(route);
+    const path = await save(route);
     const state = useAppStore.getState();
     const instanceId = state.activeInstanceId;
     if (!instanceId) return;
@@ -439,9 +545,9 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
   const rows = route ? route.points.map((item, index) => ({ item, index })).filter(({ item }) => filter === 'all' || item.action || item.jump) : [];
   const length = route ? routeLength(route.points) : 0;
 
-  return <div className="flex min-h-0 flex-1 flex-col bg-bg-primary text-text-primary">
+  return <div ref={rootRef} className="flex min-h-0 flex-1 flex-col bg-bg-primary text-text-primary">
     <header className="flex items-center gap-2 border-b border-border bg-bg-secondary px-4 py-2">
-      <button onClick={onClose} data-mp-tooltip={t('chrome.shell.backToTasks')} aria-label={t('chrome.shell.backToTasks')} className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
+      <button onClick={() => void navigate({ kind: 'close' })} data-mp-tooltip={t('chrome.shell.backToTasks')} aria-label={t('chrome.shell.backToTasks')} className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
       <Route className="h-5 w-5 text-accent-secondary" />
       {route ? <input aria-label={t('routeEditor.nameAria')} value={route.title ?? ''} disabled={readOnly} onChange={(event) => commit({ ...route, title: event.target.value })}
         className="min-w-0 max-w-sm flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-base font-semibold outline-none hover:border-border focus:border-accent disabled:hover:border-transparent" />
@@ -462,15 +568,19 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
     <div className="flex min-h-0 flex-1">
       <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-bg-secondary">
         <div className="grid grid-cols-2 gap-1.5 p-2.5">
-          <button onClick={() => createRoute()} className={clsx(primaryButton, 'col-span-2 justify-center')}><Plus className="h-3.5 w-3.5" />{t('routeEditor.newRoute')}</button>
+          <button onClick={() => void navigate({ kind: 'new' })} className={clsx(primaryButton, 'col-span-2 justify-center')}><Plus className="h-3.5 w-3.5" />{t('routeEditor.newRoute')}</button>
           <button onClick={() => fileInput.current?.click()} data-mp-tooltip={t('routeEditor.importTitle')} className={clsx(secondaryButton, 'justify-center')}><FileInput className="h-3.5 w-3.5" />{t('routeEditor.import')}</button>
           <button onClick={() => void exportRoute()} disabled={!route} data-mp-tooltip={route ? t('routeEditor.exportTitle') : t('routeEditor.exportNeedRoute')} className={clsx(secondaryButton, 'justify-center')}><FileOutput className="h-3.5 w-3.5" />{t('routeEditor.export')}</button>
-          <input ref={fileInput} type="file" accept=".json" className="hidden" onChange={(event) => { void importFile(event.target.files?.[0]); event.target.value = ''; }} />
+          <input ref={fileInput} type="file" accept=".json" className="hidden" onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void navigate({ kind: 'import', file });
+            event.target.value = '';
+          }} />
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
           {!routes.user.length && <p className="px-2 py-6 text-center text-xs leading-5 text-text-muted">{t('routeEditor.emptyRoutes')}<br />{t('routeEditor.emptyRoutesHint')}</p>}
           {routes.user.map((item) => <div key={item.id} className={clsx('group mb-1 flex items-center rounded-lg', route?.id === item.id ? 'bg-accent/10 text-accent' : 'hover:bg-bg-hover')}>
-            <button onClick={() => void open(item)} className="min-w-0 flex-1 px-2.5 py-2 text-left">
+            <button onClick={() => void navigate({ kind: 'open', summary: item })} className="min-w-0 flex-1 px-2.5 py-2 text-left">
               <span className="block truncate text-xs font-medium">{item.title || item.id}</span>
               <span className="block text-caption text-text-muted">{maps.find((value) => value.id === item.map)?.title} · {t('routeEditor.pointCountShort', { count: item.points })}</span>
             </button>
@@ -480,7 +590,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
           <button onClick={() => setShowBuiltin(!showBuiltin)} className="mt-2 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
             {t('routeEditor.builtinHeader')}<span className="tabular-nums text-text-muted">{routes.builtin.length}</span>
           </button>
-          {showBuiltin && routes.builtin.map((item) => <button key={item.id} onClick={() => void open(item)}
+          {showBuiltin && routes.builtin.map((item) => <button key={item.id} onClick={() => void navigate({ kind: 'open', summary: item })}
             className={clsx('mb-0.5 block w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs', route?.id === item.id ? 'mp-btn-selected' : 'text-text-secondary hover:bg-bg-hover')}>{item.title || item.id}</button>)}
         </div>
       </aside>
@@ -489,7 +599,12 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
         <RouteMapCanvas ref={canvas} map={map} image={image} points={route?.points ?? []} preview={preview} samples={recording?.samples ?? finished?.samples}
           pose={recording?.pose} chests={showChests ? SKETCH_CHESTS.filter((c) => c.map === map?.id) : undefined}
           selected={selected} tool={tool} readOnly={readOnly || !route}
-          onSelect={setSelected}
+          onSelect={(index) => {
+            // Canvas selection runs on pointerdown, before the browser blurs the old point's input.
+            const active = document.activeElement;
+            if (active instanceof HTMLInputElement && rootRef.current?.contains(active)) active.blur();
+            setSelected(index);
+          }}
           onMove={(index, x, y, done) => {
             if (!route) return;
             if (!dragStart.current) dragStart.current = route;
@@ -604,7 +719,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
             </ul>}
           </div>
           {point && selected !== null && <div className="border-b border-border">
-            <PointInspector point={point} index={selected} known={knownCheckpoints} map={route.map} readOnly={readOnly}
+            <PointInspector key={selected} point={point} index={selected} known={knownCheckpoints} map={route.map} readOnly={readOnly}
               onChange={(next) => setPoints(route.points.map((item, index) => index === selected ? next : item))}
               onRemove={() => removePoint(selected)} onRun={() => void trial('full', selected)} />
           </div>}

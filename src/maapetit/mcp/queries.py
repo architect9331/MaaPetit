@@ -1,5 +1,6 @@
 from maapetit import mcp
 from . import ToolError
+from .config_store import config_in_use
 from .task_schema import (
     visible,
     canonical_task_name,
@@ -7,6 +8,8 @@ from .task_schema import (
     option_keys,
     _visible_presets,
     _visible_task_entries,
+    _page_controller,
+    _task_enabled,
     _redact_option_value,
     describe_option,
     page_of,
@@ -18,7 +21,7 @@ def get_setup_status(_):
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
     config = mcp.load_config()
-    is_running = mcp.running()
+    is_running = mcp.running() or config_in_use()
     status = {
         "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
         "can_write": mcp.ALLOW_WRITE and not is_running and config is not None, "write_enabled": mcp.ALLOW_WRITE,
@@ -30,10 +33,12 @@ def get_setup_status(_):
     }
     if config:
         status["first_run_notice_confirmed"] = bool(config.get("settings", {}).get("setupVersion"))
-        status["pages"] = [{"id": page.get("id"), "name": page.get("name"), "tasks": [
-            {"task": canonical_task_name(task.get("taskName")), "enabled": task.get("enabled", False)}
-            for _, task in _visible_task_entries(page, definitions)
-        ]} for page in config.get("instances", [])]
+        for page in config.get("instances", []):
+            controller = _page_controller(page, interface)
+            status["pages"].append({"id": page.get("id"), "name": page.get("name"), "tasks": [
+                {"task": canonical_task_name(task.get("taskName")), "enabled": _task_enabled(task, controller)}
+                for _, task in _visible_task_entries(page, definitions)
+            ]})
     return status
 
 

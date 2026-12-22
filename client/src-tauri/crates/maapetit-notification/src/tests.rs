@@ -24,7 +24,7 @@ fn markdown_escape_keeps_midline_hashes_and_escapes_block_markers() {
 #[test]
 fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
-        for kind in ["customWebhook", "qqBot"] {
+        for kind in ["customWebhook", "qqBot", "telegram"] {
             let mut config = delivery_config(kind);
             let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
             let (title, body) = test_message(&mut config, Some(locale), date);
@@ -44,6 +44,28 @@ fn test_title_uses_the_local_calendar_day() {
         let (title, _) = test_message(&mut delivery_config("qqBot"), Some("en-US"), date);
         assert!(title.starts_with(expected));
     }
+}
+
+#[test]
+fn qq_shopping_markdown_preserves_all_ten_item_and_code_pairs() {
+    let body = (1..=10)
+        .map(|n| format!("[物品{n}]\n星空码：CODE{n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let markdown = report_markdown("🔔 购物提醒", &body);
+    let chunks = markdown_chunks(&markdown).unwrap();
+    assert_eq!(chunks.len(), 1);
+    let payload = qq_payload(true, chunks[0].clone());
+    let mut paragraphs = payload["markdown"]["content"]
+        .as_str()
+        .unwrap()
+        .split("\n\n");
+    assert_eq!(paragraphs.next(), Some("**🔔 购物提醒**"));
+    for n in 1..=10 {
+        let expected = format!("\\[物品{n}\\]  \n星空码：CODE{n}");
+        assert_eq!(paragraphs.next(), Some(expected.as_str()));
+    }
+    assert_eq!(paragraphs.next(), None);
 }
 
 #[test]
@@ -254,6 +276,26 @@ fn expired_deadline_never_polls_a_request() {
 }
 
 #[test]
+fn unguarded_webhooks_reject_private_destinations_before_submission() {
+    run_async(async {
+        for host in ["127.0.0.1", "2130706433", "[::1]", "[::ffff:127.0.0.1]", "localhost"] {
+            let config = NotificationConfig {
+                url: Some(format!("http://{host}/secret")),
+                body: Some("{}".into()),
+                ..delivery_config("customWebhook")
+            };
+            let result = test_external_notification_v2(config.clone(), None).await;
+            assert_eq!(result.status, DeliveryStatus::Failed, "{host}");
+            assert_eq!(result.current_segment.state, SegmentState::NotStarted);
+            assert!(matches!(result.safe_error_code, Some(DeliveryCode::PrivateWebhookDenied)));
+            assert!(!result.legacy.error.unwrap().contains("secret"));
+            let batch = send_external_notifications_v2(vec![config], "t".into(), "c".into()).await;
+            assert!(matches!(batch[0].safe_error_code, Some(DeliveryCode::PrivateWebhookDenied)));
+        }
+    });
+}
+
+#[test]
 fn validates_channel_config_before_sending() {
     run_async(async {
         let mut webhook = delivery_config("customWebhook");
@@ -280,15 +322,16 @@ fn validates_channel_config_before_sending() {
     });
 }
 
-fn with_notification_host(check: impl FnOnce(&maapetit_config::AppConfigState)) {
+fn with_notification_host<T>(check: impl FnOnce(&maapetit_config::AppConfigState) -> T) -> T {
     let mut nonce = [0u8; 16];
     getrandom::getrandom(&mut nonce).unwrap();
     let root = std::env::temp_dir().join(format!("notify-revoke-{}", u128::from_le_bytes(nonce)));
     std::fs::create_dir(&root).unwrap();
     let host = maapetit_config::AppConfigState::open(&root, &root);
-    check(&host);
+    let result = check(&host);
     drop(host);
     std::fs::remove_dir_all(root).unwrap();
+    result
 }
 
 fn revocable_delivery(host: &maapetit_config::AppConfigState) -> (Progress, Arc<AtomicBool>) {
@@ -302,12 +345,28 @@ fn revocable_delivery(host: &maapetit_config::AppConfigState) -> (Progress, Arc<
 
 mod qq_session;
 
+fn authorize_fixtures(host: &maapetit_config::AppConfigState, configs: &[NotificationConfig]) {
+    let channels: Vec<_> = configs.iter().map(|c| serde_json::json!({
+        "id": c.id, "type": "customWebhook", "url": c.url, "headers": c.headers.as_deref().unwrap_or_default(), "body": c.body,
+    })).collect();
+    host.commit(0, serde_json::json!({"version":"1.0","instances":[],
+        "settings":{"externalNotification":{"configs":channels}}
+    })).unwrap();
+    for c in configs {
+        let spec = maapetit_config::WebhookSpec::new(
+            c.id.clone(), c.url.clone().unwrap(), c.headers.clone().unwrap_or_default(), c.body.clone().unwrap(),
+        );
+        host.private_webhook_access(&spec, Some(true)).unwrap();
+    }
+}
+
 #[test]
 fn batch_deadline_keeps_completed_webhook_and_drops_in_flight_request() {
     use std::io::{Read, Write};
     let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let fast = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let configs = [&slow, &fast].map(|socket| NotificationConfig {
+        id: socket.local_addr().unwrap().to_string(),
         url: Some(format!("http://{}/notify", socket.local_addr().unwrap())),
         body: Some(r#"{"content":"{content}"}"#.into()),
         ..delivery_config("customWebhook")
@@ -332,15 +391,15 @@ fn batch_deadline_keeps_completed_webhook_and_drops_in_flight_request() {
             .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
             .unwrap();
     });
-    let results = run_async(async {
-        deliver_batch(
-            configs.map(|config| (config, None)),
+    let results = with_notification_host(|host| {
+        authorize_fixtures(host, &configs);
+        run_async(deliver_batch(
+            configs.map(|config| (config, Some(host.notification_guard(|_| true)))),
             "test".into(),
             "a b".into(),
             false,
             Deadline::now() + Duration::from_secs(1),
-        )
-        .await
+        ))
     });
     slow_server.join().unwrap();
     fast_server.join().unwrap();
@@ -549,16 +608,19 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
         "id": "mock",
         "type": "customWebhook",
         "url": format!("http://{address}/notify"),
-        "headers": "X-Existing: old-value",
-        "body": r#"{"title":"{title}","content":"{content}","time":"{time}"}"#,
+        "headers": "X-Existing: old-value\nContent-Type: application/json",
+        "body": r#"{"__MXU_PH_TITLE__":"{title}","content":"{content}","time":"{time}"}"#,
     }))
     .unwrap();
     let title = "\"header\" 🦀";
     let content = "line one\nline two\\{time} {title} {content}";
-    run_async(async {
-        // A new event supplies only its payload. Exercise the public batch
-        // entry point, including target preparation and the v2 receipt.
-        let results = send_external_notifications_v2(vec![config], title.into(), content.into()).await;
+    with_notification_host(|host| {
+        authorize_fixtures(host, std::slice::from_ref(&config));
+        let results = run_async(send_automatic_notifications(
+            vec![(config, host.notification_guard(|_| true))],
+            title.into(),
+            content.into(),
+        ));
         assert_eq!(results.len(), 1);
         let receipt = serde_json::to_value(&results[0]).unwrap();
         assert_eq!(receipt["id"], "mock");
@@ -571,11 +633,12 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
     let request = server.join().unwrap();
     let (headers, body) = request.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with("POST /notify HTTP/1.1\r\n"));
+    assert_eq!(headers.to_ascii_lowercase().matches("\r\ncontent-type:").count(), 1);
     assert!(headers
         .to_ascii_lowercase()
         .contains("\r\nx-existing: old-value"));
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
-    assert_eq!(body["title"], title);
+    assert_eq!(body["__MXU_PH_TITLE__"], title);
     assert_eq!(body["content"], content);
     assert!(body["time"]
         .as_str()
@@ -1055,3 +1118,4 @@ fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
 }
 
 mod max_delivery;
+mod telegram_delivery;

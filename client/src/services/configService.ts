@@ -1,3 +1,4 @@
+import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
@@ -10,8 +11,9 @@ import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
-/** Correlate an event with its writer even when another client's event arrives first. */
-export type ConfigEvent = { revision: number; change: string | null };
+// Keep the existing service export for callers outside this module.
+export type { ConfigEvent };
+
 let client: string | undefined;
 let sequence = 0;
 
@@ -91,7 +93,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'sendKey', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -112,6 +114,8 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
       || (sensitive && !emptyString && !protectedValue)
     ) {
       delete record[key];
+      // A restored target must not send to the whole chat after losing its topic.
+      if (record.type === 'telegram' && key === 'messageThreadId') record.enabled = false;
       changed = true;
     } else if (stripCredentialFields(record[key], key)) {
       changed = true;
@@ -277,9 +281,23 @@ async function saveConfigInternal(
     if (receipt.revision < revision) return { ok: true };
     revision = receipt.revision;
     degraded = !!receipt.lockedSecrets.length || !!receipt.storeError;
-    return { ok: true, lockedSecrets: receipt.lockedSecrets, storeError: receipt.storeError };
+    return {
+      ok: true,
+      lockedSecrets: receipt.lockedSecrets,
+      storeError: receipt.storeError,
+      notificationChannelSlots: receipt.notificationChannelSlots,
+    };
   } catch (error) {
-    log.error('保存配置失败:', error);
+    const hasChannelSecrets = config.settings.externalNotification?.configs?.some(channel => {
+      switch (channel?.type) {
+        case 'qqBot': return !!channel.appSecret;
+        case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
+        case 'serverChanMax': return !!channel.sendKey;
+        case 'telegram': return !!(channel.botToken || channel.chatId || channel.messageThreadId);
+      }
+    });
+    if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
+    else log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {
       const kind = error.detail;
       if (kind === 'mixedKeyRejected' || kind === 'lockedDeleteForbidden' || kind === 'staleDegradedView') {
@@ -291,7 +309,11 @@ async function saveConfigInternal(
       // Let the store finish draining its write queue before fetching the winning revision.
       setTimeout(() => window.dispatchEvent(new Event('config-conflict')), 0);
     }
-    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
+    // Development preview storage is plaintext. A channel save needs the host vault.
+    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
+      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram')) {
+        return { ok: false };
+      }
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
         return { ok: true };

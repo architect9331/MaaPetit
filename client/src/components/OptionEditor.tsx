@@ -6,6 +6,7 @@ import {
   useState,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   useId,
@@ -52,10 +53,11 @@ import {
 import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
-import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
+import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput, ColorInput } from './FormControls';
 import { FlickResetButton } from './FlickResetButton';
 import { CastAimResetButton } from './CastAimResetButton';
 import { GameKeyInput } from './GameKeyInput';
+import { DirectMLDevicePicker } from './DirectMLDevicePicker';
 import { MovementStepsEditor } from './MovementStepsEditor';
 import { cookingOptionKind, cookingOptionParams } from '@/utils/cookingPlanOption';
 import {
@@ -502,6 +504,15 @@ function InputField({
             {...fieldProps}
             directory={input.input_type === 'directory'}
             defaultDirectory={defaultDirectory}
+            value={value}
+            onChange={onChange}
+            placeholder={inputPlaceholder}
+            disabled={disabled}
+            className={controlClassName}
+          />
+        ) : input.input_type === 'color' ? (
+          <ColorInput
+            {...fieldProps}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -970,6 +981,18 @@ export function OptionEditor({
               : input;
           const isHotkey = optionDef.type === 'hotkey';
           const cookingKind = inline ? cookingOptionKind(input) : null;
+          if (globalScope && inline && optionKey === 'DirectMLDevice' && input.name === 'device') {
+            return (
+              <DirectMLDevicePicker
+                key={input.name}
+                label={labelContent}
+                ariaLabel={optionLabel}
+                value={inputValue}
+                disabled={fieldDisabled}
+                onChange={device => commitOptionValue({ type: 'input', values: { device } })}
+              />
+            );
+          }
           if (cookingKind) {
             const task = instance?.selectedTasks.find((item) => item.id === taskId);
             const node = Object.keys(optionDef.pipeline_override ?? {})[0];
@@ -1068,6 +1091,12 @@ export function OptionEditor({
     : optionKey === 'CoastalFishing_CastStrategy' ? 'coastal'
     : optionKey === 'InlandLakeFishing_CastStrategy' ? 'pond' : null;
   const SelectComponent = useComboBox ? OptionSelectComboBox : OptionSelectDropdown;
+  // 选中项自带的说明（cases[].description）显示在下拉框下面；标了 caution 的是风险提醒，用红字
+  const selectedCaseNote = selectedCase?.description
+    ? isMxuOption
+      ? t(selectedCase.description)
+      : resolveI18nText(selectedCase.description, langKey)
+    : '';
 
   return (
     <div
@@ -1133,6 +1162,15 @@ export function OptionEditor({
           }}
         />
       </div>
+      {selectedCaseNote && (
+        <p role="note" data-option-case-note={selectedCaseName} data-caution={selectedCase?.caution ? 'yes' : undefined}
+          className={selectedCase?.caution
+            ? 'flex items-start gap-1.5 text-caption font-medium text-red-700 dark:text-error'
+            : 'text-caption text-text-muted'}>
+          {selectedCase?.caution && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          <RichLabel text={selectedCaseNote} />
+        </p>
+      )}
       {/* 渲染嵌套选项（可折叠，复用任务标题的 grid 展开动画） */}
       {nestedOptionKeys.length > 0 && (
         <div
@@ -1232,7 +1270,7 @@ function OptionSelectComboBox({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const listboxRef = useRef<HTMLDivElement | null>(null);
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
 
@@ -1244,16 +1282,16 @@ function OptionSelectComboBox({
     );
   }, [options, searchQuery]);
 
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [requestedIndex, setRequestedIndex] = useState(0);
+  const activeIndex = open ? Math.min(requestedIndex, filteredOptions.length - 1) : -1;
+  const activeOption = filteredOptions[activeIndex];
 
   const closeDropdown = useCallback(() => {
     setOpen(false);
-    setActiveIndex(-1);
   }, []);
 
   const closeAndFocusTrigger = useCallback(() => {
     setOpen(false);
-    setActiveIndex(-1);
     triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
@@ -1269,7 +1307,7 @@ function OptionSelectComboBox({
     // Keep the filtered list stable throughout the previous exit animation.
     setSearchQuery('');
     const idx = options.findIndex((opt) => opt.value === value);
-    setActiveIndex(idx >= 0 ? idx : options.length > 0 ? 0 : -1);
+    setRequestedIndex(Math.max(0, idx));
     setOpen(true);
   };
 
@@ -1290,10 +1328,11 @@ function OptionSelectComboBox({
     }
   }, [open, disabled]);
 
-  // 当过滤结果变化时，重置活动索引
-  useEffect(() => {
-    setActiveIndex(filteredOptions.length > 0 ? 0 : -1);
-  }, [filteredOptions.length]);
+  // 用户编辑搜索词时从首项开始，重新打开时则由 openDropdown 定位到已选项。
+  const handleSearchChange = (query: string) => {
+    setSearchQuery(query);
+    setRequestedIndex(0);
+  };
 
   const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
@@ -1332,40 +1371,32 @@ function OptionSelectComboBox({
 
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActiveIndex((prev) => (prev < 0 ? 0 : Math.min(filteredOptions.length - 1, prev + 1)));
+      setRequestedIndex(Math.min(filteredOptions.length - 1, activeIndex + 1));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((prev) => (prev <= 0 ? 0 : prev - 1));
+      setRequestedIndex(Math.max(0, activeIndex - 1));
     } else if (event.key === 'Home') {
       event.preventDefault();
-      setActiveIndex(0);
+      setRequestedIndex(0);
     } else if (event.key === 'End') {
       event.preventDefault();
-      setActiveIndex(filteredOptions.length - 1);
+      setRequestedIndex(filteredOptions.length - 1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      const opt = activeIndex >= 0 ? filteredOptions[activeIndex] : undefined;
-      if (opt) {
-        onChange(opt.value);
+      if (activeOption) {
+        onChange(activeOption.value);
         closeAndFocusTrigger();
       }
     }
   };
 
-  // 滚动活动项到视图中
-  useEffect(() => {
-    if (!open || activeIndex < 0 || !listboxRef.current) return;
-    const activeElement = listboxRef.current.querySelector(`[data-index="${activeIndex}"]`);
-    if (activeElement) {
-      activeElement.scrollIntoView({ block: 'nearest' });
-    }
-  }, [activeIndex, open]);
+  // 菜单定位后才挂载；搜索也可能在同一索引换成另一项。
+  useLayoutEffect(() => {
+    activeOptionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [dropdownPos, activeIndex, activeOption?.value, searchQuery]);
 
   const isDisabled = disabled || options.length === 0;
-  const activeOptionId =
-    open && activeIndex >= 0 && activeIndex < filteredOptions.length
-      ? `${listboxId}-option-${activeIndex}`
-      : undefined;
+  const activeOptionId = activeOption ? `${listboxId}-option-${activeIndex}` : undefined;
   const selectedPlainLabel = selectedOption ? stripInlineRichText(selectedOption.label) : '';
   const triggerAriaLabel = ariaLabel
     ? selectedPlainLabel
@@ -1399,7 +1430,7 @@ function OptionSelectComboBox({
             ref={inputRef}
             type="text"
             value={searchQuery}
-            onChange={setSearchQuery}
+            onChange={handleSearchChange}
             onKeyDown={handleInputKeyDown}
             placeholder={t('optionEditor.searchPlaceholder')}
             aria-label={ariaLabel ? `${ariaLabel} - ${t('optionEditor.searchPlaceholder')}` : t('optionEditor.searchPlaceholder')}
@@ -1411,7 +1442,6 @@ function OptionSelectComboBox({
         {/* 选项列表 */}
         <div
           id={listboxId}
-          ref={listboxRef}
           className="overflow-y-auto outline-none flex-1 min-h-0 p-1 space-y-0.5"
           role="listbox"
           aria-label={ariaLabel}
@@ -1429,23 +1459,27 @@ function OptionSelectComboBox({
               return (
                 <button
                   key={`${opt.value}-${index}`}
+                  ref={isActive ? activeOptionRef : undefined}
                   id={optionId}
                   type="button"
                   data-index={index}
-                    style={{ animationDelay: Math.min(5, dropdownPos.bottom != null ? filteredOptions.length - index - 1 : index) * 22 + 'ms' }}
+                  style={{ animationDelay: Math.min(5, dropdownPos.bottom != null ? filteredOptions.length - index - 1 : index) * 22 + 'ms' }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     onChange(opt.value);
                     closeAndFocusTrigger();
                   }}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseMove={() => {
+                    // 与普通下拉框一致，打开或滚动时静止的鼠标不应改变键盘高亮。
+                    if (!isActive) setRequestedIndex(index);
+                  }}
                   className={clsx(
                     'w-full px-2.5 py-1.5 rounded-md text-left text-reading flex items-center justify-between gap-2 transition-colors',
                     isSelected
                       ? 'mp-btn-selected'
                       : isActive
                         ? 'bg-bg-hover text-text-primary'
-                        : 'text-text-primary hover:bg-bg-hover',
+                        : 'text-text-primary',
                   )}
                   role="option"
                   aria-selected={isSelected}

@@ -132,10 +132,11 @@ export function prepareConfigImport(
     ? initializeAllOptionValues(pi.global_option, pi.option, { ...restoredGlobals })
     : restoredGlobals;
   function migrateFlow<T extends SavedInstance>(flow: T): T {
-    const migrated = migrateSpotFlow(flow, {
+    const normalized = { ...flow, schedulePolicies: normalizeSchedulePolicies(flow) };
+    const migrated = migrateSpotFlow(normalized, {
       projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
     });
-    if (migrated !== flow && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
+    if (migrated !== normalized && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
     return migrated;
   }
 
@@ -145,9 +146,15 @@ export function prepareConfigImport(
     inst.tasks.every((task) => task.taskName === 'exploration' || !task.enabled) &&
     !inst.schedulePolicies?.length && !inst.preActions?.length && !inst.preAction
   )).map(migrateFlow).map((inst) => {
+    // Match the host's saved selection before an automatic save caches it again.
+    const controller = inst.controllerName
+      ? pi?.controller.find((c) => c.name === inst.controllerName)
+      : pi?.controller[0];
     const normalizedTasks = inst.tasks.map((t) => {
       const taskName = normalizeLegacyTaskName(t.taskName);
-      return taskName === t.taskName ? t : { ...t, taskName };
+      const override = controller && t.enabledByController?.[controller.name];
+      const enabled = typeof override === 'boolean' ? override : t.enabled;
+      return taskName === t.taskName && enabled === t.enabled ? t : { ...t, taskName, enabled };
     });
 
     // 任务 ID 只在当前自动流内唯一。复用 ID 换成其他任务时，也不能继承旧任务的单次运行或面板状态。
@@ -278,7 +285,7 @@ export function prepareConfigImport(
       activeRunId: previous?.activeRunId,
       activeRunStartedAt: previous?.activeRunStartedAt,
       runFrameSize: previous?.runFrameSize,
-      schedulePolicies: normalizeSchedulePolicies(inst),
+      schedulePolicies: inst.schedulePolicies,
       preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
     };
   });
@@ -343,6 +350,8 @@ export function prepareConfigImport(
     : config.settings.backgroundImage;
   const effectiveBgOpacity =
     localAppearance?.backgroundOpacity ?? config.settings.backgroundOpacity ?? 50;
+  const effectiveWinterSnow =
+    (isWebUI ? localAppearance : config.settings)?.winterSnowEnabled ?? true;
   const effectiveBgBlur = clampBackgroundBlur(
     localAppearance?.backgroundBlur ?? config.settings.backgroundBlur,
   );
@@ -389,6 +398,7 @@ export function prepareConfigImport(
     language: effectiveLanguage,
     backgroundImage: effectiveBgImage,
     backgroundOpacity: effectiveBgOpacity,
+    winterSnowEnabled: effectiveWinterSnow,
     backgroundBlur: effectiveBgBlur,
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,

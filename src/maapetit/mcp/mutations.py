@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from functools import wraps
+
 from maapetit import mcp
 from . import ToolError
 from .task_schema import (
@@ -7,6 +10,8 @@ from .task_schema import (
     option_keys,
     _visible_task_entries,
     _locate_task,
+    _page_controller,
+    _task_enabled,
     _summarize_page_tasks,
     _find_duplicates,
     _new_task_id,
@@ -21,8 +26,17 @@ from .task_schema import (
 )
 
 
-def set_task_enabled(args):
-    config = mcp.writable_config()
+def _write_tool[A, R](operation: Callable[[A, dict[str, object]], R]) -> Callable[[A], R]:
+    """Hold the writer lock from loading the snapshot through saving and backup."""
+    @wraps(operation)
+    def invoke(args: A) -> R:
+        with mcp.writable_config() as config:
+            return operation(args, config)
+    return invoke
+
+
+@_write_tool
+def set_task_enabled(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -34,18 +48,15 @@ def set_task_enabled(args):
     if not isinstance(args["enabled"], bool):
         raise ToolError("enabled 需要 true 或 false。")
     task["enabled"] = args["enabled"]
-    # Native startup and scheduled queues prefer the selected controller's override.
-    controller = page.get("controllerName")
-    if not isinstance(controller, str) or not controller:
-        controller = interface.get("default_controller")
+    controller = _page_controller(page, interface)
     overrides = task.get("enabledByController")
     if isinstance(overrides, dict) and controller in overrides:
         overrides[controller] = args["enabled"]
     return {"task": task_name, "enabled": args["enabled"], "backup": mcp.save_config(config)}
 
 
-def add_task(args):
-    config = mcp.writable_config()
+@_write_tool
+def add_task(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -64,8 +75,8 @@ def add_task(args):
     return {"task": task_name, "backup": mcp.save_config(config)}
 
 
-def remove_task(args):
-    config = mcp.writable_config()
+@_write_tool
+def remove_task(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
@@ -87,6 +98,7 @@ def remove_task(args):
         target_name = None
 
     vis_idx, raw_idx, removed = _locate_task(page, definitions, target_name, raw_task_id, raw_index)
+    controller = _page_controller(page, interface)
     page["tasks"].pop(raw_idx)
     return {
         "page": page.get("name"),
@@ -94,15 +106,15 @@ def remove_task(args):
             "index": vis_idx,
             "id": removed.get("id"),
             "task": canonical_task_name(removed.get("taskName")),
-            "enabled": bool(removed.get("enabled", False)),
+            "enabled": _task_enabled(removed, controller),
         },
-        "tasks": _summarize_page_tasks(page, definitions),
+        "tasks": _summarize_page_tasks(page, definitions, controller),
         "backup": mcp.save_config(config),
     }
 
 
-def reorder_tasks(args):
-    config = mcp.writable_config()
+@_write_tool
+def reorder_tasks(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     definitions = task_definitions(interface)
@@ -213,13 +225,13 @@ def reorder_tasks(args):
 
     return {
         "page": page.get("name"),
-        "tasks": _summarize_page_tasks(page, definitions),
+        "tasks": _summarize_page_tasks(page, definitions, _page_controller(page, interface)),
         "backup": mcp.save_config(config),
     }
 
 
-def apply_preset(args):
-    config = mcp.writable_config()
+@_write_tool
+def apply_preset(args, config):
     page = page_of(config, args["page"])
     preset_name = args["preset"]
     if not isinstance(preset_name, str) or not preset_name.strip():
@@ -298,13 +310,13 @@ def apply_preset(args):
         "mode": mode,
         "added": added_names,
         "skipped": skipped_names,
-        "tasks": _summarize_page_tasks(page, definitions),
+        "tasks": _summarize_page_tasks(page, definitions, _page_controller(page, interface)),
         "backup": mcp.save_config(config),
     }
 
 
-def set_task_option(args):
-    config = mcp.writable_config()
+@_write_tool
+def set_task_option(args, config):
     page = page_of(config, args["page"])
     interface = mcp.load_interface()
     task_name = canonical_task_name(args["task"])
@@ -320,7 +332,9 @@ def set_task_option(args):
     task = task_of(page, task_name, definitions, task_id=args.get("task_id"), index=args.get("index"))
     option_def = interface["options"][args["option"]]
     existing = task.get("optionValues", {}).get(args["option"])
-    value = checked_value(args["option"], option_def, args["value"], existing=existing)
+    value = checked_value(
+        args["option"], option_def, args["value"], existing=existing, merge=args.get("merge") is True,
+    )
     task.setdefault("optionValues", {})[args["option"]] = value
     return {
         "option": args["option"],
@@ -329,16 +343,22 @@ def set_task_option(args):
     }
 
 
-def set_game_keys(args):
-    config = mcp.writable_config()
+@_write_tool
+def set_game_keys(args, config):
     interface = mcp.load_interface()
     allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
     if args["option"] not in allowed_keys:
         raise ToolError(f"按键选项只能是 {allowed_keys}。")
-    raw_value = args["value"] if "value" in args else args["values"]
+    raw_value, values = args.get("value"), args.get("values")
+    if (raw_value is None) == (values is None):
+        raise ToolError("请在 value 和 values 中只提供一项。")
+    if values is not None:
+        if not isinstance(values, dict):
+            raise ToolError("values 需要是字段对象，选择键位请用 value 传入选项名。")
+        raw_value = values
     option_def = interface["options"][args["option"]]
     existing = config.get("globalOptionValues", {}).get(args["option"])
-    value = checked_value(args["option"], option_def, raw_value, existing=existing)
+    value = checked_value(args["option"], option_def, raw_value, existing=existing, merge=args.get("merge") is True)
     config.setdefault("globalOptionValues", {})[args["option"]] = value
     return {
         "option": args["option"],

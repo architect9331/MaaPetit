@@ -163,8 +163,21 @@ pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, Str
 }
 
 #[tauri::command]
-pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
-    maapetit_account::get_fishing_stats_readonly(account_key).await
+pub async fn resolve_bot_stats_account(
+    selected_account_key: Option<String>,
+) -> Result<maapetit_account::BotStatsAccount, String> {
+    maapetit_account::resolve_bot_stats_account(selected_account_key).await
+}
+
+#[tauri::command]
+pub async fn get_fishing_stats_readonly(
+    account_key: String,
+    bot_account: Option<maapetit_account::BotStatsAccount>,
+) -> Result<Value, String> {
+    match bot_account {
+        Some(account) => maapetit_account::get_bot_fishing_stats_readonly(account_key, account).await,
+        None => maapetit_account::get_fishing_stats_readonly(account_key).await,
+    }
 }
 
 #[tauri::command]
@@ -567,7 +580,30 @@ pub async fn maa_begin_manual(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    window: tauri::WebviewWindow,
+    desktop_startup: Option<bool>,
 ) -> Result<String, String> {
+    if desktop_startup == Some(true) {
+        let startup = window.state::<super::system::DesktopStartup>();
+        let expected = startup
+            .take_claimed(window.label(), &instance_id)
+            .ok_or("自动执行请求已过期")?;
+        if maapetit_app::prepare::desktop_startup_queue(&project, &project.snapshot(), &instance_id)
+            != Some(expected)
+        {
+            super::system::startup_finished(window.app_handle());
+            return Err("自动执行前配置已变化".into());
+        }
+        let app = window.app_handle().clone();
+        return maapetit_app::begin_desktop_startup(
+            &project,
+            events.inner().clone(),
+            &state,
+            instance_id,
+            move || super::system::startup_finished(&app),
+        )
+        .await;
+    }
     maapetit_app::begin_manual(&project, events.inner().clone(), &state, instance_id).await
 }
 
@@ -958,29 +994,48 @@ pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String>
     maapetit_maa::end_update_install(&state)
 }
 
-#[tauri::command]
-pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
-    maapetit_update::extract_zip(zip_path, dest_dir)
+/// 将更新安装期的磁盘 I/O（解压、文件替换、目录清理等）卸载到阻塞线程池，避免阻塞桌面主线程。
+async fn run_blocking_update<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("更新任务执行失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
-    maapetit_update::check_changes_json(extract_dir)
+pub async fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::extract_zip(zip_path, dest_dir)).await
 }
 
 #[tauri::command]
-pub fn move_file_to_old(file_path: String) -> Result<(), String> {
-    maapetit_update::move_file_to_old(file_path)
+pub async fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
+    run_blocking_update(move || maapetit_update::check_changes_json(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn apply_incremental_update(
+pub async fn move_file_to_old(file_path: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::move_file_to_old(file_path)).await
+}
+
+#[tauri::command]
+pub async fn apply_incremental_update(
     extract_dir: String,
     target_dir: String,
     deleted_files: Vec<String>,
     deleted_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
-    maapetit_update::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
+    run_blocking_update(move || {
+        maapetit_update::apply_incremental_update(
+            extract_dir,
+            target_dir,
+            deleted_files,
+            deleted_dirs,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -993,27 +1048,31 @@ pub async fn apply_project_patch(
 }
 
 #[tauri::command]
-pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
-    maapetit_update::apply_full_update(extract_dir, target_dir)
+pub async fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::apply_full_update(extract_dir, target_dir)).await
 }
 
 #[tauri::command]
-pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_extract_dir(extract_dir)
+pub async fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_extract_dir(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn fallback_update(
+pub async fn fallback_update(
     extract_dir: String,
     target_dir: String,
     new_version: String,
 ) -> Result<String, String> {
-    maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    run_blocking_update(move || {
+        maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_update_artifacts(target_dir, cache_dir)
+pub async fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_update_artifacts(target_dir, cache_dir))
+        .await
 }
 
 // ============================================================================
@@ -1200,6 +1259,19 @@ pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
 }
 
 #[tauri::command]
+pub fn private_webhook_access(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    spec: maapetit_config::WebhookSpec,
+    allow: Option<bool>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    state.private_webhook_access(&spec, allow)
+}
+
+#[tauri::command]
 pub async fn send_external_notifications(
     window: tauri::WebviewWindow,
     configs: Vec<NotificationConfig>,
@@ -1296,6 +1368,24 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
 #[tauri::command]
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
     maapetit_notification::qq_bind_poll(session_id).await
+}
+
+#[tauri::command]
+pub async fn qq_botkey_start(
+    state: State<'_, Arc<AppConfigState>>,
+    credentials: maapetit_app::qq_botkey::Credentials,
+) -> Result<maapetit_app::qq_botkey::Start, String> {
+    Ok(maapetit_app::qq_botkey::start(state.inner().clone(), credentials))
+}
+
+#[tauri::command]
+pub fn qq_botkey_poll(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::poll(&session_id)
+}
+
+#[tauri::command]
+pub async fn qq_botkey_cancel(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::cancel(&session_id).await
 }
 
 // ============================================================================

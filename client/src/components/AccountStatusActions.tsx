@@ -9,7 +9,9 @@ import {
   Compass,
   Flower2,
   LibraryBig,
+  Shirt,
   SlidersHorizontal,
+  Sofa,
   Sparkles,
   Sprout,
   Store,
@@ -28,6 +30,7 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import { useOptionalShell } from './shell/ShellContext';
 import { workbenchDialogStackReducer } from '@/utils/workbenchDialogStack';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import type { CropWorkbenchTab } from './CropWorkbenchModal';
@@ -39,12 +42,15 @@ const CropWorkbenchModal = lazy(() => import('./CropWorkbenchModal').then((modul
 const CookingWorkbenchModal = lazy(() => import('./CookingWorkbenchModal').then((module) => ({ default: module.CookingWorkbenchModal })));
 const NeighborWorkbenchModal = lazy(() => import('./NeighborWorkbenchModal').then((module) => ({ default: module.NeighborWorkbenchModal })));
 const CreatureWorkbenchModal = lazy(() => import('./CreatureWorkbenchModal').then((module) => ({ default: module.CreatureWorkbenchModal })));
+const FurnitureWorkbenchModal = lazy(() => import('./FurnitureWorkbenchModal').then((module) => ({ default: module.FurnitureWorkbenchModal })));
+const ClothingWorkbenchModal = lazy(() => import('./ClothingWorkbenchModal').then((module) => ({ default: module.ClothingWorkbenchModal })));
 const StarseaWorkbenchModal = lazy(() => import('./StarseaWorkbenchModal').then((module) => ({ default: module.StarseaWorkbenchModal })));
 
 type Workbench =
   | { type: 'flower'; target?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } }
   | { type: 'crop'; tab: CropWorkbenchTab }
   | { type: 'cooking' | 'neighbor' | 'creature'; id?: string }
+  | { type: 'furniture' | 'clothing' }
   | { type: 'starsea'; id?: string; highlight?: string };
 
 const workbenches = [
@@ -53,6 +59,8 @@ const workbenches = [
   { type: 'cooking', icon: ChefHat, title: 'quickAssist.cookingTileTitle' },
   { type: 'neighbor', icon: Users, title: 'handbook.neighbors' },
   { type: 'creature', icon: Bug, title: 'handbook.creatures' },
+  { type: 'furniture', icon: Sofa, title: 'handbook.living.furniture' },
+  { type: 'clothing', icon: Shirt, title: 'handbook.living.clothing' },
   { type: 'starsea', icon: Compass, title: 'handbook.starsea' },
 ] as const;
 
@@ -75,6 +83,11 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
   const [now, setNow] = useState(() => Date.now());
   const [assistModalOpen, setAssistModalOpen] = useState(false);
+  const openAssist = (event: MouseEvent<HTMLButtonElement>) => {
+    // Pointer activation does not always focus the button the modal should return to.
+    event.currentTarget.focus({ preventScroll: true });
+    setAssistModalOpen(true);
+  };
   const [workbenchStack, dispatchWorkbenchStack] = useReducer(
     workbenchDialogStackReducer<{ key: number; workbench: Workbench }>,
     [],
@@ -96,6 +109,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     });
   };
   const backWorkbench = useCallback(() => dispatchWorkbenchStack({ type: 'back' }), []);
+  const shell = useOptionalShell();
+  /** 花朵图鉴里格连商店的种子：关掉弹窗，去聚合站搜 */
+  const searchAggregator = (query: string) => {
+    dispatchWorkbenchStack({ type: 'close' });
+    shell?.openAggregatorSearch(query);
+  };
   const openTile = (type: Workbench['type']) => openWorkbench(type === 'crop' ? { type, tab: 'radiant' } : { type });
   const jumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) =>
     openWorkbench({ type: 'flower', target: { family, color, openDetail: true } });
@@ -151,7 +170,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <Suspense fallback={isActive ? loading : null}>
               {target.type === 'flower' && <FlowerWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTarget={target.target ?? null}
-                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea} />}
+                onJumpToNeighbor={jumpToNeighbor} onJumpToStarsea={jumpToStarsea}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'crop' && <CropWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTab={target.tab}
                 onJumpToFlower={jumpToFlower} onJumpToRecipe={jumpToRecipe} />}
@@ -164,6 +184,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               {target.type === 'creature' && <CreatureWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialCreatureId={target.id ?? null}
                 onJumpToStarsea={jumpToStarsea} />}
+              {target.type === 'furniture' && <FurnitureWorkbenchModal open={isActive} onClose={closeWorkbench}
+                navigationBack={navigationBack} onJumpToNeighbor={jumpToNeighbor}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
+              {target.type === 'clothing' && <ClothingWorkbenchModal open={isActive} onClose={closeWorkbench}
+                navigationBack={navigationBack} onJumpToNeighbor={jumpToNeighbor}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'starsea' && <StarseaWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialIsletId={target.id ?? null}
                 initialHighlightCreatureId={target.highlight} onJumpToCreature={jumpToCreature}
@@ -238,7 +264,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             </button>
             <button
               type="button"
-              onClick={() => setAssistModalOpen(true)}
+              onClick={openAssist}
               className={clsx(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
                 assistModalOpen
@@ -246,6 +272,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
               data-mp-tooltip="" aria-label={t('residentAssist.configTooltip')}
+              aria-haspopup="dialog"
               aria-expanded={assistModalOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -274,7 +301,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
       </div>
 
-      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
+      {/* 顶部双状态条：日切倒计时 + 今日菜市 */}
       <div className="grid grid-cols-2 gap-2">
         <div
           className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
@@ -321,8 +348,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </button>
       </div>
 
-      {/* 六大工作台 */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* 八个工作台 */}
+      <div className="grid grid-cols-4 gap-2">
         {workbenches.map(({ type, icon: Icon, title }) => (
               <button key={type} type="button" onClick={() => openTile(type)} data-mp-tooltip="" aria-label={t(title)} aria-haspopup="dialog"
             className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary px-1 py-2.5 text-center hover:border-accent/50 hover:bg-accent/10">
@@ -419,7 +446,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           {/* 全宽已选功能标签 + 底部通栏管理入口 */}
           <button
             type="button"
-            onClick={() => setAssistModalOpen(true)}
+            onClick={openAssist}
             className="block w-full border-t border-border/60 text-left transition-colors hover:bg-bg-hover/45 group"
             aria-haspopup="dialog"
             aria-expanded={assistModalOpen}

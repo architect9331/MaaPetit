@@ -1,10 +1,8 @@
 use super::submission::{
     before_deadline, delivery_client, request_deadline, send_request, Deadline, Failure, Progress,
 };
-use super::{
-    report_reqwest_error, DeliveryCode, NotificationOperation, RequestStage, QQ_USER_AGENT,
-};
-use serde::Deserialize;
+use super::{report_reqwest_error, DeliveryCode, NotificationOperation, RequestStage, QQ_USER_AGENT};
+use super::qq_protocol::{messages_url, MessageResponse, ReceiptDecision, API_BASE};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -21,7 +19,6 @@ pub(super) struct Qq {
 }
 
 const QQ_TOKEN_URL: &str = "https://bots.qq.com/app/getAppAccessToken";
-const QQ_API_BASE_URL: &str = "https://api.sgroup.qq.com";
 pub(super) const QQ_TEXT_CHUNK_LIMIT: usize = 3800;
 static QQ_MSG_SEQ: AtomicU64 = AtomicU64::new(0);
 use std::sync::Arc;
@@ -44,6 +41,12 @@ fn next_qq_msg_seq() -> u64 {
     (QQ_MSG_SEQ.fetch_add(1, Ordering::SeqCst) % 0xFFFF_FFFF) + 1
 }
 
+#[derive(Debug)]
+pub(super) struct TokenError {
+    pub(super) rejected: bool,
+    pub(super) message: String,
+}
+
 /// 换取并缓存 access_token（按 expires_in 缓存，提前 60 秒失效）。
 pub(super) async fn qq_access_token(
     client: &reqwest::Client,
@@ -51,7 +54,7 @@ pub(super) async fn qq_access_token(
     app_id: &str,
     app_secret: &str,
     manual: bool,
-) -> Result<Arc<str>, String> {
+) -> Result<Arc<str>, TokenError> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for part in [token_url, app_id, app_secret] {
@@ -75,22 +78,24 @@ pub(super) async fn qq_access_token(
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| {
-            report_reqwest_error(
+        .map_err(|error| TokenError {
+            rejected: matches!(error.status().map(|s| s.as_u16()), Some(400 | 401 | 403)),
+            message: report_reqwest_error(
                 NotificationOperation::QqToken,
                 RequestStage::RequestSend,
                 &error,
                 error.status().map(|status| status.as_u16()),
-            )
+            ),
         })?;
     let status = response.status().as_u16();
-    let value: serde_json::Value = response.json().await.map_err(|error| {
-        report_reqwest_error(
+    let value: serde_json::Value = response.json().await.map_err(|error| TokenError {
+        rejected: false,
+        message: report_reqwest_error(
             NotificationOperation::QqToken,
             RequestStage::ResponseRead,
             &error,
             Some(status),
-        )
+        ),
     })?;
     if let Some(token) = value
         .get("access_token")
@@ -115,7 +120,10 @@ pub(super) async fn qq_access_token(
         }
         return Ok(token);
     }
-    Err("QQ 官方机器人获取 access_token 失败".into())
+    Err(TokenError {
+        rejected: value.get("code").is_some(),
+        message: "QQ 官方机器人获取 access_token 失败".into(),
+    })
 }
 
 pub(super) fn chunk_text(text: &str, limit: usize) -> Vec<String> {
@@ -148,78 +156,8 @@ pub(super) struct QqService<'a> {
 
 pub(super) const QQ_SERVICE: QqService<'static> = QqService {
     token_url: QQ_TOKEN_URL,
-    api_url: QQ_API_BASE_URL,
+    api_url: API_BASE,
 };
-
-// Named fields reject duplicate receipt keys. Missing error codes are equivalent to zero,
-// while an explicitly supplied null or other malformed value leaves delivery unconfirmed.
-#[derive(Deserialize)]
-pub(super) struct QqReceipt {
-    id: Option<serde_json::Value>,
-    timestamp: Option<serde_json::Value>,
-    #[serde(default = "zero_qq_code")]
-    code: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    retcode: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    errcode: serde_json::Value,
-    #[serde(default = "zero_qq_code")]
-    errno: serde_json::Value,
-}
-
-fn zero_qq_code() -> serde_json::Value {
-    0.into()
-}
-
-impl QqReceipt {
-    fn codes(&self) -> [&serde_json::Value; 4] {
-        [&self.code, &self.retcode, &self.errcode, &self.errno]
-    }
-
-    pub(super) fn confirms_acceptance(&self) -> bool {
-        self.has_message_id()
-            && self.timestamp.as_ref().is_some_and(|time| {
-                time.is_i64() || time.as_str().is_some_and(|time| !time.trim().is_empty())
-            })
-            && self
-                .codes()
-                .iter()
-                .all(|code| code.as_i64() == Some(0) || code.as_str() == Some("0"))
-    }
-
-    pub(super) fn has_message_id(&self) -> bool {
-        self.id
-            .as_ref()
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty())
-    }
-
-    pub(super) fn rejection_code(&self) -> Option<i64> {
-        let code = self
-            .codes()
-            .into_iter()
-            .filter_map(parse_qq_receipt_code)
-            .find(|code| *code != 0)?;
-        (!self.has_message_id()
-            && self.codes().into_iter().all(|value| {
-                parse_qq_receipt_code(value).is_some_and(|value| value == 0 || value == code)
-            }))
-        .then_some(code)
-    }
-
-    pub(super) fn rejects_token(&self) -> bool {
-        self.codes().into_iter().any(|code| {
-            matches!(
-                parse_qq_receipt_code(code),
-                Some(401 | 401001 | 11200 | 11201)
-            )
-        })
-    }
-}
-
-fn parse_qq_receipt_code(value: &serde_json::Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
-}
 
 /// Evict only the rejected issuance, even if QQ reuses the same token bytes.
 pub fn qq_bot_invalidate_token(token: &Arc<str>) {
@@ -240,7 +178,9 @@ pub async fn qq_bot_access_token(app_id: &str, app_secret: &str) -> Result<Arc<s
         .user_agent(QQ_USER_AGENT)
         .build()
         .map_err(|_| "无法初始化 QQ 请求客户端".to_string())?;
-    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret, false).await
+    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret, false)
+        .await
+        .map_err(|error| error.message)
 }
 
 /// Split a QQ text reply with the same limits used by automatic notifications.
@@ -355,7 +295,7 @@ pub(super) async fn send_qq_bot(
             "QQ 机器人尚未绑定，请先扫码绑定".into(),
         ));
     }
-    let client = delivery_client(progress, NotificationOperation::QqSend)?;
+    let client = delivery_client(reqwest::Client::builder(), NotificationOperation::QqSend)?;
     let markdown = config.markdown.is_some();
     let chunks = if markdown {
         markdown_chunks(config.markdown.as_deref().unwrap_or_default())?
@@ -363,11 +303,7 @@ pub(super) async fn send_qq_bot(
         chunk_text(&format!("{title}\n{content}"), QQ_TEXT_CHUNK_LIMIT - 16)
     };
     let total = chunks.len();
-    let url = format!(
-        "{}/v2/users/{}/messages",
-        service.api_url,
-        urlencoding::encode(openid)
-    );
+    let url = messages_url(service.api_url, openid);
     for (offset, chunk) in chunks.into_iter().enumerate() {
         let index = offset + 1;
         progress
@@ -426,30 +362,32 @@ pub(super) async fn send_qq_bot(
                 );
                 (DeliveryCode::ResponseReadFailed, "无法读取 QQ 响应".into())
             })?;
-        let receipt = std::str::from_utf8(&body)
-            .ok()
-            .filter(|text| text.trim_start().starts_with('{'))
-            .and_then(|text| serde_json::from_str::<QqReceipt>(text).ok());
-        if receipt.as_ref().is_some_and(QqReceipt::rejects_token) {
+        let evidence = MessageResponse::parse(status, &body);
+        if evidence.token_hint {
             qq_bot_invalidate_token(&token);
         }
-        if !status.is_success() || !receipt.as_ref().is_some_and(QqReceipt::confirms_acceptance) {
-            if status.is_success() || status.is_client_error() {
-                let rejection = match receipt.as_ref().and_then(QqReceipt::rejection_code) {
-                    Some(40054004) => Some("QQ 拒收通知，请先在 QQ 中添加机器人为好友。"),
-                    Some(401 | 401001 | 11200 | 11201) => {
-                        Some("QQ 拒收通知，机器人令牌无效。若再次失败，请检查扫码绑定。")
-                    }
-                    _ => None,
-                };
-                if let Some(detail) = rejection {
-                    return Err((DeliveryCode::QqRejected, detail.into()));
-                }
+        // Automatic delivery never replays a segment. Keep its existing
+        // allowlist of actionable, non-sensitive diagnostic messages.
+        match evidence.decision {
+            ReceiptDecision::Accepted => {}
+            ReceiptDecision::Rejected(Some(40054004)) => {
+                return Err((
+                    DeliveryCode::QqRejected,
+                    "QQ 拒收通知，请先在 QQ 中添加机器人为好友。".into(),
+                ));
             }
-            return Err((
-                DeliveryCode::QqResponseUnconfirmed,
-                "未能确认 QQ 已受理".into(),
-            ));
+            ReceiptDecision::Auth(Some(_)) => {
+                return Err((
+                    DeliveryCode::QqRejected,
+                    "QQ 拒收通知，机器人令牌无效。若再次失败，请检查扫码绑定。".into(),
+                ));
+            }
+            _ => {
+                return Err((
+                    DeliveryCode::QqResponseUnconfirmed,
+                    "未能确认 QQ 已受理".into(),
+                ))
+            }
         }
         progress.lock().unwrap().accept();
     }

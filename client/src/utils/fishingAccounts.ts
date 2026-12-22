@@ -1,6 +1,6 @@
 import type { FishingStatsAccount } from '@/components/FishingReportPanel';
 import i18n from '@/i18n';
-import { maskUidInText } from '@/utils/uid';
+import { maskUid, maskUidInText } from '@/utils/uid';
 
 function parseUpdatedAt(value?: string | null): number {
   if (!value) return Number.MIN_SAFE_INTEGER;
@@ -71,6 +71,14 @@ export function formatFishingAccountOption(
     return i18n.t('stats.page.account.option', { label, days: account.days_count });
   }
   return label;
+}
+
+/** 统计错误还可能包含 Web 请求中的编码账号键，或删除失败的本地账本路径。 */
+export function formatStatsError(error: unknown): string {
+  const mask = (_match: string, prefix: string, uid: string) => prefix + maskUid(uid);
+  return maskUidInText(String(error))
+    .replace(/\b(CN%3[aA])(\d{5,})/g, mask)
+    .replace(/\b(CN[\\/]+)(\d{5,})(?=\.json\b)/g, mask);
 }
 
 /** 生成按账号区分的导出文件名。 */
@@ -164,6 +172,11 @@ export function rememberSelectedFishingAccountKey(key: string | null | undefined
 
 export function getSelectedFishingAccountKey(): string | null {
   return selectedFishingAccountKey;
+}
+
+/** A pending Bot query must never clear a newer selection. */
+export function clearStaleFishingAccountKey(key: string | null): void {
+  if (key && selectedFishingAccountKey === key) rememberSelectedFishingAccountKey(null);
 }
 
 /**

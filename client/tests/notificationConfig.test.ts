@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
-import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
+import { duplicateChannelIds } from '@/notifications/channel';
 import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 
 describe('external notification config migration and normalization', () => {
@@ -67,6 +67,18 @@ describe('external notification config migration and normalization', () => {
     expect(saved.botCommands).toBe(false);
     expect(saved.botControl).toBe(true);
     expect('qqCommands' in saved).toBe(false);
+  });
+
+  it('keeps the automatic switch editable when the host masks all saved channels', () => {
+    const settings = loadExternalNotificationSettings({
+      externalNotification: { configs: [null], delivery: { enable: true, botCommands: true } },
+    } as unknown as AppSettings);
+    expect(settings.configs).toEqual([]);
+    expect(settings.delivery.enable).toBe(true);
+    settings.delivery.enable = false;
+    settings.delivery.botCommands = false;
+    expect(serializeExternalNotificationSettings(settings).delivery)
+      .toMatchObject({ enable: false, botCommands: false });
   });
 
   it('defaults to disabled with empty configs when no settings exist', () => {
@@ -248,6 +260,19 @@ describe('external notification config migration and normalization', () => {
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
+  it('only persists Telegram connection fields and requires explicit automatic opt-in', () => {
+    const target = { type: 'telegram', id: 'tg', botToken: 'sentinel', chatId: '-98765', messageThreadId: '42' };
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: false },
+        configs: [{ ...target, url: 'https://invalid.test' }, { ...target, id: 'bad', enabled: true, messageThreadId: 7 }],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(runtime.configs[0]).toEqual({ ...target, enabled: false });
+    expect(runtime.configs[1]).toMatchObject({ enabled: false, chatId: '' });
+    expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
+  });
+
   it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
     const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
     const project = 'project';
@@ -332,7 +357,7 @@ it('round-trips an explicit channel opt-out while leaving absent and malformed f
   expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(runtime);
 });
 
-it('preserves the original IDs and excludes explicit duplicates across types', () => {
+it('preserves the original IDs and flags explicit duplicates across types', () => {
   const hook = { type: 'customWebhook', url: 'https://example.org', body: '{}', headers: '' };
   const reserved = '__legacy_channel_idx_0__';
   const configs = [hook, { ...hook, id: reserved }, { ...hook, id: '__explicit__:' + reserved },
@@ -340,9 +365,10 @@ it('preserves the original IDs and excludes explicit duplicates across types', (
   const loaded = loadExternalNotificationSettings({
     externalNotification: { configs, delivery: { enable: true } },
   } as AppSettings);
-  const targets = getConfiguredExternalNotificationConfigs(loaded);
-  expect(targets).toHaveLength(3);
-  expect(new Set(targets.map(c => c.id)).size).toBe(3);
+  expect(loaded.configs.map(c => c.id)).toEqual([
+    reserved, '__explicit__:' + reserved, '__explicit__:__explicit__:' + reserved, 'dup', 'dup',
+  ]);
+  expect(duplicateChannelIds(loaded.configs)).toEqual(new Set(['dup']));
   const saved = serializeExternalNotificationSettings(loaded);
   expect(saved.configs.map(c => c.id)).toEqual(['', reserved, '__explicit__:' + reserved, 'dup', 'dup']);
   expect(saved.configs[0]).toMatchObject({ legacyChannelIndex: 0 });

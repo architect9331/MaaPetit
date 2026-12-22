@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { sanitizeCredentialBackup, saveConfig } from '@/services/configService';
-import { defaultConfig } from '@/types/config';
+import { defaultConfig, defaultExternalNotificationSettings } from '@/types/config';
+import { apiPut } from '@/utils/backendApi';
 import type { Instance, OptionDefinition } from '@/types/interface';
 import { buildTabConfigExportText, importTabConfigFromText } from '@/utils/tabExportImport';
 import { decryptPasswordOptionValues, preparePasswordOptionValues } from '@/utils/passwordOptionValues';
@@ -24,6 +25,23 @@ async function buildLegacyShareText(wire: unknown): Promise<string> {
 }
 
 describe('config secret boundaries', () => {
+  it('keeps newly paired credentials out of Web preview storage when fetch fails', async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { setItem });
+    vi.mocked(apiPut).mockRejectedValueOnce(new TypeError('offline'));
+    try {
+      const config = structuredClone(defaultConfig);
+      config.settings.externalNotification = {
+        delivery: defaultExternalNotificationSettings.delivery,
+        configs: [{ type: 'qqBot', id: 'test', appId: '123', appSecret: 'fixture', userOpenid: 'test' }],
+      };
+      expect((await saveConfig('', config, 'project')).ok).toBe(false);
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not cache a failed browser save or report success', async () => {
     const setItem = vi.fn();
     vi.stubGlobal('localStorage', { setItem });

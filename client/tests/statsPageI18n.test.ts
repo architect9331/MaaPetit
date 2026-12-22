@@ -1,8 +1,10 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { getSelectedFishingAccountKey, rememberSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
@@ -10,10 +12,18 @@ const fixture = vi.hoisted(() => ({
   fish: {} as Record<string, unknown>,
   accounts: [] as unknown[],
   multiAccountStats: true,
+  botCommands: false,
   backendMultiAccountEnabled: true,
+  running: false,
+  residentRun: undefined as string | undefined,
+  revision: 104,
+  realDay: false,
+  fishingRun: false,
   isMobile: false,
 }));
 
+const trace = vi.hoisted(() => ({ tracing: true, useIslandTrace: vi.fn(), mark: vi.fn() }));
+vi.mock('@/utils/islandTrace', () => trace);
 const invokeMock = vi.hoisted(() => vi.fn());
 const journalHandlers = vi.hoisted(() => new Map<string, () => void>());
 
@@ -32,13 +42,26 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 }));
 vi.mock('@/utils/backendApi', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('@/stores/appStore', () => ({
-  useAppStore: (select: (state: { instances: unknown[]; multiAccountStats: boolean }) => unknown) =>
-    select({ instances: [], multiAccountStats: fixture.multiAccountStats }),
+  useAppStore: (select: (state: {
+    instances: unknown[];
+    multiAccountStats: boolean;
+    externalNotification: { delivery: { botCommands: boolean } };
+  }) => unknown) =>
+    select({
+      instances: fixture.fishingRun ? [{ id: 'one', isRunning: true, activeRunId: 'run-a',
+        selectedTasks: [{ taskName: 'fishing', enabled: true }] }] :
+        fixture.running ? [{ id: 'one', isRunning: true, selectedTasks: [] }] : [],
+      multiAccountStats: fixture.multiAccountStats,
+      externalNotification: { delivery: { botCommands: fixture.botCommands } },
+    }),
 }));
-vi.mock('@/stores/accountStateStore', () => ({ petitServerDayKey: () => '2026-12-10' }));
+vi.mock('@/stores/accountStateStore', () => ({
+  gameDay: () => new Date(Date.now() + 2 * 3600_000),
+  petitServerDayKey: () => fixture.realDay ? new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10) : '2026-12-10',
+}));
 vi.mock('@/services/explorationService', () => ({
-  useExplorationStore: (select: (state: { enabled: boolean; status: string }) => unknown) =>
-    select({ enabled: false, status: 'idle' }),
+  useExplorationStore: (select: (state: { enabled: boolean; status: string; runId?: string }) => unknown) =>
+    select({ enabled: !!fixture.residentRun, status: fixture.residentRun ? 'running' : 'idle', runId: fixture.residentRun }),
 }));
 vi.mock('@/hooks/useIsMobile', () => ({
   useIsMobile: () => fixture.isMobile,
@@ -53,7 +76,12 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
   }),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement('div', { 'aria-label': props.ariaLabel, 'data-mock-value': props.value },
-      props.options.map((option) => React.createElement('span', { key: option.value }, option.label))),
+      props.options.map((option) => React.createElement('button', {
+        key: option.value,
+        onClick: () => option.value === props.value
+          ? props.onReselect?.(option.value)
+          : props.onChange(option.value),
+      }, option.label))),
 }));
 vi.mock('@/components/ConfirmDialog', () => ({
   ConfirmDialog: (props: {
@@ -87,6 +115,7 @@ vi.mock('@/components/HarvestOverviewPanel', () => ({
 }));
 vi.mock('@/components/HarvestReportPanel', () => ({ HarvestReportPanel: () => null }));
 const { TaskStatsPage } = await import('@/components/TaskStatsPage');
+const { BeachcombingTaskSummary } = await import('@/components/BeachcombingSummary');
 
 const CJK = /[一-鿿]/;
 const KNOWN_FISH = '虹鳟';
@@ -95,17 +124,22 @@ const UNKNOWN_FISH = '测试未知鱼';
 let root: Root | undefined;
 type Dom = ReturnType<typeof makeWorkbenchDom>;
 
-async function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): Promise<Dom> {
+function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+  return renderStats(React.createElement(TaskStatsPage, { onClose: () => {} }), language, storage);
+}
+
+async function renderStats(element: React.ReactElement, language: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): Promise<Dom> {
   setLanguage(language);
   const dom = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
+  Object.assign(dom.document.defaultView, { setInterval, clearInterval });
   if (storage) Object.assign(dom.document.defaultView, { localStorage: storage });
   vi.stubGlobal('window', Object.assign(dom.document.defaultView, { setTimeout, clearTimeout }));
   const { createRoot } = await import('react-dom/client');
   const container = dom.document.body.appendChild(dom.document.createElement('div'));
   root = createRoot(container as unknown as HTMLElement);
-  await React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+  await React.act(async () => root!.render(element));
   return dom;
 }
 
@@ -134,7 +168,14 @@ function allCopy(dom: Dom): string {
 }
 
 beforeEach(() => {
+  fixture.residentRun = undefined;
+  fixture.revision = 104;
+  trace.mark.mockClear();
+  trace.useIslandTrace.mockClear();
   fixture.multiAccountStats = true;
+  fixture.botCommands = false;
+  rememberSelectedFishingAccountKey(null);
+  fixture.fishingRun = false;
   fixture.backendMultiAccountEnabled = true;
   fixture.isMobile = false;
   fixture.fish = {
@@ -155,7 +196,7 @@ beforeEach(() => {
         accounts: fixture.accounts,
         stats: {
           account_key: requestedKey,
-          days: { '2026-12-10': { fish: {}, sessions: [{ mode: 'coastal', fish: {}, catches: 3 }] } },
+          days: { '2026-12-10': { fish: {}, sessions: [{ mode: 'coastal', fish: {}, catches: 3, meta: { maa_run_id: 'run-a' }, session_id: 'fish-a', revision: fixture.revision }] } },
           totals: {
             total_catches: 1234,
             total_casts: 1500,
@@ -212,7 +253,133 @@ afterEach(async () => {
   setLanguage('zh-CN');
 });
 
+it('retries a stalled beachcombing task summary and ignores the late failure', async () => {
+  vi.useFakeTimers();
+  try {
+    let fail!: (error: Error) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const dom = await renderStats(React.createElement(BeachcombingTaskSummary), 'zh-CN');
+    await React.act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(allCopy(dom)).toContain('暂时无法读取赶海记录');
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    await React.act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(allCopy(dom)).toContain('今天还没有自动赶海记录');
+    await React.act(async () => fail(new Error('late failure')));
+    expect(allCopy(dom)).toContain('今天还没有自动赶海记录');
+    await React.act(async () => root!.unmount());
+    root = undefined;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe('TaskStatsPage background reads', () => {
+  it('traces the final stop read and clears its owner when a new run starts', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.residentRun = 'run-a';
+      await renderPage('zh-CN');
+      const rerender = () => React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', 'fish-a', 104);
+      fixture.residentRun = undefined;
+      await rerender();
+      fixture.revision = 105;
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(301); });
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', 'fish-a', 105);
+      fixture.residentRun = 'run-b';
+      await rerender();
+      expect(trace.useIslandTrace).toHaveBeenLastCalledWith('stats', 'fish', undefined, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts a fallback poll only when it actually starts', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.residentRun = 'run-a';
+      await renderPage('zh-CN');
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const original = invokeMock.getMockImplementation()!;
+      invokeMock.mockImplementationOnce(async (...args) => { await pending; return original(...args); });
+      journalHandlers.get('fishing-stats-changed')!();
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(trace.mark).not.toHaveBeenCalledWith('stats', 'recovery');
+      await React.act(async () => release());
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(trace.mark).toHaveBeenCalledWith('stats', 'recovery');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('scans desktop candidates read-only without replacing the account list', async () => {
+    fixture.fishingRun = true;
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { accountKey?: string }) => {
+      if (command !== 'get_fishing_stats_readonly') return original(command, args);
+      const candidate = await original('get_fishing_stats', args);
+      candidate.accounts = candidate.accounts.filter((a: { key: string }) => a.key === args?.accountKey);
+      candidate.stats.days['2026-12-10'].sessions[0] = { status: 'running', meta: { maa_run_id: 'run-a' } };
+      return candidate;
+    });
+    const dom = await renderPage('zh-CN');
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats_readonly', { accountKey: 'default' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'default' });
+    expect(allCopy(dom)).toContain('UID');
+  });
+
+  it.each([0, 2])('rearms the service day timer if it fires %i ms early', async early => {
+    vi.useFakeTimers();
+    fixture.realDay = true;
+    try {
+      vi.setSystemTime(new Date('2026-12-11T05:59:59+08:00'));
+      await renderPage('zh-CN');
+      invokeMock.mockClear();
+      vi.setSystemTime(Date.now() - early);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      if (early) {
+        expect(invokeMock).not.toHaveBeenCalled();
+        await React.act(async () => { await vi.advanceTimersByTimeAsync(early); });
+      }
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+      await React.act(async () => root!.unmount());
+      root = undefined;
+    } finally {
+      fixture.realDay = false;
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads immediately on stop, retries a lost final commit and cancels retries on restart', async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.running = true;
+      await renderPage('zh-CN');
+      invokeMock.mockClear();
+      const rerender = () => React.act(async () => root!.render(React.createElement(TaskStatsPage, { onClose: () => {} })));
+      fixture.running = false;
+      await rerender();
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(301); });
+      expect(invokeMock).toHaveBeenCalledTimes(4);
+      fixture.running = true;
+      await rerender();
+      expect(invokeMock).toHaveBeenCalledTimes(6);
+      await React.act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(invokeMock).toHaveBeenCalledTimes(6);
+      await React.act(async () => root!.unmount());
+      root = undefined;
+    } finally {
+      fixture.running = false;
+      vi.useRealTimers();
+    }
+  });
+
   it('merges journal bursts without invalidating a slow read or refreshing after unmount', async () => {
     await renderPage('zh-CN');
     const fishing = journalHandlers.get('fishing-stats-changed')!;
@@ -239,6 +406,61 @@ describe('TaskStatsPage background reads', () => {
 });
 
 describe('TaskStatsPage navigation', () => {
+  it('keeps account choices through a failed switch without exposing the previous ledger', async () => {
+    fixture.accounts.push({ key: 'CN:200000002', uid: '200000002', label: 'UID 200000002', days_count: 1 });
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    const next = 'UID 200***002（1 天）';
+    const exportButton = () => buttonByText(dom, '导出')!;
+    expect(exportButton().matches(':disabled')).toBe(false);
+    let reject!: (error: Error) => void;
+    const pending = new Promise((_, fail) => { reject = fail; });
+    invokeMock.mockClear().mockReturnValueOnce(pending).mockReturnValueOnce(pending);
+    await React.act(async () => buttonByText(dom, next)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:200000002' });
+    expect(invokeMock).toHaveBeenCalledWith('get_harvest_stats', { accountKey: 'CN:200000002' });
+    expect(buttonByText(dom, previous)).toBeDefined();
+    expect(exportButton().matches(':disabled')).toBe(true);
+
+    await React.act(async () => reject(new Error('offline')));
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain('200000002');
+    expect(exportButton().matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+    expect(buttonByName(dom, '移除 UID')).toBeUndefined();
+    expect(buttonByName(dom, '清空统计')!.matches(':disabled')).toBe(true);
+    await openStatsMore(dom);
+
+    fixture.accounts = fixture.accounts.slice(0, 2);
+    await React.act(async () => buttonByText(dom, previous)!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+    expect(exportButton().matches(':disabled')).toBe(false);
+
+    // A later partial refresh must not revive choices removed by the successful read.
+    const fallback = { selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} } };
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(fallback);
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(allCopy(dom)).not.toContain(next);
+  });
+
+  it('retains choices known only to the failed ledger until it responds again', async () => {
+    const dom = await renderPage('zh-CN');
+    const previous = 'UID 100***001（2 天）';
+    invokeMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      selected_key: 'default', accounts: [fixture.accounts[1]], stats: { kinds: {} },
+    });
+    await React.act(async () => buttonByText(dom, '默认记录（5 天）')!.click());
+    expect(allCopy(dom)).toContain('offline');
+    expect(buttonByText(dom, previous)).toBeDefined();
+    fixture.accounts = [];
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(allCopy(dom)).not.toContain('offline');
+    expect(allCopy(dom)).not.toContain(previous);
+  });
+
   it('restores both tab levels on a new window, independent of locale and layout', async () => {
     const saved = new Map<string, string>();
     const storage = {
@@ -336,6 +558,29 @@ describe('TaskStatsPage localization', () => {
     expect(rows.some((row) => row.includes(UNKNOWN_FISH))).toBe(false);
   });
 
+  it('masks encoded and plain account keys in read errors without hiding diagnostics', async () => {
+    const dom = await renderPage('zh-CN');
+    invokeMock.mockRejectedValueOnce(new Error(
+      'API GET /fishing-stats?accountKey=CN%3A100000001 failed (503): UID 100000001, CN:100000001, task 123456',
+    ));
+    await React.act(async () => buttonByName(dom, '刷新')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('get_fishing_stats', { accountKey: 'CN:100000001' });
+    expect(allCopy(dom)).toContain(
+      '/fishing-stats?accountKey=CN%3A100***001 failed (503): UID 100***001, CN:100***001, task 123456',
+    );
+    expect(allCopy(dom)).not.toContain('100000001');
+  });
+
+  it('masks UID filenames in removal failures but sends the original key', async () => {
+    const dom = await renderPage('zh-CN');
+    await openStatsMore(dom);
+    await React.act(async () => buttonByName(dom, '移除 UID')!.click());
+    invokeMock.mockRejectedValueOnce('fishing_stats\\CN\\100000001.json: access denied');
+    await React.act(async () => buttonByName(dom, '确认移除')!.click());
+    expect(invokeMock).toHaveBeenCalledWith('delete_stats_account', { accountKey: 'CN:100000001' });
+    expect(toast.error).toHaveBeenCalledWith('移除 UID 失败：fishing_stats\\CN\\100***001.json: access denied');
+  });
+
   it('masks the UID middle digits by default and reveals the full UID from the eye toggle', async () => {
     const dom = await renderPage('zh-CN');
     expect(allCopy(dom)).toContain('UID 100***001（2 天）');
@@ -376,6 +621,19 @@ describe('TaskStatsPage localization', () => {
     expect(allCopy(dom)).toContain('单账号模式');
     expect(buttonByName(dom, '显示完整 UID')).toBeUndefined();
     expect(allCopy(dom)).not.toContain('显示完整 UID');
+  });
+
+  it('lets the user confirm the only visible UID for Bot queries without switching ledgers', async () => {
+    fixture.botCommands = true;
+    fixture.accounts = fixture.accounts.slice(0, 1);
+    const storage = { getItem: () => null, setItem: vi.fn() };
+    const dom = await renderPage('zh-CN', storage);
+    expect(getSelectedFishingAccountKey()).toBeNull();
+    invokeMock.mockClear();
+    await React.act(async () => buttonByText(dom, 'UID 100***001（2 天）')!.click());
+    expect(getSelectedFishingAccountKey()).toBe('CN:100000001');
+    expect(storage.setItem).toHaveBeenCalledWith('maapetit.selectedFishingAccountKey', 'CN:100000001');
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it('keeps the eye toggle for a single UID account shown as a badge', async () => {
@@ -474,5 +732,61 @@ describe('TaskStatsPage localization', () => {
     for (const command of ['delete_stats_account', 'clear_fishing_stats', 'clear_harvest_stats']) {
       expect(commands).not.toContain(command);
     }
+  });
+
+  it('filters overview all-time species ranking by habitat/area, recalculates shares, and isolates unclassified fish', async () => {
+    fixture.fish = {
+      金翅雀鲷: { count: 70, last_caught_at: '2026-12-10T12:00:00+08:00' },
+      鳇鱼: { count: 2, radiant_count: 1, rarity: 'gold', last_caught_at: '2026-12-10T11:00:00+08:00' },
+      红纹刺鳅: { count: 8, rarity: 'purple', last_caught_at: '2026-12-10T10:00:00+08:00' },
+      [UNKNOWN_FISH]: { count: 20, last_caught_at: '2026-12-09T12:00:00+08:00' },
+    };
+
+    const dom = await renderPage('zh-CN');
+    await React.act(async () => buttonByName(dom, '总览')!.click());
+
+    const lowlakeBtn = dom.document.body
+      .elements('button')
+      .find((b) => b.getAttribute('data-habitat-option') === 'lowlake')!;
+    expect(lowlakeBtn).toBeDefined();
+    await React.act(async () => lowlakeBtn.click());
+
+    const summary = dom.document.body
+      .elements('div')
+      .find((el) => el.getAttribute('data-water-rarity-summary') === 'true')!;
+    expect(summary.textContent).toContain('低处湖泊已钓 2 种');
+    expect(summary.textContent).toContain('普通 0');
+    expect(summary.textContent).toContain('紫 1');
+    expect(summary.textContent).toContain('金 1');
+
+    const rows = () => dom.document.body.elements('tbody')[0].elements('tr').map((tr) => tr.textContent);
+    expect(rows()).toHaveLength(2);
+    expect(rows().some((row) => row.includes('红纹刺鳅') && row.includes('80%'))).toBe(true);
+    expect(rows().some((row) => row.includes('鳇鱼') && row.includes('20%'))).toBe(true);
+    expect(rows().some((row) => row.includes('金翅雀鲷'))).toBe(false);
+
+    const unclassifiedBtn = dom.document.body
+      .elements('button')
+      .find((b) => b.getAttribute('data-habitat-option') === 'unclassified')!;
+    await React.act(async () => unclassifiedBtn.click());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain(UNKNOWN_FISH);
+    expect(rows()[0]).toContain('100%');
+  });
+
+  it('links Traditional Chinese variants and radiant-prefixed fish names to clickable handbook previews in overview', async () => {
+    fixture.fish = {
+      玫瑰斑馬魚: { count: 4, rarity: 'purple', last_caught_at: '2026-12-10T12:00:00+08:00' },
+      焕彩红纹刺鳅: { count: 3, radiant_count: 1, rarity: 'purple', last_caught_at: '2026-12-10T11:00:00+08:00' },
+      [UNKNOWN_FISH]: { count: 2, last_caught_at: '2026-12-09T12:00:00+08:00' },
+    };
+
+    const dom = await renderPage('zh-CN');
+    await React.act(async () => buttonByName(dom, '总览')!.click());
+
+    const tableButtons = dom.document.body.elements('tbody')[0].elements('button').map((b) => b.textContent);
+    expect(tableButtons.some((text) => text.includes('玫瑰斑馬魚'))).toBe(true);
+    expect(tableButtons.some((text) => text.includes('焕彩红纹刺鳅'))).toBe(true);
+    expect(tableButtons.some((text) => text.includes(UNKNOWN_FISH))).toBe(false);
   });
 });

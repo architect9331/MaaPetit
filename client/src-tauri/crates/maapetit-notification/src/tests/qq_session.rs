@@ -68,6 +68,42 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
             DeliveryStatus::Unknown,
         ),
         ("url", 400, br#"{"code":40054010}"#, DeliveryStatus::Unknown),
+        (
+            "duplicate_id",
+            401,
+            br#"{"id":"a","id":"b","code":401}"#,
+            DeliveryStatus::Unknown,
+        ),
+        (
+            "mixed_auth",
+            200,
+            br#"{"code":401,"errno":12}"#,
+            DeliveryStatus::Unknown,
+        ),
+        (
+            "limited_auth",
+            429,
+            br#"{"code":11200}"#,
+            DeliveryStatus::Unknown,
+        ),
+        (
+            "server_auth",
+            503,
+            br#"{"code":401}"#,
+            DeliveryStatus::Unknown,
+        ),
+        (
+            "timeout_auth",
+            408,
+            br#"{"code":11201}"#,
+            DeliveryStatus::Unknown,
+        ),
+        (
+            "redirect_auth",
+            302,
+            br#"{"code":401}"#,
+            DeliveryStatus::Unknown,
+        ),
         ("token_failure", 403, b"", DeliveryStatus::Failed),
     ];
     for (markdown, &(case, status, body, expected)) in [false, true]
@@ -175,7 +211,14 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         }
         if matches!(
             case,
-            "auth" | "auth_with_invalid_id" | "conflicting_code" | "forbidden"
+            "auth"
+                | "auth_with_invalid_id"
+                | "conflicting_code"
+                | "forbidden"
+                | "mixed_auth"
+                | "limited_auth"
+                | "server_auth"
+                | "timeout_auth"
         ) {
             assert!(!qq::has_cached_token());
         }
@@ -334,7 +377,9 @@ fn qq_rotation_and_manual_checks_are_isolated() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/token", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for (secret, status) in [("old", 200), ("wrong", 403), ("old", 403), ("new", 200)] {
+        for (secret, status) in [
+            ("old", 200), ("wrong", 403), ("old", 403), ("offline", 503), ("pair", 200), ("new", 200),
+        ] {
             let mut stream = accept_with_timeout(listener.try_clone().unwrap()).unwrap();
             let request = String::from_utf8(read_full_http_request(&mut stream)).unwrap();
             assert!(request.contains(&format!(r#""clientSecret":"{secret}""#)));
@@ -348,8 +393,13 @@ fn qq_rotation_and_manual_checks_are_isolated() {
         let old = get("old", false).await.unwrap();
         for (secret, manual) in [("wrong", false), ("old", true)] {
             let error = get(secret, manual).await.unwrap_err();
-            assert!(!error.contains(secret) && !error.contains("same-token"));
+            assert!(error.rejected);
+            assert!(!error.message.contains(secret) && !error.message.contains("same-token"));
         }
+        assert!(!get("offline", true).await.unwrap_err().rejected);
+        let paired = get("pair", true).await.unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&old, &paired));
+        assert!(std::sync::Arc::ptr_eq(&old, &get("old", false).await.unwrap()));
         let new = get("new", false).await.unwrap();
         qq_bot_invalidate_token(&old);
         assert!(std::sync::Arc::ptr_eq(&new, &get("new", false).await.unwrap()));
@@ -357,4 +407,77 @@ fn qq_rotation_and_manual_checks_are_isolated() {
         assert!(!qq::has_cached_token());
     });
     server.join().unwrap();
+}
+
+#[test]
+fn command_reply_only_allows_recovery_with_clear_evidence() {
+    use crate::qq_command_api::{send_reply_to, QqReplyRequest, QqSendFailure};
+    use std::io::Write;
+
+    #[derive(Debug, PartialEq)]
+    enum Recovery {
+        Accepted,
+        Refresh,
+        Fallback,
+        Stop,
+    }
+    use Recovery::*;
+
+    for (http, body, expected) in [
+        (200, r#"{"id":"m","timestamp":1}"#, Accepted),
+        (200, r#"{"code":40054004}"#, Fallback),
+        (403, r#"{"code":"11200"}"#, Refresh),
+        (401, "", Refresh),
+        (400, r#"{"id":"m","code":40054004}"#, Stop),
+        (200, r#"{"id":"m","code":401}"#, Stop),
+        (400, r#"{"code":1,"errno":2}"#, Stop),
+        (401, r#"{"id":"a","id":"b","code":401}"#, Stop),
+        (429, r#"{"code":11201}"#, Stop),
+        (503, r#"{"code":401}"#, Stop),
+        (403, "private fixture", Stop),
+        (400, "truncated", Stop),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut socket = accept_with_timeout(listener.try_clone().unwrap()).unwrap();
+            let request = read_full_http_request(&mut socket);
+            assert!(request.starts_with(b"POST /v2/users/mock%2Fuser/messages "));
+            let len = body.len() + usize::from(body == "truncated");
+            write!(
+                socket,
+                "HTTP/1.1 {http} Mock\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+            listener
+        });
+        let token = std::sync::Arc::from("mock-token");
+        let reply = run_async(send_reply_to(
+            QqReplyRequest {
+                token: &token,
+                app_id: "mock-app",
+                openid: "mock/user",
+                msg_id: Some("original"),
+                seq: 1,
+                content: "",
+                markdown: Some("sample"),
+                keyboard_rows: None,
+            },
+            &url,
+        ));
+        let listener = server.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        let actual = match reply {
+            Ok(()) => Accepted,
+            Err(err) if err.is_auth() => Refresh,
+            Err(err) if err.allows_fallback() => Fallback,
+            Err(err) => {
+                assert!(matches!(err, QqSendFailure::Unknown { .. }));
+                assert!(!err.safe_message().contains("private fixture"));
+                Stop
+            }
+        };
+        assert_eq!(actual, expected, "HTTP {http} {body}");
+    }
 }

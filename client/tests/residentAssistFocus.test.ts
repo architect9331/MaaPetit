@@ -1,0 +1,192 @@
+import { act, createElement, type ReactNode } from 'react';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AccountStatusActions } from '@/components/AccountStatusActions';
+import { ResidentAssistModal } from '@/components/ResidentAssistModal';
+import i18n from '@/i18n';
+import { animateDialog } from '@/utils/dialogMotion';
+import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
+
+vi.mock('@/utils/paths', () => ({ isTauri: () => true }));
+vi.mock('@/utils/docsLinks', () => ({ openDocsPage: vi.fn() }));
+vi.mock('@/utils/dialogMotion', () => ({ animateDialog: vi.fn() }));
+vi.mock('@/components/ui/FloatingScroll', () => ({ FloatingScroll: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/types/exploration', async (original) => ({
+  ...await original<typeof import('@/types/exploration')>(),
+  canRemindStarOrder: true,
+}));
+vi.mock('@/stores/appStore', () => {
+  const state = { language: 'en-US', explorationSettings: { AssistStarOrder: true }, globalOptionValues: {} };
+  return { useAppStore: (selector: (snapshot: typeof state) => unknown) => selector(state) };
+});
+vi.mock('@/services/explorationService', () => ({
+  getExplorationStatusLabel: (status: string) => status,
+  useExplorationStore: () => ({ enabled: false, status: 'off', error: '' }),
+}));
+vi.mock('@/stores/accountStateStore', () => ({
+  cropMarketWindowInfo: () => ({ nextLabel: '00:00', countdown: '00:00', label: 'closed' }),
+  nextDailyResetCountdown: () => '00:00',
+  petitServerDayKey: () => 'test-day',
+}));
+
+let dom: ReturnType<typeof makeWorkbenchDom>;
+let root: Root;
+const panel = () => dom.document.body.elements('div').find(el => el.getAttribute('role') === 'dialog');
+const focus = () => dom.document.activeElement;
+
+beforeEach(async () => {
+  vi.mocked(animateDialog).mockClear();
+  dom = makeWorkbenchDom();
+  const { document } = dom;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('window', document.defaultView);
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() { this.callback([{ contentRect: { width: 320 } } as ResizeObserverEntry], this as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  });
+  // Mirror the animation marker that the shared focus trap reads from the DOM.
+  const create = document.createElement.bind(document);
+  document.createElement = tag => {
+    const element = create(tag);
+    return Object.assign(element, { dataset: {
+      get mpExpand() { return element.getAttribute('data-mp-expand') ?? undefined; },
+    } });
+  };
+  const { createRoot } = await import('react-dom/client');
+  root = createRoot(document.body.appendChild(create('div')) as unknown as HTMLElement);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+async function press(key: string, props = {}) {
+  const event = Object.assign(new WorkbenchEvent('keydown', key), props);
+  await act(async () => {
+    focus().dispatchEvent(event);
+    // The workbench event path ends at document. Forward unhandled keys to window.
+    if (!event.propagationStopped) {
+      dom.document.defaultView.dispatchEvent(Object.assign(new Event('keydown'), { key, ...props }));
+    }
+  });
+  return event;
+}
+
+async function open(compact = true, keyboard = true) {
+  await act(async () => root.render(createElement(AccountStatusActions, { compact })));
+  const trigger = dom.document.body.elements('button').find(el => el.getAttribute('aria-expanded') === 'false')!;
+  if (keyboard) {
+    trigger.focus();
+    expect((await press('Enter')).defaultPrevented).toBe(false);
+  }
+  // Native button activation emits click. A pointer click need not focus the button first.
+  await act(async () => trigger.click());
+  return trigger;
+}
+
+it('enters the modal, wraps Tab in both directions and restores the keyboard trigger', async () => {
+  const trigger = await open();
+  const dialog = panel()!;
+  expect(focus() === dialog).toBe(true);
+  expect(dialog.tabIndex).toBe(-1);
+  const controls = dialog.querySelectorAll().filter(el => !el.matches(':disabled') && el.tabIndex >= 0);
+  const first = controls[0];
+  const last = controls.at(-1)!;
+  expect((await press('Tab', { shiftKey: true })).defaultPrevented).toBe(true);
+  expect(focus() === last).toBe(true);
+  for (let i = 0; i < 2; i++) {
+    expect((await press('Tab')).defaultPrevented).toBe(true);
+    expect(focus() === first).toBe(true);
+    expect((await press('Tab', { shiftKey: true })).defaultPrevented).toBe(true);
+    expect(focus() === last).toBe(true);
+  }
+  await press('Escape', { isComposing: true });
+  expect(panel()).toBe(dialog);
+  expect((await press('Escape')).defaultPrevented).toBe(true);
+  expect(panel()).toBeUndefined();
+  expect(focus() === trigger).toBe(true);
+  expect(animateDialog).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('restores pointer focus on close button and backdrop dismissal (compact=%s)', async compact => {
+  const trigger = await open(compact, false);
+  expect(panel()!.contains(focus())).toBe(true);
+  const close = panel()!.elements('button').find(el => el.getAttribute('aria-label') === i18n.t('residentAssist.closeConfig'))!;
+  close.focus();
+  await act(async () => close.click());
+  expect(panel()).toBeUndefined();
+  expect(focus() === trigger).toBe(true);
+  await act(async () => trigger.click());
+  const done = panel()!.elements('button').at(-1)!;
+  expect(done.textContent).toBe(i18n.t('residentAssist.done'));
+  done.focus();
+  await act(async () => done.click());
+  expect(focus() === trigger).toBe(true);
+  await act(async () => trigger.click());
+  const backdrop = panel()!.parentNode!;
+  const down = new WorkbenchEvent('mousedown');
+  await act(async () => { backdrop.dispatchEvent(down); });
+  expect(down.defaultPrevented).toBe(true);
+  expect(panel()).toBeUndefined();
+  expect(focus() === trigger).toBe(true);
+  expect(animateDialog).toHaveBeenCalledTimes(3);
+});
+
+it.each([false, true])('closes only the order dialog on first Escape (focus lost=%s)', async lostFocus => {
+  const trigger = await open();
+  const outer = panel()!;
+  const settings = outer.elements('button').find(el => el.getAttribute('aria-haspopup') === 'dialog')!;
+  const inner = outer.elements('dialog')[0];
+  // The test DOM has no native showModal, focus restoration or Escape default action.
+  let previous: WorkbenchElement;
+  const native = Object.assign(inner, {
+    open: false,
+    showModal() {
+      previous = focus();
+      this.open = true;
+      inner.elements('button')[0].focus();
+    },
+    close() {
+      this.open = false;
+      previous.focus();
+    },
+  });
+  await act(async () => settings.click());
+  expect(native.open).toBe(true);
+  expect(inner.contains(focus())).toBe(true);
+  const first = focus();
+  expect((await press('Tab', { shiftKey: true })).defaultPrevented).toBe(true);
+  expect(focus() === inner.querySelectorAll().at(-1)).toBe(true);
+  expect((await press('Tab')).defaultPrevented).toBe(true);
+  expect(focus() === first).toBe(true);
+  // Removing a focused quiet-period control can leave the next key targeted at body.
+  if (lostFocus) dom.document.body.focus();
+  const escape = await press('Escape');
+  if (!escape.defaultPrevented && native.open) native.close();
+  expect(native.open).toBe(false);
+  expect(panel() === outer).toBe(true);
+  expect(focus() === settings).toBe(true);
+  await press('Escape');
+  expect(panel()).toBeUndefined();
+  expect(focus() === trigger).toBe(true);
+  expect(animateDialog).toHaveBeenCalledTimes(1);
+});
+
+it('leaves focus, Tab, Escape and entry motion to the host in page mode', async () => {
+  const onClose = vi.fn();
+  const other = dom.document.body.appendChild(dom.document.createElement('button'));
+  other.focus();
+  await act(async () => root.render(createElement(ResidentAssistModal, {
+    open: true, variant: 'page', onClose, hotkeyLabel: 'F9',
+  })));
+  expect(panel()).toBeUndefined();
+  expect(focus()).toBe(other);
+  expect((await press('Tab')).defaultPrevented).toBe(false);
+  expect((await press('Escape')).defaultPrevented).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(animateDialog).not.toHaveBeenCalled();
+});

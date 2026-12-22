@@ -1084,6 +1084,19 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.at_dead_end)
 
 
+class _TimedPatrolWorld(_VirtualTileWorld):
+    """Advance cancellation cooldowns with the simulated route, independent of frame processing time."""
+
+    elapsed_s = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.elapsed_s += seconds
+
+    def wait(self, seconds: float, restore: bool = False) -> None:
+        super().wait(seconds, restore=restore)
+        self.elapsed_s += seconds
+
+
 def _run_world(
     world: _VirtualTileWorld,
     *,
@@ -1105,6 +1118,8 @@ def _run_world(
         tracker = FishingSessionTracker("inland_lake", record_harvest=True, root=Path(tmpdir), min_flush_interval_s=999.0)
         stack = contextlib.ExitStack()
         with stack:
+            if isinstance(world, _TimedPatrolWorld):
+                stack.enter_context(patch.object(ilf.task_time, "monotonic", lambda: world.elapsed_s))
             stack.enter_context(patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam))
             stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.relative_camera", side_effect=_rot_cam))
             stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.ensure_fishing_rod_equipped", return_value=True))
@@ -1943,7 +1958,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         for strategy in ("center_recheck", "flick_cast"):
             for second_result in ("hit_cast", "cancelled"):
                 with self.subTest(strategy=strategy, second_result=second_result):
-                    world = _VirtualTileWorld(
+                    world = _TimedPatrolWorld(
                         {(0, y): "path" for y in range(0, -8, -1)}, start_xy=(0.0, -1.0),
                         axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
                     )
@@ -2184,7 +2199,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
     def test_cancelled_false_positive_is_skipped_and_walk_continues_to_end(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
+        world = _TimedPatrolWorld(
             cells,
             start_xy=(0.0, 0.0),
             axe_equipped=True,

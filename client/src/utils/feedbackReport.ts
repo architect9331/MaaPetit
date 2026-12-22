@@ -2,7 +2,7 @@ import { archiveRadius, type FailureFeedback } from './taskFailureFeedback';
 import type { AppState } from '@/stores/types';
 import type { ClientConfigDiagnosticSnapshot } from './diagnosticContext';
 import { formatLocalDateTime, redactSensitiveText } from './logFormatter';
-import { notificationSecrets, sanitizeNotificationText } from './notificationText';
+import { feedbackNotificationSecrets, sanitizeNotificationText } from './notificationText';
 import { STARTUP_FREE_NOTICE_LOG_ID } from './runtimeLogPersistence';
 
 export const feedbackUrl =
@@ -27,7 +27,7 @@ function cleanFeedbackLine(text: string, maxLength: number, secrets?: string[]) 
   const cleaned = sanitizeNotificationText(plain, maxLength, secrets);
   // 行长限制可能截断带引号的字段。缺少结束引号时一直遮到行尾。
   return redactSensitiveText(cleaned).replace(
-    /\b(?:uid|account|user[_-]?name|open[_-]?id|app[_-]?(?:id|secret)|auth|session|token|password|secret|send[_-]?key|api[_-]?key|cookie|authorization|headers|body|url)["']\s*[:=：]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^,;}\]]+)/gi,
+    /\b(?:uid|account|user[_-]?name|open[_-]?id|app[_-]?(?:id|secret)|auth|session|token|password|secret|bot[_-]?token|chat[_-]?id|message[_-]?thread[_-]?id|send[_-]?key|api[_-]?key|cookie|authorization|headers|body|url)["']\s*[:=：]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^,;}\]]+)/gi,
     '***',
   );
 }
@@ -44,7 +44,7 @@ export function captureFeedback(
 ) {
   const id = state.activeInstanceId;
   const active = state.instances.find((item) => item.id === id);
-  const secrets = notificationSecrets(state.externalNotification.configs, 'feedback');
+  const secrets = feedbackNotificationSecrets(state.externalNotification.configs);
   const clean = (text: string) => cleanFeedbackLine(text, 300, secrets);
   const tasks = failure
     ? [{ name: clean(failure.taskName), status: 'failed' }]

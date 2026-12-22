@@ -65,6 +65,23 @@ Pop-Location
 
 `pnpm test` runs tests matching `tests/**/*.test.ts` as configured in `client/vitest.config.ts`. CI runs tests and builds in `client-checks`, and runs `uv run --frozen ty check` and pytest in `python-checks`. For docs changes, `preflight` also runs `test_docs_and_mcp.py` to check navigation, links and heading anchors in both languages.
 
+### Island timeline and Windows baseline
+
+Diagnostics are off by default. Set `$env:MAAPETIT_ISLAND_DIAGNOSTICS = '1'` before launching the desktop host. After exiting, run `Remove-Item Env:MAAPETIT_ISLAND_DIAGNOSTICS` and restart to disable. The timeline in `debug/island-timeline.jsonl` under the data directory is overwritten on startup, rotates at 4 MiB and keeps one backup. The 1024-entry queue drops samples instead of waiting on disk. Analyze it locally and check redaction before sharing. Run `uv run --no-project python scripts/island_baseline.py --timeline debug/island-timeline.jsonl --source island` with the actual path, or use `--source stats` for the statistics page.
+
+Same-machine UTC microseconds are joined by process-local anonymous session and revision. `recognition` starts catch recognition (including any dialogue wait), `confirmed` marks confirmation, `written` follows successful persistence, `sent` precedes serialization, `receive` marks Rust ingestion, `commit` marks React layout commit and `frame` is the next animation callback, not proof of GPU presentation. Only matched stages contribute; missing stages are `null`. Negative deltas are invalid. Check clock adjustments, drops and truncation separately. `host.duplicate` includes stale events; `host.gap` includes a first revision above 1. `recovery` includes fallback polls and `read` counts logical refreshes, not file opens. Hidden windows, selection changes or coalescing may account for missing commits; these are not necessarily transport losses.
+
+Build the native replay executable from the repository root. It uses a temporary ledger without connecting to the game. Use a fresh output directory per run. The Win32 replay checks final, duplicate and out-of-order events, hiding and reopening, read counts, draw counts and single-process samples. Use `--ledger-only` to skip the popup. Native replay does not produce a React timeline.
+
+```powershell
+uv sync --frozen
+cargo build --manifest-path client/src-tauri/Cargo.toml --release --locked --example island_baseline --features island-replay
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "client/src-tauri/target" }
+$exe = Join-Path $target 'release/examples/island_baseline.exe'
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --seconds 8 --repeat 3 --out .build/island-rust
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --ledger-only --seconds 8 --repeat 3 --out .build/island-ledger
+```
+
 ## GitHub Actions Workflows (`.github/workflows/`)
 
 | Workflow File | Trigger | Runner(s) | Purpose |
@@ -140,3 +157,15 @@ When `build/update-mirrors.json` sets `"sourceforge_project"` to a non-null proj
 1. Create the SourceForge project, register an upload SSH public key, and configure repository variable `SOURCEFORGE_USERNAME` plus secrets `SOURCEFORGE_SSH_KEY` and `SOURCEFORGE_KNOWN_HOSTS` (verified against official `frs.sourceforge.net` host key fingerprints).
 2. Before shipping a client with `"sourceforge_project"` enabled, seed the current release manually with `python scripts/sync_update_mirrors.py sourceforge --tag v{version}` and verify public `releases.json` and asset downloads.
 3. If mirror upload fails after a GitHub Release succeeds, re-run `Sync update mirrors` independently without rebuilding binaries. Older historical folders on SourceForge can be pruned as needed while keeping the current version directory and root `releases.json`.
+
+### Windows native island comparison
+
+Windows uses native Rust business and debug islands. Repeated Direct2D failures degrade to a read-only GDI summary. Capture protection failures hide the popup.
+
+Alternate ledger-only and native window runs with a shared synthetic clock and check four metrics at each visible checkpoint. Startup and recovery include IPC and do not measure presentation latency. Measure idle wakeups separately using ETW.
+
+```powershell
+uv run --frozen --with psutil==7.2.2 --with pywin32==312 python scripts/island_baseline.py --exe $exe --compare --seconds 8 --repeat 3 --out .build/island-compare
+```
+
+Each run stores the Windows version, per-phase process samples and `ledger_checks` in `samples.json`. `cpu_core_pct` uses one CPU core as 100% and `switches_per_s` counts context switches per second. The output root contains `summary.json` with results across runs by mode. Ledger-only runs report ledger checks only. Use `--timeline` to analyze existing timelines without replay.

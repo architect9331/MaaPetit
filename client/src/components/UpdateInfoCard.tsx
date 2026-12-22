@@ -28,6 +28,7 @@ export function InstallErrorAlert({
   onRetryInstall?: () => void;
 }) {
   const { t } = useTranslation();
+  const checking = useAppStore(state => state.updateCheckLoading);
 
   const copyPath = async () => {
     if (!fallbackDir) {
@@ -88,10 +89,12 @@ export function InstallErrorAlert({
             <button
               type="button"
               onClick={onRedownload}
-              className="flex items-center gap-1.5 rounded-md bg-bg-tertiary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover"
+              disabled={checking}
+              aria-busy={checking}
+              className="flex items-center gap-1.5 rounded-md bg-bg-tertiary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {t('silentUpdate.redownload')}
+              <RefreshCw className={clsx('h-3.5 w-3.5', checking && 'animate-spin')} />
+              {checking ? t('mirrorChyan.checking') : t('silentUpdate.redownload')}
             </button>
           </div>
         </>

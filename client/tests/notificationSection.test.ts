@@ -6,9 +6,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
-import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
+import { inspectChannel } from '@/notifications/channel';
+import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
+import { WebhookAccess } from '@/components/settings/notification/WebhookAccess';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
@@ -18,12 +19,14 @@ const settings = vi.hoisted(() => ({
   body: '{}',
   tasks: false,
   webhook: false,
+  restoredEmpty: false,
   duplicate: false,
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
   qqSecret: '',
   detailLevel: 'detailed' as 'detailed' | 'compact',
+  telegram: false,
   serverchan: '' as '' | 'valid' | 'invalid',
 }));
 
@@ -47,6 +50,7 @@ vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
   return {
     useAppStore: (select: (state: unknown) => unknown) => select({
+      language: 'en-US',
       activeInstanceId: 'current',
       instances: settings.tasks ? [
         { id: 'other', selectedTasks: [patrol('other', '90')] },
@@ -73,7 +77,14 @@ vi.mock('@/stores/appStore', async () => {
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
-        configs: settings.serverchan ? [{
+        configs: settings.restoredEmpty ? [
+          { id: 'constructor', type: 'customWebhook', url: '', headers: '', body: '{}' },
+          { id: '__proto__', type: 'serverChanMax', sendKey: '' },
+          { id: 'tg', type: 'telegram', enabled: false, botToken: '', chatId: '', messageThreadId: '' },
+        ] : settings.telegram ? [{
+          id: 'tg', type: 'telegram', enabled: false,
+          botToken: '123456:synthetic-test-token-only', chatId: '-987654321', messageThreadId: '72819',
+        }] : settings.serverchan ? [{
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
         }] : settings.markdown ? [
@@ -91,6 +102,19 @@ vi.mock('@/stores/appStore', async () => {
 vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
   useNotificationHistory: () => ({ status: 'legacy' }),
 }));
+
+it('explains local Webhook consent without displaying credentials or body', () => {
+  const config = { id: 'sample', url: 'http://localhost/sensitive', headers: 'X-Key: sensitive', body: '"sensitive"' };
+  const markup = renderToStaticMarkup(createElement(WebhookAccess, { config }));
+  expect(markup).toContain(i18n.t('notification.lanAllow'));
+  expect(markup).not.toContain('sensitive');
+  const result = {
+    status: 'failed' as const, safeErrorCode: 'private_webhook_denied', phase: 'validation' as const,
+    totalSegments: null, acceptedSegments: 0,
+  };
+  const receipt = renderToStaticMarkup(createElement(DeliveryReceipt, { result }));
+  expect(receipt).toContain(i18n.t('notification.lanDenied'));
+});
 
 function fishingToggle(markup: string): string | undefined {
   const label = i18n.t('notificationReport.includeFishingStats').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -110,9 +134,11 @@ it('keeps paused channel tests beside their results after report options without
     expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #1</span>`);
     expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #2</span>`);
     const ordered = [
-      'notificationReport.includeFishingStats',
+      'notification.reportGroup',
       'notificationReport.detailLevel',
       'notificationReport.previewTitle',
+      'notificationReport.includeFishingStats',
+      'notification.special',
       'notification.channelAutomatic',
       'notification.sendTest',
       'notification.lastSend',
@@ -121,6 +147,46 @@ it('keeps paused channel tests beside their results after report options without
   } finally {
     settings.webhook = false;
   }
+});
+
+it('keeps restored empty destinations editable without reopening their forms', () => {
+  settings.restoredEmpty = true;
+  try {
+    const html = renderToStaticMarkup(createElement(NotificationSection));
+    const cards = html.match(/<article[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      expect(card).toContain(i18n.t('notification.edit'));
+      expect(card).toContain('aria-expanded="false"');
+      expect(card).not.toMatch(/<input|<textarea/);
+    }
+  } finally {
+    settings.restoredEmpty = false;
+  }
+});
+
+it('groups report options before fishing in one card, including when searching by heading', () => {
+  const html = renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notification.reportGroup'),
+  }, createElement(NotificationSection)));
+  const title = i18n.t('notification.reportGroup');
+  expect(html.split('>' + title + '</h3>')).toHaveLength(2);
+  expect(html).not.toContain(i18n.t('notification.fishing'));
+  const report = html.slice(html.indexOf('>' + title + '</h3>'));
+  expect(report).toContain(i18n.t('notification.noTasks'));
+  const body = report.slice(0, report.indexOf(i18n.t('notification.noTasks')));
+  expect(body.match(/class="mp-card"/g)).toHaveLength(1);
+  expect(body).toContain('id="notification-report-preview"');
+  expect(body).toContain(i18n.t('notification.special'));
+  expect(fishingToggle(body)).toBeDefined();
+});
+
+it('finds the special catch preview independently of the general preview', () => {
+  const html = renderToStaticMarkup(createElement(SettingFilter.Provider, {
+    value: (...keys: string[]) => keys.includes('notificationReport.catchPreviewTitle'),
+  }, createElement(NotificationSection)));
+  expect(html).toContain(i18n.t('notificationReport.catchPreviewTitle'));
+  expect(html).not.toContain('id="notification-report-preview"');
 });
 
 function activeDetailLabel(markup: string): string | undefined {
@@ -141,7 +207,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
-  const compactSample = reportPreview(undefined, 'compact', true, 'failure');
+  const compactSample = reportPreview('en-US', 'compact', true, 'failure');
   expect(compact).toContain(compactSample.content);
   expect(compact).toContain('Claim Mailbox');
   expect(compact).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -153,7 +219,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
-  const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
+  const detailedSample = reportPreview('en-US', 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
   expect(detailed).toContain('Claim Mailbox');
   expect(detailed).toContain('Galactic Bazaar Bridge Auto-Fishing');
@@ -178,10 +244,10 @@ it('labels each preview outside its message border without changing the message 
     i18n.t('notificationReport.treePreview'),
     i18n.t('notificationReport.endPreview'),
   ]);
-  expect(cards[0][2]).toContain(reportPreview(undefined, 'detailed', true, 'progress').title);
-  expect(cards[1][2]).toContain(reportPreview(undefined, 'detailed', true, 'tree').content);
+  expect(cards[0][2]).toContain(reportPreview('en-US', 'detailed', true, 'progress').title);
+  expect(cards[1][2]).toContain(reportPreview('en-US', 'detailed', true, 'tree').content);
   expect(cards[1][2]).toContain('47');
-  expect(cards[2][2]).toContain(reportPreview(undefined, 'detailed', true, 'failure').title);
+  expect(cards[2][2]).toContain(reportPreview('en-US', 'detailed', true, 'failure').title);
   for (const card of cards) expect(card[2]).not.toContain('notificationReport.');
 });
 
@@ -289,26 +355,16 @@ it('does not infer missing credentials or expose desktop-only links on the web',
 });
 
 it('matches the host language fallback and omits disabled statistics', () => {
-  const japanese = reportPreview('ja-JP', 'detailed', false);
-  expect(japanese).toEqual({
-    title: i18n.t('notificationReport.previewSampleFailureTitle', { lng: 'ja-JP' }),
-    content: [
-      'notificationReport.previewSampleFailureTime',
-      'notificationReport.previewSampleConfirmed',
-      'notificationReport.previewSampleSucceededJobs',
-      'notificationReport.previewSampleFailedDetail',
-      'notificationReport.previewSampleCheckHistory',
-      'notificationReport.reportSignOff',
-    ].map((key) => i18n.t(key, { lng: 'ja-JP' })).join('\n'),
-  });
-  expect(japanese.content).not.toMatch(/Failed jobs|金鳟|虹鳟/);
-
-  const vietnamese = reportPreview('vi-VN', 'detailed', true, 'failure');
-  expect(vietnamese.title).toBe('12-16 · Lịch trình · Tác vụ thất bại');
-  expect(vietnamese.content).toContain('Cá Hồi Vân');
-  expect(vietnamese.content).toContain('Cá Hồi Đỏ');
-  expect(vietnamese.content).toContain('Thân ái, MaaPetit');
-  expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
+  for (const event of ['progress', 'tree', 'failure'] as const) {
+    for (const locale of ['ja-JP', 'ko-KR', 'vi-VN', 'unsupported']) {
+      expect(reportPreview(locale, 'detailed', false, event)).toEqual(
+        reportPreview('en-US', 'detailed', false, event),
+      );
+    }
+    expect(reportPreview('zh-TW', 'detailed', true, event)).toEqual(
+      reportPreview('zh-CN', 'detailed', true, event),
+    );
+  }
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
     '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',
@@ -338,16 +394,32 @@ it.each([
   expect(inspectChannel({ ...hook, ...fields })).toEqual({ issue });
 });
 
+it('validates Telegram IDs and keeps the collapsed target private', () => {
+  const target = { type: 'telegram' as const, botToken: '123456:synthetic-test-token-only', chatId: '-1234', messageThreadId: '' };
+  expect(inspectChannel(target)).toEqual({ summary: undefined });
+  expect(inspectChannel({ ...target, botToken: target.botToken + '/bad' }).issue).toBe('badTelegramToken');
+  expect(inspectChannel({ ...target, chatId: '4503599627370496' }).issue).toBe('badTelegramChat');
+  expect(inspectChannel({ ...target, messageThreadId: '-2' }).issue).toBe('badTelegramTopic');
+  settings.telegram = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain('Telegram');
+    expect(markup).toContain(i18n.t('notification.channelConfigured'));
+    expect(markup).not.toMatch(/synthetic|987654321|72819/);
+  } finally {
+    settings.telegram = false;
+  }
+});
+
 it('validates and summarizes ServerChan Max without exposing the SendKey', () => {
   const token = 'AbCdEfGhIjKlMnOpQrStUvWx';
   const key = `scx-475415-${token}`;
   expect(token).toHaveLength(24);
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: key })).toBe(true);
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: 'bad-key' })).toBe(false);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: key })).toEqual({ summary: undefined });
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: 'bad-key' })).toEqual({ issue: 'badSendKey' });
   expect(inspectChannel({ type: 'serverChanMax', sendKey: ` ${key} ` }))
     .toEqual({ summary: undefined });
   expect(inspectChannel({ type: 'serverChanMax', sendKey: '' })).toEqual({ issue: 'missing' });
-  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` })).toBe(true);
   expect(inspectChannel({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` }))
     .toEqual({ summary: undefined });
   for (const sendKey of [
@@ -361,7 +433,6 @@ it('validates and summarizes ServerChan Max without exposing the SendKey', () =>
     `scx-475415-${token.slice(0, 23)}`,
     `scx-475415-${token.slice(0, 23)}_`,
   ]) {
-    expect(isChannelConfigured({ type: 'serverChanMax', sendKey })).toBe(false);
     expect(inspectChannel({ type: 'serverChanMax', sendKey })).toEqual({ issue: 'badSendKey' });
   }
 });
@@ -419,7 +490,7 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
 it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports without leaking QQ markup', detail => {
   for (const include of [true, false]) {
     const failure = reportPreview('zh-CN', detail, include);
-    const md = reportMarkdownPreview(failure);
+    const md = failure.markdown;
     expect(md).toContain('❌');
     expect(md).toContain('：#2 领取飞件箱');
     expect(md).toContain('：#1 星空街市绕桥自动钓鱼');
@@ -427,27 +498,25 @@ it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports withou
     expect(failure.content).toContain('：#1 星空街市绕桥自动钓鱼');
     const english = reportPreview('en-US', detail, include);
     expect(english.content).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
-    expect(reportMarkdownPreview(english)).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(english.markdown).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
     expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
     expect(md.includes('进食 2 次')).toBe(include);
     expect(failure.content.includes('进食 2 次')).toBe(include);
   }
 });
 
-it('formats QQ Markdown previews with host layouts and line-start escaping', () => {
-  expect(reportMarkdownPreview({ title: '[Report] *today*', content: '# Heading\nJob #1\nMaaPetit 敬上' }))
-    .toBe('**\\[Report\\] \\*today\\***\n\n\\# Heading\nJob #1\nMaaPetit 敬上');
+it('uses host-rendered QQ Markdown for each report layout', () => {
   for (const event of ['progress', 'failure'] as const) {
     const detailed = reportPreview('zh-CN', 'detailed', true, event);
-    const md = reportMarkdownPreview(detailed);
+    const md = detailed.markdown;
     expect(md).toMatch(/^### /);
     expect(md).not.toContain('\\#');
     expect(md).toMatch(/\n\nMaaPetit 敬上$/);
     const compact = reportPreview('zh-CN', 'compact', true, event);
-    expect(reportMarkdownPreview(compact)).toMatch(/\n\nMaaPetit 敬上$/);
+    expect(compact.markdown).toMatch(/\n\nMaaPetit 敬上$/);
   }
   const rendered = renderToStaticMarkup(createElement(QqMarkdownPreview, {
-    markdown: reportMarkdownPreview(reportPreview('zh-CN', 'detailed', true, 'failure')),
+    markdown: reportPreview('zh-CN', 'detailed', true, 'failure').markdown,
   }));
   expect(rendered).toContain('<blockquote');
   expect(rendered).toContain('<hr');
@@ -558,12 +627,10 @@ it('disables duplicate destinations and permits individual removal', () => {
 
 it('renders resolved preview data independently of UI settings', async () => {
   const { reportPreview } = await import('@/notifications/reportPreview');
-  const example = reportPreview({
-    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
-    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
-  }, 'detailed', true, 'progress');
-  expect(example.title).toContain('02-29');
-  expect(example.content).toContain('gold');
+  const example = reportPreview('en-US', 'detailed', true, 'progress');
+  expect(example.title).toContain('12-16');
+  expect(example.content).toContain('Rainbow Trout');
+  expect(example.markdown).toContain('Rainbow Trout');
 });
 
 it.each([

@@ -12,6 +12,7 @@ import { SwitchButton } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { TaskSettingsSection } from '@/components/settings/game/TaskSettingsSection';
 
 export function OverlaySection() {
   const show = useSettingMatch();
@@ -113,7 +114,26 @@ export function OverlaySection() {
 
                   {/* 灵动岛专属外观与交互设置 */}
                   {fishingOverlay.uiMode === 'dynamic-island' && (
-                    <div hidden={!show('settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode', 'settings.fishingIslandAutoCollapseSec', 'settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast')} className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
+                    <div hidden={!show('settings.islandScene', 'settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode', 'settings.fishingIslandAutoCollapseSec', 'settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast')} className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
+                      <div hidden={!show('settings.islandScene')} className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-xs font-semibold text-text-primary">{t('settings.islandScene')}</span>
+                        <SelectDropdown
+                          ariaLabel={t('settings.islandScene')}
+                          value={fishingOverlay.islandScene}
+                          onChange={value => setFishingOverlay({
+                            islandScene: value === 'fish' || value === 'insect' || value === 'shore' ? value : 'auto',
+                          })}
+                          className="w-[216px]"
+                          triggerClassName="mp-control-sm"
+                          minMenuWidth={216}
+                          options={[
+                            { value: 'auto', label: t('settings.islandAuto') },
+                            { value: 'fish', label: t('settings.islandFish') },
+                            { value: 'insect', label: t('stats.harvest.kinds.insect.shortLabel') },
+                            { value: 'shore', label: t('stats.harvest.kinds.shore.shortLabel') },
+                          ]}
+                        />
+                      </div>
                       {/* 灵动岛主题 */}
                       <div hidden={!show('settings.fishingIslandTheme')} className="space-y-2">
                         <span className="text-xs font-semibold text-text-primary block">
@@ -633,6 +653,11 @@ export function OverlaySection() {
             </div>
           </div>
         </DesktopOnlyWrapper>
+        {/* 盖住游戏右下角 UID 的桌面浮窗（Windows），开关和样式来自 options/Runtime.json 的 uid_cover 组。
+            设置存在后端配置里，局域网 WebUI 也能改，所以不放进上面的「仅桌面端」遮罩里 */}
+        <div className="border-t border-border empty:hidden">
+          <TaskSettingsSection sectionNames={['uid_cover']} embedded />
+        </div>
       </div>
     </section>
   );

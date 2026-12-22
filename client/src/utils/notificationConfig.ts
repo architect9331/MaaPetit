@@ -47,6 +47,8 @@ function mapConfigFields(
     case 'qqBot':
       // 只有 ClientSecret 是凭据；AppID 与 openid 是公开标识，明文保存
       return { ...config, appSecret: map(config.appSecret) };
+    case 'telegram':
+      return { ...config, botToken: map(config.botToken), chatId: map(config.chatId), messageThreadId: map(config.messageThreadId) };
     case 'serverChanMax':
       return { ...config, sendKey: map(config.sendKey) };
   }
@@ -75,6 +77,15 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         appSecret: asString(config.appSecret),
         userOpenid: asString(config.userOpenid),
       };
+    case 'telegram': {
+      // A malformed optional topic must never turn a targeted send into a chat-wide send.
+      const validTopic = config.messageThreadId === undefined || typeof config.messageThreadId === 'string';
+      return {
+        id, type: config.type, enabled: validTopic && enabled === true,
+        botToken: asString(config.botToken), chatId: validTopic ? asString(config.chatId) : '',
+        messageThreadId: asString(config.messageThreadId),
+      };
+    }
     case 'serverChanMax':
       return { ...common, type: config.type, sendKey: asString(config.sendKey) };
   }
@@ -100,7 +111,7 @@ function normalizeSettings(
           ({ c }) =>
             !!c &&
             typeof c === 'object' &&
-            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax'),
+            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax' || c.type === 'telegram'),
         )
         .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;
@@ -126,7 +137,10 @@ function normalizeSettings(
   }
   return {
     delivery: {
-      enable: configs.length === 0 && raw.configs?.length ? false : flag('enable'),
+      // Host-masked slots carry no editable channel, but runtime targets
+      // still share this switch. Retired or malformed entries stay disabled.
+      enable: configs.length === 0 && Array.isArray(raw.configs) && raw.configs.some(c => c !== null)
+        ? false : flag('enable'),
       sendWhenComplete: flag('sendWhenComplete'),
       sendWhenError: flag('sendWhenError'),
       sendWhenStopped: flag('sendWhenStopped'),
@@ -152,6 +166,23 @@ export function loadExternalNotificationSettings(
     return normalizeSettings(undefined, (v) => v);
   }
   return normalizeSettings(raw, (v) => decryptField(v, projectName), true);
+}
+
+/** Update only the snapshot acknowledged by the host. The live form may have changed in flight. */
+export function reconcileLegacyChannelSlots(
+  uploaded: ExternalNotificationConfig[],
+  slots?: readonly number[],
+): Map<string, string> {
+  const remap = new Map<string, string>();
+  for (const [index, channel] of uploaded.entries()) {
+    if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+    // Older hosts and lists without gaps persist the submitted order.
+    const slot = slots?.[index] ?? index;
+    if (slot === channel.legacyChannelIndex) continue;
+    remap.set(makeLegacyChannelId(channel.legacyChannelIndex), makeLegacyChannelId(slot));
+    channel.legacyChannelIndex = slot;
+  }
+  return remap;
 }
 
 /** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */

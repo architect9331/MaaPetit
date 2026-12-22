@@ -28,8 +28,6 @@ it('resolves app token references and declares each global scale once', () => {
 
 const overlayFiles = new Set([
   'windows/MinimapOverlay.tsx', 'components/FishingOverlayApp.tsx', 'components/DebugOverlayApp.tsx',
-  'components/fishing/FishingDynamicIsland.tsx', 'components/fishing/IslandComparisonDrawer.tsx',
-  'components/fishing/IslandSpeciesDrawer.tsx',
 ]);
 
 it('keeps desktop pages on shared scales, foreground pairs and control variants', () => {

@@ -308,7 +308,7 @@ def update_progress_anchor(
 class VisualOdometry2D:
     """俯视主画面 2D 平移视觉里程计（满足 `OdometryTracker` Protocol）。
 
-    供 `WaypointStrategy` / `GridSweepStrategy` 在两次打开 `M` 地图之间衔接粗位姿：
+    供导航流程在两次打开 M 地图之间衔接粗位姿：
     - 优先在屏蔽四周 HUD、中心 3D 角色框及可选动态水域（`exclude_mask_fn`）后的灰度图上
       运行 ORB + RANSAC 4-DOF 相似变换估移；低角点/平滑地面自动回退 Hann 窗 `phaseCorrelate`。
     - 符号约定：角色向右移动 `+dx` 时背景在画面中向左移动 `bg_dx = -dx`，故帧间位移取

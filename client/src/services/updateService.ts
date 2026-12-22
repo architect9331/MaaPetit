@@ -25,9 +25,14 @@ let isDownloading = false;
 // 下载是否被用户主动取消
 let downloadCancelled = false;
 let downloadGeneration = 0;
+interface InstallUpdateOutcome {
+  success: boolean;
+  installedPath: string;
+}
+
 // 安装互斥锁，防止并发 installUpdate 导致目录竞争。
 // 重复调用应等待同一个进行中的安装结果，而不是直接返回 false 让调用方误判为安装失败。
-let installPromise: Promise<boolean> | null = null;
+let installPromise: Promise<InstallUpdateOutcome> | null = null;
 
 /**
  * 当前平台是否存在可由应用内自动下载并安装的更新包。
@@ -1105,6 +1110,8 @@ export interface InstallUpdateOptions {
   fullPackage?: FullUpdatePackage;
   updateType?: 'incremental' | 'full';
   onProgress?: (stage: string, detail?: string) => void;
+  /** 实际完成安装的更新包路径（增量更新回退到完整包后会回传新的完整包路径） */
+  onInstalledPath?: (installedPath: string) => void;
 }
 
 /**
@@ -1128,17 +1135,25 @@ export function isExecutableInstaller(filePath: string): boolean {
 export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {
   if (installPromise) {
     log.warn('installUpdate: 已有安装正在进行，等待同一安装任务完成');
-    return installPromise;
+    const result = await installPromise;
+    if (result.success) {
+      options.onInstalledPath?.(result.installedPath);
+    }
+    return result.success;
   }
   installPromise = installUpdatePackage(options);
   try {
-    return await installPromise;
+    const result = await installPromise;
+    if (result.success) {
+      options.onInstalledPath?.(result.installedPath);
+    }
+    return result.success;
   } finally {
     installPromise = null;
   }
 }
 
-async function installUpdatePackage(options: InstallUpdateOptions): Promise<boolean> {
+async function installUpdatePackage(options: InstallUpdateOptions): Promise<InstallUpdateOutcome> {
   const { zipPath, targetDir, newVersion, projectName, onProgress } = options;
 
   log.info(`开始安装更新: ${zipPath} -> ${targetDir}`);
@@ -1159,7 +1174,7 @@ async function installUpdatePackage(options: InstallUpdateOptions): Promise<bool
       await openPath(zipPath);
       log.info('已打开安装程序');
       onProgress?.('done');
-      return true;
+      return { success: true, installedPath: zipPath };
     } catch (error) {
       log.error('打开安装程序失败:', error);
       throw error;
@@ -1243,7 +1258,7 @@ async function installUpdatePackage(options: InstallUpdateOptions): Promise<bool
     log.info('更新安装完成');
     onProgress?.('done');
 
-    return true;
+    return { success: true, installedPath: zipPath };
   } catch (error) {
     log.error('更新安装失败:', error);
 
@@ -1276,15 +1291,16 @@ async function installUpdatePackage(options: InstallUpdateOptions): Promise<bool
         proxySettings: state.proxySettings,
       });
       if (!result.success) throw new Error('完整更新包下载失败，请重新检查更新');
-      state.setDownloadSavePath(result.actualSavePath);
-      if (state.updateInfo) state.setUpdateInfo({
-        ...state.updateInfo, updateType: 'full', fileSize: full.size,
-        filename: full.filename, downloadUrl: full.url, fullPackage: undefined,
+      const currentState = useAppStore.getState();
+      currentState.setDownloadSavePath?.(result.actualSavePath);
+      if (currentState.updateInfo) currentState.setUpdateInfo?.({
+        ...currentState.updateInfo, updateType: 'full', fileSize: full.size,
+        filename: result.detectedFilename ?? full.filename, downloadUrl: full.url, fullPackage: undefined,
         downloadSource: 'github', sha256: undefined,
       });
       savePendingUpdateInfo({
-        versionName: newVersion, releaseNote: state.updateInfo?.releaseNote || '',
-        channel: state.updateInfo?.channel, downloadSavePath: result.actualSavePath,
+        versionName: newVersion, releaseNote: currentState.updateInfo?.releaseNote || '',
+        channel: currentState.updateInfo?.channel, downloadSavePath: result.actualSavePath,
         fileSize: full.size, updateType: 'full', downloadSource: 'github', timestamp: Date.now(),
       });
       return installUpdatePackage({
@@ -1541,37 +1557,51 @@ export function savePendingUpdateInfo(info: PendingUpdateInfo): void {
 }
 
 /**
- * 读取待安装更新信息（不自动清除，需要手动调用 clearPendingUpdateInfo）
- * 如果更新包文件已被删除，会自动清除待安装信息并返回 null
+ * 恢复仍适用于当前版本和频道的待安装包。异步检查只处理读取时的那条记录。
  */
 export async function getPendingUpdateInfo(
   currentVersion?: string,
+  channel?: UpdateChannel,
 ): Promise<PendingUpdateInfo | null> {
   try {
     const data = localStorage.getItem(PENDING_UPDATE_STORAGE_KEY);
     if (!data) return null;
 
-    const info = JSON.parse(data) as PendingUpdateInfo;
-
-    if (
-      currentVersion &&
-      info.versionName &&
-      compareVersions(info.versionName, currentVersion) <= 0
-    ) {
-      log.info(
-        `当前版本 (${currentVersion}) 已不低于待安装版本 (${info.versionName})，清除待安装更新信息`,
-      );
-      localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
-      if (info.downloadSavePath && (await exists(info.downloadSavePath))) {
-        await moveToOldFolder(info.downloadSavePath);
-      }
+    let info: PendingUpdateInfo;
+    try {
+      info = JSON.parse(data);
+    } catch {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    if (typeof info?.versionName !== 'string' || !info.versionName.trim()
+      || typeof info.downloadSavePath !== 'string' || !info.downloadSavePath.trim()) {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    // 旧记录可能缺少频道，正式版也要按版本标签排除预发布包。
+    const prerelease = info.channel === 'beta' || semver.prerelease(info.versionName.replace(/^v/i, ''));
+    if (channel === 'stable' && prerelease) {
+      clearPendingUpdateInfo();
       return null;
     }
 
-    // 检查更新包文件是否仍然存在
-    if (info.downloadSavePath && !(await exists(info.downloadSavePath))) {
-      log.info('更新包文件已被删除，清除待安装更新信息:', info.downloadSavePath);
-      localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
+    const present = await exists(info.downloadSavePath).catch(error => {
+      log.warn('检查待安装更新包失败:', error);
+      return false;
+    });
+    // 等待文件检查期间可能切换了频道，或另一个下载已写入新记录。
+    if (localStorage.getItem(PENDING_UPDATE_STORAGE_KEY) !== data) return null;
+    if (!present) {
+      clearPendingUpdateInfo();
+      return null;
+    }
+    if (currentVersion && compareVersions(info.versionName, currentVersion) <= 0) {
+      log.info(
+        `当前版本 (${currentVersion}) 已不低于待安装版本 (${info.versionName})，清除待安装更新信息`,
+      );
+      clearPendingUpdateInfo();
+      await moveToOldFolder(info.downloadSavePath);
       return null;
     }
 
@@ -1579,7 +1609,6 @@ export async function getPendingUpdateInfo(
     return info;
   } catch (error) {
     log.warn('读取待安装更新信息失败:', error);
-    localStorage.removeItem(PENDING_UPDATE_STORAGE_KEY);
     return null;
   }
 }

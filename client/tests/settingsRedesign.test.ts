@@ -9,6 +9,8 @@ import { BotControlCard } from '@/components/settings/remote/BotControlCard';
 
 import { TaskSettingsSection } from '@/components/settings/game/TaskSettingsSection';
 import { RuntimeHotkeysSection } from '@/components/settings/game/RuntimeHotkeysSection';
+import { OverlaySection } from '@/components/settings/basic/OverlaySection';
+import { SettingFilter } from '@/components/settings/settingFilter';
 import dialogue from '../../options/GameKeys.json';
 import pickup from '../../tasks/Exploration.json';
 
@@ -44,6 +46,8 @@ vi.mock('@/stores/appStore', () => ({
     backendOS: platform.backendOS,
     interfaceTranslations: {},
     projectInterface: project,
+    fishingOverlay: { enabled: false },
+    minimapSettings: { autoShow: false },
   }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -95,6 +99,8 @@ it('keeps the grouped desktop and web navigation in display order', () => {
     'support',
   ]);
   expect(settingsPages(false, true)).toEqual(pages.filter((p) => p.id !== 'overlays'));
+  // A Windows host draws the UID cover, which the WebUI can set up: the page shows there too.
+  expect(settingsPages(false, true, true)).toEqual(pages);
   expect(settingsPages(true, false)).toEqual(pages.filter((p) => p.id !== 'update'));
 });
 
@@ -132,7 +138,9 @@ it.each([
     renderToStaticMarkup(createElement(TaskSettingsSection, { sectionNames }));
   const policy = render('task_behavior');
   expect(policy.includes('TaskKeepAwake')).toBe(windows);
-  expect(policy.includes('TaskUidMask')).toBe(windows);
+  expect(policy).not.toContain('TaskUidMask');
+  // The UID cover is a desktop overlay: it sits on the Overlays page, on Windows only.
+  expect(render('uid_cover').includes('TaskUidMask')).toBe(windows);
   expect(policy).toContain('NetworkReconnect');
   expect(policy).not.toContain('GameDisplayProfile');
   expect(render('game_engine')).toContain('GameDisplayProfile');
@@ -165,7 +173,9 @@ it('places every imported settings group and global option exactly once on each 
   expect(grouped.sort()).toEqual([...new Set(declared)].sort());
   for (const backendOS of ['windows', 'macos', 'linux']) {
     Object.assign(platform, { backendOS, controllerName: `petit_${backendOS}` });
-    const html = [GameEngineSection, RuntimeHotkeysSection]
+    // The Overlays page shows the uid_cover group (the UID cover is a desktop overlay).
+    const overlays = () => createElement(TaskSettingsSection, { sectionNames: ['uid_cover'], embedded: true });
+    const html = [GameEngineSection, RuntimeHotkeysSection, overlays]
       .map((page) => renderToStaticMarkup(createElement(page)))
       .join('');
     const expected = project.setting
@@ -175,4 +185,38 @@ it('places every imported settings group and global option exactly once on each 
     const rendered = Array.from(html.matchAll(/data-option="([^"]+)"/g), (match) => match[1]);
     expect(rendered.sort(), backendOS).toEqual(expected.sort());
   }
+});
+
+it('lets the LAN WebUI change the UID cover, and finds it only by its own words', () => {
+  Object.assign(platform, { desktop: false, backendOS: 'windows', controllerName: 'petit_windows' });
+  const render = (...matched: string[]) => renderToStaticMarkup(createElement(SettingFilter.Provider,
+    { value: matched.length ? (...keys: string[]) => keys.some((key) => matched.includes(key)) : () => true },
+    createElement(OverlaySection)));
+  // The overlays the desktop draws itself sit behind the desktop-only veil; the UID cover is a
+  // backend setting, so its rows stay outside it.
+  const html = render();
+  const veil = html.lastIndexOf('<div', html.indexOf('inert'));
+  expect(veil).toBeGreaterThan(-1);
+  let depth = 0;
+  let end = veil;
+  for (const tag of html.slice(veil).matchAll(/<\/?div\b/g)) {
+    depth += tag[0] === '<div' ? 1 : -1;
+    if (!depth) {
+      end = veil + tag.index;
+      break;
+    }
+  }
+  const cover = html.indexOf('data-option="TaskUidMask"');
+  expect(cover, 'the cover comes after the veil closes').toBeGreaterThan(end);
+  // A search for the engine card no longer turns up the cover.
+  expect(render('settings.cards.engineAndCompat')).not.toContain('TaskUidMask');
+  expect(render('TaskUidMask')).toContain('TaskUidMask');
+});
+
+it('anchors the support navigation group to the bottom outside active search', () => {
+  const source = readFileSync(
+    new URL('../src/components/SettingsPage.tsx', import.meta.url),
+    'utf8',
+  );
+  expect(source).toContain("!matches && index > 0 && item.group === 'support' && 'mt-auto'");
 });

@@ -4,9 +4,8 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import type { ChannelDeliveryResult, DeliveryHistory, DeliveryStatus } from '@/stores/types';
 import { HelpTip } from '@/components/ui/HelpTip';
-import type { NotificationHistorySnapshot, NotificationRequest } from '@/notifications/delivery';
+import { deliveryStatuses, type NotificationHistorySnapshot, type NotificationRequest } from '@/notifications/delivery';
 
-const deliveryStatuses: DeliveryStatus[] = ['accepted', 'failed', 'partial', 'unknown', 'not_attempted'];
 const deliveryStatusPill: Record<DeliveryStatus, string> = {
   accepted: 'mp-pill-ok',
   failed: 'mp-pill-danger',
@@ -30,7 +29,10 @@ export function DeliveryReceipt({ result, feedback }: {
   const segment = result.currentSegment;
   const reason = result.safeErrorCode;
   const hint = reason === 'weixin_too_long' ? t('notification.weixinTooLong')
+    : reason === 'private_webhook_denied' ? t('notification.lanDenied')
     : reason === 'weixin_candidate' ? feedback || t('notification.confirmOnPhone')
+    : reason === 'telegram_rate_limited' ? t('notification.telegramRateLimited')
+    : reason === 'telegram_rejected' ? t('notification.telegramRejected')
     : segment?.index != null && segment.state === 'rejected' ? t('notification.segmentRejected', { index: segment.index })
     : segment?.index != null && segment.state === 'unknown' ? t('notification.segmentUnknown', { index: segment.index })
     : undefined;

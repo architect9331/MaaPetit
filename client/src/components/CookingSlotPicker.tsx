@@ -25,6 +25,10 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import { ModalPortal } from './ui/Modal';
 
+function isComposingKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 /**
  * 料理卡片上的可点击槽位：默认展示槽位名（最低价口径），
  * 点击弹出可搜索下拉（中文名 / 全拼 / 拼音首字母），可为该槽位指定具体材料。
@@ -132,7 +136,7 @@ export function CookingSlotPicker({
       setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isComposingKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
@@ -178,6 +182,7 @@ export function CookingSlotPicker({
   };
 
   const handleInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(e.nativeEvent)) return;
     const lastIndex = optionItems.length - 1;
     if (e.key === 'ArrowDown') {
       e.preventDefault();

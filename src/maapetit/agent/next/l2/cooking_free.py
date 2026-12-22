@@ -9,6 +9,10 @@ Ported from the stable edition at a58ae498, where the old 菜谱探索 runs thes
   ``第一次做出了…`` dialog, 获得物品, and the line the game shows when the appliance refuses an
   ingredient.
 
+A dish the game knows already shows no page naming it: 获得物品 shows its picture alone, which
+``reward_dish`` matches against the wiki's dish pictures (``DishAtlas``), as the recipe list
+does its cards.
+
 Free cooking has no slot list: each click on a stack in the left list puts one unit into the
 tray on the right, which fills from the top and gives every unit its own ``−``. The left list is
 the inventory list, so stacks are read with ``IngredientPicker.cells`` (which also names a stack
@@ -20,22 +24,23 @@ without importing L1.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal
 
 import cv2
 import numpy as np
 
-from maapetit.agent.action.recipe_hint import recipe_key
-from maapetit.agent.cooking_vision import CookStartButton, HighQualityWarningHit
+from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK, CookStartButton, HighQualityWarningHit
 from maapetit.agent.game_view import panel_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import BasicOps, Command, Observation, Sent
 from maapetit.agent.task_control import TaskStopped
-from maapetit.agent.recipe_vision import minus_centers
 
-from .cooking_inventory import CookingInventoryVision, DetectionFailed
+from .cooking_cards import recipe_key
+from .cooking_catalog import DishAtlas, DishGuess
+from .cooking_ingredients import minus_centers
+from .cooking_inventory import EXPLORE_LIST, FREE_LIST, CookingInventoryVision, DetectionFailed
 from .cooking_picker import IngredientPicker, ListCell, SlotIcon, aim
 from .cooking_stove import VK_ESCAPE, CookingStoveVision
 
@@ -56,6 +61,12 @@ REJECTION_ROI = (510, 164, 263, 35)  # <食材>无法放入<厨具>中哦
 REJECTION_WORD = "无法放入"
 RARITY_RANK = {"normal": 0, "blue": 1, "purple": 2, "gold": 3}
 TRAY_HALF = 48  # half the square around a tray unit, restored to reference size
+TAP_AWAY = (900, 650)  # an empty spot right of the list (panel px), for a page any click closes
+# 获得物品 after one cook shows one item, its picture in the middle of the window (1280x720 px,
+# from the centre): about 84 px across, within a round frame.
+REWARD_DISH_CENTER = (638, 343)
+REWARD_DISH_CROP = 64
+REWARD_DISH_SIZES = (76, 84, 92)
 
 
 @dataclass(frozen=True)
@@ -162,11 +173,12 @@ class FreeCookingVision:
     with the other cooking screens."""
 
     def __init__(self, ops: BasicOps, inventory: CookingInventoryVision, stove: CookingStoveVision,
-                 picker: IngredientPicker | None):
+                 picker: IngredientPicker | None, dishes: DishAtlas | None = None):
         self._ops = ops
         self._inventory = inventory
         self._stove = stove
         self._picker = picker
+        self._dishes = dishes
 
     # ── passthroughs for the layer above ────────────────────────────────
     @property
@@ -195,8 +207,19 @@ class FreeCookingVision:
 
     # ── detections ──────────────────────────────────────────────────────
     def mode(self, observation: Observation) -> str | None:
-        """``"free"`` in free cooking, ``"catalog"`` on the recipe list, else None."""
+        """``"free"`` in free cooking, ``"catalog"`` on the recipe list, ``"explore"`` on a dish's
+        探索菜肴 page, else None."""
         return self._inventory.mode(observation)
+
+    def use_page(self, page: str) -> None:
+        """Read the stack list where ``page`` draws it: ``"explore"`` on the 探索菜肴 page (the
+        list sits lower there), free cooking otherwise. The tray, the tool strip and 开始烹饪
+        are the same on both."""
+        self._inventory.layout = EXPLORE_LIST if page == "explore" else FREE_LIST
+
+    def explore_point(self, observation: Observation) -> tuple[int, int] | None:
+        """Where 探索菜肴 is on the recipe list, for the selected dish; None when not shown."""
+        return self._stove.explore_point(observation)
 
     def appliance(self, observation: Observation) -> str | None:
         """The tool named under the strip: pot, oven or juicer; None unless exactly one reads."""
@@ -274,9 +297,38 @@ class FreeCookingVision:
             return ResultPage("first_cook", FIRST_COOK_CONTINUE, message)
         return None
 
+    @property
+    def knows_dishes(self) -> bool:
+        """The dish pictures are there for ``reward_dish``."""
+        return self._dishes is not None
+
+    def reward_dish(self, observation: Observation, names: Collection[str] | None = None) -> DishGuess:
+        """The dish among ``names`` (every dish picture when None, close to a second) whose picture
+        获得物品 shows (one item); no name when the pictures are missing. The score and the margin
+        over the runner-up say whether to believe it."""
+        if self._dishes is None:
+            return DishGuess(None, 0.0, 0.0)
+        sx, sy = observation.scales
+        x, y = REWARD_DISH_CENTER
+        center = (round(640 + (x - 640) * sx), round(360 + (y - 360) * sy))
+        return self._dishes.guess(observation.frame, center, self._dishes.names if names is None else names,
+                                  (sx, sy), sizes=REWARD_DISH_SIZES, reach=REWARD_DISH_CROP)
+
     # ── commands and closed-loop actions ───────────────────────────────
     def toggle_mode(self, observation: Observation) -> Command:
         return self._inventory.toggle_mode(observation)
+
+    def leave_explore(self, observation: Observation) -> Command:
+        return self._inventory.leave_explore(observation)
+
+    def tap_away(self, observation: Observation) -> Command:
+        """Click an empty spot right of the list: closes a page that any click closes."""
+        return self._ops.click(*observation.panel_point(*TAP_AWAY), post_delay=0.4, basis=observation)
+
+    def tap_continue(self, observation: Observation) -> Command:
+        """Tap where the stove taps through the pages after a cook (proficiency, a level up):
+        only for a page over the cooking screen, which any tap moves on."""
+        return self._ops.click_panel(*SAFE_CONTINUE_CLICK, post_delay=0.3, basis=observation)
 
     def show_tab(self, tab: int) -> bool:
         return self._picker.show_tab(tab) if self._picker is not None else False

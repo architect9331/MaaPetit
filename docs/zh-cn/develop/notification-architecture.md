@@ -16,7 +16,7 @@ Rust 宿主按事件确定自动通知的接收方，在发送前复核授权，
 Bot 指令 → 回复发起私聊的会话
 ```
 
-「设置 → 通知与互联 → 消息通知」管理自动通知和渠道测试。总开关 `settings.externalNotification.delivery.enable` 默认关闭。自动通知启用后，同一事件向所有符合条件的渠道提供相同的业务信息。QQ 可以使用 Markdown，微信和 Server酱 Max 使用纯文本，自定义 Webhook 按配置模板构造 POST 请求。
+「设置 → 通知与互联 → 消息通知」管理自动通知和渠道测试。总开关 `settings.externalNotification.delivery.enable` 默认关闭。自动通知启用后，同一事件向所有符合条件的渠道提供相同的业务信息。QQ 可以使用 Markdown，微信、Telegram 和 Server酱 Max 使用纯文本，自定义 Webhook 按配置模板构造 POST 请求。
 
 | 入口 | 触发条件 | 历史中的 `source` |
 | --- | --- | --- |
@@ -32,10 +32,18 @@ Bot 指令 → 回复发起私聊的会话
 > [!NOTE]
 > `EXPLORATION_INSTANCE_ID` 对应的常驻辅助保留运行历史，跳过常规整轮报告、任务进度和渔获提醒。星订单由独立的桌面时钟触发，静音只影响本地提示音。
 
+开启自动查单后，只有鱼塘或海岸自动钓鱼会在巡逻间隙打开订单，使用现有控制器画面识别简体或繁体中文。手动游玩仍只按时提醒。按基础报酬筛选具有「接单」按钮的订单，不含速递费。库存不足和未知料理都保留，不自动接单。查单结果须在整点后 53 秒内返回，外发仍使用原有 60 秒一次性授权。免打扰最多四段，按设备时间判断。铃铛从提示出现起保留 60 秒，切回游戏只恢复静态角标。
+
 以下两类入口保持独立。
 
 - 队列中的 `系统通知` 和 `Webhook` 由 `maapetit-maa/src/mxu_actions.rs` 在指定位置执行。前者调用 `notify_rust`，后者请求配置的 GET 地址。两者沿用队列动作的结果语义。
 - 「设置 → 通知与互联 → 远程与外部接入」中的 Bot 指令由 `maapetit-app/src/bot/` 处理。查询优先读取 `botCommands`，兼容旧键 `qqCommands`，远程启停还要求 `botControl`。缺省均关闭。私聊回复只回到原会话。启用自动推送不会授予控制权限。
+
+## QQ BotKey 绑定
+
+`maapetit-app/src/qq_botkey/` 使用新输入的凭据单独换取令牌，与指令网关按 AppID 互斥。临时网关收到 READY 后开始计时，仅接受内容精确匹配配对码的 `C2C_MESSAGE_CREATE` 事件，提取 `author.user_openid` 后释放连接。配对期间无需打开指令查询。
+
+`settings/notification/qqBotKey/` 在提交前核对渠道对象、唯一 ID、位置和凭据锁。取消、收起或切换方式后丢弃迟到的配对结果。配置保存队列将三项凭据一起写入待提交的 `qqBot` 渠道快照。主机确认保存后，界面和手动测试才切换到新接收人。凭据存储、自动投递修订号和指令授权沿用现有规则。
 
 ## 任务进度和整轮报告
 
@@ -71,7 +79,7 @@ Bot 指令 → 回复发起私聊的会话
 
 | 接收方 | 捕获时保存什么 | 发送前检查什么 |
 | --- | --- | --- |
-| QQ、Server酱 Max 和自定义 Webhook | `settings.externalNotification.configs` 中唯一的渠道 ID、类型和修订号。无 ID 的旧配置按原下标兼容，重复 ID 排除 | `maapetit-config/src/notification_revisions.rs` 比较开关和渠道版本。打开凭据后再次复核，锁定或已停用的目标退出本批 |
+| QQ、Telegram、Server酱 Max 和自定义 Webhook | `settings.externalNotification.configs` 中唯一的渠道 ID、类型和修订号。无 ID 的旧配置按原下标兼容，重复 ID 排除 | `maapetit-config/src/notification_revisions.rs` 比较开关和渠道版本。打开凭据后再次复核，锁定或已停用的目标退出本批 |
 | 微信 ClawBot | `weixin::automatic_recipient` 提供的活动绑定和自动接收授权代次 | `weixin::prepare` 校验当前绑定与授权。手动测试仍须匹配有效绑定。首次绑定和换绑默认关闭自动接收 |
 | Windows 当前桌面 | `desktop::automatic` 只为已开启且可用的当前桌面生成授权代次。偏好按 Windows 用户和数据目录保存 | `desktop::current` 复核原许可，显示前再检查授权与截止时间。关闭再开不会恢复旧请求，Web 与守护进程不能创建许可 |
 
@@ -89,6 +97,7 @@ Bot 指令 → 回复发起私聊的会话
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
 - **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
+- **Telegram。** `maapetit-notification/src/telegram.rs` 只向固定的官方 API 发送纯文本。每段最多 4096 个 UTF-16 码元，每次提交前复核授权，沿用请求和批次截止时间。每段回执上限 64 KiB。全部受理后才报告成功。换令牌、聊天或话题会使旧计划失效。禁止重定向和自动重试。
 - **Server酱 Max。** `maapetit-notification/src/serverchan_max.rs` 按 UTF-8 预算拆分正文，每段提交前复核授权。每段须有 HTTP 200 和相同的十进制字符串 `pushid`、`message_id` 才能继续。后续拒绝或撤权保留先前受理的段数。丢失响应时保留未知状态，具体规则见[投递 IPC](notification-delivery-ipc.md)。
 - **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
