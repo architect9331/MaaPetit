@@ -149,6 +149,21 @@ _FIXED_LEAD_FRESH_MAX_AGE_S = 0.75
 # A target unseen for this long is unlikely to regain a velocity sample in
 # time; let the bounded six-way micro-probe verify or reject its old point.
 _STALE_TARGET_MICRO_PROBE_AGE_S = 2.5
+# A target not re-detected for this long cannot be verified by a release;
+# stop aiming before the full timeout is spent chasing an old screen point.
+_STALE_TARGET_ABORT_AGE_S = 4.0
+# Bounded evidence that an aim cannot converge: if the reticle stays well
+# outside the target without making meaningful closing progress, or the target
+# remains beyond the measured reach boundary, cancel before the timeout.
+_OFFSET_STAGNATION_LIMIT_S = 4.5
+_OFFSET_STAGNATION_MIN_PX = 40.0
+_OFFSET_STAGNATION_PROGRESS_PX = 10.0
+_REACH_OUTSIDE_GAP_PX = 160.0
+_REACH_OUTSIDE_HOLD_S = 2.5
+# Separated full-response clamp timeouts still prove the same max-range
+# condition; count them cumulatively as well as the existing consecutive
+# limit, while solid hits and target switches clear the evidence.
+_CLAMP_TIMEOUT_EVENT_LIMIT = 2
 _CAST_RESPONSE_MAX_RETRIES = 2
 _CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
 _CAST_CLAMPED_TIMEOUT_LIMIT = 2
@@ -160,6 +175,142 @@ _AIM_AUDIT_CAST_SEQ = 0
 # expressed as on-screen reticle travel and converted through the live
 # vertical gain. Mirrors the legacy calibrated reveal instead of raw counts.
 _RETICLE_REVEAL_DISTANCES_PX = (35.0, 50.0, 70.0)
+
+
+def _reach_ellipse_gap_px(reach: CastAimReachMap, x: float, y: float) -> float:
+    """Return the Euclidean distance from (x, y) to the reach ellipse."""
+    ellipse = reach.ellipse
+    if ellipse is None:
+        return 0.0
+    cx, cy = ellipse.center
+    radius_x, radius_y = ellipse.radius_x, ellipse.radius_y
+    cos_a, sin_a = math.cos(ellipse.angle), math.sin(ellipse.angle)
+    dx, dy = x - cx, y - cy
+    u = dx * cos_a + dy * sin_a
+    v = -dx * sin_a + dy * cos_a
+    if (u / radius_x) ** 2 + (v / radius_y) ** 2 <= 1.0:
+        return 0.0
+    lo, hi = 0.0, 1.0
+    while (
+        (radius_x * u / (radius_x * radius_x + hi)) ** 2
+        + (radius_y * v / (radius_y * radius_y + hi)) ** 2
+        > 1.0
+    ) and hi < 1.0e9:
+        hi *= 2.0
+    for _ in range(32):
+        mid = (lo + hi) * 0.5
+        if (
+            (radius_x * u / (radius_x * radius_x + mid)) ** 2
+            + (radius_y * v / (radius_y * radius_y + mid)) ** 2
+            > 1.0
+        ):
+            lo = mid
+        else:
+            hi = mid
+    qx = radius_x * radius_x * u / (radius_x * radius_x + hi)
+    qy = radius_y * radius_y * v / (radius_y * radius_y + hi)
+    return math.hypot(u - qx, v - qy)
+
+
+@dataclass
+class _AimEarlyStopGuard:
+    """Cancel an aim only on bounded evidence that it can no longer converge."""
+
+    reach_map: CastAimReachMap | None = None
+    stale_abort_age_s: float = _STALE_TARGET_ABORT_AGE_S
+    stagnation_limit_s: float = _OFFSET_STAGNATION_LIMIT_S
+    stagnation_min_px: float = _OFFSET_STAGNATION_MIN_PX
+    stagnation_progress_px: float = _OFFSET_STAGNATION_PROGRESS_PX
+    reach_outside_gap_px: float = _REACH_OUTSIDE_GAP_PX
+    reach_outside_hold_s: float = _REACH_OUTSIDE_HOLD_S
+    clamp_event_limit: int = _CLAMP_TIMEOUT_EVENT_LIMIT
+    _identity: object | None = field(default=None, init=False, repr=False)
+    _stagnation_anchor_px: float | None = field(default=None, init=False, repr=False)
+    _stagnation_anchor_at: float = field(default=0.0, init=False, repr=False)
+    _reach_outside_since: float | None = field(default=None, init=False, repr=False)
+    _clamp_timeout_events: int = field(default=0, init=False, repr=False)
+
+    def _reset_progress(self) -> None:
+        self._stagnation_anchor_px = None
+        self._stagnation_anchor_at = 0.0
+        self._reach_outside_since = None
+
+    def _bind(self, target: _TrackedFish | None) -> None:
+        identity = target.identity if isinstance(target, _TrackedFish) else None
+        if identity is self._identity:
+            return
+        self._identity = identity
+        self._reset_progress()
+        self._clamp_timeout_events = 0
+
+    def observe(
+        self, phase: _AimPhase, ret: CastReticle, now_t: float
+    ) -> _ExitNeedCancelPull | None:
+        target = _phase_target(phase)
+        if not isinstance(target, _TrackedFish):
+            self._bind(None)
+            return None
+        self._bind(target)
+        if ret.state == "hit":
+            self._reset_progress()
+            self._clamp_timeout_events = 0
+            return None
+        if isinstance(phase, _MicroProbing):
+            # The bounded six-direction sweep owns verification and exits on
+            # its own when the stale point is not a fish.
+            self._reset_progress()
+            return None
+        if (
+            self.stale_abort_age_s > 0.0
+            and now_t - target.last_seen_at > self.stale_abort_age_s
+        ):
+            return _ExitNeedCancelPull(
+                reason="target_lost", abort_triggered=False, target=target
+            )
+        if (
+            self.reach_map is not None
+            and self.reach_map.valid
+            and self.reach_map.source == "measured"
+            and self.reach_map.ellipse is not None
+        ):
+            if _reach_ellipse_gap_px(self.reach_map, target.x, target.y) > self.reach_outside_gap_px:
+                if self._reach_outside_since is None:
+                    self._reach_outside_since = now_t
+                elif now_t - self._reach_outside_since >= self.reach_outside_hold_s:
+                    return _ExitNeedCancelPull(
+                        reason="out_of_range", abort_triggered=False, target=target
+                    )
+            else:
+                self._reach_outside_since = None
+        else:
+            self._reach_outside_since = None
+        offset = math.hypot(ret.cx - target.x, ret.cy - target.y)
+        if offset <= self.stagnation_min_px:
+            self._stagnation_anchor_px = None
+            self._stagnation_anchor_at = 0.0
+            return None
+        anchor = self._stagnation_anchor_px
+        if anchor is None or offset <= anchor - self.stagnation_progress_px:
+            self._stagnation_anchor_px = offset
+            self._stagnation_anchor_at = now_t
+            return None
+        if now_t - self._stagnation_anchor_at >= self.stagnation_limit_s:
+            return _ExitNeedCancelPull(
+                reason="out_of_range", abort_triggered=False, target=target
+            )
+        return None
+
+    def note_clamp_timeout(self, phase: _AimPhase) -> _ExitNeedCancelPull | None:
+        target = _phase_target(phase)
+        if not isinstance(target, _TrackedFish):
+            return None
+        self._bind(target)
+        self._clamp_timeout_events += 1
+        if self._clamp_timeout_events >= self.clamp_event_limit:
+            return _ExitNeedCancelPull(
+                reason="out_of_range", abort_triggered=False, target=target
+            )
+        return None
 
 
 def _aim_audit_is_stopped(exc: BaseException) -> bool:
@@ -2139,6 +2290,7 @@ class _CastResponseWaitOutcome:
     clamp_recorded: bool
     retry_pixels: Frame | None
     loop_exit: _LoopExit | None = None
+    clamped_timeout_event: bool = False
 
 
 def _await_cast_response(
@@ -2162,6 +2314,7 @@ def _await_cast_response(
     """Wait for the reticle to answer the last steering command and retry or bail when it does not."""
     retry_now = False
     clamp_recorded = False
+    clamped_timeout_event = False
     response_waiting = (
         trace_approach
         and ret.state != "hit"
@@ -2227,6 +2380,7 @@ def _await_cast_response(
                 and servo.is_clamped(ret)
             ):
                 clamped_timeouts += 1
+                clamped_timeout_event = True
                 runtime.log(
                     f"纠偏响应不足且移动受限（连续第 {clamped_timeouts} 次），"
                     f"跳过限幅重试并退出等待：{detail}。",
@@ -2311,6 +2465,7 @@ def _await_cast_response(
     return _CastResponseWaitOutcome(
         "proceed", phase, response_retries, clamped_timeouts,
         settling, retry_used, retry_now, clamp_recorded, None,
+        clamped_timeout_event=clamped_timeout_event,
     )
 
 
@@ -3032,6 +3187,7 @@ def _aim_and_cast_reticle_v2_core(
     adaptive_predict: bool = False,
     horizontal_scale: float = 1.0,
     audit: _AimAudit | None = None,
+    reach_map: CastAimReachMap | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -3155,6 +3311,7 @@ def _aim_and_cast_reticle_v2_core(
         lead_delay_sampler = FixedLeadDelaySampler()
         lead_delay_sample = LeadDelaySample.unavailable()
         lead_frame_started_at = aim_started_at
+        early_stop_guard = _AimEarlyStopGuard(reach_map=reach_map)
 
         def _audit_interval_state(
             ret: CastReticle | None, now_t: float
@@ -3346,6 +3503,15 @@ def _aim_and_cast_reticle_v2_core(
 
             evidence.observe_reticle(frame, ret)
 
+            early_stop = early_stop_guard.observe(phase, ret, now_t)
+            if early_stop is not None:
+                runtime.log(
+                    f"提前结束瞄准：{early_stop.reason}（目标长时间未刷新、超出可达范围或落点无法收敛），跳过本次抛竿。",
+                    detail=True,
+                )
+                loop_exit = early_stop
+                break
+
             # Wait for actual reticle motion, even when the game renders fresh
             # scenery. Never stack compensation on an unacknowledged command.
             response_wait = _await_cast_response(
@@ -3376,6 +3542,15 @@ def _aim_and_cast_reticle_v2_core(
             if response_wait.action == "break":
                 loop_exit = response_wait.loop_exit
                 break
+            if response_wait.clamped_timeout_event:
+                clamp_guard_exit = early_stop_guard.note_clamp_timeout(phase)
+                if clamp_guard_exit is not None:
+                    runtime.log(
+                        "累计两次纠偏等待均无有效位移，判定已达最大抛竿半径，提前取消本次抛竿。",
+                        detail=True,
+                    )
+                    loop_exit = clamp_guard_exit
+                    break
             if response_wait.action == "continue":
                 continue
 
@@ -4090,6 +4265,7 @@ def aim_and_cast_reticle_v2(
                 adaptive_predict=adaptive_predict,
                 horizontal_scale=horizontal_scale,
                 audit=audit,
+                reach_map=planner_reach,
             )
         finally:
             try:

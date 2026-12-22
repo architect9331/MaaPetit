@@ -2805,9 +2805,15 @@ class IndependentCastAimEntryTests(TestCase):
         timeout_s: float = 8.0,
         response_timeout_s: float = 0.0,
         min_samples: int = 1,
+        fish_xy: tuple[float, float] = (900.0, 340.0),
+        reach_map: CastAimReachMap | None = None,
     ):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
+        fish = cv_mod.FishShadow(
+            fish_xy[0], fish_xy[1], 400, 82,
+            (int(fish_xy[0] - 20), int(fish_xy[1] - 15), 40, 30),
+            180, False, "ai_fish",
+        )
         clock = [0.0]
         logs: list[str] = []
         sequence = list(reticles)
@@ -2928,6 +2934,7 @@ class IndependentCastAimEntryTests(TestCase):
                 predictive_lead=False,
                 verify_fish_before_release=False,
                 tracker=tracker,
+                reach_map=reach_map,
             )
         return result, logs, steering_calls, calibrate_calls
 
@@ -2967,6 +2974,41 @@ class IndependentCastAimEntryTests(TestCase):
         self.assertEqual(result.cancel_reason, "out_of_range", text)
         self.assertNotIn("闭环瞄准超时未触发实线命中", text)
 
+    def test_core_cancels_a_target_that_stays_stale_before_timeout(self) -> None:
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        with patch.object(entry_mod._CastAimReticleServo, "is_clamped", return_value=False):
+            result, logs, _steering_calls, _calibrate_calls = self._run_reticle_timeout_case(
+                reticles=[ret],
+                steering=lambda phase, _index, _ret, _kwargs: cv_mod._SteeringMove(
+                    phase=phase, move=(200, 0), direct=False
+                ),
+                timeout_s=8.0,
+            )
+        text = "\n".join(logs)
+        self.assertEqual(result.status, "cancelled", text)
+        self.assertEqual(result.cancel_reason, "target_lost", text)
+        self.assertIn("提前结束瞄准：target_lost", text)
+        self.assertNotIn("闭环瞄准超时未触发实线命中", text)
+
+    def test_core_cancels_a_target_outside_the_measured_reach_ellipse(self) -> None:
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        reach = _measured_pond_reach()
+        with patch.object(entry_mod._CastAimReticleServo, "is_clamped", return_value=False):
+            result, logs, _steering_calls, _calibrate_calls = self._run_reticle_timeout_case(
+                reticles=[ret],
+                steering=lambda phase, _index, _ret, _kwargs: cv_mod._SteeringMove(
+                    phase=phase, move=(200, 0), direct=False
+                ),
+                timeout_s=8.0,
+                fish_xy=(1500.0, 800.0),
+                reach_map=reach,
+            )
+        text = "\n".join(logs)
+        self.assertEqual(result.status, "cancelled", text)
+        self.assertEqual(result.cancel_reason, "out_of_range", text)
+        self.assertIn("提前结束瞄准：out_of_range", text)
+        self.assertNotIn("闭环瞄准超时未触发实线命中", text)
+
     def test_settling_timeout_clears_gain_history_before_direct_calibration(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
 
@@ -2990,6 +3032,129 @@ class IndependentCastAimEntryTests(TestCase):
         ]
         self.assertEqual(len(direct_calls), 1, (calibrate_calls, logs))
         self.assertFalse(direct_calls[0][2], (calibrate_calls, logs))
+
+def _measured_pond_reach() -> CastAimReachMap:
+    return CastAimReachMap(
+        mode="pond",
+        content_size=(1280, 720),
+        player_center=(640.0, 420.0),
+        anchor=(827.0, 394.0),
+        endpoints=(
+            ("up", 741.0, 223.0),
+            ("up_right", 879.0, 371.0),
+            ("right", 937.0, 428.0),
+            ("down_right", 940.0, 576.0),
+            ("down", 788.0, 703.0),
+            ("down_left", 698.0, 592.0),
+            ("left", 598.0, 275.0),
+            ("up_left", 557.0, 209.0),
+        ),
+        source="measured",
+    )
+
+
+class CastAimEarlyStopGuardTests(TestCase):
+    @staticmethod
+    def _target(x: float = 600.0, y: float = 300.0) -> cv_mod._TrackedFish:
+        fish = cv_mod.FishShadow(
+            x, y, 400, 82, (int(x - 20), int(y - 15), 40, 30), 180, False, "ai_fish"
+        )
+        return cv_mod._TrackedFish.from_live(fish, 0.0)
+
+    @staticmethod
+    def _miss(x: float = 600.0, y: float = 300.0) -> cv_mod.CastReticle:
+        return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+    def test_stale_target_aborts_after_four_seconds_but_not_micro_probe(self) -> None:
+        target = self._target()
+        phase = cv_mod._ApproachTarget(target=target)
+        guard = entry_mod._AimEarlyStopGuard()
+        ret = self._miss()
+
+        self.assertIsNone(guard.observe(phase, ret, 4.0))
+        outcome = guard.observe(phase, ret, 4.01)
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "target_lost")
+
+        probing = cv_mod._MicroProbing(
+            target=target, anchor=(target.x, target.y), scale=1.0
+        )
+        self.assertIsNone(entry_mod._AimEarlyStopGuard().observe(probing, ret, 10.0))
+
+    def test_reach_ellipse_gap_and_scale_guard_need_an_ellipse(self) -> None:
+        reach = _measured_pond_reach()
+        ellipse = reach.ellipse
+        assert ellipse is not None
+        self.assertAlmostEqual(
+            entry_mod._reach_ellipse_gap_px(reach, ellipse.center[0], ellipse.center[1]),
+            0.0,
+            places=6,
+        )
+        self.assertGreater(entry_mod._reach_ellipse_gap_px(reach, 1500.0, 800.0), 160.0)
+
+        target = replace(self._target(), x=1500.0, y=800.0)
+        phase = cv_mod._ApproachTarget(target=target)
+        ret = self._miss(1500.0, 800.0)
+        guard = entry_mod._AimEarlyStopGuard(reach_map=reach)
+        self.assertIsNone(guard.observe(phase, ret, 0.0))
+        self.assertIsNone(guard.observe(phase, ret, 2.0))
+        self.assertIsNone(guard.observe(phase, ret, 2.49))
+        outcome = guard.observe(phase, ret, 2.5)
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "out_of_range")
+
+        builtin = replace(reach, source="builtin-maintainer-pond")
+        builtin_guard = entry_mod._AimEarlyStopGuard(
+            reach_map=builtin, stale_abort_age_s=0.0
+        )
+        self.assertIsNone(builtin_guard.observe(phase, ret, 0.0))
+        self.assertIsNone(builtin_guard.observe(phase, ret, 10.0))
+
+    def test_offset_stagnation_requires_sustained_lack_of_progress(self) -> None:
+        target = self._target()
+        phase = cv_mod._ApproachTarget(target=target)
+        guard = entry_mod._AimEarlyStopGuard(stale_abort_age_s=0.0)
+        ret = self._miss(700.0, 300.0)
+
+        self.assertIsNone(guard.observe(phase, ret, 0.0))
+        self.assertIsNone(guard.observe(phase, ret, 4.49))
+        outcome = guard.observe(phase, ret, 4.51)
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "out_of_range")
+
+        improved_guard = entry_mod._AimEarlyStopGuard(stale_abort_age_s=0.0)
+        self.assertIsNone(improved_guard.observe(phase, ret, 0.0))
+        self.assertIsNone(improved_guard.observe(phase, self._miss(675.0, 300.0), 2.0))
+        self.assertIsNone(improved_guard.observe(phase, ret, 6.49))
+        outcome = improved_guard.observe(phase, ret, 6.51)
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "out_of_range")
+
+        close_guard = entry_mod._AimEarlyStopGuard(stale_abort_age_s=0.0)
+        close_ret = self._miss(630.0, 300.0)
+        self.assertIsNone(close_guard.observe(phase, close_ret, 0.0))
+        self.assertIsNone(close_guard.observe(phase, close_ret, 10.0))
+
+    def test_two_separated_clamp_timeout_events_cancel_but_hit_resets(self) -> None:
+        target = self._target()
+        phase = cv_mod._ApproachTarget(target=target)
+        guard = entry_mod._AimEarlyStopGuard()
+
+        self.assertIsNone(guard.note_clamp_timeout(phase))
+        outcome = guard.note_clamp_timeout(phase)
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "out_of_range")
+
+        fresh_target = self._target(620.0, 300.0)
+        fresh_phase = cv_mod._ApproachTarget(target=fresh_target)
+        self.assertIsNone(guard.note_clamp_timeout(fresh_phase))
+
+        reset_guard = entry_mod._AimEarlyStopGuard()
+        self.assertIsNone(reset_guard.note_clamp_timeout(phase))
+        hit = cv_mod.CastReticle("hit", 600, 300, 0.95, 0.57, 0, 190)
+        self.assertIsNone(reset_guard.observe(phase, hit, 0.0))
+        self.assertIsNone(reset_guard.note_clamp_timeout(phase))
+
 
 class CastAimDeferredPersistenceTests(TestCase):
     def test_unchanged_catch_does_not_write_and_explicit_flush_writes_once(self) -> None:
