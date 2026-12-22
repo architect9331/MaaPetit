@@ -178,6 +178,14 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const [crops, setCrops] = useState<string[] | null>(null);
   const sequence = useRef(0), inFlight = useRef(false), alive = useRef(true);
   const [metadataReset, setMetadataReset] = useState(0);
+  // Keep one exact result per channel for the first frame of a return visit.
+  // The normal fetch still revalidates it, including after mutations.
+  const previews = useRef(new Map<string, { key: string; response: ProductBatch }>());
+  useEffect(() => {
+    if (response && responseRequestKey === requestKey && !response.stale && !error) {
+      previews.current.set(request.endpoint, { key: requestKey, response });
+    }
+  }, [request.endpoint, requestKey, response, responseRequestKey, error]);
   const lastQuery = useRef('');
   const lastMetadataEndpoint = useRef('');
   const windows = useRef(new Map<string, string>()), current = useRef(response);
@@ -225,6 +233,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       || document.visibilityState === 'hidden'
       || pendingReset.current?.endpoint === request.endpoint
     ) return;
+    if (forceRefresh) previews.current.delete(request.endpoint);
     const id = ++sequence.current; inFlight.current = true; setLoading(true); setError('');
     const isCancelled = () => (
       !alive.current
@@ -279,6 +288,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     const clearReset = (detectedAt: number) => {
       sequence.current++; inFlight.current = false; current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setCrops(null); setLoading(false); setError(''); setReset(true);
       const e = request.endpoint;
+      previews.current.delete(e);
       resetEndpoint.current = e;
       const targetAt = detectedAt + aggregatorWindowJitter();
       if (!isGametaSource(request.source)) {
@@ -308,5 +318,17 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   }, [load, request.endpoint, visible]);
   const updateItem = (id: string, update: (item: AggregatorItem) => AggregatorItem) => setResponse(r => r && r.endpoint === request.endpoint ? { ...r, data: { ...r.data, items: (r.data.items ?? []).map(item => String(item.id) === id ? update(item) : item) } } : r);
   const moreProducts = !aggregateAllPages && request.shop?.kind === 'products' && nextProductPage(response) !== undefined;
-  return { moreProducts, response, responseMatchesRequest: responseRequestKey === requestKey, aggregated: Boolean(response && responseAggregated), loading, error, reset, now, crops, load, updateItem, visible, resetPending: pendingReset.current?.endpoint === request.endpoint };
+  const switching = lastQuery.current !== requestKey;
+  const matches = responseRequestKey === requestKey;
+  const saved = !matches && (switching || loading) ? previews.current.get(request.endpoint) : undefined;
+  const time = Date.now();
+  const preview = saved?.key === requestKey && saved.response.expiresAt > time
+    && responseBelongsToWindow(saved.response, time) ? saved.response : null;
+  return {
+    moreProducts, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
+    aggregated: preview ? aggregateAllPages : Boolean(matches && response && responseAggregated),
+    loading: switching || loading, error: switching ? '' : error, reset: switching ? false : reset,
+    now: switching ? time : now, crops, load, updateItem, visible,
+    resetPending: pendingReset.current?.endpoint === request.endpoint,
+  };
 }

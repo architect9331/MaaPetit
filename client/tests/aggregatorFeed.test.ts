@@ -373,3 +373,30 @@ it('appends CN products once per page and ignores a late batch after search chan
   await vi.waitFor(() => expect(feed.response?.data.items).toEqual([{ item_name: '星球' }]));
   expect(feed.moreProducts).toBe(false);
 });
+
+it('switches directly to loading or a fresh matching channel without painting a false empty state', async () => {
+  vi.stubGlobal('window', { setInterval, clearInterval });
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  network.fetch.mockImplementation(async ({ endpoint }) => ({
+    endpoint, windowKey: aggregatorWindowKey(endpoint), expiresAt: Date.now() + 60_000,
+    data: { items: [{ id: endpoint }] },
+  }));
+  let request: AggregatorFetchRequest = { endpoint: 'wanted_items' };
+  let feed!: ReturnType<typeof useAggregatorFeed>;
+  harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
+  harness.render();
+  await vi.waitFor(() => expect(feed.loading).toBe(false));
+  request = { endpoint: 'consignment_items' };
+  harness.render();
+  expect(feed.loading).toBe(true);
+  expect(feed.response).toBeNull();
+  await vi.waitFor(() => expect(feed.loading).toBe(false));
+  request = { endpoint: 'wanted_items' };
+  harness.render();
+  expect(feed.response?.data.items[0].id).toBe('wanted_items');
+  await vi.waitFor(() => expect(feed.loading).toBe(false));
+  request = { endpoint: 'consignment_items', source: 'gameta_asia' };
+  harness.render();
+  expect(feed.response).toBeNull();
+  await vi.waitFor(() => expect(feed.loading).toBe(false));
+});

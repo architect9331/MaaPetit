@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { SettingsSearch, useSettingsSearch, useSettingsHighlights } from './settings/SettingsSearch';
 import { SettingFilter, showAllSettings, type SettingMatch } from './settings/settingFilter';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
-import { Fragment, type UIEvent, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Fragment, type UIEvent, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
@@ -206,7 +206,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, []);
   const previousSectionRef = useRef(effectiveSection);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (previousSectionRef.current === effectiveSection) return;
     previousSectionRef.current = effectiveSection;
     if (matches) return;
