@@ -38,6 +38,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, cast
 
 from maapetit.agent.cast_aim_forward_reach import (
     CARDINAL_DIRECTIONS,
@@ -71,7 +72,7 @@ def _finite(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     try:
-        number = float(value)
+        number = float(cast(Any, value))
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
@@ -349,13 +350,14 @@ class ReachLearningStore:
         directions_raw = raw.get("directions", {})
         if not isinstance(directions_raw, dict):
             raise ValueError("learning directions must be an object")
+        directions_map = cast(dict[str, object], directions_raw)
         states = {
             direction: ReachLearningState(direction) for direction in CARDINAL_DIRECTIONS
         }
         for direction in CARDINAL_DIRECTIONS:
-            if direction in directions_raw:
+            if direction in directions_map:
                 states[direction] = ReachLearningState.from_dict(
-                    direction, directions_raw[direction]
+                    direction, directions_map[direction]
                 )
         return states
 
