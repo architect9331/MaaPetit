@@ -510,9 +510,11 @@ def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
     # both red and green below the SDR threshold, as can the panel background.
     badge = frame[y + 10 : y + 30, x - 30 : x - 10]
     blue, green, red = cv2.split(badge)
-    cream = cv2.inRange(badge, (150, 212, 230), (230, 255, 255))
+    # The top center is inside the star. An ordinary gold tile also has a
+    # cream background, but only outside its curved edge in the lower left.
+    cream = cv2.inRange(badge[:8, 6:16], (150, 212, 230), (230, 255, 255))
     rim = (cv2.subtract(red, blue) > 110) & (cv2.subtract(green, blue) > 65)
-    perfect = cv2.countNonZero(cream) > 58 and np.count_nonzero(rim) > 60
+    perfect = cv2.countNonZero(cream) > 24 and np.count_nonzero(rim) > 60
     return cv2.countNonZero(buff) > 80, perfect
 
 

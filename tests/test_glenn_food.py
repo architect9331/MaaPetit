@@ -720,5 +720,7 @@ def test_tone_mapped_star_needs_gold_rim_as_well_as_cream_fill():
     slot = Mock(cx=50, cy=50)
     frame[60:80, 20:40] = (190, 220, 238)
     assert badges(frame, slot) == (False, False)
-    frame[60:64, 20:40] = (50, 150, 230)
+    frame[60:68, 20:40] = (50, 150, 230)
+    assert badges(frame, slot) == (False, False)
+    frame[64:68, 20:40] = (190, 220, 238)
     assert badges(frame, slot) == (False, True)
