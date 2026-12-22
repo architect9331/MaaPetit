@@ -221,10 +221,16 @@ def _read_page(frame: Frame, remaining: int) -> list[Cell]:
     return page_cells(worker_ocr(), frame, remaining)
 
 
+def verified_prices(prices: list[int], count: int, total: int) -> list[int]:
+    require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
+    return prices
+
+
 def scan_prices(
     rt: ShopView,
     frame: Frame,
     count: int,
+    total: int,
     cursor: ScanCursor,
     dismiss: Callable[[], None],
 ) -> list[int]:
@@ -244,7 +250,8 @@ def scan_prices(
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
             frame = next_picker_page(rt, bounds, remaining - 14, read_only=True)
         # At most eight pages (99 servings). No pending work crosses a stack.
-        return [cell.price for page in pages for cell in page.result()]
+        prices = [cell.price for page in pages for cell in page.result()]
+    return verified_prices(prices, count, total)
 
 
 def servings(
@@ -254,34 +261,27 @@ def servings(
     total: int,
     keep: set[int] | None = None,
     expected: list[int] | None = None,
-    dismiss: Callable[[], None] | None = None,
-    cursor: ScanCursor | None = None,
 ) -> list[int]:
-    if cursor is not None:
-        assert dismiss is not None and not keep and expected is None
-        prices = scan_prices(rt, frame, count, cursor, dismiss)
-    else:
-        prices = []
-        for remaining in range(count, 0, -14):
-            cells = page_cells(rt, frame, remaining)
-            checks = []
-            for cell in cells:
-                index = len(prices)
-                if expected is not None:
-                    require(index < len(expected) and expected[index] == cell.price, "单价已变化")
-                if keep:
-                    checks.append((cell, index not in keep))
-                prices.append(cell.price)
-            match_checks(rt, checks)
-            if remaining > 14:
-                if keep:
-                    wheel(rt, 641, 329, -3)
-                else:
-                    require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-                bounds = min(c.y for c in cells), max(c.y for c in cells)
-                frame = next_picker_page(rt, bounds, remaining - 14)
-    require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
-    return prices
+    prices = []
+    for remaining in range(count, 0, -14):
+        cells = page_cells(rt, frame, remaining)
+        checks = []
+        for cell in cells:
+            index = len(prices)
+            if expected is not None:
+                require(index < len(expected) and expected[index] == cell.price, "单价已变化")
+            if keep:
+                checks.append((cell, index not in keep))
+            prices.append(cell.price)
+        match_checks(rt, checks)
+        if remaining > 14:
+            if keep:
+                wheel(rt, 641, 329, -3)
+            else:
+                require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+            bounds = min(c.y for c in cells), max(c.y for c in cells)
+            frame = next_picker_page(rt, bounds, remaining - 14)
+    return verified_prices(prices, count, total)
 
 
 def normalize(name: str) -> str:
@@ -657,7 +657,11 @@ def pick_servings(
                 return len(coins) == 14 and 300 <= coins[0][0] <= 301
 
             popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        prices = servings(rt, popup, count, total, keep, expected, cancel, cursor)
+        if cursor is not None:
+            assert not keep and expected is None
+            prices = scan_prices(rt, popup, count, total, cursor, cancel)
+        else:
+            prices = servings(rt, popup, count, total, keep, expected)
         confirm = bool(keep)
     finally:
         if not closing and not rt.stopped:

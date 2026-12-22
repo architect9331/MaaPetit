@@ -464,7 +464,7 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
         patch.object(food, "price_rows", side_effect=rows),
         patch.object(food, "next_picker_page", side_effect=advance),
     ):
-        assert servings(view, first, 15, 65, dismiss=dismiss, cursor=food.ScanCursor(worker)) == [4] * 14 + [9]
+        assert food.scan_prices(view, first, 15, 65, food.ScanCursor(worker), dismiss) == [4] * 14 + [9]
 
 
 @pytest.mark.parametrize("tail", [1, 4, 7, 8, 11, 14])
@@ -578,7 +578,7 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
         patch.object(food, "page_cells", side_effect=read_page),
         patch.object(food, "next_picker_page", side_effect=[2, 3]),
     ):
-        prices = food.scan_prices(view, 1, 29, food.ScanCursor(worker), closed.set)
+        prices = food.scan_prices(view, 1, 29, 45, food.ScanCursor(worker), closed.set)
     assert prices == [1] * 14 + [2] * 14 + [3]
 
 
