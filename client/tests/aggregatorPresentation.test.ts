@@ -123,9 +123,14 @@ describe('F-03 player grouping retains all original interactions', () => {
     const domestic = renderToStaticMarkup(createElement(AggregatorPage));
     fixture.source = 'gameta_asia';
     const international = renderToStaticMarkup(createElement(AggregatorPage));
-    const prices = /<article[^>]*>.*?<\/dl>/g;
-    expect(international.match(prices)).toHaveLength(2);
-    expect(international.match(prices)).toEqual(domestic.match(prices));
+    // Compare crop labels and prices independently of CN-only action controls.
+    const prices = (html: string) => Array.from(html.matchAll(/<dl[^>]*>(.*?)<\/dl>/g),
+      ([, content]) => content.match(/<dt[^>]*>.*?<\/dt><dd[^>]*>.*?<\/dd>/g));
+    const columns = prices(domestic);
+    expect(columns).toHaveLength(2);
+    expect(columns[0]).toHaveLength(3);
+    expect(columns[1]).toHaveLength(3);
+    expect(prices(international)).toEqual(columns);
     expect(international).not.toContain('data-vegetable-record=');
   });
   it('preserves server order and all original record IDs after filtering/grouping', () => {

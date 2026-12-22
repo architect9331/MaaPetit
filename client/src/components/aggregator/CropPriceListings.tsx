@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { vegetablePrices } from '@/services/aggregatorService';
 import type { AggregatorItem } from '@/market/contract';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { marketItemName } from './aggregatorLocale';
 import { marketCardGrid, type AggregatorListing, type AggregatorViewMode } from './aggregatorUtils';
 
-export function CropPriceListings({ listings, view, seller, note }: {
+export function CropPriceListings({ listings, view, seller, note, season, writable, actions }: {
+  writable: boolean;
+  actions: (item: AggregatorItem) => ReactNode;
+  season: readonly string[];
   listings: AggregatorListing[];
   view: AggregatorViewMode;
   seller: (listing: AggregatorListing) => ReactNode;
@@ -14,38 +18,74 @@ export function CropPriceListings({ listings, view, seller, note }: {
 }) {
   const { t, i18n } = useTranslation();
   const card = view === 'card';
+  const present = listings.flatMap(row => row.crops?.map(entry => entry.crop) ?? []);
+  // Keep seasonal columns stable even when a player reports only one price.
+  const columns = [...new Set([...season, ...present])];
+  const aligned = columns.length <= 3;
   return <div className={card ? marketCardGrid : 'mp-card divide-y divide-border shrink-0 @container'}>
     {listings.map(listing => {
       const { key, item, crops } = listing;
       const message = note(item, crops);
-      const compare = (crops?.length ?? 0) > 1;
+      const names = aligned ? columns : crops?.map(entry => entry.crop) ?? [];
+      const byCrop = new Map<string, ReactNode[]>();
+      const other: ReactNode[] = [];
+      for (const record of writable ? listing.records : []) {
+        const prices = vegetablePrices(record);
+        const control = <div key={String(record.id)} data-vegetable-record={String(record.id)}>{actions(record)}</div>;
+        if (prices.length === 1) {
+          const name = prices[0].crop;
+          const group = byCrop.get(name) ?? [];
+          group.push(control);
+          byCrop.set(name, group);
+        } else {
+          // Multi-crop tickets have one shared action target.
+          other.push(control);
+        }
+      }
       return <article key={key} data-aggregator-card={card ? 'vegetable_price' : undefined}
         data-aggregator-list-row={!card ? 'vegetable_price' : undefined}
-        className={card ? 'mp-card p-3 flex flex-col gap-2 min-w-0' : 'grid @[640px]:grid-cols-[minmax(0,1fr)_minmax(16rem,36%)] items-center gap-x-6 gap-y-2 px-3 py-2'}>
-        <div className="min-w-0 space-y-1.5">
-          <dl className={compare ? 'grid grid-flow-col auto-cols-fr divide-x divide-border' : undefined}>
-            {crops?.map(({ crop, price, pct }) => (
-              <div key={crop} className={compare
-                ? 'min-w-0 px-1 text-center space-y-1'
-                : 'flex items-center justify-between gap-2'}>
-                <dt className={`flex items-center gap-1 min-w-0 font-semibold ${compare ? 'justify-center text-body' : ''}`}>
+        className={cropLayout(view, writable)}>
+        <div className="min-w-0 space-y-1">
+          <dl className="grid grid-flow-col auto-cols-fr divide-x divide-border">
+            {names.map(crop => {
+              const entry = crops?.find(price => price.crop === crop);
+              const pct = entry?.pct;
+              const label = marketItemName(crop, i18n.language);
+              return <div key={crop} className={card
+                ? 'min-w-0 text-center'
+                : 'min-w-0 flex flex-wrap items-center justify-center gap-x-1.5 px-1'}>
+                <dt className={`flex items-center gap-1 min-w-0 justify-center text-body font-medium ${entry ? 'text-text-secondary' : 'text-text-muted'}`}
+                  data-mp-tooltip={label}>
                   <AggregatorItemVisual language={i18n.language} variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
-                  <span className="truncate" data-mp-tooltip={marketItemName(crop, i18n.language)}>{marketItemName(crop, i18n.language)}</span>
+                  <span className={card ? 'truncate' : 'sr-only @[1020px]:not-sr-only @[1020px]:truncate'}>{label}</span>
                 </dt>
-                <dd className={`flex items-center gap-1 tabular-nums shrink-0 ${compare ? 'flex-col' : ''}`}>
-                  <strong className="text-title font-bold text-accent">{price}</strong>
-                  <span className={compare ? 'sr-only' : 'text-caption text-text-muted'}>{t('aggregator.currency')}</span>
-                  {pct != null && <span className={`text-caption ${pct > 0 ? 'text-success' : pct < 0 ? 'text-error' : 'text-text-muted'}`}>
-                    {pct > 0 ? '+' : ''}{pct}%
-                  </span>}
+                <dd className="flex items-baseline justify-center gap-1 tabular-nums shrink-0">
+                  {entry ? <>
+                    <strong className={card ? 'text-title text-accent' : 'text-reading text-accent'}>{entry.price}</strong>
+                    <span className="sr-only">{t('aggregator.currency')}</span>
+                    {pct != null && <span className={`text-caption ${pct > 0 ? 'text-success' : pct < 0 ? 'text-error' : 'text-text-muted'}`}>
+                      {pct > 0 ? '+' : ''}{pct}%
+                    </span>}
+                  </> : <span className="text-text-muted">—</span>}
                 </dd>
-              </div>
-            ))}
+                {byCrop.has(crop) && <dd className="flex flex-wrap justify-center">{byCrop.get(crop)}</dd>}
+              </div>;
+            })}
           </dl>
+          {!crops?.length && typeof item.title === 'string' && <p className="text-body truncate" data-mp-tooltip={item.title}>{item.title}</p>}
+          {other.length > 0 && <div className="flex flex-wrap justify-center">{other}</div>}
           {message && <p className="text-xs text-text-secondary break-words line-clamp-2" data-mp-tooltip={message}>{message}</p>}
         </div>
-        <div className={card ? 'mt-auto' : undefined}>{seller(listing)}</div>
+        <div className={card ? 'mt-auto' : 'min-w-0'}>{seller(listing)}</div>
       </article>;
     })}
   </div>;
+}
+
+export function cropLayout(view: AggregatorViewMode, writable: boolean) {
+  if (view === 'card') return `mp-card p-3 flex flex-col gap-2 min-w-0 ${writable ? 'min-h-[142px]' : 'min-h-[110px]'}`;
+  const columns = writable
+    ? '@[740px]:grid-cols-[minmax(0,1fr)_minmax(260px,29%)]'
+    : '@[540px]:grid-cols-[minmax(0,1fr)_minmax(180px,23%)]';
+  return `grid ${columns} items-center gap-x-4 gap-y-1 px-3 py-1.5 min-h-[49px]`;
 }
