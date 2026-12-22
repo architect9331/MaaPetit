@@ -589,7 +589,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             {quantity > 0
               ? <QuantityControl item={{ ...product, quantity }} allowRemoval
                   onChange={value => changeQuantity(product, value)} />
-              : <Button variant="quiet" iconOnly icon={<ShoppingCart size={16} />}
+              : <Button variant="quiet" iconOnly icon={
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 3h2l3 12a2 2 0 0 0 2 1.5h9a2 2 0 0 0 2-1.5l2-8h-3M5 7h3M13.5 4v7m-3.5-3.5h7" />
+                    <circle cx="9" cy="20.5" r="1" /><circle cx="18" cy="20.5" r="1" />
+                  </svg>
+                }
                   ariaLabel={add} tooltip={add} onClick={() => changeQuantity(product, 1)} />}
           </div>,
         );
@@ -1226,18 +1232,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       </>
       )}
     </div>
-    <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
+    {activePanel === 'channel' && <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
       <div className="flex items-center gap-2 min-w-0 truncate">
-        {activePanel === 'priceSubscriptions' ? <>
-          <Clock size={14} className="shrink-0" />
-          <span className="whitespace-normal">{t('aggregator.priceSubscriptions.refreshHint')}</span>
-        </> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
         {response?.stale && <span className="mp-pill mp-pill-warn shrink-0" data-mp-tooltip={response.degradedReason ?? undefined}>{t('aggregator.sync.stale_fallback')}</span>}
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
-        </>}
       </div>
-      {activePanel === 'channel' && isCropChannel && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
-    </footer>
+      {isCropChannel && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
+    </footer>}
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}

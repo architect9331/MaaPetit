@@ -1,3 +1,4 @@
+import { HelpTip } from '../ui/HelpTip';
 import { useState } from 'react';
 import { CROP_PRICE_RANGES } from '@/market/listingRules';
 import { SelectDropdown } from '../ui/SelectDropdown';
@@ -99,7 +100,13 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
   return (
     <section className="flex flex-col gap-4" aria-labelledby="aggregator-price-subscriptions-heading">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 id="aggregator-price-subscriptions-heading" className="text-title font-semibold">{t('aggregator.priceSubscriptions.title')}</h2>
+        <div className="flex items-center gap-2">
+          <h2 id="aggregator-price-subscriptions-heading" className="text-title font-semibold">{t('aggregator.priceSubscriptions.title')}</h2>
+          <HelpTip alwaysVisible content={[t('aggregator.priceSubscriptions.cropScope'), t('aggregator.priceSubscriptions.refreshHint')].join('\n')} />
+          <span className={`shrink-0 text-body tabular-nums ${atLimit ? 'text-warning' : 'text-text-muted'}`} data-mp-tooltip={limitHint}>
+            {subscriptions.length} / {MAX_VEGETABLE_PRICE_SUBSCRIPTIONS}
+          </span>
+        </div>
         <button type="button" onClick={onOpenNotificationSettings}
           className={`mp-btn mp-btn-sm ${setup ? 'text-warning' : 'mp-btn-ghost'}`}
           aria-label={setup ? `${t('aggregator.priceSubscriptions.setup')} ${settingsLabel}` : settingsLabel}
@@ -108,16 +115,8 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
           {setup ? t('aggregator.priceSubscriptions.setup') : settingsLabel}
         </button>
       </div>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3 text-body text-text-secondary">
-          <h3 className="font-semibold text-text-primary">{t('aggregator.priceSubscriptions.cropScope')}</h3>
-          <span className={`shrink-0 tabular-nums ${atLimit ? 'text-warning' : 'text-text-muted'}`} data-mp-tooltip={limitHint}>
-            {subscriptions.length} / {MAX_VEGETABLE_PRICE_SUBSCRIPTIONS}
-          </span>
-        </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-2">
-          {DEFAULT_VEGETABLE_CROPS.map(toggle)}
-        </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-2">
+        {DEFAULT_VEGETABLE_CROPS.map(toggle)}
       </div>
     </section>
   );
