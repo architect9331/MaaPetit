@@ -47,7 +47,6 @@ import { SwitchTrack } from './ui/SwitchTrack';
 import { Button } from './ui/Button';
 import { StatusBadge } from './ui/StatusBadge';
 import { openDocsPage } from '@/utils/docsLinks';
-import { StoryAuctionPanel } from '@/modules/storyAuction';
 
 export interface AssistItemMeta {
   key: ExplorationFeature;
@@ -599,7 +598,6 @@ export function ResidentAssistModal({
                     );
                   })}
                 </div>
-                {isPage && category.id === 'activity' && <StoryAuctionPanel />}
               </section>
             );
           })}

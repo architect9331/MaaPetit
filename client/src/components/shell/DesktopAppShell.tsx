@@ -8,6 +8,7 @@ import { TitleBar } from '@/components/TitleBar';
 import { Toolbar } from '@/components/Toolbar';
 import { ConnectionPanel } from '@/components/ConnectionPanel';
 import { ResidentAssistModal } from '@/components/ResidentAssistModal';
+import { MiniGamesPage } from '@/components/MiniGamesPage';
 import { detectPlatform, isTauri } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { DesktopSidebar } from './DesktopSidebar';
@@ -199,6 +200,8 @@ export function DesktopAppShell({
       case 'starsea':
       case 'album':
         return null;
+      case 'minigames':
+        return isTauri() && detectPlatform() === 'windows' ? <MiniGamesPage /> : mainWorkspace;
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal

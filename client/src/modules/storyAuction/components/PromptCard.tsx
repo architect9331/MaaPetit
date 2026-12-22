@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { storyPrompt } from '../prompt';
@@ -6,6 +6,12 @@ import type { StoryWords } from '../locales';
 
 export function PromptCard({ words }: { words: StoryWords }) {
   const [result, setResult] = useState<'copied' | 'copyError'>();
+  useEffect(() => {
+    if (result !== 'copied') return;
+    const timer = window.setTimeout(() => setResult(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(storyPrompt);
@@ -22,7 +28,7 @@ export function PromptCard({ words }: { words: StoryWords }) {
           <summary className="cursor-pointer text-sm font-medium text-text-primary">{words.prompt}</summary>
           <p className="mt-2 whitespace-pre-line select-text text-xs leading-5 text-text-secondary">{storyPrompt}</p>
         </details>
-        <Button variant="secondary" size="sm" icon={result === 'copied' ? <Check size={14} /> : <Copy size={14} />} onClick={copy}>
+        <Button variant="secondary" size="sm" aria-live="polite" icon={result === 'copied' ? <Check size={14} /> : <Copy size={14} />} onClick={copy}>
           {result === 'copied' ? words.copied : words.copyPrompt}
         </Button>
       </div>

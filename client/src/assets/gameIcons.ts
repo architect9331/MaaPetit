@@ -5,6 +5,7 @@ import navStarsea from './icons/nav-starsea.webp';
 import navPlan from './icons/nav-plan.webp';
 import navCards from './icons/nav-cards.webp';
 import navGift from './icons/nav-gift.webp';
+import navMinigames from './icons/nav-minigames.webp';
 import navStats from './icons/nav-stats.webp';
 import navTicket from './icons/nav-ticket.webp';
 import navNpc from './icons/nav-npc.webp';
@@ -28,6 +29,7 @@ export const GAME_ICONS = {
   plan: navPlan,
   cards: navCards,
   gift: navGift,
+  minigames: navMinigames,
   trophy: navStats,
   ticket: navTicket,
   fish: fishIcon,

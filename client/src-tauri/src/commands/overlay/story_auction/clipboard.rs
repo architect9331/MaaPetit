@@ -4,6 +4,7 @@ use winsafe::{co, HGLOBAL, HWND};
 #[link(name = "user32")]
 extern "system" {
     fn SetClipboardData(format: u32, data: *mut c_void) -> *mut c_void;
+    fn GetClipboardOwner() -> *mut c_void;
 }
 
 fn encode(text: &str) -> Result<Vec<u8>, &'static str> {
@@ -17,19 +18,25 @@ fn encode(text: &str) -> Result<Vec<u8>, &'static str> {
         .collect())
 }
 
+fn owner(window: &tauri::WebviewWindow) -> Result<HWND, &'static str> {
+    // SAFETY: Tauri owns this live main HWND for the duration of the command.
+    Ok(unsafe { HWND::from_ptr(window.hwnd().map_err(|_| "clipboard unavailable")?.0) })
+}
+
 pub(super) fn write(window: &tauri::WebviewWindow, text: &str) -> Result<(), &'static str> {
+    publish(&owner(window)?, &encode(text)?)
+}
+
+fn publish(owner: &HWND, bytes: &[u8]) -> Result<(), &'static str> {
     const FAILED: &str = "clipboard unavailable";
-    let bytes = encode(text)?;
     // GlobalSize can exceed the requested length. Fill only the allocated prefix
     // before opening or emptying the clipboard.
     let mut memory = HGLOBAL::GlobalAlloc(co::GMEM::MOVEABLE | co::GMEM::ZEROINIT, bytes.len())
         .map_err(|_| FAILED)?;
     {
         let mut block = memory.GlobalLock().map_err(|_| FAILED)?;
-        block.as_mut_slice()[..bytes.len()].copy_from_slice(&bytes);
+        block.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
     }
-    // SAFETY: Tauri owns this live main HWND for the duration of the command.
-    let owner = unsafe { HWND::from_ptr(window.hwnd().map_err(|_| FAILED)?.0) };
     let clipboard = owner.OpenClipboard().map_err(|_| FAILED)?;
     clipboard.EmptyClipboard().map_err(|_| FAILED)?;
     // SAFETY: movable, unlocked UTF-16 buffer. Only transfer ownership on success.
@@ -38,6 +45,41 @@ pub(super) fn write(window: &tauri::WebviewWindow, text: &str) -> Result<(), &'s
     }
     let _ = memory.leak();
     Ok(())
+}
+
+pub(super) fn write_for_paste(
+    window: &tauri::WebviewWindow,
+    text: &str,
+) -> Result<u32, &'static str> {
+    let owner = owner(window)?;
+    let bytes = encode(text)?;
+    publish(&owner, &bytes)?;
+    published_sequence(&owner, &bytes)
+}
+
+fn published_sequence(owner: &HWND, expected: &[u8]) -> Result<u32, &'static str> {
+    // Windows adds synthesized text formats on CloseClipboard. This changes the
+    // sequence number, so verify our owner and payload under a fresh read lock.
+    const CHANGED: &str = "clipboardChanged";
+    for attempt in 0..5 {
+        if let Ok(clipboard) = owner.OpenClipboard() {
+            // SAFETY: GetClipboardOwner only returns an opaque handle for comparison.
+            if unsafe { GetClipboardOwner() } != owner.ptr() {
+                return Err(CHANGED);
+            }
+            let actual = clipboard
+                .GetClipboardData(co::CF::UNICODETEXT)
+                .map_err(|_| CHANGED)?;
+            if !actual.starts_with(expected) {
+                return Err(CHANGED);
+            }
+            return Ok(clipboard.GetClipboardSequenceNumber());
+        }
+        if attempt < 4 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Err("clipboard unavailable")
 }
 
 #[cfg(test)]

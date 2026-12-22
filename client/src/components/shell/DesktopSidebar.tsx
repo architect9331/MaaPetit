@@ -14,7 +14,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
@@ -53,6 +53,13 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     labelKey: 'redesign.nav.assistShort',
     fallback: '常驻辅助',
     iconSrc: GAME_ICONS.plan,
+    desktopOnly: true,
+  },
+  {
+    page: 'minigames',
+    labelKey: 'redesign.nav.minigames',
+    fallback: '星空街市',
+    iconSrc: GAME_ICONS.minigames,
     desktopOnly: true,
   },
   {
@@ -139,7 +146,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const visibleTools = useMemo(
-    () => COMMUNITY_TOOL_ITEMS.filter((item) => !item.desktopOnly || tauriRuntime),
+    () => COMMUNITY_TOOL_ITEMS.filter((item) =>
+      (!item.desktopOnly || tauriRuntime) && (item.page !== 'minigames' || isWindowsOS()),
+    ),
     [tauriRuntime],
   );
 

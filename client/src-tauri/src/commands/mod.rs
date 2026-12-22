@@ -54,6 +54,10 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         overlay::story_auction::story_auction_preview,
         #[cfg(windows)]
         overlay::story_auction::story_auction_close,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_run,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_stop,
         overlay::debug::sync_debug_overlay,
         overlay::debug::set_debug_overlay_size,
         overlay::debug::debug_overlay_drag_start,

@@ -78,6 +78,7 @@ export const PAGE_VIEWS = [
   'creature',
   'starsea',
   'assist',
+  'minigames',
   'album',
 ] as const;
 

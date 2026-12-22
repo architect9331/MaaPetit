@@ -1,10 +1,14 @@
-//! Desktop-only story queue output. No controller, capture, or simulated input.
+//! Desktop story queue with opt-in foreground automation.
+pub(crate) mod automation;
 mod clipboard;
 mod preview;
 
 use tauri::WebviewWindow;
 
-pub(crate) use preview::close;
+pub(crate) fn close(app: &tauri::AppHandle) {
+    automation::cancel();
+    preview::close(app);
+}
 
 fn require_main(window: &WebviewWindow) -> Result<(), &'static str> {
     if window.label() == "main" {
