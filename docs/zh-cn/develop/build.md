@@ -242,4 +242,4 @@ uv run python scripts/optimize_onnx_models.py --check
 
 启动时检查更新，之后每 6 小时检查一次。恢复网络、切回窗口时仅在到期后补查，也可随时手动检查。更新下载完成后，客户端会在空闲时自动安装并重启。软件内更新始终优先 ZIP/增量补丁，不能把 setup.exe 当成补丁。升级后交互启动显示本次更新日志；首次安装与无人值守自启动不会弹出。
 
-Windows Actions 当前使用的 Inno Setup 7 安装器生成自 `build/installer/maapetit.iss`：它同样按每用户安装并在升级时保留用户目录，但卸载会清理 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，且不包含 NSIS 安装器的自启动任务与系统凭据清理逻辑。已有 NSIS 用户切换到 Inno 安装器时还需评估安装目录和卸载登记的迁移。
+Windows Actions 当前使用的 Inno Setup 7 安装器生成自 `build/installer/maapetit.iss`：它同样按每用户安装并在升级时保留用户目录，但卸载会清理 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，且不包含 NSIS 安装器的自启动任务与系统凭据清理逻辑。安装器在欢迎页之后显示用户协议页，简体中文和英文分别使用对应的协议文本，必须接受后才能继续。已有 NSIS 用户切换到 Inno 安装器时还需评估安装目录和卸载登记的迁移。

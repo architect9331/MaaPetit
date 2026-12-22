@@ -264,13 +264,18 @@ class InstallerPackagingTests(unittest.TestCase):
     def test_inno_template_uses_bmp_wizard_and_release_placeholders(self):
         text = (ROOT / "build/installer/maapetit.iss").read_text(encoding="utf-8")
         for token in ("@@APP_VERSION@@", "@@APP_SOURCE@@", "@@APP_OUTPUT_DIR@@",
-                      "@@APP_OUTPUT_BASE@@", "@@APP_ICON@@", "@@APP_WIZARD_IMAGE@@"):
+                      "@@APP_OUTPUT_BASE@@", "@@APP_ICON@@", "@@APP_WIZARD_IMAGE@@",
+                      "@@APP_LICENSE_ZH@@", "@@APP_LICENSE_EN@@"):
             self.assertIn(token, text)
         self.assertIn("WizardImageFile={#AppWizardImage}", text)
         self.assertIn("SetupIconFile={#AppIcon}", text)
         self.assertIn('Name: "chinesesimplified"', text)
         self.assertIn('Name: "english"', text)
+        self.assertIn('LicenseFile: "{#AppLicenseZh}"', text)
+        self.assertIn('LicenseFile: "{#AppLicenseEn}"', text)
         self.assertTrue((ROOT / "build/installer/img_fit.bmp").read_bytes().startswith(b"BM"))
+        self.assertIn("用户协议", (ROOT / "build/installer/license.zh-cn.txt").read_text(encoding="utf-8-sig"))
+        self.assertIn("User Agreement", (ROOT / "build/installer/license.en-us.txt").read_text(encoding="utf-8-sig"))
 
     @unittest.skipUnless(release.find_iscc() is not None, "Inno Setup 7 ISCC not installed")
     def test_real_iscc_compiles_inno_when_available(self):

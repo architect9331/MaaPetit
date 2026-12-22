@@ -10,6 +10,8 @@
 #define AppOutputBase "@@APP_OUTPUT_BASE@@"
 #define AppIcon "@@APP_ICON@@"
 #define AppWizardImage "@@APP_WIZARD_IMAGE@@"
+#define AppLicenseZh "@@APP_LICENSE_ZH@@"
+#define AppLicenseEn "@@APP_LICENSE_EN@@"
 
 [Setup]
 AppId={{B7E4C2A1-3F6D-4E8A-9C1B-5D2F7A9E3C64}
@@ -33,8 +35,8 @@ SetupIconFile={#AppIcon}
 WizardImageFile={#AppWizardImage}
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"; LicenseFile: "{#AppLicenseZh}"
+Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "{#AppLicenseEn}"
 
 [Files]
 Source: "{#AppSource}\*"; DestDir: "{app}"; Excludes: "cache\*,logs\*,debug\*,debug_exports\*,*.pdb,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs

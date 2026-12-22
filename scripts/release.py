@@ -789,6 +789,8 @@ def build_inno_installer(stage_dir: Path, version: str, output_exe: Path, *,
         "@@APP_OUTPUT_BASE@@": inno_define(output_exe.stem),
         "@@APP_ICON@@": inno_define(str((ROOT / "client/src-tauri/icons/icon.ico").resolve())),
         "@@APP_WIZARD_IMAGE@@": inno_define(str((ROOT / "build/installer/img_fit.bmp").resolve())),
+        "@@APP_LICENSE_ZH@@": inno_define(str((ROOT / "build/installer/license.zh-cn.txt").resolve())),
+        "@@APP_LICENSE_EN@@": inno_define(str((ROOT / "build/installer/license.en-us.txt").resolve())),
     }
     for token, value in replacements.items():
         template = template.replace(token, value)
