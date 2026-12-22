@@ -453,9 +453,9 @@ def test_scroll_ignores_stationary_apex_with_blank_space_above_grid():
     rt = Mock()
     apex = np.array([45.0])
     settled = np.array([1.0])
-    rt.capture.side_effect = [apex, apex, settled, settled, settled]
+    rt.capture.side_effect = [apex, apex, apex, settled, settled, settled]
     with (
-        patch.object(food, "wheel", return_value=apex),
+        patch.object(food, "wheel"),
         patch.object(food, "blank_edge", side_effect=lambda frame, ticks: frame is apex),
         patch.object(food, "compute_grid_fingerprint", side_effect=lambda frame: frame),
         patch.object(food, "grid_rows", side_effect=[[[Mock(cy=686)]], [[Mock(cy=99)]]]),
@@ -790,9 +790,9 @@ def test_downward_scroll_accepts_a_clipped_first_row():
 
     settled = np.array([45.0])
     rt = Mock()
-    rt.capture.side_effect = [settled, settled]
+    rt.capture.side_effect = [settled, settled, settled]
     with (
-        patch.object(food, "wheel", return_value=settled),
+        patch.object(food, "wheel"),
         patch.object(food, "blank_edge", return_value=False),
         patch.object(food, "compute_grid_fingerprint", side_effect=lambda frame: frame),
         patch.object(food, "grid_rows", return_value=[[Mock(cy=160)], [Mock(cy=575)]]),

@@ -60,13 +60,12 @@ def require_frame(rt: ShopView, ready: Callable[[Frame], bool], message: str) ->
     return frame
 
 
-def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
+def wheel(rt: ShopView, x: int, y: int, ticks: int) -> None:
     require(rt.move(x, y), "无法定位滚动区域")
     # Let Unity see the new pointer position before sending the wheel event.
     rt.capture()
     rt.after_input()
     require(rt.runtime.scroll_hovered(*rt.point(x, y), dy=120 * ticks), "滚动失败")
-    return rt.capture()
 
 
 def picker_open(frame: Frame) -> bool:
@@ -222,7 +221,6 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]], frame: Frame) -> 
                 continue
             # Moving to the next cell before Unity sees button-up drags the list.
             # Advance on the checkmark itself, not a fixed click/settling delay.
-            require(rt.move(cell.x, cell.y - 49), "定位料理失败")
             require(safe_click(rt, cell.x, cell.y - 49, post_delay=0), "调整勾选失败")
             changed = wait_frame(rt, lambda img, cell=cell, wanted=wanted: checked(img, cell) == wanted, 0.18)
             if changed is None:
@@ -355,7 +353,8 @@ def filter_food(rt: ShopView) -> None:
     rt.panel = "filter"
     require(safe_click(rt, 948, 680, post_delay=0), "打开筛选失败")
     require_frame(rt, menu_open, "未打开筛选")
-    frame = wheel(rt, 945, 520, -5)
+    wheel(rt, 945, 520, -5)
+    frame = rt.capture()
     deadline = task_time.monotonic() + 1.5
     while True:
         hits = rt.ocr(frame=frame, roi=(840, 510, 214, 90))
@@ -406,7 +405,8 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
     # capture means nothing until we have actually seen the list move.
     initial = compute_grid_fingerprint(before)
     for _ in range(2):
-        frame = wheel(rt, 1035, 350, ticks)
+        wheel(rt, 1035, 350, ticks)
+        frame = rt.capture()
         previous = initial
         bounced = False
         moving = False
