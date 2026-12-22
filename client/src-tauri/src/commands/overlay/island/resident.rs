@@ -368,7 +368,7 @@ impl Resident {
             return (o, changed);
         }
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, o.game_server.as_deref());
         let now = now.timestamp_micros();
         let run = if listen {
             o.fishing_run_id.as_deref().unwrap_or_default()
@@ -557,7 +557,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
@@ -611,7 +611,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,

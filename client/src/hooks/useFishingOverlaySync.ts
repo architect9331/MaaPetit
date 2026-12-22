@@ -277,6 +277,7 @@ interface FishingOverlaySyncPayload {
   preview: boolean;
   previewResetNonce: number;
   language: string;
+  gameServer: string;
   uiMode: string;
   islandTheme: string;
   islandCollapseMode: string;
@@ -299,6 +300,7 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreviewResetNonce,
     setFishingOverlay,
     language,
+    gameServer,
     theme,
     backendOS,
   } = useAppStore(
@@ -308,6 +310,7 @@ export function useFishingOverlaySync(ready: boolean) {
       fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce,
       setFishingOverlay: state.setFishingOverlay,
       language: state.language,
+      gameServer: state.gameServer,
       theme: state.theme,
       backendOS: state.backendOS,
     })),
@@ -501,6 +504,7 @@ export function useFishingOverlaySync(ready: boolean) {
       preview,
       previewResetNonce: fishingOverlayPreviewResetNonce,
       language,
+      gameServer,
       uiMode: fishingOverlay.uiMode,
       islandTheme: fishingOverlay.islandTheme,
       islandCollapseMode: fishingOverlay.islandCollapseMode,
@@ -524,6 +528,7 @@ export function useFishingOverlaySync(ready: boolean) {
     watchHarvest,
     nativeSummary,
     language,
+    gameServer,
     theme,
   ]);
 }

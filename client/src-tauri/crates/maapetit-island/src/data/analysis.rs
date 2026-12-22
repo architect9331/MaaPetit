@@ -86,7 +86,7 @@ pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
                 continue;
             }
             let seconds = n(row, "duration_secs");
-            let (at, title) = stamp(row, day);
+            let (at, title) = stamp(row, day, super::server_hours(c["gameServer"].as_str()));
             items.push(Sample {
                 row,
                 mode: m,
@@ -357,7 +357,7 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
             if (mode != 0 && filter != m) || (catches == 0. && attempts == 0. && seconds < 30.) {
                 continue;
             }
-            let (at, title) = stamp(row, day);
+            let (at, title) = stamp(row, day, super::server_hours(c["gameServer"].as_str()));
             items.push(Sample {
                 row,
                 mode: m,

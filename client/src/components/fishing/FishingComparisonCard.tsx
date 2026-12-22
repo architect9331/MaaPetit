@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import { useStatsTab } from '@/hooks/useStatsTab';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -96,9 +97,10 @@ export function FishingComparisonCard({
   const [selectedAId, setSelectedAId] = useState<string | null>(null);
   const [selectedBId, setSelectedBId] = useState<string | null>(null);
 
+  const server = useAppStore(state => state.gameServer);
   const allUnfiltered = useMemo(
-    () => extractComparableSessions(data, { modeFilter: 'all' }),
-    [data],
+    () => extractComparableSessions(data, { modeFilter: 'all' }, server),
+    [data, server],
   );
   const hasSpot = useMemo(
     () => allUnfiltered.some((s) => s.mode === 'spot'),
@@ -106,8 +108,8 @@ export function FishingComparisonCard({
   );
 
   const sessions = useMemo(
-    () => extractComparableSessions(data, { modeFilter }),
-    [data, modeFilter],
+    () => extractComparableSessions(data, { modeFilter }, server),
+    [data, modeFilter, server],
   );
   const avgCph = useMemo(() => computeWeightedAverageCph(sessions), [sessions]);
   const recentSessions = useMemo(() => sessions.slice(0, 12).reverse(), [sessions]);

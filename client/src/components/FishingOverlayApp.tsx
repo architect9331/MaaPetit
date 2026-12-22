@@ -8,7 +8,7 @@ import { Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import { useFishingSurface } from '@/hooks/useFishingSurface';
-import type { FishingOverlayUiMode } from '@/types/config';
+import type { GameServer, FishingOverlayUiMode } from '@/types/config';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { FISHING_PROFIT_STORAGE_KEY } from '@/utils/fishingProfit';
 import { withReadTimeout, type SessionCommit } from '@/utils/harvestSnapshot';
@@ -34,6 +34,7 @@ interface OverlayBackendConfig {
   opacity: number;
   headerHeight?: number;
   fishingActive: boolean;
+  gameServer?: GameServer;
   fishingRunId?: string | null;
   preview?: boolean;
   language?: string | null;
@@ -136,7 +137,8 @@ export function FishingOverlayApp() {
       setNowTick(Date.now());
     },
     accountKey => withReadTimeout(invoke<FishingStatsResponse>('get_fishing_stats_readonly', { accountKey })),
-  ), []);
+    config.gameServer,
+  ), [config.gameServer]);
 
   // 先注册配置事件监听，再拉取初始配置快照；通过单调 configSeq 防止旧快照覆盖新事件
   useEffect(() => {
@@ -245,8 +247,8 @@ function ClassicFishingOverlay({ config, stats, nowTick, setConfig, toggleClickT
 }) {
   const { t, i18n } = useTranslation();
   const vm = useMemo(
-    () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
-    [stats, nowTick, i18n.language],
+    () => buildFishingOverlayViewModel(stats, new Date(nowTick), config.gameServer),
+    [stats, nowTick, i18n.language, config.gameServer],
   );
   const { rootRef, headerRef, draggingRef, fitTransformStyle, startOverlayDrag } = useFishingSurface(
     `classic:${config.collapsed ? 'c' : 'e'}:${vm.speciesCount}:${vm.hourlySlots.length}`,

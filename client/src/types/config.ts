@@ -135,7 +135,7 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
-// The game clock is independent of the Community Market data source.
+// Shared by the game clock, task statistics and community market.
 export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
 export type GameServer = typeof GAME_SERVERS[number];
 
@@ -143,6 +143,11 @@ export type GameServer = typeof GAME_SERVERS[number];
 export const SERVER_UTC_HOURS: Record<GameServer, number> = {
   cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
 };
+
+// Use UTC accessors on this shifted date to read the game's wall clock.
+export function toServerDate(ms: number, server: GameServer = 'cn'): Date {
+  return new Date(ms + SERVER_UTC_HOURS[server] * 3_600_000);
+}
 
 export function parseGameServer(value: unknown): GameServer | undefined {
   return GAME_SERVERS.find((server) => server === value);
@@ -612,7 +617,6 @@ export interface AppSettings {
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
-  /** 社区市场（聚合站）数据源，默认 cn（中国服） */
   /** Legacy import only. */
   aggregatorSource?: AggregatorSource;
   gameServer?: GameServer;

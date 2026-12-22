@@ -107,11 +107,13 @@ fn exhausted(config: &std::path::Path, day: &str) -> bool {
 }
 
 pub(super) fn basic() -> Outcome {
-    // Mirrors daily.clock.server_day_key: UTC+8, rollover at 06:00.
-    let day = (chrono::Utc::now() + chrono::Duration::hours(2)).date_naive();
-    if maapetit_storage::get_app_data_dir()
-        .is_ok_and(|root| exhausted(&root.join("config"), &day.to_string()))
-    {
+    if maapetit_storage::get_app_data_dir().is_ok_and(|root| {
+        let dir = root.join("config");
+        let config = maapetit_storage::read_json(&dir.join("mxu-MaaPetit.json")).ok().flatten();
+        let server = config.as_ref().and_then(|v| v["settings"]["gameServer"].as_str());
+        let day = maapetit_island::data::game_day(chrono::Utc::now(), server);
+        exhausted(&dir, &day)
+    }) {
         Outcome::Quiet
     } else {
         Outcome::Basic
