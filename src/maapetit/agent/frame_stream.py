@@ -12,6 +12,7 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event, Thread
 from typing import TYPE_CHECKING, BinaryIO
 from uuid import uuid4
 
@@ -34,6 +35,25 @@ class ReadFrame:
         self._pixels = pixels
         self._after = 0
         self._closed = False
+        self._request_since: float | None = None
+
+    def guard(
+        self, process: subprocess.Popen, done: Event, timeout: float = 2.0
+    ) -> None:
+        # Only guard a blocked pipe round trip. A slow OCR or idle controller
+        # can legitimately go a long time without asking for a frame.
+        while not done.wait(timeout):
+            since = self._request_since
+            if (
+                since is not None
+                and time.monotonic() - since >= timeout
+                and self._request_since == since
+            ):
+                process.kill()
+                return
+
+    def close(self) -> None:
+        self._closed = True
 
     def after_input(self) -> None:
         # WGC SystemRelativeTime uses 100 ns QPC ticks.
@@ -43,6 +63,7 @@ class ReadFrame:
         if self._closed:
             return None
         try:
+            self._request_since = time.monotonic()
             self._send.write(struct.pack("<q", self._after))
             self._send.flush()
             reply = self._receive.read(8)
@@ -54,6 +75,8 @@ class ReadFrame:
                     return self._pixels.copy()
         except OSError:
             logging.getLogger(__name__).debug("Frame transport closed", exc_info=True)
+        finally:
+            self._request_since = None
         self._closed = True
         logging.getLogger(__name__).warning(
             "Frame stream ended, reverting to controller"
@@ -134,9 +157,16 @@ def frame_stream(
                 yield None
                 return
             pixels = np.ndarray((height, width, 3), dtype=np.uint8, buffer=memory)
+            reader = ReadFrame(process.stdin, process.stdout, pixels)
+            done = Event()
+            guard = Thread(target=reader.guard, args=(process, done), daemon=True)
+            guard.start()
             try:
-                yield ReadFrame(process.stdin, process.stdout, pixels)
+                yield reader
             finally:
+                reader.close()
+                done.set()
+                guard.join()
                 process.stdin.close()
                 try:
                     process.wait(timeout=1)

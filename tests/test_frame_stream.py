@@ -33,3 +33,25 @@ def test_stalled_or_closed_reader_falls_back_permanently(tail):
     assert read() is None
     assert read() is None
     assert len(send.getvalue()) == 16
+
+
+def test_stuck_child_is_terminated_and_reader_stays_closed():
+    from threading import Event, Thread
+    from unittest.mock import Mock
+
+    stopped = Event()
+
+    class StuckPipe(BytesIO):
+        def read(self, n):
+            assert stopped.wait(2)
+            return b""
+
+    child = Mock()
+    child.kill.side_effect = stopped.set
+    reader = ReadFrame(BytesIO(), StuckPipe(), np.zeros((1, 1, 3), dtype=np.uint8))
+    guard = Thread(target=reader.guard, args=(child, stopped, 0.01), daemon=True)
+    guard.start()
+    assert reader() is None
+    guard.join(1)
+    child.kill.assert_called_once()
+    assert reader() is None
