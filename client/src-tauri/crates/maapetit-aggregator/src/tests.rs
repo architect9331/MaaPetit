@@ -1362,7 +1362,7 @@ fn gameta_source_enum_validation_and_normalization() {
     assert_eq!(normalized.query["search"].chars().count(), 64);
     assert_eq!(normalized.limit, 1000);
     let cn = AggregatorFetchRequest { source: None, ..req };
-    assert_eq!(normalize(&cn).unwrap().limit, 50);
+    assert_eq!(normalize(&cn).unwrap().limit, 100);
 
     let entry = CacheEntry {
         response: AggregatorFetchResponse {

@@ -30,9 +30,8 @@ export async function fetchAggregatedPages(
   const safeMaxPages = Math.max(1, Math.trunc(maxPages) || LOCAL_SEARCH_MAX_PAGES);
   const { page: _ignoredPage, limit: _ignoredLimit, search: requestSearch, ...rest } = request;
   const base = preserveSearch && requestSearch ? { ...rest, search: requestSearch } : rest;
-  const pageSize = request.shop?.kind === 'products' ? 100
-    : (request.endpoint === 'shop_items' || request.endpoint === 'vegetable_prices') && isGametaSource(request.source) ? 1000
-    : LOCAL_SEARCH_PAGE_LIMIT;
+  const pageSize = (request.endpoint === 'shop_items' || request.endpoint === 'vegetable_prices') && isGametaSource(request.source) ? 1000
+    : request.shop?.kind === 'products' || request.endpoint === 'vegetable_prices' ? 100 : LOCAL_SEARCH_PAGE_LIMIT;
   const first = await aggregatorFetch<AggregatorListData>({
     ...base,
     page: 1,

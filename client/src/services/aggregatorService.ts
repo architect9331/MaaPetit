@@ -56,7 +56,7 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   const page = clamp(r.page, 1, 1000);
   const maxLimit = e === 'shop_hot' || e === 'shop_item_catalog' ? 20
     : source !== 'cn' && (e === 'shop_items' || e === 'vegetable_prices') ? 1000
-    : r.shop?.kind === 'products' ? 100 : 50;
+    : r.shop?.kind === 'products' || e === 'vegetable_prices' ? 100 : 50;
   const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, maxLimit);
   const habitat = e === 'shop_items' && r.habitat === true;
   const query: Record<string, string> = {};

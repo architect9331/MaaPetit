@@ -72,7 +72,8 @@ export function useMarketFeed({
   }), [channel, fetchPage, fetchLimit, fetchSearch, shop, market, habitat, flower, source]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: prices || (market.searchCatalogLocally && localSearchActive && !shop) ? 80 : LOCAL_SEARCH_MAX_PAGES,
+    maxPages: prices && !market.searchCatalogLocally ? 40
+      : prices || (market.searchCatalogLocally && localSearchActive && !shop) ? 80 : LOCAL_SEARCH_MAX_PAGES,
     preserveSearch: shop && Boolean(fetchSearch),
   });
   return {

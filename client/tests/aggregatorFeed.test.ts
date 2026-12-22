@@ -138,7 +138,7 @@ describe('#261 cross-page aggregation for local-search channels', () => {
         return { endpoint: req.endpoint, windowKey: aggregatorWindowKey(req.endpoint), data: { crops: ['小麦', '草莓'] } };
       }
       const p = req.page ?? 1;
-      // Server clamps limit to 2 even though client requests 50.
+      // Server clamps the requested limit to 2.
       return {
         endpoint: req.endpoint,
         cacheKey: `${req.endpoint}:${p}`,

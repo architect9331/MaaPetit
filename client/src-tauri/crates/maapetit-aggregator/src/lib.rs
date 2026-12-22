@@ -312,7 +312,9 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 AggregatorEndpoint::ShopHot | AggregatorEndpoint::ShopItemCatalog
             ) {
                 20
-            } else if matches!(r.shop, Some(ShopQuery::Products)) {
+            } else if matches!(r.shop, Some(ShopQuery::Products))
+                || (source == AggregatorSource::Cn && e == AggregatorEndpoint::VegetablePrices)
+            {
                 100
             } else if source != AggregatorSource::Cn
                 && matches!(e, AggregatorEndpoint::ShopItems | AggregatorEndpoint::VegetablePrices)
