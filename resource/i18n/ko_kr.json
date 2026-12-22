@@ -678,7 +678,7 @@
   "option.InlandLakeFishing_CastAimAdaptivePredict.label": "이동 물고기 선행 보정",
   "option.InlandLakeFishing_CastAimAutoCalibrate.description": "독립 보정 조준이 선택되고 보정 파일이 없을 때, 먼저 찌 도달 범위를 측정한 뒤 찌 이동 거리와 가상 마우스 이동 거리의 관계를 측정합니다. 보정 중에는 마우스를 움직이지 마세요. 보정에 실패하거나 마우스 이동이 감지되면 내장 기본 보정으로 자동 전환해 중단 없이 낚시를 계속합니다.",
   "option.InlandLakeFishing_CastAimAutoCalibrate.label": "최초 사용 시 캐스팅 자동 보정",
-  "option.InlandLakeFishing_KnockSound.description": "Windows 전용: 물고기가 미끼를 건드리는 소리를 감지합니다. 게임 프로세스 오디오만 우선 캡처하며(Windows 10 build 20348 이상 / Windows 11), 미지원 환경에서는 시스템 루프백으로 자동 전환됩니다(기본 출력 장치의 음악·영상·음성 채팅이 인식을 방해할 수 있음). 캐스팅 후 0.9초 착수 대기를 거쳐 8초(아래 「입질 전 건드림 대기 시간」에서 4~20초 조정 가능) 동안 소리가 없으면 물고기 근처에 떨어지지 않은 것으로 보고 20초 제한을 기다리지 않고 즉시 회수·재캐스팅합니다. 소리가 들리면 타이머가 초기화되며, 실제 챔질은 시각적 입질 아이콘 감지가 담당합니다. 오디오 캡처 불가 시 순수 시각 감지로 전환됩니다. 기본값은 켜짐입니다.",
+  "option.InlandLakeFishing_KnockSound.description": "Windows 전용: 물고기가 미끼를 건드리는 소리를 감지합니다. 게임 프로세스 오디오만 우선 캡처하며(Windows 10 버전 2004(빌드 19041) 이상 / Windows 11), 미지원 환경에서는 시스템 루프백으로 자동 전환됩니다(기본 출력 장치의 음악·영상·음성 채팅이 인식을 방해할 수 있음). 캐스팅 후 0.9초 착수 대기를 거쳐 8초(아래 「입질 전 건드림 대기 시간」에서 4~20초 조정 가능) 동안 소리가 없으면 물고기 근처에 떨어지지 않은 것으로 보고 20초 제한을 기다리지 않고 즉시 회수·재캐스팅합니다. 소리가 들리면 타이머가 초기화되며, 실제 챔질은 시각적 입질 아이콘 감지가 담당합니다. 오디오 캡처 불가 시 순수 시각 감지로 전환됩니다. 기본값은 켜짐입니다.",
   "option.InlandLakeFishing_KnockSound.label": "미끼 건드림 소리 감지(시간 초과 시 재캐스팅)",
   "option.InlandLakeFishing_KnockSoundWait.description": "「미끼 건드림 소리 감지」가 켜져 있을 때만 적용됩니다. 캐스팅 후 0.9초 착수 보호가 지난 뒤 이 시간 동안 건드림 소리가 들리지 않으면 회수 후 재캐스팅하며, 소리가 들리면 타이머를 초기화합니다. 4~20초 입력(기본값 8초).",
   "option.InlandLakeFishing_KnockSoundWait.input.seconds.label": "대기 시간(초)",

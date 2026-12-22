@@ -703,7 +703,7 @@
   "option.InlandLakeFishing_CastAimAdaptivePredict.label": "移動魚影提前量",
   "option.InlandLakeFishing_CastAimAutoCalibrate.description": "選擇獨立標定瞄準且沒有標定檔時，釣魚任務會先測量浮漂可達範圍，再測量浮漂移動與滑鼠模擬移動距離的關係。標定期間請勿移動滑鼠；標定失敗或偵測到移動滑鼠時，會自動使用內建預設標定並繼續釣魚，不會中斷本局。",
   "option.InlandLakeFishing_CastAimAutoCalibrate.label": "首次使用自動標定拋竿",
-  "option.InlandLakeFishing_KnockSound.description": "僅 Windows：監聽魚碰鉤的「嘟嘟」聲。優先只擷取遊戲處理程序音訊（Windows 10 build 20348 及以上 / Windows 11），不支援時自動回退到系統回環（此時預設播放裝置上同時播放的音樂、影片或語音可能干擾辨識）。放手拋竿後先等 0.9 秒讓浮漂落水，之後連續 8 秒（可在此開關下方的「碰鉤聲等待時間」中改為 4–20 秒）沒聽到碰鉤聲就判定沒拋到魚旁，提前收竿重拋，不必等滿咬鉤逾時；聽到碰鉤聲會重新計時，仍由咬鉤圖示畫面偵測負責收線。音訊擷取不可用時自動回退為純視覺偵測。預設開啟。",
+  "option.InlandLakeFishing_KnockSound.description": "僅 Windows：監聽魚碰鉤的「嘟嘟」聲。優先只擷取遊戲處理程序音訊（Windows 10 2004（組建 19041）及以上 / Windows 11），不支援時自動回退到系統回環（此時預設播放裝置上同時播放的音樂、影片或語音可能干擾辨識）。放手拋竿後先等 0.9 秒讓浮漂落水，之後連續 8 秒（可在此開關下方的「碰鉤聲等待時間」中改為 4–20 秒）沒聽到碰鉤聲就判定沒拋到魚旁，提前收竿重拋，不必等滿咬鉤逾時；聽到碰鉤聲會重新計時，仍由咬鉤圖示畫面偵測負責收線。音訊擷取不可用時自動回退為純視覺偵測。預設開啟。",
   "option.InlandLakeFishing_KnockSound.label": "碰鉤聲音偵測（逾時未碰鉤則重拋）",
   "option.InlandLakeFishing_KnockSoundWait.description": "僅在開啟「碰鉤聲偵測」時生效。放手拋竿並經過 0.9 秒落水保護後，連續這麼多秒沒聽到碰鉤聲就判定沒拋到魚旁，收竿重拋；聽到碰鉤聲會重新計時。可填 4–20 秒，預設 8 秒。",
   "option.InlandLakeFishing_KnockSoundWait.input.seconds.label": "等待時間（秒）",

@@ -678,7 +678,7 @@
   "option.InlandLakeFishing_CastAimAdaptivePredict.label": "移動魚影の先行補正",
   "option.InlandLakeFishing_CastAimAutoCalibrate.description": "独立キャリブレーション照準が選択されキャリブレーションファイルがない場合、最初にウキの到達範囲を計測し、次にウキ移動量と疑似マウス移動量の関係を測定します。測定中はマウスを動かさないでください。失敗時やマウス操作を検知した場合は内蔵のデフォルト値で自動続行し、中断しません。",
   "option.InlandLakeFishing_CastAimAutoCalibrate.label": "初回使用時にキャストを自動較正",
-  "option.InlandLakeFishing_KnockSound.description": "Windows 専用：魚が針をつつく音を監視します。ゲームプロセス単体の音声キャプチャを優先し（Windows 10 build 20348 以降 / Windows 11）、非対応時はシステムループバックへ自動フォールバックします（既定出力で再生中の音楽・動画・通話が干渉する場合があります）。キャスト後 0.9 秒の着水待機を経て、8 秒間（下の「つつき音待機時間」で 4〜20 秒に変更可）つつき音がなければ魚付近に落ちていないと判断し、20 秒タイムアウトを待たず巻き戻して再キャストします。つつき音を検知するとタイマーをリセットし、巻き上げ自体は視覚的なヒットアイコン検出で行います。音声取得不可時は視覚検出のみへフォールバック。デフォルトはオン。",
+  "option.InlandLakeFishing_KnockSound.description": "Windows 専用：魚が針をつつく音を監視します。ゲームプロセス単体の音声キャプチャを優先し（Windows 10 バージョン 2004（ビルド 19041）以降 / Windows 11）、非対応時はシステムループバックへ自動フォールバックします（既定出力で再生中の音楽・動画・通話が干渉する場合があります）。キャスト後 0.9 秒の着水待機を経て、8 秒間（下の「つつき音待機時間」で 4〜20 秒に変更可）つつき音がなければ魚付近に落ちていないと判断し、20 秒タイムアウトを待たず巻き戻して再キャストします。つつき音を検知するとタイマーをリセットし、巻き上げ自体は視覚的なヒットアイコン検出で行います。音声取得不可時は視覚検出のみへフォールバック。デフォルトはオン。",
   "option.InlandLakeFishing_KnockSound.label": "つつき音検出（時間切れで再キャスト）",
   "option.InlandLakeFishing_KnockSoundWait.description": "「つつき音検出」有効時のみ機能します。キャスト後の 0.9 秒着水待機を経て、この秒数連続でつつき音がなければ再キャストします。つつき音を検知すると計測をリセットします。4〜20 秒で設定（デフォルト 8 秒）。",
   "option.InlandLakeFishing_KnockSoundWait.input.seconds.label": "待機時間（秒）",
