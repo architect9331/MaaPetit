@@ -7,6 +7,7 @@ mod error;
 mod future_channels;
 mod keychain;
 mod redact;
+mod renamed_tasks;
 pub use error::CommitError;
 mod progress;
 pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};

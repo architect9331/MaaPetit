@@ -482,7 +482,7 @@ impl AppConfigState {
 
     fn apply_web_inner(
         &self,
-        change: ConfigChange,
+        mut change: ConfigChange,
         manage: bool,
         preserve_local_consent: bool,
     ) -> Result<CommitReceipt, CommitError> {
@@ -492,6 +492,8 @@ impl AppConfigState {
                 actual: snapshot.revision,
             });
         }
+        // A file or a client may be older than this version.
+        crate::renamed_tasks::migrate(&mut change.config);
         let config = change.merge(&snapshot.value, self.interface(), manage, preserve_local_consent)?;
         let mut receipt = self.write_revision(change.revision, Replace(config))?;
         receipt
@@ -849,6 +851,45 @@ mod tests {
         let saved = &store.snapshot().value["settings"]["externalNotification"]["delivery"];
         assert_eq!(saved["botCommands"], false);
         remove_dir_all(dir).unwrap();
+    }
+
+    /// The settings page imports a configuration file through `import_web`, a browser saves
+    /// through `apply_web` (review of #1459).
+    #[test]
+    fn an_older_file_keeps_its_renamed_tasks_and_their_options() {
+        for save in [AppConfigState::import_web, AppConfigState::apply_web] {
+            let dir = temp_dir().join(format!(
+                "maapetit-import-renamed-{}-{}",
+                process_id(),
+                Local::now().timestamp_micros()
+            ));
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+            let store = AppConfigState::open(&root, &dir);
+            store
+                .save_config(0, json!({"version":"1.0", "instances":[], "settings":{}}))
+                .unwrap();
+            let plan = r#"[{"recipe":"时鱼汤","portions":8}]"#;
+            let mut config = store.web_config()["config"].take();
+            config["instances"] = json!([{"id":"i", "name":"做菜", "tasks":[{"id":"t",
+                "taskName":"auto_cook_next", "customName":"晚饭", "enabled":true, "optionValues":{
+                    "AutoCookNext_Scope":{"type":"select","caseName":"plan"},
+                    "AutoCookNext_Plan":{"type":"input","values":{"plan":plan}},
+                    "AutoCookNext_SelectedPortions":{"type":"input","values":{"portions":"-1"}}}}]}]);
+            let change = ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            };
+            save(&store, change).unwrap();
+            let saved = &store.snapshot().value["instances"][0]["tasks"][0];
+            assert_eq!((&saved["taskName"], &saved["customName"]), (&json!("auto_cook"), &json!("晚饭")));
+            assert_eq!(saved["optionValues"]["AutoCook_Scope"]["caseName"], "plan");
+            assert_eq!(saved["optionValues"]["AutoCook_Plan"]["values"]["plan"], plan);
+            assert_eq!(saved["optionValues"]["AutoCook_MaxRounds"]["caseName"], "portions");
+            assert_eq!(saved["optionValues"]["AutoCook_SelectedPortions"]["values"]["portions"], "-1");
+            remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

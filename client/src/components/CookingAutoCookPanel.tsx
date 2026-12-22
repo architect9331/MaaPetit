@@ -33,7 +33,7 @@ const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]))
 
 type PanelMode = 'cook' | 'explore';
 
-/** 两个页签发起的是同一个任务（自动做菜（重构版）），运行中两边都显示「停止」 */
+/** 两个页签发起的是同一个任务（自动做菜），运行中两边都显示「停止」 */
 function RunButton({ plan, mode }: { plan: AutoCookPlan; mode: PanelMode }) {
   const { t } = useTranslation();
   const explore = mode === 'explore';

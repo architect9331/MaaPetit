@@ -1,5 +1,5 @@
 /**
- * 自动流里「自动做菜（重构版）」的「菜谱清单」和「单独保留」选项（input_type
+ * 自动流里「自动做菜」的「菜谱清单」和「单独保留」选项（input_type
  * `cooking_plan`、`cooking_reserve`）。
  *
  * 选项值是 JSON 文本，形状和工作台「自动做菜」页签交给智能体的 `plan`、`reserve` 参数相同

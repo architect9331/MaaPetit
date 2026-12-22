@@ -509,6 +509,38 @@ class SelectedPortionsTest(unittest.TestCase):
         self.assertEqual((stove.cook.call_args.kwargs["max_portions"], stove.cook.call_args.kwargs["auto_max"]), (0, True))
         self.assertIn("不限份数；每轮自动拉满数量", stove.log.call_args.args[0])
 
+    def test_a_round_limit_counts_rounds_whatever_each_makes(self):
+        rt = self.runtime()
+        run = self.run_single(rt, 0, max_rounds=2)
+        self.assertEqual((run.rounds, run.stop_reason, len(rt.cooked)), (2, "max_rounds_reached", 2))
+        self.assertTrue(any("最多 2 轮；每轮自动拉满数量" in text for text in rt.logs), rt.logs)
+
+    def test_the_limit_reaches_the_stove_with_and_without_an_account(self):
+        from maapetit.agent.next.l4.cooking_auto_cook import run_single
+        for account in (None, Mock()):
+            stove = Mock()
+            stove.cook.return_value = CookRun()
+            run_single(stove, lambda *args, **kwargs: None, settings_from({"plan": "", "max_rounds": 10}), account)
+            self.assertEqual((stove.cook.call_args.kwargs["max_rounds"], stove.cook.call_args.kwargs["max_portions"]), (10, 0))
+
+    def test_portions_and_rounds_are_never_both_a_limit(self):
+        rt = self.runtime()
+        run = self.run_single(rt, 7, max_rounds=1)
+        self.assertEqual((run.portions, run.stop_reason, rt.cooked), (7, "portions_reached", [5, 2]))
+
+    def test_the_saved_round_options_reach_the_task(self):
+        """The released values of 制作上限, custom rounds included, as their pipeline overrides."""
+        options = json.loads((ROOT / "tasks" / "Cooking.json").read_text(encoding="utf-8"))["option"]
+        for case in options["AutoCook_MaxRounds"]["cases"]:
+            override = case.get("pipeline_override", {}).get("MaaPetit_AutoCook", {}).get("custom_action_param", {})
+            expected = int(case["name"]) if case["name"].isdigit() else 0
+            self.assertEqual(settings_from(override).max_rounds, expected, case["name"])
+        custom = options["AutoCook_CustomRounds"]["pipeline_override"]["MaaPetit_AutoCook"]["custom_action_param"]
+        self.assertEqual(custom, {"max_rounds": "{rounds}"})
+        errors: list[str] = []
+        self.assertEqual(settings_from({"max_rounds": -3}, errors).max_rounds, 0)
+        self.assertEqual(errors, ["轮数「-3」不是 0 或正整数"])
+
 
 class NoBatchControlTest(unittest.TestCase):
     """A dish below 掌握 has no batch control: 开始烹饪 alone, and each cook makes 1. Two pictures
@@ -876,11 +908,12 @@ class TaskWiringTest(unittest.TestCase):
     def test_task_options_pipeline_and_i18n(self):
         tasks = json.loads((ROOT / "tasks" / "Cooking.json").read_text(encoding="utf-8"))
         options = tasks["option"]
-        task = next(item for item in tasks["task"] if item["name"] == "auto_cook_next")
-        self.assertEqual(task["entry"], "MaaPetit_AutoCookNext")
-        self.assertEqual(task["group"], ["experimental"])
+        task = next(item for item in tasks["task"] if item["name"] == "auto_cook")
+        self.assertNotIn("auto_cook_next", [item["name"] for item in tasks["task"]])  # merged into it
+        self.assertEqual(task["entry"], "MaaPetit_AutoCook")
+        self.assertEqual(task["group"], ["periodic"])
         pipeline = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
-        self.assertEqual(pipeline["MaaPetit_AutoCookNext"]["custom_action"], "maapetit.next.auto_cook")
+        self.assertEqual(pipeline["MaaPetit_AutoCook"]["custom_action"], "maapetit.next.auto_cook")
 
         def walk(name):
             yield name
@@ -889,40 +922,45 @@ class TaskWiringTest(unittest.TestCase):
                     yield from walk(child)
 
         names = [child for name in task["option"] for child in walk(name)]
-        self.assertTrue(all(name.startswith("AutoCookNext_") for name in names), names)
+        self.assertTrue(all(name.startswith("AutoCook_") for name in names), names)
         for name in names:  # every override goes to the refactored node only
             option = options[name]
             for case in option.get("cases", []) + [option]:
-                self.assertTrue(set(case.get("pipeline_override", {})) <= {"MaaPetit_AutoCookNext"}, name)
+                self.assertTrue(set(case.get("pipeline_override", {})) <= {"MaaPetit_AutoCook"}, name)
         # The list's own settings, as on the workbench tab, show only with a recipe list.
-        scope = {case["name"]: case.get("option", []) for case in options["AutoCookNext_Scope"]["cases"]}
-        self.assertEqual(scope, {"selected": ["AutoCookNext_SelectedPortions"],
-                                 "plan": ["AutoCookNext_Plan", "AutoCookNext_MaxStars", "AutoCookNext_Reserve"]})
-        stars = {case["name"]: case["pipeline_override"]["MaaPetit_AutoCookNext"]["custom_action_param"]["max_stars"]
-                 for case in options["AutoCookNext_MaxStars"]["cases"]}
-        self.assertEqual((stars, options["AutoCookNext_MaxStars"]["default_case"]), ({"1": 1, "2": 2, "3": 3}, "3"))
+        scope = {case["name"]: case.get("option", []) for case in options["AutoCook_Scope"]["cases"]}
+        self.assertEqual(scope, {"selected": ["AutoCook_MaxRounds"],
+                                 "plan": ["AutoCook_Plan", "AutoCook_MaxStars", "AutoCook_Reserve"]})
+        stars = {case["name"]: case["pipeline_override"]["MaaPetit_AutoCook"]["custom_action_param"]["max_stars"]
+                 for case in options["AutoCook_MaxStars"]["cases"]}
+        self.assertEqual((stars, options["AutoCook_MaxStars"]["default_case"]), ({"1": 1, "2": 2, "3": 3}, "3"))
         # The list and the reserve are edited like the workbench tab (pick, then enter numbers) and
         # saved as JSON text of the same shape the tab sends; the agent parses both the same way.
-        for name, field, kind, empty in (("AutoCookNext_Plan", "plan", "cooking_plan", "[]"),
-                                         ("AutoCookNext_Reserve", "reserve", "cooking_reserve", "{}")):
+        for name, field, kind, empty in (("AutoCook_Plan", "plan", "cooking_plan", "[]"),
+                                         ("AutoCook_Reserve", "reserve", "cooking_reserve", "{}")):
             with self.subTest(option=name):
                 field_def, = options[name]["inputs"]
                 self.assertEqual((field_def["name"], field_def["input_type"], field_def["default"],
                                   field_def["pipeline_type"]), (field, kind, empty, "string"))
                 self.assertNotIn("placeholder", field_def)
                 self.assertEqual(field_def["pattern_msg"], f"${'option.' + name}.error")
-                override = options[name]["pipeline_override"]["MaaPetit_AutoCookNext"]["custom_action_param"]
+                override = options[name]["pipeline_override"]["MaaPetit_AutoCook"]["custom_action_param"]
                 self.assertEqual(override, {field: "{" + field + "}"})
-        defaults = pipeline["MaaPetit_AutoCookNext"]["custom_action_param"]
+        defaults = pipeline["MaaPetit_AutoCook"]["custom_action_param"]
         self.assertEqual((defaults["max_stars"], defaults["reserve"], defaults["plan"]), (3, "", ""))
-        # The stable task keeps every option it had.
-        stable_task = next(item for item in tasks["task"] if item["name"] == "auto_cook")
-        self.assertEqual(stable_task["option"], ["AutoCook_MaxQuality", "AutoCook_MaxBatch", "AutoCook_MaxRounds",
-                                                 "AutoCook_MiracleFeastScreenshot"])
-        # Portions come from the recipe list (dish*N); the selected dish and dishes without a count
-        # cook until the ingredients run out, so the task flow has no separate portions option.
-        self.assertNotIn("AutoCookNext_Portions", options)
-        self.assertEqual(defaults["max_portions"], 0)
+        # Every option and choice of the released task is still there under its own name, so what
+        # users saved keeps its meaning.
+        released = {"AutoCook_MaxQuality": ["white", "blue", "purple", "gold"], "AutoCook_MaxBatch": ["Yes", "No"],
+                    "AutoCook_MaxRounds": ["unlimited", "5", "10", "20", "50", "custom"],
+                    "AutoCook_MiracleFeastScreenshot": ["Yes", "No"], "AutoCook_MiracleFeastScreenshotMaskUid": ["Yes", "No"]}
+        for name, cases in released.items():
+            self.assertIn(name, names)
+            self.assertLessEqual(set(cases), {case["name"] for case in options[name]["cases"]}, name)
+        self.assertIn("AutoCook_CustomRounds", names)
+        self.assertIn("AutoCook_MiracleFeastScreenshotDir", names)
+        self.assertEqual((options["AutoCook_Scope"]["default_case"], options["AutoCook_MaxRounds"]["default_case"]),
+                         ("selected", "unlimited"))
+        self.assertEqual((defaults["max_rounds"], defaults["max_portions"]), (0, 0))
 
         keys = set(re.findall(r'"\$([^"]+)"', json.dumps([task] + [options[name] for name in names], ensure_ascii=False)))
         for locale in ("zh_cn", "zh_tw", "en_us"):
@@ -930,27 +968,31 @@ class TaskWiringTest(unittest.TestCase):
             self.assertEqual(sorted(key for key in keys if key not in text), [], locale)
 
     def test_the_selected_dish_takes_its_own_portion_count(self):
-        """做菜份数 shows only with the selected dish, so it never meets the list's own counts. It
-        is a new name: the removed task-wide AutoCookNext_Portions and _CustomPortions stay gone."""
+        """做菜份数 is one way to set 制作上限, which shows only with the selected dish: it never
+        meets a round limit or the list's own counts."""
         tasks = json.loads((ROOT / "tasks" / "Cooking.json").read_text(encoding="utf-8"))
         options = tasks["option"]
-        option = options["AutoCookNext_SelectedPortions"]
-        self.assertNotIn("AutoCookNext_Portions", options)
-        self.assertNotIn("AutoCookNext_CustomPortions", options)
-        task = next(item for item in tasks["task"] if item["name"] == "auto_cook_next")
-        self.assertNotIn("AutoCookNext_SelectedPortions", task["option"])
-        scope = {case["name"]: case.get("option", []) for case in options["AutoCookNext_Scope"]["cases"]}
-        self.assertEqual([name for name, shown in scope.items() if "AutoCookNext_SelectedPortions" in shown],
-                         ["selected"])
+        option = options["AutoCook_SelectedPortions"]
+        task = next(item for item in tasks["task"] if item["name"] == "auto_cook")
+        self.assertNotIn("AutoCook_MaxRounds", task["option"])
+        scope = {case["name"]: case.get("option", []) for case in options["AutoCook_Scope"]["cases"]}
+        self.assertEqual([name for name, shown in scope.items() if "AutoCook_MaxRounds" in shown], ["selected"])
+        limits = {case["name"]: case for case in options["AutoCook_MaxRounds"]["cases"]}
+        self.assertEqual([name for name, case in limits.items() if "AutoCook_SelectedPortions" in case.get("option", [])],
+                         ["portions"])
+        self.assertEqual(limits["portions"]["pipeline_override"]["MaaPetit_AutoCook"]["custom_action_param"],
+                         {"max_rounds": 0})
         field, = option["inputs"]
         self.assertEqual((option["type"], field["name"], field["default"], field["pipeline_type"]),
-                         ("input", "portions", "0", "int"))
-        for value in ("0", "1", "7", "999"):
+                         ("input", "portions", "5", "int"))
+        for value in ("1", "7", "999"):
             self.assertIsNotNone(re.fullmatch(field["verify"], value), value)
-        for value in ("", "00", "01", "1000", "-1", "1.5", "x"):
+        for value in ("", "0", "01", "1000", "-1", "1.5", "x"):
             self.assertIsNone(re.fullmatch(field["verify"], value), value)
-        self.assertEqual(option["pipeline_override"], {"MaaPetit_AutoCookNext": {"custom_action_param": {
+        self.assertEqual(option["pipeline_override"], {"MaaPetit_AutoCook": {"custom_action_param": {
             "max_portions": "{portions}"}}})
+        # Emptied, it must not go on with the default count.
+        self.assertEqual((option["min_filled"], option["min_filled_msg"]), (1, field["pattern_msg"]))
         self.assertEqual(settings_from({"plan": "", "max_portions": 7}).max_portions, 7)
         self.assertEqual(settings_from({"plan": ""}).max_portions, 0)
         keys = set(re.findall(r'"\$([^"]+)"', json.dumps(option, ensure_ascii=False)))
@@ -1958,14 +2000,14 @@ class OptionValueTest(unittest.TestCase):
         pipeline = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
         values = {"plan": json.dumps(plan, ensure_ascii=False),
                   "reserve": json.dumps({self.ids["鲑鱼"]: {"stars": [1], "keep": {"1": 4, "2": 0}}})}
-        params = dict(pipeline["MaaPetit_AutoCookNext"]["custom_action_param"])
-        scope = next(case for case in tasks["option"]["AutoCookNext_Scope"]["cases"] if case["name"] == "plan")
-        params.update(scope["pipeline_override"]["MaaPetit_AutoCookNext"]["custom_action_param"])
+        params = dict(pipeline["MaaPetit_AutoCook"]["custom_action_param"])
+        scope = next(case for case in tasks["option"]["AutoCook_Scope"]["cases"] if case["name"] == "plan")
+        params.update(scope["pipeline_override"]["MaaPetit_AutoCook"]["custom_action_param"])
         for name in scope["option"]:
             option = tasks["option"][name]
             override = (option.get("pipeline_override") or next(
                 case for case in option["cases"] if case["name"] == option["default_case"])["pipeline_override"])
-            for key, value in override["MaaPetit_AutoCookNext"]["custom_action_param"].items():
+            for key, value in override["MaaPetit_AutoCook"]["custom_action_param"].items():
                 params[key] = values[key] if value == "{" + key + "}" else value
         return params
 
@@ -2562,6 +2604,13 @@ class BadValueTest(unittest.TestCase):
                 self.assertEqual((done, single, planned), (False, False, False))
                 self.assertTrue(any(name in text and "不是 0 或正整数" in text for text in logs), logs)
                 self.assertIn("任务选项里有不合法的数量或星级，没有做菜。请在任务选项里改正后重新运行。", logs)
+
+    def test_too_many_portions_for_the_selected_dish_do_nothing(self):
+        """A scheduled run hands over the saved count unchecked (review of #1459)."""
+        done, single, planned, logs = self.run_task({"plan": "", "max_portions": 1000})
+        self.assertEqual((done, single, planned), (False, False, False))
+        self.assertIn("份数「1000」超过了 999", logs)
+        self.assertTrue(self.run_task({"plan": "", "max_portions": 999})[0])
 
     def test_a_wrong_reserve_per_star_level_names_the_ingredient_and_does_nothing(self):
         fish = self.salmon

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Layers } from 'lucide-react';
+import { Check, ChevronDown, Layers } from 'lucide-react';
 import { matchesHandbookQuery } from '@/utils/handbook';
 import { SearchInput } from './ui/SearchInput';
 import { useDropdownPosition } from './ui/SelectDropdown';
@@ -13,6 +13,12 @@ export interface SlotIngredientOption {
   name: string;
   /** 范围内能用的个数；没有库存记录时不给 */
   stock?: number;
+  /** 右侧的说明，如售价 */
+  note?: string;
+  /** 也能搜到它的中文名（界面不是中文时） */
+  alias?: string;
+  /** 特优、顶级食材的标记 */
+  quality?: 'purple' | 'gold';
 }
 
 /** 能放进这一格的食材组：count 是其中能放的种数 */
@@ -36,6 +42,25 @@ export interface CookingSlotIngredientsProps {
   ariaLabel: string;
   onChange: (ids: string[]) => void;
   disabled?: boolean;
+  /** 只选一种，选完就关 */
+  single?: boolean;
+}
+
+/** 「紫」「金」小标记：食材的品质，或这一格最低要什么品质 */
+export function SlotQualityTag({ quality }: { quality: 'purple' | 'gold' }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      className={clsx(
+        'shrink-0 rounded px-1 py-0.5 text-micro font-bold leading-none',
+        quality === 'gold'
+          ? 'bg-amber-500/25 text-amber-700 dark:text-amber-300'
+          : 'bg-purple-500/20 text-purple-700 dark:text-purple-300',
+      )}
+    >
+      {t(quality === 'gold' ? 'cookingWorkbench.goldShort' : 'cookingWorkbench.purpleShort')}
+    </span>
+  );
 }
 
 /** 可选的食材不少于这么多种时才放搜索框 */
@@ -45,6 +70,7 @@ const SEARCH_FROM = 9;
  * 清单里一格用什么食材：不选就是默认（游戏自动放，或自动选最便宜的），可以勾一种或几种，
  * 也可以勾食材组（排在最上面），两样可以一起勾。
  * 勾选时菜单不关，方便接着勾；勾了几种时智能体一种用完换下一种，所以不分先后。
+ * `single` 时只选一种（售价试算用）。
  */
 export function CookingSlotIngredients({
   value,
@@ -55,6 +81,7 @@ export function CookingSlotIngredients({
   ariaLabel,
   onChange,
   disabled = false,
+  single = false,
 }: CookingSlotIngredientsProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -110,8 +137,13 @@ export function CookingSlotIngredients({
         : pickedGroups.length === 1 && picked.length === 0
           ? [pickedGroups[0].name, t('cookingWorkbench.groupKinds', { count }), stock].filter((part) => part !== undefined).join(' · ')
           : many;
-  const shown = options.filter((option) => matchesHandbookQuery(query, option.name));
+  const shown = options.filter((option) => matchesHandbookQuery(query, option.name, option.alias));
   const shownGroups = groups.filter((group) => matchesHandbookQuery(query, group.name));
+  const choose = (ids: string[]) => {
+    onChange(ids);
+    close();
+    triggerRef.current?.focus();
+  };
   const toggle = (id: string) => onChange(chosen.has(id) ? value.filter((other) => other !== id) : [...value, id]);
   const heading = 'px-2.5 pb-0.5 pt-1.5 text-caption font-semibold text-text-muted';
   const row = 'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-bg-hover';
@@ -142,17 +174,13 @@ export function CookingSlotIngredients({
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
-        {!query.trim() && (
+        {!single && !query.trim() && (
           <button
             type="button"
             className={clsx(row, value.length === 0 && 'mp-btn-selected')}
             aria-pressed={value.length === 0}
             data-slot-ingredient=""
-            onClick={() => {
-              onChange([]);
-              close();
-              triggerRef.current?.focus();
-            }}
+            onClick={() => choose([])}
           >
             {autoLabel}
           </button>
@@ -191,15 +219,20 @@ export function CookingSlotIngredients({
             <button
               key={option.id}
               type="button"
-              role="checkbox"
+              role={single ? 'radio' : 'checkbox'}
               aria-checked={active}
               data-slot-ingredient={option.id}
-              className={row}
-              onClick={() => toggle(option.id)}
+              className={clsx(row, single && active && 'mp-btn-selected')}
+              onClick={() => (single ? choose([option.id]) : toggle(option.id))}
             >
-              <CheckboxMark state={active ? 'on' : 'off'} />
-              <span className="min-w-0 flex-1 truncate text-text-primary">{option.name}</span>
+              {!single && <CheckboxMark state={active ? 'on' : 'off'} />}
+              <span className="flex min-w-0 flex-1 items-center gap-1 text-text-primary">
+                <span className="truncate">{option.name}</span>
+                {option.quality && <SlotQualityTag quality={option.quality} />}
+              </span>
               {option.stock !== undefined && <span className="shrink-0 tabular-nums text-text-muted">{option.stock}</span>}
+              {option.note && <span className="shrink-0 tabular-nums text-text-muted">{option.note}</span>}
+              {single && active && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
             </button>
           );
         })}
@@ -207,9 +240,11 @@ export function CookingSlotIngredients({
           <p className="px-2.5 py-3 text-center text-xs text-text-muted">{t('cookingWorkbench.slotPickerEmpty')}</p>
         )}
       </div>
-      <p className="shrink-0 border-t border-border/70 px-2.5 py-1.5 text-caption text-text-muted">
-        {t('cookingWorkbench.autoCookMaterialManyHint')}
-      </p>
+      {!single && (
+        <p className="shrink-0 border-t border-border/70 px-2.5 py-1.5 text-caption text-text-muted">
+          {t('cookingWorkbench.autoCookMaterialManyHint')}
+        </p>
+      )}
     </div>
   );
 

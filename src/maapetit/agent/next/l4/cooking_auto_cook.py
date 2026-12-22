@@ -1,10 +1,10 @@
-"""自动做菜（重构版）: cook the selected dish, or a plan of dishes, at the stove.
+"""自动做菜: cook the selected dish, or a plan of dishes, at the stove.
 
-Without a plan this is the stable 自动做菜 (#837) on the new layers: the same quality cap,
-batch maximising, high-quality modal handling, stop reasons and, as there since #910, a round
-counted when the menu is back. A missed skip badge gets one Esc (#687, see ``l3.cooking_stove``).
-Counts are portions, not rounds: where the stable task takes a custom round count (#912), a
-plan entry here takes 1 to 999 portions.
+Without a plan this does what the old 自动做菜 (``action/cooking.py``, #837) did, on the new
+layers: the same quality cap, batch maximising, round limit (#912), high-quality modal handling,
+stop reasons and, as there since #910, a round counted when the menu is back. A missed skip badge
+gets one Esc (#687, see ``l3.cooking_stove``). The selected dish may be limited by portions
+instead of rounds; a plan entry always counts portions, 1 to 999.
 
 Targets are portions (份): each round is set to at most 5 on the batch bar and the last
 round to what is left, so 12 portions cook as 5 + 5 + 2.
@@ -64,7 +64,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, partial
 import json
 from pathlib import Path
 import re
@@ -668,21 +668,23 @@ class Settings:
     screenshots: Path | None
     mask_uid: bool
     max_stars: int = 3  # 1 to 3: highest stars of chosen ingredients; 3 means no limit
+    max_rounds: int = 0  # rounds of the selected dish, however many portions each makes; 0 means no limit
 
 
 def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Callable[[CookRun], None],
           *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
           bar_expected: bool | None = None, account: Account | None = None,
-          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False) -> CookRun:
+          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
     record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
     ``StoveMacros.cook``."""
+    cook = partial(stove.cook, max_rounds=rounds, max_portions=portions, max_quality=settings.max_quality,
+                   max_stars=settings.max_stars, auto_max=settings.auto_max,
+                   stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
+                   mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
+                   bar_expected=bar_expected, rotate=rotate)
     if account is None:
-        return stove.cook(max_portions=portions, max_quality=settings.max_quality, max_stars=settings.max_stars,
-                          auto_max=settings.auto_max,
-                          stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
-                          mask_uid=settings.mask_uid, progress=progress, wait_for_menu=wait_for_menu,
-                          choices=choices, bar_expected=bar_expected, rotate=rotate)
+        return cook(progress=progress)
     noted = [0]
     total: dict[str, int] = {}
 
@@ -695,12 +697,7 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
         progress(run)
 
     try:
-        return stove.cook(max_portions=portions, max_quality=settings.max_quality, max_stars=settings.max_stars,
-                          auto_max=settings.auto_max,
-                          stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
-                          mask_uid=settings.mask_uid, progress=tracked, wait_for_menu=wait_for_menu,
-                          choices=choices, bar_expected=bar_expected, slot_names=slot_names, track_use=True,
-                          rotate=rotate)
+        return cook(progress=tracked, slot_names=slot_names, track_use=True)
     finally:
         if total:
             stove.log("库存记录已扣掉这道菜用掉的：" + "、".join(f"{name} {units} 个" for name, units in total.items())
@@ -722,24 +719,29 @@ def bar_expected(proficiency: int | None, *, unlocked_now: bool = False) -> bool
 
 def run_single(stove: StoveMacros, show: Callable[..., None], settings: Settings,
                account: Account | None = None) -> CookRun:
-    """The dish already selected at the stove, as the stable task does. With ``max_portions``
-    (the task option 做菜份数, 0 by default) it cooks that many in rounds of up to 5, the last set
-    to what is left, 1 a round while the dish has no batch control; 0 cooks until the
-    ingredients run out, the batch maxed or kept as the game shows it."""
+    """The dish already selected at the stove. The option 制作上限 sets how much: ``max_portions``
+    cooks that many in rounds of up to 5, the last set to what is left, 1 a round while the dish has
+    no batch control; ``max_rounds`` presses 开始烹饪 that often, whatever each round makes; with
+    neither it cooks until the ingredients run out. Without a portion count the batch is maxed or
+    kept as the game shows it."""
+    rounds = 0 if settings.max_portions else settings.max_rounds
     if settings.max_portions:
         limit = f"做 {settings.max_portions} 份"
         batch = "每轮按剩下的份数调量，最多 5 份，没有数量条时每轮 1 份"
     else:
-        limit = "不限份数"
+        limit = f"最多 {rounds} 轮" if rounds else "不限份数"
         batch = "每轮自动拉满数量" if settings.auto_max else "保持当前数量"
-    stove.log(f"自动做菜（重构版）已启动（{limit}；{batch}；{QUALITY_DESC.get(settings.max_quality, '')}）。")
+    stove.log(f"自动做菜已启动（{limit}；{batch}；{QUALITY_DESC.get(settings.max_quality, '')}）。")
     show("自动做菜 · 当前选中的菜")
     return _cook(stove, settings, settings.max_portions,
-                 lambda run: show(f"自动做菜 · 当前选中的菜\n{_done(run, settings.max_portions)}"), account=account)
+                 lambda run: show(f"自动做菜 · 当前选中的菜\n{_done(run, settings.max_portions, rounds)}"),
+                 account=account, rounds=rounds)
 
 
-def _done(run: CookRun, target: int) -> str:
-    return f"已做 {run.portions}/{target} 份（{run.rounds} 轮）" if target else f"已完成 {run.rounds} 轮"
+def _done(run: CookRun, target: int, rounds: int = 0) -> str:
+    if target:
+        return f"已做 {run.portions}/{target} 份（{run.rounds} 轮）"
+    return f"已完成 {run.rounds}/{rounds} 轮" if rounds else f"已完成 {run.rounds} 轮"
 
 
 @dataclass
@@ -1074,8 +1076,8 @@ def log_reserve(log: Callable[[str], None], keep: Mapping[str, Reserve], plan: S
 
 
 def settings_from(params: Mapping[str, Any], errors: list[str] | None = None) -> Settings:
-    """The task's settings. A portion count that is there but not a whole number of 0 or more is
-    named in ``errors`` (and taken as 0 when the caller does not ask)."""
+    """The task's settings. A count of portions or rounds that is there but not a whole number of 0
+    or more, or too many portions, is named in ``errors`` (and taken as 0 when the caller does not ask)."""
     from maapetit.agent.cooking_vision import DEFAULT_COOK_MAX_QUALITY, normalize_cook_max_quality
 
     screenshots = None
@@ -1092,15 +1094,24 @@ def settings_from(params: Mapping[str, Any], errors: list[str] | None = None) ->
         except (ValueError, RuntimeError):
             screenshots = None
     max_portions = _portions(params.get("max_portions"), 0)
+    if errors is not None and (_count(params.get("max_portions")) or 0) > MAX_PORTIONS:
+        # Not taken as the most there may be: a scheduled run has no form that checks it first.
+        errors.append(f"份数「{params.get('max_portions')}」超过了 {MAX_PORTIONS}")
     if max_portions is None:
         if errors is not None:
             errors.append(f"份数「{params.get('max_portions')}」不是 0 或正整数")
         max_portions = 0
+    max_rounds = _portions(params.get("max_rounds"), 0)
+    if max_rounds is None:
+        if errors is not None:
+            errors.append(f"轮数「{params.get('max_rounds')}」不是 0 或正整数")
+        max_rounds = 0
     return Settings(
         max_portions=max_portions,
         max_quality=normalize_cook_max_quality(params.get("max_quality", DEFAULT_COOK_MAX_QUALITY)),
         auto_max=params.get("auto_max_batch") is not False,
         max_stars=_stars(params.get("max_stars")),
+        max_rounds=max_rounds,
         stop_when_daily_full=params.get("stop_when_daily_full") is True,
         screenshots=screenshots,
         mask_uid=params.get("miracle_feast_screenshot_mask_uid") is not False,
@@ -1490,13 +1501,14 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any],
                                 hq_confirms=run.hq_confirms, esc_presses=run.esc_presses,
                                 quantity_clicks=run.quantity_clicks, escape_fallbacks=run.escape_fallbacks,
                                 portions=run.portions, max_portions=settings.max_portions,
+                                max_rounds=settings.max_rounds,
                                 max_quality=settings.max_quality,
                                 auto_max_batch=settings.auto_max)
             return done
         if not stove.ready:
             stove.log("缺少自动做菜识别模板（resource/image/cooking/cook_*.png），任务无法启动。")
             return False
-        stove.log(f"自动做菜（重构版）按清单做 {len(plan)} 道菜"
+        stove.log(f"自动做菜按清单做 {len(plan)} 道菜"
                   f"（{QUALITY_DESC.get(settings.max_quality, '')}{_stars_desc(settings.max_stars)}）。")
         catalog = kitchen.catalog
         account = Account(catalog)

@@ -498,6 +498,7 @@ impl AppConfigState {
                         match parse_json(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
                                 let original = config.clone();
+                                crate::renamed_tasks::migrate(&mut config);
                                 if let Err(error) = self.seal_loaded(&mut config) {
                                     log::error!("Configuration unavailable: {error}");
                                     self.blocked = true;
@@ -508,7 +509,7 @@ impl AppConfigState {
                                         .map_err(|e| e.to_string())
                                         .and_then(|text| atomic_write_config(&config_path, &text))
                                     {
-                                        log::error!("Cannot persist credential migration: {error}");
+                                        log::error!("Cannot persist configuration migration: {error}");
                                         self.blocked = true;
                                     }
                                 }
@@ -607,6 +608,7 @@ impl AppConfigState {
                 }
             };
 
+            crate::renamed_tasks::migrate(&mut parsed);
             if let Err(error) = self.seal_loaded(&mut parsed) {
                 log::error!("Backup credentials unavailable: {error}");
                 self.blocked = true;
@@ -840,10 +842,11 @@ impl AppConfigState {
         if found.path.canonicalize()? != expected || !found.path.is_file() {
             return Err(PermissionDenied.into());
         }
-        let config: Value = parse_json_bytes(&read(expected)?)?;
+        let mut config: Value = parse_json_bytes(&read(expected)?)?;
         if !is_valid_mxu_config(&config) {
             return Err(InvalidData.into());
         }
+        crate::renamed_tasks::migrate(&mut config);
         Ok(config)
     }
 

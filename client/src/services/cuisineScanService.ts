@@ -118,8 +118,8 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
     done: 'cookingWorkbench.syncStationDone',
   },
   autoCook: {
-    taskName: 'auto_cook_next',
-    entry: 'MaaPetit_AutoCookNext',
+    taskName: 'auto_cook',
+    entry: 'MaaPetit_AutoCook',
     label: 'cookingWorkbench.autoCookStart',
     running: 'cookingWorkbench.autoCookRunning',
     done: 'cookingWorkbench.autoCookDone',
