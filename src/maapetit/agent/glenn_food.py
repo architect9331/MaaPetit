@@ -21,7 +21,7 @@ from maapetit.agent.glenn_sell_vision import (
     read_selected_quantity,
     slot_visual_signature,
 )
-from maapetit.agent.glenn_shop import safe_click
+from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.img_types import Frame
 
 

@@ -23,7 +23,7 @@ from maapetit.agent.fishing_stats import (
     is_multi_account_stats_enabled,
     load_today_fishing_record,
 )
-from maapetit.agent.glenn_shop import (
+from maapetit.agent.glenn_goods import (
     deselect_slot as _deselect_slot,
     is_supported_16x9_viewport as _is_supported_16x9_viewport,
     safe_click as _safe_click,
@@ -548,7 +548,7 @@ def run_glenn_auto_select_daily_fish(
     )
 
 
-@agent_action("maapetit.glenn_auto_select_daily_fish")
+@agent_action("maapetit.glen_auto_select_daily_fish")
 class GlennAutoSelectDailyFishAction(CustomAction):
     """Auto-select today's caught fish in Glenn's Goods without clicking the final sell button."""
 

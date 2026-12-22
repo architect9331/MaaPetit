@@ -16,6 +16,11 @@ export function isStartGameTaskName(taskName: string | undefined): boolean {
   );
 }
 
+/** 将历史配置中的启动游戏 pretask 伪任务名无感迁移为标准普通任务名 `start_game`。 */
+export function normalizeLegacyTaskName(taskName: string): string {
+  return isStartGameTaskName(taskName) ? START_GAME_TASK_NAME : taskName;
+}
+
 /** 提取启动游戏任务的超时配置（秒），异常或缺失时回退默认值 900。 */
 export function getStartGameTimeoutSeconds(task: SelectedTask): number {
   const opt = task.optionValues?.StartGameTimeout;

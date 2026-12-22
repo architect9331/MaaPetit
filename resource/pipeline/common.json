@@ -503,10 +503,10 @@
       "data_dir": ""
     }
   },
-  "MaaPetit_GlennAutoSelectDailyFish": {
+  "MaaPetit_GlenAutoSelectDailyFish": {
     "recognition": "DirectHit",
     "action": "Custom",
-    "custom_action": "maapetit.glenn_auto_select_daily_fish",
+    "custom_action": "maapetit.glen_auto_select_daily_fish",
     "custom_action_param": {
       "quota_mode": "today_quota",
       "exclude_undonated": true,

@@ -167,8 +167,8 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Scan Items at Glenn's Goods",
     },
     BuiltinTask {
-        key: "glenn_auto_select_daily_fish",
-        entry: "MaaPetit_GlennAutoSelectDailyFish",
+        key: "glen_auto_select_daily_fish",
+        entry: "MaaPetit_GlenAutoSelectDailyFish",
         zh: "格连自动勾选当日钓获鱼",
         en: "Select Today's Catch at Glenn's Goods",
     },

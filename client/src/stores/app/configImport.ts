@@ -21,9 +21,9 @@ import { isMxuSpecialTask, MXU_SPECIAL_TASKS } from '@/types/specialTasks';
 import { getPretaskItems, pretaskName, isPretaskName, getPretaskItem } from '@/types/pretasks';
 import {
   isStartGameTaskName,
+  normalizeLegacyTaskName,
   START_GAME_TASK_NAME,
 } from '@/utils/startGameTask';
-import { migrateSavedTask, normalizeLegacyTaskName } from '@/utils/taskMigration';
 import { loadExternalNotificationSettings } from '@/utils/notificationConfig';
 import { loggers } from '@/utils/logger';
 import { normalizeExplorationSettings } from '@/types/exploration';
@@ -91,7 +91,7 @@ export function prepareConfigImport(
   const previousInstances = new Map(currentState.instances.map(item => [item.id, item]));
 
   // 获取保存时的任务快照，用于判断哪些是真正新增的任务
-  const snapshotTaskNames = new Set((config.interfaceTaskSnapshot || []).map(normalizeLegacyTaskName));
+  const snapshotTaskNames = new Set(config.interfaceTaskSnapshot || []);
 
   // 检测新增任务（相比快照）并与已保存的 newTaskNames 合并
   const hadLegacyStartGame =
@@ -105,7 +105,7 @@ export function prepareConfigImport(
     snapshotTaskNames.add(START_GAME_TASK_NAME);
   }
 
-  const savedNewTaskNames = new Set((config.newTaskNames || []).map(normalizeLegacyTaskName));
+  const savedNewTaskNames = new Set(config.newTaskNames || []);
   const detectedNewTaskNames: string[] = [];
   if (pi) {
     pi.task.forEach((task) => {
@@ -132,7 +132,7 @@ export function prepareConfigImport(
     ? initializeAllOptionValues(pi.global_option, pi.option, { ...restoredGlobals })
     : restoredGlobals;
   function migrateFlow<T extends SavedInstance>(flow: T): T {
-    const normalized = { ...flow, tasks: flow.tasks.map(migrateSavedTask), schedulePolicies: normalizeSchedulePolicies(flow) };
+    const normalized = { ...flow, schedulePolicies: normalizeSchedulePolicies(flow) };
     const migrated = migrateSpotFlow(normalized, {
       projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
     });
@@ -151,9 +151,10 @@ export function prepareConfigImport(
       ? pi?.controller.find((c) => c.name === inst.controllerName)
       : pi?.controller[0];
     const normalizedTasks = inst.tasks.map((t) => {
+      const taskName = normalizeLegacyTaskName(t.taskName);
       const override = controller && t.enabledByController?.[controller.name];
       const enabled = typeof override === 'boolean' ? override : t.enabled;
-      return enabled === t.enabled ? t : { ...t, enabled };
+      return taskName === t.taskName && enabled === t.enabled ? t : { ...t, taskName, enabled };
     });
 
     // 任务 ID 只在当前自动流内唯一。复用 ID 换成其他任务时，也不能继承旧任务的单次运行或面板状态。
@@ -497,7 +498,7 @@ export function prepareConfigImport(
     recentlyClosed: (config.recentlyClosed || []).map(migrateFlow).map((rc) => ({
       ...rc,
       tasks: rc.tasks.map((t) => {
-        const { taskName } = t;
+        const taskName = normalizeLegacyTaskName(t.taskName);
         return isMxuSpecialTask(taskName)
           ? { ...t, taskName, optionValues: restoreMxuSwitches(taskName, t.optionValues) }
           : {
