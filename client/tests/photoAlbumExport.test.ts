@@ -1,6 +1,8 @@
+import { win32 } from 'node:path';
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { PhotoAlbumPage } from '@/components/PhotoAlbumPage';
@@ -14,11 +16,23 @@ import {
 } from '@/services/photoAlbumService';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
-vi.mock('@/utils/paths', () => ({ isTauri: () => true }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: () => false }));
+vi.mock('@/utils/paths', () => ({ isTauri: () => true, getDataPath: async () => 'C:/Data' }));
+vi.mock('@tauri-apps/api/path', () => ({ resolve: win32.resolve }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: Object.assign(() => null, {
+    getState: () => ({ instances: [], getActiveInstance: () => null }),
+  }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
-vi.mock('@/services/photoAlbumService', () => ({
+vi.mock('@/services/photoAlbumService', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/photoAlbumService')>(),
   loadSavedPhotoAlbumPrefs: () => ({
+    source: 'game',
+    fishingFolder: '',
+    feastFolder: '',
+    customDir: '',
+    feastCustomDir: '',
     gameDir: 'C:/Game',
     exportDir: '',
     quality: 'original',
@@ -33,6 +47,10 @@ vi.mock('@/services/photoAlbumService', () => ({
       photoCount: 2,
       entries: ['a', 'b'].map((id) => ({ id, timestampMs: null, cacheFile: id + '.cache' })),
     }],
+  }),
+  scanScreenshotAlbum: async (directory: string) => ({
+    uid: null, directory,
+    entries: [{ id: 'fish.png', imageFile: 'fish.png', timestampMs: null, cacheFile: null, upFile: null, tnFile: null }],
   }),
   loadPhotoPreviewUrl: async () => null,
   getDefaultExportDir: vi.fn(),
@@ -342,6 +360,74 @@ describe('photo album export ownership (#1368)', () => {
     await act(async () => next.resolve(result));
     expect(album.lastExportResult).toEqual(result);
     expect(album.exportProgress).toBeNull();
+    expect(album.exporting).toBe(false);
+  });
+});
+
+describe('screenshot folder and export ownership', () => {
+  beforeEach(async () => {
+    await renderAlbum(true);
+    await act(async () => album.changeSource('fishing'));
+    expect(album.activeFolder?.uid).toBeNull();
+  });
+
+  it('keeps source selection exclusive and exports the selected folder afterwards', async () => {
+    const fishDir = win32.resolve('D:/Fish');
+    const picker = Promise.withResolvers<string>();
+    vi.mocked(pickAlbumDirectory).mockReturnValueOnce(picker.promise);
+    await act(async () => {
+      void album.pickSourceDir();
+      void album.pickSourceDir();
+      void album.handlePickExportDir();
+      void exportAll();
+    });
+    expect(pickAlbumDirectory).toHaveBeenCalledOnce();
+    expect(exportLocalPhotos).not.toHaveBeenCalled();
+    expect(album.exportProgress).toBeNull();
+    await act(async () => picker.resolve(fishDir));
+    expect(album.activeFolder?.directory).toBe(fishDir);
+    vi.mocked(getDefaultExportDir).mockResolvedValueOnce(result.targetDir);
+    await act(exportAll);
+    expect(exportLocalPhotos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      uid: null, uidDir: fishDir, screenshotDirs: expect.arrayContaining([fishDir]),
+    }));
+  });
+
+  it('discards a pending source picker when the page closes', async () => {
+    const picker = Promise.withResolvers<string>();
+    vi.mocked(pickAlbumDirectory).mockReturnValueOnce(picker.promise);
+    await act(async () => { void album.pickSourceDir(); });
+    await renderAlbum(false);
+    await renderAlbum(true);
+    await act(async () => picker.resolve('D:/Old'));
+    expect(album.exporting).toBe(false);
+    expect(savePhotoAlbumPref).not.toHaveBeenCalledWith('customDir', 'D:/Old');
+    expect(album.currentFolder?.key).toBe('default');
+  });
+
+  it('rejects the active screenshot directory before saving a new export preference', async () => {
+    const directory = album.activeFolder!.directory;
+    vi.mocked(pickAlbumDirectory).mockResolvedValueOnce(win32.join(directory, 'copies'));
+    await act(exportAll);
+    expect(toast.error).toHaveBeenCalledWith(i18n.t('photoAlbum.errorExportInsideGameDir'));
+    expect(exportLocalPhotos).not.toHaveBeenCalled();
+    expect(savePhotoAlbumPref).not.toHaveBeenCalledWith('exportDir', expect.anything());
+  });
+
+  it.each(['picker', 'export'])('ignores late native validation after leaving during %s', async (action) => {
+    const validation = Promise.withResolvers<void>();
+    vi.mocked(invoke).mockReturnValueOnce(validation.promise);
+    vi.mocked(pickAlbumDirectory).mockResolvedValueOnce('D:/Old');
+    await act(async () => {
+      if (action === 'picker') void album.handlePickExportDir();
+      else void exportAll();
+    });
+    expect(invoke).toHaveBeenCalledWith('check_album_destination', expect.objectContaining({ directory: 'D:/Old' }));
+    await renderAlbum(false);
+    await renderAlbum(true);
+    await act(async () => validation.resolve());
+    expect(exportLocalPhotos).not.toHaveBeenCalled();
+    expect(savePhotoAlbumPref).not.toHaveBeenCalledWith('exportDir', 'D:/Old');
     expect(album.exporting).toBe(false);
   });
 });

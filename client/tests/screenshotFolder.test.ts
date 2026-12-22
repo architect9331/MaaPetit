@@ -7,19 +7,27 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { FileInput } from '@/components/FormControls';
 import { openScreenshotFolder, screenshotDirectories } from '@/utils/screenshotFolder';
 
-const mock = vi.hoisted(() => ({ desktop: true, windows: false, mkdir: vi.fn(), open: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => mock.desktop, invoke: async () => mock.windows ? 'C:\\app' : '/app' }));
+const mock = vi.hoisted(() => ({ desktop: true, windows: false, unavailable: false, mkdir: vi.fn(), open: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => mock.desktop }));
 vi.mock('@tauri-apps/api/path', () => ({
   homeDir: async () => mock.windows ? 'C:\\Users\\test' : '/home/test',
+  isAbsolute: (path: string) => (mock.windows ? win32 : posix).isAbsolute(path),
   resolve: (...parts: string[]) => (mock.windows ? win32 : posix).resolve(...parts),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ mkdir: mock.mkdir }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
-vi.mock('@/utils/paths', () => ({ openDirectory: mock.open }));
+vi.mock('@/utils/paths', () => ({
+  openDirectory: mock.open,
+  getDataPath: async () => {
+    if (mock.unavailable) return '.';
+    return mock.windows ? 'C:\\app' : '/app';
+  },
+}));
 
 beforeEach(() => {
   mock.desktop = true;
   mock.windows = false;
+  mock.unavailable = false;
   vi.clearAllMocks();
 });
 
@@ -84,4 +92,12 @@ it('keeps Open available while editing and browsing are disabled', () => {
   const open = buttons.find(tag => tag.includes(`aria-label="${i18n.t('silentUpdate.openDirectory')}"`));
   expect(open).toBeDefined();
   expect(open).not.toContain(' disabled=');
+});
+
+it('does not create a relative directory when the desktop data path is unavailable', async () => {
+  mock.unavailable = true;
+  await expect(openScreenshotFolder('', 'config/fishing_screenshots')).rejects.toThrow('PHOTO_ALBUM_FOLDER_UNAVAILABLE');
+  expect(mock.mkdir).not.toHaveBeenCalled();
+  await openScreenshotFolder('/photos', 'unused');
+  expect(mock.open).toHaveBeenCalledWith('/photos');
 });
