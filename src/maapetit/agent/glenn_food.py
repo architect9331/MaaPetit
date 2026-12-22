@@ -679,28 +679,33 @@ def title_line(frame: Frame) -> Frame | None:
     return np.hstack(lines)
 
 
-def fast_label(rt: ShopView, frame: Frame, names: dict[str, str]) -> tuple[str, int] | None:
-    def line(crop: Frame) -> str:
-        hits = recognize_line(rt.context, crop)
-        return hits[0][0] if len(hits) == 1 and hits[0][1] >= 0.95 else ""
-
-    title = title_line(frame)
-    if title is None:
-        return None
-    name = names.get(normalize(line(title)))
-    if not name:
-        return None
-    try:
-        return name, read_stamina(line(frame[282:311, 646:818].copy()))
-    except Unreadable:
-        return None
+def confident_line(rt: ShopView, crop: Frame) -> str:
+    hits = recognize_line(rt.context, crop)
+    return hits[0][0] if len(hits) == 1 and hits[0][1] >= 0.95 else ""
 
 
 def read_label(
     rt: ShopView, frame: Frame, names: dict[str, str], opening: bool
 ) -> tuple[str, int] | None:
-    if not opening and (label_pair := fast_label(rt, frame, names)) is not None:
-        return label_pair
+    def detect_title(source: Frame) -> str:
+        hits = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
+        return normalize("".join(hit.text for hit in hits))
+
+    detected = None
+    if not opening and (title := title_line(frame)) is not None:
+        key = normalize(confident_line(rt, title))
+        if name := names.get(key):
+            try:
+                return name, read_stamina(confident_line(rt, frame[282:311, 646:818].copy()))
+            except Unreadable:
+                pass
+        elif key:
+            # Ingredients share the Food filter. Skip strength detection only
+            # when a separate pass over the entire title agrees on the name.
+            detected = detect_title(frame)
+            if detected == key:
+                return None
+
     hits = sorted(
         rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
     )
@@ -709,9 +714,9 @@ def read_label(
     if not name:
         # Short Chinese titles can merge with the divider in the larger crop.
         # The first title can still be sliding when the panel becomes legible.
-        source = rt.capture() if opening else frame
-        title = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
-        name = names.get(normalize("".join(hit.text for hit in title)))
+        if detected is None:
+            detected = detect_title(rt.capture() if opening else frame)
+        name = names.get(detected)
         if not name:
             return None
     stamina = read_stamina(" ".join(h.text for h in hits))
