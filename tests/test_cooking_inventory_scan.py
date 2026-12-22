@@ -12,7 +12,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from maapetit.agent import cuisine_record
+from maapetit.agent import file_io
 from maapetit.agent.backpack_record import INGREDIENTS, backpack_path, read_backpack, write_section
 from maapetit.agent.cuisine_record import (
     Collected,
@@ -29,6 +29,7 @@ from maapetit.agent.cuisine_record import (
 )
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.next.l1 import STALE, Command, Observation, Sent, TextHit
+from tests._fake_msvcrt import FakeMsvcrt
 from maapetit.agent.next.l1.overlay import MAX_PICTURES, _thumbnails, guarded
 from maapetit.agent.next.l2 import Cell, CookingInventoryVision, DetectionFailed, PageCells, RankMatcher
 from maapetit.agent.next.l2.cooking_inventory import (
@@ -411,23 +412,6 @@ class RecordTest(unittest.TestCase):
         self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
 
-class FakeMsvcrt:
-    """``msvcrt.locking`` as Windows does it, next to a client that may hold the lock: each call
-    is recorded with the file position and size it saw. A held lock makes ``LK_LOCK`` give up
-    (after its 10 tries) with ``OSError``; the real Rust lock would also refuse any write."""
-
-    LK_UNLCK, LK_LOCK, LK_NBLCK, LK_RLCK, LK_NBRLCK = range(5)
-
-    def __init__(self, *, held=False):
-        self.held = held
-        self.calls = []
-
-    def locking(self, fd, mode, nbytes):
-        self.calls.append((mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR), os.fstat(fd).st_size))
-        if mode == self.LK_LOCK and self.held:
-            raise OSError(36, "Resource deadlock avoided")
-
-
 class StoreLockTest(unittest.TestCase):
     """The lock order on Windows, with ``msvcrt`` simulated (Linux cannot take a Windows lock)."""
 
@@ -440,7 +424,7 @@ class StoreLockTest(unittest.TestCase):
         self.dir.cleanup()
 
     def write(self, fake):
-        with patch.object(cuisine_record, "_WINDOWS", True), patch.dict(sys.modules, {"msvcrt": fake}):
+        with patch.object(file_io, "_WINDOWS", True), patch.dict(sys.modules, {"msvcrt": fake}):
             return replace_inventory("CN:123456789", {"41002": [1]}, root=self.root)
 
     def test_byte_zero_is_locked_before_the_file_is_touched(self):
