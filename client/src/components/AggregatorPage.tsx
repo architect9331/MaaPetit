@@ -50,9 +50,8 @@ import {
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
-import { QuantityControl, ReminderBadge, ShoppingList } from './aggregator/ShoppingList';
+import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
-import { ShoppingReminderDialog } from './aggregator/ShoppingReminderDialog';
 import {
   AGGREGATOR_ITEM_SUBSCRIPTIONS_UPDATED,
   loadAggregatorItemSubscriptions,
@@ -77,7 +76,7 @@ import {
   type StarVisitState,
 } from '@/services/starVisitService';
 
-type Overlay = { type: 'reminder'; name: string } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
+type Overlay = { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'shoppingList' | 'priceSubscriptions';
 const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 text-xs font-semibold hover:bg-[var(--mp-accent-soft)] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
@@ -227,10 +226,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
-  const addingReminder = overlay?.type === 'reminder';
   const [shoppingList, setShoppingList] = useState(loadShoppingList), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
-    if (!isDesktopRuntime || (!addingReminder && activePanel !== 'shoppingList' && activePanel !== 'priceSubscriptions')) return;
+    if (!isDesktopRuntime || (activePanel !== 'shoppingList' && activePanel !== 'priceSubscriptions')) return;
     let active = true;
     setNotificationConfigured(null);
     void flushSaveConfigAsync().then(async () => {
@@ -240,10 +238,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       () => { if (active) setNotificationConfigured(false); },
     );
     return () => { active = false; };
-  }, [addingReminder, activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
+  }, [activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
   const [subscriptions, setSubscriptions] = useState(loadAggregatorItemSubscriptions);
   const [remindersOpen, setRemindersOpen] = useState(false);
-  const pendingReminders = subscriptions.filter(item => !item.sentAt).length;
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
@@ -892,6 +889,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   );
   const sourceLabel = t(`settings.aggregatorSource.short.${aggregatorSource}`);
   const accountMenuItems: ActionMenuItem[] = [
+    ...(isDesktopRuntime && activePanel === 'shoppingList' ? [{
+      label: t('aggregator.subscriptions.title'),
+      icon: <BellRing className="size-4" />,
+      onSelect: () => setRemindersOpen(true),
+    }] : []),
     ...(market.canPost
       ? [
           {
@@ -955,18 +957,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             icon={<UserRound className="size-4" />}
             items={accountMenuItems}
           />
-          {activePanel === 'shoppingList' && isDesktopRuntime ? (
-            <>
-              <Button iconOnly className="relative" icon={<BellRing size={16} className={remindersOpen ? 'text-accent' : ''} />}
-                trailing={<ReminderBadge count={pendingReminders} />}
-                aria-expanded={remindersOpen} aria-controls={remindersOpen ? 'shopping-reminders' : undefined}
-                ariaLabel={t('aggregator.subscriptions.title') + ' (' + pendingReminders + ')'}
-                tooltip={t('aggregator.subscriptions.title')} onClick={() => setRemindersOpen(open => !open)} />
-              <Button variant="primary" iconOnly icon={<Plus size={16} />}
-                ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')}
-                onClick={() => setOverlay({ type: 'reminder', name: '' })} />
-            </>
-          ) : (
+          {activePanel !== 'shoppingList' && (
             <Button
               variant="primary"
               icon={publishIcon}
@@ -989,7 +980,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
           panelOpen={remindersOpen && isDesktopRuntime} closePanel={() => setRemindersOpen(false)}
           onSaveReminders={saveSubscriptions}
-          onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
+          onReminder={isDesktopRuntime ? () => setRemindersOpen(true) : undefined}
+          notificationConfigured={notificationConfigured} onOpenNotificationSettings={openNotificationSettings} />
       ) : (
       <>
       <div className={clsx('shrink-0 flex flex-col gap-2 min-w-0', (!isMobile || useShopCatalog) && 'rounded-panel border border-border bg-bg-elevated px-3.5 py-2.5 shadow-[var(--mp-card-shadow)]')}>
@@ -1242,15 +1234,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
-    {overlay?.type === 'reminder' && (
-      <ShoppingReminderDialog name={overlay.name} displayName={localName(overlay.name)} source={aggregatorSource}
-        subscriptions={subscriptions} onChange={next => {
-          if (!saveSubscriptions(next)) return false;
-          setRemindersOpen(true);
-          return true;
-        }} onClose={() => setOverlay(null)}
-        notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} />
-    )}
     {overlay?.type === 'report_risk' && (
       <AggregatorDialog
         title={t('aggregator.reportRiskAction')}
