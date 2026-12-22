@@ -322,8 +322,8 @@ def filter_food(rt: ShopView) -> None:
     # Choosing the active filter again preserves the previous scroll offset.
     for _ in range(20):
         before = rt.capture()
-        frame = scroll_grid(rt, before, 10)
-        if same_grid(before, frame):
+        frame, at_top = scroll_grid(rt, before, 10)
+        if at_top or same_grid(before, frame):
             break
     else:
         raise Unreadable("背包未回到顶部")
@@ -345,13 +345,22 @@ def same_grid(before: Frame, after: Frame) -> bool:
     return grid_frames_similar(compute_grid_fingerprint(before), compute_grid_fingerprint(after))
 
 
-def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
+def blank_edge(frame: Frame, ticks: int) -> bool:
+    # A whole row of bare panel is exposed only beyond the ends of the list.
+    # Even unoccupied inventory slots have a visible ring on the resting grid.
+    band = frame[68:137] if ticks > 0 else frame[-172:-105]
+    green = band[:, 907:1167, 1]
+    return bool(green.min() > 190 and np.ptp(green) < 5)
+
+
+def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
     # At either end Unity overscrolls and springs back. An unchanged first
     # capture means nothing until we have actually seen the list move.
     initial = compute_grid_fingerprint(before)
     for _ in range(2):
         frame = wheel(rt, 1035, 350, ticks)
         previous = initial
+        bounced = False
         moving = False
         stable = 0
         deadline = task_time.monotonic() + 1.2
@@ -359,6 +368,7 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
             rt.runtime.check_stopped()
             current = compute_grid_fingerprint(frame)
             moving |= not grid_frames_similar(initial, current)
+            bounced |= moving and blank_edge(frame, ticks)
             if moving and grid_frames_similar(previous, current, max_mad=1.0):
                 stable += 1
                 if stable >= 2:
@@ -366,7 +376,10 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
                     # can match. A resting grid starts within one row of y=78.
                     rows = grid_rows(frame)
                     if rows and rows[0][0].cy <= 150:
-                        return frame
+                        # Require the icons to return after overscroll. Otherwise
+                        # the caller still probes the boundary with another wheel.
+                        edge = rows[0][0].cy <= 115 if ticks > 0 else rows[-1][0].cy >= frame.shape[0] - 135
+                        return frame, bounced and edge and not blank_edge(frame, ticks)
             else:
                 stable = 0
             previous = current
@@ -376,7 +389,7 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
         # A short list that fits entirely in the viewport may not bounce.
         rows = grid_rows(frame)
         if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(before, frame):
-            return frame
+            return frame, True
     raise Unreadable("未能确认背包滚动")
 
 
@@ -412,6 +425,7 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
 def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, GridSlot]]:
     frame = rt.capture()
     rows = grid_rows(frame)
+    bottom = False
     skip = index = 0
     for _ in range(30):
         require(rows and all(len(row) == 4 for row in rows[:-1]), "背包格子不完整")
@@ -427,7 +441,9 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
             before = require_frame(rt, lambda img: empty_selection(rt, img), "请检查残留勾选")
         else:
             before = rt.capture()
-        frame = scroll_grid(rt, before, -5)
+        if bottom:
+            return
+        frame, bottom = scroll_grid(rt, before, -5)
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
         if same_grid(before, frame):

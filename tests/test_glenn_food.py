@@ -165,13 +165,31 @@ def test_short_final_row_requires_an_edge_probe():
     rows = [[Mock() for _ in range(4)], [Mock()]]
     with (
         patch.object(food, "grid_rows", return_value=rows),
-        patch.object(food, "scroll_grid", return_value=frame) as scroll,
+        patch.object(food, "scroll_grid", return_value=(frame, False)) as scroll,
         patch.object(food, "same_grid", return_value=True),
     ):
         assert len(list(food.grid(rt))) == 5
         scroll.assert_called_once_with(rt, frame, -5)
     with patch.object(food, "grid_rows", return_value=[]), pytest.raises(Unreadable):
         list(food.grid(rt))
+
+
+def test_observed_bottom_bounce_still_scans_and_clears_the_final_page():
+    from maapetit.agent import glenn_food as food
+
+    rt, cursor = Mock(), Mock()
+    first = [[Mock() for _ in range(4)]]
+    last = [[Mock() for _ in range(4)], [Mock()]]
+    with (
+        patch.object(food, "grid_rows", side_effect=[first, last]),
+        patch.object(food, "scroll_grid", return_value=(Mock(), True)) as scroll,
+        patch.object(food, "same_grid", return_value=False),
+        patch.object(food, "require_frame", return_value=Mock()),
+        patch.object(food, "overlap", return_value=1),
+    ):
+        assert list(food.grid(rt, cursor))[-1] == (4, last[-1][0])
+        scroll.assert_called_once()
+        assert cursor.clear.call_count == 2
 
 
 def test_reserve_checks_only_the_required_retained_stacks():
@@ -401,10 +419,12 @@ def test_scroll_ignores_stationary_apex_with_blank_space_above_grid():
     rt.capture.side_effect = [apex, apex, settled, settled, settled]
     with (
         patch.object(food, "wheel", return_value=apex),
+        patch.object(food, "blank_edge", side_effect=lambda frame, ticks: frame is apex),
         patch.object(food, "compute_grid_fingerprint", side_effect=lambda frame: frame),
         patch.object(food, "grid_rows", side_effect=[[[Mock(cy=686)]], [[Mock(cy=99)]]]),
     ):
-        assert food.scroll_grid(rt, np.array([0.0]), 10) is settled
+        frame, at_top = food.scroll_grid(rt, np.array([0.0]), 10)
+        assert frame is settled and at_top
 
 
 def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
