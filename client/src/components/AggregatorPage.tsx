@@ -1,8 +1,8 @@
 import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
-import { CropPriceListings } from './aggregator/CropPriceListings';
-import { GlennShop } from './aggregator/GlennShop';
+import { CropPriceListings, cropLayout } from './aggregator/CropPriceListings';
+import { GlennShop, shopLayout } from './aggregator/GlennShop';
 import { preparePublicationStore } from '@/services/publicationStore';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented } from './ui/Segmented';
@@ -80,6 +80,41 @@ type AggregatorPanel = 'channel' | 'shoppingList' | 'priceSubscriptions';
 const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 text-xs font-semibold hover:bg-[var(--mp-accent-soft)] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
+
+function MarketSkeleton({ view, shop, crops, writable, count }: {
+  view: AggregatorViewMode;
+  shop: boolean;
+  crops: boolean;
+  writable: boolean;
+  count: number;
+}) {
+  const { t } = useTranslation();
+  const card = view === 'card';
+  const container = card ? (shop ? shopCardGrid : marketCardGrid) : 'mp-card divide-y divide-border shrink-0 @container';
+  const layout = shop ? shopLayout(view) : crops ? cropLayout(view, writable)
+    : card ? 'mp-card mp-card-panel p-3 flex flex-col gap-3 min-h-40' : 'flex items-center gap-3 p-3 min-h-16';
+  const bar = 'rounded bg-text-muted/15';
+  return <div className={container} aria-label={t('common.loading')}>
+    {Array.from({ length: count }, (_, i) => (
+      <div key={i} aria-hidden="true" className={`${layout} animate-pulse`}>
+        {crops ? <>
+          <div className={`grid grid-cols-3 items-center justify-items-center ${card ? 'flex-1' : 'h-8'}`}>
+            {[0, 1, 2].map(index => <div key={index} className={`${bar} w-2/3 max-w-20 ${card ? 'h-9' : 'h-4'}`} />)}
+          </div>
+          <div className="flex items-center justify-end h-8"><div className={`${bar} w-32 h-6`} /></div>
+        </> : <>
+          <div className={`flex items-center gap-2 ${card ? 'flex-1 min-h-[50px]' : 'flex-[1_1_220px] min-h-9'}`}>
+            <div className={`${bar} ${card ? 'size-[50px]' : 'size-9'}`} />
+            <div className={`${bar} h-4 w-1/2`} />
+          </div>
+          <div className={`flex items-center justify-between h-9 ${card ? '' : 'w-[458px] max-w-full ms-auto'}`}>
+            <div className={`${bar} w-1/3 h-6`} /><div className={`${bar} w-12 h-4`} />
+          </div>
+        </>}
+      </div>
+    ))}
+  </div>;
+}
 
 function ShopCountdown({ resetAt }: { resetAt: number }) {
   const [now, setNow] = useState(Date.now);
@@ -1006,7 +1041,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         </div>
       )}
 
-      {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? <div className={useShopCatalog ? shopCardGrid : marketCardGrid} aria-label={t('common.loading')}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="mp-card mp-card-panel py-3.5 px-4 h-44 animate-pulse space-y-3"><div className="h-4 w-2/3 rounded bg-bg-panel" /><div className="h-7 rounded bg-bg-panel" /><div className="h-3 w-1/2 rounded bg-bg-panel" /><div className="h-6 w-1/3 rounded bg-bg-panel" /></div>)}</div>
+      {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
+        <MarketSkeleton view={view} shop={useShopCatalog} crops={isCropChannel} writable={market.canPost} count={limit} />
+      )
         : !items.length ? (
           feed.error && !response ? (
             <section className="flex-1 min-h-56 rounded-md border border-dashed border-error/40 bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">

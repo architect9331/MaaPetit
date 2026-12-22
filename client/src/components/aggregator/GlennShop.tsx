@@ -79,9 +79,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
       const price = getItemDisplayPrice(item);
       return <article key={item.id ?? item.item_name} data-aggregator-card={card ? 'shop' : undefined}
         data-aggregator-list-row={!card ? 'shop' : undefined}
-        className={card
-          ? 'mp-card min-w-0 p-3 flex flex-col gap-3'
-          : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
+        className={shopLayout(view)}>
         <div className={`flex items-center gap-2 min-w-0 ${card ? 'flex-1 min-h-[50px]' : 'flex-[1_1_220px] min-h-9'}`}>
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
           <div className={card ? 'flex-1 min-w-0 flex flex-col gap-1' : 'flex-1 min-w-0 flex items-center gap-3'}>
@@ -100,4 +98,10 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
       </article>;
     })}
   </div>;
+}
+
+export function shopLayout(view: AggregatorViewMode) {
+  return view === 'card'
+    ? 'mp-card min-w-0 p-3 flex flex-col gap-3'
+    : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5';
 }
