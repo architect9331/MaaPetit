@@ -961,7 +961,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       }
       actions={
         <>
-          {activePanel !== 'shoppingList' && <ActionMenu
+          {activePanel === 'channel' && <ActionMenu
             label={t('aggregator.identityTitle')}
             icon={<UserRound className="size-4" />}
             items={accountMenuItems}
