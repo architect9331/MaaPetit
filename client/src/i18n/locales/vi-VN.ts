@@ -3486,6 +3486,7 @@ export default {
       starsea: 'Biển sao',
       marketShort: 'Cộng đồng',
       assistShort: 'Hỗ trợ',
+      minigames: 'Chợ Ngân hà',
       album: 'Album',
       docs: 'Tài liệu',
       communityAndTools: 'Cộng đồng & Công cụ',

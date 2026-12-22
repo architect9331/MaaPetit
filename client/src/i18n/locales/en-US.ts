@@ -3766,6 +3766,7 @@ export default {
       starsea: 'Starsea',
       marketShort: 'Community',
       assistShort: 'Assist',
+      minigames: 'Galactic Bazaar',
       album: 'Album',
       docs: 'Docs',
       communityAndTools: 'Tools',

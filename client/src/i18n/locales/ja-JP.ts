@@ -3734,6 +3734,7 @@ export default {
       starsea: '星海探索',
       marketShort: 'コミュニティ',
       assistShort: 'サポート',
+      minigames: '星海マーケット',
       album: 'アルバム',
       docs: 'ガイド',
       communityAndTools: 'コミュニティ＆ツール',
