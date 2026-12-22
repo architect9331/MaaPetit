@@ -154,6 +154,7 @@ def _execute_cancel_pull(
             if scaled_cancel_pull
             else 240
         )
+        r_hint = evidence.last_ret
         for _ in range(5):
             if runtime.stopped:
                 return _ReleaseStopped(frame=evidence.last_frame)
@@ -179,8 +180,16 @@ def _execute_cancel_pull(
                 or not np.array_equal(chk[::16, ::16], pull_ref)
             )
             evidence.last_frame = chk
-            r_chk = detect_reticle(chk, None)
+            hint_xy: tuple[int, int] | None = None
+            if r_hint is not None and servo.gain_x > 0.0 and servo.gain_y > 0.0:
+                hint_xy = (
+                    int(round(r_hint.cx)),
+                    int(round(r_hint.cy + down_step / servo.gain_y)),
+                )
+            r_chk = detect_reticle(chk, hint_xy)
             evidence.last_ret = r_chk
+            if chk_fresh:
+                r_hint = r_chk
             accepted, clear_source = _accept_pull_hit(r_chk)
             if chk_fresh and accepted and r_chk is not None:
                 evidence.record_hit(chk, r_chk)
@@ -264,7 +273,13 @@ def _execute_cancel_pull(
             or not np.array_equal(chk[::16, ::16], pull_ref)
         )
         evidence.last_frame = chk
-        r_chk = detect_reticle(chk, None)
+        hint_xy: tuple[int, int] | None = None
+        if r_hint is not None and servo.gain_x > 0.0 and servo.gain_y > 0.0:
+            hint_xy = (
+                int(round(r_hint.cx + drag_dx / servo.gain_x)),
+                int(round(r_hint.cy + drag_dy / servo.gain_y)),
+            )
+        r_chk = detect_reticle(chk, hint_xy)
         evidence.last_ret = r_chk
         if chk_fresh:
             r_hint = r_chk

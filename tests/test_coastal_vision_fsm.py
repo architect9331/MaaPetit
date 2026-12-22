@@ -2137,6 +2137,75 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         )
         self.assertTrue(isinstance(fresh_plan, cv_mod._ReleaseCancelled) and fresh_plan.on_red)
 
+    def test_scaled_cancel_pull_uses_predicted_hint_for_each_pull_check(self) -> None:
+        f0 = np.zeros((720, 1280, 3), dtype=np.uint8)
+        f1 = np.full((720, 1280, 3), 25, dtype=np.uint8)
+        miss = cv_mod.CastReticle("miss", 600, 400, 0.9, 0.4, 8, 50)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(6.0, 8.0)
+        servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        hints: list[tuple[int, int] | None] = []
+        moves: list[tuple[int, int]] = []
+
+        def detect(_frame, hint):
+            hints.append(hint)
+            return cv_mod.CastReticle("miss", 600, 400, 0.9, 0.4, 8, 50)
+
+        lateral = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("timeout", abort_triggered=False, target=None),
+            runtime=SimpleNamespace(
+                stopped=False, controller=object(), capture=lambda: f1,
+                sleep=lambda _seconds: None, log=lambda *_a, **_kw: None,
+            ),  # type: ignore[arg-type]
+            servo=servo, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=miss),
+            detect_reticle=detect, move_fn=lambda _c, dx, dy, **_kw: moves.append((dx, dy)),
+            ocean_side="right", cancel_direction="left", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True,
+            fast_red_release=True, scaled_cancel_pull=True,
+        )
+        self.assertIsInstance(lateral, cv_mod._ReleaseCancelled)
+        self.assertTrue(hints)
+        self.assertEqual(hints[0], (300, 570))
+        self.assertTrue(moves)
+
+        # Downward cancellation predicts the same scaled displacement along the y axis.
+        tracker_down = cv_mod.CoastalAdaptiveTracker()
+        tracker_down.record_reticle_gain(12.0, 12.0)
+        servo_down = cv_mod._ReticleServo(tracker_down, 1.0, flick=True)
+        down_miss = cv_mod.CastReticle("miss", 700, 300, 0.9, 0.4, 8, 50)
+        down_hints: list[tuple[int, int] | None] = []
+        down_plan = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("timeout", abort_triggered=False, target=None),
+            runtime=SimpleNamespace(
+                stopped=False, controller=object(), capture=lambda: f1,
+                sleep=lambda _seconds: None, log=lambda *_a, **_kw: None,
+            ),  # type: ignore[arg-type]
+            servo=servo_down, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=down_miss),
+            detect_reticle=lambda _frame, hint: (down_hints.append(hint), down_miss)[1],
+            move_fn=lambda *_a, **_kw: None,
+            ocean_side="right", cancel_direction="down", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True,
+            fast_red_release=True, scaled_cancel_pull=True,
+        )
+        self.assertIsInstance(down_plan, cv_mod._ReleaseCancelled)
+        self.assertTrue(down_hints)
+        self.assertEqual(down_hints[0], (700, 420))
+
+    def test_red_reticle_wrong_hint_falls_back_to_full_frame(self) -> None:
+        import cv2 as _cv2
+
+        img = np.full((720, 1280, 3), (80, 130, 70), dtype=np.uint8)
+        _cv2.ellipse(img, (750, 420), (34, 26), 0, 0, 360, (25, 25, 240), 3)
+        _cv2.circle(img, (750, 420), 4, (25, 25, 240), -1)
+        vision = cv_mod.CoastalVision()
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=None):
+            hit = vision.detect_cast_reticle(img, hint_xy=(100, 100))
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertEqual(hit.state, "red")
+        self.assertAlmostEqual(hit.cx, 750, delta=4)
+        self.assertAlmostEqual(hit.cy, 420, delta=4)
+
 
 if __name__ == "__main__":
     unittest.main()
