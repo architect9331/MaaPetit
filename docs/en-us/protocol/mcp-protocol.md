@@ -210,6 +210,8 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 
 ## Write Safeguards & Atomic Backups
 
+If a legacy configuration still contains password inputs in ordinary values, MCP stops before writing a backup. Open and save the configuration on the desktop, close the client, then retry.
+
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
 1. **Permission gate**: `ALLOW_WRITE` must be `True` (`--allow-write` CLI flag). Otherwise the tool aborts and instructs the user to enable write access under `Settings -> AI Assistant`.

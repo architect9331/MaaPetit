@@ -224,6 +224,38 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
                 },
             })
 
+    def test_backup_checks_password_definitions_before_creating_or_rotating_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "config.json"
+            backups = root / "ai-backups"
+            backups.mkdir()
+            history = backups / "mxu-MaaPetit-old.json"
+            history.write_bytes(b"{}")
+            fields = {"star_code": "synthetic", "author_name": "sample"}
+            option = {"type": "input", "values": fields, "encryptedValues": {"star_code": "enc:v2:kept"}}
+            options = {"ShopItemScan_PublishIdentity": option}
+            instance = {"tasks": [{"optionValues": options}]}
+            with mock.patch.multiple(mcp_server, DATA_DIR=root, CONFIG=path, BACKUPS=backups, MAX_BACKUPS=1):
+                for original in (
+                    {"globalOptionValues": options},
+                    {"instances": [instance]},
+                    {"recentlyClosed": [instance]},
+                ):
+                    with self.subTest(scope=next(iter(original))):
+                        path.write_bytes(json.dumps(original).encode())
+                        before = path.read_bytes()
+                        with self.assertRaisesRegex(mcp_server.ToolError, "桌面端"):
+                            mcp_server.save_config({})
+                        self.assertEqual(path.read_bytes(), before)
+                        self.assertEqual(list(backups.iterdir()), [history])
+                        self.assertEqual(history.read_bytes(), b"{}")
+                fields["star_code"] = ""
+                safe = {"instances": [instance]}
+                path.write_bytes(json.dumps(safe).encode())
+                backup = root / mcp_server.save_config(safe)
+                self.assertEqual(json.loads(backup.read_bytes()), safe)
+
     def test_save_config_only_backs_up_sealed_serverchan_send_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
