@@ -81,7 +81,12 @@ const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
 
-function MarketSkeleton({ view, shop, crops, writable, count }: {
+const tradeCardLayout = 'mp-card min-w-0 p-3 flex flex-col gap-2';
+const tradeItemLayout = 'flex items-center gap-2 min-w-0 @min-[480px]:@max-[680px]:col-span-full';
+const tradeRowLayout = 'grid items-center gap-x-3 gap-y-1 min-w-0 px-3 py-1.5 @min-[480px]:grid-cols-[minmax(0,1fr)_156px] @min-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_156px]';
+
+function MarketSkeleton({ view, shop, crops, trade, writable, count }: {
+  trade: boolean;
   view: AggregatorViewMode;
   shop: boolean;
   crops: boolean;
@@ -92,12 +97,17 @@ function MarketSkeleton({ view, shop, crops, writable, count }: {
   const card = view === 'card';
   const container = card ? (shop ? shopCardGrid : marketCardGrid) : 'mp-card divide-y divide-border shrink-0 @container';
   const layout = shop ? shopLayout(view) : crops ? cropLayout(view, writable)
+    : trade ? (card ? tradeCardLayout : tradeRowLayout)
     : card ? 'mp-card mp-card-panel p-3 flex flex-col gap-3 min-h-40' : 'flex items-center gap-3 p-3 min-h-16';
   const bar = 'rounded bg-text-muted/15';
   return <div className={container} aria-label={t('common.loading')}>
     {Array.from({ length: count }, (_, i) => (
       <div key={i} aria-hidden="true" className={`${layout} animate-pulse`}>
-        {crops ? <>
+        {trade ? <>
+          <div className={tradeItemLayout}><div className={`${bar} size-9`} /><div className={`${bar} w-1/2 h-4`} /></div>
+          <div className={`${bar} h-4 w-1/2`} />
+          <div className={`${bar} h-7 w-28 justify-self-end`} />
+        </> : crops ? <>
           <div className={`grid grid-cols-3 items-center justify-items-center ${card ? 'flex-1' : 'h-8'}`}>
             {[0, 1, 2].map(index => <div key={index} className={`${bar} w-2/3 max-w-20 ${card ? 'h-9' : 'h-4'}`} />)}
           </div>
@@ -247,6 +257,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     resetForSource(source);
     useAppStore.getState().setAggregatorSource(source);
   };
+  const trade = channel === 'consignment' || channel === 'wanted';
   const useShopCatalog = channel === 'shop';
   const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
   const byName: SortField<LocalItemOrder> = {
@@ -337,7 +348,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, sortCrop, ascending, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
-  const isCompactList = useMediaQuery(view === 'list' && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
+  const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
   useEffect(() => {
     if (channel !== 'shop') {
       setShopSnapshot(prev => (prev.scopeKey === '' && prev.response === null && prev.items.length === 0
@@ -538,7 +549,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   };
   const published = (matches: AggregatorItem[]) => { setOverlay(matches.length ? { type: 'matches', items: matches } : null); void feed.load(true); };
   const markingSoldOut = overlay?.type === 'confirm' && overlay.action.action === 'mark_consignment_sold_out';
-  const compactBtn = `${buttonClass} mp-btn-sm`;
+  const compactBtn = `${buttonClass} ${trade ? 'mp-btn-xs' : 'mp-btn-sm'}`;
   const itemActions = (item: AggregatorItem, showCompletedInline = true, updateSeller?: (delta: number) => void) => {
     const id = String(item.id), ownerToken = owners[id], isBusy = busyKeys.some(key => key.endsWith(`:${id}`));
     const closeAction = channel === 'shop' ? 'close_shop_item' : channel === 'vegetable_price' ? 'delete_vegetable_price' : channel === 'consignment' ? 'delete_consignment_item' : 'close_wanted_item';
@@ -548,7 +559,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       const isLiked = liked.has(aggregatorLikeKey(channel, id));
       const itemLabel = String(item.item_name ?? item.title ?? '');
       actions.push(
-        <button key="like" type="button" className={`mp-btn ${channel === 'vegetable_price' ? 'mp-btn-xs !px-1' : 'mp-btn-sm'} mp-btn-ghost mp-heart-btn ${isLiked ? 'is-liked' : ''} font-semibold tabular-nums`} disabled={isBusy} onClick={() => void like(item, updateSeller)} aria-label={`${t(isLiked ? 'aggregator.unlike' : 'aggregator.like')} ${itemLabel}`} aria-pressed={isLiked} data-mp-tooltip={t(isLiked ? 'aggregator.unlike' : 'aggregator.like')}><Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />{getItemLikes(item)}</button>,
+        <button key="like" type="button" className={`mp-btn ${channel === 'vegetable_price' || trade ? 'mp-btn-xs !px-1' : 'mp-btn-sm'} mp-btn-ghost mp-heart-btn ${isLiked ? 'is-liked' : ''} font-semibold tabular-nums`} disabled={isBusy} onClick={() => void like(item, updateSeller)} aria-label={`${t(isLiked ? 'aggregator.unlike' : 'aggregator.like')} ${itemLabel}`} aria-pressed={isLiked} data-mp-tooltip={t(isLiked ? 'aggregator.unlike' : 'aggregator.like')}><Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />{getItemLikes(item)}</button>,
       );
     }
     if (channel === 'shop' && !updateSeller) {
@@ -592,10 +603,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           type="button"
           disabled={isBusy}
           className={compactBtn}
+          data-mp-tooltip={t('aggregator.soldOutRule')}
           aria-describedby={ruleId}
           onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}
         >{t('aggregator.soldOut')}</button>,
-        <p key="sold-out-rule" id={ruleId} className="order-last basis-full min-w-0 whitespace-normal text-xs leading-5 text-text-secondary">
+        <p key="sold-out-rule" id={ruleId} className="sr-only">
           {t('aggregator.soldOutRule')}
         </p>,
       );
@@ -737,7 +749,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     const code = getItemStarCode(item), uid = getItemAuthorUid(item);
     const author = getItemAuthorName(item);
     const showAuthor = author ? author !== code && author !== uid : !code && !uid;
-    if (channel === 'vegetable_price') {
+    if (channel === 'vegetable_price' || (trade && view === 'list')) {
       return <div className="flex items-center gap-2 min-w-0">
         <div className="flex-1 min-w-0 text-caption text-text-secondary">
           <div className="flex items-center gap-1">
@@ -767,7 +779,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       </div>
     </div>;
   };
-  const tableActions = view === 'list' && !isCompactList && channel !== 'vegetable_price'
+  const tableActions = view === 'list' && !isCompactList && !trade && channel !== 'vegetable_price'
     ? listings.map(({ records }) => itemActions(records[0])) : [];
   const showActionColumn = tableActions.some(Boolean);
   const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); };
@@ -1051,7 +1063,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       )}
 
       {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
-        <MarketSkeleton view={view} shop={useShopCatalog} crops={isCropChannel} writable={market.canPost} count={limit} />
+        <MarketSkeleton view={view} shop={useShopCatalog} crops={isCropChannel} trade={trade} writable={market.canPost} count={limit} />
       )
         : !items.length ? (
           feed.error && !response ? (
@@ -1109,6 +1121,36 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               </div>
             )}
           </>
+          : trade ? <div className={view === 'card' ? marketCardGrid : 'mp-card shrink-0 @container divide-y divide-border'}>
+            {listings.map(({ key, item, records }) => {
+              const card = view === 'card';
+              const name = itemName(item);
+              const price = getItemDisplayPrice(item);
+              const note = meaningfulNote(item, null);
+              const actions = itemActions(records[0], false);
+              const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
+              return <article key={key} data-aggregator-card={card ? channel : undefined}
+                data-aggregator-list-row={!card ? channel : undefined} className={card ? tradeCardLayout : tradeRowLayout}>
+                <div className={tradeItemLayout}>
+                  <AggregatorItemVisual variant="compact" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <h3 className="font-semibold break-words min-w-0 line-clamp-2" data-mp-tooltip={name}>{name}</h3>
+                      <span className="font-medium text-accent tabular-nums"><span className="sr-only">{t('aggregator.quantity')}</span>×{item.item_count ?? 1}</span>
+                      {price !== null && <span className="text-caption tabular-nums text-text-secondary"><strong className="text-accent">{price}</strong> {t('aggregator.currency')}</span>}
+                      {records.some(record => owners[String(record.id)]) && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}
+                      {!activeStatus(item) && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}
+                    </div>
+                    {note && <p data-mp-tooltip={note} className="line-clamp-2 break-words text-caption text-text-secondary">{note}</p>}
+                  </div>
+                </div>
+                <div className={card ? 'mt-auto min-w-0' : 'min-w-0'}>
+                  {identity(item, timestamp, records.some(activeStatus), card ? actions : undefined)}
+                </div>
+                {!card && actions && <div className="min-w-0 justify-self-end [&>div]:justify-end">{actions}</div>}
+              </article>;
+            })}
+          </div>
           : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = !activeStatus(item);
