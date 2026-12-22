@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { GAME_SERVERS, marketSource, parseGameServer } from '@/types/config';
 import { SERVER_UTC_HOURS } from '@/stores/accountStateStore';
+import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 
 export function AggregatorSection() {
@@ -11,9 +12,9 @@ export function AggregatorSection() {
   const title = t('settings.aggregatorSource.title');
   return (
     <div id="card-aggregator-source" className="mp-card flex flex-wrap items-center gap-4 p-4">
-      <div className="min-w-0 flex-1 basis-64">
+      <div className="min-w-0 flex flex-1 items-center gap-2">
         <h3 className="mp-card-title">{title}</h3>
-        <p className="text-xs text-text-secondary">{t('settings.aggregatorSource.subtitle')}</p>
+        <HelpTip alwaysVisible content={t('settings.aggregatorSource.subtitle')} />
       </div>
       <SelectDropdown
         ariaLabel={title} value={server} className="w-52 max-w-full"

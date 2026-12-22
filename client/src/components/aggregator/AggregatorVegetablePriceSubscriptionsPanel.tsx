@@ -1,5 +1,5 @@
 import { HelpTip } from '../ui/HelpTip';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { CROP_PRICE_RANGES } from '@/market/listingRules';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
 }) {
   const { t, i18n } = useTranslation();
 
+  const id = useId();
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const add = (scope: string, target: number) => {
     const result = addAggregatorVegetablePriceSubscription(subscriptions, scope, target);
@@ -68,22 +69,24 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
     };
     return <div key={crop}
       className={`mp-card flex items-center min-w-0 gap-2 px-3 py-2 transition-colors ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
-      <button type="button" role="switch" aria-checked={!!subscription} aria-label={label}
+      <label htmlFor={`${id}-${crop}`} className="flex flex-1 items-center min-w-0 gap-2 cursor-pointer hover:text-accent">
+        <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
+        <span className="flex-1 text-start min-w-0 font-semibold break-words">{label}</span>
+      </label>
+      {subscription && <SelectDropdown ariaLabel={label + ' ' + t('aggregator.priceSubscriptions.target')}
+        className="w-[84px] shrink-0 tabular-nums" triggerClassName="mp-control-xs"
+        minMenuWidth={100} value={String(target)}
+        options={Array.from({ length: max - min + 1 }, (_, i) => ({ value: String(max - i), label: `≥ ${max - i}` }))}
+        onChange={value => changeTarget(Number(value))} />}
+      <button id={`${id}-${crop}`} type="button" role="switch" aria-checked={!!subscription} aria-label={label}
         onClick={() => {
           if (!subscription) return add(crop, target);
           setDrafts(previous => ({ ...previous, [crop]: target }));
           remove(subscription.id);
         }}
-        className="group flex flex-1 items-center min-w-0 gap-2 cursor-pointer hover:text-accent">
-        <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
-        <span className="flex-1 text-start min-w-0 font-semibold break-words">{label}</span>
+        className="inline-flex shrink-0 items-center h-9 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-accent">
         <SwitchTrack checked={!!subscription} />
       </button>
-      <SelectDropdown ariaLabel={label + ' ' + t('aggregator.priceSubscriptions.target')}
-        className="w-[84px] shrink-0 tabular-nums" triggerClassName="mp-control-xs"
-        minMenuWidth={100} value={String(target)}
-        options={Array.from({ length: max - min + 1 }, (_, i) => ({ value: String(max - i), label: `≥ ${max - i}` }))}
-        onChange={value => changeTarget(Number(value))} />
     </div>;
   };
   const setup = notificationConfigured === false;
