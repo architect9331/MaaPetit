@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BellRing, Bell, Trash2, TrendingUp } from 'lucide-react';
+import { BellOff, BellRing, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { DEFAULT_VEGETABLE_CROPS } from './aggregatorUtils';
 import { marketItemName } from './aggregatorLocale';
@@ -10,8 +9,9 @@ import {
   removeAggregatorVegetablePriceSubscription,
   type AggregatorVegetablePriceSubscription,
 } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
-import { buttonClass, Field, primaryClass } from './AggregatorDialog';
-import { SelectDropdown } from '../ui/SelectDropdown';
+import { SwitchTrack } from '../ui/SwitchTrack';
+import { AggregatorItemVisual } from './AggregatorItemVisual';
+import { resolveAggregatorItemIcons } from './aggregatorIcons';
 
 export function AggregatorVegetablePriceSubscriptionsPanel({
   subscriptions,
@@ -21,11 +21,10 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
 }: {
   subscriptions: AggregatorVegetablePriceSubscription[];
   onChange: (next: AggregatorVegetablePriceSubscription[]) => boolean;
-  notificationConfigured: boolean;
+  notificationConfigured: boolean | null;
   onOpenNotificationSettings: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [crop, setCrop] = useState<string>(DEFAULT_VEGETABLE_CROPS[0] ?? '');
 
   const add = (scope: string | null) => {
     const result = addAggregatorVegetablePriceSubscription(subscriptions, scope);
@@ -45,82 +44,60 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
       toast.error(t('aggregator.priceSubscriptions.saveFailed'));
       return;
     }
-    toast.success(t('aggregator.priceSubscriptions.added'));
   };
 
   const remove = (id: string) => {
-    if (onChange(removeAggregatorVegetablePriceSubscription(subscriptions, id))) {
-      toast.success(t('aggregator.priceSubscriptions.removed'));
-    } else {
+    if (!onChange(removeAggregatorVegetablePriceSubscription(subscriptions, id))) {
       toast.error(t('aggregator.priceSubscriptions.saveFailed'));
     }
   };
 
+  const atLimit = subscriptions.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS;
+  const limitHint = t('aggregator.priceSubscriptions.limit', { count: MAX_VEGETABLE_PRICE_SUBSCRIPTIONS });
+  const toggle = (crop: string | null) => {
+    const subscription = subscriptions.find(entry => entry.crop === crop);
+    const label = crop ? marketItemName(crop, i18n.language) : t('aggregator.priceSubscriptions.allCrops');
+    const disabled = !subscription && atLimit;
+    return <button key={crop ?? '*'} type="button" role="switch" aria-checked={!!subscription} aria-label={label}
+      disabled={disabled} data-mp-tooltip={disabled ? limitHint : undefined}
+      onClick={() => subscription ? remove(subscription.id) : add(crop)}
+      className={`mp-card flex items-center text-start min-w-0 gap-3 px-3 transition-colors disabled:opacity-50 enabled:cursor-pointer enabled:hover:border-border-strong ${crop ? 'py-2' : 'py-3'} ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
+      {crop
+        ? <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
+        : <span className="size-9 shrink-0 grid place-items-center text-accent"><TrendingUp size={22} /></span>}
+      <span className="flex-1 min-w-0">
+        <span className="block font-semibold break-words">{label}</span>
+        {!crop && <span className="block text-caption text-text-secondary">{t('aggregator.priceSubscriptions.allScope')}</span>}
+      </span>
+      <SwitchTrack checked={!!subscription} />
+    </button>;
+  };
+  const setup = notificationConfigured === false;
+  const settingsLabel = t('aggregator.priceSubscriptions.openNotificationSettings');
   return (
-    <section className="flex-1 flex flex-col gap-4" aria-labelledby="aggregator-price-subscriptions-heading">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-accent" />
-            <h2 id="aggregator-price-subscriptions-heading" className="text-base font-semibold">{t('aggregator.priceSubscriptions.title')}</h2>
-            <span className="mp-pill mp-pill-accent tabular-nums">{subscriptions.length}</span>
-          </div>
-          <p className="text-xs text-text-muted mt-1 max-w-2xl">{t('aggregator.priceSubscriptions.description')}</p>
+    <section className="flex flex-col gap-4" aria-labelledby="aggregator-price-subscriptions-heading">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <h2 id="aggregator-price-subscriptions-heading" className="text-title font-semibold">{t('aggregator.priceSubscriptions.title')}</h2>
+        <button type="button" onClick={onOpenNotificationSettings}
+          className={`mp-btn mp-btn-sm ${setup ? 'text-warning' : 'mp-btn-ghost'}`}
+          aria-label={setup ? `${t('aggregator.priceSubscriptions.setup')} ${settingsLabel}` : settingsLabel}
+          data-mp-tooltip={setup ? t('aggregator.priceSubscriptions.notificationSetupHint') : settingsLabel}>
+          {setup ? <BellOff size={16} /> : <BellRing size={16} />}
+          {setup ? t('aggregator.priceSubscriptions.setup') : settingsLabel}
+        </button>
+      </div>
+      {toggle(null)}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3 text-body text-text-secondary">
+          <h3 className="font-semibold text-text-primary">{t('aggregator.priceSubscriptions.cropScope')}</h3>
+          <span className={`shrink-0 tabular-nums ${atLimit ? 'text-warning' : 'text-text-muted'}`} data-mp-tooltip={limitHint}>
+            {subscriptions.length} / {MAX_VEGETABLE_PRICE_SUBSCRIPTIONS}
+          </span>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(204px,100%),1fr))] gap-2">
+          {DEFAULT_VEGETABLE_CROPS.map(toggle)}
         </div>
       </div>
-
-      {!notificationConfigured && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs text-text-primary">
-          <span>{t('aggregator.priceSubscriptions.notificationSetupHint')}</span>
-          <button type="button" className={buttonClass} onClick={onOpenNotificationSettings}><Bell className="w-3.5 h-3.5" />{t('aggregator.priceSubscriptions.openNotificationSettings')}</button>
-        </div>
-      )}
-
-      <div className="mp-card p-4 flex flex-col gap-3">
-        <Field label={t('aggregator.priceSubscriptions.cropLabel')}>
-          <SelectDropdown
-            ariaLabel={t('aggregator.priceSubscriptions.cropLabel')}
-            value={crop}
-            onChange={setCrop}
-            options={DEFAULT_VEGETABLE_CROPS.map((name) => ({ value: name, label: marketItemName(name, i18n.language) }))}
-            minMenuWidth={160}
-          />
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={primaryClass} disabled={!crop || subscriptions.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS} onClick={() => add(crop)}>
-            <BellRing className="w-4 h-4" />{t('aggregator.priceSubscriptions.addCrop')}
-          </button>
-          <button type="button" className={buttonClass} disabled={subscriptions.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS} onClick={() => add(null)}>
-            <TrendingUp className="w-4 h-4" />{t('aggregator.priceSubscriptions.addAll')}
-          </button>
-        </div>
-        <p className="text-xs text-text-muted">{t('aggregator.priceSubscriptions.refreshHint')}</p>
-      </div>
-
-      {subscriptions.length ? (
-        <ul className="grid grid-cols-1 md:grid-cols-2 gap-3 content-start">
-          {subscriptions.map((subscription) => (
-            <li key={subscription.id} className="mp-card p-4 flex items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-full bg-[var(--mp-accent-soft)] text-accent inline-flex items-center justify-center shrink-0">
-                  {subscription.crop ? <BellRing className="w-4 h-4" /> : <TrendingUp className="w-4 h-4" />}
-                </span>
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-sm truncate">{subscription.crop ? marketItemName(subscription.crop, i18n.language) : t('aggregator.priceSubscriptions.allCrops')}</h3>
-                  <p className="text-xs text-text-muted mt-0.5">{subscription.crop ? t('aggregator.priceSubscriptions.cropScope') : t('aggregator.priceSubscriptions.allScope')}</p>
-                </div>
-              </div>
-              <button type="button" className={`${buttonClass} shrink-0`} aria-label={t('aggregator.priceSubscriptions.remove')} onClick={() => remove(subscription.id)}>
-                <Trash2 className="w-3.5 h-3.5" />{t('aggregator.priceSubscriptions.remove')}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="flex-1 min-h-40 rounded-md border border-dashed border-border-strong bg-bg-elevated flex items-center justify-center text-center p-8 text-sm text-text-muted">
-          {t('aggregator.priceSubscriptions.empty')}
-        </div>
-      )}
     </section>
   );
 }

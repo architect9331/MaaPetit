@@ -964,7 +964,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       }
     />
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
-      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
+      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
           renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
@@ -1214,7 +1214,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     </div>
     <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
       <div className="flex items-center gap-2 min-w-0 truncate">
-        {activePanel === 'priceSubscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.priceSubscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.priceSubscriptions.count', { count: priceSubscriptions.length })}</span></> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
+        {activePanel === 'priceSubscriptions' ? <>
+          <Clock size={14} className="shrink-0" />
+          <span className="whitespace-normal">{t('aggregator.priceSubscriptions.refreshHint')}</span>
+        </> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
         {response?.stale && <span className="mp-pill mp-pill-warn shrink-0" data-mp-tooltip={response.degradedReason ?? undefined}>{t('aggregator.sync.stale_fallback')}</span>}
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
         </>}
