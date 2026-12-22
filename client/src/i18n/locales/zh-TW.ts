@@ -511,6 +511,7 @@ export default {
       },
     },
     reportRiskAction: "虛假舉報須知",
+    hidePriceNotice: "隱藏提示，可在設定中重新開啟",
     reportRiskBannerTitle: "菜價上報與舉報提示",
     reportRiskBannerBody: "提交或回報前請核對遊戲內即時菜價，避免誤報或虛假舉報。",
     reportRiskDialogTitle: "菜價舉報須知",

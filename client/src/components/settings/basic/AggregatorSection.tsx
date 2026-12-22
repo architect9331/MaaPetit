@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { SwitchButton } from '@/components/FormControls';
 import { Globe, Check, ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
@@ -24,9 +25,11 @@ const SOURCE_META: Readonly<
 
 export function AggregatorSection({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation();
-  const { aggregatorSource, setAggregatorSource } = useAppStore(
+  const { aggregatorSource, setAggregatorSource, showCropPriceNotice, setShowCropPriceNotice } = useAppStore(
     useShallow((state) => ({
       aggregatorSource: state.aggregatorSource,
+      showCropPriceNotice: state.showCropPriceNotice,
+      setShowCropPriceNotice: state.setShowCropPriceNotice,
       setAggregatorSource: state.setAggregatorSource,
     })),
   );
@@ -115,6 +118,15 @@ export function AggregatorSection({ embedded = false }: { embedded?: boolean } =
               </button>
             );
           })}
+        </div>
+      </div>
+      <div className="mp-set-row">
+        <div className="mp-set-row-left">
+          <span className="mp-set-row-label">{t('aggregator.reportRiskBannerTitle')}</span>
+        </div>
+        <div className="mp-set-row-right">
+          <SwitchButton ariaLabel={t('aggregator.reportRiskBannerTitle')}
+            value={showCropPriceNotice} onChange={setShowCropPriceNotice} />
         </div>
       </div>
     </div>

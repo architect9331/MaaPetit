@@ -404,6 +404,7 @@ export function prepareConfigImport(
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
     aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
+    showCropPriceNotice: config.settings.showCropPriceNotice !== false,
     gameServer: parseGameServer(config.settings.gameServer),
     maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,

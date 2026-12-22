@@ -18,7 +18,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { X, Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -165,6 +165,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const externalNotification = useAppStore((state) => state.externalNotification);
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
   const market = marketFor(aggregatorSource);
+  const showCropPriceNotice = useAppStore(state => state.showCropPriceNotice);
   const visibleChannels = market.channels;
   const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
   const { canReceiveAutomatically } = useWeixinSession();
@@ -1022,8 +1023,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {market.canPost && channel === 'vegetable_price' && (
-        <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-panel border border-warning/40 bg-warning/10 text-xs text-text-primary">
+      {showCropPriceNotice && market.canPost && channel === 'vegetable_price' && (
+        <div role="note" className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-panel border border-warning/40 bg-warning/10 text-xs text-text-primary">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert className="w-4 h-4 shrink-0 text-warning" />
             <span className="leading-relaxed">
@@ -1031,6 +1032,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               {t('aggregator.reportRiskBannerBody')}
             </span>
           </div>
+          <Button variant="quiet" size="sm" iconOnly icon={<X size={15} />}
+            tooltip={t('aggregator.hidePriceNotice')}
+            onClick={() => useAppStore.getState().setShowCropPriceNotice(false)} />
         </div>
       )}
 

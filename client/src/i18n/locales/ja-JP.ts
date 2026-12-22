@@ -511,6 +511,7 @@ export default {
       },
     },
     reportRiskAction: "通報時の注意",
+    hidePriceNotice: "注意を非表示にします。設定で再表示できます",
     reportRiskBannerTitle: "価格投稿・通報の注意",
     reportRiskBannerBody: "誤報や虚偽の通報を避けるため、投稿・通報前にゲーム内の最新価格をご確認ください。",
     reportRiskDialogTitle: "価格通報の注意事項",

@@ -512,6 +512,7 @@ export default {
       },
     },
     reportRiskAction: "Lưu ý báo cáo",
+    hidePriceNotice: "Ẩn thông báo. Bạn có thể bật lại trong Cài đặt.",
     reportRiskBannerTitle: "Lưu ý về đăng giá & báo cáo",
     reportRiskBannerBody: "Hãy kiểm tra giá hiện tại trong game trước khi đăng hoặc báo cáo để tránh báo cáo sai hoặc không đúng sự thật.",
     reportRiskDialogTitle: "Lưu ý báo cáo giá",

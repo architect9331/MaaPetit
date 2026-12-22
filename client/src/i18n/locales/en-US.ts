@@ -511,6 +511,7 @@ export default {
       },
     },
     reportRiskAction: "Report Notice",
+    hidePriceNotice: "Hide notice. You can restore it in Settings.",
     reportRiskBannerTitle: "Price Posting & Reporting Notice",
     reportRiskBannerBody: "Check current in-game prices before posting or reporting to avoid incorrect or false reports.",
     reportRiskDialogTitle: "Price Reporting Notice",

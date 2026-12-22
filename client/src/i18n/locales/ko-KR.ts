@@ -511,6 +511,7 @@ export default {
       },
     },
     reportRiskAction: "신고 유의사항",
+    hidePriceNotice: "안내 숨기기. 설정에서 다시 켤 수 있습니다.",
     reportRiskBannerTitle: "시세 등록 및 신고 안내",
     reportRiskBannerBody: "오보나 허위 신고를 피하려면 등록 또는 신고 전에 게임 내 실제 시세를 확인해 주세요.",
     reportRiskDialogTitle: "시세 신고 안내",
