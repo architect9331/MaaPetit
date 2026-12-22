@@ -221,7 +221,6 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
 
     #[cfg(target_os = "windows")]
     if let Some(data_dir) = maapetit_core::webview_data_dir() {
-        // 复用主窗的 WebView2 环境，避免以不同的数据目录初始化第二个环境。
         log::info!("创建悬浮小地图窗口: rect=({:.1}, {:.1}, {:.1}x{:.1}), mode={}, data_dir={}", clamped.x, clamped.y, clamped.width, clamped.height, window_mode, data_dir.display());
         builder = builder.data_directory(data_dir.to_path_buf());
     }

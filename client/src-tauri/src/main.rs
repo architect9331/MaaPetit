@@ -34,7 +34,6 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     {
-        // 检测已缓存的 WebView2 固定版本运行时。
         if let Ok(webview2_runtime_dir) = webview2::get_webview2_runtime_dir() {
             if webview2_runtime_dir.join("msedgewebview2.exe").is_file() {
                 std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &webview2_runtime_dir);

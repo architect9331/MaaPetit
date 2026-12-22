@@ -80,7 +80,6 @@ const ETAG_INDEX_FILE: &str = "etag-index.json";
 #[cfg(windows)]
 static WEBVIEW_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// The Windows desktop sets this once, before startup cache cleanup.
 #[cfg(windows)]
 pub fn set_webview_data_dir(path: PathBuf) {
     let _ = WEBVIEW_DATA_DIR.set(path);
@@ -1148,7 +1147,6 @@ pub fn cleanup_cache_artifacts_at(
 ) -> CacheCleanupResult {
     let mut stats = CleanupStats::default();
     let cache_dir = data_dir.join(CACHE_DIR);
-    // Defer browser cache deletion until the next launch, before WebView2 opens it.
     let main_webview_dir = main_webview_dir(&cache_dir);
     let marker_dir = main_webview_dir.parent().unwrap_or(&cache_dir);
     let webview_cleanup_scheduled = if force_manual

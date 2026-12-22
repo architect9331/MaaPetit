@@ -44,8 +44,7 @@ pub(crate) fn set_main_canvas(
 /// WebView2 presents asynchronously. Paint only the newly exposed client area
 /// while the previous web frame is still visible.
 pub(super) fn paint_exposed_area(window: &WebviewWindow) -> tauri::Result<()> {
-    // Tauri can log a WebView2 creation error without propagating it from build().
-    // Check the native window even when Mica handles painting.
+    // Tauri 可能只记录建窗错误，`build()` 仍返回成功。
     let handle = window.hwnd()?.0 as isize;
     let canvas = Canvas::default();
     window.manage(canvas.clone());

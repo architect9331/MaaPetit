@@ -350,7 +350,6 @@ fn directory_scope_hash_with_salt(data_dir: &Path, salt: &str) -> String {
     hex
 }
 
-/// Stable installation key for a WebView2 profile already scoped to the current user.
 #[cfg(windows)]
 pub fn directory_key(data_dir: &Path) -> String {
     directory_scope_hash_with_salt(data_dir, "webview2-profile")

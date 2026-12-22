@@ -534,7 +534,6 @@ pub fn run() {
                 });
             }
 
-            // 主窗与子窗共用启动时选定的 WebView2 数据目录。
             if let Some(main_cfg) = app
                 .config()
                 .app
@@ -605,8 +604,7 @@ pub fn run() {
                             "{}: {error}",
                             webview_data_dir.display()
                         ));
-                        // Tauri's Windows event loop can discard the requested exit code.
-                        // Run the usual cleanup before returning the startup error to Windows.
+                        // Tauri 的 Windows 事件循环可能丢失请求的退出码。
                         shutdown_desktop(app.handle());
                         app.handle().cleanup_before_exit();
                         std::process::exit(1);

@@ -23,7 +23,7 @@ fn select_in(
     program_files: &[PathBuf],
 ) -> Result<PathBuf, String> {
     let portable = install_dir.join("cache").join("webview_data");
-    // An elevated host can write under Program Files while the WebView2 browser cannot.
+    // 提权后的主进程能写入 Program Files，但 WebView2 子进程可能无法写入。
     let resolved = fs::canonicalize(install_dir).unwrap_or_else(|_| install_dir.to_path_buf());
     if !is_program_files(install_dir, program_files) && !is_program_files(&resolved, program_files)
     {
@@ -39,7 +39,7 @@ fn select_in(
     let local_app_data = local_app_data
         .filter(|path| path.is_absolute())
         .ok_or_else(|| format!("{}: LOCALAPPDATA is unavailable", portable.display()))?;
-    // Different installations may run concurrently and must not share a browser profile.
+    // 并行运行的安装实例需要独立的数据目录，避免争用同一份浏览器配置。
     let key = maapetit_core::single_instance::directory_key(&resolved);
     let fallback = local_app_data
         .join("MaaPetit")
