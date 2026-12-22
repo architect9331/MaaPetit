@@ -19,12 +19,15 @@ def _is_in_forbidden_sell_roi(x: int, y: int) -> bool:
     return fx <= x <= fx + fw and fy <= y <= fy + fh
 
 
-def safe_click(runtime: Any, x: int, y: int, *, post_delay: float = 0.35) -> bool:
-    """Click `(x, y)` while hard-blocking any click inside the final sell confirmation button."""
+def safe_point(x: int, y: int) -> tuple[int, int]:
     ix, iy = int(x), int(y)
     if _is_in_forbidden_sell_roi(ix, iy):
         raise RuntimeError(f"安全拦截：禁止点击底部出售按钮区域 ({ix}, {iy})。")
-    return bool(runtime.click(ix, iy, post_delay=post_delay))
+    return ix, iy
+
+
+def safe_click(runtime: Any, x: int, y: int, *, post_delay: float = 0.35) -> bool:
+    return bool(runtime.click(*safe_point(x, y), post_delay=post_delay))
 
 
 def deselect_slot(runtime: Any, slot: GridSlot) -> bool:

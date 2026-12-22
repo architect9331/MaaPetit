@@ -25,6 +25,7 @@ from maapetit.agent.game_view import (
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
 from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
+from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.task_control import TaskStopped, active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
@@ -435,6 +436,22 @@ class Runtime:
         viewport = self._input_viewport()
         w, h = viewport.frame_size
         return viewport.to_reference(round(point.x*w/rect.right), round(point.y*h/rect.bottom))
+
+    @contextmanager
+    def foreground_click(self, x: int, y: int) -> Generator[None, None, None]:
+        """Process an already captured frame while the controller completes one click."""
+        self._foreground_guard(require_foreground=True)
+        self.check_stopped()
+        job = self.controller.post_click(*self._input_viewport().to_capture(x, y))
+        try:
+            yield
+        finally:
+            succeeded = job.wait().succeeded
+            if succeeded:
+                video_annotations.publish("click", [(x, y)])
+        self.check_stopped()
+        if not succeeded:
+            raise NavigationError("前台点击失败")
 
     def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
         self._foreground_guard()

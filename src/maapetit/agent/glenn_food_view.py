@@ -8,6 +8,7 @@ import cv2
 
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import desquash_frame
+from maapetit.agent.glenn_goods import safe_point
 from maapetit.agent.img_types import Frame
 
 
@@ -64,6 +65,9 @@ class ShopView:
 
     def click(self, x: int, y: int, *, post_delay: float):
         return self.runtime.click(*self.point(x, y), post_delay=post_delay)
+
+    def during_click(self, x: int, y: int):
+        return self.runtime.foreground_click(*self.point(*safe_point(x, y)))
 
     def move(self, x: int, y: int):
         return self.runtime.move(*self.point(x, y))

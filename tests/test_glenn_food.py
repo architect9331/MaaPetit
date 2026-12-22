@@ -263,3 +263,38 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
         action.run_shop(Runtime(context), {"scan": "s"})
     inspect.assert_called_once()
     write_scan.assert_not_called()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_detail_read_overlaps_release_but_never_outlives_it(fail):
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.glenn_food import ScanCursor
+
+    events = []
+    context = Mock()
+    context.get_node_data.return_value = {}
+    context.tasker.stopping = False
+    runtime = Runtime(context)
+    job = Mock()
+    job.wait.side_effect = lambda: events.append("join") or Mock(succeeded=True)
+    runtime.controller = Mock()
+    runtime.controller.post_click.side_effect = lambda *pt: events.append(pt) or job
+    previous = Mock(cancel_btn_xy=(965, 180))
+    current = Mock()
+    cursor = ScanCursor(previous)
+    view = ShopView(runtime)
+
+    def read():
+        with cursor.focus(view, current):
+            events.append("read")
+            if fail:
+                raise Unreadable("bad OCR")
+
+    with patch("maapetit.agent.glenn_food.verify_released", side_effect=lambda rt, slot: events.append(slot)):
+        if fail:
+            with pytest.raises(Unreadable, match="bad OCR"):
+                read()
+        else:
+            read()
+    assert events == [(965, 180), "read", "join", previous]
+    assert cursor.previous is current

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
 import cv2
@@ -408,14 +409,16 @@ def selected(frame: Frame, slot: GridSlot) -> bool:
     return bool(orange.sum() > 120 and orange.sum(axis=0).astype(bool).sum() >= 14)
 
 
-def clear_slot(rt: ShopView, slot: GridSlot) -> None:
-    if rt.stopped:
-        return
-    for _ in range(2):
+def verify_released(rt: ShopView, slot: GridSlot) -> None:
+    if wait_frame(rt, lambda img: not selected(img, slot), 0.32) is None:
         require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
-        if wait_frame(rt, lambda img: not selected(img, slot), 0.32) is not None:
-            return
-    raise Unreadable("无法确认已取消勾选")
+        require(wait_frame(rt, lambda img: not selected(img, slot), 0.32) is not None, "无法确认已取消勾选")
+
+
+def clear_slot(rt: ShopView, slot: GridSlot) -> None:
+    if not rt.stopped:
+        require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
+        verify_released(rt, slot)
 
 
 @dataclass
@@ -423,6 +426,23 @@ class ScanCursor:
     # Keep the detail panel open between adjacent stacks. Release the previous
     # stack only after the new one has focus. No selection crosses a page.
     previous: GridSlot | None = None
+
+    @contextmanager
+    def focus(self, rt: ShopView, slot: GridSlot) -> Generator[None, None, None]:
+        previous, self.previous = self.previous, slot
+        if previous is None:
+            yield
+            return
+        # The new detail frame is immutable. Only the old badge needs a fresh frame.
+        try:
+            with rt.during_click(*previous.cancel_btn_xy):
+                yield
+        except Unreadable:
+            # Retry may clear the new slot, so settle the old one first.
+            rt.runtime.check_stopped()
+            verify_released(rt, previous)
+            raise
+        verify_released(rt, previous)
 
     def clear(self, rt: ShopView) -> None:
         if self.previous:
@@ -517,27 +537,25 @@ def inspect(
     retain = False
     try:
         opening = not cursor or not cursor.previous
-        if cursor:
-            cursor.clear(rt)
-            cursor.previous = slot
-        if opening:
-            frame = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
-        hits = sorted(
-            rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
-        )
-        label = "".join(h.text for h in hits if h.box[1] < 57)
-        name = names.get(normalize(label))
-        if not name:
-            # Short Chinese titles can merge with the divider in the larger crop.
-            title = rt.ocr(frame=frame[190:247, 590:868].copy(), roi=(0, 0, 278, 57))
-            name = names.get(normalize("".join(hit.text for hit in title)))
+        with cursor.focus(rt, slot) if cursor else nullcontext():
+            if opening:
+                frame = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
+            hits = sorted(
+                rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
+            )
+            label = "".join(h.text for h in hits if h.box[1] < 57)
+            name = names.get(normalize(label))
             if not name:
-                return None
-        stamina = read_stamina(" ".join(h.text for h in hits))
-        count = read_selected_quantity(rt, frame, slot)
-        if not count or count > 99 or not stamina:
-            raise Unreadable(f"{label} 数量或体力异常")
-        total = amount(rt, frame)
+                # Short Chinese titles can merge with the divider in the larger crop.
+                title = rt.ocr(frame=frame[190:247, 590:868].copy(), roi=(0, 0, 278, 57))
+                name = names.get(normalize("".join(hit.text for hit in title)))
+                if not name:
+                    return None
+            stamina = read_stamina(" ".join(h.text for h in hits))
+            count = read_selected_quantity(rt, frame, slot)
+            if not count or count > 99 or not stamina:
+                raise Unreadable(f"{label} 数量或体力异常")
+            total = amount(rt, frame)
         keep: set[int] = set()
         expected = None
         if target:
