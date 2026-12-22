@@ -1,3 +1,4 @@
+import { CROP_PRICE_RANGES } from '@/market/listingRules';
 import { afterEach, expect, it, vi } from 'vitest';
 import { captureMarketBatch } from '@/components/app/subscriptionNotifications/marketBatch';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
@@ -117,7 +118,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
     cross: () => vi.setSystemTime(boundary + 1000),
     run: shopping ? useAggregatorItemSubscriptionNotifier : useAggregatorVegetablePriceSubscriptionNotifier,
     response: (price = 18) => ({
-      stale: false, windowKey: aggregatorWindowKey(endpoint),
+      endpoint, stale: false, windowKey: aggregatorWindowKey(endpoint),
       data: { items: [{ id: 1, item_name: '小麦', crops_data: '小麦:' + price, star_code: 'AA11BB22' }] },
     }),
   };
@@ -365,7 +366,8 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
       : { ...m.initial, id: 'other', crop: '土豆' };
     m.replace([m.initial, first]);
     const late = Promise.withResolvers<ReturnType<typeof m.response>>();
-    host.fetch.mockResolvedValueOnce(m.response(24)).mockReturnValueOnce(late.promise)
+    const firstPage = m.response(24);
+    host.fetch.mockResolvedValueOnce({ ...firstPage, data: { ...firstPage.data, pagination: { totalPages: 2 } } }).mockReturnValueOnce(late.promise)
       .mockResolvedValue({ stale: true, data: {} });
     m.run();
     await flush();
@@ -373,7 +375,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     m.cross();
     late.resolve(m.response(12));
     await flush();
-    expect(host.fetch).toHaveBeenCalledTimes(4);
+    expect(host.fetch).toHaveBeenCalledTimes(endpoint === 'shop_items' ? 4 : 3);
     expect(m.submit).not.toHaveBeenCalled();
     expect(m.write).not.toHaveBeenCalled();
   });
@@ -468,4 +470,20 @@ it('price wake throttling survives focus bursts but does not suppress a new wind
   await flush();
   expect(m.begins()).toHaveLength(3);
   expect(m.submit).toHaveBeenCalledTimes(2);
+});
+
+it.each([1, 10, 17])('reads the same two quote pages for %i crop subscriptions', async count => {
+  const m = market('vegetable_prices');
+  m.replace(Object.keys(CROP_PRICE_RANGES).slice(0, count).map(crop => ({ id: crop, crop })));
+  host.fetch.mockImplementation(async ({ page }) => ({
+    ...m.response(), data: {
+      items: [{ id: page, crops_data: page === 1 ? '小麦:18' : '小麦:24' }],
+      pagination: { page, limit: 100, total: 168 },
+    },
+  }));
+  m.run();
+  await flush();
+  expect(host.fetch.mock.calls.map(([q]) => [q.page, q.limit, q.crop])).toEqual([[1, 100, undefined], [2, 100, undefined]]);
+  expect(m.submit).toHaveBeenCalledTimes(1);
+  expect(m.read().lastNotifiedPrice).toBe(24);
 });

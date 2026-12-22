@@ -1,3 +1,4 @@
+import { pricePageBudget } from '@/market/listingPages';
 import { useMemo } from 'react';
 import type { AggregatorChannel, AggregatorFetchRequest, ShopProductFilters } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
@@ -93,8 +94,8 @@ export function useMarketFeed({
   }), [channel, fetchLimit, fetchSearch, shop, market, habitat, flower, source, plan]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: prices && !market.searchCatalogLocally ? 40
-      : prices || (market.searchCatalogLocally && localSearchActive && !shop) ? 80 : LOCAL_SEARCH_MAX_PAGES,
+    maxPages: prices ? pricePageBudget(source)
+      : market.searchCatalogLocally && localSearchActive && !shop ? 80 : LOCAL_SEARCH_MAX_PAGES,
     preserveSearch: shop && Boolean(fetchSearch),
   });
   return {

@@ -23,7 +23,6 @@ export interface AggregatorVegetablePriceAlert {
 
 const STORAGE_KEY = 'maapetit.aggregator.vegetablePriceSubscriptions';
 export const AGGREGATOR_VEGETABLE_PRICE_SUBSCRIPTIONS_UPDATED = 'aggregator-vegetable-price-subscriptions-updated';
-export const MAX_VEGETABLE_PRICE_SUBSCRIPTIONS = 10;
 export const MAX_PRICE_ALERTS_PER_MESSAGE = 5;
 export const MAX_STAR_CODES_PER_PRICE_ALERT = 3;
 
@@ -70,7 +69,6 @@ export function sanitizeAggregatorVegetablePriceSubscriptions(value: unknown): A
     seenIds.add(subscription.id);
     seenScopes.add(scopeKey);
     result.push(subscription);
-    if (result.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS) break;
   }
   return result;
 }
@@ -140,7 +138,7 @@ export async function persistVegetablePriceDispatch(
 
 export type AddVegetablePriceSubscriptionResult = {
   subscriptions: AggregatorVegetablePriceSubscription[];
-  status: 'added' | 'duplicate' | 'limit' | 'invalid';
+  status: 'added' | 'duplicate' | 'invalid';
 };
 
 export function addAggregatorVegetablePriceSubscription(
@@ -154,7 +152,6 @@ export function addAggregatorVegetablePriceSubscription(
   const price = target ?? CROP_PRICE_RANGES[cleanCrop][1];
   if (!Number.isInteger(price) || !isValidCropPrice(cleanCrop, price)) return { subscriptions: current, status: 'invalid' };
   if (current.some((item) => item.crop === cleanCrop)) return { subscriptions: current, status: 'duplicate' };
-  if (current.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS) return { subscriptions: current, status: 'limit' };
   return { subscriptions: [{ id: createId(), crop: cleanCrop, target: price }, ...current], status: 'added' };
 }
 
@@ -251,40 +248,34 @@ export interface DispatchVegetablePriceSubscriptionsResult {
 export async function dispatchAggregatorVegetablePriceSubscriptions(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   checkedAt: number,
-  fetchItems: (crop: string) => Promise<VegetablePriceFetchResult>,
+  fetchItems: () => Promise<VegetablePriceFetchResult>,
   sendAlert: (content: string, batch: readonly AggregatorVegetablePriceAlert[]) => Promise<SubscriptionResult>,
   formatAlerts: (alerts: readonly AggregatorVegetablePriceAlert[]) => string,
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
     isActive?: () => boolean;
     source?: AggregatorFetchRequest['source'];
-    onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
+    onFetchError?: (error: unknown) => void;
     limit?: number;
   } = {},
 ): Promise<DispatchVegetablePriceSubscriptionsResult> {
   const isActive = options.isActive ?? (() => true);
   const expectedWindowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
-  const alerts: AggregatorVegetablePriceAlert[] = [];
-  let hadFailures = false;
-
-  for (const subscription of sanitizeAggregatorVegetablePriceSubscriptions(subscriptions)) {
-    if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
-    if (notified(subscription, sourceWindow(expectedWindowKey, options.source))) continue;
-    try {
-      const response = await fetchItems(subscription.crop);
-      if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
-      if (response.stale || response.windowKey !== expectedWindowKey) {
-        hadFailures = true;
-        continue;
-      }
-      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt, options.source));
-    } catch (error) {
-      hadFailures = true;
-      options.onFetchError?.(subscription, error);
-    }
+  const windowKey = sourceWindow(expectedWindowKey, options.source);
+  const pending = sanitizeAggregatorVegetablePriceSubscriptions(subscriptions).filter(item => !notified(item, windowKey));
+  const empty = { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
+  if (!isActive() || !pending.length) return empty;
+  let response: VegetablePriceFetchResult;
+  try {
+    response = await fetchItems();
+  } catch (error) {
+    options.onFetchError?.(error);
+    return { ...empty, hadFailures: true };
   }
-
-  if (!isActive()) return { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };
+  if (!isActive()) return empty;
+  if (response.stale || response.windowKey !== expectedWindowKey) return { ...empty, hadFailures: true };
+  const alerts = findAggregatorVegetablePriceAlerts(pending, response.items, checkedAt, options.source);
+  const hadFailures = false;
   const { batch, hasMore } = selectAggregatorVegetablePriceAlertBatch(
     alerts,
     getLatestSubscriptions(),

@@ -8,7 +8,6 @@ import {
   loadAggregatorVegetablePriceSubscriptions,
   MAX_PRICE_ALERTS_PER_MESSAGE,
   MAX_STAR_CODES_PER_PRICE_ALERT,
-  MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
   persistVegetablePriceDispatch,
   retryVegetablePriceSettlement,
   sanitizeAggregatorVegetablePriceSubscriptions,
@@ -19,14 +18,14 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('aggregator vegetable price subscriptions', () => {
-  it('adds one subscription per crop within the configured cap', () => {
+  it('adds one subscription per crop without an arbitrary cap', () => {
     const crop = addAggregatorVegetablePriceSubscription([], '小麦');
     expect(crop.status).toBe('added');
     expect(addAggregatorVegetablePriceSubscription(crop.subscriptions, '小麦').status).toBe('duplicate');
     expect(addAggregatorVegetablePriceSubscription(crop.subscriptions, 'unknown').status).toBe('invalid');
     const crops = ['小麦', '辣椒', '水稻', '番茄', '菠萝', '卷心菜', '玉米', '土豆', '甜瓜', '胡萝卜'];
-    const full = crops.slice(0, MAX_VEGETABLE_PRICE_SUBSCRIPTIONS).map((name, index) => ({ id: String(index), crop: name, target: 24 }));
-    expect(addAggregatorVegetablePriceSubscription(full, '蓝莓').status).toBe('limit');
+    const full = crops.map((name, index) => ({ id: String(index), crop: name, target: 24 }));
+    expect(addAggregatorVegetablePriceSubscription(full, '蓝莓').subscriptions).toHaveLength(11);
   });
 
   it('sanitizes saved scopes and contains local storage failures', () => {
@@ -138,37 +137,20 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(content).not.toContain('highest price：小麦');
   });
 
-  it('isolates single fetch failures and stale or wrong-window responses while still delivering healthy alerts', async () => {
-    const checkedAt = Date.parse('2026-12-14T13:00:00+08:00');
-    const windowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
-    const subscriptions = [
-      { id: 'fail', crop: '小麦', target: 18 },
-      { id: 'stale', crop: '辣椒', target: 18 },
-      { id: 'wrong-window', crop: '水稻', target: 18 },
-      { id: 'ok', crop: '番茄', target: 18 },
-    ];
-    const sendAlert = vi.fn(async () => true);
-
-    const result = await dispatchAggregatorVegetablePriceSubscriptions(
-      subscriptions,
-      checkedAt,
-      async (crop) => {
-        if (crop === '小麦') throw new Error('network down');
-        if (crop === '辣椒') return { items: [{ id: 1, crops_data: '辣椒:24' }] as never, stale: true, windowKey };
-        if (crop === '水稻') return { items: [{ id: 2, crops_data: '水稻:24' }] as never, stale: false, windowKey: '2026-12-14#06' };
-        return { items: [{ id: 3, star_code: 'AB12CD34', crops_data: '番茄:48' }] as never, stale: false, windowKey };
-      },
-      sendAlert,
-      (alerts) => alerts.map((alert) => `${alert.subscription.id}:${alert.price}`).join('\n'),
-      () => subscriptions,
-    );
-
-    expect(sendAlert).toHaveBeenCalledTimes(1);
-    expect(sendAlert).toHaveBeenCalledWith('ok:48', expect.any(Array));
-    expect(result.delivered.map((alert) => alert.subscription.id)).toEqual(['ok']);
+  it.each(['network', 'stale', 'window'])('skips the entire snapshot on %s failure', async failure => {
+    const checkedAt = Date.now();
+    const subscriptions = [{ id: 'one', crop: '小麦', target: 18 }, { id: 'two', crop: '番茄', target: 24 }];
+    const fetch = vi.fn(async () => {
+      if (failure === 'network') throw new Error('offline');
+      return { items: [{ id: 1, crops_data: '小麦:24,番茄:48' }], stale: failure === 'stale',
+        windowKey: failure === 'window' ? 'old' : aggregatorWindowKey('vegetable_prices', checkedAt) };
+    });
+    const send = vi.fn();
+    const result = await dispatchAggregatorVegetablePriceSubscriptions(subscriptions, checkedAt,
+      fetch, send, () => '', () => subscriptions);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
     expect(result.hadFailures).toBe(true);
-    expect(result.hasMore).toBe(false);
-    expect(result.sendFailed).toBe(false);
   });
 
   it('refills the batch when subscriptions are deleted mid-flight and marks retry when delivery fails', async () => {
@@ -181,9 +163,9 @@ describe('aggregator vegetable price subscriptions', () => {
     const refill = await dispatchAggregatorVegetablePriceSubscriptions(
       initial,
       checkedAt,
-      async (crop) => {
-        if (crop === '卷心菜') latest = initial.slice(1);
-        return { items: [{ id: 1, crops_data: `${crop}:24` }] as never, stale: false, windowKey };
+      async () => {
+        latest = initial.slice(1);
+        return { items: crops.map((crop, id) => ({ id, crops_data: crop + ':24' })), stale: false, windowKey };
       },
       async () => true,
       (alerts) => alerts.map((alert) => alert.subscription.id).join(','),
@@ -197,7 +179,7 @@ describe('aggregator vegetable price subscriptions', () => {
     const failed = await dispatchAggregatorVegetablePriceSubscriptions(
       initial.slice(0, 1),
       checkedAt,
-      async (crop) => ({ items: [{ id: 1, crops_data: `${crop}:24` }] as never, stale: false, windowKey }),
+      async () => ({ items: [{ id: 1, crops_data: '小麦:24' }] as never, stale: false, windowKey }),
       async () => false,
       (alerts) => alerts.map((alert) => alert.subscription.id).join(','),
       () => initial.slice(0, 1),

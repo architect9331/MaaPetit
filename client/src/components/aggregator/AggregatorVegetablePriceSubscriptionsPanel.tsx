@@ -9,7 +9,6 @@ import { DEFAULT_VEGETABLE_CROPS } from './aggregatorUtils';
 import { marketItemName } from './aggregatorLocale';
 import {
   addAggregatorVegetablePriceSubscription,
-  MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
   removeAggregatorVegetablePriceSubscription,
   type AggregatorVegetablePriceSubscription,
 } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
@@ -37,10 +36,6 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
       toast.info(t('aggregator.priceSubscriptions.duplicate'));
       return;
     }
-    if (result.status === 'limit') {
-      toast.info(t('aggregator.priceSubscriptions.limit', { count: MAX_VEGETABLE_PRICE_SUBSCRIPTIONS }));
-      return;
-    }
     if (result.status !== 'added') {
       toast.info(t('aggregator.priceSubscriptions.invalid'));
       return;
@@ -57,12 +52,9 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
     }
   };
 
-  const atLimit = subscriptions.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS;
-  const limitHint = t('aggregator.priceSubscriptions.limit', { count: MAX_VEGETABLE_PRICE_SUBSCRIPTIONS });
   const toggle = (crop: string) => {
     const subscription = subscriptions.find(entry => entry.crop === crop);
     const label = marketItemName(crop, i18n.language);
-    const disabled = !subscription && atLimit;
     const [min, max] = CROP_PRICE_RANGES[crop];
     const target = subscription?.target ?? drafts[crop] ?? max;
     const changeTarget = (value: number) => {
@@ -77,20 +69,19 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
     return <div key={crop}
       className={`mp-card flex items-center min-w-0 gap-2 px-3 py-2 transition-colors ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
       <button type="button" role="switch" aria-checked={!!subscription} aria-label={label}
-        disabled={disabled} data-mp-tooltip={disabled ? limitHint : undefined}
         onClick={() => {
           if (!subscription) return add(crop, target);
           setDrafts(previous => ({ ...previous, [crop]: target }));
           remove(subscription.id);
         }}
-        className="group flex flex-1 items-center min-w-0 gap-2 disabled:opacity-50 enabled:cursor-pointer enabled:hover:text-accent">
+        className="group flex flex-1 items-center min-w-0 gap-2 cursor-pointer hover:text-accent">
         <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
         <span className="flex-1 text-start min-w-0 font-semibold break-words">{label}</span>
         <SwitchTrack checked={!!subscription} />
       </button>
       <SelectDropdown ariaLabel={label + ' ' + t('aggregator.priceSubscriptions.target')}
         className="w-[84px] shrink-0 tabular-nums" triggerClassName="mp-control-xs"
-        minMenuWidth={100} value={String(target)} disabled={disabled}
+        minMenuWidth={100} value={String(target)}
         options={Array.from({ length: max - min + 1 }, (_, i) => ({ value: String(max - i), label: `≥ ${max - i}` }))}
         onChange={value => changeTarget(Number(value))} />
     </div>;
@@ -103,9 +94,6 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
         <div className="flex items-center gap-2">
           <h2 id="aggregator-price-subscriptions-heading" className="text-title font-semibold">{t('aggregator.priceSubscriptions.title')}</h2>
           <HelpTip alwaysVisible content={[t('aggregator.priceSubscriptions.cropScope'), t('aggregator.priceSubscriptions.refreshHint')].join('\n')} />
-          <span className={`shrink-0 text-body tabular-nums ${atLimit ? 'text-warning' : 'text-text-muted'}`} data-mp-tooltip={limitHint}>
-            {subscriptions.length} / {MAX_VEGETABLE_PRICE_SUBSCRIPTIONS}
-          </span>
         </div>
         <button type="button" onClick={onOpenNotificationSettings}
           className={`mp-btn mp-btn-sm ${setup ? 'text-warning' : 'mp-btn-ghost'}`}
