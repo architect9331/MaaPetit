@@ -442,11 +442,20 @@ class Runtime:
         """Process an already captured frame while the controller completes one click."""
         self._foreground_guard(require_foreground=True)
         self.check_stopped()
-        job = self.controller.post_click(*self._input_viewport().to_capture(x, y))
+        # Maa's default click holds for 50 ms. For feedback-driven controls
+        # submit the release immediately and always drain it, even on stop.
+        cx, cy = self._input_viewport().to_capture(x, y)
+        try:
+            if not self.controller.post_touch_down(cx, cy).wait().succeeded:
+                raise NavigationError("无法按下鼠标")
+        except BaseException:
+            self.controller.post_touch_up().wait()
+            raise
+        release = self.controller.post_touch_up()
         try:
             yield
         finally:
-            succeeded = job.wait().succeeded
+            succeeded = release.wait().succeeded
             if succeeded:
                 video_annotations.publish("click", [(x, y)])
         self.check_stopped()

@@ -64,7 +64,10 @@ class ShopView:
         )
 
     def click(self, x: int, y: int, *, post_delay: float):
-        return self.runtime.click(*self.point(x, y), post_delay=post_delay)
+        if post_delay:
+            return self.runtime.click(*self.point(x, y), post_delay=post_delay)
+        with self.during_click(x, y):
+            return True
 
     def during_click(self, x: int, y: int):
         return self.runtime.foreground_click(*self.point(*safe_point(x, y)))

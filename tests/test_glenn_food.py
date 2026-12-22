@@ -278,7 +278,8 @@ def test_detail_read_overlaps_release_but_never_outlives_it(fail):
     job = Mock()
     job.wait.side_effect = lambda: events.append("join") or Mock(succeeded=True)
     runtime.controller = Mock()
-    runtime.controller.post_click.side_effect = lambda *pt: events.append(pt) or job
+    runtime.controller.post_touch_down.side_effect = lambda *pt: events.append(pt) or Mock()
+    runtime.controller.post_touch_up.side_effect = lambda: events.append("release") or job
     previous = Mock(cancel_btn_xy=(965, 180))
     current = Mock()
     cursor = ScanCursor(previous)
@@ -296,5 +297,20 @@ def test_detail_read_overlaps_release_but_never_outlives_it(fail):
                 read()
         else:
             read()
-    assert events == [(965, 180), "read", "join", previous]
+    assert events == [(965, 180), "release", "read", "join", previous]
     assert cursor.previous is current
+
+
+def test_failed_press_still_releases_before_aborting():
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.navigation.models import NavigationError
+
+    context = Mock()
+    context.get_node_data.return_value = {}
+    context.tasker.stopping = False
+    runtime = Runtime(context)
+    runtime.controller = Mock()
+    runtime.controller.post_touch_down.return_value.wait.return_value.succeeded = False
+    with pytest.raises(NavigationError), runtime.foreground_click(800, 300):
+        pytest.fail("must not proceed after a failed press")
+    runtime.controller.post_touch_up.return_value.wait.assert_called_once()
