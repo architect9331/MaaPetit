@@ -6,11 +6,17 @@ import numpy as np
 import pytest
 
 from maapetit.agent.action.glenn_food import selection
-from maapetit.agent.glenn_food import Cell, Dish, Unreadable, read_price_row, servings
+from maapetit.agent.glenn_food import Cell, Dish, Selection, Unreadable, read_price_row, servings, verified_prices
 from maapetit.agent.glenn_food_view import ShopView
 
 
-def test_picker_anchors_partial_last_page_by_quantity():
+@pytest.fixture
+def target():
+    with ThreadPoolExecutor(max_workers=1) as worker, patch("maapetit.agent.glenn_food.worker_ocr"):
+        yield lambda prices: Selection(worker, Dish(0, "料理", 70, False, False, prices), set())
+
+
+def test_picker_anchors_partial_last_page_by_quantity(target):
     # Two identical complete pages followed by a bottom-clamped overlap.
     row = [Cell(i, 295, 31) for i in range(7)]
     last = [Cell(0, 435, 29)]
@@ -30,16 +36,16 @@ def test_picker_anchors_partial_last_page_by_quantity():
             Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1),
             panel="picker",
         )
-        assert servings(view, MagicMock(), 29, 897) == [31] * 28 + [29]
+        assert servings(view, MagicMock(), target([31] * 28 + [29])) == [31] * 28 + [29]
 
 
-def test_picker_rejects_wrong_sum_and_changed_order():
+def test_picker_rejects_wrong_sum_and_changed_order(target):
     cells = [Cell(365, 294, 53), Cell(456, 294, 31)]
     with patch("maapetit.agent.glenn_food.price_rows", return_value=[cells]):
         with pytest.raises(Unreadable):
-            servings(Mock(), Mock(), 2, 106)
+            verified_prices([53, 31], 2, 106)
         with pytest.raises(Unreadable):
-            servings(Mock(), Mock(), 2, 84, expected=[31, 53])
+            servings(Mock(), Mock(), target([31, 53]))
 
 
 def test_keep_indices_are_per_physical_stack():
@@ -78,7 +84,7 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
         patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
         pytest.raises(Unreadable, match="price"),
     ):
-        pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4])
+        pick_servings(view, Mock(), 3, 10, Selection(Mock(), Dish(0, "料理", 70, False, False, [3, 3, 4]), {0}))
     assert view.panel == "shop"
     assert view.click.call_args.args == (521, 544)
 
@@ -104,7 +110,7 @@ def test_shop_switch_account_stops_before_any_game_input(tmp_path):
         start.assert_not_called()
 
 
-def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
+def test_stale_picker_page_cannot_pass_with_matching_count_and_total(target):
     from maapetit.agent import glenn_food as food
 
     # The real second page contains fourteen 32s. Reading the first page
@@ -118,7 +124,7 @@ def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
         patch.object(food.task_time, "monotonic", side_effect=[0, 0.1, 1]),
         pytest.raises(Unreadable, match="翻页"),
     ):
-        servings(MagicMock(stopped=False), MagicMock(), 28, 896)
+        servings(MagicMock(stopped=False), MagicMock(), target([31] * 7 + [33] * 7 + [32] * 14))
 
 
 @pytest.mark.parametrize(("remaining", "before", "after"), [(15, 294, 296), (14, 294, 330), (1, 308, 330)])

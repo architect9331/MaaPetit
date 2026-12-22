@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import BrokenExecutor
-from contextlib import nullcontext
+from concurrent.futures import BrokenExecutor, Executor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -17,6 +16,7 @@ from maapetit.agent.frame_stream import frame_stream
 from maapetit.agent.glenn_food import (
     Dish,
     ScanCursor,
+    Selection,
     Unreadable,
     filter_food,
     grid,
@@ -123,11 +123,9 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         )
 
     stream = frame_stream(runtime.controller, runtime.viewport.frame_size)
-    recognizer = nullcontext(None) if selecting else ocr_worker(root / "resource")
-    with stream as reader, recognizer as worker:
+    with stream as reader, ocr_worker(root / "resource") as worker:
         rt.reader = reader
-        cursor = ScanCursor(worker) if worker is not None else None
-        dishes, skipped = _scan(rt, params, targets, names, cursor)
+        dishes, skipped = _scan(rt, params, targets, names, worker)
     runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
@@ -151,10 +149,11 @@ def _scan(
     params: dict[str, Any],
     targets: dict[int, tuple[Dish, set[int]]],
     names: dict[str, str],
-    cursor: ScanCursor | None,
+    worker: Executor,
 ) -> tuple[list[dict[str, Any]], int]:
     runtime = rt.runtime
     selecting = "sell" in params
+    cursor = None if selecting else ScanCursor(worker)
     filter_food(rt)
     dishes = []
     skipped = 0
@@ -164,7 +163,8 @@ def _scan(
         report(params, slot=index + 1, checked=len(dishes))
         for attempt in range(2):
             try:
-                dish = inspect(rt, index, slot, names, targets.get(index), cursor)
+                operation = cursor if cursor is not None else Selection(worker, *targets[index])
+                dish = inspect(rt, index, slot, names, operation)
                 if dish is None:
                     require(not selecting, "料理名称已变化")
                     skipped += 1

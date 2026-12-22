@@ -39,15 +39,19 @@ def require(condition: object, message: str) -> None:
         raise Unreadable(message)
 
 
-def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
+def wait_for[T](rt: ShopView, read: Callable[[Frame], T | None], timeout: float = 0.7) -> T | None:
     """Return only an observed match. A stalled stream is never a new page."""
     deadline = task_time.monotonic() + timeout
     while task_time.monotonic() < deadline:
         rt.runtime.check_stopped()
-        frame = rt.capture()
-        if ready(frame):
-            return frame
+        value = read(rt.capture())
+        if value is not None:
+            return value
     return None
+
+
+def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
+    return wait_for(rt, lambda frame: frame if ready(frame) else None, timeout)
 
 
 def require_frame(rt: ShopView, ready: Callable[[Frame], bool], message: str) -> Frame:
@@ -254,22 +258,24 @@ def scan_prices(
     return verified_prices(prices, count, total)
 
 
-def servings(
-    rt: ShopView,
-    frame: Frame,
-    count: int,
-    total: int,
-    keep: set[int] | None = None,
-    expected: list[int] | None = None,
-) -> list[int]:
+@dataclass(frozen=True)
+class Selection:
+    worker: Executor
+    dish: Dish
+    keep: set[int]
+
+
+def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
+    expected = target.dish.prices
+    count = len(expected)
+    keep = target.keep
     prices = []
     for remaining in range(count, 0, -14):
-        cells = page_cells(rt, frame, remaining)
+        cells = target.worker.submit(_read_page, frame, remaining).result()
         checks = []
         for cell in cells:
             index = len(prices)
-            if expected is not None:
-                require(index < len(expected) and expected[index] == cell.price, "单价已变化")
+            require(expected[index] == cell.price, "单价已变化")
             if keep:
                 checks.append((cell, index not in keep))
             prices.append(cell.price)
@@ -281,7 +287,7 @@ def servings(
                 require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
             bounds = min(c.y for c in cells), max(c.y for c in cells)
             frame = next_picker_page(rt, bounds, remaining - 14)
-    return verified_prices(prices, count, total)
+    return verified_prices(prices, count, sum(expected))
 
 
 def normalize(name: str) -> str:
@@ -577,10 +583,10 @@ def pick_servings(
     slot: GridSlot,
     count: int,
     total: int,
-    keep: set[int],
-    expected: list[int] | None,
-    cursor: ScanCursor | None = None,
+    operation: ScanCursor | Selection,
 ) -> list[int]:
+    cursor = operation if isinstance(operation, ScanCursor) else None
+    keep = operation.keep if isinstance(operation, Selection) else set()
     # The slider removes earlier entries from the current selection.
     # Use it only as a starting point. Verify actual checks on every page.
     reduced_to_one = count - len(keep) + 2 < len(keep)
@@ -657,11 +663,10 @@ def pick_servings(
                 return len(coins) == 14 and 300 <= coins[0][0] <= 301
 
             popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        if cursor is not None:
-            assert not keep and expected is None
-            prices = scan_prices(rt, popup, count, total, cursor, cancel)
+        if isinstance(operation, ScanCursor):
+            prices = scan_prices(rt, popup, count, total, operation, cancel)
         else:
-            prices = servings(rt, popup, count, total, keep, expected)
+            prices = servings(rt, popup, operation)
         confirm = bool(keep)
     finally:
         if not closing and not rt.stopped:
@@ -772,14 +777,43 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
     )
 
 
+def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> bool:
+    if not selected(frame, slot):
+        return False
+    rt = worker_ocr()
+    try:
+        return read_selected_quantity(rt, frame, slot) == count and amount(rt, frame) == total
+    except Unreadable:
+        return False
+
+
+def read_target(
+    rt: ShopView, target: Selection, slot: GridSlot, names: dict[str, str]
+) -> tuple[str, int, int, int]:
+    # The selected badge can precede the detail panel. Retry only recognition
+    # on fresh frames, never the click or a recognized inventory mismatch.
+    def ready(frame: Frame) -> tuple[str, int, int, int] | None:
+        if frame[224, 587, 1] > 170 and selected(frame, slot):
+            try:
+                return target.worker.submit(_read_details, frame, slot, names).result()
+            except Unreadable:
+                pass
+        return None
+
+    details = wait_for(rt, ready)
+    if details is None:
+        raise Unreadable("无法核对待售料理详情")
+    return details
+
+
 def inspect(
     rt: ShopView,
     index: int,
     slot: GridSlot,
     names: dict[str, str],
-    target: tuple[Dish, set[int]] | None = None,
-    cursor: ScanCursor | None = None,
+    operation: ScanCursor | Selection,
 ) -> Dish | None:
+    cursor = operation if isinstance(operation, ScanCursor) else None
     before = cursor.before_click(rt) if cursor else rt.capture()
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
@@ -800,7 +834,9 @@ def inspect(
         raise Unreadable("无法确认选中状态")
     retain = False
     try:
-        if cursor and cursor.previous:
+        if isinstance(operation, Selection):
+            details = read_target(rt, operation, slot, names)
+        elif cursor and cursor.previous:
             # The worker receives pixels and a controller-free OCR instance.
             # Only the action thread may call the remote context or controller.
             details = cursor.focus(rt, slot, partial(_read_details, frame, slot, names))
@@ -812,10 +848,8 @@ def inspect(
         if details is None:
             return None
         name, stamina, count, total = details
-        keep: set[int] = set()
-        expected = None
-        if target:
-            old, keep = target
+        if isinstance(operation, Selection):
+            old, keep = operation.dish, operation.keep
             require(
                 (name, stamina, buff, perfect, count, total)
                 == (old.name, old.stamina, old.buff, old.perfect, len(old.prices), sum(old.prices)),
@@ -825,20 +859,20 @@ def inspect(
                 # Reserve witness only. Quantity and strength are verified;
                 # finally deselects this stack without opening its price picker.
                 return old
-            expected = old.prices
         prices = [total]
         if count > 1:
             if cursor:
                 cursor.released = None
-            prices = pick_servings(rt, slot, count, total, keep, expected, cursor)
-            if target:
-                frame = rt.capture()
-        if target:
-            require(
-                read_selected_quantity(rt, frame, slot) == count - len(keep)
-                and amount(rt, frame) == sum(p for i, p in enumerate(prices) if i not in keep),
-                f"第 {index + 1} 格勾选数量或售价与方案不符",
-            )
+            prices = pick_servings(rt, slot, count, total, operation)
+        if isinstance(operation, Selection):
+            if count > 1:
+                wanted = [p for i, p in enumerate(prices) if i not in operation.keep]
+                matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
+                require_frame(
+                    rt,
+                    lambda img: operation.worker.submit(matches, img).result(),
+                    f"第 {index + 1} 格勾选数量或售价与方案不符",
+                )
             retain = True
         return Dish(index, name, stamina, buff, perfect, prices)
     finally:
