@@ -325,7 +325,8 @@ def test_failed_game_action_drains_pending_recognition_before_retry():
 
     with ThreadPoolExecutor(max_workers=1) as worker:
         with pytest.raises(Unreadable, match="lost focus"):
-            ScanCursor(worker).read_while(read, advance)
+            with ScanCursor(worker).reading(read):
+                advance()
         assert complete.is_set()
 
 
@@ -505,3 +506,24 @@ def test_picker_footer_survives_pointer_over_confirm_but_needs_both_buttons():
     frame[520:565, 650:855] = 47
     frame[531:558, 829:849] = (80, 195, 255)
     assert picker_open(frame)
+
+
+def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
+    from maapetit.agent import glenn_food as food
+
+    closed = Event()
+    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), panel="picker")
+
+    def read_page(rt, frame, remaining):
+        assert closed.wait(2)
+        return [Cell(365, 301, frame)] * min(14, remaining)
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", return_value=[(293, 350)] * 7 + [(399, 350)] * 7),
+        patch.object(food, "page_cells", side_effect=read_page),
+        patch.object(food, "next_picker_page", side_effect=[2, 3]),
+    ):
+        prices = food.scan_prices(view, 1, 29, food.ScanCursor(worker), closed.set)
+    assert prices == [1] * 14 + [2] * 14 + [3]

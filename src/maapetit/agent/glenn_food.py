@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
-from concurrent.futures import Executor, wait
+from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import Executor, Future, wait
+from contextlib import ExitStack, contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass
+from functools import partial
 
 import cv2
 import numpy as np
@@ -200,6 +202,39 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
     raise Unreadable("个别份数未按方案勾选")
 
 
+def page_cells(rt: ShopView, frame: Frame, remaining: int) -> list[Cell]:
+    rows = price_rows(rt, frame, remaining)
+    count = min(remaining, 14)
+    require([len(row) for row in rows] == [min(count - i, 7) for i in range(0, count, 7)], "逐份列表页不完整")
+    return [cell for row in rows for cell in row]
+
+
+def scan_prices(
+    rt: ShopView,
+    frame: Frame,
+    count: int,
+    cursor: ScanCursor,
+    dismiss: Callable[[], None],
+) -> list[int]:
+    # Each wheel tick moves 70 px. Three ticks advance almost exactly two
+    # rows. Read the trailing overlap from the bottom using the known count.
+    with ExitStack() as reads:
+        pages = []
+        for remaining in range(count, 0, -14):
+            require(picker_open(frame), "逐份选择已关闭")
+            pages.append(reads.enter_context(cursor.reading(partial(page_cells, rt, frame, remaining))))
+            if remaining <= 14:
+                dismiss()
+                break
+            coins = price_coins(frame)
+            require(len(coins) == 14, "逐份列表页不完整")
+            bounds = coins[0][0], coins[-1][0]
+            require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+            frame = next_picker_page(rt, bounds, remaining - 14, read_only=True)
+        # At most eight pages (99 servings). No pending work crosses a stack.
+        return [cell.price for page in pages for cell in page.result()]
+
+
 def servings(
     rt: ShopView,
     frame: Frame,
@@ -210,51 +245,29 @@ def servings(
     dismiss: Callable[[], None] | None = None,
     cursor: ScanCursor | None = None,
 ) -> list[int]:
-    prices: list[int] = []
-    # Three wheel ticks advance almost exactly two rows. At the lower stop the
-    # final page overlaps. Anchor that page by the known stack size, not its text.
-    while True:
-        remaining = count - len(prices)
-        following = None
-        if remaining > 14 and not keep:
-            require(picker_open(frame), "逐份选择已关闭")
-            require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-        if cursor is not None:
-            require(not keep and expected is None and picker_open(frame), "逐份选择状态已变化")
-            if remaining > 14:
-                coins = price_coins(frame)
-                require(len(coins) == 14, "逐份列表页不完整")
-                bounds = coins[0][0], coins[-1][0]
-                rows, following = cursor.read_while(
-                    lambda: price_rows(rt, frame, remaining),
-                    lambda: next_picker_page(rt, bounds, remaining - 14, read_only=True),
-                )
-            else:
-                assert dismiss is not None
-                rows, _ = cursor.read_while(lambda: price_rows(rt, frame, remaining), dismiss)
-        else:
-            rows = price_rows(rt, frame, remaining)
-        checks = []
-        if remaining > 14:
-            require(len(rows) == 2 and all(len(row) == 7 for row in rows), "逐份列表页不完整")
-        for row in rows:
-            for cell in row:
+    if cursor is not None:
+        assert dismiss is not None and not keep and expected is None
+        prices = scan_prices(rt, frame, count, cursor, dismiss)
+    else:
+        prices = []
+        for remaining in range(count, 0, -14):
+            cells = page_cells(rt, frame, remaining)
+            checks = []
+            for cell in cells:
                 index = len(prices)
                 if expected is not None:
                     require(index < len(expected) and expected[index] == cell.price, "单价已变化")
                 if keep:
                     checks.append((cell, index not in keep))
                 prices.append(cell.price)
-        match_checks(rt, checks)
-        if len(prices) >= count or remaining <= 14:
-            break
-        if following is not None:
-            frame = following
-        else:
-            if keep:
-                wheel(rt, 641, 329, -3)
-            bounds = min(c.y for c in rows[0]), max(c.y for c in rows[-1])
-            frame = next_picker_page(rt, bounds, count - len(prices))
+            match_checks(rt, checks)
+            if remaining > 14:
+                if keep:
+                    wheel(rt, 641, 329, -3)
+                else:
+                    require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+                bounds = min(c.y for c in cells), max(c.y for c in cells)
+                frame = next_picker_page(rt, bounds, remaining - 14)
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
 
@@ -402,10 +415,12 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
     skip = index = 0
     for _ in range(30):
         require(rows and all(len(row) == 4 for row in rows[:-1]), "背包格子不完整")
-        for row in rows[skip:]:
-            for slot in row:
-                yield index, slot
-                index += 1
+        slots = [slot for row in rows[skip:] for slot in row]
+        for i, slot in enumerate(slots):
+            if cursor:
+                cursor.upcoming = slots[i + 1] if i + 1 < len(slots) else None
+            yield index, slot
+            index += 1
         if cursor:
             cursor.clear(rt)
             # A missed cancel badge must not leave a hidden selection on an earlier page.
@@ -493,36 +508,35 @@ class ScanCursor:
     # Keep the detail panel open between adjacent stacks. Release the previous
     # stack only after the new one has focus. No selection crosses a page.
     previous: GridSlot | None = None
-    # The frame proving release also shows the next untouched slot on this page.
+    upcoming: GridSlot | None = None
+    # A verified release or hover supplies the next untouched slot on this page.
     released: Frame | None = None
 
     def before_click(self, rt: ShopView) -> Frame:
         frame, self.released = self.released, None
         return frame if frame is not None else rt.capture()
 
-    def read_while[T, U](self, read: Callable[[], T], advance: Callable[[], U]) -> tuple[T, U]:
-        """One immutable image in flight. Only the action thread touches the game."""
+    @contextmanager
+    def reading[T](self, read: Callable[[], T]) -> Generator[Future[T]]:
+        """Keep Maa recognition serial and scoped to the current inventory slot."""
         job = self.worker.submit(copy_context().run, read)
+        del read  # Do not retain a finished page's screenshot until the entire stack closes.
         try:
-            observed = advance()
-        except BaseException:
-            # Neither retries nor cleanup may use the Maa context concurrently.
-            if not job.cancel():
+            yield job
+        finally:
+            # Drain any active call before recovery or teardown uses its context.
+            if not job.done() and not job.cancel():
                 wait([job])
-            raise
-        return job.result(), observed
 
     def focus[T](self, rt: ShopView, slot: GridSlot, read: Callable[[], T]) -> T:
         previous, self.previous = self.previous, slot
         if previous is None:
             return read()
 
-        def release() -> Frame:
+        with self.reading(read) as details:
             require(safe_click(rt, *previous.cancel_btn_xy, post_delay=0), "取消勾选失败")
-            return verify_released(rt, previous)
-
-        details, self.released = self.read_while(read, release)
-        return details
+            self.released = verify_released(rt, previous)
+            return details.result()
 
     def clear(self, rt: ShopView) -> None:
         self.released = None
@@ -593,6 +607,10 @@ def pick_servings(
         require(safe_click(rt, 521, 544, post_delay=0), "关闭逐份选择失败")
         closing = True
         wait_closed()
+        if cursor and cursor.upcoming:
+            # The inventory re-enables input while the last prices are still being read.
+            cursor.released = rt.capture()
+            wait_for_hover(rt, cursor.released, cursor.upcoming)
 
     confirm = False
     try:
@@ -672,6 +690,17 @@ def read_details(
     return name, stamina, count, total
 
 
+def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
+    if rt.picker_closed:
+        # The dialog disappears before inventory buttons accept input. The next
+        # icon starts enlarging as soon as the grid receives hover events.
+        rt.picker_closed = False
+        x, y = slot.cx, slot.cy
+        icon = before[y - 25 : y + 25, x - 25 : x + 25]
+        require(rt.move(x, y), "定位背包格子失败")
+        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
+
+
 def inspect(
     rt: ShopView,
     index: int,
@@ -683,14 +712,7 @@ def inspect(
     before = cursor.before_click(rt) if cursor else rt.capture()
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
-    if rt.picker_closed:
-        # The dialog disappears before inventory buttons accept input. The next
-        # icon starts enlarging as soon as the grid receives hover events.
-        rt.picker_closed = False
-        x, y = slot.cx, slot.cy
-        icon = before[y - 25 : y + 25, x - 25 : x + 25]
-        require(rt.move(x, y), "定位背包格子失败")
-        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
+    wait_for_hover(rt, before, slot)
     # Scans retry the whole slot after checking the screen and clearing any
     # previous selection. Preselection aborts on errors and must retry here.
     for _ in range(1 if cursor else 2):
