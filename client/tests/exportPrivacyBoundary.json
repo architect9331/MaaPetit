@@ -130,5 +130,9 @@
   [
     "author_uid=123456789 gameUid: 987654321 uuid=123456789",
     "[UID] [UID] uuid=123456789"
+  ],
+  [
+    "update ownerToken=sample-private clientToken=another-private retry=2",
+    "update [REDACTED] [REDACTED] retry=2"
   ]
 ]
