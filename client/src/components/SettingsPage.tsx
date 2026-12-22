@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { SettingsSearch, useSettingsSearch, useSettingsHighlights } from './settings/SettingsSearch';
 import { SettingFilter, showAllSettings, type SettingMatch } from './settings/settingFilter';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
-import { Fragment, type UIEvent, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
@@ -34,10 +34,6 @@ import {
   AboutSection,
   CustomAccentModal,
 } from './settings';
-
-function trackPaneScroll({ currentTarget }: UIEvent<HTMLElement>) {
-  currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0);
-}
 
 interface SettingsPageProps {
   onClose?: () => void;
@@ -334,14 +330,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         actions={isMobile ? <SettingsSearch value={query} onChange={changeQuery} /> : undefined}
       />
       {/* 主体区域：左侧纯文本目录 + 右侧单分组全宽内容 */}
-      <div ref={panesRef} className="mp-page-panes mp-panes-under-header flex-1 min-h-0 flex overflow-hidden relative">
+      <div ref={panesRef} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
         {/* 桌面端：左侧固定目录索引 */}
         {!isMobile && (
           <FloatingScroll
             as="nav"
             frameClassName="w-[184px] shrink-0"
             ref={settingsNavRef}
-            onScroll={trackPaneScroll}
             aria-label={t('settings.title')}
             className="mp-pane-scroll relative flex flex-col gap-0.5 p-3"
           >
@@ -397,7 +392,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         <span className="sr-only" role="status">
           {tocItems.filter((item) => item.id === effectiveSection).map((item) => t(item.labelKey))}
         </span>
-        <FloatingScroll className="mp-pane-scroll" ref={scrollContainerRef} onScroll={trackPaneScroll}>
+        <FloatingScroll className="mp-pane-scroll" ref={scrollContainerRef}>
           <div className="w-full min-h-[calc(100%-var(--mp-pane-inset))] flex flex-col px-3 py-4 md:px-6 md:py-5">
             {matches?.size === 0 && <p role="status" className="py-8 text-center text-text-muted">{t('settings.searchEmpty')}</p>}
             <div hidden={effectiveSection !== originalSection} className="contents">

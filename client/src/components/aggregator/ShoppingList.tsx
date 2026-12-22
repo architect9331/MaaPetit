@@ -95,9 +95,9 @@ export function ShoppingList({
       toast.error(t('aggregator.subscriptions.saveFailed'));
     }
   };
-  return <div className="flex min-h-0 flex-1">
+  return <div className="mp-page-panes flex min-h-0 flex-1">
     <FloatingScroll frameClassName={panelOpen ? 'flex-1 @max-[860px]:hidden!' : 'flex-1'}
-      className="px-[var(--mp-page-gutter)] py-4 @container">
+      className="mp-pane-scroll px-[var(--mp-page-gutter)] py-4 @container">
       {!items.length ? <p className="min-h-56 grid place-items-center text-center text-text-secondary">
         {t('aggregator.shoppingEmpty')}
       </p> : <section aria-label={t('aggregator.shoppingList')} className="flex flex-col gap-2">
@@ -138,30 +138,32 @@ export function ShoppingList({
     </FloatingScroll>
     {panelOpen && <aside id="shopping-reminders" aria-label={t('aggregator.subscriptions.title')}
       className="flex flex-col min-h-0 w-[316px] bg-bg-secondary @max-[860px]:w-full">
-      <header className="flex items-center gap-2 px-4 py-2">
-        <BellRing size={16} className="text-accent" />
-        <h2 className="font-semibold flex-1" data-mp-tooltip={t('aggregator.subscriptions.hint')}>{t('aggregator.subscriptions.title')}</h2>
-        {picker(product.itemName, true)}
-        {notificationConfigured === false && <Button iconOnly icon={<BellOff size={16} className="text-warning" />}
-          ariaLabel={t('aggregator.subscriptions.openNotificationSettings')}
-          tooltip={t('aggregator.subscriptions.notificationSetupNotice')} onClick={onOpenNotificationSettings} />}
-        <Button iconOnly icon={<X size={16} />} tooltip={t('common.close')} onClick={closePanel} />
-      </header>
-      <FloatingScroll ref={reminderList} className="px-4">
-        {!current && <p className="py-6 text-center text-text-muted">{t('aggregator.subscriptions.empty')}</p>}
-        {current?.map(alert => <div key={alert.id} className="flex items-center gap-2 py-1">
-          <div className="min-w-0 flex-1 text-xs">
-            <time className="block tabular-nums text-text-secondary" dateTime={new Date(alert.remindAt).toISOString()}>
-              {time.format(alert.remindAt)}
-            </time>
-            <span className={alert.sentAt ? 'text-text-muted' : 'text-accent'}>
-              {alert.unconfirmed ? t('notification.deliveryStatus.unknown')
-                : alert.sentAt ? t('aggregator.subscriptions.sent') : t('aggregator.subscriptions.pending')}
-            </span>
-          </div>
-          <Button size="sm" iconOnly icon={<Trash2 size={15} />} ariaLabel={t('aggregator.subscriptions.remove')}
-            tooltip={t('aggregator.subscriptions.remove')} onClick={() => removeAlert(alert.id)} />
-        </div>)}
+      <FloatingScroll ref={reminderList} className="mp-pane-scroll">
+        <header className="mp-pane-heading flex items-center gap-2 px-4 py-2">
+          <BellRing size={16} className="text-accent" />
+          <h2 className="font-semibold flex-1" data-mp-tooltip={t('aggregator.subscriptions.hint')}>{t('aggregator.subscriptions.title')}</h2>
+          {picker(product.itemName, true)}
+          {notificationConfigured === false && <Button iconOnly icon={<BellOff size={16} className="text-warning" />}
+            ariaLabel={t('aggregator.subscriptions.openNotificationSettings')}
+            tooltip={t('aggregator.subscriptions.notificationSetupNotice')} onClick={onOpenNotificationSettings} />}
+          <Button iconOnly icon={<X size={16} />} tooltip={t('common.close')} onClick={closePanel} />
+        </header>
+        <div className="px-4">
+          {!current && <p className="py-6 text-center text-text-muted">{t('aggregator.subscriptions.empty')}</p>}
+          {current?.map(alert => <div key={alert.id} className="flex items-center gap-2 py-1">
+            <div className="min-w-0 flex-1 text-xs">
+              <time className="block tabular-nums text-text-secondary" dateTime={new Date(alert.remindAt).toISOString()}>
+                {time.format(alert.remindAt)}
+              </time>
+              <span className={alert.sentAt ? 'text-text-muted' : 'text-accent'}>
+                {alert.unconfirmed ? t('notification.deliveryStatus.unknown')
+                  : alert.sentAt ? t('aggregator.subscriptions.sent') : t('aggregator.subscriptions.pending')}
+              </span>
+            </div>
+            <Button size="sm" iconOnly icon={<Trash2 size={15} />} ariaLabel={t('aggregator.subscriptions.remove')}
+              tooltip={t('aggregator.subscriptions.remove')} onClick={() => removeAlert(alert.id)} />
+          </div>)}
+        </div>
       </FloatingScroll>
     </aside>}
   </div>;
