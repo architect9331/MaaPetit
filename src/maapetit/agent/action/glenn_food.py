@@ -171,7 +171,7 @@ def _scan(
                 else:
                     dishes.append(asdict(dish))
                 break
-            except Unreadable as error:
+            except Unreadable:
                 runtime.check_stopped()
                 frame = rt.capture()
                 if selecting or rt.panel != "shop" or picker_open(frame) or not is_glenn_sell_screen(rt, frame):
@@ -181,8 +181,7 @@ def _scan(
                 if selected(rt.capture(), slot):
                     raise
                 if attempt:
-                    skipped += 1
-                    runtime.log(f"第 {index + 1} 格未计入，{error}")
+                    raise
         if selecting and len(dishes) == len(targets):
             break
     return dishes, skipped

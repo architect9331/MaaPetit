@@ -643,3 +643,22 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
         cursor = ScanCursor(worker)
         with cursor.reading(partial(_read_page, frame, 1)) as page:
             assert [cell.price for cell in page.result(timeout=10)] == [42]
+
+
+def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
+    from maapetit.agent.action import glenn_food as action
+
+    view = ShopView(Mock())
+    with (
+        patch.object(action, "filter_food"),
+        patch.object(action, "report"),
+        patch.object(action, "grid", return_value=[(0, Mock()), (1, Mock())]),
+        patch.object(action, "inspect", side_effect=Unreadable("逐份列表未能确认翻页")) as inspect,
+        patch.object(action, "picker_open", return_value=False),
+        patch.object(action, "is_glenn_sell_screen", return_value=True),
+        patch.object(action, "selected", return_value=False),
+        patch.object(ShopView, "capture"),
+        pytest.raises(Unreadable, match="翻页"),
+    ):
+        action._scan(view, {}, {}, {}, Mock())
+    assert inspect.call_count == 2
