@@ -113,7 +113,7 @@ def test_stale_picker_page_cannot_pass_with_matching_count_and_total():
         patch.object(food, "price_rows", return_value=cells),
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "price_coins", return_value=stale),
-        patch.object(food, "monotonic", side_effect=[0, 0.1, 1]),
+        patch.object(food.task_time, "monotonic", side_effect=[0, 0.1, 1]),
         pytest.raises(Unreadable, match="翻页"),
     ):
         servings(MagicMock(stopped=False), MagicMock(), 28, 896)
@@ -193,7 +193,7 @@ def test_scan_wont_scroll_away_from_residual_selection():
     rt.ocr.return_value = [Mock(text="Sell (1)")]
     with (
         patch.object(food, "grid_rows", return_value=[[Mock()]]),
-        patch.object(food, "monotonic", side_effect=[0, 0.1, 1]),
+        patch.object(food.task_time, "monotonic", side_effect=[0, 0.1, 1]),
         patch.object(food, "scroll_grid") as scroll,
         pytest.raises(Unreadable, match="残留"),
     ):
@@ -220,3 +220,46 @@ def test_uncertain_row_reads_each_price_from_its_own_crop(hit):
         patch("maapetit.agent.glenn_food.read_number", side_effect=[(56, 1), (None, 0), (58, 1)]),
     ):
         assert read_price_row(Mock(), crops) == [56, 58]
+
+
+def test_stop_during_frame_wait_is_not_a_timeout():
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.glenn_food import wait_frame
+    from maapetit.agent.task_control import TaskStopped
+
+    context = Mock()
+    context.get_node_data.return_value = {}
+    context.tasker.stopping = False
+    view = ShopView(Runtime(context))
+
+    def stop(_):
+        context.tasker.stopping = True
+        return False
+
+    with patch.object(view, "capture") as capture, pytest.raises(TaskStopped):
+        wait_frame(view, stop)
+    capture.assert_called_once()
+
+
+def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
+    from maapetit.agent.action import glenn_food as action
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.task_control import TaskStopped
+
+    context = Mock()
+    context.get_node_data.return_value = {}
+    context.tasker.stopping = True
+    with (
+        patch.object(action, "app_root", return_value=tmp_path),
+        patch.object(action, "shop_uid", return_value="100000002"),
+        patch.object(action, "read_json", return_value=[{"name": "料理", "id": "料理"}]),
+        patch.object(action, "filter_food"),
+        patch.object(action, "report"),
+        patch.object(action, "grid", return_value=[(0, Mock())]),
+        patch.object(action, "inspect", side_effect=Unreadable("滚动失败")) as inspect,
+        patch.object(action, "write_json") as write_scan,
+        pytest.raises(TaskStopped),
+    ):
+        action.run_shop(Runtime(context), {"scan": "s"})
+    inspect.assert_called_once()
+    write_scan.assert_not_called()

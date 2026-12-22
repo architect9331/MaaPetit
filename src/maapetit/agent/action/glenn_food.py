@@ -28,6 +28,7 @@ from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts
+from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
 
@@ -135,6 +136,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                     dishes.append(asdict(dish))
                 break
             except Unreadable as error:
+                runtime.check_stopped()
                 frame = rt.capture()
                 if selecting or rt.panel != "shop" or picker_open(frame) or not is_glenn_sell_screen(rt, frame):
                     raise
@@ -147,6 +149,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                     runtime.log(f"第 {index + 1} 格未计入，{error}")
         if selecting and len(dishes) == len(targets):
             break
+    runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
         runtime.log(f"已勾选 {len(params['sell'])} 格料理，请在游戏中核对后自行出售")
@@ -172,7 +175,10 @@ class GlennFoodAction(CustomAction):
         try:
             run_shop(runtime, params)
             return True
+        except TaskStopped:
+            raise
         except (ValueError, OSError) as error:
+            runtime.check_stopped()
             message = f"料理扫描已中止，{error}。请检查待售列表。"
             runtime.log(message, kind="failure")
             report(params, error=message)

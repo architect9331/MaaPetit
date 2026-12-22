@@ -25,7 +25,7 @@ from maapetit.agent.game_view import (
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
 from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
-from maapetit.agent.task_control import active_session, task_time
+from maapetit.agent.task_control import TaskStopped, active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
 from maapetit.paths import app_root
@@ -207,6 +207,10 @@ class Runtime:
         if session is not None:
             return session.stopped()
         return bool(self.context.tasker.stopping)
+
+    def check_stopped(self) -> None:
+        if self.stopped:
+            raise TaskStopped("任务已停止。")
 
     def _sync_session_background(self) -> None:
         session = active_session()
@@ -587,6 +591,7 @@ class Runtime:
         """Send one wheel event without moving or sleeping. Verify focus and pointer first."""
         from maapetit.agent.navigation.controller import Win32ForegroundInput
 
+        self._foreground_guard(require_foreground=True)
         adapter = self._foreground_input()
         return isinstance(adapter, Win32ForegroundInput) and _wheel_tick(self, adapter, x, y, dy)
 

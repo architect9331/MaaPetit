@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from time import monotonic
 
 import cv2
 import numpy as np
@@ -24,6 +23,7 @@ from maapetit.agent.glenn_sell_vision import (
 )
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.img_types import Frame
+from maapetit.agent.task_control import task_time
 
 
 class Unreadable(ValueError):
@@ -37,8 +37,9 @@ def require(condition: object, message: str) -> None:
 
 def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
     """Return only an observed match. A stalled stream is never a new page."""
-    deadline = monotonic() + timeout
-    while not rt.stopped and monotonic() < deadline:
+    deadline = task_time.monotonic() + timeout
+    while task_time.monotonic() < deadline:
+        rt.runtime.check_stopped()
         frame = rt.capture()
         if ready(frame):
             return frame
@@ -284,8 +285,9 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
         previous = initial
         moving = False
         stable = 0
-        deadline = monotonic() + 1.2
-        while not rt.stopped and monotonic() < deadline:
+        deadline = task_time.monotonic() + 1.2
+        while task_time.monotonic() < deadline:
+            rt.runtime.check_stopped()
             current = compute_grid_fingerprint(frame)
             moving |= not grid_frames_similar(initial, current)
             if moving and grid_frames_similar(previous, current, max_mad=1.0):
@@ -296,7 +298,8 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
                 stable = 0
             previous = current
             frame = rt.capture()
-        require(not moving and not rt.stopped, "背包滚动未稳定")
+        rt.runtime.check_stopped()
+        require(not moving, "背包滚动未稳定")
         # A short list that fits entirely in the viewport may not bounce.
         rows = grid_rows(frame)
         if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(before, frame):
