@@ -361,3 +361,18 @@ def test_release_frame_is_consumed_once_and_does_not_cross_pages():
     cursor.released = released
     cursor.clear(view)
     assert cursor.before_click(view) is view.capture.return_value
+
+
+def test_scroll_ignores_stationary_apex_with_blank_space_above_grid():
+    from maapetit.agent import glenn_food as food
+
+    rt = Mock()
+    apex = np.array([45.0])
+    settled = np.array([1.0])
+    rt.capture.side_effect = [apex, apex, settled, settled, settled]
+    with (
+        patch.object(food, "wheel", return_value=apex),
+        patch.object(food, "compute_grid_fingerprint", side_effect=lambda frame: frame),
+        patch.object(food, "grid_rows", side_effect=[[[Mock(cy=686)]], [[Mock(cy=99)]]]),
+    ):
+        assert food.scroll_grid(rt, np.array([0.0]), 10) is settled

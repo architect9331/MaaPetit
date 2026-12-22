@@ -320,8 +320,12 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> Frame:
             moving |= not grid_frames_similar(initial, current)
             if moving and grid_frames_similar(previous, current, max_mad=1.0):
                 stable += 1
-                if stable >= 2 and grid_rows(frame):
-                    return frame
+                if stable >= 2:
+                    # At the apex of the top bounce even several successive frames
+                    # can match. A resting grid starts within one row of y=78.
+                    rows = grid_rows(frame)
+                    if rows and rows[0][0].cy <= 150:
+                        return frame
             else:
                 stable = 0
             previous = current
