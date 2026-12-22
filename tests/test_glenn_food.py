@@ -7,7 +7,15 @@ import numpy as np
 import pytest
 
 from maapetit.agent.action.glenn_food import selection
-from maapetit.agent.glenn_food import Cell, Dish, Selection, Unreadable, read_price_row, servings, verified_prices
+from maapetit.agent.glenn_food import (
+    Cell,
+    Dish,
+    Selection,
+    Unreadable,
+    read_price_row,
+    servings,
+    verified_prices,
+)
 from maapetit.agent.glenn_food_view import ShopView
 
 
@@ -351,9 +359,8 @@ def test_failed_game_action_drains_pending_recognition_before_retry():
         raise Unreadable("lost focus")
 
     with ThreadPoolExecutor(max_workers=1) as worker:
-        with pytest.raises(Unreadable, match="lost focus"):
-            with ScanCursor(worker).reading(read):
-                advance()
+        with pytest.raises(Unreadable, match="lost focus"), ScanCursor(worker).reading(read):
+            advance()
         assert complete.is_set()
 
 
@@ -704,6 +711,7 @@ def test_shop_ocr_maps_filter_hits_back_to_the_original_panel():
     hits = ShopView(Mock(), worker).ocr(roi=(840, 350, 214, 308), frame=frame)
     assert hits[0].center == (882, 540)
     assert np.array_equal(worker.submit.call_args.args[1], frame[350:658, 840:1054])
+
 
 def test_tone_mapped_star_needs_gold_rim_as_well_as_cream_fill():
     from maapetit.agent.glenn_food import badges

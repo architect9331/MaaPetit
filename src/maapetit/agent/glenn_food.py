@@ -597,11 +597,13 @@ def pick_servings(
     if cursor is not None:
         with Picker(rt, slot, count) as picker:
             frame = picker.open(read_only=True)
+
             def dismiss() -> None:
                 closed = picker.close(confirm=False)
                 if cursor.upcoming:
                     cursor.released = closed
                     wait_for_hover(rt, closed, cursor.upcoming)
+
             return scan_prices(rt, frame, count, total, cursor, dismiss)
     assert isinstance(operation, Selection)
     return select_servings(rt, slot, count, operation)
