@@ -397,7 +397,7 @@ class _ReticleServo:
             # On high-sensitivity devices retain a margin while reversing overshoot.
             if self._tracker.flick_overran:
                 fraction = min(fraction, 0.90)
-            budget = (4, 7, 10)[self._tracker.direct_confidence(ex, ey)]
+            budget = self._tracker.direct_budget(ex, ey)
             max_dx, max_dy = self.limits(budget * 460, budget * 260)
             limit = max(abs(dx) / max_dx, abs(dy) / max_dy)
             if limit > 1.0:

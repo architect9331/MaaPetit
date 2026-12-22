@@ -60,6 +60,51 @@ from .state import _AIM_WINDOW_DEFAULT_S, _SessionCounters, _FishAttemptOutcome
 from .shore import FishDetectorFn
 from .patrol import _timed_stop_label
 
+def _retry_inland_candidates(
+    img: Frame,
+    *,
+    segment_frame: Callable[[Frame], InlandSegResult | None] | None,
+    detect_fish_strict_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None,
+    detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None,
+    detect_fish: FishDetectorFn,
+    target_quality: str,
+    skip_zones: list[SkipZone],
+    cast_strategy_key: str,
+    at_shore: bool,
+    bank_aware: bool,
+    exclude_near: tuple[float, float] | None = None,
+) -> list[FishShadow]:
+    from .. import inland_lake_fishing as action
+
+    water_mask: Frame | None = None
+    if segment_frame is not None:
+        seg = segment_frame(img)
+        water_mask = seg.water_mask if seg is not None and seg.water_px >= 2000 else None
+    if detect_fish_strict_with_water is not None and water_mask is not None:
+        fishes = detect_fish_strict_with_water(img, water_mask)
+    elif detect_fish_with_water is not None and water_mask is not None:
+        fishes = detect_fish_with_water(img, water_mask)
+    else:
+        fishes = detect_fish(img)
+    ready = filter_castable_inland_fishes(
+        fishes,
+        target_quality=target_quality,
+        skip_zones=skip_zones,
+        now=action.task_time.monotonic(),
+        water_mask=water_mask,
+        bank_aware=cast_strategy_key == "adaptive_flick",
+    )
+    ready = [
+        f
+        for f in ready
+        if action.is_ready_to_cast_inland(f, water_mask=water_mask, at_shore=at_shore, bank_aware=bank_aware)
+    ]
+    if exclude_near is not None:
+        ex, ey = exclude_near
+        ready = [f for f in ready if math.hypot(f.cx - ex, f.cy - ey) >= RECAST_SAME_SPOT_MIN_DIST_PX]
+    return ready
+
+
 
 def _fish_confirmed_target(
     runtime: Runtime,
@@ -131,37 +176,19 @@ def _fish_confirmed_target(
         *,
         exclude_near: tuple[float, float] | None = None,
     ) -> list[FishShadow]:
-        water_mask: Frame | None = None
-        if segment_frame is not None:
-            seg = segment_frame(img)
-            water_mask = (
-                seg.water_mask
-                if seg is not None and seg.water_px >= 2000
-                else None
-            )
-        if detect_fish_strict_with_water is not None and water_mask is not None:
-            fishes = detect_fish_strict_with_water(img, water_mask)
-        elif detect_fish_with_water is not None and water_mask is not None:
-            fishes = detect_fish_with_water(img, water_mask)
-        else:
-            fishes = detect_fish(img)
-        ready = filter_castable_inland_fishes(
-            fishes,
+        return _retry_inland_candidates(
+            img,
+            segment_frame=segment_frame,
+            detect_fish_strict_with_water=detect_fish_strict_with_water,
+            detect_fish_with_water=detect_fish_with_water,
+            detect_fish=detect_fish,
             target_quality=target_quality,
             skip_zones=skip_zones,
-            now=action.task_time.monotonic(),
-            water_mask=water_mask,
-            bank_aware=cast_strategy_key == "adaptive_flick",
+            cast_strategy_key=cast_strategy_key,
+            at_shore=at_shore,
+            bank_aware=bank_aware,
+            exclude_near=exclude_near,
         )
-        ready = [
-            f
-            for f in ready
-            if action.is_ready_to_cast_inland(f, water_mask=water_mask, at_shore=at_shore, bank_aware=bank_aware)
-        ]
-        if exclude_near is not None:
-            ex, ey = exclude_near
-            ready = [f for f in ready if math.hypot(f.cx - ex, f.cy - ey) >= RECAST_SAME_SPOT_MIN_DIST_PX]
-        return ready
 
     gold_tag = "金边高品质" if cur_target.is_gold else ""
     runtime.log(

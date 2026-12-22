@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import numpy as np
 from collections.abc import Callable
+from dataclasses import dataclass
 from maapetit.agent import video_annotations
 from maapetit.agent.coastal_vision import FishShadow
 from maapetit.agent.daily.runtime import Runtime
@@ -23,6 +24,7 @@ from .settings import (
     ESCAPE_APPROACHING_MAX_RADIUS_PX,
     ESCAPE_APPROACHING_MIN_STEP_PX,
     ESCAPE_MISS_STREAK,
+    ESCAPE_NEAR_STILL_EXTRA_MISSES,
     ESCAPE_EMPTY_MISS_STREAK,
     ESCAPE_POST_RIPPLE_CHECK_AFTER_S,
     ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S,
@@ -31,6 +33,132 @@ from .settings import (
     ESCAPE_MIN_WATER_PX_FOR_EMPTY,
 )
 from .shore import FishDetectorFn
+
+
+@dataclass
+class _PostRippleState:
+    recent_water: Frame | None = None
+    water_at: float = -1.0
+    previous_water_view: Frame | None = None
+    post_ripple_away_streak: int = 0
+    post_ripple_last_check_at: float | None = None
+    post_ripple_pending_escape: bool = False
+
+
+def _check_post_ripple_escape_frame(
+    frame: Frame,
+    now_b: float,
+    elapsed: float,
+    *,
+    state: _PostRippleState,
+    anchored_bobber_xy: tuple[int, int] | None,
+    drop_xy: tuple[int, int] | None,
+    segment_frame: Callable[[Frame], InlandSegResult | None] | None,
+    gold_target: bool,
+    detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None,
+    detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None,
+    detect_fish: FishDetectorFn,
+    on_detected_escape: (
+        Callable[[tuple[float, float], tuple[int, int], float, float, float], None]
+        | None
+    ),
+    runtime: Runtime | None,
+) -> bool:
+    from .. import inland_lake_fishing as action
+
+    if gold_target or elapsed < ESCAPE_POST_RIPPLE_CHECK_AFTER_S:
+        return False
+    ref_post = anchored_bobber_xy if anchored_bobber_xy is not None else drop_xy
+    if ref_post is None:
+        return False
+    due_post = (
+        state.post_ripple_pending_escape
+        or state.post_ripple_last_check_at is None
+        or (now_b - state.post_ripple_last_check_at) >= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
+    )
+    if not due_post:
+        if (
+            state.post_ripple_away_streak > 0
+            and state.recent_water is not None
+            and (now_b - state.water_at) <= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
+        ):
+            brief_ring = action.detect_inland_bobber_ripple(frame, state.recent_water, ref_post)
+            if not brief_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
+                brief_ring = action.detect_inland_bobber_ripple(frame, state.recent_water, drop_xy)
+            if brief_ring:
+                state.post_ripple_away_streak = 0
+                state.post_ripple_pending_escape = False
+        return False
+    h, w = frame.shape[:2]
+    view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
+    if state.previous_water_view is not None and np.array_equal(view, state.previous_water_view):
+        return False
+    state.previous_water_view = view.copy()
+    confirming_post = state.post_ripple_pending_escape
+    state.post_ripple_pending_escape = False
+    state.post_ripple_last_check_at = now_b
+
+    post_water_mask: Frame | None = None
+    if segment_frame is not None:
+        seg_p = segment_frame(frame)
+        if seg_p is not None and seg_p.water_px >= 2000:
+            post_water_mask = seg_p.water_mask
+            state.recent_water, state.water_at = post_water_mask, now_b
+        else:
+            state.post_ripple_away_streak = 0
+            return False
+    if post_water_mask is not None:
+        active_ring = action.detect_inland_bobber_ripple(frame, post_water_mask, ref_post)
+        if not active_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
+            active_ring = action.detect_inland_bobber_ripple(frame, post_water_mask, drop_xy)
+        if active_ring:
+            state.post_ripple_away_streak = 0
+            return False
+    px0, py0 = ref_post
+    if confirming_post and post_water_mask is not None and detect_weak_fish is not None:
+        weak_cands = detect_weak_fish(frame, post_water_mask)
+        post_detected: list[FishShadow] = []
+        for fish in weak_cands:
+            if fish.is_gold or fish.peak_contrast >= 100 * INLAND_AI_ESCAPE_CONF_FISH:
+                post_detected.append(fish)
+            elif math.hypot(fish.cx - px0, fish.cy - py0) <= ESCAPE_POST_RIPPLE_RADIUS_PX:
+                state.post_ripple_away_streak = 0
+                return False
+    else:
+        post_detected = (
+            detect_fish_with_water(frame, post_water_mask)
+            if detect_fish_with_water is not None and post_water_mask is not None
+            else detect_fish(frame)
+        )
+    if not post_detected:
+        state.post_ripple_away_streak = 0
+        return False
+    post_nearest_fish = min(post_detected, key=lambda f: math.hypot(f.cx - px0, f.cy - py0))
+    post_nearest = math.hypot(post_nearest_fish.cx - px0, post_nearest_fish.cy - py0)
+    if post_nearest <= ESCAPE_POST_RIPPLE_RADIUS_PX:
+        state.post_ripple_away_streak = 0
+        return False
+    state.post_ripple_away_streak += 1
+    if confirming_post and state.post_ripple_away_streak > ESCAPE_POST_RIPPLE_MISS_STREAK:
+        if runtime is not None:
+            runtime.log(
+                f"游走提前收竿触发（波纹后长时远离, ref=({px0},{py0}), nearest={post_nearest:.0f}px, "
+                f"elapsed={elapsed:.1f}s, streak={state.post_ripple_away_streak}）。",
+                detail=True,
+            )
+        if on_detected_escape is not None:
+            on_detected_escape(
+                (post_nearest_fish.cx, post_nearest_fish.cy),
+                (px0, py0),
+                ESCAPE_POST_RIPPLE_RADIUS_PX,
+                post_nearest,
+                elapsed,
+            )
+        return True
+    state.post_ripple_pending_escape = state.post_ripple_away_streak >= ESCAPE_POST_RIPPLE_MISS_STREAK
+    return False
+
+
 
 
 def _make_inland_escape_checker(
@@ -66,21 +194,17 @@ def _make_inland_escape_checker(
     no_fish_streak = 0
     last_check_at: float | None = None
     prev_nearest_dist: float | None = None
+    near_still_start_dist: float | None = None
     anchored_bobber_xy: tuple[int, int] | None = None
     pending_bobber_xy: tuple[int, int] | None = None
     ripple_seen = False
     ring_visible = False
     landing_ring = False
     splash_seen = remote_logged = False
-    recent_water: Frame | None = None
-    water_at = -1.0
     next_ripple_at = RIPPLE_CHECK_AFTER_S
-    previous_water_view: Frame | None = None
     pending_escape = False
     empty_streak = 0
-    post_ripple_away_streak = 0
-    post_ripple_last_check_at: float | None = None
-    post_ripple_pending_escape = False
+    post_state = _PostRippleState()
     pending_escape_fish_xy: tuple[float, float] | None = None
     pending_escape_ref_xy: tuple[int, int] | None = None
     pending_escape_limit_px: float | None = None
@@ -130,14 +254,16 @@ def _make_inland_escape_checker(
         return " | 最近检查：" + " ; ".join(escape_check_history[-5:]) if escape_check_history else ""
 
     def _reset() -> None:
-        nonlocal no_fish_streak, prev_nearest_dist, previous_water_view, pending_escape, empty_streak
-        nonlocal pending_bobber_xy, recent_water, post_ripple_away_streak, post_ripple_pending_escape
+        nonlocal no_fish_streak, prev_nearest_dist, pending_escape, empty_streak
+        nonlocal near_still_start_dist
+        nonlocal pending_bobber_xy
         nonlocal pending_escape_fish_xy, pending_escape_ref_xy
         nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
-        recent_water = None
-        no_fish_streak = empty_streak = post_ripple_away_streak = 0
-        prev_nearest_dist = previous_water_view = pending_bobber_xy = None
-        pending_escape = post_ripple_pending_escape = False
+        post_state.recent_water = None
+        no_fish_streak = empty_streak = post_state.post_ripple_away_streak = 0
+        prev_nearest_dist = post_state.previous_water_view = pending_bobber_xy = None
+        near_still_start_dist = None
+        pending_escape = post_state.post_ripple_pending_escape = False
         pending_escape_fish_xy = None
         pending_escape_ref_xy = None
         pending_escape_limit_px = None
@@ -170,6 +296,7 @@ def _make_inland_escape_checker(
     def _contact(frame: Frame, water: Frame, elapsed: float) -> bool:
         nonlocal ripple_seen, landing_ring, splash_seen, ring_visible
         nonlocal pending_escape, no_fish_streak, empty_streak, prev_nearest_dist
+        nonlocal near_still_start_dist
         center = anchored_bobber_xy or drop_xy
         if center is None:
             return False
@@ -197,6 +324,7 @@ def _make_inland_escape_checker(
             pending_escape = False
             no_fish_streak = empty_streak = 0
             prev_nearest_dist = None
+            near_still_start_dist = None
             if runtime is not None:
                 if resume_after_ripple:
                     runtime.log(f"浮漂周围检测到水波纹（{elapsed:.1f}s），暂停游走检查，继续等咬钩。", detail=True)
@@ -211,104 +339,18 @@ def _make_inland_escape_checker(
         return ripple_seen
 
     def _check_post_ripple_escape(frame: Frame, now_b: float, elapsed: float) -> bool:
-        nonlocal recent_water, water_at, previous_water_view
-        nonlocal post_ripple_away_streak, post_ripple_last_check_at, post_ripple_pending_escape
-        if gold_target or elapsed < ESCAPE_POST_RIPPLE_CHECK_AFTER_S:
-            return False
-        ref_post = anchored_bobber_xy if anchored_bobber_xy is not None else drop_xy
-        if ref_post is None:
-            return False
-        due_post = (
-            post_ripple_pending_escape
-            or post_ripple_last_check_at is None
-            or (now_b - post_ripple_last_check_at) >= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
+        return _check_post_ripple_escape_frame(
+            frame, now_b, elapsed, state=post_state, anchored_bobber_xy=anchored_bobber_xy,
+            drop_xy=drop_xy, segment_frame=segment_frame, gold_target=gold_target,
+            detect_weak_fish=detect_weak_fish, detect_fish_with_water=detect_fish_with_water,
+            detect_fish=detect_fish, on_detected_escape=on_detected_escape, runtime=runtime,
         )
-        if not due_post:
-            if (
-                post_ripple_away_streak > 0
-                and recent_water is not None
-                and (now_b - water_at) <= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
-            ):
-                brief_ring = action.detect_inland_bobber_ripple(frame, recent_water, ref_post)
-                if not brief_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
-                    brief_ring = action.detect_inland_bobber_ripple(frame, recent_water, drop_xy)
-                if brief_ring:
-                    post_ripple_away_streak = 0
-                    post_ripple_pending_escape = False
-            return False
-        h, w = frame.shape[:2]
-        view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
-        if previous_water_view is not None and np.array_equal(view, previous_water_view):
-            return False
-        previous_water_view = view.copy()
-        confirming_post = post_ripple_pending_escape
-        post_ripple_pending_escape = False
-        post_ripple_last_check_at = now_b
-
-        post_water_mask: Frame | None = None
-        if segment_frame is not None:
-            seg_p = segment_frame(frame)
-            if seg_p is not None and seg_p.water_px >= 2000:
-                post_water_mask = seg_p.water_mask
-                recent_water, water_at = post_water_mask, now_b
-            else:
-                post_ripple_away_streak = 0
-                return False
-        if post_water_mask is not None:
-            active_ring = action.detect_inland_bobber_ripple(frame, post_water_mask, ref_post)
-            if not active_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
-                active_ring = action.detect_inland_bobber_ripple(frame, post_water_mask, drop_xy)
-            if active_ring:
-                post_ripple_away_streak = 0
-                return False
-        px0, py0 = ref_post
-        if confirming_post and post_water_mask is not None and detect_weak_fish is not None:
-            weak_cands = detect_weak_fish(frame, post_water_mask)
-            post_detected: list[FishShadow] = []
-            for fish in weak_cands:
-                if fish.is_gold or fish.peak_contrast >= 100 * INLAND_AI_ESCAPE_CONF_FISH:
-                    post_detected.append(fish)
-                elif math.hypot(fish.cx - px0, fish.cy - py0) <= ESCAPE_POST_RIPPLE_RADIUS_PX:
-                    post_ripple_away_streak = 0
-                    return False
-        else:
-            post_detected = (
-                detect_fish_with_water(frame, post_water_mask)
-                if detect_fish_with_water is not None and post_water_mask is not None
-                else detect_fish(frame)
-            )
-        if not post_detected:
-            post_ripple_away_streak = 0
-            return False
-        post_nearest_fish = min(post_detected, key=lambda f: math.hypot(f.cx - px0, f.cy - py0))
-        post_nearest = math.hypot(post_nearest_fish.cx - px0, post_nearest_fish.cy - py0)
-        if post_nearest <= ESCAPE_POST_RIPPLE_RADIUS_PX:
-            post_ripple_away_streak = 0
-            return False
-        post_ripple_away_streak += 1
-        if confirming_post and post_ripple_away_streak > ESCAPE_POST_RIPPLE_MISS_STREAK:
-            if runtime is not None:
-                runtime.log(
-                    f"游走提前收竿触发（波纹后长时远离, ref=({px0},{py0}), nearest={post_nearest:.0f}px, "
-                    f"elapsed={elapsed:.1f}s, streak={post_ripple_away_streak}）。",
-                    detail=True,
-                )
-            if on_detected_escape is not None:
-                on_detected_escape(
-                    (post_nearest_fish.cx, post_nearest_fish.cy),
-                    (px0, py0),
-                    ESCAPE_POST_RIPPLE_RADIUS_PX,
-                    post_nearest,
-                    elapsed,
-                )
-            return True
-        post_ripple_pending_escape = post_ripple_away_streak >= ESCAPE_POST_RIPPLE_MISS_STREAK
-        return False
 
     def _check(frame: Frame, now_b: float, bite_start: float) -> bool:
         nonlocal no_fish_streak, last_check_at, prev_nearest_dist, anchored_bobber_xy, pending_bobber_xy
-        nonlocal ripple_seen, next_ripple_at, recent_water, water_at, remote_logged
-        nonlocal previous_water_view, pending_escape, empty_streak
+        nonlocal near_still_start_dist
+        nonlocal ripple_seen, next_ripple_at, remote_logged
+        nonlocal pending_escape, empty_streak
         nonlocal pending_escape_fish_xy, pending_escape_ref_xy
         nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
         if drop_xy is None and segment_frame is None:
@@ -325,16 +367,16 @@ def _make_inland_escape_checker(
         if not due:
             # Contact can be shorter than the AI sampling interval. Inspect each
             # bite frame with the last mask, never a cached image or extra inference.
-            if recent_water is not None and now_b - water_at <= ESCAPE_CHECK_INTERVAL_S:
-                _contact(frame, recent_water, elapsed)
+            if post_state.recent_water is not None and now_b - post_state.water_at <= ESCAPE_CHECK_INTERVAL_S:
+                _contact(frame, post_state.recent_water, elapsed)
             return False
 
         # Exclude the HUD and the clock. Compare the image itself, not capture timestamps.
         h, w = frame.shape[:2]
         view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
-        if previous_water_view is not None and np.array_equal(view, previous_water_view):
+        if post_state.previous_water_view is not None and np.array_equal(view, post_state.previous_water_view):
             return False
-        previous_water_view = view.copy()
+        post_state.previous_water_view = view.copy()
         confirming = pending_escape
         pending_escape = False
         if elapsed >= ESCAPE_CHECK_AFTER_S:
@@ -371,6 +413,7 @@ def _make_inland_escape_checker(
                             no_fish_streak = empty_streak = 0
                             confirming = False
                             prev_nearest_dist = None
+                            near_still_start_dist = None
                             if runtime is not None and drop_xy is not None and not near_drop:
                                 runtime.log(
                                     f"实测浮标位置 ({cand[0]},{cand[1]}) 与瞄准落点 ({drop_xy[0]},{drop_xy[1]}) 偏差较大，已改用真实浮标监控脱钩。",
@@ -381,7 +424,7 @@ def _make_inland_escape_checker(
                     else:
                         pending_bobber_xy = None
 
-                recent_water, water_at = water_mask, now_b
+                post_state.recent_water, post_state.water_at = water_mask, now_b
                 if _contact(frame, water_mask, elapsed):
                     return False
 
@@ -423,6 +466,7 @@ def _make_inland_escape_checker(
                         )
                     no_fish_streak = empty_streak = 0
                     prev_nearest_dist = None
+                    near_still_start_dist = None
                     return False
         else:
             detected = (
@@ -433,6 +477,7 @@ def _make_inland_escape_checker(
         if not detected:
             no_fish_streak = 0
             prev_nearest_dist = None
+            near_still_start_dist = None
             # Empty detection lacks positive proof of escape (sunset/night or bobber ripples can briefly hide
             # a biting fish); never retract early when water segmentation collapsed, and wait much longer otherwise.
             if segment_frame is not None and water_px < ESCAPE_MIN_WATER_PX_FOR_EMPTY:
@@ -498,6 +543,7 @@ def _make_inland_escape_checker(
         eff_radius = ESCAPE_STALE_RADIUS_PX if stale else ESCAPE_CHECK_RADIUS_PX
         if nearest_dist <= eff_radius:
             no_fish_streak = 0
+            near_still_start_dist = None
             entry = _escape_history(
                 elapsed,
                 nearest_fish=nearest_fish,
@@ -532,6 +578,7 @@ def _make_inland_escape_checker(
         )
         if approaching:
             no_fish_streak = 0
+            near_still_start_dist = None
             entry = _escape_history(
                 elapsed,
                 nearest_fish=nearest_fish,
@@ -552,6 +599,21 @@ def _make_inland_escape_checker(
         prev_nearest_dist = nearest_dist
         no_fish_streak += 1
         required = ESCAPE_MISS_STREAK + int(gold_target)
+        # A fish lingering just outside the radius has not proven it left. The approaching
+        # branch above only covers a single 12px step per check; keep giving a near,
+        # non-receding fish extra checks (up to ~5-7 s after the bite) before retracting.
+        near_still = not stale and nearest_dist <= ESCAPE_APPROACHING_MAX_RADIUS_PX
+        near_still_grace = False
+        if near_still:
+            if near_still_start_dist is None:
+                near_still_start_dist = nearest_dist
+            near_still_grace = (
+                nearest_dist - near_still_start_dist
+            ) < ESCAPE_APPROACHING_MIN_STEP_PX
+        else:
+            near_still_start_dist = None
+        if near_still_grace:
+            required += ESCAPE_NEAR_STILL_EXTRA_MISSES
         entry = _escape_history(
             elapsed,
             nearest_fish=nearest_fish,
@@ -564,8 +626,9 @@ def _make_inland_escape_checker(
         _record_escape_history(entry)
         if confirming and no_fish_streak > required:
             if runtime is not None:
+                reason = "鱼影持续近处滞留，宽限期满仍未咬钩" if near_still_grace else "鱼影已离开范围"
                 runtime.log(
-                    f"提前收竿确认（鱼影已离开范围）：{entry}{_escape_context()}。",
+                    f"提前收竿确认（{reason}）：{entry}{_escape_context()}。",
                     detail=True,
                 )
             if on_detected_escape is not None:
@@ -579,8 +642,9 @@ def _make_inland_escape_checker(
             return True
         ready = no_fish_streak >= required
         if ready and not confirming and runtime is not None:
+            reason = "鱼影持续近处滞留，宽限期满仍未咬钩" if near_still_grace else "鱼影离开范围"
             runtime.log(
-                f"提前收竿判定：鱼影离开范围，准备下一帧确认；{entry}{_escape_context()}。",
+                f"提前收竿判定：{reason}，准备下一帧确认；{entry}{_escape_context()}。",
                 detail=True,
             )
         return _decision(
