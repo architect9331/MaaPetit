@@ -70,7 +70,8 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
 def picker_open(frame: Frame) -> bool:
     # Sample both footer buttons away from the pointer left at (829, 531)
     # by the opening click. It can cover the right end of Confirm.
-    return all(float(frame[y : y + 6, x : x + 6].mean()) < 105 for x, y in ((486, 550), (705, 550))) and all(
+    # Confirm is grey while the last check is off and the total is zero.
+    return float(frame[550:556, 486:492].mean()) < 105 and float(frame[550:556, 705:711].mean()) < 145 and all(
         float(frame[y : y + 6, x : x + 6].mean()) > 185 for x, y in ((303, 215), (962, 448), (635, 508))
     )
 
@@ -793,8 +794,9 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
     )
 
 
-def _one_selected(frame: Frame, slot: GridSlot) -> bool:
-    return read_selected_quantity(worker_ocr(), frame, slot) == 1
+def _slider_reduced(frame: Frame, slot: GridSlot, original: int) -> bool:
+    count = read_selected_quantity(worker_ocr(), frame, slot)
+    return count is not None and 1 <= count <= min(7, original - 1)
 
 
 def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> bool:
@@ -849,14 +851,12 @@ def preselect(
         if len(keep) == count or count == 1:
             return len(keep) != count
         if reduced:
-            # The slider removes earlier entries. Verify actual checks on every page.
-            require(
-                rt.runtime.swipe(
-                    *rt.point(812, 477), *rt.point(626, 471), duration_ms=90, end_hold_ms=30, post_delay=0
-                ),
-                "调整数量失败",
+            # Click the start of the track. Its exact rounded quantity varies
+            # by stack and resolution. Verify every checkbox in the picker.
+            require(safe_click(rt, 653, 480, post_delay=0), "调整数量失败")
+            require_frame(
+                rt, lambda img: target.worker.submit(_slider_reduced, img, slot, count).result(), "未能缩减勾选数量"
             )
-            require_frame(rt, lambda img: target.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
         closed = select_servings(rt, slot, target, reduced=reduced)
 
     wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
