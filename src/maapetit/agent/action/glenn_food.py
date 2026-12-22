@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import BrokenExecutor
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -28,6 +28,7 @@ from maapetit.agent.glenn_food import (
 )
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
+from maapetit.agent.image_ocr import ocr_worker
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts
@@ -122,9 +123,10 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         )
 
     stream = nullcontext(None) if selecting else frame_stream(runtime.controller, runtime.viewport.frame_size)
-    with stream as reader, ThreadPoolExecutor(max_workers=1, thread_name_prefix="glenn-ocr") as worker:
+    recognizer = nullcontext(None) if selecting else ocr_worker(root / "resource")
+    with stream as reader, recognizer as worker:
         rt.reader = reader
-        cursor = None if selecting else ScanCursor(worker)
+        cursor = ScanCursor(worker) if worker is not None else None
         dishes, skipped = _scan(rt, params, targets, names, cursor)
     runtime.check_stopped()
     if selecting:
@@ -196,7 +198,7 @@ class GlennFoodAction(CustomAction):
             return True
         except TaskStopped:
             raise
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, BrokenExecutor) as error:
             runtime.check_stopped()
             message = f"料理扫描已中止，{error}。请检查待售列表。"
             runtime.log(message, kind="failure")

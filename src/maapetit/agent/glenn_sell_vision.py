@@ -19,11 +19,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
+from maa.tasker import Tasker
 
 from maapetit.agent import video_annotations
 
 from maapetit.agent.fishing_vision import is_radiant_catch_text
 from maapetit.agent.glenn_sell_plan import canonicalize_known_fish
+from maapetit.agent.image_ocr import recognize
 from maapetit.agent.img_types import F32Array, Frame
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.vision import read_image
@@ -486,10 +488,12 @@ def _extract_only_rec_candidates(detail: object) -> list[tuple[str, float]]:
 
 def recognize_line(context: object, image: Frame) -> list[tuple[str, float]]:
     """Recognize an already cropped line without running text detection."""
+    h, w = image.shape[:2]
+    if isinstance(context, Tasker):
+        return _extract_only_rec_candidates(recognize(context, image, (0, 0, w, h), only_rec=True))
     run_recognition = getattr(context, "run_recognition", None)
     if not callable(run_recognition):
         return []
-    h, w = image.shape[:2]
     roi_list = [0, 0, int(w), int(h)]
     override = {
         "MaaPetit_Daily_OCR": {
@@ -636,7 +640,7 @@ def read_selected_quantity(
         inner_roi = _clamp_roi(frame, (ax + inset, ay + inset, max(4, bw - 2 * inset), max(4, bh - 2 * inset)))
 
         context = getattr(runtime, "context", None)
-        if context is not None and callable(getattr(context, "run_recognition", None)):
+        if isinstance(context, Tasker) or callable(getattr(context, "run_recognition", None)):
             preprocessed = _render_qty_bubble_for_only_rec(frame, bubble_box)
             val_pre, score_pre = read_number(context, preprocessed)
             val_raw, score_raw = read_number(context, frame, roi=inner_roi)

@@ -1,0 +1,78 @@
+"""Controller-free Maa OCR for images already owned by a worker."""
+
+from __future__ import annotations
+
+from collections.abc import Generator, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from multiprocessing import get_context
+from pathlib import Path
+
+from maa.define import RecognitionDetail
+from maa.library import Library
+from maa.pipeline import JOCR, JRecognitionType
+from maa.resource import Resource
+from maa.tasker import Tasker
+
+from maapetit.agent.img_types import Frame
+
+
+_worker: ImageOCR | None = None
+
+
+def _load(bundle: Path) -> None:
+    global _worker
+    _worker = ImageOCR(bundle)
+
+
+def worker_ocr() -> ImageOCR:
+    if _worker is None:
+        raise RuntimeError("OCR worker not initialized")
+    return _worker
+
+
+@contextmanager
+def ocr_worker(bundle: Path) -> Generator[ProcessPoolExecutor]:
+    # MaaAgentServer replaces the process-wide Maa API with IPC proxies.
+    # Spawn a fresh interpreter so OCR has a real Tasker and no agent socket.
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+        ready = pool.submit(_load, bundle)
+        ready.result()
+        yield pool
+
+
+class ImageOCR:
+    """One serial local recognizer. Never share the agent's reverse IPC channel."""
+
+    def __init__(self, bundle: Path):
+        # Maa 5.14 supports resource-only tasks, but Tasker.bind in the Python
+        # wrapper requires a controller too. Keep the resource alive as bind does.
+        self.context = Tasker()
+        resource = Resource()
+        resource.use_cpu()
+        if not resource.post_bundle(bundle).wait().succeeded:
+            raise ValueError("无法加载本地 OCR 资源")
+        self.context._resource_holder = resource
+        if not Library.framework().MaaTaskerBindResource(self.context._handle, resource._handle):
+            raise ValueError("无法绑定本地 OCR 资源")
+
+    def ocr(self, *, roi: Sequence[int], frame: Frame | None = None):
+        from maapetit.agent.daily.runtime import _extract_ocr_hits
+
+        if frame is None:
+            raise ValueError("本地识别需要已截取的画面")
+        return _extract_ocr_hits(recognize(self.context, frame, roi))
+
+
+def recognize(tasker: Tasker, frame: Frame, roi: Sequence[int], *, only_rec: bool = False) -> RecognitionDetail | None:
+    x, y, w, h = roi
+    params = JOCR(roi=(x, y, w, h), expected=[".*"], only_rec=only_rec)
+    try:
+        result = tasker.post_recognition(JRecognitionType.OCR, params, frame).wait().get()
+        if not result or not result.nodes:
+            raise ValueError("本地 OCR 任务未返回结果")
+        return result.nodes[-1].recognition
+    finally:
+        # The tasker retains image results for queries. The returned detail
+        # owns its Python data and this tasker has no other consumers.
+        tasker.clear_cache()
