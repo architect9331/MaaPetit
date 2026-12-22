@@ -83,27 +83,34 @@ const EMPTY_OWNERS: Record<string, string> = {};
 
 const tradeCardLayout = 'mp-card min-w-0 p-3 flex flex-col gap-2';
 const tradeItemLayout = 'flex items-center gap-2 min-w-0 @min-[480px]:@max-[680px]:col-span-full';
+const flowerLayout = 'flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0';
+const flowerCardLayout = `mp-card p-3 ${flowerLayout}`;
+const flowerRowLayout = `px-3 py-1.5 ${flowerLayout}`;
 const tradeRowLayout = 'grid items-center gap-x-3 gap-y-1 min-w-0 px-3 py-1.5 @min-[480px]:grid-cols-[minmax(0,1fr)_156px] @min-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_156px]';
 
-function MarketSkeleton({ view, shop, crops, trade, writable, count }: {
-  trade: boolean;
+function MarketSkeleton({ view, channel, writable, count }: {
+  channel: AggregatorChannel;
   view: AggregatorViewMode;
-  shop: boolean;
-  crops: boolean;
   writable: boolean;
   count: number;
 }) {
   const { t } = useTranslation();
   const card = view === 'card';
+  const shop = channel === 'shop';
+  const crops = channel === 'vegetable_price';
+  const flowers = channel === 'featured_flower';
   const container = card ? (shop ? shopCardGrid : marketCardGrid) : 'mp-card divide-y divide-border shrink-0 @container';
   const layout = shop ? shopLayout(view) : crops ? cropLayout(view, writable)
-    : trade ? (card ? tradeCardLayout : tradeRowLayout)
-    : card ? 'mp-card mp-card-panel p-3 flex flex-col gap-3 min-h-40' : 'flex items-center gap-3 p-3 min-h-16';
+    : flowers ? (card ? flowerCardLayout : flowerRowLayout)
+    : card ? tradeCardLayout : tradeRowLayout;
   const bar = 'rounded bg-text-muted/15';
   return <div className={container} aria-label={t('common.loading')}>
     {Array.from({ length: count }, (_, i) => (
       <div key={i} aria-hidden="true" className={`${layout} animate-pulse`}>
-        {trade ? <>
+        {flowers ? <>
+          <div className={`${bar} size-9`} /><div className={`${bar} h-4 w-16`} />
+          <div className={`${bar} h-7 w-28 ms-auto`} />
+        </> : !shop && !crops ? <>
           <div className={tradeItemLayout}><div className={`${bar} size-9`} /><div className={`${bar} w-1/2 h-4`} /></div>
           <div className={`${bar} h-4 w-1/2`} />
           <div className={`${bar} h-7 w-28 justify-self-end`} />
@@ -257,7 +264,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     resetForSource(source);
     useAppStore.getState().setAggregatorSource(source);
   };
-  const trade = channel === 'consignment' || channel === 'wanted';
+  const trade = channel === 'consignment' || channel === 'wanted' || channel === 'featured_flower';
   const useShopCatalog = channel === 'shop';
   const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
   const byName: SortField<LocalItemOrder> = {
@@ -1064,7 +1071,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       )}
 
       {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
-        <MarketSkeleton view={view} shop={useShopCatalog} crops={isCropChannel} trade={trade} writable={market.canPost} count={limit} />
+        <MarketSkeleton view={view} channel={channel} writable={market.canPost} count={limit} />
       )
         : !items.length ? (
           feed.error && !response ? (
@@ -1124,6 +1131,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           </>
           : trade ? <div className={view === 'card' ? marketCardGrid : 'mp-card shrink-0 @container divide-y divide-border'}>
             {listings.map(({ key, item, records }) => {
+              const flower = channel === 'featured_flower';
               const card = view === 'card';
               const name = itemName(item);
               const price = getItemDisplayPrice(item);
@@ -1131,22 +1139,25 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               const actions = itemActions(records[0], false);
               const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
               return <article key={key} data-aggregator-card={card ? channel : undefined}
-                data-aggregator-list-row={!card ? channel : undefined} className={card ? tradeCardLayout : tradeRowLayout}>
-                <div className={tradeItemLayout}>
+                data-aggregator-list-row={!card ? channel : undefined} className={flower
+                  ? (card ? flowerCardLayout : flowerRowLayout)
+                  : (card ? tradeCardLayout : tradeRowLayout)}>
+                <div className={flower ? 'flex items-center gap-2 min-w-0 flex-1' : tradeItemLayout}>
                   <AggregatorItemVisual variant="compact" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                       <h3 className="font-semibold break-words min-w-0 line-clamp-2" data-mp-tooltip={name}>{name}</h3>
-                      <span className="font-medium text-accent tabular-nums"><span className="sr-only">{t('aggregator.quantity')}</span>×{item.item_count ?? 1}</span>
+                      {(!flower || Number(item.item_count) > 1) && <span className="font-medium text-accent tabular-nums"><span className="sr-only">{t('aggregator.quantity')}</span>×{item.item_count ?? 1}</span>}
                       {price !== null && <span className="text-caption tabular-nums text-text-secondary"><strong className="text-accent">{price}</strong> {t('aggregator.currency')}</span>}
                       {records.some(record => owners[String(record.id)]) && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}
                       {!activeStatus(item) && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}
                     </div>
+                    {flower && card && <time className="block text-caption text-text-muted tabular-nums">{timestamp}</time>}
                     {note && <p data-mp-tooltip={note} className="line-clamp-2 break-words text-caption text-text-secondary">{note}</p>}
                   </div>
                 </div>
-                <div className={card ? 'mt-auto min-w-0' : 'min-w-0'}>
-                  {identity(item, timestamp, records.some(activeStatus), card ? actions : undefined)}
+                <div className={flower ? (card ? 'max-w-full ms-auto' : 'min-w-0 flex-[1_1_210px]') : card ? 'mt-auto min-w-0' : 'min-w-0'}>
+                  {identity(item, flower && card ? undefined : timestamp, records.some(activeStatus), card ? actions : undefined)}
                 </div>
                 {!card && actions && <div className="min-w-0 justify-self-end [&>div]:justify-end">{actions}</div>}
               </article>;
