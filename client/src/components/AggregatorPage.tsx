@@ -589,7 +589,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               : <Button variant="quiet" iconOnly icon={
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M2 3h2l3 12a2 2 0 0 0 2 1.5h9a2 2 0 0 0 2-1.5l2-8h-3M5 7h3M13.5 4v7m-3.5-3.5h7" />
+                    <path d="M2 3h2l3 11.5A2 2 0 0 0 9 16h9a2 2 0 0 0 2-1.5l.5-2M5 7h5" />
+                    <path d="M18 1.5v8m-4-4h8" />
                     <circle cx="9" cy="20.5" r="1" /><circle cx="18" cy="20.5" r="1" />
                   </svg>
                 }

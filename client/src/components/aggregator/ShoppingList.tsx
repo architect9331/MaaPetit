@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { BellRing, BellOff, Minus, Plus, Trash2, X } from 'lucide-react';
+import { Bell, BellRing, BellOff, Minus, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingList';
 import type { AggregatorSource } from '@/types/config';
@@ -122,7 +122,7 @@ export function ShoppingList({
               <div className="flex w-[94px] justify-center">
                 <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
               </div>
-              {onReminder && (alerts ? <Button iconOnly className="relative" icon={<BellRing size={16} className="text-accent" />}
+              {onReminder && (alerts ? <Button iconOnly icon={<Bell size={16} className={count ? 'text-accent -translate-x-0.5 translate-y-0.5' : 'text-accent'} />}
                 trailing={<ReminderBadge count={count} />} aria-expanded={panelOpen && selected === key}
                 aria-controls={panelOpen ? 'shopping-reminders' : undefined}
                 ariaLabel={t('aggregator.subscriptions.title') + ' ' + nameOf(name) + (count ? ' (' + count + ')' : '')}
@@ -167,7 +167,7 @@ export function ShoppingList({
 
 function ReminderBadge({ count }: { count: number }) {
   return count > 0 ? <span aria-hidden="true"
-    className="pointer-events-none absolute -top-0.5 -end-0.5 rounded-full bg-accent text-on-accent text-caption font-bold tabular-nums leading-4 min-w-4 px-1 text-center">
+    className="pointer-events-none absolute top-0 start-5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-0.5 text-micro font-semibold leading-none tabular-nums text-on-accent">
     {count}
   </span> : null;
 }
