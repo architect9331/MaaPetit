@@ -211,6 +211,7 @@ fn strategy(items: &[Sample], sel: Selection) -> Value {
                 "white_line_legacy" => "白线寻路（旧版）",
                 "water_edge" => "水岸寻路（白线保底）",
                 "inner_bank" => "分段环塘内岸",
+                "six_ponds" => "双排六池塘",
                 _ => "",
             }
         } else {

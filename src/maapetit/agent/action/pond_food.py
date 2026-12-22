@@ -9,7 +9,7 @@ from maapetit.agent.stamina import StaminaService
 from maapetit.agent.task_control import task_time
 
 # Normalized 12 x 16 silhouettes from the recorded HUD. Include 7/8/9
-# as negative controls, especially 6 vs 8. Two-digit readings are never low.
+# to confirm recovery without confusing a low 6 with an 8.
 _DIGITS = (
     "0f0 3f8 7fc 79e f1e e0e e0e e0f e0f e0e e0e e0e f1e 7fc 3fc 1f8",
     "01e 03f fff fff 03f 03f 01f 01f 01f 01f 01f 01f 01f 01f 01f 01e",
@@ -31,8 +31,8 @@ _GLYPHS = np.array(
 )
 
 
-def six_low_digit(frame, key, scale=1.0, zero=False):
-    """Only an isolated recognized HUD numeral from 0 to 6 permits a tap."""
+def six_digit(frame, key, scale=1.0, zero=False):
+    """Recognize an isolated HUD digit, including a restored 7, 8 or 9."""
     if key is None:
         return None
     x = key[0] - round(87 * scale)
@@ -81,7 +81,7 @@ def six_low_digit(frame, key, scale=1.0, zero=False):
         norm = cv2.resize(shape, (12, 16), interpolation=cv2.INTER_NEAREST)
         scores = (_GLYPHS & norm).sum((1, 2)) / (_GLYPHS | norm).sum((1, 2))
         second, best = np.argsort(scores)[-2:]
-        if best > 6 or scores[best] < 0.69 or scores[best] - scores[second] < 0.055:
+        if scores[best] < 0.69 or scores[best] - scores[second] < 0.055:
             return None
         if best == 0 and not zero:
             return None
@@ -92,9 +92,8 @@ def six_low_digit(frame, key, scale=1.0, zero=False):
 class SixTravelFood:
     """Two consecutive readings on the long crossing, one food tap at most."""
 
-    read_low = staticmethod(six_low_digit)
+    read_digit = staticmethod(six_digit)
     window_end = 1.25
-    require_pair = True
     # The food HUD can be hidden for an entire first cast after the crossing.
     # This is only a receipt timeout. It never schedules another key press.
     confirm_seconds = 20.0
@@ -114,7 +113,7 @@ class SixTravelFood:
         self.pending = None
         self.last_probe = -100.0
         self.last_leg = -1
-        self.high_streak = 0
+        self.restore_sample = None
 
     def _observe(self, frame, *, moving=False, elapsed=0.0):
         s = self.session
@@ -126,12 +125,13 @@ class SixTravelFood:
         self.last_probe = now
         status, key = s.food._inspect_with_key(frame)
         if self.pending is not None and now - self.pending > self.confirm_seconds:
-            self.pending = None
+            self.pending = self.restore_sample = None
             s.route.event("travel_food unconfirmed")
         if not key or (not status.food_configured and self.pending is None):
             self.streak = 0
+            self.restore_sample = None
             return
-        digit = self.read_low(frame, key, s.food.horizontal_scale(), status.hunger_zero)
+        digit = self.read_digit(frame, key, s.food.horizontal_scale(), status.hunger_zero)
         if self.pending is not None:
             # A visible, light-coloured nonempty numeric display is positive
             # evidence of recovery. A disappearing HUD alone is not.
@@ -168,20 +168,28 @@ class SixTravelFood:
                     for x0, _ in glyphs
                     for x1, _ in glyphs
                 )
-                high = (
-                    digit is None
-                    and not status.hunger_zero
-                    and not status.low_stamina_toast
-                    and bool(glyphs)
-                )
-                self.high_streak = self.high_streak + 1 if high else 0
-                if (high and pair) or (not self.require_pair and self.high_streak >= 2):
+                # A single pale shape might be the gauge. Require the same
+                # recognized high digit in two distinct, closely spaced frames.
+                previous, self.restore_sample = self.restore_sample, None
+                if status.hunger_zero or status.low_stamina_toast:
+                    return
+                confirmed = pair and digit is None
+                if len(glyphs) == 1 and digit in (7, 8, 9):
+                    self.restore_sample = (digit, now, frame)
+                    confirmed = (
+                        previous is not None
+                        and previous[0] == digit
+                        and 0 < now - previous[1] <= 0.42
+                        and previous[2] is not frame
+                    )
+                if confirmed:
+                    self.restore_sample = None
                     s.count.eats += 1
                     s.route.event("travel_food restored")
                     self.pending = None
                     self.on_confirmed()
                 return
-        if digit is None:
+        if digit is None or digit > 6:
             self.streak = 0
             return
         self.streak = (
@@ -209,7 +217,8 @@ class SixTravelFood:
             return
         self.last_try = now
         self.last_leg = s.route.leg
-        self.streak = self.high_streak = 0
+        self.streak = 0
+        self.restore_sample = None
         ok = self.service.try_portable_food(frame)
         if ok:
             self.pending = now
@@ -234,7 +243,7 @@ class SixTravelFood:
             or r.leg not in (self.last_leg, self.last_leg + 1)
             or s.adapter.generation != self.sent_generation
         ):
-            self.pending = None
+            self.pending = self.restore_sample = None
             r.event("travel_food expired_or_superseded")
             return
         if moving and (r.station.double or s.adapter.buttons or s.stop.timed_stop()):

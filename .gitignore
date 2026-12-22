@@ -2,6 +2,7 @@
 /cache/
 /config/
 /debug/
+/debug-island-errors/
 /debug_exports/
 /logs/
 /recordings/

@@ -9,9 +9,10 @@ import numpy as np
 
 from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_aim import aim_options
-from maapetit.agent.action.pond_route import Lost
+from maapetit.agent.action.pond_route import Lost, PondAborted
 from maapetit.agent.action.pond_scan import marginal, shadow
 from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
+from maapetit.agent.task_control import TaskStopped
 
 
 class HookVision(lake.FishingVision):
@@ -127,7 +128,7 @@ class PondFishing(ABC):
             lake._ensure_inland_rod_ready(self.rt, self.adapter, self.fv, self.count)
             is not None
         ):
-            raise Lost("未能装备鱼竿")
+            raise PondAborted(self.count.stop_reason or "未能装备鱼竿")
 
     def segment(self, frame):
         return self.seg.segment(frame, refine_white_line_cv=False)
@@ -319,7 +320,9 @@ class PondFishing(ABC):
             if status == "ok":
                 return frame
             if status != "continue":
-                raise Lost(self.count.stop_reason or f"钓鱼界面检查未通过（{status}）")
+                if status == "stopped" or self.rt.stopped:
+                    raise TaskStopped("手动停止")
+                raise PondAborted(self.count.stop_reason or f"钓鱼界面检查未通过（{status}）")
             self.rt.sleep(0.1)
         raise Lost("钓鱼界面多次未能恢复")
 
@@ -427,11 +430,10 @@ class PondFishing(ABC):
                 f"fish pond={pond} xy={fish.cx:.0f},{fish.cy:.0f} {result.status} "
                 f"reason={result.cancel_reason} casts={self.count.casts} caught={self.count.catches} eats={self.count.eats}"
             )
-            if (
-                result.status in ("stop", "stopped", "network_failed")
-                or self.rt.stopped
-            ):
-                raise Lost(self.count.stop_reason or "钓鱼已停止")
+            if result.status == "stopped" or self.rt.stopped:
+                raise TaskStopped("手动停止")
+            if result.status in ("stop", "network_failed"):
+                raise PondAborted(self.count.stop_reason or "钓鱼已停止")
             if result.status == "network_recovered":
                 self.equip()
                 self.skip.clear()
@@ -463,7 +465,7 @@ class PondFishing(ABC):
                 if self.per_visit and self.count.catches - initial >= self.per_visit:
                     break
         if self.rt.stopped:
-            raise Lost("手动停止")
+            raise TaskStopped("手动停止")
         self.route.event(f"leave pond={pond} catches={self.count.catches - initial}")
 
     def start_session(self):
@@ -475,19 +477,28 @@ class PondFishing(ABC):
         )
 
     def run(self):
+        completed = False
         try:
             self.route.food_watch = self.food_watch
-            return self.run_session()
+            completed = self.run_session()
+            return completed
+        except TaskStopped:
+            self.count.stop_reason = "手动停止"
+            raise
         except Exception as exc:
             self.count.stop_reason = self.count.stop_reason or str(exc)
             raise
         finally:
             self.route.food_watch = None
-            self.idle.close(self.adapter)
-            self.adapter.release()
+            try:
+                self.idle.close(self.adapter)
+            finally:
+                self.adapter.release()
             if self.rt.stopped:
                 self.count.stop_reason = "手动停止"
-            lake._finish_inland_tracker(self.rt, self.stats, self.count, self.harvest)
+            lake._finish_inland_tracker(
+                self.rt, self.stats, self.count, self.harvest, interrupted=not completed
+            )
             self.rt.log(
                 f"{self.label}结束，共抛竿 {self.count.casts} 次，钓获 {self.count.catches} 条，进食 {self.count.eats} 次。{self.count.stop_reason}",
                 after_stop=True,

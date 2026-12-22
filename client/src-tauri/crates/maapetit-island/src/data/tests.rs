@@ -70,6 +70,28 @@ fn strategy_chooses_observed_pairs_only() {
     }
 }
 #[test]
+fn six_ponds_is_grouped_by_route_and_observed_pair() {
+    let mut stats = fixture();
+    let sessions = &mut stats["stats"]["days"]["2026-12-20"]["sessions"];
+    for row in sessions.as_array_mut().unwrap() {
+        row["meta"]["patrol_strategy"] = json!("six_ponds");
+    }
+    for (view, name) in [(1, "双排六池塘"), (3, "双排六池塘 × 甩狙 2.0")] {
+        let frame = project(
+            &stats,
+            &json!({}),
+            Selection { tab: 3, view, ..Default::default() },
+            Some("run3"),
+            true,
+            DateTime::parse_from_rfc3339("2026-12-20T13:00:00+08:00")
+                .unwrap()
+                .to_utc(),
+        );
+        assert_eq!(frame["analysis"]["strategy"]["rows"][0][1], name);
+    }
+}
+
+#[test]
 fn weighted_soup_leaves_cheapest_and_excludes_radiant() {
     let mut c = json!({"weights":[1,0,0],"multiplier":2,"prices":{"a":{"soup":true,"prices":[1,2,3]},"b":{"soup":true,"prices":[10,20,30]}}});
     let doc = json!({"fish":{"a":1,"b":3},"radiant_fish":{"b":1}});

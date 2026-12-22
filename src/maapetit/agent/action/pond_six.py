@@ -24,6 +24,7 @@ from maapetit.agent.action.pond_route import (
     TURN_CHUNK,
     Lost,
     Patrol,
+    PondAborted,
     PondRuntime,
 )
 from maapetit.agent.action.pond_scan import marginal
@@ -2211,6 +2212,8 @@ class EfficiencyMeter:
 class SixRecovery:
     """Keep one fishing session and its counters across interrupted visits and crossings."""
 
+    MAX_STALLED_RETRIES = 5
+
     def __init__(self, fishing):
         self.s = fishing
         self.r = fishing.route
@@ -2447,6 +2450,7 @@ class SixRecovery:
         if s.food_watch is not None:
             s.food_watch.pending = s.food_watch.previous_frame = None
             s.food_watch.streak = 0
+            s.food_watch.restore_sample = None
 
     def clear_view(self, frame):
         return (
@@ -2654,13 +2658,7 @@ class SixRecovery:
                     if completed or self.rt.stopped:
                         return completed
                     raise Lost("巡回提前返回，重新确认游戏画面")
-                except (Lost, OSError, RuntimeError, cv2.error) as exc:
-                    # Only the outer fishing session may retry. Never intercept
-                    # the framework's stop, focus-loss or window-closed signals.
-                    if isinstance(
-                        exc, (TaskStopped, FocusLost, GameWindowClosed, MemoryError)
-                    ):
-                        raise
+                except Lost as exc:
                     self.meter.pause()
                     self.reset()
                     self.guard()
@@ -2670,13 +2668,11 @@ class SixRecovery:
                         self.failures + 1 if self.progress == progress else 1
                     )
                     self.progress = progress
+                    if self.failures > self.MAX_STALLED_RETRIES:
+                        raise PondAborted(
+                            f"连续 {self.MAX_STALLED_RETRIES} 次恢复仍无进展，已停止。最后原因：{exc}"
+                        ) from exc
                     delay = min(8.0, 0.6 * self.failures)
-                    if s.count.stop_reason and any(
-                        word in str(s.count.stop_reason)
-                        for word in ("体力", "生机", "食物", "饱腹")
-                    ):
-                        delay = 15.0
-                    s.count.stop_reason = s.count.telemetry_stop_reason = ""
                     r.event(
                         f"recovery attempt={self.failures} delay={delay:.1f} error={type(exc).__name__} {exc}"
                     )

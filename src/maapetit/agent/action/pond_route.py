@@ -50,7 +50,11 @@ def shift(prev, now):
 
 # Signed change of view on departure, then on arrival, in clockwise degrees.
 class Lost(RuntimeError):
-    pass
+    """A positioning failure that may be retried after releasing input."""
+
+
+class PondAborted(Exception):
+    """An engine stop or fatal condition that must not trigger navigation."""
 
 
 def unwrap(before, after, measured, period=45):
@@ -294,7 +298,7 @@ class PondRouteAction(CustomAction):
                 return patrol.run()
             task_id = getattr(getattr(argv, "task_detail", None), "task_id", None)
             return SixFishing(patrol, task_id).run()
-        except Lost as exc:
+        except (Lost, PondAborted) as exc:
             patrol.event(str(exc), "failed")
             if not rt.stopped:
                 rt.log(f"六池任务已停止，{exc}。请查看 {folder}。")

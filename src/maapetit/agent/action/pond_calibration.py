@@ -602,15 +602,6 @@ def pool_zone(frame, number, water=None, *, previous=None, info=None):
     return (cols > cutoff + 32) & (cols < cutoff + 445 * perspective)
 
 
-def pool_water(frame, water, number):
-    if number is None or water is None:
-        return water
-    zone = pool_zone(frame, number, water)
-    if zone is None or zone.shape != water.shape:
-        return None
-    return np.where(zone, water, 0)
-
-
 def choose_target(water, ret, step, *, weak=False, number=None):
     """Pick a visible, virtual target away from the shore. Alternate directions."""
     if water is None or water.shape[:2] != (720, 1280):

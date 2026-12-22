@@ -764,7 +764,7 @@
   "option.SixFishing_Settings.input.laps.label": "圈数（0 不限）",
   "option.SixFishing_Settings.input.laps.pattern_msg": "请输入 0 至 9999 的整数",
   "option.SixFishing_Eat.label": "自动进食",
-  "option.SixFishing_Eat.description": "开启后检查体力和便携食物。没有可用食物或关闭自动进食时，体力耗尽会等待复查。",
+  "option.SixFishing_Eat.description": "开启后检查体力和便携食物。体力耗尽且无法恢复时，任务会停止并保留原因。",
   "option.SixFishing_Eat.case.Yes.label": "开启",
   "option.SixFishing_Eat.case.No.label": "关闭",
   "option.SixFishing_TravelFood.label": "换边途中提前进食",

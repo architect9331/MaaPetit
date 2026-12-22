@@ -251,7 +251,7 @@ def test_travel_food_requires_distinct_frames_and_one_tap_per_leg(
         fishing_vision, "has_fishing_blocking_popup_cue", lambda frame: False
     )
     watch = pond_food.SixTravelFood(session)
-    watch.read_low = lambda *args: 6
+    watch.read_digit = lambda *args: 6
     monkeypatch.setattr(
         pond_food, "time", NS(monotonic=iter([10.0, 10.1, 10.2, 10.3]).__next__)
     )
@@ -501,3 +501,143 @@ def test_divider_diagnostics_are_masked_and_only_saved_in_debug(tmp_path):
         image = tmp_path / f"cal_ring_divider_3_first_try{attempt}.png"
         assert np.array_equal(cv2.imdecode(np.fromfile(image, np.uint8), 1), expected)
     assert not list(tmp_path.glob("cal_ring_other_try*.png"))
+
+
+def recovery_fixture(tmp_path):
+    route = make_route(tmp_path)
+    s = Mock(
+        route=route,
+        rt=route.rt,
+        adapter=route.adapter,
+        food_watch=None,
+        per_visit=0,
+        look=False,
+    )
+    s.count = six.lake._SessionCounters()
+    s.stop.check.return_value = s.stop.timed_stop.return_value = None
+    recovery = six.SixRecovery(s)
+    recovery.clear_popup = Mock()
+    recovery.restore = Mock()
+    recovery.meter.report = Mock()
+    return s, recovery
+
+
+@pytest.mark.parametrize(
+    "status", ["stop", "network_failed", "network_disconnected", "overlay_blocked"]
+)
+def test_engine_stop_never_restarts_navigation(status, tmp_path, monkeypatch):
+    from maapetit.agent.action.pond_fishing import PondFishing
+    from maapetit.agent.action.pond_route import PondAborted
+
+    s, recovery = recovery_fixture(tmp_path)
+
+    def run(session):
+        session.count.stop_reason = "terminal reason"
+        if status in ("stop", "network_failed"):
+            session.confirm.return_value = (NS(cx=20, cy=50), None)
+            session.cast.return_value = NS(status=status, cancel_reason="")
+            return PondFishing.visit(session, "A2")
+        monkeypatch.setattr(
+            six.lake, "_guard_patrol_frame", lambda *a, **kw: (status, None)
+        )
+        return PondFishing.check_hud(session)
+
+    s.route.run = Mock(side_effect=run)
+    recovery.restore.side_effect = AssertionError("terminal outcome was retried")
+    with pytest.raises(PondAborted, match="terminal reason"):
+        recovery.run()
+    assert s.count.stop_reason == "terminal reason"
+    s.adapter.release.assert_called_once()
+
+
+@pytest.mark.parametrize("error", [OSError("disk"), RuntimeError("unexpected")])
+def test_unexpected_errors_release_controls_without_retry(error, tmp_path):
+    s, recovery = recovery_fixture(tmp_path)
+    s.route.run = Mock(side_effect=error)
+    recovery.restore.side_effect = AssertionError("unexpected exception was retried")
+    with pytest.raises(type(error), match=str(error)):
+        recovery.run()
+    s.adapter.release.assert_called_once()
+
+
+def test_position_retries_bounded_until_progress(tmp_path):
+    from maapetit.agent.action.pond_route import PondAborted
+
+    s, recovery = recovery_fixture(tmp_path)
+
+    def run(session):
+        if s.route.run.call_count == 3:
+            session.count.catches += 1
+        if s.route.run.call_count > 8:
+            pytest.fail("retry limit missing")
+        raise Lost("bank missing")
+
+    s.route.run = Mock(side_effect=run)
+    with pytest.raises(PondAborted, match="bank missing"):
+        recovery.run()
+    assert recovery.restore.call_count == 2 + recovery.MAX_STALLED_RETRIES
+    assert s.route.recovery is None
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (None, "completed"),
+        (TaskStopped("stop"), "stopped"),
+        (six.FocusLost(), "interrupted"),
+        (six.GameWindowClosed("closed"), "interrupted"),
+        (ValueError("unexpected"), "interrupted"),
+    ],
+)
+def test_pond_session_outcome_preserves_cancellation_and_failure(
+    tmp_path, error, expected
+):
+    from maapetit.agent.action.pond_fishing import PondFishing
+
+    s, _ = recovery_fixture(tmp_path)
+    if error is None:
+        s.run_session.return_value = True
+        assert PondFishing.run(s)
+    else:
+        s.run_session.side_effect = error
+        with pytest.raises(type(error)):
+            PondFishing.run(s)
+    assert s.stats.finish.call_args.kwargs["status"] == expected
+    s.adapter.release.assert_called_once()
+
+
+@pytest.mark.parametrize("value,expected", [(7, 1), (8, 1), (9, 1), (6, 0), (None, 0)])
+def test_food_receipt_requires_recognized_high_digit_on_fresh_frames(
+    tmp_path, monkeypatch, value, expected
+):
+    from maapetit.agent.action import pond_food
+
+    s, _ = recovery_fixture(tmp_path)
+    s.route.leg = 1
+    s.route.hold_generation = s.adapter.generation = 1
+    s.auto_eat = True
+    s.food.horizontal_scale.return_value = 1.0
+    s.food._inspect_with_key.return_value = (
+        NS(food_configured=True, hunger_zero=False, low_stamina_toast=False),
+        (200, 200),
+    )
+    watch = pond_food.SixTravelFood(s)
+    watch.pending = watch.sent_at = 10.0
+    watch.last_leg = watch.sent_generation = 1
+    watch.eats_before = 0
+    watch.last = 1
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    if value is None:
+        frame[161:176, 132:138] = 245
+    else:
+        frame[161:177, 132:144] = pond_food._GLYPHS[value, :, :, None] * 245
+    monkeypatch.setattr(
+        pond_food, "time", NS(monotonic=iter([10.3, 10.4, 10.5, 10.6]).__next__)
+    )
+    watch.observe(frame)
+    watch.observe(frame)
+    assert s.count.eats == 0
+    watch.observe(frame.copy())
+    watch.observe(frame.copy())
+    assert s.count.eats == expected
+    s.rt.press_key.assert_not_called()

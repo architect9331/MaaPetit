@@ -764,7 +764,7 @@
   "option.SixFishing_Settings.input.laps.label": "Lap limit (0 for unlimited)",
   "option.SixFishing_Settings.input.laps.pattern_msg": "Enter an integer from 0 to 9999.",
   "option.SixFishing_Eat.label": "Auto eat",
-  "option.SixFishing_Eat.description": "Check stamina and portable food. When food is unavailable or auto eat is off, wait and check again after stamina runs out.",
+  "option.SixFishing_Eat.description": "Check stamina and portable food. If stamina runs out and cannot be restored, the task stops and records the reason.",
   "option.SixFishing_Eat.case.Yes.label": "On",
   "option.SixFishing_Eat.case.No.label": "Off",
   "option.SixFishing_TravelFood.label": "Eat while crossing",
