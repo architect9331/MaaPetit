@@ -263,3 +263,122 @@ def test_travel_food_requires_distinct_frames_and_one_tap_per_leg(
     watch.observe(frame.copy(), moving=True, elapsed=0.4)
     watch.observe(frame.copy(), moving=True, elapsed=0.5)
     route.rt.press_key.assert_called_once_with("food", post_delay=0.0)
+
+
+def test_efficiency_window_and_recovery_time(monkeypatch):
+    now = 0.0
+    monkeypatch.setattr(six, "time", NS(monotonic=lambda: now))
+    fishing = NS(route=Mock(), rt=Mock(stopped=False), count=NS(casts=3, catches=2))
+    meter = six.EfficiencyMeter(fishing)
+    meter.record("A2", 2, 1)
+    now = 10.0
+    meter.pause()
+    now = 20.0
+    meter.pause()
+    meter.resume()
+    now = 1799.0
+    meter.record("B2", 1, 1)
+    meter.report()
+    fishing.rt.log.assert_not_called()
+    now = 1800.0
+    meter.report()
+    meter.report()
+    fishing.rt.log.assert_called_once()
+    event = fishing.route.event.call_args.args[0]
+    assert "recent=1" in event and "pool2=2/3" in event
+    assert "recasts=1 recoveries=1 recovery_s=10.00" in event
+    now = 1810.0
+    meter.report(final=True)
+    assert "final=1" in fishing.route.event.call_args.args[0]
+
+
+def test_recovery_requires_two_fresh_matching_frames_and_releases_forward(
+    tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+
+    route = make_route(tmp_path)
+    recovery = six.SixRecovery(NS(route=route, visit_leg=None, count=NS(catches=3)))
+    frame = route.rt.capture()
+    fresh = frame.copy()
+    recovery.idle_frame = Mock(side_effect=[frame, frame, fresh])
+    recovery.locate = Mock(return_value=(1, NS(x=12, y=6), 10))
+    monkeypatch.setattr(six, "pair_grid", lambda frame: 0)
+
+    @contextmanager
+    def hold(keys):
+        assert keys == ["forward"]
+        yield
+        assert not route.recovered
+
+    route.rt.pressed_keys = hold
+    assert recovery.walk_to_corner()
+    assert recovery.idle_frame.call_count == 3
+    assert route.recovered and route.last is fresh
+    assert route.station.name == "a2" and route.leg == 0
+
+
+def test_meal_waits_for_alignment_and_resumes_same_leg(tmp_path, monkeypatch):
+    route = make_route(tmp_path)
+    route.leg = 1
+    route.hold_generation = route.adapter.generation = 2
+    route.adapter.buttons = set()
+    route.keep_running = Mock()
+    route.rt.capture.side_effect = lambda: np.zeros((720, 1280, 3), np.uint8)
+    now = 0.0
+
+    def wait(t):
+        nonlocal now
+        now += t
+
+    route.rt.sleep.side_effect = wait
+    monkeypatch.setattr(six, "time", NS(monotonic=lambda: now))
+    monkeypatch.setattr(six.lake, "has_fishing_blocking_popup_cue", lambda f: False)
+    monkeypatch.setattr(six.fv, "is_idle_hud", lambda vision, frame: True)
+    monkeypatch.setattr(six, "pair_grid", lambda frame: 10 if now < 0.45 else 0)
+    recovery = six.SixRecovery(NS(route=route, fv=Mock()))
+    elapsed = recovery.after_food(NS(pending=None))
+    assert elapsed >= 0.6 and route.leg == 1
+    route.adapter.release.assert_called_once()
+    route.keep_running.assert_called_once()
+    route.rt.press_key.assert_not_called()
+    assert recovery.meter.meals == recovery.meter.meal_resumes == 1
+
+
+def test_pool_two_trace_pairs_only_same_frame_and_skips_first_cast_success():
+    trace = six.PoolTwoTrace("A2", NS(cx=800, cy=250))
+    trace.hold = NS(dx=600)
+    frame = object()
+    trace.observe_ring(frame, NS(state="hit", cx=812, cy=255))
+    fish = NS(cx=805, cy=258)
+    trace.scan(object(), [fish])
+    trace.scan(frame, [fish, fish])
+    assert trace.pair is None
+    trace.scan(frame, [fish])
+    assert trace.pair == (7, -3)
+    session = NS(rt=NS(stopped=False), route=Mock())
+    result = NS(status="caught", cancel_reason="")
+    trace.finish(session, result, 1)
+    session.route.save_pool_two.assert_not_called()
+    trace.finish(session, result, 2)
+    session.route.save_pool_two.assert_called_once_with(trace)
+
+
+def test_pool_two_image_limit_and_uid_mask(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    route = make_route(tmp_path)
+    frame = route.rt.capture()
+    with ThreadPoolExecutor(max_workers=1) as saver:
+        route.saver = saver
+        for pond in ("A2", "B2"):
+            trace = six.PoolTwoTrace(pond, NS(cx=800, cy=250))
+            trace.first = frame
+            for _ in range(9):
+                route.save_pool_two(trace)
+    masked, _ = diagnostic_image(frame, full_frame=True)
+    assert np.any(masked != frame)
+    for pond in ("A2", "B2"):
+        images = list(tmp_path.glob(f"pool2_{pond}_*.png"))
+        assert len(images) == 8
+        assert np.array_equal(cv2.imdecode(np.fromfile(images[0], np.uint8), 1), masked)
