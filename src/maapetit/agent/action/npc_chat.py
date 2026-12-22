@@ -1070,6 +1070,7 @@ def _run_dialogue_session(
     consecutive_unavailable: int,
     clock: Callable[[], float],
     avoided_replies: set[str] | None = None,
+    hold_menu: bool = False,
 ) -> _SessionProgress:
     """推进单次对话会话（兼容情形 β 菜单直连多轮与情形 α 每轮退回主界面）。"""
     prog = _SessionProgress(completed_rounds, consecutive_unavailable)
@@ -1199,6 +1200,13 @@ def _run_dialogue_session(
                 runtime.log(f"【自动找友邻聊天】点击回复选项「{decision.choice.text}」。")
                 runtime.click_box(decision.choice.box, post_delay=CHOICE_CLICK_DELAY_S)
                 continue
+
+            # 单轮组合任务保留当前菜单，让送礼步骤接管，避免退出后再次追踪。
+            if hold_menu and decision.action in ("complete_and_exit", "exit_unavailable"):
+                prog.succeeded = decision.action == "complete_and_exit"
+                prog.completed_rounds += int(prog.succeeded)
+                prog.stop = True
+                return prog
 
             if decision.action == "complete_and_exit":
                 prog.completed_rounds += 1

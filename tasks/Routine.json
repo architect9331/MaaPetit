@@ -160,6 +160,271 @@
         }
       }
     },
+    "NpcVisit_Target": {
+      "type": "select",
+      "label": "$option.NpcChat_Target.label",
+      "description": "$option.NpcVisit_Target.description",
+      "default_case": "yunguo",
+      "cases": [
+        {
+          "name": "yunguo",
+          "label": "$option.NpcChat_Target.case.yunguo",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "云果"
+              }
+            }
+          }
+        },
+        {
+          "name": "mianduoli",
+          "label": "$option.NpcChat_Target.case.mianduoli",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "绵朵莉"
+              }
+            }
+          }
+        },
+        {
+          "name": "huanxue",
+          "label": "$option.NpcChat_Target.case.huanxue",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "幻雪"
+              }
+            }
+          }
+        },
+        {
+          "name": "yizuoqi",
+          "label": "$option.NpcChat_Target.case.yizuoqi",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "伊佐奇"
+              }
+            }
+          }
+        },
+        {
+          "name": "duojielang",
+          "label": "$option.NpcChat_Target.case.duojielang",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "多杰朗"
+              }
+            }
+          }
+        },
+        {
+          "name": "manman",
+          "label": "$option.NpcChat_Target.case.manman",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "蛮蛮"
+              }
+            }
+          }
+        },
+        {
+          "name": "rebeier",
+          "label": "$option.NpcChat_Target.case.rebeier",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "热贝尔"
+              }
+            }
+          }
+        },
+        {
+          "name": "heyu",
+          "label": "$option.NpcChat_Target.case.heyu",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "鹤玉"
+              }
+            }
+          }
+        },
+        {
+          "name": "safeili",
+          "label": "$option.NpcChat_Target.case.safeili",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "萨飞里"
+              }
+            }
+          }
+        },
+        {
+          "name": "hapeinuo",
+          "label": "$option.NpcChat_Target.case.hapeinuo",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "哈佩诺"
+              }
+            }
+          }
+        },
+        {
+          "name": "tika",
+          "label": "$option.NpcChat_Target.case.tika",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "缇卡"
+              }
+            }
+          }
+        },
+        {
+          "name": "naleina",
+          "label": "$option.NpcChat_Target.case.naleina",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "纳蕾娜"
+              }
+            }
+          }
+        },
+        {
+          "name": "bayan",
+          "label": "$option.NpcChat_Target.case.bayan",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "巴彦"
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.NpcChat_Target.case.custom",
+          "option": [
+            "NpcVisit_CustomName"
+          ],
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "custom"
+              }
+            }
+          }
+        },
+        {
+          "name": "all",
+          "label": "$option.NpcVisit_Target.all",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "target_mode": "all"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "NpcVisit_CustomName": {
+      "type": "input",
+      "label": "$option.NpcChat_CustomName.label",
+      "description": "$option.NpcChat_CustomName.description",
+      "inputs": [
+        {
+          "name": "custom_name",
+          "label": "$option.NpcChat_CustomName.input.custom_name.label",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_NpcVisit": {
+          "custom_action_param": {
+            "custom_name": "{custom_name}"
+          }
+        }
+      }
+    },
+    "NpcVisit_NavMode": {
+      "type": "select",
+      "label": "$option.NpcChat_NavMode.label",
+      "description": "$option.NpcVisit_NavMode.description",
+      "default_case": "auto",
+      "cases": [
+        {
+          "name": "auto",
+          "label": "$option.NpcChat_NavMode.case.auto",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "nav_mode": "auto"
+              }
+            }
+          }
+        },
+        {
+          "name": "nearby_only",
+          "label": "$option.NpcVisit_NavMode.nearby",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "nav_mode": "nearby_only"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "NpcVisit_Mode": {
+      "type": "select",
+      "label": "$option.NpcVisit_Mode.label",
+      "default_case": "chat",
+      "cases": [
+        {
+          "name": "chat",
+          "label": "$option.NpcVisit_Mode.chat",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "visit_mode": "chat"
+              }
+            }
+          }
+        },
+        {
+          "name": "gift",
+          "label": "$option.NpcVisit_Mode.gift",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "visit_mode": "gift"
+              }
+            }
+          }
+        },
+        {
+          "name": "both",
+          "label": "$option.NpcVisit_Mode.both",
+          "pipeline_override": {
+            "MaaPetit_NpcVisit": {
+              "custom_action_param": {
+                "visit_mode": "both"
+              }
+            }
+          }
+        }
+      ]
+    },
     "NpcChat_Target": {
       "type": "select",
       "label": "$option.NpcChat_Target.label",
@@ -708,6 +973,54 @@
       "option": [
         "Nav_Mode"
       ]
+    },
+    {
+      "name": "npc_visit",
+      "label": "$task.npc_visit.label",
+      "description": "$task.npc_visit.description",
+      "group": [
+        "routine"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_NpcVisit",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "NpcVisit_Target",
+        "NpcVisit_Mode",
+        "NpcVisit_NavMode"
+      ]
+    },
+    {
+      "name": "npc_gift",
+      "label": "$task.npc_gift.label",
+      "description": "$task.npc_gift.description",
+      "group": [
+        "routine"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_NpcVisit",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "NpcVisit_Target",
+        "NpcVisit_NavMode"
+      ],
+      "pipeline_override": {
+        "MaaPetit_NpcVisit": {
+          "custom_action_param": {
+            "visit_mode": "gift"
+          }
+        }
+      }
     },
     {
       "name": "npc_chat",
