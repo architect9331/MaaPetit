@@ -122,6 +122,11 @@ export function SelectionIndicator({
       }
 
       const containerRect = container.getBoundingClientRect();
+      // Absolute positioning starts at the padding edge. Keep fractional borders under CSS zoom.
+      const style = getComputedStyle(container);
+      const zoom = container.currentCSSZoom || 1;
+      containerRect.x += parseFloat(style.borderLeftWidth) * zoom;
+      containerRect.y += parseFloat(style.borderTopWidth) * zoom;
       const next = measure(active, containerRect);
       if (next.width <= 0 || next.height <= 0) {
         hide();
