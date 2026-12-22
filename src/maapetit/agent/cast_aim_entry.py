@@ -146,6 +146,9 @@ _NUDGE_MIN_DIRECTION_COS = 0.75
 # Fixed feed-forward lead: apparent target speed x recognition delay x factor.
 # The ceiling is a safety cap on the reported offset, not learned state.
 _FIXED_LEAD_FRESH_MAX_AGE_S = 0.75
+# A target unseen for this long is unlikely to regain a velocity sample in
+# time; let the bounded six-way micro-probe verify or reject its old point.
+_STALE_TARGET_MICRO_PROBE_AGE_S = 2.5
 _CAST_RESPONSE_MAX_RETRIES = 2
 _CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
 _CAST_CLAMPED_TIMEOUT_LIMIT = 2
@@ -2025,6 +2028,11 @@ def _resolve_adaptive_steering_lead(
         if adaptive_tracking
         else "unknown"
     )
+    target_stale = (
+        tracked is not None
+        and now_t is not None
+        and now_t - tracked.last_seen_at > _STALE_TARGET_MICRO_PROBE_AGE_S
+    )
     if active_tracker is not None and now_t is not None and valid and eff_speed > 1e-6:
         active_tracker.note_adaptive_speed(eff_speed, now_t)
     speed_blocked = (
@@ -2033,6 +2041,10 @@ def _resolve_adaptive_steering_lead(
         adaptive_enabled
         and verify_fish_before_release
         and speed_band == "unknown"
+        # A stale target keeps its last known coordinates but loses its velocity
+        # sample.  Let the bounded six-way micro-probe inspect that old point
+        # instead of holding a dashed reticle there until the whole aim timeout.
+        and not target_stale
     )
     # Measured-delay fixed feed-forward lead uses only the confirmed target's
     # current, fresh tracker velocity and a delay measured on this frame path.

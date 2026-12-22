@@ -263,6 +263,20 @@ class FixedLeadEntryIntegrationTests(TestCase):
         self.assertFalse(stale_active)
         self.assertTrue(stale_blocked)
 
+        sustained_lead, sustained_active, sustained_blocked = (
+            entry_mod._resolve_adaptive_steering_lead(
+                phase,
+                verify_fish_before_release=True,
+                adaptive_enabled=True,
+                speed_range=speed_range,
+                now_t=12.6,
+                lead_delay=_measured_delay(0.30),
+            )
+        )
+        self.assertEqual(sustained_lead, (0.0, 0.0))
+        self.assertFalse(sustained_active)
+        self.assertFalse(sustained_blocked)
+
         turned = replace(target, turn_detected=True)
         turned_lead, turned_active, _ = entry_mod._resolve_adaptive_steering_lead(
             cv_mod._ApproachTarget(target=turned),
