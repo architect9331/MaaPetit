@@ -75,7 +75,9 @@ def selection(
 
 def report(params: dict[str, Any], **details: object) -> None:
     path = data_directory(app_root()) / "config" / "glenn-food-progress.json"
-    write_json(path, {"request": params.get("request"), **details})
+    # Progress only lives for this request. Publish atomically without waiting
+    # for disk durability on every slot. The final inventory still uses fsync.
+    write_json(path, {"request": params.get("request"), **details}, sync=False)
 
 
 def shop_uid(rt: ShopView) -> str:
