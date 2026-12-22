@@ -10,6 +10,8 @@ mod linux_window;
 #[cfg(windows)]
 mod resize;
 mod tray;
+#[cfg(windows)]
+mod webview_profile;
 
 use maapetit_config::AppConfigState;
 use maapetit_core as runtime;
@@ -218,6 +220,22 @@ pub fn run() {
             maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
         },
         Err(_) => None,
+    };
+
+    #[cfg(windows)]
+    let webview_data_dir = match maapetit_storage::get_app_data_dir()
+        .and_then(|dir| webview_profile::select(&dir))
+    {
+        Ok(dir) => {
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &dir);
+            runtime::set_webview_data_dir(dir.clone());
+            dir
+        }
+        Err(error) => {
+            drop(instance_guard);
+            webview_profile::report_startup_error(&error);
+            std::process::exit(1);
+        }
     };
 
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
@@ -509,8 +527,7 @@ pub fn run() {
                 });
             }
 
-            // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建
-            // %LOCALAPPDATA%\org.maapetit.desktop 而受外部目录权限或系统隔离策略影响。
+            // 主窗与子窗共用启动时选定的 WebView2 数据目录。
             if let Some(main_cfg) = app
                 .config()
                 .app
@@ -536,12 +553,12 @@ pub fn run() {
 
                 #[cfg(target_os = "windows")]
                 {
-                    if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
-                        builder =
-                            builder.data_directory(data_dir.join("cache").join("webview_data"));
-                    }
+                    log::info!("WebView2 data directory: {}", webview_data_dir.display());
                     // Windows 下移除系统标题栏（使用自定义标题栏）
-                    builder = builder.decorations(false).transparent(resize::supports_mica());
+                    builder = builder
+                        .data_directory(webview_data_dir.clone())
+                        .decorations(false)
+                        .transparent(resize::supports_mica());
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -572,7 +589,19 @@ pub fn run() {
                     window.show()?;
                 }
                 #[cfg(windows)]
-                resize::paint_exposed_area(&builder.build()?)?;
+                {
+                    if let Err(error) = builder
+                        .build()
+                        .and_then(|window| resize::paint_exposed_area(&window))
+                    {
+                        webview_profile::report_startup_error(&format!(
+                            "{}: {error}",
+                            webview_data_dir.display()
+                        ));
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                }
                 #[cfg(not(any(target_os = "linux", windows)))]
                 builder.build()?;
             }
