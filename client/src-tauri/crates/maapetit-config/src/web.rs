@@ -559,7 +559,7 @@ impl ConfigChange {
             // Old Web builds re-send cn for auto on unrelated edits. Explicit imports
             // have no change ID and must still be able to restore a fixed CN selection.
             let legacy_default = preference == "cn"
-                && change.change.is_some()
+                && self.change.is_some()
                 && incoming["supportsAutoMarket"] != true
                 && matches!(
                     market_preference(&config["settings"]["aggregatorSource"]),
