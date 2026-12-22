@@ -289,7 +289,7 @@ function init(d) {
     // Static windows stop delivering WGC frames. Keep following the trace after EOF.
     t = Math.min(
       D,
-      video.ended || video.paused
+      frames().length === 1 || video.ended || video.paused
         ? t + Math.max(0, now - previous) * rate
         : video.currentTime * 1000,
     );
@@ -314,7 +314,8 @@ function init(d) {
     if (t >= D) seek(0);
     playing = true;
     try {
-      if (!(t >= video.duration * 1000)) await video.play();
+      if (frames().length > 1 && !(t >= video.duration * 1000))
+        await video.play();
     } catch (err) {
       if (err.name === "AbortError") return;
       pause();
