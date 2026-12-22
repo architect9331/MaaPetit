@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from maapetit.agent.account_state import account_state_lock, load_account_state, save_account_state
+from maapetit.agent.client_config import read_json
+from maapetit.agent.runtime_paths import data_directory
+from maapetit.paths import app_root
 
 # Verified from ed.obb BRefreshPolicyCfg (slot 583):
 # id=1 / 1000 REFRESH_POLICY_TYPE_DAILY = 21600s -> 06:00 local server time.
@@ -14,13 +19,33 @@ WEEKLY_RESET_WEEKDAY = 0  # Monday
 MAX_RETAINED_DAYS = 14
 
 
+@lru_cache(maxsize=4)
+def _read_timezone(path: Path, mtime_ns: int) -> timezone:
+    settings = read_json(path).get("settings")
+    if not isinstance(settings, dict):
+        return SERVER_TIMEZONE
+    server = settings.get("gameServer")
+    if server not in ("cn", "asia", "cht", "us", "eu"):
+        server = str(settings.get("aggregatorSource", "")).removeprefix("gameta_")
+    return timezone(timedelta(hours={"us": -5, "eu": 1}.get(server, 8)))
+
+
+def server_timezone() -> timezone:
+    path = data_directory(app_root()) / "config" / "mxu-MaaPetit.json"
+    try:
+        return _read_timezone(path, path.stat().st_mtime_ns)
+    except (OSError, ValueError):
+        return SERVER_TIMEZONE
+
+
 def server_now(now: datetime | None = None) -> datetime:
     """Normalize an instant to the server clock. Naive input is server wall time."""
+    zone = server_timezone()
     if now is None:
-        return datetime.now(SERVER_TIMEZONE)
+        return datetime.now(zone)
     if now.tzinfo is None:
-        return now.replace(tzinfo=SERVER_TIMEZONE)
-    return now.astimezone(SERVER_TIMEZONE)
+        return now.replace(tzinfo=zone)
+    return now.astimezone(zone)
 
 
 def server_day_start(now: datetime | None = None) -> datetime:

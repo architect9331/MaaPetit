@@ -1,6 +1,6 @@
 """Automated Glenn's Goods daily-caught fish selection action (MVP: never clicks sell confirm).
 
-Reads today's 06:00-UTC+8 game-day fishing ledger for the current account, scans the
+Reads today's 06:00 server time game-day fishing ledger for the current account, scans the
 4-column Creatures (`生物`) inventory grid in Glenn's Goods sell screen, selects eligible
 slots, adjusts quantities to satisfy per-(species, star) reservations and optional daily
 quotas, and stops with items selected for manual review.
