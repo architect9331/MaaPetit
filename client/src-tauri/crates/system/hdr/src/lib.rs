@@ -20,6 +20,10 @@ mod managed;
 mod shader;
 #[cfg(windows)]
 mod wgc_capture;
+#[cfg(windows)]
+mod reader;
+#[cfg(windows)]
+pub use reader::run_frame_reader;
 
 #[cfg(windows)]
 pub use ffi::HdrControllerHandle;

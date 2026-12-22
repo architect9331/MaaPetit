@@ -27,9 +27,9 @@ use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Buffer, ID3D11ComputeShader, ID3D11Device, ID3D11DeviceContext,
-    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11UnorderedAccessView,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_MAP_WRITE_DISCARD, D3D11_TEXTURE2D_DESC,
+    ID3D11Buffer, ID3D11ComputeShader, ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView,
+    ID3D11Texture2D, ID3D11UnorderedAccessView, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11_MAP_WRITE_DISCARD, D3D11_TEXTURE2D_DESC,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use windows::Win32::Graphics::Dxgi::{
@@ -59,7 +59,9 @@ struct ShaderParams {
     crop_top: u32,
     image_width: u32,
     image_height: u32,
-    _pad: [u32; 3],
+    source_width: u32,
+    source_height: u32,
+    raw: u32,
 }
 
 /// 采集错误分类，供上层决定重建设备还是透明回退 8-bit。
@@ -176,6 +178,8 @@ enum FrameOutcome {
 
 /// 窗口级 WGC FP16 采集与 GPU 色调映射会话。
 pub struct WgcHdrCapturer {
+    stream: Option<StreamSize>,
+    raw: bool,
     hwnd: HWND,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -195,8 +199,27 @@ pub struct WgcHdrCapturer {
     cached_exposure: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StreamSize {
+    pub source: (u32, u32),
+    pub target: (u32, u32),
+}
+fn pixel_format(raw: bool) -> DirectXPixelFormat {
+    if raw {
+        DirectXPixelFormat::B8G8R8A8UIntNormalized
+    } else {
+        DirectXPixelFormat::R16G16B16A16Float
+    }
+}
 impl WgcHdrCapturer {
     pub fn new(hwnd_raw: isize) -> Result<Self, CaptureError> {
+        Self::open(hwnd_raw, None, false)
+    }
+    pub(crate) fn open(
+        hwnd_raw: isize,
+        stream: Option<StreamSize>,
+        raw: bool,
+    ) -> Result<Self, CaptureError> {
         let hwnd = HWND(hwnd_raw as *mut c_void);
         if hwnd_raw == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return Err(CaptureError::WindowUnavailable("窗口句柄无效"));
@@ -221,7 +244,9 @@ impl WgcHdrCapturer {
             .map_err(|e| CaptureError::Fatal(format!("cast IDirect3DDevice 失败: {e}")))?;
 
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
-            .map_err(|e| CaptureError::Fatal(format!("获取 IGraphicsCaptureItemInterop 失败: {e}")))?;
+            .map_err(|e| {
+                CaptureError::Fatal(format!("获取 IGraphicsCaptureItemInterop 失败: {e}"))
+            })?;
         let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd) }
             .map_err(|e| CaptureError::Fatal(format!("CreateForWindow 失败: {e}")))?;
         let item_size = item
@@ -234,7 +259,7 @@ impl WgcHdrCapturer {
         // 4. 创建 R16G16B16A16Float (FP16) 双缓冲无锁帧池并挂接 Win32 事件
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device,
-            DirectXPixelFormat::R16G16B16A16Float,
+            pixel_format(raw),
             2,
             item_size,
         )
@@ -269,7 +294,11 @@ impl WgcHdrCapturer {
         // Win11 24H2+ 限制帧池推送至 ~60fps，避免 144Hz/240Hz 高刷屏无谓灌帧。
         if windows_build_number() >= WIN11_24H2_BUILD {
             let _ = session.SetMinUpdateInterval(TimeSpan {
-                Duration: MIN_UPDATE_INTERVAL_60FPS_100NS,
+                Duration: if stream.is_some() {
+                    10_000
+                } else {
+                    MIN_UPDATE_INTERVAL_60FPS_100NS
+                },
             });
         }
         init_guard.session = Some(session);
@@ -283,6 +312,8 @@ impl WgcHdrCapturer {
         let (frame_pool, frame_token, session) = init_guard.into_parts();
 
         Ok(Self {
+            stream,
+            raw,
             hwnd,
             device,
             context,
@@ -318,8 +349,7 @@ impl WgcHdrCapturer {
         ensure_winrt_mta();
 
         for attempt in 0..MAX_RESIZE_ATTEMPTS {
-            let geom =
-                query_window_geometry(self.hwnd).map_err(CaptureError::WindowUnavailable)?;
+            let geom = query_window_geometry(self.hwnd).map_err(CaptureError::WindowUnavailable)?;
             let expected_size = (geom.client_size[0] as u32, geom.client_size[1] as u32);
             let exposure_changed = (exposure_scale - self.cached_exposure).abs() > 1e-4;
             let wait_ms = if attempt > 0 {
@@ -334,7 +364,8 @@ impl WgcHdrCapturer {
 
             let Some(frame) = self.wait_for_latest_frame(wait_ms) else {
                 // 稳态静态画面无新帧推送时复用同尺寸缓存，防止菜单/对话静止期间超时报错。
-                if attempt == 0 && !self.cached_bgr.is_empty() && self.cached_size == expected_size {
+                if attempt == 0 && !self.cached_bgr.is_empty() && self.cached_size == expected_size
+                {
                     out_bgr.clear();
                     out_bgr.extend_from_slice(&self.cached_bgr);
                     return Ok(self.cached_size);
@@ -355,7 +386,9 @@ impl WgcHdrCapturer {
                     // 先 Close 旧帧再 Recreate 帧池，随后做一次 ~250ms 短等待直接取新尺寸帧。
                     self.recreate_pool(new_size)?;
                     if attempt + 1 >= MAX_RESIZE_ATTEMPTS {
-                        return Err(CaptureError::Transient("窗口持续缩放，已重建 WGC 帧池".into()));
+                        return Err(CaptureError::Transient(
+                            "窗口持续缩放，已重建 WGC 帧池".into(),
+                        ));
                     }
                 }
             }
@@ -365,6 +398,48 @@ impl WgcHdrCapturer {
 
     /// 基于 deadline 的循环等待：严格先 `ResetEvent` 再 `drain_latest_frame`，
     /// 若为空再 `WaitForSingleObject`，既消除残留信号导致的伪唤醒，也不丢失临界 `SetEvent`。
+    pub(crate) fn next_bgr(
+        &mut self,
+        after: i64,
+        exposure: f32,
+        out: &mut Vec<u8>,
+    ) -> Result<i64, CaptureError> {
+        let geom = query_window_geometry(self.hwnd).map_err(CaptureError::WindowUnavailable)?;
+        if self.stream.map(|s| s.source)
+            != Some((geom.client_size[0] as u32, geom.client_size[1] as u32))
+        {
+            return Err(CaptureError::WindowUnavailable("window resized"));
+        }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            let left = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32;
+            let frame = self
+                .wait_for_latest_frame(left)
+                .ok_or_else(|| CaptureError::Transient("frame timeout".into()))?;
+            let stamp = frame
+                .SystemRelativeTime()
+                .map_err(|e| CaptureError::Transient(e.to_string()))?
+                .Duration;
+            if stamp <= after {
+                let _ = frame.Close();
+                if left == 0 {
+                    return Err(CaptureError::Transient("stale frame".into()));
+                }
+                continue;
+            }
+            let result = self.process_frame(&frame, geom, exposure, out);
+            let _ = frame.Close();
+            return match result? {
+                FrameOutcome::Captured(_) => Ok(stamp),
+                FrameOutcome::NeedsRecreate(_) => {
+                    Err(CaptureError::Transient("frame size changed".into()))
+                }
+            };
+        }
+    }
+
     fn wait_for_latest_frame(&self, wait_ms: u32) -> Option<Direct3D11CaptureFrame> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(wait_ms));
         loop {
@@ -405,12 +480,7 @@ impl WgcHdrCapturer {
             return Err(CaptureError::WindowUnavailable("重建尺寸无效"));
         }
         self.frame_pool
-            .Recreate(
-                &self.winrt_device,
-                DirectXPixelFormat::R16G16B16A16Float,
-                2,
-                new_size,
-            )
+            .Recreate(&self.winrt_device, pixel_format(self.raw), 2, new_size)
             .map_err(|e| {
                 if is_device_lost_hr(e.code()) {
                     CaptureError::DeviceLost(format!("Recreate 设备丢失: {e}"))
@@ -429,7 +499,11 @@ impl WgcHdrCapturer {
     }
 
     fn ensure_targets(&mut self, width: u32, height: u32) -> Result<(), CaptureError> {
-        if self.targets.as_ref().is_some_and(|t| t.width == width && t.height == height) {
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|t| t.width == width && t.height == height)
+        {
             return Ok(());
         }
         let created = create_output_targets(&self.device, width, height)
@@ -448,22 +522,30 @@ impl WgcHdrCapturer {
         let content_size = frame
             .ContentSize()
             .map_err(|e| CaptureError::Transient(format!("ContentSize 失败: {e}")))?;
-        if content_size.Width != self.pool_size.Width || content_size.Height != self.pool_size.Height {
+        if content_size.Width != self.pool_size.Width
+            || content_size.Height != self.pool_size.Height
+        {
             return Ok(FrameOutcome::NeedsRecreate(content_size));
         }
 
         let surface = frame
             .Surface()
             .map_err(|e| CaptureError::Transient(format!("Surface 失败: {e}")))?;
-        let access: IDirect3DDxgiInterfaceAccess = surface
-            .cast()
-            .map_err(|e| CaptureError::Transient(format!("cast IDirect3DDxgiInterfaceAccess 失败: {e}")))?;
+        let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(|e| {
+            CaptureError::Transient(format!("cast IDirect3DDxgiInterfaceAccess 失败: {e}"))
+        })?;
         let src_tex: ID3D11Texture2D = unsafe { access.GetInterface() }
             .map_err(|e| self.classify_d3d_err("Surface.GetInterface", e))?;
 
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src_tex.GetDesc(&mut desc) };
-        if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+        if desc.Format
+            != if self.raw {
+                windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM
+            } else {
+                DXGI_FORMAT_R16G16B16A16_FLOAT
+            }
+        {
             return Err(CaptureError::Fatal(format!(
                 "WGC 纹理格式非 FP16: {:?}",
                 desc.Format
@@ -497,10 +579,14 @@ impl WgcHdrCapturer {
         })
         .ok_or_else(|| CaptureError::Transient("客户区裁剪越界（窗口可能正在缩放）".into()))?;
 
-        self.ensure_targets(crop.width, crop.height)?;
+        let (width, height) = self.stream.map_or((crop.width, crop.height), |s| s.target);
+        self.ensure_targets(width, height)?;
         let mut srv_opt: Option<ID3D11ShaderResourceView> = None;
-        unsafe { self.device.CreateShaderResourceView(&src_tex, None, Some(&mut srv_opt)) }
-            .map_err(|e| self.classify_d3d_err("CreateShaderResourceView", e))?;
+        unsafe {
+            self.device
+                .CreateShaderResourceView(&src_tex, None, Some(&mut srv_opt))
+        }
+        .map_err(|e| self.classify_d3d_err("CreateShaderResourceView", e))?;
         let srv = srv_opt.ok_or_else(|| CaptureError::Transient("SRV 为空".into()))?;
 
         // 更新常量缓冲（RAII 守卫确保空指针提前返回或异常展开时均自动 Unmap）
@@ -529,9 +615,11 @@ impl WgcHdrCapturer {
                         exposure_scale,
                         crop_left: crop.left,
                         crop_top: crop.top,
-                        image_width: crop.width,
-                        image_height: crop.height,
-                        _pad: [0; 3],
+                        image_width: width,
+                        image_height: height,
+                        source_width: crop.width,
+                        source_height: crop.height,
+                        raw: self.raw as u32,
                     },
                 );
             }
@@ -541,20 +629,23 @@ impl WgcHdrCapturer {
         let srvs = [Some(srv)];
         let uavs = [Some(targets.uav.clone())];
         let cbs = [Some(self.cbuffer.clone())];
-        let gx = crop.width.div_ceil(16);
-        let gy = crop.height.div_ceil(16);
+        let gx = width.div_ceil(16);
+        let gy = height.div_ceil(16);
         unsafe {
             self.context.CSSetShader(&self.shader, None);
             self.context.CSSetConstantBuffers(0, Some(&cbs));
             self.context.CSSetShaderResources(0, Some(&srvs));
-            self.context.CSSetUnorderedAccessViews(0, 1, Some(uavs.as_ptr()), None);
+            self.context
+                .CSSetUnorderedAccessViews(0, 1, Some(uavs.as_ptr()), None);
             self.context.Dispatch(gx, gy, 1);
             // 立即解绑 SRV/UAV，释放对 WGC 帧池纹理的持有避免饥饿。
             let empty_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
             let empty_uav: [Option<ID3D11UnorderedAccessView>; 1] = [None];
             self.context.CSSetShaderResources(0, Some(&empty_srv));
-            self.context.CSSetUnorderedAccessViews(0, 1, Some(empty_uav.as_ptr()), None);
-            self.context.CopyResource(&targets.staging, &targets.uav_tex);
+            self.context
+                .CSSetUnorderedAccessViews(0, 1, Some(empty_uav.as_ptr()), None);
+            self.context
+                .CopyResource(&targets.staging, &targets.uav_tex);
         }
 
         let ok = {
@@ -568,8 +659,8 @@ impl WgcHdrCapturer {
                 self.context.Unmap(&targets.staging, 0);
             });
             let row_pitch = stg_map.RowPitch as usize;
-            let w = crop.width as usize;
-            let h = crop.height as usize;
+            let w = width as usize;
+            let h = height as usize;
             let mapped_len = h
                 .saturating_sub(1)
                 .saturating_mul(row_pitch)
@@ -587,6 +678,9 @@ impl WgcHdrCapturer {
         }
 
         self.need_initial_wait = false;
+        if self.stream.is_some() {
+            return Ok(FrameOutcome::Captured((width, height)));
+        }
         self.cached_bgr.clear();
         self.cached_bgr.extend_from_slice(out_bgr);
         self.cached_size = (crop.width, crop.height);
