@@ -2837,6 +2837,11 @@ def _finalize_cast_aim_loop(
             verify_fish_before_release=verify_fish_before_release,
             quality_policy=quality_policy,
             track_coastal_target=track_coastal_target,
+            # This loop has fresh reticle evidence.  Scale the drag by the
+            # active aim gain so a failed cast can actually reach dry land, and
+            # keep the existing immediate release when the reticle is red.
+            fast_red_release=True,
+            scaled_cancel_pull=True,
         )
     plan_target = getattr(plan, "target", None)
     if not isinstance(plan_target, _TrackedFish):

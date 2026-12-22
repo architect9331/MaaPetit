@@ -128,7 +128,7 @@ def _execute_cancel_pull(
         return (True, clear_source)
 
     move_seq = getattr(servo, "move_seq", evidence.ret_seq)
-    if not scaled_cancel_pull and evidence.last_ret and evidence.last_ret.state == "red" and evidence.ret_seq != move_seq:
+    if evidence.last_ret and evidence.last_ret.state == "red" and evidence.ret_seq != move_seq:
         evidence.last_frame = runtime.capture()
         evidence.last_ret = detect_reticle(evidence.last_frame, (evidence.last_ret.cx, evidence.last_ret.cy))
         evidence.ret_seq = move_seq

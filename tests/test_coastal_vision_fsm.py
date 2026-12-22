@@ -2078,6 +2078,65 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         )
         self.assertIsInstance(nudge_release_res, cv_mod._ExitHitLocked)
 
+    def test_scaled_cancel_pull_refreshes_stale_red_before_deciding(self) -> None:
+        f0 = np.zeros((720, 1280, 3), dtype=np.uint8)
+        f1 = np.full((720, 1280, 3), 25, dtype=np.uint8)
+        red = cv_mod.CastReticle("red", 900, 340, 0.9, 0.8, 0, 100)
+        miss = cv_mod.CastReticle("miss", 640, 340, 0.9, 0.4, 8, 50)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(6.0, 8.0)
+        servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        servo.move_seq = 3
+
+        events: list[str] = []
+        moves: list[tuple[int, int]] = []
+        frames = iter([f1] + [f0, f1] * 12)
+
+        def move(_controller, dx: int, dy: int, **_kwargs) -> None:
+            events.append("move")
+            moves.append((int(dx), int(dy)))
+
+        def detect(_frame, _hint):
+            events.append("detect")
+            return miss
+
+        runtime = SimpleNamespace(
+            stopped=False, controller=object(), capture=lambda: next(frames),
+            sleep=lambda _seconds: None, log=lambda *_a, **_kw: None,
+        )
+        plan = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("timeout", abort_triggered=False, target=None),
+            runtime=runtime,  # type: ignore[arg-type]
+            servo=servo, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=red, ret_seq=2),
+            detect_reticle=detect, move_fn=move, ocean_side="right",
+            cancel_direction="left", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True,
+            fast_red_release=True, scaled_cancel_pull=True,
+        )
+        self.assertIsInstance(plan, cv_mod._ReleaseCancelled)
+        assert isinstance(plan, cv_mod._ReleaseCancelled)
+        self.assertFalse(plan.on_red)
+        self.assertEqual(events[0], "detect")
+        self.assertGreater(len(moves), 7)
+
+        # A fresh red snapshot still releases immediately without any move.
+        ev_fresh = cv_mod._AimEvidence(last_frame=f1, last_ret=red, ret_seq=servo.move_seq)
+        fresh_plan = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("timeout", abort_triggered=False, target=None),
+            runtime=SimpleNamespace(
+                stopped=False, controller=object(),
+                capture=lambda: self.fail("fresh red should not be recaptured"),
+                sleep=lambda _seconds: None, log=lambda *_a, **_kw: None,
+            ),  # type: ignore[arg-type]
+            servo=servo, evidence=ev_fresh,
+            detect_reticle=lambda *_a: self.fail("fresh red should not be redetected"),
+            move_fn=lambda *_a, **_kw: self.fail("fresh red should not move"),
+            ocean_side="right", cancel_direction="left",
+            verify_fish_before_release=True, quality_policy="all",
+            track_coastal_target=True, fast_red_release=True, scaled_cancel_pull=True,
+        )
+        self.assertTrue(isinstance(fresh_plan, cv_mod._ReleaseCancelled) and fresh_plan.on_red)
+
 
 if __name__ == "__main__":
     unittest.main()

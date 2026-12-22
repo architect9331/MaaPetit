@@ -2846,6 +2846,8 @@ class IndependentCastAimEntryTests(TestCase):
             )
 
         def execute_cancel_effect(exit_state, **kwargs):
+            self.assertTrue(kwargs.get("scaled_cancel_pull"))
+            self.assertTrue(kwargs.get("fast_red_release"))
             return cv_mod._ReleaseCancelled(
                 reason=str(getattr(exit_state, "reason", "timeout")),
                 on_red=True,
