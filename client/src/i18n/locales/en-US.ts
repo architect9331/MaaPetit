@@ -4382,6 +4382,7 @@ export default {
           white_line_legacy: 'Legacy line',
           water_edge: 'Water edge',
           inner_bank: 'Inner bank',
+          six_ponds: 'Six ponds in two rows',
           predictive_flick: 'Predictive',
           flick_cast: 'Direct flick',
           adaptive_flick: 'Flick 2.0',

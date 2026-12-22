@@ -4337,6 +4337,7 @@ export default {
           white_line_legacy: '구형 흰 선',
           water_edge: '물가',
           inner_bank: '안쪽 둑',
+          six_ponds: '두 줄 연못 6개',
           predictive_flick: '예측 조준',
           flick_cast: '직선 조준',
           adaptive_flick: '플릭 2.0',

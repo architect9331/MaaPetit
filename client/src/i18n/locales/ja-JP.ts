@@ -4349,6 +4349,7 @@ export default {
           white_line_legacy: '旧白線',
           water_edge: '水際',
           inner_bank: '内岸',
+          six_ponds: '2列6池',
           predictive_flick: '予測照準',
           flick_cast: '直線照準',
           adaptive_flick: 'フリック 2.0',

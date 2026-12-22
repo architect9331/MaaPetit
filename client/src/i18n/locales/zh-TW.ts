@@ -4304,6 +4304,7 @@ export default {
           white_line_legacy: '舊版白線',
           water_edge: '水岸尋路',
           inner_bank: '分段環塘內岸',
+          six_ponds: '雙排六池塘',
           predictive_flick: '預判快瞄',
           flick_cast: '直推快瞄',
           adaptive_flick: '甩狙 2.0',

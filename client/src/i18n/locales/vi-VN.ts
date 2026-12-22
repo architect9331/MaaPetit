@@ -4101,6 +4101,7 @@ export default {
           white_line_legacy: 'Vạch cũ',
           water_edge: 'Mép nước',
           inner_bank: 'Bờ trong',
+          six_ponds: 'Hai hàng sáu ao',
           predictive_flick: 'Ngắm dự đoán',
           flick_cast: 'Ngắm thẳng',
           adaptive_flick: 'Vẩy 2.0',
