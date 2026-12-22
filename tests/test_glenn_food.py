@@ -348,3 +348,16 @@ def test_picker_needs_full_row_spacing_before_the_first_wheel():
 
     assert not picker_aligned([(295, 350)] * 7 + [(399, 350)] * 7)
     assert picker_aligned([(293, 350)] * 7 + [(399, 350)] * 7)
+
+def test_release_frame_is_consumed_once_and_does_not_cross_pages():
+    from maapetit.agent.glenn_food import ScanCursor
+
+    view = Mock()
+    released = np.zeros((1, 1, 3), np.uint8)
+    cursor = ScanCursor(released=released)
+    assert cursor.before_click(view) is released
+    view.capture.assert_not_called()
+    assert cursor.before_click(view) is view.capture.return_value
+    cursor.released = released
+    cursor.clear(view)
+    assert cursor.before_click(view) is view.capture.return_value

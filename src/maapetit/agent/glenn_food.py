@@ -436,10 +436,17 @@ def selected(frame: Frame, slot: GridSlot) -> bool:
     return bool(orange.sum() > 120 and orange.sum(axis=0).astype(bool).sum() >= 14)
 
 
-def verify_released(rt: ShopView, slot: GridSlot) -> None:
-    if wait_frame(rt, lambda img: not selected(img, slot), 0.32) is None:
+def verify_released(rt: ShopView, slot: GridSlot) -> Frame:
+    def released(img: Frame) -> bool:
+        return not selected(img, slot)
+
+    frame = wait_frame(rt, released, 0.32)
+    if frame is None:
         require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
-        require(wait_frame(rt, lambda img: not selected(img, slot), 0.32) is not None, "无法确认已取消勾选")
+        frame = wait_frame(rt, released, 0.32)
+        if frame is None:
+            raise Unreadable("无法确认已取消勾选")
+    return frame
 
 
 def clear_slot(rt: ShopView, slot: GridSlot) -> None:
@@ -453,6 +460,12 @@ class ScanCursor:
     # Keep the detail panel open between adjacent stacks. Release the previous
     # stack only after the new one has focus. No selection crosses a page.
     previous: GridSlot | None = None
+    # The frame proving release also shows the next untouched slot on this page.
+    released: Frame | None = None
+
+    def before_click(self, rt: ShopView) -> Frame:
+        frame, self.released = self.released, None
+        return frame if frame is not None else rt.capture()
 
     @contextmanager
     def focus(self, rt: ShopView, slot: GridSlot) -> Generator[None, None, None]:
@@ -469,9 +482,10 @@ class ScanCursor:
             rt.runtime.check_stopped()
             verify_released(rt, previous)
             raise
-        verify_released(rt, previous)
+        self.released = verify_released(rt, previous)
 
     def clear(self, rt: ShopView) -> None:
+        self.released = None
         if self.previous:
             clear_slot(rt, self.previous)
             self.previous = None
@@ -561,7 +575,7 @@ def inspect(
     target: tuple[Dish, set[int]] | None = None,
     cursor: ScanCursor | None = None,
 ) -> Dish | None:
-    before = rt.capture()
+    before = cursor.before_click(rt) if cursor else rt.capture()
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
     if rt.picker_closed:
@@ -619,6 +633,8 @@ def inspect(
             expected = old.prices
         prices = [total]
         if count > 1:
+            if cursor:
+                cursor.released = None
             prices = pick_servings(rt, slot, count, total, keep, expected)
             if target:
                 frame = rt.capture()
