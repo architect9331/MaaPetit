@@ -86,7 +86,9 @@ def _turn(frame: Frame, timer: Box, read: ReadText | None) -> Phase:
     return "solo" if np.mean(skip.min(axis=2) > .73 * reference) > .40 else "free"
 
 
-def _pc_field(gray: Frame, x: int, center: int, h: int, light: float) -> tuple[int, int] | None:
+def _pc_field(
+    gray: Frame, x: int, center: int, h: int, light: float, *, vertical_scale: float = 1.0,
+) -> tuple[int, int] | None:
     # Match the mic capsule, then the thin vertical separator before the two icons.
     # Both are measured directly. The send button's width varies with rendering.
     top = center - h//2
@@ -97,8 +99,11 @@ def _pc_field(gray: Frame, x: int, center: int, h: int, light: float) -> tuple[i
                   and .12*h < v < .39*h and area > .20*w*height]
     if not candidates:
         return None
-    left = min(candidates) + round(.31*h)
-    start, end = x-round(3*h), x-round(2.25*h)
+    scale = vertical_scale if 0.5 <= vertical_scale <= 1.0 else 1.0
+    unscaled_h = h / scale
+    left = min(candidates) + round(.31*unscaled_h)
+    start = max(0, x - round(3.25 * unscaled_h))
+    end = max(start + 1, x - round(2.15 * unscaled_h))
     profile = np.median(strip[h//6:-h//6, start:end], axis=0)
     baseline = np.median(profile)
     separators = np.flatnonzero((profile > baseline+.055*light) & (profile < baseline+.30*light))
@@ -110,7 +115,7 @@ def _pc_field(gray: Frame, x: int, center: int, h: int, light: float) -> tuple[i
     return left, right
 
 
-def _composer(frame: Frame) -> tuple[Box, float] | None:
+def _composer(frame: Frame, *, vertical_scale: float = 1.0) -> tuple[Box, float] | None:
     bottom = frame[550:]
     gold = cv2.inRange(cv2.cvtColor(bottom, cv2.COLOR_BGR2HSV), np.array([14, 105, 150]), np.array([40, 255, 255]))
     gray = cv2.cvtColor(bottom, cv2.COLOR_BGR2GRAY)
@@ -127,7 +132,7 @@ def _composer(frame: Frame) -> tuple[Box, float] | None:
         smile = icons[:, round(1.30*w):round(1.83*w)]
         idea = icons[:, round(.50*w):round(1.04*w)]
         if (.30 < np.mean(smile > .64*light) < .78 and .15 < np.mean(idea > .64*light) < .65):
-            edges = _pc_field(gray, x, center, h, light)
+            edges = _pc_field(gray, x, center, h, light, vertical_scale=vertical_scale)
             if not edges:
                 continue
             left, right = edges
@@ -145,13 +150,13 @@ def _composer(frame: Frame) -> tuple[Box, float] | None:
     return None
 
 
-def inspect_frame(frame: Frame, read: ReadText | None = None) -> View:
+def inspect_frame(frame: Frame, read: ReadText | None = None, *, vertical_scale: float = 1.0) -> View:
     if frame.shape[:2] != (720, 1280):
         return View()
     timer = _timer(frame)
     if not timer:
         return View()
-    composer = _composer(frame)
+    composer = _composer(frame, vertical_scale=vertical_scale)
     if not composer:
         return View(clock=True, timer=timer)
     box, light = composer

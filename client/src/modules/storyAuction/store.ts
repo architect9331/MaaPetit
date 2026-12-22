@@ -28,13 +28,13 @@ interface Actions {
 // Session lifetime is independent of the panel and the resident assist master switch.
 export const useStory = create<StorySession & Actions>((set, get) => {
   let release: (() => Promise<void>) | undefined;
-  async function unbind() {
+  async function unbind(forceClear = false) {
     if (!release) return;
     try {
       await release();
       release = undefined;
     } catch {
-      // Keep the disabled binding for a cleanup retry before the next registration.
+      if (forceClear) release = undefined;
       set({ error: 'shortcutError' });
     }
   }
@@ -139,8 +139,7 @@ export const useStory = create<StorySession & Actions>((set, get) => {
       if (busy || get().pending || !lines.length || (phase !== 'idle' && phase !== 'paused')) return;
       set({ busy: true, error: null });
       try {
-        await unbind();
-        if (release) return;
+        await unbind(true);
         release = await bindStoryKey(hotkey, shortcut);
         set({ phase: 'running', autoStage: 'armed' });
       } catch {
@@ -152,18 +151,19 @@ export const useStory = create<StorySession & Actions>((set, get) => {
     async stop(clear) {
       if (get().busy || (!clear && get().phase !== 'running')) return;
       set({ busy: true, error: null });
-      if (worker) {
+      const activeWorker = worker;
+      if (activeWorker) {
         try {
           await stopAuto();
-          await worker;
+          await activeWorker;
         } catch {
           set({ busy: false, autoStage: 'failed' });
           return;
         }
       }
-      await unbind();
+      await unbind(clear);
       hide();
-      if (clear) set({ phase: 'idle', draft: '', lines: [], cursor: 0, busy: false, automatic: false, pending: false, regions: null });
+      if (clear) set({ phase: 'idle', draft: '', lines: [], cursor: 0, busy: false, automatic: false, pending: false, regions: null, autoStage: 'armed' });
       else set({ phase: get().cursor === get().lines.length ? 'done' : 'paused', busy: false, autoStage: 'armed' });
     },
     async copy(action) {

@@ -8,6 +8,7 @@ import time
 from types import SimpleNamespace
 from typing import Literal
 
+from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.story_auction_vision import AuctionOCR, View, inspect_frame
 
 Interval = tuple[float, float]
@@ -28,7 +29,11 @@ def exchange(event: str) -> int:
 
 def observe(runtime) -> View:
     exchange("check")
-    view = inspect_frame(runtime.capture(), runtime.read_text)
+    view = inspect_frame(
+        runtime.capture(),
+        runtime.read_text,
+        vertical_scale=getattr(runtime, "capture_vertical_scale", 1.0),
+    )
     runtime.report_regions(view)
     return view
 
@@ -133,7 +138,7 @@ def send_one(runtime, sequence, view: View) -> float:
 
 def main(hwnd: int, solo: Interval, free: Interval) -> None:
     from maa.controller import Win32Controller
-    from maa.define import LoggingLevelEnum
+    from maa.define import LoggingLevelEnum, MaaWin32ScreencapMethodEnum
     from maa.tasker import Tasker
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.game_keys import GameKeys, parse_key
@@ -172,15 +177,26 @@ def main(hwnd: int, solo: Interval, free: Interval) -> None:
     Tasker.set_stdout_level(LoggingLevelEnum.Off)
     Tasker.set_log_dir("")
     Tasker.set_save_on_error(False)
-    controller = Win32Controller(hwnd)
-    controller.set_screenshot_target_long_side(1280)
+    screencap = int(MaaWin32ScreencapMethodEnum.Background | MaaWin32ScreencapMethodEnum.Foreground)
+    controller = Win32Controller(hwnd, screencap)
+    controller.set_screenshot_target_short_side(720)
     if not controller.post_connection().wait().succeeded:
         raise Paused
     context = SimpleNamespace(tasker=SimpleNamespace(controller=controller), get_node_data=lambda _: None)
     runtime = AuctionRuntime(context)
     runtime.game_keys = AuctionKeys()
     runtime.read_text = AuctionOCR(controller)
-    run(runtime, user.GetClipboardSequenceNumber, solo, free)
+    run_worker(runtime, user.GetClipboardSequenceNumber, solo, free)
+
+
+def run_worker(runtime, sequence, solo: Interval, free: Interval) -> None:
+    try:
+        run(runtime, sequence, solo, free)
+    except NavigationError as exc:
+        if runtime.stopped:
+            raise Paused("focusLost") from exc
+        print(f"story_auction worker error: {exc}", file=sys.stderr, flush=True)
+        raise Paused("automation") from exc
 
 
 if __name__ == "__main__":

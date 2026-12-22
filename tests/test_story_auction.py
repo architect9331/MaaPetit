@@ -222,3 +222,49 @@ def test_render_gaps_and_single_bright_frame_do_not_trigger_enter(monkeypatch):
     with pytest.raises(auction.Paused, match="pasteFailed"):
         auction.send_one(runtime, lambda: 7, auction.inspect_frame(empty))
     assert runtime.keys == [(568, 667), "V"]
+
+
+def test_run_worker_maps_navigation_error_by_focus_state(monkeypatch, capsys):
+    from maapetit.agent.game_view import GameFrameSizeError
+    from maapetit.agent.navigation.models import NavigationError
+
+    class BrokenRuntime(FakeRuntime):
+        def __init__(self, *, stopped: bool, error: Exception):
+            super().__init__([])
+            self.stopped = stopped
+            self._error = error
+
+        def capture(self):
+            raise self._error
+
+    monkeypatch.setattr(auction, "exchange", lambda event: 0)
+    with pytest.raises(auction.Paused, match="focusLost"):
+        auction.run_worker(BrokenRuntime(stopped=True, error=NavigationError("unfocused")), lambda: 0, (1, 1), (2, 2))
+    assert capsys.readouterr().err == ""
+
+    with pytest.raises(auction.Paused, match="automation"):
+        auction.run_worker(
+            BrokenRuntime(stopped=False, error=GameFrameSizeError("unexpected aspect ratio")),
+            lambda: 0,
+            (1, 1),
+            (2, 2),
+        )
+    assert "unexpected aspect ratio" in capsys.readouterr().err
+
+
+def test_pc_composer_tolerates_16_10_vertical_scale():
+    # Simulate 16:10 MatchWidth vertical compression (~0.9x) on the composer bar.
+    image = scene(solo=True, locked=True)
+    cv2.rectangle(image, (326, 640), (952, 694), (85, 193, 231), 3)
+    image[656:677, 346:364] = 170  # microphone
+    image[648:685, 762:765] = 80  # divider (h=40, vertical_scale=0.9 -> x-3*h would be too tight)
+    image[648:688, 876:945] = (80, 200, 250)
+    image[658:678, 897:917] = 50
+    cv2.circle(image, (845, 668), 15, (170, 170, 170), -1)
+    cv2.circle(image, (790, 668), 11, (170, 170, 170), -1)
+    image[659:674, 387:620:2] = 132
+    view = auction.inspect_frame(image, vertical_scale=0.9)
+    assert view.phase == "solo"
+    assert view.field == "empty"
+    assert view.composer is not None
+

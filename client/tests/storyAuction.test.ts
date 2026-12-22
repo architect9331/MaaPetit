@@ -235,4 +235,17 @@ describe('story queue', () => {
     expect(state().phase).toBe('done');
     await state().stop(true);
   });
+
+  it('recovers shortcut registration after a transient unbind failure', async () => {
+    state().edit('first');
+    await state().start();
+    native.unregister.mockRejectedValueOnce(new Error('unregister failed'));
+    await state().stop(true);
+    expect(state()).toMatchObject({ phase: 'idle', error: 'shortcutError' });
+    state().edit('second');
+    await state().start();
+    expect(state()).toMatchObject({ phase: 'running', error: null });
+    expect(native.register).toHaveBeenCalledTimes(2);
+    await state().stop(true);
+  });
 });

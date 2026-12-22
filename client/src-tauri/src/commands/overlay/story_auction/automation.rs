@@ -2,9 +2,9 @@
 use super::{super::win32_overlay::probe_game_window, clipboard, require_main};
 use serde::Serialize;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicU8, Ordering},
         mpsc,
@@ -18,6 +18,55 @@ const ACTIVE: u8 = 1;
 const STOPPING: u8 = 2;
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
 const FAILED: &str = "automation";
+const STDERR_TAIL_LIMIT: usize = 2048;
+
+fn stderr_tail(mut input: impl Read) -> String {
+    let mut tail = Vec::new();
+    let mut buf = [0; 1024];
+    while let Ok(n) = input.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&buf[..n]);
+        tail.drain(..tail.len().saturating_sub(STDERR_TAIL_LIMIT));
+    }
+    String::from_utf8_lossy(&tail).trim().to_owned()
+}
+
+struct WorkerProcess {
+    child: Child,
+    _job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl WorkerProcess {
+    fn new(child: Child) -> Self {
+        let job = maapetit_maa::child_process_job(&child)
+            .map_err(|err| {
+                log::warn!("Story auction: failed to bind worker Job Object: {err}");
+            })
+            .ok();
+        Self { child, _job: job }
+    }
+
+    fn shutdown(mut self) -> Option<ExitStatus> {
+        drop(self.child.stdin.take());
+        for _ in 0..30 {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        self.child.wait().ok()
+    }
+}
+
+impl Drop for WorkerProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 #[derive(Default, Serialize)]
 pub(crate) struct Outcome {
@@ -110,16 +159,19 @@ fn run(
     free: [f64; 2],
     events: Channel<String>,
 ) -> Result<Outcome, &'static str> {
-    let root = maapetit_storage::get_exe_directory().map_err(|_| FAILED)?;
+    let root = maapetit_storage::get_exe_directory().map_err(|err| {
+        log::warn!("Story auction: failed to resolve executable directory: {err}");
+        FAILED
+    })?;
     let python =
         maapetit_maa::resolve_agent_exec_path("./python/python.exe", &root.to_string_lossy());
-    let mut command = Command::new(python);
+    let mut command = Command::new(&python);
     // A source checkout uses the Maa wheel's own binaries, a package uses maafw/.
     let binaries = root.join("maafw");
     if binaries.is_dir() {
         command.env("MAAFW_BINARY_PATH", binaries);
     }
-    let mut child = command
+    let child = command
         .creation_flags(0x08000000)
         .args(["-m", "maapetit.agent.story_auction"])
         .arg(hwnd.to_string())
@@ -129,10 +181,18 @@ fn run(
         .env("PYTHONUTF8", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| FAILED)?;
-    let output = child.stdout.take().ok_or(FAILED)?;
+        .map_err(|err| {
+            log::warn!(
+                "Story auction: failed to spawn worker ({}): {err}",
+                python.display()
+            );
+            FAILED
+        })?;
+    let mut worker = WorkerProcess::new(child);
+    let output = worker.child.stdout.take().ok_or(FAILED)?;
+    let stderr_pipe = worker.child.stderr.take().ok_or(FAILED)?;
     let (tx, rx) = mpsc::sync_channel(4);
     std::thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
@@ -141,9 +201,11 @@ fn run(
             }
         }
     });
+    let stderr_handle = std::thread::spawn(move || stderr_tail(stderr_pipe));
     let mut outcome = Outcome::default();
+    let mut failure_detail: Option<String> = None;
     let result = (|| {
-        let input = child.stdin.as_mut().ok_or(FAILED)?;
+        let input = worker.child.stdin.as_mut().ok_or(FAILED)?;
         let start = Instant::now();
         let mut heartbeat = start;
         let mut pasted = false;
@@ -155,17 +217,24 @@ fn run(
                         break;
                     }
                     if heartbeat.elapsed().as_secs() > 15 {
+                        failure_detail = Some("worker heartbeat timed out".into());
                         return Err(FAILED);
                     }
                     continue;
                 }
-                Err(_) => return Err(FAILED),
+                Err(_) => {
+                    failure_detail = Some("worker stdout closed unexpectedly".into());
+                    return Err(FAILED);
+                }
             };
             heartbeat = Instant::now();
             if message == "sent" {
                 outcome.confirm()?;
                 pasted = false;
-                events.send(message.clone()).map_err(|_| FAILED)?;
+                events.send(message.clone()).map_err(|err| {
+                    failure_detail = Some(format!("failed to emit sent event: {err}"));
+                    FAILED
+                })?;
                 if outcome.count == lines.len() {
                     break;
                 }
@@ -180,53 +249,78 @@ fn run(
                 "check" | "sent" => 0,
                 "confirming" if pasted && !outcome.pending => {
                     outcome.pending = true;
-                    events.send(message).map_err(|_| FAILED)?;
+                    events.send(message).map_err(|err| {
+                        failure_detail = Some(format!("failed to emit confirming event: {err}"));
+                        FAILED
+                    })?;
                     0
                 }
                 _ if message.starts_with("regions:") && message.len() <= 52 => {
-                    events.send(message).map_err(|_| FAILED)?;
+                    events.send(message).map_err(|err| {
+                        failure_detail = Some(format!("failed to emit regions event: {err}"));
+                        FAILED
+                    })?;
                     0
                 }
                 "paused" => break,
+                "focusLost" => return Err("focusLost"),
                 "noTimer" => return Err("noTimer"),
                 "inputBlocked" => return Err("inputBlocked"),
                 "clipboardChanged" => return Err("clipboardChanged"),
                 "pasteFailed" => return Err("pasteFailed"),
                 "sendFailed" => return Err("sendFailed"),
+                "automation" => {
+                    failure_detail = Some("worker reported automation failure".into());
+                    return Err(FAILED);
+                }
                 "waiting" | "solo" | "free" => {
                     log::info!("Story auction: {message}");
-                    events.send(message).map_err(|_| FAILED)?;
+                    events.send(message).map_err(|err| {
+                        failure_detail = Some(format!("failed to emit status event: {err}"));
+                        FAILED
+                    })?;
                     0
                 }
                 "paste" if !pasted => {
                     pasted = true;
                     clipboard::write_for_paste(&window, &lines[outcome.count])?
                 }
-                _ => return Err(FAILED),
+                other => {
+                    failure_detail = Some(format!("unexpected worker message: {other:?}"));
+                    return Err(FAILED);
+                }
             };
-            writeln!(input, "{reply}").map_err(|_| FAILED)?;
+            writeln!(input, "{reply}").map_err(|err| {
+                failure_detail = Some(format!("failed to write worker stdin: {err}"));
+                FAILED
+            })?;
         }
         Ok(())
     })();
     // Always reconcile the final position, even if a pause raced a channel event.
     outcome.reason = result.err();
     // EOF stops the worker at the next guard. Allow key-release finally blocks to run.
-    drop(child.stdin.take());
     drop(rx);
-    for _ in 0..30 {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return Ok(outcome);
+    let status = worker.shutdown();
+    let tail = stderr_handle.join().unwrap_or_default();
+    let abnormal_exit = status.is_some_and(|s| !s.success());
+    if outcome.reason == Some(FAILED) || abnormal_exit || !tail.is_empty() {
+        let exit_desc = status
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let detail = failure_detail.as_deref().unwrap_or(outcome.reason.unwrap_or("ok"));
+        if tail.is_empty() {
+            log::warn!("Story auction worker diagnostic ({detail}, exit={exit_desc})");
+        } else {
+            log::warn!("Story auction worker diagnostic ({detail}, exit={exit_desc}): {tail}");
         }
-        std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     Ok(outcome)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{valid, Outcome};
+    use super::{stderr_tail, valid, Outcome, STDERR_TAIL_LIMIT};
 
     #[test]
     fn only_confirmed_lines_advance_the_cursor() {
@@ -247,5 +341,14 @@ mod tests {
         for range in [[0., 2.], [3., 2.], [2., 61.], [f64::NAN, 1.]] {
             assert!(!valid(range));
         }
+    }
+
+    #[test]
+    fn truncates_stderr_to_bounded_tail() {
+        let prefix = "x".repeat(STDERR_TAIL_LIMIT + 300);
+        let payload = format!("{prefix}TAIL_MARKER\n");
+        let captured = stderr_tail(payload.as_bytes());
+        assert!(captured.ends_with("TAIL_MARKER"));
+        assert!(captured.len() <= STDERR_TAIL_LIMIT);
     }
 }
