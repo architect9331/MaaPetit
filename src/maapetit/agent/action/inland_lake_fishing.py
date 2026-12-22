@@ -151,6 +151,11 @@ from maapetit.agent.inland_fishing_vision import (
     shift_skip_zones,
     within_pond_cast_reach,
 )
+from maapetit.agent.inland_turn_view import (
+    fresh_turn_scan,
+    recenter_for_aim,
+    turn_to_forward_view,
+)
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import (
     ForegroundInput,
@@ -408,6 +413,7 @@ from .inland.overlays import (
     _guard_patrol_frame,
 )
 from .inland.school import _run_confirmed_school_session
+from .inland.stall_guard import PatrolStallGuard
 from .inland.telemetry import (
     _inland_stop_code,
     _emit_inland_telemetry,
@@ -1209,6 +1215,15 @@ def _run_inland_session(
         if water_edge_patrol:
             _init_water_edge_direction(runtime, start_frame, segment_frame, water_dir)
 
+        def _scan_turn_view():
+            return fresh_turn_scan(
+                runtime,
+                segment_water_only=segment_water_only,
+                detect_patrol_fish=detect_patrol_fish,
+            )
+
+        stall_guard = PatrolStallGuard()
+        stall_guard.note_progress(task_time.monotonic())
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
         runtime.log(
@@ -1280,6 +1295,10 @@ def _run_inland_session(
                 )
 
             now_t = task_time.monotonic()
+            if stall_guard.exploring(now_t):
+                # Repeated target attempts failed without a cast: walk to a new
+                # view instead of re-selecting the same unreachable fish.
+                skip_fish_until = max(skip_fish_until, stall_guard.skip_until(now_t))
             if (
                 footprints_vision is not None
                 and footprints_vision.ready
@@ -1522,6 +1541,23 @@ def _run_inland_session(
                         )
                         prev_cancels_for_vitality = counters.aim_cancels
                         prev_misses_for_vitality = counters.misses
+                        progress_before = (
+                            counters.casts,
+                            counters.catches,
+                            counters.aim_cancels,
+                            counters.misses,
+                        )
+                        direct_escape = stall_guard.force_direct_cast(
+                            task_time.monotonic()
+                        )
+                        if direct_escape and (
+                            (approach_shore and not water_edge_patrol)
+                            or (water_edge_patrol and int(water_dir.get("side", 0)) != 0)
+                        ):
+                            runtime.log(
+                                "连续靠岸或定位未取得进展，本竿跳过靠岸，在当前站位直接瞄准抛竿。",
+                                detail=True,
+                            )
                         school_status, new_skip_until = _run_confirmed_school_session(
                             runtime,
                             adapter,
@@ -1530,8 +1566,29 @@ def _run_inland_session(
                             initial_frame=confirmed[1],
                             water_mask=confirmed_water,
                             initial_water_mask_ready=confirmed_water_ready,
-                            approach_shore=(approach_shore and not water_edge_patrol),
-                            water_bank_side=(int(water_dir.get("side", 0)) if water_edge_patrol else 0),
+                            preaim_recenter=(
+                                (
+                                    lambda target, frame: recenter_for_aim(
+                                        runtime,
+                                        f_vision,
+                                        target,
+                                        frame,
+                                        guard_status=guard_status,
+                                        scan_view=_scan_turn_view,
+                                        turn_fn=turn_to_forward_view,
+                                    )
+                                )
+                                if (approach_shore or water_edge_patrol)
+                                else None
+                            ),
+                            approach_shore=(
+                                approach_shore and not water_edge_patrol and not direct_escape
+                            ),
+                            water_bank_side=(
+                                int(water_dir.get("side", 0))
+                                if (water_edge_patrol and not direct_escape)
+                                else 0
+                            ),
                             segment_frame=segment_water_only,
                             plan_frame=lambda img: plan_frame(img, None),
                             plan_frame_with_seg=plan_frame,
@@ -1580,6 +1637,18 @@ def _run_inland_session(
                             or counters.misses > prev_misses_for_vitality
                         ):
                             popup_state.next_vitality_check_at = 0.0
+                        now_school_done = task_time.monotonic()
+                        if (
+                            counters.casts,
+                            counters.catches,
+                            counters.aim_cancels,
+                            counters.misses,
+                        ) != progress_before:
+                            stall_guard.note_progress(now_school_done)
+                        elif stall_guard.note_failure(now_school_done):
+                            skip_fish_until = max(
+                                skip_fish_until, stall_guard.skip_until(now_school_done)
+                            )
                         if new_skip_until > skip_fish_until:
                             skip_fish_until = new_skip_until
                         if school_status == "stop":
@@ -1595,6 +1664,16 @@ def _run_inland_session(
                                 school_status,
                             )
                         continue
+                    else:
+                        now_failed = task_time.monotonic()
+                        skip_zones.append(
+                            (best_fish.cx, best_fish.cy, now_failed + SKIP_ZONE_TTL_S)
+                        )
+                        skip_fish_until = max(skip_fish_until, now_failed + PATROL_TICK_S)
+                        if stall_guard.note_failure(now_failed):
+                            skip_fish_until = max(
+                                skip_fish_until, stall_guard.skip_until(now_failed)
+                            )
                 else:
                     approaching_fish = True
 
@@ -1612,7 +1691,10 @@ def _run_inland_session(
                     now=now_t,
                     align_camera=align_camera,
                     loop_at_end=(route_end_mode == "turnaround"),
-                    has_fish_candidate=approaching_fish or bool(castable),
+                    has_fish_candidate=(
+                        (approaching_fish or bool(castable))
+                        and not stall_guard.exploring(now_t)
+                    ),
                     enable_sprint=enable_sprint and counters.range_retry is None,
                 )
             if step_status == "moved":

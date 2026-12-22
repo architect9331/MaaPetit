@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from maapetit.agent import video_annotations
 from maapetit.agent.adaptive_flick import bank_offset
 from maapetit.agent.claim_assist import CollectionAssistVision, HudFootprintsClaimState
@@ -25,16 +26,19 @@ from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegResult
 from maapetit.agent.inland_fishing_vision import (
+    SKIP_ZONE_TTL_S,
     SkipZone,
     filter_castable_inland_fishes,
     inland_cancel_cooldown_s,
     within_pond_cast_reach,
 )
+from maapetit.agent.inland_turn_view import TurnResult
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
 from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan, position_ring_cast
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.task_control import task_time
 from maapetit.agent.time_budget import timed
 from .settings import (
     SHORE_APPROACH_CLOSE_FISH_PX,
@@ -44,6 +48,119 @@ from .settings import (
 from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
+
+
+def _fresh_frame_or(fallback: Any, fresh: Any) -> Any:
+    """Pick a fresh frame by identity; numpy arrays reject truth tests."""
+    return fallback if fresh is None else fresh
+
+
+@dataclass
+class _SchoolChainContext:
+    action: Any
+    runtime: Runtime
+    detect_fish: FishDetectorFn
+    detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]]
+    strict_water_scan: Callable[[Frame, Frame | None], list[FishShadow]]
+    segment_frame: Callable[[Frame], InlandSegResult | None]
+    adaptive_tracker: CoastalAdaptiveTracker
+    skip_zones: list[SkipZone]
+    target_quality: str
+    direct_cast: bool
+    bank_aware: bool
+    at_shore_now: bool
+    bank_side: int
+
+
+@dataclass
+class _SchoolChainChoice:
+    continue_chain: bool
+    target: FishShadow | None = None
+    frame: Frame | None = None
+    water: Frame | None = None
+    water_frame: Frame | None = None
+    last_frame: Frame | None = None
+    last_seg: InlandSegResult | None = None
+
+
+def _standing_capture(
+    ctx: _SchoolChainContext, frame: Frame, seg: InlandSegResult | None,
+) -> tuple[Frame, InlandSegResult | None]:
+    return frame, seg if (seg is not None and (ctx.bank_side != 0 or seg.white_line_px >= 600)) else None
+
+
+def _select_chained_school_target(ctx: _SchoolChainContext) -> _SchoolChainChoice:
+    after_cap = ctx.runtime.capture()
+    if after_cap is None:
+        return _SchoolChainChoice(continue_chain=False)
+    chain_frame_at = ctx.action.task_time.monotonic()
+    after_seg = ctx.segment_frame(after_cap)
+    after_water = after_seg.water_mask if (after_seg is not None and after_seg.water_px >= 2000) else None
+    after_fishes = ctx.strict_water_scan(after_cap, after_water)
+    if ctx.adaptive_tracker is not None and ctx.adaptive_tracker.pond_patrol is not None:
+        ctx.adaptive_tracker.pond_patrol.observe(after_cap, after_fishes, chain_frame_at)
+    after_castable = filter_castable_inland_fishes(
+        after_fishes,
+        target_quality=ctx.target_quality,
+        skip_zones=ctx.skip_zones,
+        now=ctx.action.task_time.monotonic(),
+        direct_cast=ctx.direct_cast,
+        water_mask=after_water,
+        bank_aware=ctx.bank_aware,
+    )
+    view_scale = capture_view_scale(ctx.runtime)
+    if ctx.direct_cast:
+        nearby_ready = [
+            f
+            for f in after_castable
+            if ctx.action.is_ready_to_cast_inland(
+                f,
+                water_mask=after_water,
+                at_shore=ctx.at_shore_now,
+                bank_aware=ctx.bank_aware,
+                direct_cast=True,
+                view_scale=view_scale,
+            )
+        ]
+        if not nearby_ready and any(
+            ctx.action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=ctx.at_shore_now, bank_aware=ctx.bank_aware)
+            for f in after_castable
+        ):
+            ctx.runtime.log("鱼影在当前站位的稳妥抛距外，沿岸靠近后再判断。", detail=True)
+    else:
+        nearby_ready = [
+            f
+            for f in after_castable
+            if ctx.action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=ctx.at_shore_now, bank_aware=ctx.bank_aware)
+        ]
+    if not nearby_ready:
+        frame, seg = _standing_capture(ctx, after_cap, after_seg)
+        return _SchoolChainChoice(continue_chain=False, last_frame=frame, last_seg=seg)
+    video_annotations.publish_fish(nearby_ready, nearby_ready[0])
+    with timed("confirm"):
+        next_confirmed = ctx.action._confirm_inland_fish(
+            ctx.runtime,
+            nearby_ready[0],
+            ctx.detect_fish,
+            target_quality=ctx.target_quality,
+            skip_zones=ctx.skip_zones,
+            chain_frame_at=chain_frame_at,
+            require_reach=ctx.direct_cast,
+            direct_cast=ctx.direct_cast,
+            segment_frame=ctx.segment_frame,
+            detect_fish_with_water=ctx.detect_fish_with_water,
+            bank_aware=ctx.bank_aware,
+        )
+    if next_confirmed is None:
+        frame, seg = _standing_capture(ctx, after_cap, after_seg)
+        return _SchoolChainChoice(continue_chain=False, last_frame=frame, last_seg=seg)
+    return _SchoolChainChoice(
+        continue_chain=True,
+        target=next_confirmed[0],
+        frame=next_confirmed[1],
+        water=after_water,
+        water_frame=after_cap if after_water is not None else None,
+    )
 
 
 def _run_confirmed_school_session(
@@ -96,6 +213,7 @@ def _run_confirmed_school_session(
     adaptive_predict: bool = False,
     initial_water_mask_ready: bool = False,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
+    preaim_recenter: Callable[[FishShadow, Frame], TurnResult | None] | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     from .. import inland_lake_fishing as action
@@ -195,6 +313,21 @@ def _run_confirmed_school_session(
     last_standing_seg: InlandSegResult | None = None
     strict_water_scan = detect_patrol_fish_with_water or detect_fish_with_water
     at_shore_now = approach_res is not None and approach_res.hit_airwall
+    chain_ctx = _SchoolChainContext(
+        action=action,
+        runtime=runtime,
+        detect_fish=detect_fish,
+        detect_fish_with_water=detect_fish_with_water,
+        strict_water_scan=strict_water_scan,
+        segment_frame=segment_frame,
+        adaptive_tracker=adaptive_tracker,
+        skip_zones=skip_zones,
+        target_quality=target_quality,
+        direct_cast=direct_cast,
+        bank_aware=bank_aware,
+        at_shore_now=at_shore_now,
+        bank_side=bank_side,
+    )
     ring: InnerBankRoute | None = patrol.inner_bank if hasattr(patrol, "inner_bank") else None
     while chained < action.MAX_CHAINED_SCHOOL_CATCHES:
         wrap_aim_scan = None
@@ -223,6 +356,45 @@ def _run_confirmed_school_session(
             pair = ring.sightings.pair
             partner = pair[1] if pair is not None and pair[0] is cur_target else None
             wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
+        if ring is None and preaim_recenter is not None:
+            recentered = preaim_recenter(cur_target, cur_frame)
+            if recentered is not None:
+                recentered_status = getattr(recentered, "status", "")
+                recentered_reason = getattr(recentered, "reason", "")
+                recentered_target = getattr(recentered, "target", None)
+                recentered_frame = getattr(recentered, "frame", None)
+                recentered_water = getattr(recentered, "water_mask", None)
+                recentered_elapsed = float(getattr(recentered, "elapsed_s", 0.0) or 0.0)
+                if recentered_status == "aligned":
+                    if recentered_target is not None:
+                        cur_target = recentered_target
+                    cur_frame = _fresh_frame_or(cur_frame, recentered_frame)
+                    cur_water = recentered_water
+                    cur_water_frame = cur_frame if cur_water is not None else None
+                    runtime.log(
+                        "抛竿前重新对焦完成：目标已回到正前方"
+                        f"（{cur_target.cx:.0f},{cur_target.cy:.0f}），"
+                        f"耗时 {recentered_elapsed:.2f}s。",
+                        detail=True,
+                    )
+                elif recentered_status == "deferred":
+                    if recentered_reason == "stopped" or runtime.stopped:
+                        return ("stopped", next_skip_until)
+                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.12))
+                else:
+                    runtime.log(
+                        f"抛竿前重新对焦失败（{recentered_reason}），放弃当前鱼影并继续巡逻。",
+                        detail=True,
+                    )
+                    lost = recentered_target or cur_target
+                    skip_zones.append(
+                        (
+                            lost.cx,
+                            lost.cy,
+                            task_time.monotonic() + SKIP_ZONE_TTL_S,
+                        )
+                    )
+                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
         last_standing_frame = None
         last_standing_seg = None
         outcome = action._fish_confirmed_target(
@@ -380,83 +552,14 @@ def _run_confirmed_school_session(
             break
         if chained >= action.MAX_CHAINED_SCHOOL_CATCHES:
             break
-        after_cap = runtime.capture()
-        if after_cap is None:
+        choice = _select_chained_school_target(chain_ctx)
+        last_standing_frame = choice.last_frame
+        last_standing_seg = choice.last_seg
+        if not choice.continue_chain or choice.target is None or choice.frame is None:
             break
-        chain_frame_at = action.task_time.monotonic()
-        after_seg = segment_frame(after_cap)
-        after_water = after_seg.water_mask if (after_seg is not None and after_seg.water_px >= 2000) else None
-        after_fishes = strict_water_scan(after_cap, after_water)
-        if adaptive_tracker is not None and adaptive_tracker.pond_patrol is not None:
-            adaptive_tracker.pond_patrol.observe(after_cap, after_fishes, chain_frame_at)
-        after_castable = filter_castable_inland_fishes(
-            after_fishes,
-            target_quality=target_quality,
-            skip_zones=skip_zones,
-            now=action.task_time.monotonic(),
-            direct_cast=direct_cast,
-            water_mask=after_water,
-            bank_aware=bank_aware,
-        )
-        view_scale = capture_view_scale(runtime)
-        if direct_cast:
-            nearby_ready = [
-                f
-                for f in after_castable
-                if action.is_ready_to_cast_inland(
-                    f,
-                    water_mask=after_water,
-                    at_shore=at_shore_now,
-                    bank_aware=bank_aware,
-                    direct_cast=True,
-                    view_scale=view_scale,
-                )
-            ]
-            if not nearby_ready and any(
-                action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
-                for f in after_castable
-            ):
-                runtime.log("鱼影在当前站位的稳妥抛距外，沿岸靠近后再判断。", detail=True)
-        else:
-            nearby_ready = [
-                f
-                for f in after_castable
-                if action.is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
-            ]
-        if not nearby_ready:
-            last_standing_frame = after_cap
-            last_standing_seg = (
-                after_seg
-                if (after_seg is not None and (bank_side != 0 or after_seg.white_line_px >= 600))
-                else None
-            )
-            break
-        video_annotations.publish_fish(nearby_ready, nearby_ready[0])
-        with timed("confirm"):
-            next_confirmed = action._confirm_inland_fish(
-                runtime,
-                nearby_ready[0],
-                detect_fish,
-                target_quality=target_quality,
-                skip_zones=skip_zones,
-                chain_frame_at=chain_frame_at,
-                require_reach=direct_cast,
-                direct_cast=direct_cast,
-                segment_frame=segment_frame,
-                detect_fish_with_water=detect_fish_with_water,
-                bank_aware=bank_aware,
-            )
-        if next_confirmed is None:
-            last_standing_frame = after_cap
-            last_standing_seg = (
-                after_seg
-                if (after_seg is not None and (bank_side != 0 or after_seg.white_line_px >= 600))
-                else None
-            )
-            break
-        cur_target, cur_frame = next_confirmed
-        cur_water = after_water
-        cur_water_frame = after_cap if after_water is not None else None
+        cur_target, cur_frame = choice.target, choice.frame
+        cur_water = choice.water
+        cur_water_frame = choice.water_frame
 
     if approach_res is not None:
         with timed("approach"):
