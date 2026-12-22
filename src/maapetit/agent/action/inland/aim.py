@@ -29,6 +29,7 @@ from .settings import (
     FLICK_CHAIN_MIN_WAIT_S,
     FISH_CONFIRM_MATCH_PX,
 )
+from .audit import current_audit
 from .shore import FishDetectorFn
 from .patrol import _plan_upcoming_turn_deg
 
@@ -167,6 +168,7 @@ def _confirm_inland_fish(
     frame_at: float | None = None,
     was_walking: bool = True,
     stopped_at: float | None = None,
+    audit_stage: str = "cast",
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera.
 
@@ -174,6 +176,18 @@ def _confirm_inland_fish(
     reuses that mask instead of segmenting the confirmation frame again.
     """
     from .. import inland_lake_fishing as action
+
+    audit = current_audit()
+
+    def _audit(stage: str, **fields: object) -> None:
+        if audit is not None:
+            audit.note_confirm(
+                ok=stage == "matched",
+                stage=audit_stage,
+                result=stage,
+                target=audit.fish_ref(candidate),
+                **fields,
+            )
 
     delay = FISH_CONFIRM_SETTLE_S
     if chain_frame_at is not None:
@@ -196,9 +210,11 @@ def _confirm_inland_fish(
             delay = max(FISH_CONFIRM_STATIONARY_MIN_WAIT_S, FISH_CONFIRM_STATIONARY_INTERVAL_S - elapsed)
     runtime.sleep(delay)
     if runtime.stopped:
+        _audit("stopped")
         return None
     frame2 = runtime.capture()
     if frame2 is None:
+        _audit("frame_failed")
         return None
     water_mask: Frame | None = None
     if segment_frame is not None:
@@ -238,7 +254,9 @@ def _confirm_inland_fish(
             sightings.observe(fishes2, matched, action.task_time.monotonic(), target_quality)
     video_annotations.publish_fish(detected, matched, eligible=fishes2)
     if matched is None:
+        _audit("no_match", seen=len(fishes2))
         return None
+    _audit("matched", seen=len(fishes2))
     return (matched, frame2)
 
 
