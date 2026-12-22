@@ -546,6 +546,7 @@ export function CreatureWorkbenchModal({
       onBack={!isPage && creature ? () => setId(null) : undefined}
       title={t('handbook.creatures')}
       saveFailed={saveFailed}
+      tabKey={mode}
       navigation={isPage ? modeNavigation : undefined}
       context={
         isPage ? (

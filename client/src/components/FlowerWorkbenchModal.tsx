@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { FlowerInsights } from './FlowerInsights';
 import { FlowerStock, RouteDetails, useFlowerCopy } from './FlowerStock';
 import { reconcileStockNotes, availableStock, padSnapshotForManualLayout, parentNeeds, LEDGER_KEY, loadLedger, requirements, validSnapshot } from '@/utils/flowerJournal';
@@ -813,6 +814,7 @@ export function FlowerWorkbenchModal({
   };
   const [initial] = useState(() => ({ ...loadFlowerPlan(), maxFlowerCount: loadMaxFlowerCount() }));
   const [tab, setTab] = useState<WorkbenchTab>(initial.showSimulator ? 'simulator' : 'recipes');
+  const body = useTabEntry(isPage ? tab : undefined);
   const openTab = (next: WorkbenchTab) => {
     setDetail(null);
     setTab(next);
@@ -1421,7 +1423,7 @@ export function FlowerWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
+      <div ref={body} key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
         {tab === 'dye' && <div hidden={!isPage && !!detail}>{dye.panel}</div>}
         {!isPage && detail ? <div key={flowerKey(detail.family, detail.color)} className="space-y-4">
           <HandbookBack onBack={() => setDetail(null)} />

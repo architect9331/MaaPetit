@@ -887,6 +887,7 @@ export function StarseaWorkbenchModal({
         onClose={onClose}
         variant="page"
         backBanner={backBanner}
+        tabKey={region}
         noBodyPadding
         title={t('handbook.starsea')}
         saveFailed={saveFailed}

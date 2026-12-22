@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -130,6 +131,7 @@ export function CookingWorkbenchModal({
   const { t } = useTranslation();
   const isPage = variant === 'page';
   const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore' | 'food'>('recipes');
+  const body = useTabEntry(isPage ? tab : undefined);
 
   const dialog = useRef<HTMLDivElement>(null);
   const [detailId, setDetailId] = useState(initialRecipeId ?? null);
@@ -536,7 +538,7 @@ export function CookingWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
+      <div ref={body} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
         {!isPage && detailRecipe ? <div key={detailRecipe.id}>
           <HandbookBack onBack={() => setDetailId(null)} />
           <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}

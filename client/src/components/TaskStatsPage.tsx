@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { SortControl } from '@/components/ui/SortControl';
 import { mark, tracing, useIslandTrace } from '@/utils/islandTrace';
 import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
@@ -191,6 +192,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
   const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
+  const reportBody = useTabEntry(`${reportKind}:${activeTab}`);
   const [monthKey, setMonthKey] = useState<string>(() => todayKey.slice(0, 7));
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [pendingClearTarget, setPendingClearTarget] = useState<
@@ -1137,7 +1139,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       {reportToolbar}
 
       {/* 主滚动区域 */}
-      <div className="mp-stats-scroll grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
+      <div ref={reportBody} className="mp-stats-scroll grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
         {activeTab === 'daily' ? (
           reportKind === 'fish' ? (
             <FishingReportPanel
