@@ -76,6 +76,19 @@ describe('channel and reset view model', () => {
     expect(sortClientItems(items, 'oldest').map(i => i.id)).toEqual([1, 2]);
     expect(items.map(i => i.id)).toEqual([1, 2]);
   });
+  it('copies every quote and sorts repeated crops by the relevant extreme', () => {
+    const response = {
+      endpoint: 'vegetable_prices', data: { items: [9, 8, 7].map((price, id) => ({
+        id, star_code: id === 1 ? 'XY12CD34' : 'AB12CD34', crops_data: '辣椒:' + price, created_at: '2026-12-08 12:10:00',
+      })) },
+    } as AggregatorFetchResponse<AggregatorListData>;
+    for (const ascending of [true, false]) {
+      const { listings } = buildAggregatorPageView('vegetable_price', response, {
+        cropOrder: { crop: '辣椒', ascending }, localOrder: 'recent', localSearchPaginated: true, page: 1, limit: 10, now,
+      });
+      expect(formatPagePrices(listings, name => name)).toEqual(['AB12CD34  辣椒 9  辣椒 7', 'XY12CD34  辣椒 8']);
+    }
+  });
   it('ranks whole players before pagination and leaves missing prices last in either direction', () => {
     const response = {
       endpoint: 'vegetable_prices', data: { pagination: { page: 1, limit: 4, total: 4 }, items: [

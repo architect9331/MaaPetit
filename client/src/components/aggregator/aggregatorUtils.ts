@@ -526,9 +526,15 @@ export function buildAggregatorPageView(
 
   if (channel === 'vegetable_price' && options.cropOrder) {
     const { crop, ascending } = options.cropOrder;
-    const price = (listing: AggregatorListing) => listing.crops?.find(row => row.crop === crop)?.price;
+    const extreme = ascending ? Math.min : Math.max;
+    const prices = new Map<AggregatorListing, number>();
+    for (const listing of allListings) {
+      for (const quote of listing.crops ?? []) {
+        if (quote.crop === crop) prices.set(listing, extreme(prices.get(listing) ?? quote.price, quote.price));
+      }
+    }
     allListings.sort((left, right) => {
-      const a = price(left), b = price(right);
+      const a = prices.get(left), b = prices.get(right);
       if (a === undefined || b === undefined) return Number(a === undefined) - Number(b === undefined);
       return ascending ? a - b : b - a;
     });

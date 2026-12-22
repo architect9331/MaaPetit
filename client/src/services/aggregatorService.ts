@@ -703,9 +703,7 @@ export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetableP
   for (const item of items) {
     const key = item.author_uid ? `uid:${item.author_uid}` : item.star_code ? `star:${item.star_code}` : `item:${item.id}`;
     const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode: item.star_code ?? '', crops: [], items: [] };
-    const prices = vegetablePrices(item);
-    // Input is sorted by the selected server ordering; preserve its first observation.
-    for (const price of prices) if (!group.crops.some(c => c.crop === price.crop)) group.crops.push(price);
+    group.crops.push(...vegetablePrices(item));
     group.items.push(item); groups.set(key, group);
   }
   return [...groups.values()];
