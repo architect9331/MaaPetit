@@ -121,7 +121,6 @@ export const FEATURED_FLOWER_TYPES = [
 
 export const DEFAULT_VEGETABLE_CROPS: readonly string[] = Object.keys(CROP_PRICE_RANGES);
 
-export const PAGE_SIZE_OPTIONS = [12, 24, 36, 48] as const;
 
 export const marketCardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(min(var(--card-min,288px),100%),1fr))] gap-3 content-start';
 // Leave room for a pair of visit controls and the seller menu before adding a column.
@@ -447,15 +446,15 @@ export function buildAggregatorPageView(
     shopFilters?: AggregatorShopFilters;
     localOrder: LocalItemOrder;
     cropOrder?: { crop: string; ascending: boolean };
-    page: number;
-    limit: number;
+    page?: number;
+    limit?: number;
     localSearchPaginated: boolean;
     continuous?: boolean;
     now: number;
     language?: string;
   },
 ): AggregatorPageView {
-  const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
+  const safeLimit = Math.max(1, Math.trunc(options.limit ?? 24) || 24);
   const data = response?.data;
   const isProductCatalog = channel === 'shop' && Boolean(data?.grouped || data?.items[0]?.codes || data?.items[0]?.gameta_catalog_item);
   const rawItems = data?.grouped && channel === 'shop'
@@ -521,7 +520,7 @@ export function buildAggregatorPageView(
   }
   if (options.localSearchPaginated) {
     const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));
-    const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+    const page = Math.max(1, Math.min(Math.trunc(options.page ?? 1) || 1, totalPages));
     const start = (page - 1) * safeLimit;
     const listings = allListings.slice(start, start + safeLimit);
     return {
@@ -537,7 +536,7 @@ export function buildAggregatorPageView(
 
   const total = Number(response?.data.pagination?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
-  const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+  const page = Math.max(1, Math.min(Math.trunc(options.page ?? 1) || 1, totalPages));
   return {
     isProductCatalog,
     baseItems,

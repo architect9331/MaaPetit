@@ -1,3 +1,4 @@
+import { VirtualMarketRows } from './VirtualMarketRows';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { vegetablePrices } from '@/services/aggregatorService';
@@ -22,8 +23,8 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
   // Keep seasonal columns stable even when a player reports only one price.
   const columns = [...new Set([...season, ...present])];
   const aligned = columns.length <= 3;
-  return <div className={card ? marketCardGrid : 'mp-card divide-y divide-border shrink-0 @container'}>
-    {listings.map(listing => {
+  return <VirtualMarketRows items={listings} card={card} gridClass={marketCardGrid}
+    cardHeight={writable ? 142 : 110} render={listing => {
       const { key, item, crops } = listing;
       const message = note(item, crops);
       const names = aligned ? columns : crops?.map(entry => entry.crop) ?? [];
@@ -90,8 +91,7 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
         </div>
         <div className={card ? 'mt-auto' : 'min-w-0'}>{seller(listing)}</div>
       </article>;
-    })}
-  </div>;
+    }} />;
 }
 
 export function cropLayout(view: AggregatorViewMode, writable: boolean) {

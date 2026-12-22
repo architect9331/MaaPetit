@@ -19,11 +19,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
-import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
@@ -62,7 +62,6 @@ import { AggregatorVegetablePriceSubscriptionsPanel } from './aggregator/Aggrega
 import { AGGREGATOR_VEGETABLE_PRICE_SUBSCRIPTIONS_UPDATED, loadAggregatorVegetablePriceSubscriptions, saveAggregatorVegetablePriceSubscriptions } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import type { AggregatorVegetablePriceSubscription } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import clsx from 'clsx';
-import { SelectDropdown } from './ui/SelectDropdown';
 import { getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
 import { marketFor, useMarketFeed } from './aggregator/useMarketFeed';
 import {
@@ -220,7 +219,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     setOverlay({ type: 'publish' });
   };
   const [serverSearchFallback, setServerSearchFallback] = useState(false);
-  const [page, setPage] = useState(1), [limit, setLimit] = useState(24), [flower, setFlower] = useState(''), [habitat, setHabitat] = useState(false);
+  const [flower, setFlower] = useState(''), [habitat, setHabitat] = useState(false);
   const [priceSort, setPriceSort] = useState('');
   const [shopFilters, setShopFilters] = useState<AggregatorShopFilters>(EMPTY_SHOP_FILTERS);
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
@@ -246,7 +245,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const prevSourceRef = useRef(aggregatorSource);
   const resetForSource = useCallback((source: AggregatorSource) => {
     prevSourceRef.current = source;
-    setPage(1);
     setPriceSort('');
     setFlower('');
     setHabitat(false);
@@ -295,15 +293,14 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     setExactShopTarget(exactCanonical && trimmed ? { display: trimmed, canonical: exactCanonical } : null);
     setSearch(next);
     setDebounced(trimmed);
-    setPage(1);
   };
   useEffect(() => {
     const trimmed = search.trim();
     if (trimmed === debounced) return;
-    searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); setPage(1); }, 350);
+    searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); }, 350);
     return cancelSearchDebounce;
   }, [search, debounced]);
-  const { query, feed, localFilters, aggregateAllPages, localSearchActive, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
+  const { query, feed, localFilters, aggregateAllPages, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
     source: aggregatorSource, channel, language: i18n.language, search: debounced,
     exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
     serverSearchFallback, filters: shopFilters, fullShop: selectedOrder !== 'recent',
@@ -341,20 +338,18 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const ascending = activePrice?.reverse === priceSort;
   // Rebuild the catalog on window rollover, not on every countdown tick.
   const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now);
-  const { isProductCatalog, baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
+  const { isProductCatalog, baseItems, items, listings, total } = useMemo(
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
       shopFilters: useShopCatalog ? localFilters : undefined,
       localOrder,
       cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
-      page,
-      limit,
       localSearchPaginated: effectiveLocalSearchPaginated,
-      continuous: trade,
+      continuous: true,
       now: windowStart,
       language: i18n.language,
     }),
-    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, page, limit, trade, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -394,29 +389,24 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     const normalized = value.trim();
     if (!normalized) return;
     setShopFilters(current => toggleShopFilterValue(current, group, normalized, facetSourceItems));
-    setPage(1);
   };
   const clearShopGroup = (group: ShopFilterGroupKey) => {
     setShopFilters(current => clearShopFilterGroup(current, group, facetSourceItems));
-    setPage(1);
   };
   const removeShopChip = (group: ShopFilterGroupKey, value: string) => {
     setShopFilters(current => removeShopFilterChip(current, group, value, facetSourceItems));
-    setPage(1);
   };
   const clearShopFiltersOnly = () => {
     setShopFilters(EMPTY_SHOP_FILTERS);
-    setPage(1);
   };
-  useEffect(() => { if (response && page > totalPages) setPage(totalPages); }, [response, page, totalPages]);
   const owners = market.canPost ? getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now) : EMPTY_OWNERS;
   const cooldown = Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000));
   const nextReset = market.hasResetSchedule ? nextChannelResetMs(channel, feed.now) : null;
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
-    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setPriceSort(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
+    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setPriceSort(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
   };
-  const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); if (localSearchActive) setPage(1); };
+  const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); };
   useEffect(() => {
     const refreshSubscriptions = () => setSubscriptions(loadAggregatorItemSubscriptions());
     window.addEventListener(AGGREGATOR_ITEM_SUBSCRIPTIONS_UPDATED, refreshSubscriptions);
@@ -831,16 +821,16 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       ariaLabel={t('aggregator.sort')}
       value={ascending ? activePrice.reverse : activePrice?.value ?? ''}
       options={priceFields}
-      onChange={next => { setPriceSort(next); setPage(1); }}
+      onChange={next => { setPriceSort(next); }}
     />
   ) : (
     <SortControl ariaLabel={t(useShopCatalog ? 'aggregator.catalogSort' : 'aggregator.pageSort')} value={localOrder}
-      options={fields} onChange={next => { setLocalOrder(next); if (useShopCatalog) setPage(1); }} />
+      options={fields} onChange={next => { setLocalOrder(next); }} />
   );
   const habitatFilter = market.groupedProducts && channel === 'shop' && (
     <button type="button" className="mp-dex-chip shrink-0" aria-pressed={habitat}
       data-mp-tooltip={t('aggregator.habitatHint')}
-      onClick={() => { setHabitat(value => !value); setPage(1); }}>
+      onClick={() => { setHabitat(value => !value); }}>
       <House size={14} />{t('aggregator.habitatOnly')}
     </button>
   );
@@ -851,7 +841,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     {['', ...FEATURED_FLOWER_TYPES].map(value => (
       <button key={value} type="button" className="mp-dex-chip shrink-0"
         aria-pressed={flower === value}
-        onClick={() => { setFlower(value); setPage(1); }}>
+        onClick={() => { setFlower(value); }}>
         {value ? localName(value) : t('aggregator.all')}
       </button>
     ))}
@@ -925,7 +915,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
 
   const scrollKey = useShopCatalog
     ? JSON.stringify([activePanel, shopScopeKey, selectedOrder, view])
-    : JSON.stringify([activePanel, channel, aggregatorSource, page, flower, debounced, localOrder, view]);
+    : JSON.stringify([activePanel, channel, aggregatorSource, priceSort, flower, debounced, localOrder, view]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
   return <PageFrame as="section" split={activePanel === 'shoppingList'} scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
@@ -1060,7 +1050,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           onClearGroup={clearShopGroup}
           onRemoveChip={removeShopChip}
           extraChips={[
-            ...(habitat ? [{ key: 'habitat', label: t('aggregator.habitatOnly'), remove: () => { setHabitat(false); setPage(1); } }] : []),
+            ...(habitat ? [{ key: 'habitat', label: t('aggregator.habitatOnly'), remove: () => { setHabitat(false); } }] : []),
             ...(debounced.trim() ? [{ key: 'search', label: debounced.trim(), remove: () => applySearchImmediate('') }] : []),
           ]}
         />
@@ -1069,7 +1059,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
 
       {localPinyinSearch && <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-border bg-bg-elevated text-xs text-text-secondary">
         <span>{habitatLocalPinyin ? t('aggregator.pinyinSearchHabitatHint') : t('aggregator.pinyinSearchPageHint')}</span>
-        {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
+        {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
       {((feed.reset && items.length > 0) || feed.error || response?.stale) && (
@@ -1088,7 +1078,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       )}
 
       {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
-        <MarketSkeleton view={view} channel={channel} writable={market.canPost} count={limit} />
+        <MarketSkeleton view={view} channel={channel} writable={market.canPost} count={24} />
       )
         : !items.length ? (
           feed.error && !response ? (
@@ -1229,13 +1219,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       </>
       )}
     </div>
-    {activePanel === 'channel' && <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
-      <div className="flex items-center gap-2 min-w-0 truncate">
-        {response?.stale && <span className="mp-pill mp-pill-warn shrink-0" data-mp-tooltip={response.degradedReason ?? undefined}>{t('aggregator.sync.stale_fallback')}</span>}
-        <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
-      </div>
-      {isCropChannel && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
-    </footer>}
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
