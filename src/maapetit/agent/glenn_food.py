@@ -8,11 +8,13 @@ from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import partial
+from typing import Self
 
 import cv2
 import numpy as np
 
 from maapetit.agent.glenn_food_view import ShopView
+from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
     GridSlot,
     compute_grid_fingerprint,
@@ -20,11 +22,10 @@ from maapetit.agent.glenn_sell_vision import (
     grid_frames_similar,
     is_glenn_sell_screen,
     read_number,
-    recognize_line,
     read_selected_quantity,
+    recognize_line,
     slot_visual_signature,
 )
-from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.image_ocr import ImageOCR, worker_ocr
 from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import task_time
@@ -124,7 +125,8 @@ def price_coins(frame: Frame) -> list[tuple[int, int]]:
 
 
 def picker_aligned(coins: list[tuple[int, int]]) -> bool:
-    return len(coins) == 14 and 293 <= coins[0][0] <= 294 and coins[-1][0] - coins[0][0] >= 106
+    # Independent rounding of the two rows gives pitches of 105–107 px.
+    return len(coins) == 14 and 293 <= coins[0][0] <= 294 and 399 <= coins[-1][0] <= 400
 
 
 def next_picker_page(
@@ -205,7 +207,7 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
             # Advance on the checkmark itself, not a fixed click/settling delay.
             require(rt.move(cell.x, cell.y - 49), "定位料理失败")
             require(safe_click(rt, cell.x, cell.y - 49, post_delay=0), "调整勾选失败")
-            changed = wait_frame(rt, lambda img: checked(img, cell) == wanted, 0.18)
+            changed = wait_frame(rt, lambda img, cell=cell, wanted=wanted: checked(img, cell) == wanted, 0.18)
             if changed is None:
                 frame = rt.capture()
                 break
@@ -332,7 +334,7 @@ def filter_food(rt: ShopView) -> None:
     frame = wheel(rt, 945, 520, -5)
     deadline = task_time.monotonic() + 1.5
     while True:
-        hits = rt.ocr(frame=frame, roi=(840, 350, 214, 308))
+        hits = rt.ocr(frame=frame, roi=(840, 510, 214, 90))
         food = next((h for h in hits if normalize(h.text) in {"food", "食物", "食品", "料理", "美食"}), None)
         if food and 530 <= food.box[1] <= 560:
             break
@@ -504,12 +506,14 @@ def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
     x, y = slot.cx, slot.cy
     hsv = cv2.cvtColor(frame[y - 31 : y - 10, x - 31 : x - 10], cv2.COLOR_BGR2HSV)
     buff = cv2.inRange(hsv, np.array([33, 85, 125], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
-    perfect = cv2.inRange(
-        frame[y + 10 : y + 30, x - 30 : x - 10],
-        np.array([150, 215, 242], dtype=np.uint8),
-        np.array([230, 255, 255], dtype=np.uint8),
-    )
-    return cv2.countNonZero(buff) > 80, cv2.countNonZero(perfect) > 58
+    # The star has a cream fill and a gold rim. HDR tone mapping can lower
+    # both red and green below the SDR threshold, as can the panel background.
+    badge = frame[y + 10 : y + 30, x - 30 : x - 10]
+    blue, green, red = cv2.split(badge)
+    cream = cv2.inRange(badge, (150, 212, 230), (230, 255, 255))
+    rim = (cv2.subtract(red, blue) > 110) & (cv2.subtract(green, blue) > 65)
+    perfect = cv2.countNonZero(cream) > 58 and np.count_nonzero(rim) > 60
+    return cv2.countNonZero(buff) > 80, perfect
 
 
 def selected(frame: Frame, slot: GridSlot) -> bool:
@@ -590,7 +594,21 @@ def pick_servings(
     operation: ScanCursor | Selection,
 ) -> list[int]:
     cursor = operation if isinstance(operation, ScanCursor) else None
-    keep = operation.keep if isinstance(operation, Selection) else set()
+    if cursor is not None:
+        with Picker(rt, slot, count) as picker:
+            frame = picker.open(read_only=True)
+            def dismiss() -> None:
+                closed = picker.close(confirm=False)
+                if cursor.upcoming:
+                    cursor.released = closed
+                    wait_for_hover(rt, closed, cursor.upcoming)
+            return scan_prices(rt, frame, count, total, cursor, dismiss)
+    assert isinstance(operation, Selection)
+    return select_servings(rt, slot, count, operation)
+
+
+def select_servings(rt: ShopView, slot: GridSlot, count: int, target: Selection) -> list[int]:
+    keep = target.keep
     # The slider removes earlier entries from the current selection.
     # Use it only as a starting point. Verify actual checks on every page.
     reduced_to_one = count - len(keep) + 2 < len(keep)
@@ -601,83 +619,83 @@ def pick_servings(
             ),
             "调整数量失败",
         )
-        require_frame(rt, lambda img: operation.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
-    require(safe_click(rt, 829, 531, post_delay=0), "打开逐份选择失败")
-    rt.panel = "picker"
+        require_frame(rt, lambda img: target.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
+    with Picker(rt, slot, count) as picker:
+        frame = picker.open(read_only=False, reduced=reduced_to_one)
+        prices = servings(rt, frame, target)
+        picker.close(confirm=bool(keep))
+        return prices
 
-    pointer_ready = False
 
-    def ready(img: Frame) -> bool:
-        nonlocal pointer_ready
-        if not picker_open(img):
-            return False
-        if not pointer_ready and not keep:
-            if count > 14:
-                require(rt.move(641, 329), "无法定位逐份列表")
-            elif cursor:
-                # The inventory is right-aligned and the dialog is centered.
-                # Move over Cancel on all aspect ratios to observe input readiness.
+def cancel_hovered(img: Frame) -> bool:
+    # The button outline is a positive signal that Unity accepts input.
+    stripe = img[505:523, 469:577]
+    return bool(np.count_nonzero((stripe[:, :, 2] > 215) & (stripe[:, :, 0] < 100)) > 100)
+
+
+@dataclass
+class Picker:
+    view: ShopView
+    slot: GridSlot
+    count: int
+    closed: bool = False
+
+    def __enter__(self) -> Self:
+        require(safe_click(self.view, 829, 531, post_delay=0), "打开逐份选择失败")
+        self.view.panel = "picker"
+        return self
+
+    def open(self, *, read_only: bool, reduced: bool = False) -> Frame:
+        rt = self.view
+        count = self.count
+        pointer_ready = False
+
+        def ready(img: Frame) -> bool:
+            nonlocal pointer_ready
+            if not picker_open(img):
+                return False
+            if not pointer_ready and (count > 14 or read_only):
                 require(rt.move(521, 544), "无法定位取消按钮")
-            pointer_ready = True
-            return False
-        if img[220, 315, 1] < 225:
-            return False
-        coins = price_coins(img)
-        if reduced_to_one and count > 14:
-            return bool(coins)
-        if count > 14:
-            # While the picker scales in, both rows can be visible but the
-            # wheel still goes to the opening animation. Wait for full pitch.
-            return picker_aligned(coins)
-        if cursor is not None and len(coins) == count and coins[0][0] == 299:
-            # Prices appear before the dialog accepts clicks. Its gold hover
-            # outline proves the button is receiving input.
-            stripe = img[505:523, 469:577]
-            return bool(np.count_nonzero((stripe[:, :, 2] > 215) & (stripe[:, :, 0] < 100)) > 100)
-        return len(coins) >= count and abs(coins[0][0] - 301) <= 1
+                pointer_ready = True
+                return False
+            coins = price_coins(img)
+            if count > 14:
+                # Full row pitch can precede hit testing. Never send the
+                # first wheel event to a dialog still opening.
+                return cancel_hovered(img) and (bool(coins) if reduced else picker_aligned(coins))
+            if read_only and len(coins) == count and coins[0][0] == 299:
+                return cancel_hovered(img)
+            return len(coins) >= count and abs(coins[0][0] - 301) <= 1
 
-    closing = False
+        popup = require_frame(rt, ready, "未打开逐份选择")
+        if count <= 14:
+            return popup
+        if not reduced:
+            require(rt.move(641, 329), "无法定位逐份列表")
+            return require_frame(rt, lambda img: picker_aligned(price_coins(img)), "逐份列表未对齐")
+        wheel(rt, 641, 329, 3 * ((count + 13) // 14))
 
-    def wait_closed() -> Frame:
+        def at_top(img: Frame) -> bool:
+            coins = price_coins(img)
+            return len(coins) == 14 and 300 <= coins[0][0] <= 301
+
+        return require_frame(rt, at_top, "逐份列表未回到顶部")
+
+    def close(self, *, confirm: bool) -> Frame:
+        rt = self.view
+        require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
+        self.closed = True
         rt.panel = "shop"
-        closed = require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
+        closed = require_frame(rt, lambda img: not picker_open(img) and selected(img, self.slot), "逐份选择未关闭")
         rt.picker_closed = True
         return closed
 
-    def cancel() -> None:
-        nonlocal closing
-        require(safe_click(rt, 521, 544, post_delay=0), "关闭逐份选择失败")
-        closing = True
-        closed = wait_closed()
-        if cursor and cursor.upcoming:
-            # The inventory re-enables input while the last prices are still being read.
-            cursor.released = closed
-            wait_for_hover(rt, cursor.released, cursor.upcoming)
-
-    confirm = False
-    try:
-        popup = require_frame(rt, ready, "未打开逐份选择")
-        if reduced_to_one and count > 14:
-            # The picker opens at the first checked serving, now the last row.
-            wheel(rt, 641, 329, 3 * ((count + 13) // 14))
-
-            def at_top(img: Frame) -> bool:
-                # Scrolling back to the top clamps seven pixels lower than opening there.
-                coins = price_coins(img)
-                return len(coins) == 14 and 300 <= coins[0][0] <= 301
-
-            popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        if isinstance(operation, ScanCursor):
-            prices = scan_prices(rt, popup, count, total, operation, cancel)
-        else:
-            prices = servings(rt, popup, operation)
-        confirm = bool(keep)
-    finally:
-        if not closing and not rt.stopped:
-            if picker_open(rt.capture()):
-                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
-            wait_closed()
-    return prices
+    def __exit__(self, *_: object) -> None:
+        if not self.closed and not self.view.stopped:
+            if picker_open(self.view.capture()):
+                self.close(confirm=False)
+            else:
+                self.view.panel = "shop"
 
 
 def title_line(frame: Frame) -> Frame | None:

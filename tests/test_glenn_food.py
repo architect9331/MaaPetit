@@ -404,6 +404,8 @@ def test_picker_needs_full_row_spacing_before_the_first_wheel():
 
     assert not picker_aligned([(295, 350)] * 7 + [(399, 350)] * 7)
     assert picker_aligned([(293, 350)] * 7 + [(399, 350)] * 7)
+    assert picker_aligned([(294, 350)] * 7 + [(399, 350)] * 7)
+    assert not picker_aligned([(294, 350)] * 7 + [(398, 350)] * 7)
 
 def test_release_frame_is_consumed_once_and_does_not_cross_pages():
     from maapetit.agent.glenn_food import ScanCursor
@@ -702,3 +704,13 @@ def test_shop_ocr_maps_filter_hits_back_to_the_original_panel():
     hits = ShopView(Mock(), worker).ocr(roi=(840, 350, 214, 308), frame=frame)
     assert hits[0].center == (882, 540)
     assert np.array_equal(worker.submit.call_args.args[1], frame[350:658, 840:1054])
+
+def test_tone_mapped_star_needs_gold_rim_as_well_as_cream_fill():
+    from maapetit.agent.glenn_food import badges
+
+    frame = np.zeros((100, 100, 3), np.uint8)
+    slot = Mock(cx=50, cy=50)
+    frame[60:80, 20:40] = (190, 220, 238)
+    assert badges(frame, slot) == (False, False)
+    frame[60:64, 20:40] = (50, 150, 230)
+    assert badges(frame, slot) == (False, True)
