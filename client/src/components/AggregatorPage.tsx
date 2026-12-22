@@ -965,7 +965,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             icon={<UserRound className="size-4" />}
             items={accountMenuItems}
           />}
-          {activePanel !== 'shoppingList' && (
+          {activePanel === 'channel' && (
             <Button
               variant="primary"
               icon={publishIcon}
