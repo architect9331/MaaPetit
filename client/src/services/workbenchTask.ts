@@ -54,6 +54,7 @@ export async function runWorkbenchTask({
   let runId: string | undefined;
   let cleanup: RunCleanup = 'preparationFailed';
   let timer: number | undefined;
+  let restoring: Promise<void> | undefined;
   const check = () => { if (signal.aborted) throw new Error(`${label}已停止`); };
   try {
     if (!allowWeb && !isTauri()) throw new Error(`请在桌面客户端${label}。`);
@@ -134,6 +135,9 @@ export async function runWorkbenchTask({
     cleanup = 'collect';
     check();
     if (outcome !== 'succeeded') throw new Error((await failureDetail?.()) || `${label}未完成，请查看日志。`);
+    // The task has finished sending input. Restore the workbench concurrently
+    // with loading the result and collecting the stopped agent.
+    if (isTauri()) restoring = focusWindow().catch(() => {});
     if (onSuccess) await onSuccess();
     else if (!poll) toast.success(`${label}完成`);
   } catch (error) {
@@ -158,7 +162,8 @@ export async function runWorkbenchTask({
       toast.error(String(error instanceof Error ? error.message : error));
     }
     release?.();
-    if (runId && stopped && isTauri()) await focusWindow().catch(() => {});
+    if (restoring) await restoring;
+    else if (runId && stopped && isTauri()) await focusWindow().catch(() => {});
     await poll?.();
   }
 }
