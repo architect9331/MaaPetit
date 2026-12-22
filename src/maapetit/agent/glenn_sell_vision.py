@@ -484,20 +484,11 @@ def _extract_only_rec_candidates(detail: object) -> list[tuple[str, float]]:
     return out
 
 
-def read_number(
-    context: object,
-    image: Frame,
-    *,
-    roi: tuple[int, int, int, int] | None = None,
-    min_score: float = 0.25,
-) -> tuple[int | None, float]:
-    """Run MaaFramework `OCR` with `only_rec=True` and return `(parsed_int, best_score)`."""
+def recognize_line(context: object, image: Frame) -> list[tuple[str, float]]:
+    """Recognize an already cropped line without running text detection."""
     run_recognition = getattr(context, "run_recognition", None)
     if not callable(run_recognition):
-        return (None, 0.0)
-    # The agent transmits the entire image to Maa even for only_rec with an ROI.
-    if roi is not None:
-        image = np.ascontiguousarray(_crop(image, roi))
+        return []
     h, w = image.shape[:2]
     roi_list = [0, 0, int(w), int(h)]
     override = {
@@ -513,9 +504,23 @@ def read_number(
     except TaskStopped:
         raise
     except Exception:
-        return (None, 0.0)
+        return []
 
-    candidates = _extract_only_rec_candidates(detail)
+    return _extract_only_rec_candidates(detail)
+
+
+def read_number(
+    context: object,
+    image: Frame,
+    *,
+    roi: tuple[int, int, int, int] | None = None,
+    min_score: float = 0.25,
+) -> tuple[int | None, float]:
+    """Run MaaFramework `OCR` with `only_rec=True` and return `(parsed_int, best_score)`."""
+    # The agent transmits the entire image to Maa even for only_rec with an ROI.
+    if roi is not None:
+        image = np.ascontiguousarray(_crop(image, roi))
+    candidates = recognize_line(context, image)
     best_val: int | None = None
     best_score = 0.0
     for text, score in candidates:

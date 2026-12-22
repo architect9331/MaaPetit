@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import monotonic
 
 import cv2
@@ -18,6 +18,7 @@ from maapetit.agent.glenn_sell_vision import (
     grid_frames_similar,
     is_glenn_sell_screen,
     read_number,
+    recognize_line,
     read_selected_quantity,
     slot_visual_signature,
 )
@@ -70,30 +71,23 @@ class Cell:
     price: int
 
 
-@dataclass
-class PriceCache:
-    """One run, one font and scale. Only remember confident reads of tight digit crops."""
+def read_price(rt: ShopView, patch: Frame) -> int:
+    value, _ = read_number(rt.context, np.ascontiguousarray(patch), min_score=0.82)
+    if not value:
+        value, _ = read_number(rt.context, cv2.resize(patch, None, fx=3, fy=3), min_score=0.65)
+    if not value:
+        raise Unreadable("单价识别失败")
+    return value
 
-    samples: dict[int, list[tuple[Frame, int]]] = field(default_factory=dict)
 
-    def read(self, rt: ShopView, patch: Frame) -> int:
-        # Ignore the background. Subpixel placement varies even for identical prices.
-        ink = cv2.subtract(np.full(patch.shape[:2], 195, np.uint8), patch[:, :, 2])
-        x, y, w, h = cv2.boundingRect((ink > 50).astype(np.uint8))
-        require(w > 0 and h >= 8, "单价截断")
-        glyph = cv2.resize(ink[y : y + h, x : x + w], (36, 20), interpolation=cv2.INTER_AREA)
-        bucket = self.samples.setdefault(round(w / 11), [])
-        for known, price in bucket:
-            if cv2.norm(glyph, known, cv2.NORM_L1) < 8 * glyph.size:
-                return price
-        value, score = read_number(rt.context, np.ascontiguousarray(patch), min_score=0.82)
-        if not value:
-            value, score = read_number(rt.context, cv2.resize(patch, None, fx=3, fy=3), min_score=0.65)
-        if not value:
-            raise Unreadable("单价识别失败")
-        if score >= 0.98:
-            bucket.append((glyph, value))
-        return value
+def read_price_row(rt: ShopView, patches: list[Frame]) -> list[int]:
+    # The margins around each crop become spaces. Never infer missing separators.
+    if len(patches) > 1:
+        for text, score in recognize_line(rt.context, np.hstack(patches)):
+            parts = text.split()
+            if score >= 0.98 and len(parts) == len(patches) and all(re.fullmatch(r"[1-9][0-9]*", p) for p in parts):
+                return [int(p) for p in parts]
+    return [read_price(rt, patch) for patch in patches]
 
 
 def price_coins(frame: Frame) -> list[tuple[int, int]]:
@@ -125,10 +119,10 @@ def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
     return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
 
-def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]]:
+def price_rows(rt: ShopView, frame: Frame) -> list[list[Cell]]:
     require(picker_open(frame), "未检测到逐份选择窗口")
     coins = price_coins(frame)
-    rows: list[list[Cell]] = []
+    crops: list[list[tuple[int, int, Frame]]] = []
     for y, right in coins:
         # The coin and the number are centered together, so the offset depends on digit count.
         dark = frame[y - 8 : y + 9, right + 1 : right + 49, 2] < 155
@@ -136,13 +130,17 @@ def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]
         if len(cols) < 3 or cols[0] > 6:
             continue
         width = int(cols[-1]) + 5
-        price = cache.read(rt, frame[y - 11 : y + 11, right + 1 : right + width + 1])
-        if not rows or y - rows[-1][0].y > 6:
-            rows.append([])
-        rows[-1].append(Cell(right - 10 + width // 2, y, price))
-    for row in rows:
-        row.sort(key=lambda cell: cell.x)
-        require(len(row) <= 7 and all(abs(c.x - (365 + i * 91.5)) < 12 for i, c in enumerate(row)), "逐份价格缺列")
+        patch = frame[y - 11 : y + 11, right + 1 : right + width + 1]
+        require(np.count_nonzero((patch[:, :, 2] < 145).any(axis=1)) >= 8, "单价截断")
+        if not crops or y - crops[-1][0][1] > 6:
+            crops.append([])
+        crops[-1].append((right - 10 + width // 2, y, patch))
+    rows = []
+    for row in crops:
+        row.sort(key=lambda item: item[0])
+        require(len(row) <= 7 and all(abs(x - (365 + i * 91.5)) < 12 for i, (x, _, _) in enumerate(row)), "逐份价格缺列")
+        prices = read_price_row(rt, [patch for _, _, patch in row])
+        rows.append([Cell(x, y, price) for (x, y, _), price in zip(row, prices, strict=True)])
     require(rows, "未找到单价")
     return rows
 
@@ -180,9 +178,7 @@ def servings(
     total: int,
     keep: set[int] | None = None,
     expected: list[int] | None = None,
-    cache: PriceCache | None = None,
 ) -> list[int]:
-    cache = cache or PriceCache()
     prices: list[int] = []
     # Three wheel ticks advance almost exactly two rows. At the lower stop the
     # final page overlaps. Anchor that page by the known stack size, not its text.
@@ -196,7 +192,7 @@ def servings(
                 require(rt.move(641, 329), "无法定位逐份列表")
                 rt.sleep(0.055)
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-        rows = price_rows(rt, frame, cache)
+        rows = price_rows(rt, frame)
         checks = []
         if remaining <= 14:
             rows = rows[-((remaining + 6) // 7) :]
@@ -424,7 +420,6 @@ class ScanCursor:
     # Keep the detail panel open between adjacent stacks. Release the previous
     # stack only after the new one has focus. No selection crosses a page.
     previous: GridSlot | None = None
-    cache: PriceCache = field(default_factory=PriceCache)
 
     def clear(self, rt: ShopView) -> None:
         if self.previous:
@@ -439,7 +434,6 @@ def pick_servings(
     total: int,
     keep: set[int],
     expected: list[int] | None,
-    cache: PriceCache | None,
 ) -> list[int]:
     # The slider removes earlier entries from the current selection.
     # Use it only as a starting point. Verify actual checks on every page.
@@ -479,7 +473,7 @@ def pick_servings(
                 return len(coins) == 14 and 300 <= coins[0][0] <= 301
 
             popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        prices = servings(rt, popup, count, total, keep, expected, cache)
+        prices = servings(rt, popup, count, total, keep, expected)
         confirm = bool(keep)
     finally:
         if not rt.stopped:
@@ -557,7 +551,7 @@ def inspect(
             expected = old.prices
         prices = [total]
         if count > 1:
-            prices = pick_servings(rt, slot, count, total, keep, expected, cursor.cache if cursor else None)
+            prices = pick_servings(rt, slot, count, total, keep, expected)
             if target:
                 frame = rt.capture()
         if target:

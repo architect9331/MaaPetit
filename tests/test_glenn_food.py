@@ -1,9 +1,10 @@
 from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
 import pytest
 
 from maapetit.agent.action.glenn_food import selection
-from maapetit.agent.glenn_food import Cell, Dish, Unreadable, servings
+from maapetit.agent.glenn_food import Cell, Dish, Unreadable, read_price_row, servings
 from maapetit.agent.glenn_food_view import ShopView
 
 
@@ -75,7 +76,7 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
         patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
         pytest.raises(Unreadable, match="price"),
     ):
-        pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4], None)
+        pick_servings(view, Mock(), 3, 10, {0}, [3, 3, 4])
     assert view.panel == "shop"
     assert view.click.call_args.args == (521, 544)
 
@@ -198,3 +199,24 @@ def test_scan_wont_scroll_away_from_residual_selection():
     ):
         list(food.grid(rt, food.ScanCursor()))
     scroll.assert_not_called()
+
+
+def test_prices_keep_order_and_duplicates_in_one_ocr_call():
+    crops = [np.zeros((22, w, 3), np.uint8) for w in (38, 27, 27)]
+    with (
+        patch("maapetit.agent.glenn_food.recognize_line", return_value=[("200 56 56", 0.99)]) as line,
+        patch("maapetit.agent.glenn_food.read_number") as single,
+    ):
+        assert read_price_row(Mock(), crops) == [200, 56, 56]
+        assert line.call_args.args[1].shape == (22, 92, 3)
+        single.assert_not_called()
+
+
+@pytest.mark.parametrize("hit", [("5658", 1), ("56 58", 0.8), ("56 5B", 1), ("56 0", 1)])
+def test_uncertain_row_reads_each_price_from_its_own_crop(hit):
+    crops = [np.zeros((22, 27, 3), np.uint8)] * 2
+    with (
+        patch("maapetit.agent.glenn_food.recognize_line", return_value=[hit]),
+        patch("maapetit.agent.glenn_food.read_number", side_effect=[(56, 1), (None, 0), (58, 1)]),
+    ):
+        assert read_price_row(Mock(), crops) == [56, 58]
