@@ -207,6 +207,13 @@ fn session_marker_json() -> Option<String> {
     ))
 }
 
+fn shutdown_desktop(app: &tauri::AppHandle) {
+    // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
+    commands::overlay::diagnostics(app, false);
+    commands::system::cleanup_before_exit(app);
+    maapetit_maa::island_trace::shutdown();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 在初始化日志、清理 WebView2 缓存及构建 Tauri 前正式抢占同目录单实例锁，
@@ -598,8 +605,11 @@ pub fn run() {
                             "{}: {error}",
                             webview_data_dir.display()
                         ));
-                        app.handle().exit(1);
-                        return Ok(());
+                        // Tauri's Windows event loop can discard the requested exit code.
+                        // Run the usual cleanup before returning the startup error to Windows.
+                        shutdown_desktop(app.handle());
+                        app.handle().cleanup_before_exit();
+                        std::process::exit(1);
                     }
                 }
                 #[cfg(not(any(target_os = "linux", windows)))]
@@ -654,11 +664,8 @@ pub fn run() {
         .build(tauri::tauri_build_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
-            // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
             if matches!(event, tauri::RunEvent::Exit) {
-                commands::overlay::diagnostics(app_handle, false);
-                commands::system::cleanup_before_exit(app_handle);
-                maapetit_maa::island_trace::shutdown();
+                shutdown_desktop(app_handle);
             }
         });
 }
