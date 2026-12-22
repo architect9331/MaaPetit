@@ -194,6 +194,9 @@ def _scan(
 @agent_action("maapetit.glenn_food")
 class GlennFoodAction(CustomAction):
     def run(self, context, argv):
+        # This standalone workbench task reports its result after all input
+        # is verified. The message itself needs no UI settling delays.
+        context.override_pipeline({"MaaPetit_Daily_Message": {"pre_delay": 0, "post_delay": 0}})
         runtime = Runtime(context, allow_background=False)
         params = parse_custom_param(argv.custom_action_param)
         try:
