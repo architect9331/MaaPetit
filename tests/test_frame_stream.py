@@ -57,3 +57,31 @@ def test_stream_failure_switches_permanently_to_controller(capture, cause):
     assert read() is None
     assert read() is None
     event.wait.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("mode", "monitor", "tonemap", "direct"),
+    [
+        ("auto", False, False, True),
+        ("off", True, False, True),
+        ("auto", True, False, False),
+        ("auto", False, True, False),
+        ("force", False, False, False),
+        (None, False, False, False),
+    ],
+)
+def test_desktop_proxy_only_streams_unmodified_frames(monkeypatch, mode, monitor, tonemap, direct):
+    capture = Mock()
+    monkeypatch.setitem(stream.sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=capture))
+    monkeypatch.setattr(stream, "sys", SimpleNamespace(platform="win32"))
+    info = {
+        "hwnd": 123,
+        "type": "custom",
+        "screencap_method": int(MaaWin32ScreencapMethodEnum.FramePool),
+        "hdr_mode": mode,
+        "hdr_monitor_active": monitor,
+        "hdr_tonemap": tonemap,
+    }
+    with stream.frame_stream(Mock(info=info, resolution=(3840, 2160)), (1280, 720)) as read:
+        assert (read is not None) == direct
+        assert capture.called == direct

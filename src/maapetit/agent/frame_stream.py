@@ -22,6 +22,21 @@ if TYPE_CHECKING:
 type ReadFrame = Callable[[], Frame | None]
 
 
+def _uses_raw_frames(info: dict[str, object]) -> bool:
+    # The desktop HDR proxy reports "custom" even when forwarding unmodified
+    # FramePool pixels. A failed HDR capture can also report tonemap=False,
+    # so check the requested mode and monitor before bypassing the proxy.
+    match info:
+        case {"type": "win32"}:
+            return True
+        case {"type": "custom", "hdr_tonemap": False, "hdr_mode": "off"}:
+            return True
+        case {"type": "custom", "hdr_tonemap": False, "hdr_mode": "auto", "hdr_monitor_active": False}:
+            return True
+        case _:
+            return False
+
+
 @contextmanager
 def frame_stream(controller: Controller, target: tuple[int, int]) -> Generator[ReadFrame | None]:
     """Use the already measured Maa geometry. Fall back permanently on a stall or resize."""
@@ -31,7 +46,7 @@ def frame_stream(controller: Controller, target: tuple[int, int]) -> Generator[R
         info = None
     if (
         not isinstance(info, dict)
-        or info.get("type") != "win32"
+        or not _uses_raw_frames(info)
         or info.get("screencap_method") != MaaWin32ScreencapMethodEnum.FramePool
         or type(info.get("hwnd")) is not int
         or not info["hwnd"]
