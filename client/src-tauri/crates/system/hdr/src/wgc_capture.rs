@@ -1,10 +1,10 @@
 //! Windows Graphics Capture (WGC) FP16 采集 + D3D11 Compute Shader GPU 色调映射。
 //!
 //! 关键保障：
-//! - 像素格式固定为 `DirectXPixelFormat::R16G16B16A16Float`（scRGB FP16），避免 8-bit 采集截断；
+//! - HDR 使用 scRGB FP16，SDR 直接读取 BGRA8；
 //! - D3D11 上下文启用 `ID3D11Multithread::SetMultithreadProtected(true)`；
 //! - 通过 `libloading` 动态加载 `d3dcompiler_47.dll` 编译内嵌 HLSL，零静态链接依赖、零 `.cso` 二进制；
-//! - Win11 24H2（`build >= 26100`，经 `RtlGetVersion` 真实查询）尽力设置 `MinUpdateInterval` 节流至 ~60fps；
+//! - Win11 24H2（`build >= 26100`，经 `RtlGetVersion` 真实查询）尽力设置 `MinUpdateInterval` 根据读取模式设置最小间隔；
 //! - `FrameArrived` 通过 `Arc<EventHandle>` 持有 Win32 事件句柄，杜绝 `Drop` 竞态访问已关闭句柄。
 
 use super::display::{query_window_geometry, WindowGeometry};
@@ -396,8 +396,6 @@ impl WgcHdrCapturer {
         Err(CaptureError::Transient("等待 WGC FP16 帧超时".into()))
     }
 
-    /// 基于 deadline 的循环等待：严格先 `ResetEvent` 再 `drain_latest_frame`，
-    /// 若为空再 `WaitForSingleObject`，既消除残留信号导致的伪唤醒，也不丢失临界 `SetEvent`。
     pub(crate) fn next_bgr(
         &mut self,
         after: i64,
@@ -440,6 +438,8 @@ impl WgcHdrCapturer {
         }
     }
 
+    /// 基于 deadline 的循环等待：严格先 `ResetEvent` 再 `drain_latest_frame`，
+    /// 若为空再 `WaitForSingleObject`，既消除残留信号导致的伪唤醒，也不丢失临界 `SetEvent`。
     fn wait_for_latest_frame(&self, wait_ms: u32) -> Option<Direct3D11CaptureFrame> {
         let deadline = Instant::now() + Duration::from_millis(u64::from(wait_ms));
         loop {
@@ -547,7 +547,7 @@ impl WgcHdrCapturer {
             }
         {
             return Err(CaptureError::Fatal(format!(
-                "WGC 纹理格式非 FP16: {:?}",
+                "WGC 纹理格式不匹配: {:?}",
                 desc.Format
             )));
         }

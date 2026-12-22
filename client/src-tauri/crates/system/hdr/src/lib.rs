@@ -391,15 +391,11 @@ pub fn strip_bgra_to_bgr(
     let Some(out_len) = width.checked_mul(height).and_then(|v| v.checked_mul(3)) else {
         return false;
     };
-    dst.clear();
-    dst.reserve(out_len);
-    for y in 0..height {
-        let row_start = y * row_pitch;
-        let row = &src[row_start..row_start + min_row_bytes];
-        for px in row.as_chunks::<4>().0 {
-            dst.push(px[0]);
-            dst.push(px[1]);
-            dst.push(px[2]);
+    dst.resize(out_len, 0);
+    for (src_row, dst_row) in src.chunks(row_pitch).zip(dst.chunks_exact_mut(width * 3)) {
+        let pixels = src_row[..min_row_bytes].as_chunks::<4>().0;
+        for (pixel, target) in pixels.iter().zip(dst_row.as_chunks_mut::<3>().0) {
+            target.copy_from_slice(&pixel[..3]);
         }
     }
     debug_assert_eq!(dst.len(), out_len);
