@@ -554,7 +554,7 @@ export default {
     },
     "priceSubscriptions": {
         "tabTitle": "菜价订阅",
-        "title": "目标价提醒",
+        "title": "最高菜价提醒",
         "refreshHint": "菜价通常在 12:00 和 20:00 更新。客户端运行且通知可用时会定期检查。",
         "setup": "通知未开启",
         "notificationSetupHint": "要接收菜价提醒，请在通知设置中启用外部通知，并为至少一个可用渠道开启自动发送。",

@@ -554,7 +554,7 @@ export default {
     },
     "priceSubscriptions": {
         "tabTitle": "Price alerts",
-        "title": "Target price alerts",
+        "title": "Highest price alerts",
         "refreshHint": "Price data usually refreshes at 12:00 and 20:00. The client checks periodically while running and a notification channel is available.",
         "setup": "Notifications off",
         "notificationSetupHint": "For price alerts, enable external notifications in Notifications and turn on Automatic for at least one available channel.",

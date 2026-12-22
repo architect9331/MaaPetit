@@ -555,7 +555,7 @@ export default {
     },
     "priceSubscriptions": {
         "tabTitle": "Theo dõi giá nông sản",
-        "title": "Thông báo giá mục tiêu",
+        "title": "Nhắc giá nông sản cao nhất",
         "refreshHint": "Giá nông sản thường cập nhật lúc 12:00 và 20:00; ứng dụng sẽ tự kiểm tra định kỳ khi đang mở và đã bật kênh thông báo.",
         "setup": "Thông báo đang tắt",
         "notificationSetupHint": "Thêm kênh thông báo để nhận cảnh báo giá.",
