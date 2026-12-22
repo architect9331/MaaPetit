@@ -8,6 +8,8 @@ import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 /** What useDeferredValue still gives, when set. */
 const lag = vi.hoisted(() => ({ shown: undefined as string | undefined }));
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
+vi.mock('sonner', () => ({ toast: toastMock }));
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useDeferredValue: (value: unknown) => lag.shown ?? value,

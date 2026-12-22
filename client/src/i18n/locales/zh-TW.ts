@@ -803,6 +803,8 @@ export default {
     cancel: '取消',
     done: '完成',
     undo: '復原',
+    workbenchProgressChanged: '已更新收集狀態',
+    workbenchProgressChangedItem: '已更新「{{name}}」的收集狀態',
     save: '儲存',
     delete: '刪除',
     edit: '編輯',

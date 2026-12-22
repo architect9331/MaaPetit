@@ -804,6 +804,8 @@ export default {
     cancel: 'Hủy',
     done: 'Xong',
     undo: 'Hoàn tác',
+    workbenchProgressChanged: 'Đã cập nhật trạng thái thu thập',
+    workbenchProgressChangedItem: 'Đã cập nhật trạng thái thu thập của {{name}}',
     save: 'Lưu',
     delete: 'Xóa',
     edit: 'Sửa',

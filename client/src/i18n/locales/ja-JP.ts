@@ -803,6 +803,8 @@ export default {
     cancel: 'キャンセル',
     done: '完了',
     undo: '元に戻す',
+    workbenchProgressChanged: '収集状態を更新しました',
+    workbenchProgressChangedItem: '{{name}}の収集状態を更新しました',
     save: '保存',
     delete: '削除',
     edit: '編集',

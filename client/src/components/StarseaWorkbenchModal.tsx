@@ -767,7 +767,15 @@ export function StarseaWorkbenchModal({
   const [query, setQuery] = useState('');
   const detailSectionId = useId();
   // 只记星屿去没去过；批量标记也只改这一份，不会把岛上的生物记成已收集
-  const { owned, saveFailed, toggle, mark } = useHandbookProgress('maapetit-starsea-visited-v1', IDS, open);
+  const { owned, saveFailed, toggle, mark } = useHandbookProgress(
+    'maapetit-starsea-visited-v1',
+    IDS,
+    open,
+    (isletId) => {
+      const islet = isletById.get(isletId);
+      return islet ? handbookName(islet.names, locale) : undefined;
+    },
+  );
   const caught = useHandbookRecord(CREATURE_RECORD_KEY, CREATURE_IDS, open);
   /** 卡片上岛上生物收集了几种（按生物图鉴的记录，同一种只算一次） */
   const caughtLabel = (item: Islet) => {
@@ -1015,7 +1023,7 @@ export function StarseaWorkbenchModal({
                             <CollectIcon
                               checked={isVisited}
                               label={`${t('handbook.markVisited')} · ${displayName}`}
-                              onToggle={() => toggle(item.id)}
+                              onToggle={() => toggle(item.id, displayName)}
                               className={clsx(
                                 'w-[72px] h-[72px] rounded-panel p-1 border shrink-0 inline-flex items-center justify-center overflow-hidden',
                                 starseaThumbClass(item.plus, isHl),
@@ -1139,7 +1147,7 @@ export function StarseaWorkbenchModal({
                             <CollectIcon
                               checked={isVisited}
                               label={`${t('handbook.markVisited')} · ${displayName}`}
-                              onToggle={() => toggle(item.id)}
+                              onToggle={() => toggle(item.id, displayName)}
                               className={clsx(
                                 'w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 border inline-flex items-center justify-center overflow-hidden',
                                 starseaThumbClass(item.plus, isHl),
@@ -1266,7 +1274,7 @@ export function StarseaWorkbenchModal({
                 visited={owned.has(islet.id)}
                 compact
                 getRegion={getRegion}
-                onVisit={() => toggle(islet.id)}
+                onVisit={() => toggle(islet.id, handbookName(islet.names, locale))}
                 onSelect={selectIslet}
                 onHighlight={showHighlight}
                 onCloseDrawer={() => setSelected(null)}
@@ -1294,7 +1302,7 @@ export function StarseaWorkbenchModal({
               <button
                 type="button"
                 aria-pressed={owned.has(islet.id)}
-                onClick={() => toggle(islet.id)}
+                onClick={() => toggle(islet.id, handbookName(islet.names, locale))}
                 className={clsx(
                   'mp-btn mp-btn-sm',
                   owned.has(islet.id) &&
@@ -1315,7 +1323,7 @@ export function StarseaWorkbenchModal({
               compact
               hideHeader
               getRegion={getRegion}
-              onVisit={() => toggle(islet.id)}
+              onVisit={() => toggle(islet.id, handbookName(islet.names, locale))}
               onSelect={selectIslet}
               onHighlight={showHighlight}
               caught={caught}
@@ -1338,7 +1346,7 @@ export function StarseaWorkbenchModal({
               islet={islet}
               visited={owned.has(islet.id)}
               getRegion={getRegion}
-              onVisit={() => toggle(islet.id)}
+              onVisit={() => toggle(islet.id, handbookName(islet.names, locale))}
               onSelect={selectIslet}
               onHighlight={showHighlight}
               caught={caught}
@@ -1457,7 +1465,7 @@ export function StarseaWorkbenchModal({
                     mark={{
                       checked: owned.has(item.id),
                       label: `${t('handbook.markVisited')} · ${handbookName(item.names, locale)}`,
-                      onToggle: () => toggle(item.id),
+                      onToggle: () => toggle(item.id, handbookName(item.names, locale)),
                     }}
                   />
                 ))}
@@ -1474,7 +1482,7 @@ export function StarseaWorkbenchModal({
               islet={islet}
               visited={owned.has(islet.id)}
               getRegion={getRegion}
-              onVisit={() => toggle(islet.id)}
+              onVisit={() => toggle(islet.id, handbookName(islet.names, locale))}
               onSelect={selectIslet}
               onHighlight={showHighlight}
               caught={caught}

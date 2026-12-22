@@ -803,6 +803,8 @@ export default {
     cancel: 'Cancel',
     done: 'Done',
     undo: 'Undo',
+    workbenchProgressChanged: 'Collection status updated',
+    workbenchProgressChangedItem: 'Updated collection status for {{name}}',
     save: 'Save',
     delete: 'Delete',
     edit: 'Edit',

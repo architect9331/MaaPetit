@@ -235,6 +235,10 @@ export function NeighborWorkbenchModal({
     'maapetit-neighbor-met-v1',
     neighborIds,
     open,
+    (neighborId) => {
+      const neighbor = neighborById.get(neighborId);
+      return neighbor ? handbookName(neighbor.names, language) : undefined;
+    },
   );
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
@@ -284,7 +288,7 @@ export function NeighborWorkbenchModal({
         {playerNicknames.length > 0 && <p className="text-sm text-text-secondary">{playerNicknames.join(' · ')}</p>}
         <button
           type="button"
-          onClick={() => toggle(neighbor.id)}
+          onClick={() => toggle(neighbor.id, name)}
           aria-pressed={owned.has(neighbor.id)}
           className={handbookControl}
         >
@@ -532,7 +536,7 @@ export function NeighborWorkbenchModal({
                 owned={owned}
                 language={language}
                 onSelect={setId}
-                onToggle={toggle}
+                onToggle={(neighborId) => toggle(neighborId, handbookName(neighborById.get(neighborId)!.names, language))}
               />
             ) : (
               <NeighborGridView
@@ -540,7 +544,7 @@ export function NeighborWorkbenchModal({
                 owned={owned}
                 language={language}
                 onSelect={setId}
-                onToggle={toggle}
+                onToggle={(neighborId) => toggle(neighborId, handbookName(neighborById.get(neighborId)!.names, language))}
               />
             )
           ) : (
