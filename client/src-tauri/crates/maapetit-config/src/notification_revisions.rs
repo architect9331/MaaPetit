@@ -29,6 +29,7 @@ pub(crate) struct NotificationRevisions {
     tasks: Arc<HashMap<(String, String), TaskRevisions>>,
     switches: [u64; SWITCHES.len()],
     pub(crate) fertilizer: u64,
+    fertilizer_enabled_since: i64,
     channels: Arc<ChannelIndex>,
     query: u64,
     control: u64,
@@ -88,6 +89,16 @@ impl TaskRevisions {
 }
 
 impl NotificationRevisions {
+    fn fertilizer_enabled(config: &Value) -> bool {
+        let settings = &config["settings"];
+        settings["exploration"]["AssistFertilizerReminder"] == true
+            && preference(&settings["externalNotification"]["delivery"], "enable")
+    }
+
+    pub(crate) fn allows_fertilizer_at(&self, config: &Value, due_at: i64) -> bool {
+        Self::fertilizer_enabled(config) && self.fertilizer_enabled_since <= due_at
+    }
+
     fn task(&self, instance: &str, task: &str) -> TaskRevisions {
         self.tasks
             .get(&(instance.to_owned(), task.to_owned()))
@@ -143,11 +154,14 @@ impl NotificationRevisions {
                     .collect(),
             )
         };
-        let reminder = |v: &Value| v["settings"]["exploration"]["AssistFertilizerReminder"] == true;
-        let fertilizer = if reminder(previous) == reminder(next) {
-            self.fertilizer
-        } else {
-            revision
+        // A fresh host may catch up offline timers. A live off/on change cannot
+        // retroactively authorize a deadline missed while asleep or between polls.
+        let (fertilizer, fertilizer_enabled_since) = match (
+            Self::fertilizer_enabled(previous), Self::fertilizer_enabled(next),
+        ) {
+            (false, true) => (revision, chrono::Utc::now().timestamp_millis()),
+            (true, false) => (revision, 0),
+            _ => (self.fertilizer, self.fertilizer_enabled_since),
         };
         let previous = &previous["settings"]["externalNotification"];
         let next = &next["settings"]["externalNotification"];
@@ -190,6 +204,7 @@ impl NotificationRevisions {
             tasks,
             switches,
             fertilizer,
+            fertilizer_enabled_since,
             channels,
             query,
             control,

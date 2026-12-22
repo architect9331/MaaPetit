@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
 import { CropWorkbenchModal, type CropWorkbenchTab } from '@/components/CropWorkbenchModal';
+import * as hostClient from '@/services/hostClient';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
@@ -326,6 +327,29 @@ describe('crop workbench navigation', () => {
     expectSelected('handbook');
     expect(searchInput(i18n.t('chrome.crop.searchPlaceholder')).value).toBe('');
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('uses host time and waits for host completion before offering one-click clearing', async () => {
+    const hostNow = Date.now() - 120_000;
+    const batch = {
+      id: 'batch', bags: 50, minutes: 800, hostNow, handled: false,
+      startedAt: hostNow - 47_940_000, dueAt: hostNow + 60_000,
+    };
+    const query = vi.spyOn(hostClient, 'query')
+      .mockResolvedValueOnce(batch)
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt })
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt, handled: true });
+    try {
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      expect(dom.document.body.textContent).toContain('00:01:00');
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(dom.document.body.textContent).toContain('00:00:00');
+      expect(button('取消计时')).toBeDefined();
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(button('清除记录')).toBeDefined();
+    } finally {
+      query.mockRestore();
+    }
   });
 
   it('retains the expanded codex section and shares the selected level with fertilizer', async () => {

@@ -1,5 +1,7 @@
 //! A single host-owned bucket survives assist stops, WebView reloads and restarts.
-use super::{automatic_targets::Plan, delivery::AutomaticDelivery, delivery_history::Source};
+use super::{
+    automatic_targets::Plan, bot::i18n::Lang, delivery::AutomaticDelivery, delivery_history::Source,
+};
 use chrono::{DateTime, Local, Utc};
 use maapetit_config::{AppConfigState, Snapshot};
 use maapetit_maa::{CoreEvent, EventBus, FertilizerStart};
@@ -15,7 +17,7 @@ static WRITER: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Timer {
+struct Timer {
     id: String,
     bags: u16,
     minutes: u16,
@@ -24,6 +26,14 @@ pub struct Timer {
     handled: bool,
     // Keep a tombstone so a delayed duplicate cannot undo a cancellation.
     cleared: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerView {
+    #[serde(flatten)]
+    timer: Timer,
+    host_now: i64,
 }
 
 impl Timer {
@@ -48,13 +58,13 @@ impl Timer {
             .unwrap()
             .with_timezone(&Local);
         let at = due.format("%m-%d %H:%M");
-        let (title, body) = match lang {
-            Some("zh-TW") => ("配肥完成提醒", format!("預計 {bags} 份肥料已製作完成，記得前往領取！\n配肥耗時 {h} 小時 {m} 分鐘 · 預計完成 {at}")),
-            Some("en-US") => ("Fertilizer ready", format!("{bags} bags should be ready to collect.\nDuration {h}h {m}m · Expected completion {at}")),
-            Some("ja-JP") => ("肥料の完成通知", format!("肥料{bags}袋がそろそろ受け取れます。\n所要時間 {h}時間{m}分 · 完成予定 {at}")),
-            Some("ko-KR") => ("비료 제작 완료 알림", format!("비료 {bags}포를 수령할 시간입니다.\n소요 시간 {h}시간 {m}분 · 완료 예정 {at}")),
-            Some("vi-VN") => ("Phân bón đã sẵn sàng", format!("Đã đến lúc thu {bags} túi phân bón.\nThời gian ủ {h} giờ {m} phút · Dự kiến hoàn thành {at}")),
-            _ => ("配肥完成提醒", format!("预计 {bags} 份肥料已制作完成，记得前往领取！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
+        let (title, body) = match Lang::from_preference(lang.unwrap_or("system")) {
+            Lang::ZhTw => ("配肥完成提醒", format!("預計 {bags} 份肥料已製作完成，記得前往領取！\n配肥耗時 {h} 小時 {m} 分鐘 · 預計完成 {at}")),
+            Lang::En => ("Fertilizer ready", format!("{bags} bags should be ready to collect.\nDuration {h}h {m}m · Expected completion {at}")),
+            Lang::Ja => ("肥料の完成通知", format!("肥料{bags}袋がそろそろ受け取れます。\n所要時間 {h}時間{m}分 · 完成予定 {at}")),
+            Lang::Ko => ("비료 제작 완료 알림", format!("비료 {bags}포를 수령할 시간입니다.\n소요 시간 {h}시간 {m}분 · 완료 예정 {at}")),
+            Lang::Vi => ("Phân bón đã sẵn sàng", format!("Đã đến lúc thu {bags} túi phân bón.\nThời gian ủ {h} giờ {m} phút · Dự kiến hoàn thành {at}")),
+            Lang::ZhCn => ("配肥完成提醒", format!("预计 {bags} 份肥料已制作完成，记得前往领取！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
         };
         (title.into(), body)
     }
@@ -65,12 +75,20 @@ fn path(config: &AppConfigState) -> PathBuf {
 }
 
 fn read(config: &AppConfigState) -> Result<Option<Timer>, String> {
-    maapetit_storage::read_json_with::<Timer>(&path(config), |s| serde_json::from_str(s))
-        .map(|timer| timer.filter(Timer::valid))
+    // Let a valid new batch replace malformed JSON. Propagate actual I/O errors.
+    maapetit_storage::read_json_with(&path(config), |s| Ok(serde_json::from_str::<Timer>(s).ok()))
+        .map(|timer| timer.flatten().filter(Timer::valid))
 }
 
-pub fn get(config: &AppConfigState) -> Result<Option<Timer>, String> {
+fn active(config: &AppConfigState) -> Result<Option<Timer>, String> {
     Ok(read(config)?.filter(|t| !t.cleared))
+}
+
+pub fn get(config: &AppConfigState) -> Result<Option<TimerView>, String> {
+    Ok(active(config)?.map(|timer| TimerView {
+        timer,
+        host_now: Utc::now().timestamp_millis(),
+    }))
 }
 
 fn write(config: &AppConfigState, timer: &Timer) -> Result<(), String> {
@@ -80,7 +98,7 @@ fn write(config: &AppConfigState, timer: &Timer) -> Result<(), String> {
 
 pub fn clear(config: &AppConfigState, events: &EventBus, id: &str) -> Result<(), String> {
     let lock = WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(mut timer) = get(config)?.filter(|t| t.id == id) {
+    if let Some(mut timer) = active(config)?.filter(|t| t.id == id) {
         timer.cleared = true;
         write(config, &timer)?;
         drop(lock);
@@ -115,7 +133,7 @@ fn start(config: &AppConfigState, event: &FertilizerStart, now: i64) -> Result<b
 // Claim once before any network I/O, including on wake and when notifications are disabled.
 fn claim(config: &AppConfigState, now: i64) -> Result<Option<Timer>, String> {
     let _lock = WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut timer) = get(config)?.filter(|t| !t.handled && now >= t.due_at) else {
+    let Some(mut timer) = active(config)?.filter(|t| !t.handled && now >= t.due_at) else {
         return Ok(None);
     };
     timer.handled = true;
@@ -123,28 +141,25 @@ fn claim(config: &AppConfigState, now: i64) -> Result<Option<Timer>, String> {
     Ok(Some(timer))
 }
 
-fn enabled(snapshot: &Snapshot) -> bool {
-    snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true
-}
-
 fn notify(config: Arc<AppConfigState>, timer: Timer, snapshot: Snapshot) {
-    if !enabled(&snapshot) {
+    if !snapshot.allows_fertilizer_at(timer.due_at) {
         return;
     }
-    let Some(plan) = Plan::capture(&config, &snapshot, None) else {
-        return;
-    };
     let revision = snapshot.fertilizer_reminder_revision();
     let (title, body) = timer.message(snapshot.value["settings"]["language"].as_str());
     let state = Arc::downgrade(&config);
     let current = move |latest: &Snapshot| {
-        enabled(latest)
+        latest.allows_fertilizer_at(timer.due_at)
             && latest.fertilizer_reminder_revision() == revision
             && state
                 .upgrade()
-                .is_some_and(|host| matches!(get(&host), Ok(Some(t)) if t.id == timer.id))
+                .is_some_and(|host| matches!(active(&host), Ok(Some(t)) if t.id == timer.id))
     };
     tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(maapetit_notification::desktop::refresh_enabled).await;
+        let Some(plan) = Plan::capture(&config, &snapshot, None) else {
+            return;
+        };
         AutomaticDelivery::new(plan, Source::FertilizerReady, None)
             .send_text(&config, current, title, body)
             .await;
@@ -164,7 +179,7 @@ fn check_timer(
         }
         *pending = None;
     }
-    let Some(timer) = get(config)?.filter(|t| !t.handled) else {
+    let Some(timer) = active(config)?.filter(|t| !t.handled) else {
         return Ok(None);
     };
     if timer.due_at > now {
@@ -174,8 +189,7 @@ fn check_timer(
     // The main WebView restores the saved ClawBot binding after the host clock starts.
     // Keep the batch unclaimed until that first transaction settles or startup times out.
     if wait_for_desktop
-        && enabled(&snapshot)
-        && super::automatic_targets::allows(super::automatic_targets::notification(&snapshot), None)
+        && snapshot.allows_fertilizer_at(timer.due_at)
         && maapetit_notification::weixin::snapshot().is_ok_and(|view| view["version"] == 0)
     {
         return Ok(Some(now + 500));
@@ -232,6 +246,50 @@ mod tests {
     }
 
     #[test]
+    fn invalid_record_can_be_replaced_and_queries_use_host_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(dir.path(), dir.path());
+        let now = Utc::now().timestamp_millis();
+        assert!(start(&config, &event(now), now).unwrap());
+        std::fs::write(path(&config), b"{invalid").unwrap();
+        assert!(get(&config).unwrap().is_none());
+        let batch = event(now + 1);
+        assert!(start(&config, &batch, now + 1).unwrap());
+        let view = get(&config).unwrap().unwrap();
+        let data = serde_json::to_value(&view).unwrap();
+        assert_eq!(data["id"], batch.id);
+        assert!(data["hostNow"].as_i64().unwrap() >= now);
+        assert_eq!(view.timer.message(Some("zh-Hant")).0, "配肥完成提醒");
+        assert_eq!(view.timer.message(Some("en-GB")).0, "Fertilizer ready");
+        assert_eq!(view.timer.message(None), view.timer.message(Some("system")));
+    }
+
+    #[test]
+    fn re_enabling_after_expiry_cannot_authorize_a_missed_timer() {
+        let settings = |reminder, automatic| {
+            json!({"version":"1.0", "instances":[], "settings":{
+                "exploration":{"AssistFertilizerReminder":reminder},
+                "externalNotification":{"delivery":{"enable":automatic}}
+            }})
+        };
+        for muted in [settings(false, true), settings(true, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+            let bus = EventBus::new(4);
+            let now = Utc::now().timestamp_millis();
+            let started = now - 48_001_000;
+            config.commit(0, muted).unwrap();
+            assert!(start(&config, &event(started), started).unwrap());
+            config.commit(1, settings(true, true)).unwrap();
+            let snapshot = config.snapshot();
+            assert!(!snapshot.allows_fertilizer_at(now - 1000));
+            assert!(snapshot.allows_fertilizer_at(now + 60_000));
+            assert_eq!(check_timer(&config, &bus, &mut None, true).unwrap(), None);
+            assert!(active(&config).unwrap().unwrap().handled);
+        }
+    }
+
+    #[test]
     fn replacement_clear_and_replay_are_ordered_by_click() {
         let dir = tempfile::tempdir().unwrap();
         let config = AppConfigState::open(dir.path(), dir.path());
@@ -248,7 +306,7 @@ mod tests {
         assert!(start(&config, &second, now + 1000).unwrap());
         assert!(!start(&config, &first, now + 1000).unwrap());
         clear(&config, &bus, &first.id).unwrap();
-        assert_eq!(get(&config).unwrap().unwrap().id, second.id);
+        assert_eq!(active(&config).unwrap().unwrap().id, second.id);
         clear(&config, &bus, &second.id).unwrap();
         assert!(!start(&config, &second, now + 1000).unwrap());
         assert!(get(&config).unwrap().is_none());
@@ -317,7 +375,7 @@ mod tests {
             .unwrap()
             .unwrap();
         config.commit(rev, settings(true)).unwrap();
-        assert!(get(&config).unwrap().unwrap().handled);
+        assert!(active(&config).unwrap().unwrap().handled);
         assert!(claim(&config, Utc::now().timestamp_millis())
             .unwrap()
             .is_none());

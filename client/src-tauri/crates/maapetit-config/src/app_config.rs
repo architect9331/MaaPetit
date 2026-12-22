@@ -102,6 +102,10 @@ impl Snapshot {
         self.notification.fertilizer
     }
 
+    pub fn allows_fertilizer_at(&self, due_at: i64) -> bool {
+        self.notification.allows_fertilizer_at(&self.value, due_at)
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }

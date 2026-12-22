@@ -164,7 +164,7 @@ pub async fn update_cuisine_record(
 #[tauri::command]
 pub fn get_fertilizer_timer(
     config: State<'_, Arc<AppConfigState>>,
-) -> Result<Option<maapetit_app::fertilizer::Timer>, String> {
+) -> Result<Option<maapetit_app::fertilizer::TimerView>, String> {
     maapetit_app::fertilizer::get(&config)
 }
 

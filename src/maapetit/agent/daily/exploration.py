@@ -1339,17 +1339,19 @@ class Exploration(Runtime):
                     _reset_jump_prompt_missing_streak()
                     continue
 
+                capture_started = wall_time.monotonic()
                 frame = self._capture_assist()
                 # The rhythm session clock: the clock of the game audio blocks, at 0.1 ms or
                 # better (``time.monotonic`` moves in 15.6 ms steps on Windows).
                 frame_ts = wall_time.perf_counter()
-                if fertilizer and "fertilizer" in due:
+                if fertilizer and ("fertilizer" in due or fertilizer.sampler is not None):
                     if frame is None or not foreground or not adapter.foreground():
                         fertilizer.reset()
                     else:
-                        fertilizer.observe(frame)
+                        fertilizer.observe(frame, capture_started)
                     schedule.intervals["fertilizer"] = fertilizer.interval
-                    schedule.checked("fertilizer", wall_time.monotonic())
+                    if "fertilizer" in due:
+                        schedule.checked("fertilizer", wall_time.monotonic())
                 if frame is None:
                     # A failed capture skips auto_jump's prompt evaluation for this tick (if
                     # it is due at all), so clear the missing-prompt streak here regardless of

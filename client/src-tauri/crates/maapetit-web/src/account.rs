@@ -134,7 +134,7 @@ pub(super) struct FishingStatsQuery {
 
 pub(super) async fn get_fertilizer_timer(
     State(state): State<WebState>,
-) -> Result<Json<Option<maapetit_app::fertilizer::Timer>>, (StatusCode, String)> {
+) -> Result<Json<Option<maapetit_app::fertilizer::TimerView>>, (StatusCode, String)> {
     maapetit_app::fertilizer::get(&state.app_config)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))

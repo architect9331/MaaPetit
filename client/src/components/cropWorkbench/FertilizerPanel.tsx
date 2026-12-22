@@ -46,6 +46,7 @@ interface FertilizerTimer {
   minutes: number;
   startedAt: number;
   dueAt: number;
+  hostNow: number;
   handled: boolean;
 }
 
@@ -62,12 +63,15 @@ function FertilizerTimerCard({ onClose, onOpenAssist }: {
   const [confirmId, setConfirmId] = useState<string>();
   const [failed, setFailed] = useState(false);
   const request = useRef(0);
+  const hostOffset = useRef(0);
   const refresh = useCallback(async () => {
     const seq = ++request.current;
     try {
       const next = await query<FertilizerTimer | null>('get_fertilizer_timer', '/fertilizer-timer');
       if (seq !== request.current) return;
-      setNow(Date.now());
+      const localNow = Date.now();
+      hostOffset.current = next ? next.hostNow - localNow : 0;
+      setNow(next?.hostNow ?? localNow);
       setTimer(next);
       setFailed(false);
     } catch {
@@ -86,12 +90,21 @@ function FertilizerTimerCard({ onClose, onOpenAssist }: {
     };
   }, [refresh]);
 
-  const finished = timer && (timer.handled || timer.dueAt <= now);
+  // Only the host can turn cancellation into a one-click clear, even when the
+  // browser's clock is fast or the host is still restoring notification channels.
+  const finished = timer?.handled;
   useEffect(() => {
     if (!timer || finished) return;
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    const tick = window.setInterval(() => {
+      const current = Date.now() + hostOffset.current;
+      setNow(current);
+      if (current >= timer.dueAt) {
+        window.clearInterval(tick);
+        void refresh();
+      }
+    }, 1000);
     return () => window.clearInterval(tick);
-  }, [timer, finished]);
+  }, [timer, finished, refresh]);
 
   const clear = async (id: string) => {
     setConfirmId(undefined);
@@ -154,7 +167,7 @@ function FertilizerTimerCard({ onClose, onOpenAssist }: {
           </div>
           {progress}%
         </div>}
-        <ConfirmDialog open={timer.id === confirmId} title={label('cancel')} message={label('confirm')}
+        <ConfirmDialog open={!finished && timer.id === confirmId} title={label('cancel')} message={label('confirm')}
           confirmText={label('cancel')} cancelText={label('keep')} destructive confirmOnEnter={false}
           onConfirm={() => void clear(timer.id)} onCancel={() => setConfirmId(undefined)} />
       </>}
