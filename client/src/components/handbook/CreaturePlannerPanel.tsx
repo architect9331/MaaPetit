@@ -203,8 +203,8 @@ export function CreaturePlannerPanel({
   );
 
   const livePinnedPlans = useMemo(
-    () => pinnedPlans.map((plan) => refreshPlanOwnedStats(plan, owned, targetIds.length > 0 ? targetIds : undefined)),
-    [pinnedPlans, owned, targetIds],
+    () => pinnedPlans.map((plan) => refreshPlanOwnedStats(plan, owned, matchedTargetIds)),
+    [pinnedPlans, owned, matchedTargetIds],
   );
   const pinnedIdSet = useMemo(() => new Set(livePinnedPlans.map((plan) => plan.id)), [livePinnedPlans]);
   const comparison = useMemo(() => comparePlans(livePinnedPlans), [livePinnedPlans]);
@@ -503,7 +503,7 @@ export function CreaturePlannerPanel({
                     >
                       <dt className="text-text-secondary">{t('handbook.compareMetricTargets')}</dt>
                       <dd className="mt-0.5 font-semibold text-text-primary">
-                        {plan.coveredTargetIds.length}/{Math.max(selectedTargets.length, plan.coveredTargetIds.length)}
+                        {plan.coveredTargetIds.length}/{Math.max(matchedTargetIds.length, plan.coveredTargetIds.length)}
                       </dd>
                     </div>
                     <div
