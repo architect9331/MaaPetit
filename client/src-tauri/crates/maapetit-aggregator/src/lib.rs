@@ -118,7 +118,10 @@ impl AggregatorSource {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ShopQuery {
-    Products,
+    Products {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        filters: BTreeMap<String, String>,
+    },
     Sellers { name: String, offset: u32 },
 }
 
@@ -312,7 +315,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 AggregatorEndpoint::ShopHot | AggregatorEndpoint::ShopItemCatalog
             ) {
                 20
-            } else if matches!(r.shop, Some(ShopQuery::Products))
+            } else if matches!(r.shop, Some(ShopQuery::Products { .. }))
                 || (source == AggregatorSource::Cn && e == AggregatorEndpoint::VegetablePrices)
             {
                 100
@@ -347,7 +350,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         );
         q.insert(
             "limit".into(),
-            if habitat && matches!(r.shop, Some(ShopQuery::Products)) {
+            if habitat && matches!(r.shop, Some(ShopQuery::Products { .. })) {
                 "100".into()
             } else if habitat {
                 "50".into()
@@ -397,8 +400,16 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
             return Err(AggregatorError::invalid("Expected CN shop request"));
         }
         match shop {
-            ShopQuery::Products => {
+            ShopQuery::Products { filters } => {
                 q.insert("groupBy".into(), "item".into());
+                for (key, value) in filters {
+                    if !matches!(key.as_str(), "cat" | "sub" | "type" | "color" | "material" | "style" | "quality")
+                        || value.trim().is_empty() || value.chars().count() > 64
+                    {
+                        return Err(AggregatorError::invalid("Invalid shop filter"));
+                    }
+                    q.insert(key.clone(), value.trim().into());
+                }
             }
             ShopQuery::Sellers { name, offset } => {
                 let name = name.trim();

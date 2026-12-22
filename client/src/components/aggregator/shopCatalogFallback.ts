@@ -24,3 +24,8 @@ export function fillShopCatalogTags(item: AggregatorItem): AggregatorItem {
   if (!meta.quality && quality) patch.catalog_quality = quality;
   return Object.keys(patch).length ? { ...item, ...patch } : item;
 }
+
+// The grouped endpoint only includes tags for the current batch. Use the bundled
+// catalog to offer and prune choices without fetching every seller preview.
+export const shopCatalogItems = Object.keys(catalog).map(item_name =>
+  fillShopCatalogTags({ id: item_name, item_name }));

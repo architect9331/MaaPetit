@@ -1636,7 +1636,7 @@ fn switching_shop_regions_reuses_each_regions_cache() {
                 .fetch(AggregatorFetchRequest {
                     endpoint: AggregatorEndpoint::ShopItems,
                     source: Some(source),
-                    shop: (source == Cn).then_some(ShopQuery::Products),
+                    shop: (source == Cn).then_some(ShopQuery::Products { filters: Default::default() }),
                     limit: Some(if source == Cn { 100 } else { 1000 }),
                     ..Default::default()
                 })
@@ -1958,11 +1958,17 @@ fn shop_products_and_sellers_share_reset_and_invalidation_but_not_cached_pages()
     let mut r = request(AggregatorEndpoint::ShopItems);
     let raw = normalize(&r).unwrap();
     r.limit = Some(1000);
-    r.shop = Some(ShopQuery::Products);
+    r.shop = Some(ShopQuery::Products { filters: Default::default() });
     let products = normalize(&r).unwrap();
     assert_eq!(products.query["groupBy"], "item");
     assert_eq!(products.query["limit"], "100");
     assert_ne!(raw.key, products.key);
+    r.shop = Some(ShopQuery::Products { filters: [("cat".into(), "家具".into())].into() });
+    let filtered = normalize(&r).unwrap();
+    assert_eq!(filtered.query["cat"], "家具");
+    assert_ne!(filtered.key, products.key);
+    r.shop = Some(ShopQuery::Products { filters: [("limit".into(), "500".into())].into() });
+    assert!(normalize(&r).is_err());
     r.shop = Some(ShopQuery::Sellers { name: "灌木围栏".into(), offset: 12 });
     r.limit = Some(20);
     let sellers = normalize(&r).unwrap();

@@ -31,6 +31,7 @@ import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import type { TabRailItem } from './ui/TabRail';
 import { catalogAttributeLabel, catalogTagLabel, marketItemName } from './aggregator/aggregatorLocale';
+import { shopCatalogItems } from './aggregator/shopCatalogFallback';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import {
   clearShopFilterGroup,
@@ -302,14 +303,14 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); setPage(1); }, 350);
     return cancelSearchDebounce;
   }, [search, debounced]);
-  const { query, feed, aggregateAllPages, localSearchActive, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
+  const { query, feed, localFilters, aggregateAllPages, localSearchActive, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
     source: aggregatorSource, channel, page, limit, language: i18n.language, search: debounced,
     exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
-    serverSearchFallback, fullShop: shopFilterOpen || hasShopFilters || selectedOrder !== 'recent',
+    serverSearchFallback, filters: shopFilters, fullShop: selectedOrder !== 'recent',
     habitat, flower,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
-  const shopScopeKey = `${aggregatorSource}|${channel}|${debounced}|${habitat ? '1' : '0'}`;
+  const shopScopeKey = JSON.stringify([aggregatorSource, channel, debounced, habitat, shopFilters]);
   const [shopSnapshot, setShopSnapshot] = useState<{
     scopeKey: string;
     response: AggregatorFetchResponse<AggregatorListData> | null;
@@ -343,7 +344,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const { isProductCatalog, baseItems, items, listings, total, totalPages, page: effectivePage } = useMemo(
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
-      shopFilters: useShopCatalog ? shopFilters : undefined,
+      shopFilters: useShopCatalog ? localFilters : undefined,
       localOrder,
       cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
       page,
@@ -352,7 +353,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       now: windowStart,
       language: i18n.language,
     }),
-    [channel, displayResponse, clientSearch, useShopCatalog, shopFilters, localOrder, sortCrop, ascending, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -371,12 +372,12 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         : { scopeKey: shopScopeKey, response: null, items: [], aggregated: false }));
     }
   }, [channel, shopScopeKey, response, baseItems, feed.aggregated]);
-  const facetSourceItems = useShopCatalog
-    ? (response ? baseItems : shopSnapshot.scopeKey === shopScopeKey ? shopSnapshot.items : [])
-    : [];
-  const pruneSourceItems = useShopCatalog && response
-    ? baseItems
-    : [];
+  const facetSourceItems = useMemo(() => {
+    if (!useShopCatalog) return [];
+    const loaded = response ? baseItems : shopSnapshot.scopeKey === shopScopeKey ? shopSnapshot.items : [];
+    if (!market.groupedProducts) return loaded;
+    return loaded.concat(shopCatalogItems);
+  }, [useShopCatalog, market, response, baseItems, shopSnapshot, shopScopeKey]);
   const shopFacets = useMemo(
     () => (useShopCatalog
       ? collectAggregatorShopFacets(facetSourceItems, shopFilters, {
@@ -391,15 +392,15 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const toggleShopFilter = (group: ShopFilterGroupKey, value: string) => {
     const normalized = value.trim();
     if (!normalized) return;
-    setShopFilters(current => toggleShopFilterValue(current, group, normalized, pruneSourceItems));
+    setShopFilters(current => toggleShopFilterValue(current, group, normalized, facetSourceItems));
     setPage(1);
   };
   const clearShopGroup = (group: ShopFilterGroupKey) => {
-    setShopFilters(current => clearShopFilterGroup(current, group, pruneSourceItems));
+    setShopFilters(current => clearShopFilterGroup(current, group, facetSourceItems));
     setPage(1);
   };
   const removeShopChip = (group: ShopFilterGroupKey, value: string) => {
-    setShopFilters(current => removeShopFilterChip(current, group, value, pruneSourceItems));
+    setShopFilters(current => removeShopFilterChip(current, group, value, facetSourceItems));
     setPage(1);
   };
   const clearShopFiltersOnly = () => {

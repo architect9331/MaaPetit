@@ -85,6 +85,11 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     if (source !== 'cn' || e !== 'shop_items') throw new Error('Expected CN shop request');
     if (r.shop.kind === 'products') {
       query.groupBy = 'item';
+      for (const [key, value] of Object.entries(r.shop.filters ?? {})) {
+        if (!['cat', 'sub', 'type', 'color', 'material', 'style', 'quality'].includes(key)
+          || !value.trim() || Array.from(value).length > 64) throw new Error('Invalid shop filter');
+        query[key] = value.trim();
+      }
     } else {
       const { name, offset } = r.shop;
       if (habitat || !name.trim() || Array.from(name.trim()).length > 64 || !Number.isInteger(offset) || offset < 0 || offset > 0xffffffff) {

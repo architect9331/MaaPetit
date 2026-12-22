@@ -483,3 +483,13 @@ describe("CN Glenn's Goods catalog recovery", () => {
     });
   });
 });
+
+it('pushes single values to CN and keeps OR groups local within that scope', async () => {
+  const { planShopFilters } = await import('../src/components/aggregator/useMarketFeed');
+  const filters = { ...EMPTY_SHOP_FILTERS, categories: ['家具'], colors: ['蓝色', '白色'], materials: ['木制'] };
+  const plan = planShopFilters(filters);
+  expect(plan.remote).toEqual({ cat: '家具', material: '木制' });
+  expect(plan.local).toEqual({ ...EMPTY_SHOP_FILTERS, colors: filters.colors });
+  expect(plan.multi).toBe(true);
+  expect(planShopFilters({ ...filters, colors: ['白色'] }).multi).toBe(false);
+});
