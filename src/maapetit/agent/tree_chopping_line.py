@@ -15,7 +15,6 @@ rest of the tree-chopping vision. Screen `y` grows downward; "ahead" is up the s
 from __future__ import annotations
 
 import math
-import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -25,6 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 from maapetit.agent import video_annotations
+from maapetit.agent.frame_cache import FrameCache, freeze_masks
 from maapetit.agent.img_types import Frame, MaskBool
 
 from .tree_chopping_vision import (
@@ -450,7 +450,7 @@ class _LineScene:
         return _observe_line_route(*self.masks, self.light, tile_line=self.tile_line, tile_mask=self.tile_mask)
 
 
-_LINE_CACHE: list[tuple[object, _LineScene]] = []
+_LINE_CACHE = FrameCache[_LineScene](capacity=4)
 _ai_segmenter: Any | None = None
 _ai_tile_segmenter: Any | None = None
 
@@ -462,6 +462,7 @@ def set_line_segmenter(segmenter: Any | None) -> None:
     """
     global _ai_segmenter
     _ai_segmenter = segmenter
+    _LINE_CACHE.clear()
 
 
 def set_tile_segmenter(segmenter: Any | None) -> None:
@@ -471,6 +472,7 @@ def set_tile_segmenter(segmenter: Any | None) -> None:
     """
     global _ai_tile_segmenter
     _ai_tile_segmenter = segmenter
+    _LINE_CACHE.clear()
 
 
 def _filter_line_components(mask: Frame) -> Frame:
@@ -513,14 +515,14 @@ def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
     tile_seg = _ai_tile_segmenter
     seg_tag = 0 if seg is None else id(seg)
     tile_seg_tag = 0 if tile_seg is None else id(tile_seg)
-    try:
-        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), eff_light, seg_tag, tile_seg_tag)
-    except Exception:
-        key = None
-    if key is not None:
-        for cached_key, cached in _LINE_CACHE:
-            if cached_key == key:
-                return cached
+    return _LINE_CACHE.get_or_compute(
+        frame,
+        (eff_light, seg_tag, tile_seg_tag),
+        lambda: _build_line_scene(frame, eff_light, seg, tile_seg),
+    )
+
+
+def _build_line_scene(frame: Frame, eff_light: LineLight, seg: Any | None, tile_seg: Any | None) -> _LineScene:
     tile_line: Frame | None = None
     if seg is not None:
         masks, tile_line = _segment_line_route_with_ai(frame, eff_light, seg)
@@ -531,17 +533,8 @@ def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
         tile_res = tile_seg.segment(frame)
         if tile_res is not None:
             tile_mask = tile_res.tile_mask.copy()
-    for m in (
-        *masks,
-        *(() if tile_line is None else (tile_line,)),
-        *(() if tile_mask is None else (tile_mask,)),
-    ):
-        m.flags.writeable = False
-    out = _LineScene(masks, eff_light, tile_line, tile_mask)
-    if key is not None:
-        _LINE_CACHE.insert(0, (key, out))
-        del _LINE_CACHE[4:]
-    return out
+    freeze_masks(*masks, tile_line, tile_mask)
+    return _LineScene(masks, eff_light, tile_line, tile_mask)
 
 
 def detect_route_line(frame: Frame) -> Frame:
