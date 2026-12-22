@@ -638,6 +638,85 @@ def test_uses_faster_exhaustion_check_without_a_fourth_swing():
     assert c.adapter._down.call_count == 1
 
 
+def test_map_wait_skips_the_notification_that_covers_the_player():
+    c = fake_controller()
+    hidden = scene()
+    hidden[147:253, 905:1250] = (218, 230, 235)
+    hidden[172:221, 934:1180] = 32
+    clear = scene()
+    c.rt.capture.side_effect = [hidden] * 12 + [clear, clear]
+    with patch.object(action, "map_open", return_value=True), patch.object(
+        action, "player", return_value=Point(992, 240)
+    ) as locate:
+        assert c._wait_map(True) is clear
+    assert locate.call_count == 2
+    c.adapter._down.assert_not_called()
+    c.rt.swipe.assert_not_called()
+
+
+def test_notice_after_a_survey_drag_is_never_stitched():
+    c = fake_controller()
+    c.drag = MagicMock()
+    covered = scene()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = covered
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "Atlas") as atlas:
+        with pytest.raises(OrchardError, match="通知"):
+            c.scan(scene())
+    c.drag.assert_called_once()
+    atlas.return_value.add.assert_not_called()
+
+
+def test_notice_on_a_recovered_view_waits_for_clear_map():
+    c = fake_controller()
+    hidden = scene()
+    hidden[118:130, 615:666] = 0
+    clear = scene()
+    covered = clear.copy()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = hidden
+    c.close_map, c.hud = MagicMock(), MagicMock()
+    c._wait_map = MagicMock(side_effect=[hidden, hidden, clear])
+    c._short_pan = MagicMock(return_value=None)
+    with patch.object(action, "map_open", return_value=True), patch.object(
+            action, "locate_player_on_map_4way", return_value={"found": True, "frame": covered}):
+        assert c.map_frame() is clear
+
+
+def test_persistent_notice_never_triggers_a_map_drag_or_toggle():
+    c = fake_controller()
+    covered = scene()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = covered
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "player") as locate:
+        with pytest.raises(OrchardError, match="通知"):
+            c._wait_map(True)
+    locate.assert_not_called()
+    c.adapter._down.assert_not_called()
+    c.rt.swipe.assert_not_called()
+
+
+def test_cancel_while_waiting_for_map_notice():
+    c = fake_controller()
+    frame = scene()
+    frame[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = frame
+    c.guard = MagicMock(side_effect=[None, TaskStopped("stop")])
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "player") as locate:
+        with pytest.raises(TaskStopped):
+            c._wait_map(True)
+    locate.assert_not_called()
+    c.adapter._down.assert_not_called()
+
+
+def test_light_terrain_and_small_labels_are_not_map_notices():
+    frame = scene()
+    frame[140:270, 830:989] = (215, 235, 242)
+    frame[170:186, 1000:1120] = 242
+    assert not action.map_notice_visible(frame)
+    assert not action.map_notice_visible(np.full_like(frame, 236))
+
+
 def test_waits_for_a_stable_marker_after_open():
     c = fake_controller()
     c.rt.capture_vertical_scale = 1.

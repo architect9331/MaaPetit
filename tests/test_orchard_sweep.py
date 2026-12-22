@@ -18,7 +18,7 @@ from tests.test_orchard_map import scene
 
 
 def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, stops=None,
-              keep_rear_prompt=False, uid="123456789"):
+              keep_rear_prompt=False, uid="123456789", resume_drop=None):
     """模拟定位和屏幕观测。正式控制器规划、分配次数、决策及保存结果。"""
     monkeypatch.setattr(acct, "STATE_PATH", folder/"account.json")
     monkeypatch.setattr(action, "ensure_axe_equipped", lambda *a: True)
@@ -28,7 +28,7 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     canvas = np.full((OY+440, OX+800, 3), (21, 147, 65), np.uint8)
     monkeypatch.setattr(Selection, "load", lambda s, d: (frame, canvas))
     points = [Point(650, 175+i*36) for i in range(len(observations))]
-    at = Point(638, 190)
+    at = resume_drop or Point(638, 190)
     c = fake_controller()
     c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|")
     c.folder = folder
@@ -41,7 +41,7 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     cuts = []
     behind = set(rear)
     stamina = start_energy
-    visible = None
+    visible = "热木" if resume_drop is not None else None
     def swing(attempt, image):
         nonlocal stamina, visible
         i = points.index(attempt.tree.center)
@@ -58,6 +58,8 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
         if stops:
             stops(len(cuts))
         if goal not in [p.tree_foot() for p in points]:
+            if resume_drop is not None and goal.distance(resume_drop) > 4:
+                visible = None
             at = goal
         for i in list(behind):
             if at.distance(Point(662, 190+i*36)) < 2:
@@ -120,6 +122,53 @@ def test_receipt_with_persistent_prompt_survives_restart_without_another_swing(t
     assert not resumed.book.confirmed  # 复查的散落物不能再记到原树。
     again, cuts, done = run_field(tmp_path, monkeypatch, observations, rear=[0])
     assert not cuts and done and not again.book.total
+
+
+@pytest.mark.parametrize(("resume_drop", "expected"), [
+    (Point(661, 201.5), {"热木": 1}),
+    (Point(680, 201.5), {}),
+    (Point(639, 201.5), {}),
+])
+def test_resume_handles_a_visible_drop_before_leaving_the_back_of_the_pending_tree(
+        tmp_path, monkeypatch, resume_drop, expected):
+    cases = [(1, None)]
+    _, first_cuts, done = run_field(tmp_path, monkeypatch, cases, rear=[0], keep_rear_prompt=True)
+    assert first_cuts == [0] and not done
+
+    resumed, cuts, done = run_field(tmp_path, monkeypatch, cases, resume_drop=resume_drop)
+    assert done and not cuts and not resumed.book.attempts
+    assert resumed.book.snapshot()["unassigned"] == expected
+
+
+@pytest.mark.parametrize(("landing", "allow"), [
+    (Point(1026, 502.5), True),
+    (Point(1026.27, 503.88), True),
+    (Point(1026.27, 504.5), False),
+    (Point(1029.1, 501), False),
+    (Point(1028.9, 501), True),
+    (Point(1024.3, 503.9), False),
+    (Point(1026, 478), False),
+])
+def test_resume_tolerates_half_a_cell_only_at_a_planned_pickup_spot(landing, allow):
+    t = Tree("T03", Point(1015, 476), 1, 40.)
+    grid = np.ones((260, 370), np.uint8)
+    route = Route([t], {t.name}, heading=1, interval=160, grid=grid, floor=grid.copy())
+    assert route.can_resume_pickup(t, landing) == allow
+    route.last = t
+    assert not route.near_target(t, landing)
+    route.last = None
+    x, y = cell(landing)
+    grid[y, x] = 0
+    assert not route.can_resume_pickup(t, landing)
+
+
+def test_return_must_not_resume_by_a_neighbour_or_outside_the_selection():
+    t = Tree("T01", Point(650, 175), 1, 40.)
+    other = Tree("T02", Point(669, 175), 1, 40.)
+    g = np.ones((200, 320), np.uint8)
+    route = Route([t, other], {"T01", "T02"}, heading=1, interval=160, grid=g, floor=g)
+    assert not route.can_resume_pickup(t, Point(656, 190))
+    assert not route.can_resume_pickup(Tree("T03", Point(690, 175), 1, 40.), Point(702, 190))
 
 
 def test_return_pass_recovers_drops_without_crediting_a_previous_tree(tmp_path, monkeypatch):
@@ -256,6 +305,39 @@ def test_check_the_front_strip_when_no_prompt_is_visible_behind(immediate):
     c.ledger.checked.assert_called_once()
 
 
+@pytest.mark.parametrize("immediate,drop", [(True, True), (False, True), (True, False)])
+def test_blocked_rear_checks_accessible_side_without_crediting_old_drops(immediate, drop):
+    c = fake_controller()
+    tree = Tree("A", Point(650, 205), -1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (26, 128, 48), np.uint8),
+                   Selection("test", [tree.center], []))
+    x, _ = cell(tree.foot())
+    g[:, :x] = f[:, :x] = 0
+    route = Route([tree], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    attempt = c.book.begin(tree, tree.stand())
+    attempt.reserved, attempt.levels = 3, (9, 6)
+    here = Point(668, 216)
+
+    def travel(steps, goal):
+        nonlocal here
+        assert goal.x > tree.center.x and steps and all(not s.dx and not s.dy for s in steps)
+        here = goal
+        return here
+
+    c.ledger = MagicMock()
+    c.hud = MagicMock(return_value=scene())
+    c.prompt = lambda frame: drop and here.y >= 229 and not c.collect.called
+    c.collect = MagicMock(return_value=1)
+    result = c.check_other_side(tree, here, route, travel, immediate=attempt if immediate else None)
+    assert result == here and here.y >= 229
+    if drop:
+        c.collect.assert_called_once_with(c.hud.return_value, attempt if immediate else None, recovery=True)
+    else:
+        c.collect.assert_not_called()
+    c.ledger.checked.assert_not_called()
+    c.ledger.defer.assert_called_once_with(tree)
+
+
 def test_no_extra_pickup_step_towards_unknown_ground_or_another_trunk():
     a = Tree("A", Point(650, 205), -1, 40.)
     b = Tree("B", Point(657, 223), 1, 40.)
@@ -270,6 +352,90 @@ def test_no_extra_pickup_step_towards_unknown_ground_or_another_trunk():
         move = MagicMock()
         assert route.front_pickup(a, a.stand(), move) is None
         move.assert_not_called()
+
+
+@pytest.mark.parametrize("visible", [True, False])
+def test_pickup_just_outside_receipt_radius_is_never_credited_to_a_tree(visible):
+    c = fake_controller()
+    t = Tree("T03", Point(1015, 476), 1, 40.)
+    g, f = terrain(np.full((OY+570, OX+1110, 3), (30, 110, 30), np.uint8),
+                   Selection("test", [t.center], []))
+    route = Route([t], {t.name}, heading=1, interval=160, grid=g, floor=f)
+    attempt = c.book.begin(t, t.stand())
+    attempt.reserved, attempt.levels = 3, (9, 6)
+    c.hud = MagicMock(return_value=scene())
+    c.ledger = MagicMock()
+    landed = Point(1026, 502.5)
+    move = MagicMock(return_value=landed)
+    c.prompt = lambda frame: visible and move.called and not c.collect.called
+    c.collect = MagicMock(return_value=1)
+    here = c.check_other_side(t, Point(1026.5, 486.5), route, move, immediate=attempt)
+    assert here == landed and move.call_count == 1
+    assert not route.near_target(route.last, landed)
+    if visible:
+        c.collect.assert_called_once_with(c.hud.return_value, None, recovery=True)
+        c.ledger.checked.assert_called_once()
+    else:
+        c.collect.assert_not_called()
+        c.ledger.checked.assert_not_called()
+        c.ledger.defer.assert_called_once_with(t)
+
+
+def test_front_pickup_can_round_the_trunk_without_cutting_its_corner():
+    tree = Tree("A", Point(1051, 413), -1, 40.)
+    start = Point(1060., 421.5)
+    grid, floor = terrain(np.full((OY+500, OX+1100, 3), (30, 110, 30), np.uint8),
+                          Selection("test", [tree.center], []))
+    route = Route([tree], {"A"}, heading=1, interval=160, grid=grid, floor=floor)
+    route.last = tree
+    move = MagicMock(side_effect=lambda steps, goal: goal)
+    result = route.front_pickup(tree, start, move)
+    assert result and result.y > tree.foot().y and route.near_target(tree, result)
+    move.assert_called_once()
+
+
+def test_short_but_verified_return_preserves_the_tree_and_only_collects_loose_wood():
+    c = fake_controller()
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    c.hud = MagicMock(return_value=scene())
+    c.ledger = MagicMock()
+    c.collect = MagicMock(return_value=1)
+    landed = Point(659, 223.5)
+    move = MagicMock(side_effect=[landed, Point(659, 224)])
+    c.prompt = lambda frame: move.called and not c.collect.called
+    result = c.check_other_side(t, Point(662, 221.5), route, move)
+    assert result == Point(659, 224)
+    assert move.call_count == 2 and move.call_args.args == ((), landed)
+    c.collect.assert_called_once_with(c.hud.return_value, recovery=True)
+    c.ledger.defer.assert_called_once_with(t)
+    c.ledger.checked.assert_not_called()
+    c.adapter._down.assert_not_called()
+
+
+@pytest.mark.parametrize(("immediate", "observation", "checks"), [
+    (True, Point(659, 223.5), 1),
+    (False, Point(662, 221.5), 1),
+    (False, Point(659, 223.5), 2),
+])
+def test_unverified_short_return_cannot_clear_or_credit_the_tree(immediate, observation, checks):
+    c = fake_controller()
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    c.hud = MagicMock(return_value=scene())
+    c.ledger = MagicMock()
+    c.prompt = MagicMock(return_value=False)
+    c.collect = MagicMock()
+    attempt = c.book.begin(t, t.stand()) if immediate else None
+    move = MagicMock(side_effect=[observation, Point(654, 211)])
+    with pytest.raises(RouteBlocked, match="偏离站位"):
+        c.check_other_side(t, Point(662, 221.5), route, move, immediate=attempt)
+    assert move.call_count == checks
+    c.collect.assert_not_called()
+    c.ledger.checked.assert_not_called()
+    c.adapter._down.assert_not_called()
 
 
 def test_drift_during_front_pickup_leaves_the_return_pending():
