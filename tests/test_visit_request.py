@@ -1,0 +1,473 @@
+"""Offline tests for the pond auto-fishing whitelisted planet-visit approval feature."""
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from maapetit.agent.action import inland_lake_fishing as ilf
+from maapetit.agent.action.inland import overlays as ov
+from maapetit.agent import fishing_shared as fs
+from maapetit.agent.stamina import StaminaReady
+from maapetit.agent.visit_request import (
+    VisitRequest,
+    detect_visit_request,
+    has_visit_whitelist,
+    match_visit_whitelist,
+    normalize_visit_nickname,
+    parse_visit_whitelist,
+    poll_visit_request,
+)
+
+
+def _request_frame(width: int = 1280, height: int = 720) -> np.ndarray:
+    """Synthetic 1280x720 frame reproducing the measured cream capsule and buttons."""
+    frame = np.full((height, width, 3), (90, 140, 80), dtype=np.uint8)
+    sx, sy = width / 1280.0, height / 720.0
+    left = int(round(873 * sx))
+    right = int(round(1277 * sx))
+    top = int(round(147 * sy))
+    bottom = int(round(253 * sy))
+    cv2.rectangle(frame, (left, top), (right, bottom), (214, 233, 232), -1)
+    radius_x = max(3, int(round(30 * sx)))
+    radius_y = max(3, int(round(30 * sy)))
+    cv2.ellipse(
+        frame, (int(round(1163 * sx)), int(round(200 * sy))), (radius_x, radius_y),
+        0, 0, 360, (184, 175, 163), -1,
+    )
+    cv2.ellipse(
+        frame, (int(round(1237 * sx)), int(round(200 * sy))), (radius_x, radius_y),
+        0, 0, 360, (92, 192, 226), -1,
+    )
+    return frame
+
+
+def _clean_frame() -> np.ndarray:
+    return np.full((720, 1280, 3), (90, 140, 80), dtype=np.uint8)
+
+
+class VisitRequestDetectionTests(unittest.TestCase):
+    def test_detects_buttons_and_nickname_box(self) -> None:
+        frame = _request_frame()
+        request = detect_visit_request(frame)
+        self.assertIsNotNone(request)
+        assert request is not None
+        self.assertLessEqual(abs(request.accept_point[0] - 1237), 3)
+        self.assertLessEqual(abs(request.accept_point[1] - 200), 3)
+        self.assertLessEqual(abs(request.decline_point[0] - 1163), 3)
+        self.assertLessEqual(abs(request.decline_point[1] - 200), 3)
+        x, y, w, h = request.nickname_box
+        self.assertGreater(w, 30)
+        self.assertGreater(h, 5)
+        self.assertTrue(0 <= x < 1280 and 0 <= y < 720)
+
+    def test_no_popup_or_blank_frame_returns_none(self) -> None:
+        self.assertIsNone(detect_visit_request(_clean_frame()))
+        self.assertIsNone(detect_visit_request(np.zeros((720, 1280, 3), dtype=np.uint8)))
+        self.assertIsNone(detect_visit_request(np.zeros((40, 40, 3), dtype=np.uint8)))
+
+    def test_incoming_friend_call_is_not_a_visit_request(self) -> None:
+        frame = np.full((720, 1280, 3), (100, 90, 40), dtype=np.uint8)
+        frame[120:202, 884:1237] = (232, 240, 246)
+        cv2.circle(frame, (1146, 160), 18, (60, 68, 232), -1)
+        cv2.circle(frame, (1204, 160), 18, (60, 196, 120), -1)
+        self.assertIsNone(detect_visit_request(frame))
+
+    def test_ultrawide_normalized_capsule_is_still_detected(self) -> None:
+        # On ultrawide the normalized frame squeezes the right-anchored capsule horizontally.
+        frame = _clean_frame()
+        cv2.rectangle(frame, (975, 163), (1278, 266), (214, 233, 232), -1)
+        cv2.ellipse(frame, (1191, 214), (22, 29), 0, 0, 360, (184, 175, 163), -1)
+        cv2.ellipse(frame, (1247, 214), (22, 29), 0, 0, 360, (92, 192, 226), -1)
+        request = detect_visit_request(frame)
+        self.assertIsNotNone(request)
+        assert request is not None
+        self.assertGreater(request.accept_point[0], 1200)
+        self.assertLess(request.capsule_box[2], 404)
+
+
+class VisitWhitelistTests(unittest.TestCase):
+    def test_parse_separators_dedup_and_normalize(self) -> None:
+        parsed = parse_visit_whitelist("米诺; ELCAMX；米诺;； alice ;  bob")
+        self.assertEqual(parsed, ("米诺", "elcamx", "alice", "bob"))
+        self.assertEqual(parse_visit_whitelist(""), ())
+        self.assertEqual(parse_visit_whitelist(None), ())
+
+    def test_only_semicolons_split_nicknames(self) -> None:
+        self.assertEqual(parse_visit_whitelist("   "), ())
+        self.assertEqual(parse_visit_whitelist(" ; ； "), ())
+        self.assertEqual(parse_visit_whitelist("米诺,ELCAMX Alice"), ("米诺,elcamxalice",))
+        self.assertEqual(parse_visit_whitelist("米诺、ELCAMX"), ("米诺、elcamx",))
+
+    def test_has_whitelist_ignores_separators_only(self) -> None:
+        self.assertFalse(has_visit_whitelist(""))
+        self.assertFalse(has_visit_whitelist(" ; ； "))
+        self.assertTrue(has_visit_whitelist("米诺;ELCAMX"))
+        self.assertTrue(has_visit_whitelist(" ; 米诺 "))
+
+    def test_exact_match_only_and_empty_warns_never_approves(self) -> None:
+        self.assertTrue(match_visit_whitelist("米诺", "米诺;ELCAMX"))
+        self.assertTrue(match_visit_whitelist("ELCAMX", "米诺;elcamx"))
+        self.assertFalse(match_visit_whitelist("米诺2", "米诺"))
+        self.assertFalse(match_visit_whitelist("", "米诺"))
+        self.assertFalse(match_visit_whitelist("米诺", ""))
+        self.assertEqual(normalize_visit_nickname(" ELCAMX "), "elcamx")
+
+
+class _GuardRuntimeStub:
+    stopped = False
+    capture_vertical_scale = 1.0
+    controller = None
+
+    def __init__(self, frame: np.ndarray) -> None:
+        self._frame = frame
+        self.clicks: list[tuple[int, int, bool]] = []
+        self.logs: list[str] = []
+        self.sleeps: list[float] = []
+
+    def capture(self) -> np.ndarray:
+        return self._frame
+
+    def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
+        del post_delay
+        self.clicks.append((int(x), int(y), bool(hold_alt)))
+        return True
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(float(seconds))
+
+    def press_key(self, _key, *, post_delay: float = 0.0) -> bool:
+        del post_delay
+        return True
+
+    def log(self, message: str, **_kwargs) -> None:
+        self.logs.append(message)
+
+    def find_text(self, *_a, **_kw):
+        return None
+
+    def ocr(self, **_kw):
+        return []
+
+
+class _AdapterStub:
+    def __init__(self) -> None:
+        self.bindings = SimpleNamespace(get=lambda _name: SimpleNamespace(kind="key", code=0x57))
+
+    def foreground(self) -> bool:
+        return True
+
+    def release_key(self, _code: int) -> None:
+        return None
+
+    def release_mouse(self, _code: int) -> None:
+        return None
+
+
+class _VisionStub:
+    bite_ready = True
+    tool_tab_ready = False
+    rod_action_ready = False
+
+    def is_tool_visible(self, *_a, **_kw) -> bool:
+        return True
+
+    def is_fishing_rod_equipped(self, *_a, **_kw) -> bool:
+        return True
+
+
+class _DialogueStub:
+    def detect(self, _frame):
+        return None
+
+
+class _NetworkStub:
+    def check_and_recover(self, _runtime, frame, **_kwargs):
+        from maapetit.agent.network_recovery import NetworkOk
+
+        return NetworkOk(frame=frame)
+
+
+class PatrolVisitApprovalGuardTests(unittest.TestCase):
+    def _run(
+        self, runtime, frame, state, *, auto_accept=True, whitelist="米诺",
+        now=100.0, nickname="米诺", request=VisitRequest(
+            capsule_box=(873, 147, 404, 106),
+            accept_point=(1237, 200),
+            decline_point=(1163, 200),
+            nickname_box=(950, 168, 120, 25),
+        ),
+    ):
+        adapter = _AdapterStub()
+        patrol = SimpleNamespace(
+            walking=True,
+            stop_walk=lambda _ad: None,
+            sync_sprint=lambda *_a, **_kw: False,
+            restore_pitch_quick=lambda *_a, **_kw: None,
+        )
+        with (
+            patch.object(ov, "detect_visit_request", return_value=request),
+            patch.object(ov, "read_visit_request_nickname", return_value=nickname),
+            patch.object(ilf.task_time, "monotonic", return_value=now),
+            patch.object(ilf, "ensure_stamina", return_value=StaminaReady(frame=frame)),
+        ):
+            return ov._guard_patrol_frame(
+                runtime, adapter, patrol, frame,
+                f_vision=_VisionStub(), fd_vision=SimpleNamespace(ready=False),
+                detector=_DialogueStub(), net_guard=_NetworkStub(),
+                counters=ilf._SessionCounters(), skip_zones=[], auto_eat=False,
+                popup_state=state, auto_accept_visit=auto_accept, visit_whitelist=whitelist,
+            )
+
+    def test_requires_two_fresh_matching_reads_before_alt_click(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        status, _ = self._run(runtime, runtime._frame, state, now=100.0)
+        self.assertEqual(status, "ok")
+        self.assertEqual(runtime.clicks, [])
+        self.assertEqual(state.visit_request_nickname, "米诺")
+        status, _ = self._run(runtime, runtime._frame, state, now=101.2)
+        self.assertEqual(status, "continue")
+        self.assertEqual(runtime.clicks, [(1237, 200, True)])
+
+    def test_clicked_popup_is_not_approved_twice_while_it_lingers(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        self._run(runtime, runtime._frame, state, now=100.0)
+        self._run(runtime, runtime._frame, state, now=101.2)
+        self.assertEqual(runtime.clicks, [(1237, 200, True)])
+        self._run(runtime, runtime._frame, state, now=102.4)
+        self._run(runtime, runtime._frame, state, now=103.6)
+        self.assertEqual(runtime.clicks, [(1237, 200, True)])
+
+    def test_unreadable_nickname_never_clicks(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        for now in (100.0, 101.2, 102.4):
+            status, _ = self._run(runtime, runtime._frame, state, now=now, nickname="")
+            self.assertEqual(status, "ok")
+            self.assertEqual(state.visit_request_nickname, "")
+        self.assertEqual(runtime.clicks, [])
+
+    def test_pending_confirmation_expires_when_popup_vanishes(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        self._run(runtime, runtime._frame, state, now=100.0)
+        self.assertEqual(state.visit_request_nickname, "米诺")
+        self._run(runtime, runtime._frame, state, now=101.2, request=None)
+        self.assertEqual(state.visit_request_nickname, "")
+        self.assertEqual(runtime.clicks, [])
+
+    def test_non_whitelisted_request_never_clicks(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        for now in (100.0, 101.2, 102.4):
+            status, _ = self._run(runtime, runtime._frame, state, now=now, nickname="陌生人")
+            self.assertEqual(status, "ok")
+        self.assertEqual(runtime.clicks, [])
+
+    def test_disabled_option_never_checks_or_clicks(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        with patch.object(ov, "detect_visit_request") as detect:
+            self._run(runtime, runtime._frame, state, auto_accept=False, now=100.0)
+            detect.assert_not_called()
+        self.assertEqual(runtime.clicks, [])
+
+    def test_empty_whitelist_never_even_checks_the_popup(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        for whitelist in ("", " ", " ; ；", ";", "；"):
+            with patch.object(ov, "_handle_visit_request", wraps=ov._handle_visit_request) as handled:
+                self._run(runtime, runtime._frame, state, whitelist=whitelist, now=100.0)
+                handled.assert_not_called()
+            self.assertEqual(runtime.clicks, [])
+
+    def test_new_request_with_different_nickname_resets_confirmation(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        self._run(runtime, runtime._frame, state, now=100.0, nickname="米诺")
+        status, _ = self._run(
+            runtime, runtime._frame, state, whitelist="ELCAMX", now=101.2, nickname="ELCAMX",
+        )
+        self.assertEqual(status, "ok")
+        self.assertEqual(runtime.clicks, [])
+        status, _ = self._run(
+            runtime, runtime._frame, state, whitelist="ELCAMX", now=102.4, nickname="ELCAMX",
+        )
+        self.assertEqual(status, "continue")
+        self.assertEqual(runtime.clicks, [(1237, 200, True)])
+
+
+class VisitRequestPhaseHookTests(unittest.TestCase):
+    """The watcher is attached per pond run and reused from LMB-free capture points."""
+
+    def test_no_watcher_is_a_silent_noop(self) -> None:
+        self.assertEqual(poll_visit_request(SimpleNamespace(), _clean_frame()), "none")
+        self.assertEqual(
+            poll_visit_request(SimpleNamespace(visit_request_poll="not callable"), _clean_frame()),
+            "none",
+        )
+
+    def test_watcher_receives_the_frame_and_allow_click_flag(self) -> None:
+        calls: list[tuple[object, bool]] = []
+        frame = _clean_frame()
+
+        def watcher(img, *, allow_click=True):
+            calls.append((img, allow_click))
+            return "clicked"
+
+        runtime = SimpleNamespace(visit_request_poll=watcher)
+        self.assertEqual(poll_visit_request(runtime, frame, allow_click=False), "clicked")
+        self.assertEqual(calls, [(frame, False)])
+
+    def test_request_seen_while_lmb_is_held_clicks_at_the_next_safe_frame(self) -> None:
+        runtime = _GuardRuntimeStub(_request_frame())
+        state = ilf._PatrolPopupState()
+        with (
+            patch.object(ov, "detect_visit_request", return_value=VisitRequest(
+                capsule_box=(873, 147, 404, 106),
+                accept_point=(1237, 200),
+                decline_point=(1163, 200),
+                nickname_box=(950, 168, 120, 25),
+            )),
+            patch.object(ov, "read_visit_request_nickname", return_value="米诺"),
+        ):
+            first = ov._handle_visit_request(
+                runtime, runtime._frame, state,
+                auto_accept_visit=True, visit_whitelist="米诺", allow_click=False, now=100.0,
+            )
+            second = ov._handle_visit_request(
+                runtime, runtime._frame, state,
+                auto_accept_visit=True, visit_whitelist="米诺", allow_click=False, now=101.2,
+            )
+            self.assertEqual((first, second), ("pending", "pending"))
+            self.assertEqual(runtime.clicks, [])
+            # Reeling ends within the popup's 20-second lifetime; the deferred click
+            # uses the remembered confirmation instead of requiring two new frames.
+            clicked = ov._handle_visit_request(
+                runtime, runtime._frame, state,
+                auto_accept_visit=True, visit_whitelist="米诺", allow_click=True, now=102.4,
+            )
+            self.assertEqual(clicked, "clicked")
+            self.assertEqual(runtime.clicks, [(1237, 200, True)])
+            latched = ov._handle_visit_request(
+                runtime, runtime._frame, state,
+                auto_accept_visit=True, visit_whitelist="米诺", allow_click=True, now=103.6,
+            )
+            self.assertEqual(latched, "latched")
+            self.assertEqual(runtime.clicks, [(1237, 200, True)])
+
+    def test_wait_for_bite_polls_the_watcher_and_continues_after_approval(self) -> None:
+        first, second = _clean_frame(), _clean_frame()
+        runtime = SimpleNamespace(
+            stopped=False,
+            frames=[first, second],
+            sleeps=[],
+            logs=[],
+        )
+        runtime.capture = lambda: runtime.frames.pop(0) if runtime.frames else second
+        runtime.sleep = runtime.sleeps.append
+        runtime.log = lambda *a, **kw: runtime.logs.append(a)
+        calls: list[bool] = []
+
+        def watcher(img, *, allow_click=True):
+            calls.append(allow_click)
+            # The first (pre-click) frame must not also be treated as a bite frame.
+            return "clicked" if len(calls) == 1 else "none"
+
+        runtime.visit_request_poll = watcher
+        bite = SimpleNamespace(scale=1.0)
+        vision = SimpleNamespace(
+            tool_tab_ready=False,
+            rod_action_ready=False,
+            detect_bite=lambda img: bite if img is second else None,
+        )
+        detector = SimpleNamespace(detect=lambda _img: None)
+        result = fs.wait_for_bite(
+            runtime, _AdapterStub(), vision, detector, SimpleNamespace(ready=False),
+            initial_frame=first, bite_timeout=20.0,
+        )
+        # The watcher ran after the first frame's bite check; that frame requested a
+        # click, so the watcher's next frame (not the pre-click one) saw the bite.
+        self.assertEqual(calls, [True])
+        self.assertIsInstance(result, fs.BiteDetected)
+        self.assertIs(result.frame, second)
+
+
+class VisitOptionWiringTests(unittest.TestCase):
+    def _fishing(self) -> dict:
+        path = Path(__file__).resolve().parents[1] / "tasks" / "Fishing.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_switch_is_task_option_default_off_and_opens_whitelist(self) -> None:
+        config = self._fishing()
+        task = next(item for item in config["task"] if item["name"] == "fishing_inland_lake")
+        self.assertIn("InlandLakeFishing_AutoAcceptVisit", task["option"])
+        self.assertNotIn("InlandLakeFishing_VisitWhitelist", task["option"])
+        switch = config["option"]["InlandLakeFishing_AutoAcceptVisit"]
+        self.assertEqual(switch["default_case"], "No")
+        cases = {case["name"]: case for case in switch["cases"]}
+        self.assertEqual(cases["Yes"]["option"], ["InlandLakeFishing_VisitWhitelist"])
+        self.assertIs(
+            cases["Yes"]["pipeline_override"]["MaaPetit_InlandLakeFishing"]
+            ["custom_action_param"]["auto_accept_visit"],
+            True,
+        )
+        self.assertIs(
+            cases["No"]["pipeline_override"]["MaaPetit_InlandLakeFishing"]
+            ["custom_action_param"]["auto_accept_visit"],
+            False,
+        )
+
+    def test_whitelist_input_forwards_keywords(self) -> None:
+        option = self._fishing()["option"]["InlandLakeFishing_VisitWhitelist"]
+        self.assertEqual(option["inputs"][0]["name"], "keywords")
+        self.assertEqual(
+            option["pipeline_override"]["MaaPetit_InlandLakeFishing"]
+            ["custom_action_param"]["visit_whitelist"],
+            "{keywords}",
+        )
+        self.assertEqual(
+            option["inputs"][0]["placeholder"],
+            "$option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder",
+        )
+
+    def test_whitelist_has_one_help_tip_and_placeholder(self) -> None:
+        option = self._fishing()["option"]["InlandLakeFishing_VisitWhitelist"]
+        self.assertNotIn("description", option["inputs"][0])
+        self.assertTrue(option.get("description"))
+        root = Path(__file__).resolve().parents[1] / "resource" / "i18n"
+        for locale in ("zh_cn.json", "en_us.json"):
+            strings = json.loads((root / locale).read_text(encoding="utf-8"))
+            with self.subTest(locale=locale):
+                self.assertIn(
+                    "option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder", strings
+                )
+                self.assertNotIn(
+                    "option.InlandLakeFishing_VisitWhitelist.input.keywords.description", strings
+                )
+
+    def test_both_locales_define_every_new_option_string(self) -> None:
+        root = Path(__file__).resolve().parents[1] / "resource" / "i18n"
+        keys = {
+            "option.InlandLakeFishing_AutoAcceptVisit.label",
+            "option.InlandLakeFishing_AutoAcceptVisit.description",
+            "option.InlandLakeFishing_VisitWhitelist.label",
+            "option.InlandLakeFishing_VisitWhitelist.description",
+            "option.InlandLakeFishing_VisitWhitelist.input.keywords.label",
+            "option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder",
+        }
+        for locale in ("zh_cn.json", "en_us.json"):
+            strings = json.loads((root / locale).read_text(encoding="utf-8"))
+            with self.subTest(locale=locale):
+                self.assertTrue(keys <= strings.keys())
+
+
+if __name__ == "__main__":
+    unittest.main()

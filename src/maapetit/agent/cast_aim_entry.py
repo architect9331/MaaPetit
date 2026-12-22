@@ -56,6 +56,7 @@ from maapetit.agent.cast_aim_reach import (
     default_reach,
 )
 from maapetit.agent.flick_calibration import FlickTrial
+from maapetit.agent.visit_request import poll_visit_request
 
 from maapetit.agent.coastal_vision import (
     AimResult,
@@ -1384,6 +1385,9 @@ def _aim_and_cast_reticle_v2_core(
         while task_time.monotonic() < aim_deadline and not runtime.stopped:
             adapter.check()
             frame = runtime.capture()
+            # LMB is held to aim, so only remember a whitelisted visit request here;
+            # the accept click waits for the next LMB-free capture point.
+            poll_visit_request(runtime, frame, allow_click=False)
             now_t = task_time.monotonic()
             evidence.last_frame = frame
             evidence.last_aim_frame = frame

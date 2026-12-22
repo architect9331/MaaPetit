@@ -45,6 +45,7 @@ from maapetit.agent.protocols import (
     RuntimeProtocol,
 )
 from maapetit.agent.task_control import task_time
+from maapetit.agent.visit_request import poll_visit_request
 from maapetit.agent.time_budget import timed
 
 if TYPE_CHECKING:
@@ -357,6 +358,7 @@ def confirm_cast_entered(
         check_frame = initial_frame if initial_frame is not None else runtime.capture()
         if runtime.stopped:
             return CastConfirmStopped()
+        poll_visit_request(runtime, check_frame, allow_click=True)
         return CastConfirmed(frame=check_frame)
     cast_confirm_deadline = task_time.monotonic() + timeout_s
     while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
@@ -364,6 +366,7 @@ def confirm_cast_entered(
         check_frame = runtime.capture()
         if runtime.stopped:
             return CastConfirmStopped()
+        poll_visit_request(runtime, check_frame, allow_click=True)
         if not vision.is_tool_visible(check_frame):
             skip_stamina_ocr = False
             fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
@@ -577,6 +580,16 @@ def wait_for_bite(
             return BiteStopped() if runtime.stopped else BiteDetected(hit=hit, frame=frame)
         if detector.detect(frame) is not None:
             return BiteStopped() if runtime.stopped else BiteEarlyDialogue(frame=frame)
+
+        # The left mouse button is free while waiting for a bite, so an already-
+        # confirmed whitelisted request is approved after this frame's bite check.
+        visit_status = poll_visit_request(runtime, frame, allow_click=True)
+        if runtime.stopped:
+            return BiteStopped()
+        if visit_status == "clicked":
+            # The accept click already slept post_delay; start the next tick from a
+            # fresh frame so a bite that appeared meanwhile is not missed.
+            continue
 
         if (now_b - last_popup_check_at) >= 1.2:
             last_popup_check_at = now_b
@@ -1032,11 +1045,18 @@ def finish_cast_and_reel(
             nonlocal network_error
             network_error = msg
 
+        def _reel_capture() -> Frame | None:
+            # LMB is held almost the whole reel; only record a pending request here.
+            # The first safe point after release (settle dialogue / patrol guard) clicks.
+            captured = runtime.capture()
+            poll_visit_request(runtime, captured, allow_click=False)
+            return captured
+
         with timed("reel"):
             reel_result = _fv.run_reel_loop(
                 adapter,
                 vision,
-                capture_frame=runtime.capture,
+                capture_frame=_reel_capture,
                 sleep_fn=runtime.sleep,
                 is_stopped=lambda: runtime.stopped,
                 now_fn=task_time.monotonic,
@@ -1074,6 +1094,11 @@ def finish_cast_and_reel(
         return CastNetworkRecovered()
 
     with timed("settle"):
+        # LMB has just been released; approve a whitelisted request seen while reeling
+        # before catch OCR/dialogue work consumes the remaining popup lifetime.
+        if not runtime.stopped and callable(getattr(runtime, "visit_request_poll", None)):
+            settle_probe = runtime.capture()
+            poll_visit_request(runtime, settle_probe, allow_click=True)
         return settle_catch_outcome(
             runtime,
             vision,

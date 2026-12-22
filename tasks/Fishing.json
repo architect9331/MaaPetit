@@ -1672,6 +1672,60 @@
         }
       }
     },
+    "InlandLakeFishing_AutoAcceptVisit": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.InlandLakeFishing_AutoAcceptVisit.label",
+      "description": "$option.InlandLakeFishing_AutoAcceptVisit.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": [
+            "InlandLakeFishing_VisitWhitelist"
+          ],
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "auto_accept_visit": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "auto_accept_visit": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_VisitWhitelist": {
+      "type": "input",
+      "label": "$option.InlandLakeFishing_VisitWhitelist.label",
+      "description": "$option.InlandLakeFishing_VisitWhitelist.description",
+      "inputs": [
+        {
+          "name": "keywords",
+          "label": "$option.InlandLakeFishing_VisitWhitelist.input.keywords.label",
+          "default": "",
+          "placeholder": "$option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_InlandLakeFishing": {
+          "custom_action_param": {
+            "visit_whitelist": "{keywords}"
+          }
+        }
+      }
+    },
     "InlandLakeFishing_AutoClaimFootprints": {
       "type": "switch",
       "advanced": true,
@@ -2228,7 +2282,8 @@
         "InlandLakeFishing_RecordHarvest",
         "InlandLakeFishing_AutoRadiantScreenshot",
         "InlandLakeFishing_AutoClaimFootprints",
-        "InlandLakeFishing_KnockSound"
+        "InlandLakeFishing_KnockSound",
+        "InlandLakeFishing_AutoAcceptVisit"
       ]
     },
     {

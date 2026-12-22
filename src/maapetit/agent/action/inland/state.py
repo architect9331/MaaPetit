@@ -106,6 +106,11 @@ class _PatrolPopupState:
     consecutive_skip_ticks: int = 0
     dialogue_recovery_failures: int = 0
     last_incoming_call_check_at: float = -999.0
+    last_visit_request_check_at: float = -999.0
+    visit_request_nickname: str = ""
+    visit_request_seen_at: float = -999.0
+    visit_request_last_click_at: float = -999.0
+    visit_request_clicked_name: str = ""
     next_social_popup_check_at: float = -999.0
     blurred_rod_occluded_streak: int = 0
     next_blurred_recovery_at: float = -999.0

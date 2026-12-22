@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal, assert_never
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -15,7 +16,17 @@ from maapetit.agent.fishing_vision import (
     retract_cast_and_wait,
 )
 from maapetit.agent.ui_overlays import dismiss_line_loss_reward
+from maapetit.agent.visit_request import (
+    VISIT_REQUEST_CHECK_INTERVAL_S,
+    VISIT_REQUEST_CLICK_COOLDOWN_S,
+    VISIT_REQUEST_CONFIRM_WINDOW_S,
+    detect_visit_request,
+    has_visit_whitelist,
+    match_visit_whitelist,
+    read_visit_request_nickname,
+)
 from maapetit.agent.stamina import FoodVision, dismiss_overeat_confirm
+from maapetit.agent.task_control import task_time
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_fishing_vision import SkipZone
 from maapetit.agent.navigation.controller import ForegroundInput
@@ -70,6 +81,86 @@ def _reset_patrol_after_overlay(
     popup_state.hidden_hud_miss_streak = 0
     popup_state.hidden_hud_diag_logged = False
     popup_state.retract_attempts = 0
+
+
+def _handle_visit_request(
+    runtime: Runtime,
+    frame: Frame,
+    state: _PatrolPopupState,
+    *,
+    auto_accept_visit: bool,
+    visit_whitelist: str,
+    allow_click: bool = True,
+    now: float | None = None,
+    before_click: Callable[[], None] | None = None,
+) -> Literal["none", "ignored", "pending", "latched", "clicked", "stopped"]:
+    """Detect a top-right planet visit request and approve whitelisted friends.
+
+    Called from every safe capture point in the fishing lifecycle, not only the
+    patrol guard. Detection is throttled to one check per second. The accept click
+    is only attempted when ``allow_click`` is true (the left mouse button is free);
+    a whitelisted request seen while the mouse is busy is remembered, so the next
+    safe frame can approve it while the popup is still visible without waiting for
+    a second sighting. Two fresh matching reads remain required before any click.
+    """
+    if not auto_accept_visit or not has_visit_whitelist(visit_whitelist):
+        return "none"
+    if runtime.stopped:
+        return "stopped"
+    if now is None:
+        now = task_time.monotonic()
+    if (now - state.last_visit_request_check_at) < VISIT_REQUEST_CHECK_INTERVAL_S:
+        return "none"
+    state.last_visit_request_check_at = now
+    request = detect_visit_request(frame)
+    if request is None:
+        state.visit_request_nickname = ""
+        state.visit_request_seen_at = -999.0
+        state.visit_request_clicked_name = ""
+        return "none"
+    nickname = read_visit_request_nickname(frame, request)
+    whitelisted = bool(nickname) and match_visit_whitelist(nickname, visit_whitelist)
+    if not whitelisted:
+        state.visit_request_nickname = ""
+        state.visit_request_seen_at = -999.0
+        if nickname:
+            # A readable non-whitelisted request replaced the previous one.
+            state.visit_request_clicked_name = ""
+        return "ignored"
+    # One approval per popup: ignore the same nickname until the popup goes away
+    # (nothing is shown) or a readable different request replaces it.
+    if nickname == state.visit_request_clicked_name:
+        return "latched"
+    same_request = (
+        nickname == state.visit_request_nickname
+        and (now - state.visit_request_seen_at) <= VISIT_REQUEST_CONFIRM_WINDOW_S
+    )
+    if not same_request:
+        state.visit_request_nickname = nickname
+        state.visit_request_seen_at = now
+        return "pending"
+    # Keep the confirmation fresh while the request stays on screen; a request
+    # first seen during reeling (mouse held) is then clickable at the first safe
+    # capture point without dropping back to a single-frame sighting.
+    state.visit_request_seen_at = now
+    if not allow_click:
+        return "pending"
+    if (now - state.visit_request_last_click_at) < VISIT_REQUEST_CLICK_COOLDOWN_S:
+        return "pending"
+    if before_click is not None:
+        before_click()
+    state.visit_request_last_click_at = now
+    state.visit_request_clicked_name = nickname
+    state.visit_request_nickname = ""
+    state.visit_request_seen_at = -999.0
+    runtime.log("检测到白名单好友的拜访星球申请，按住 Alt 点击同意。")
+    runtime.click(
+        request.accept_point[0], request.accept_point[1],
+        post_delay=0.45, hold_alt=True,
+    )
+    if runtime.stopped:
+        return "stopped"
+    return "clicked"
 
 
 def _clear_line_loss_popup(runtime: Runtime, f_vision: FishingVision) -> bool:
@@ -267,6 +358,8 @@ def _guard_patrol_frame(
     auto_eat: bool,
     popup_state: _PatrolPopupState | None = None,
     cast_strategy_key: str = "",
+    auto_accept_visit: bool = False,
+    visit_whitelist: str = "",
 ) -> tuple[
     Literal["ok", "continue", "stop", "stopped", "rod_equip_failed", "network_disconnected", "overlay_blocked"],
     Frame,
@@ -376,6 +469,28 @@ def _guard_patrol_frame(
         return ("continue", refreshed if refreshed is not None else frame)
     state.consecutive_skip_ticks = 0
     state.dialogue_recovery_failures = 0
+
+    # Auto-approve whitelisted planet visit requests (top-right cream capsule, ~20s).
+    # Checked before the incoming-call capsule below so a visit request is never mistaken
+    # for a call and hung up. Only enabled on the pond task via the visit whitelist option.
+    if auto_accept_visit and has_visit_whitelist(visit_whitelist):
+        def _before_visit_click() -> None:
+            patrol.stop_walk(adapter)
+            patrol.sync_sprint(runtime, adapter, frame, now, want=False)
+
+        visit_status = _handle_visit_request(
+            runtime, frame, state,
+            auto_accept_visit=auto_accept_visit, visit_whitelist=visit_whitelist,
+            now=now, before_click=_before_visit_click,
+        )
+        if visit_status == "stopped":
+            counters.stop_reason = "手动停止"
+            return ("stopped", frame)
+        if visit_status == "clicked":
+            patrol.restore_pitch_quick(runtime, adapter)
+            _reset_patrol_after_overlay(patrol, state)
+            refreshed = runtime.capture()
+            return ("continue", refreshed if refreshed is not None else frame)
 
     # Auto-dismiss top-right incoming friend-call capsule (1.5s throttled, <0.1ms OpenCV).
     if (now - state.last_incoming_call_check_at) >= 1.5:

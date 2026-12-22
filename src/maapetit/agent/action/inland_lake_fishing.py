@@ -35,6 +35,7 @@ import numpy.typing as npt
 from maa.custom_action import CustomAction
 
 from maapetit.agent import debug_hud, star_orders, video_annotations
+from maapetit.agent.visit_request import has_visit_whitelist
 from maapetit.agent.adaptive_flick import bank_offset, raw_size, scene_sample
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
@@ -406,6 +407,7 @@ from .inland.overlays import (
     _recover_stuck_hidden_hud,
     _clear_startup_blocking_popup,
     _guard_patrol_frame,
+    _handle_visit_request,
 )
 from .inland.school import _run_confirmed_school_session
 from .inland.telemetry import (
@@ -1048,6 +1050,8 @@ def _run_inland_session(
         knock_silence_seconds = KNOCK_SILENCE_SECONDS
     auto_eat = bool(params.get("auto_eat", True))
     record_harvest = bool(params.get("record_harvest", True))
+    auto_accept_visit = bool(params.get("auto_accept_visit", False))
+    visit_whitelist = str(params.get("visit_whitelist", "") or "")
     screenshot_dir: Path | None = None
     mask_screenshot_uid = params.get("radiant_screenshot_mask_uid") is not False
     if params.get("auto_radiant_screenshot") is True:
@@ -1135,6 +1139,19 @@ def _run_inland_session(
         return None
 
     popup_state = _PatrolPopupState()
+
+    def _visit_request_watcher(frame: Frame, *, allow_click: bool = True) -> str:
+        """Throttled visit-request poll reused from every safe fishing capture point."""
+        return _handle_visit_request(
+            runtime, frame, popup_state,
+            auto_accept_visit=auto_accept_visit, visit_whitelist=visit_whitelist,
+            allow_click=allow_click,
+        )
+
+    # Attach for this action only: other fishing modes and tests have no watcher.
+    runtime.visit_request_poll = (
+        _visit_request_watcher if auto_accept_visit and has_visit_whitelist(visit_whitelist) else None
+    )
     retried_line_loss = False
     budget: TimeBudget | None = None
     knock_gate: KnockGate | None = None
@@ -1267,6 +1284,8 @@ def _run_inland_session(
                     auto_eat=auto_eat,
                     popup_state=popup_state,
                     cast_strategy_key=cast_strategy.key,
+                    auto_accept_visit=auto_accept_visit,
+                    visit_whitelist=visit_whitelist,
                 )
             if frame is not frame_before_guard:
                 patrol_frame_at = task_time.monotonic()
@@ -1707,6 +1726,8 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
+        if getattr(runtime, "visit_request_poll", None) is _visit_request_watcher:
+            runtime.visit_request_poll = None
         if knock_monitor is not None:
             knock_monitor.stop()
         if budget is not None:

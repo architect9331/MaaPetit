@@ -179,6 +179,7 @@ class Runtime:
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
+    visit_request_poll: Callable[..., str] | None = None
 
     def __init__(self, context, *, allow_background: bool = False):
         self.context = context

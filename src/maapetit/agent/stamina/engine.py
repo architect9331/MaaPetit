@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import task_time
+from maapetit.agent.visit_request import poll_visit_request
 
 from .models import EatDiagnostics, EatFailure, FoodBagGuard, FoodBagBackoff, PreEatTimeout
 from .vision import (
@@ -594,6 +595,8 @@ class _SafeEatSession:
                     if self.runtime.stopped:
                         return (False, 0, self.latest)
                     self.latest = self.runtime.capture()
+                    # Eating pauses the cast cycle; keep watching the visit capsule.
+                    poll_visit_request(self.runtime, self.latest, allow_click=True)
                     continue
             elif not expired:
                 previous = None
@@ -614,6 +617,7 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
+            poll_visit_request(self.runtime, self.latest, allow_click=True)
         return _PreEatBlocked(blocked)
 
     def _check_occluding_modal(
@@ -728,6 +732,8 @@ class _SafeEatSession:
 
             curr = self.runtime.capture()
             self.latest = curr
+            # Eating animations take seconds; keep watching the top-right visit capsule.
+            poll_visit_request(self.runtime, curr, allow_click=True)
             z_hud_up = self.food_vision.is_hud_visible(curr)
             hud_up = self._is_gameplay_hud_visible(curr, z_hud_visible=z_hud_up)
             in_bag = not z_hud_up and is_food_bag(curr, horizontal_scale_of(self.runtime))

@@ -21,6 +21,7 @@ from maapetit.agent.navigation.inner_bank_cast import (
     POND_TRACK_DISTANCE, POND_WALK_PX_PER_SEC, BankPosition, bank_cast_in_range, bank_position, bank_targets, scan_behind,
 )
 from maapetit.agent.task_control import task_time
+from maapetit.agent.visit_request import poll_visit_request
 
 if TYPE_CHECKING:
     from maapetit.agent.daily.runtime import Runtime
@@ -204,6 +205,8 @@ def confirm_ring_school(
         frame = runtime.capture()
         if frame is None:
             break
+        # The walk pulse has ended, so Alt+click is safe while the ring re-acquires.
+        poll_visit_request(runtime, frame, allow_click=True)
         sr = segment(frame)
         if sr is None or sr.water_px < 2000:
             continue
@@ -333,6 +336,7 @@ def position_ring_cast(
             fresh = runtime.capture()
             if fresh is None:
                 continue
+            poll_visit_request(runtime, fresh, allow_click=True)
             sr = segment(fresh)
             if sr is None or sr.water_px < 2000:
                 continue
