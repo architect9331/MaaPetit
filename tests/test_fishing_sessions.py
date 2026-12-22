@@ -126,6 +126,10 @@ class FishingStatsLedgerTests(unittest.TestCase):
             ("已钓够 12 条", "completed", "unknown"),
             ("手动停止", "stopped", "manual"),
             ("体力耗尽", "completed", "stamina"),
+            ("快捷栏已无食物", "completed", "food_depleted"),
+            ("快捷栏未配置食物", "completed", "food_unassigned"),
+            ("快捷栏已无食物", "interrupted", "unknown"),
+            ("快捷栏未配置食物：本地诊断", "completed", "unknown"),
             ("联机生机值已耗尽", "completed", "coop_energy"),
             ("private local diagnostic", "failed", "unknown"),
         ]:

@@ -11,6 +11,8 @@ import numpy as np
 
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
 from maapetit.agent.fishing_shared import _perform_fishing_eat
+from maapetit.agent import fishing_shared as fs_mod
+from maapetit.agent.stamina.recovery import RecoveryGuard
 from maapetit.agent.fishing_vision import (
     BLOCKING_MODAL_ROI,
     BLOCKING_PROMPT_ROI,
@@ -20,11 +22,11 @@ from maapetit.agent.fishing_vision import (
     detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
-    make_pre_eat_ready_fn,
     recover_pre_eat_daily_card,
     run_reel_loop,
 )
-from maapetit.agent.food_vision import (
+from maapetit.agent.stamina.engine import dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.stamina.vision import (
     FOOD_SLOT_ROI,
     FOOD_Z_ROI,
     FoodStatus,
@@ -36,11 +38,9 @@ from maapetit.agent.food_vision import (
     OVEREAT_CHOICE_ROI,
     VK_ESCAPE,
     VK_Z,
-    dismiss_overeat_confirm,
     is_food_bag,
     is_miracle_food_confirm_texts,
     is_overeat_confirm_texts,
-    perform_safe_eat,
 )
 from maapetit.agent.daily.exploration import (
     DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
@@ -49,6 +49,8 @@ from maapetit.agent.daily.exploration import (
 from maapetit.agent.game_view import GameViewport, hud_roi, hud_x, panel_roi, panel_x
 from maapetit.agent.ui_overlays import dismiss_line_loss_reward, recover_unknown_fishing_overlay
 from maapetit.agent.vision import anisotropic_scale
+
+from tests._fishing_fakes import FakeFoodVision, FakeRuntime
 
 
 class _LabeledFrame(np.ndarray):
@@ -929,7 +931,6 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         vision = _FakeFishingVision(equipped_frames=idle, tab_visible_frames=idle)
         with (
             patch("maapetit.agent.stamina.engine.task_time", SimpleNamespace(monotonic=lambda: runtime.now)),
-            patch("maapetit.agent.fishing_vision.make_pre_eat_ready_fn", return_value=vision.is_tool_visible),
         ):
             result = _perform_fishing_eat(runtime, food, _labeled_frame("hungry"), vision, None)
         return result, runtime, scans
@@ -1523,11 +1524,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             is_fishing_rod_active=lambda _f: False,
             detect_red_line=lambda *_a, **_kw: None,
         )
-        ready_fn = make_pre_eat_ready_fn(vision)
-        self.assertIsNotNone(ready_fn)
-        assert ready_fn is not None
-        self.assertTrue(ready_fn(clean_frame))
-        self.assertFalse(ready_fn(popup_frame))
+        policy = fs_mod._fishing_policy(vision, None, None, None, "")
+
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), policy)
+        self.assertTrue(guard.ready(clean_frame))
+        self.assertFalse(guard.ready(popup_frame))
 
         # Mid-reel friend summary popup: run_reel_loop releases LMB, invokes dismiss callback, and finishes catch.
         clock = [0.0]

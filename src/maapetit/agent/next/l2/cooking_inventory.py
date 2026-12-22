@@ -8,9 +8,9 @@ Ported from the stable edition at e13f8338:
 - ``recipe_vision.inventory``: cell finding, split from identification so that
   cells we cannot name are still counted and reported.
 
-Icon identification, star and digit checks call the stable edition's pure
-functions (``IngredientAtlas.identify``, ``stack_stars``, ``quantity_has_digit``,
-``stack_count``, ``minus_centers``) directly.
+Icon identification, star and digit checks are the pure functions of ``cooking_ingredients``
+(``IngredientAtlas.identify``, ``stack_stars``, ``quantity_has_digit``, ``stack_count``,
+``minus_centers``).
 
 Every input here is aimed from an observation and names it (``basis``). When L1 refuses one as
 stale, the action looks again and decides from the new picture (``StaleBudget``).
@@ -33,10 +33,18 @@ from maapetit.agent.img_types import Frame
 
 from maapetit.agent.next.l1 import BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
-from maapetit.agent.recipe_inventory import INVENTORY_TABS, category_index, stack_count
-from maapetit.agent.recipe_vision import SWATCHES, IngredientAtlas, minus_centers, quantity_has_digit, stack_stars
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking_ingredients import (
+    INVENTORY_TABS,
+    SWATCHES,
+    IngredientAtlas,
+    category_index,
+    minus_centers,
+    quantity_has_digit,
+    stack_count,
+    stack_stars,
+)
 from .cooking_resources import IngredientPictures
 
 # Free cooking: the list area, its scroll track and the category strip (720p panel coordinates).

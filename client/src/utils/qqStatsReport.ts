@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateStore';
+import { petitServerDayKey } from '@/stores/accountStateStore';
 import { useAppStore } from '@/stores/appStore';
-import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
+import { clearStaleFishingAccountKey, getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { loggers } from '@/utils/logger';
 import i18n from '@/i18n';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
@@ -15,29 +15,23 @@ export type QqStatsKind = 'progress' | 'summary';
 
 const log = loggers.app;
 
-type StatsScopeErrorCode = 'account-unknown' | 'scope-changed';
+const scopeMessages = {
+  missing: 'notification.botStatsAccountUnknown',
+  multiple: 'notification.botStatsMultipleAccounts',
+  'scope-changed': 'notification.botStatsScopeChanged',
+} as const;
 
 class StatsScopeError extends Error {
-  constructor(readonly code: StatsScopeErrorCode) {
+  constructor(readonly code: keyof typeof scopeMessages) {
     super(code);
   }
 }
 
-/**
- * Resolve the ledger key at query time. The live detected account wins so a
- * stale stats-page selection cannot query the wrong ledger; an explicit
- * non-default selection is only a fallback when detection is unavailable.
- */
-export function resolveQqStatsAccount(
-  multiAccountEnabled: boolean,
-  detectedAccountKey: string | null | undefined,
-  selectedAccountKey?: string | null,
-): string | null {
-  if (!multiAccountEnabled) return 'default';
-  const detected = detectedAccountKey?.trim();
-  if (detected) return detected;
-  const selected = selectedAccountKey?.trim();
-  return selected && selected !== 'default' ? selected : null;
+interface BotStatsAccount {
+  accountKey: string | null;
+  source: 'default' | 'active' | 'selected' | 'unique' | 'multiple' | 'missing';
+  staleSelection: boolean;
+  hadLedger: boolean;
 }
 
 export function statsContainsAccount(
@@ -75,7 +69,6 @@ export function selectQqStatsInstance<T extends QqStatsInstanceCandidate>(
 
 export interface QqStatsScope {
   kind: QqStatsKind;
-  accountKey: string;
   multiAccountEnabled: boolean;
   activeRunId: string | undefined;
   activeRunStartedAt: number | undefined;
@@ -84,26 +77,22 @@ export interface QqStatsScope {
   compact: boolean;
 }
 
-/** Freeze account/run/game-day/detail at query time, before awaiting the ledger. */
+/** Freeze the run and game day before the first asynchronous account lookup. */
 export function resolveQqStatsScope(
   kind: QqStatsKind,
   multiAccountEnabled: boolean,
-  cachedAccountKey: string | null | undefined,
   active:
     | { activeRunId?: string; activeRunStartedAt?: number; pendingTaskIds?: number[] }
     | undefined,
   detailLevel: 'compact' | 'detailed' | undefined,
   now = Date.now(),
-): QqStatsScope | null {
-  const accountKey = resolveQqStatsAccount(multiAccountEnabled, cachedAccountKey);
-  if (!accountKey) return null;
+): QqStatsScope {
   return {
     kind,
-    accountKey,
     multiAccountEnabled,
     activeRunId: active?.activeRunId,
     activeRunStartedAt: active?.activeRunStartedAt,
-    activeTaskIds: active?.pendingTaskIds ?? [],
+    activeTaskIds: active?.pendingTaskIds?.slice() ?? [],
     gameDay: petitServerDayKey(now),
     compact: detailLevel === 'compact',
   };
@@ -161,26 +150,26 @@ export function selectQqStatsSessions(
   return sessions;
 }
 
-async function loadStats(scope: QqStatsScope): Promise<FishingStatsResponse> {
+function checkMode(scope: QqStatsScope, backendMultiAccount: boolean | undefined): void {
+  const currentMultiAccount = useAppStore.getState().multiAccountStats !== false;
+  if (currentMultiAccount !== scope.multiAccountEnabled || backendMultiAccount !== scope.multiAccountEnabled) {
+    throw new StatsScopeError('scope-changed');
+  }
+}
+
+async function loadStats(scope: QqStatsScope, botAccount: BotStatsAccount): Promise<FishingStatsResponse> {
+  const { accountKey } = botAccount;
+  if (!accountKey) throw new StatsScopeError('scope-changed');
   const stats = await invoke<FishingStatsResponse>('get_fishing_stats_readonly', {
-    accountKey: scope.accountKey,
+    accountKey,
+    botAccount,
   });
-  // Explicit-key reads must come back from exactly the requested ledger. A
-  // cached UID may also be stale after switching account rules.
-  if (stats.selected_key !== scope.accountKey) {
-    throw new StatsScopeError('scope-changed');
-  }
-  if (stats.stats.account_key && stats.stats.account_key !== scope.accountKey) {
-    throw new StatsScopeError('scope-changed');
-  }
+  checkMode(scope, stats.multi_account_enabled);
   if (
-    scope.multiAccountEnabled &&
-    scope.accountKey !== 'default' &&
-    stats.multi_account_enabled === false
+    stats.selected_key !== accountKey ||
+    (stats.stats.account_key && stats.stats.account_key !== accountKey) ||
+    !statsContainsAccount(stats, accountKey)
   ) {
-    throw new StatsScopeError('scope-changed');
-  }
-  if (scope.multiAccountEnabled && !statsContainsAccount(stats, scope.accountKey)) {
     throw new StatsScopeError('scope-changed');
   }
   return stats;
@@ -191,24 +180,23 @@ async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessi
   const active = selectQqStatsInstance(kind, app.instances, app.activeInstanceId);
   const activeTaskIds = active ? app.instancePendingTaskIds[active.id] ?? [] : [];
   const multiAccountEnabled = app.multiAccountStats !== false;
-  const accountKey = resolveQqStatsAccount(
-    multiAccountEnabled,
-    useAccountStateStore.getState().data?.account_key,
-    getSelectedFishingAccountKey(),
-  );
-  if (!accountKey) throw new StatsScopeError('account-unknown');
   const scope = resolveQqStatsScope(
     kind,
     multiAccountEnabled,
-    accountKey,
     active ? { ...active, pendingTaskIds: activeTaskIds } : undefined,
     app.externalNotification?.delivery?.detailLevel,
   );
-  if (!scope) throw new StatsScopeError('account-unknown');
-  if (kind === 'progress' && !scope.activeRunId) {
+  const selectedAccountKey = getSelectedFishingAccountKey();
+  const account = await invoke<BotStatsAccount>('resolve_bot_stats_account', { selectedAccountKey });
+  checkMode(scope, account.source !== 'default');
+  if (account.staleSelection) clearStaleFishingAccountKey(selectedAccountKey);
+  if (account.source === 'missing' || account.source === 'multiple') {
+    throw new StatsScopeError(account.source);
+  }
+  if (scope.kind === 'progress' && !scope.activeRunId) {
     return { sessions: [], scope };
   }
-  const stats = await loadStats(scope);
+  const stats = await loadStats(scope, account);
   return {
     sessions: selectQqStatsSessions(
       kind,
@@ -238,13 +226,8 @@ export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise
   try {
     loaded = await loadSessions(kind);
   } catch (err) {
-    log.warn('读取钓鱼统计失败', err);
-    const key =
-      err instanceof StatsScopeError && err.code === 'account-unknown'
-        ? 'notification.botStatsAccountUnknown'
-        : err instanceof StatsScopeError
-          ? 'notification.botStatsScopeChanged'
-          : 'notification.botStatsReadFailed';
+    const key = err instanceof StatsScopeError ? scopeMessages[err.code] : 'notification.botStatsReadFailed';
+    log.warn('读取钓鱼统计失败', key);
     await invoke('qq_stats_reply', { requestId, plain: i18n.t(key) });
     return;
   }

@@ -288,6 +288,8 @@ export interface SelectDropdownProps {
   value: string;
   options: readonly SelectDropdownOption[];
   onChange: (value: string) => void;
+  /** Allow an explicit confirmation of an automatically displayed value. */
+  onReselect?: (value: string) => void;
   ariaLabel?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -316,6 +318,7 @@ export function SelectDropdown({
   value,
   options,
   onChange,
+  onReselect,
   ariaLabel,
   placeholder = '',
   disabled = false,
@@ -411,9 +414,11 @@ export function SelectDropdown({
       closeMenu();
       if (opt.value !== value) {
         onChange(opt.value);
+      } else {
+        onReselect?.(opt.value);
       }
     },
-    [closeMenu, onChange, value],
+    [closeMenu, onChange, onReselect, value],
   );
 
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {

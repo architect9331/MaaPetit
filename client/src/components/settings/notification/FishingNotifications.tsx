@@ -8,7 +8,6 @@ import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { useAppStore } from '@/stores/appStore';
 
 type Props = {
-  children: React.ReactNode;
   language: string;
   enabled: boolean;
   whale: boolean;
@@ -18,7 +17,7 @@ type Props = {
   targets?: string[];
 };
 
-export function FishingNotifications({ children, language, enabled, whale, onStyleChange, onChange, automatic, targets }: Props) {
+export function FishingNotifications({ language, enabled, whale, onStyleChange, onChange, automatic, targets }: Props) {
   const { t } = useTranslation();
   const shell = useOptionalShell();
   const sample = { lng: catchPreviewLanguage(language) };
@@ -59,48 +58,44 @@ export function FishingNotifications({ children, language, enabled, whale, onSty
 
   return (
     <>
-      <h3 className="text-sm font-bold text-text-primary">{t('notification.fishing')}</h3>
-      <div className="mp-card">
-        {children}
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <span className="mp-set-row-label">{t('notification.special')}</span>
-            <p className="text-xs text-text-secondary leading-5">{t('notification.specialHint')}</p>
-          </div>
-          <SwitchButton ariaLabel={t('notification.special')} value={enabled} onChange={onChange} />
+      <div className="mp-set-row">
+        <div className="mp-set-row-left">
+          <span className="mp-set-row-label">{t('notification.special')}</span>
+          <p className="text-xs text-text-secondary leading-5">{t('notification.specialHint')}</p>
         </div>
-        <div className="mp-set-row flex-wrap gap-2">
-          <div className="mp-set-row-left">
-            <span className="mp-set-row-label">{t('radiantCatch.style')}</span>
-            <p className="text-xs text-text-secondary">{t('radiantCatch.island')}</p>
-          </div>
-          <Segmented
-            semantic="toggle"
-            ariaLabel={t('radiantCatch.style')}
-            options={[
-              { value: 'glow', label: t('radiantCatch.glow') },
-              { value: 'whale', label: t('radiantCatch.whale') },
-            ]}
-            value={whale ? 'whale' : 'glow'}
-            onChange={style => onStyleChange(style === 'whale')}
-          />
-        </div>
-        {(!enabled || !automatic || targets) && (
-          <p className="px-4 pb-3 text-xs text-text-secondary">
-            {t('notification.receivers', { names: enabled && automatic ? targets?.join(' · ') || t('notification.none') : t('notification.off') })}
-          </p>
-        )}
-        <NotificationPreview title={t('notificationReport.catchPreviewTitle')}>
-          <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
-            <div className="font-medium">{t('radiantCatch.notificationTitle', sample)}</div>
-            {t('radiantCatch.notificationFallback', sample)}
-          </div>
-        </NotificationPreview>
-        <p className="border-t border-border px-4 py-3 text-xs font-semibold">
-          {t(intervals?.length ? 'notification.intervals' : 'notification.noTasks')}
-        </p>
-        {intervals}
+        <SwitchButton ariaLabel={t('notification.special')} value={enabled} onChange={onChange} />
       </div>
+      <div className="mp-set-row flex-wrap gap-2">
+        <div className="mp-set-row-left">
+          <span className="mp-set-row-label">{t('radiantCatch.style')}</span>
+          <p className="text-xs text-text-secondary">{t('radiantCatch.island')}</p>
+        </div>
+        <Segmented
+          semantic="toggle"
+          ariaLabel={t('radiantCatch.style')}
+          options={[
+            { value: 'glow', label: t('radiantCatch.glow') },
+            { value: 'whale', label: t('radiantCatch.whale') },
+          ]}
+          value={whale ? 'whale' : 'glow'}
+          onChange={style => onStyleChange(style === 'whale')}
+        />
+      </div>
+      {(!enabled || !automatic || targets) && (
+        <p className="px-4 pb-3 text-xs text-text-secondary">
+          {t('notification.receivers', { names: enabled && automatic ? targets?.join(' · ') || t('notification.none') : t('notification.off') })}
+        </p>
+      )}
+      <NotificationPreview title={t('notificationReport.catchPreviewTitle')}>
+        <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+          <div className="font-medium">{t('radiantCatch.notificationTitle', sample)}</div>
+          {t('radiantCatch.notificationFallback', sample)}
+        </div>
+      </NotificationPreview>
+      <p className="border-t border-border px-4 py-3 text-xs font-semibold">
+        {t(intervals?.length ? 'notification.intervals' : 'notification.noTasks')}
+      </p>
+      {intervals}
     </>
   );
 }

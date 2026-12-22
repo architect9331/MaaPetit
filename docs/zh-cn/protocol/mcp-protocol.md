@@ -59,6 +59,8 @@
 
 ## 写入前置检查与原子备份
 
+旧配置中若仍有密码型输入保存在普通值中，MCP 将在写入备份前停止。请先用桌面端打开并保存配置，关闭客户端后再试。
+
 所有 7 个写入工具在落盘前都会依次执行 `writable_config()`、`checked_value()`（或队列/预设合法性校验）与 `save_config()` 三道保护：
 
 1. **写入开关检查**：未传入 `--allow-write` 时，写入工具不会在 `tools/list` 中注册；即使客户端强行通过 `tools/call` 调用，也会因找不到工具或 `ALLOW_WRITE == False` 被拦截。
@@ -71,7 +73,11 @@
    - `input` / `hotkey` 只接受 `{字段名: 字符串}` 对象，逐字段校验字段名和 `verify` 正则表达式。省略的普通字段默认恢复为 `default`。要保留同组其他值，先确认 `tools/list` 在对应工具的 `inputSchema.properties` 中声明了 `merge`，再传 `merge: true`。旧服务端可能忽略这个参数。
    - 局部更新至少要指定一个字段。未指定的字段沿用同类型选项已保存的字符串，缺失时使用默认值。显式传入空字符串表示清空该字段，仍需通过字段校验和整组的 `min_filled` 检查。若保留的非空值不符合现有规则，请一并更正。
    - 声明 `"password": true` 的敏感字段只能在桌面客户端内设置或清空。两种写入方式均保留原有的 `encryptedValues` 和敏感字段状态，返回值会脱敏。
-5. **备份轮转与原子替换**：每次写入前，先对原 `config/mxu-MaaPetit.json` 执行备份隐私检查，将快照保存至 `config/ai-backups/mxu-MaaPetit-<YYYYMMDD-HHMMSS>-<6位hex>.json`。始终保留本次快照和修改时间最近的 19 份旧备份，修改时间相同时按文件名排序，合计最多保留 `MAX_BACKUPS = 20` 份。随后在配置文件所在目录写入临时文件 `.mxu-ai-*.json` 并调用 `os.replace()` 原子替换目标文件，写入中途异常时自动清理临时文件，原配置不受损。返回字段 `backup` 优先展示相对 `ROOT` 的路径。配置目录位于 `MAAPETIT_DATA_DIR` 或 macOS `.app` 外部数据目录时，自动回退为相对 `DATA_DIR` 或完整备份路径。
+5. **备份轮转与原子替换**
+   - 原配置 `config/mxu-MaaPetit.json` 通过备份隐私检查后，MCP 先将新配置写入同目录的临时文件 `.mxu-ai-*.json`，再将原配置保存为快照 `config/ai-backups/mxu-MaaPetit-<YYYYMMDD-HHMMSS>-<6位hex>.json`。若快照重名，本次保存失败。
+   - MCP 调用 `os.replace()` 原子替换原配置。写入或替换失败时保留原配置和全部历史备份，只尝试清理本次新建的快照和临时文件。
+   - 替换成功后，MCP 保留本次快照和修改时间最近的 19 份旧备份，修改时间相同时按文件名排序。若有旧备份无法删除，保存仍然成功，数量可暂时超过 `MAX_BACKUPS = 20` 份。下次成功保存时会再次清理。
+   - 返回字段 `backup` 优先展示相对 `ROOT` 的路径。配置目录位于 `MAAPETIT_DATA_DIR` 或 macOS `.app` 外部数据目录时，自动回退为相对 `DATA_DIR` 或完整备份路径。
 
 ## 全部 12 个工具定义
 

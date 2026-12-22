@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from maapetit.agent.account_state import load_account_state, save_account_state
+from maapetit.agent.account_state import account_state_lock, load_account_state, save_account_state
 
 # Verified from ed.obb BRefreshPolicyCfg (slot 583):
 # id=1 / 1000 REFRESH_POLICY_TYPE_DAILY = 21600s -> 06:00 local server time.
@@ -88,7 +88,16 @@ def record_module_result(
     day_key: str | None = None,
 ) -> None:
     target_day = day_key or server_day_key()
-    state = load_account_state()
+    # Redemption and footprint updates share this file. Read only after acquiring their lock.
+    with account_state_lock():
+        state = load_account_state()
+        _update_daily_progress(state, target_day, module_id, status, summary)
+        save_account_state(state)
+
+
+def _update_daily_progress(
+    state: dict[str, Any], target_day: str, module_id: str, status: str, summary: str,
+) -> None:
     bucket = _account_bucket(state)
     progress = bucket.get("daily_progress")
     if not isinstance(progress, dict):
@@ -126,4 +135,3 @@ def record_module_result(
             if isinstance(rec, dict)
         },
     }
-    save_account_state(state)

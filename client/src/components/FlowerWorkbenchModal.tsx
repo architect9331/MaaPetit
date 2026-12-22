@@ -55,6 +55,10 @@ import { AlbumControls } from './handbook/AlbumControls';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { NeighborGiftSelect } from './handbook/NeighborGiftSelect';
+import { flowerGiftReactions } from '@/utils/handbookNeighborGifts';
+import { neighbors } from '@/utils/handbookNeighbors';
+import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/utils/neighborGifts';
 import {
   ChevronDown,
   AlertTriangle,
@@ -830,6 +834,7 @@ export function FlowerWorkbenchModal({
   });
   const [query, setQuery] = useState('');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
+  const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [layout, setLayout] = useState<HandbookLayout>('grid');
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
@@ -847,6 +852,7 @@ export function FlowerWorkbenchModal({
     if (initialTarget && KNOWN_FLOWER_KEYS.has(flowerKey(initialTarget.family, initialTarget.color))) {
       setQuery('');
       setProgressFilter('all');
+      setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
       openTab('recipes');
@@ -919,11 +925,22 @@ export function FlowerWorkbenchModal({
   const familyRecipes = useMemo(() => getFamilyRecipes(selectedFamily), [selectedFamily]);
   const matchesFamily = (family: FlowerFamilyId, color: FlowerColorId, search = query) =>
     matchesHandbookQuery(search, getFamilyName(family), flowerPinyin[family], getFlowerDisplayName(family, color), getFlowerIconName(family, color));
-  const matchingFamilies = (search: string) =>
-    FLOWER_FAMILIES.filter(({ id }) => getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color, search)));
+  const matchesGift = (family: FlowerFamilyId, color: FlowerColorId, gift = neighborGift) =>
+    matchesGiftFilter(gift, (neighborId) => flowerGiftReactions(family, color, neighborId));
+  const matchingFamilies = (search: string, gift = neighborGift) =>
+    FLOWER_FAMILIES.filter(({ id }) =>
+      getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color, search) && matchesGift(id, color, gift)));
+  const giftCounts = useMemo(
+    () => countGifts(
+      FLOWER_FAMILIES.flatMap(({ id: family }) => getFamilyColorTiers(family).map(({ color }) => ({ family, color }))),
+      neighbors.map(({ id }) => id),
+      ({ family, color }, neighborId) => flowerGiftReactions(family, color, neighborId),
+    ),
+    [],
+  );
   const visibleFamilies = matchingFamilies(query);
   const visibleColors = familyTiers.filter(({ color }) => matchesFamily(selectedFamily, color) &&
-    matchesProgress(progressFilter, owned.has(flowerKey(selectedFamily, color))));
+    matchesGift(selectedFamily, color) && matchesProgress(progressFilter, owned.has(flowerKey(selectedFamily, color))));
   const qualityOf = (color: FlowerColorId, generation: number) =>
     getFlowerDetails(selectedFamily, color)?.quality ?? (generation ? 'blue' : 'common');
 
@@ -1447,6 +1464,18 @@ export function FlowerWorkbenchModal({
                       value: id,
                       label: id === 'all' ? t('handbook.progress') : t(`handbook.labels.${id}`),
                     }))}
+                  />
+                  <NeighborGiftSelect
+                    value={neighborGift}
+                    counts={giftCounts}
+                    onChange={(next) => {
+                      setNeighborGift(next);
+                      // 当前花系里没有对方喜欢的花时，跳到第一个有的花系
+                      const matches = matchingFamilies(query, next);
+                      if (matches.length && !matches.some((family) => family.id === selectedFamily)) {
+                        handleSelectFamily(matches[0].id);
+                      }
+                    }}
                   />
                   <HandbookBatchMarkButton
                     ids={visibleColors.map(({ color }) => flowerKey(selectedFamily, color))}

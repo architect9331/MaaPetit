@@ -3,6 +3,7 @@ import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings } from './aggregator/CropPriceListings';
 import { GlennShop } from './aggregator/GlennShop';
+import { preparePublicationStore } from '@/services/publicationStore';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented } from './ui/Segmented';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
@@ -87,6 +88,21 @@ function ShopCountdown({ resetAt }: { resetAt: number }) {
     return () => window.clearInterval(timer);
   }, []);
   return formatCountdownHMS(resetAt - now);
+}
+
+export function AggregatorRoute() {
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    preparePublicationStore().catch(() => {
+      if (active) toast.error(tRef.current('aggregator.publicationUnavailable'));
+    }).finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, []);
+  return ready ? <AggregatorPage /> : null;
 }
 
 export default function AggregatorPage() {

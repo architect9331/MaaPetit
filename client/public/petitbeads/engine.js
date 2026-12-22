@@ -53,6 +53,9 @@ const Beads = (() => {
   ].map(([type, symbol, mask]) => ({ type, symbol, mask, name: '绿茵' + type + '印花' }))
 
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v))
+  function proportionalSize(fixed, sourceFixed, sourceOther) {
+    return Math.max(1, Math.round(fixed * sourceOther / sourceFixed))
+  }
   function fit(w, h, width, height) {
     const scale = Math.min(width / w, height / h)
     const cols = clamp(Math.round(w * scale), 1, width)
@@ -266,6 +269,6 @@ const Beads = (() => {
       'csv',
     )
   }
-  return { colors, grass, ink, stamps, fit, build, light, clamp, direction, code, csvHeader, readCSV, writeCSV }
+  return { colors, grass, ink, stamps, fit, proportionalSize, build, light, clamp, direction, code, csvHeader, readCSV, writeCSV }
 })()
 if (typeof module !== 'undefined') module.exports = Beads

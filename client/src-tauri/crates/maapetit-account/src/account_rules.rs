@@ -28,14 +28,16 @@ pub(super) fn normalize_account_key(raw: &str) -> String {
 }
 
 pub(super) fn multi_account_stats_enabled_in(root: &Path) -> bool {
+    read_multi_account_stats(root).unwrap_or(true)
+}
+
+pub(super) fn read_multi_account_stats(root: &Path) -> Result<bool, String> {
     let cfg_path = root.join("config/mxu-MaaPetit.json");
-    let Ok(Some(doc)) = read_json(&cfg_path) else {
-        return true;
-    };
-    doc.get("settings")
+    let doc = read_json(&cfg_path)?.unwrap_or_default();
+    Ok(doc.get("settings")
         .and_then(|s| s.get("multiAccountStats"))
         .and_then(Value::as_bool)
-        .unwrap_or(true)
+        .unwrap_or(true))
 }
 
 #[cfg(test)]

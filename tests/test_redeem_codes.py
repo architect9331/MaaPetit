@@ -13,8 +13,8 @@ from unittest.mock import patch
 import numpy as np
 
 from maapetit.agent.action import claim_tasks
-from maapetit.agent.daily.clock import SERVER_TIMEZONE
-from maapetit.agent import redeem_codes
+from maapetit.agent.daily.clock import SERVER_TIMEZONE, get_daily_progress
+from maapetit.agent import account_state, claim_assist, redeem_codes
 
 
 class TestRedeemCatalogAndExpiry(unittest.TestCase):
@@ -198,6 +198,39 @@ class TestRedeemCatalogAndExpiry(unittest.TestCase):
 
 
 class TestRedeemMultiAccountIsolation(unittest.TestCase):
+    def test_migrating_codes_keeps_daily_and_footprints_progress(self) -> None:
+        day = "2026-12-07"
+        uid = "100000001"
+        key = f"CN:{uid}"
+        original = {
+            "current_uid": uid,
+            "accounts": {
+                uid: {
+                    "redeemed_codes": ["OLD"],
+                    "daily_progress": {day: {"mail": {"status": "done"}, "shop": {"status": "failed"}}},
+                    "fishing_footprints_scheduled_claim": {day: {"status": "done"}},
+                },
+                key: {"daily_progress": {day: {"shop": {"status": "done"}}}},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = account_state.account_state_path(root)
+            path.parent.mkdir(parents=True)
+            for action in ("activate", "record"):
+                with self.subTest(action=action), patch.object(account_state, "STATE_PATH", path):
+                    path.write_text(json.dumps(original), encoding="utf-8")
+                    if action == "activate":
+                        redeem_codes.set_active_account_key(key, root=root)
+                    else:
+                        redeem_codes.record_redeem_code_outcome("NEW", account_key=key, root=root)
+                    self.assertEqual(
+                        get_daily_progress(day), {"mail": {"status": "done"}, "shop": {"status": "done"}},
+                    )
+                    self.assertTrue(claim_assist.is_scheduled_footprints_claimed_today(day_key=day, root=root))
+                    expected = {"OLD"} if action == "activate" else {"OLD", "NEW"}
+                    self.assertEqual(redeem_codes.load_done_redeem_codes(root=root), expected)
+
     def test_redeemed_records_are_isolated_per_uid_and_merge_bare_digit_legacy_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

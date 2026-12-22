@@ -77,6 +77,25 @@ describe('DirectMLDevicePicker', () => {
     expect(onChange).toHaveBeenLastCalledWith('auto');
   });
 
+  it('marks each indirect display even when the driver repeats the integrated GPU name', async () => {
+    const intel = 'Intel(R) UHD Graphics';
+    const indirect = i18n.t('optionEditor.directmlIndirectDisplay');
+    host.query.mockResolvedValue([
+      { id: 'rtx', index: 0, name: 'NVIDIA GeForce RTX 4050 Laptop GPU' },
+      { id: 'intel', index: 1, name: intel },
+      { id: 'remote', index: 2, name: 'GameViewer Virtual Display Adapter', indirectDisplay: true },
+      { id: 'other', index: 3, name: intel, indirectDisplay: true },
+    ]);
+    await render('remote');
+    expect(trigger().textContent).toBe(`GPU 2 - ${indirect} · GameViewer Virtual Display Adapter`);
+    await act(async () => trigger().click());
+    const options = byRole('option');
+    expect(options[2].textContent).toBe(`GPU 1 - ${intel}`);
+    expect(options[4].textContent).toBe(`GPU 3 - ${indirect} · ${intel}`);
+    await act(async () => options[4].click());
+    expect(onChange).toHaveBeenCalledWith('other');
+  });
+
   it('disables ambiguous and unidentified GPUs without overwriting a saved selection', async () => {
     host.query.mockResolvedValue([gpu, { ...gpu, index: 3 }, { ...gpu, index: 4, id: null }]);
     await render(gpu.id);

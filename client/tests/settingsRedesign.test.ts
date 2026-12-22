@@ -212,3 +212,11 @@ it('lets the LAN WebUI change the UID cover, and finds it only by its own words'
   expect(render('settings.cards.engineAndCompat')).not.toContain('TaskUidMask');
   expect(render('TaskUidMask')).toContain('TaskUidMask');
 });
+
+it('anchors the support navigation group to the bottom outside active search', () => {
+  const source = readFileSync(
+    new URL('../src/components/SettingsPage.tsx', import.meta.url),
+    'utf8',
+  );
+  expect(source).toContain("!matches && index > 0 && item.group === 'support' && 'mt-auto'");
+});

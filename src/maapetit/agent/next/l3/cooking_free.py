@@ -42,8 +42,8 @@ from typing import Literal
 from maapetit.agent.cooking_vision import CookStartButton
 from maapetit.agent.next.l2 import DetectionFailed, FreeCookingVision, Observation
 from maapetit.agent.next.l2.cooking_free import APPLIANCES, Sent
+from maapetit.agent.next.l2.cooking_ingredients import INVENTORY_TABS
 from maapetit.agent.next.l2.cooking_inventory import STALE_LOOKS
-from maapetit.agent.recipe_inventory import INVENTORY_TABS
 from maapetit.agent.task_control import TaskStopped
 
 from .cooking import MacroFailed

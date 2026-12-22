@@ -684,15 +684,22 @@ class McpApplyPresetTests(unittest.TestCase):
                     running=mock.Mock(return_value=False),
                     load_interface=mock.Mock(return_value=synthetic),
                 ):
-                    reply = mcp_server.apply_preset({
-                        "page": "默认配置",
-                        "preset": "ShopScanOnly",
-                        "mode": "replace",
-                    })
-
-                self.assertNotIn("LEGACY_PLAIN_CODE", json.dumps(reply, ensure_ascii=False))
-                self.assertNotIn("enc:v2:", json.dumps(reply, ensure_ascii=False))
-                saved_identity = mcp_server.read_json(cfg_path)["instances"][0]["tasks"][0]["optionValues"][
+                    # The proposed replacement still prefers the sealed value in either
+                    # order. The old file cannot be backed up safely, so the write must stop.
+                    before = cfg_path.read_bytes()
+                    with mock.patch.object(mcp_server, "save_config", wraps=mcp_server.save_config) as save:
+                        with self.assertRaisesRegex(mcp_server.ToolError, "桌面端") as error:
+                            mcp_server.apply_preset({
+                                "page": "默认配置",
+                                "preset": "ShopScanOnly",
+                                "mode": "replace",
+                            })
+                    self.assertNotIn("LEGACY_PLAIN_CODE", str(error.exception))
+                    self.assertNotIn("enc:v2:", str(error.exception))
+                    self.assertEqual(cfg_path.read_bytes(), before)
+                    self.assertFalse(list(backups.glob("*.json")))
+                    proposed = save.call_args.args[0]
+                saved_identity = proposed["instances"][0]["tasks"][0]["optionValues"][
                     "ShopItemScan_PublishIdentity"
                 ]
                 self.assertEqual(
