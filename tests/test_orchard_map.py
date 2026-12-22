@@ -137,6 +137,198 @@ def test_nameplate_refresh_only_on_stationary_map():
     assert not atlas.frames[0][0][121,625].any()
 
 
+def test_isolated_highlight_cannot_hide_adjacent_crowns_from_the_picker():
+    frame = scene()
+    original = Atlas(frame).points
+    # 暗角中的黄色亮点会通过低光描边筛选，不能把旁边整排树一起遮掉。
+    frame[150:155, 683:690] = (140, 213, 209)
+    atlas = Atlas(frame)
+    assert set(original) <= set(atlas.points)
+    assert not atlas.frames[0][0][150:155, 683:690].any()
+
+
+def plaza_frame(scale=.77, *, darken=1.):
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    frame = _blank_map(1280, 720)
+    frame[283:457, 509:716] = (186, 207, 213)
+    _draw_in_view_player(frame, 611, 381, scale=scale, darken=darken)
+    return frame
+
+
+@pytest.mark.parametrize("scale", [.77, .80])
+def test_player_on_bright_plaza_can_start_scan_without_exposing_name(scale):
+    frame = plaza_frame(scale)
+
+    assert player(frame).distance(Point(611, 381)) < 4
+    assert not Atlas(frame).frames[0][0][339:352, 588:634].any()
+
+
+def test_bright_plaza_at_right_edge_keeps_the_whole_nameplate():
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    frame = _blank_map(1280, 720)
+    frame[283:457, 1061:1268] = (186, 207, 213)
+    _draw_in_view_player(frame, 1163, 381, scale=.77)
+    assert player(frame).distance(Point(1163, 381)) < 4
+
+
+def test_dim_orange_arrow_can_still_confirm_an_edge_nameplate():
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 1110, 340, scale=.77, darken=.30)
+    assert player(frame).distance(Point(1110, 340)) < 4
+
+
+def test_plaza_text_alone_does_not_establish_a_position():
+    frame = plaza_frame()
+    frame[355:400, 570:652] = frame[300, 570]
+
+    with pytest.raises(OrchardError, match="未能确认"):
+        player(frame)
+
+
+@pytest.mark.parametrize("other_x", [100, 850, 1163, 1250])
+def test_plaza_player_and_another_visible_player_must_not_be_confused(other_x):
+    from tests.test_map_player_locator import _draw_in_view_player
+
+    frame = plaza_frame()
+    _draw_in_view_player(frame, other_x, 310, scale=.77)
+
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame, near=Point(611, 381))
+
+
+@pytest.mark.parametrize("darken", [1., .66, .30])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1200)])
+def test_two_adjacent_arrows_under_one_text_band_do_not_create_a_midpoint(darken, size):
+    from maapetit.agent.game_view import GameViewport
+    from maapetit.agent.navigation.orchard_view import reference_view
+    from tests.test_map_player_locator import _draw_in_view_player
+
+    view = GameViewport(size, 0, size[1])
+    height = round(720 * view.vertical_scale)
+    top = (720 - height) // 2
+
+    def normalized(frame):
+        raw = np.zeros_like(frame)
+        raw[top:top+height] = cv2.resize(frame, (1280, height))
+        return reference_view(raw, view)
+
+    frame = plaza_frame(darken=darken)
+    assert player(normalized(frame)).distance(Point(611, 381)) < 4
+    _draw_in_view_player(frame, 665, 381, scale=.77, darken=darken)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(normalized(frame))
+
+
+@pytest.mark.parametrize("offset,left,right", [
+    (32, -90, -90), (20, -90, -90), (45, 0, 180), (42, 0, 180), (32, 0, 180), (24, 0, 180),
+])
+def test_touching_arrows_cannot_authorize_a_midpoint(offset, left, right):
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 611, 381, scale=.77, facing_screen_deg=left)
+    _draw_in_view_player(frame, 611 + offset, 381, scale=.77, facing_screen_deg=right)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+def test_merged_long_names_do_not_trigger_recovery_pans():
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player, _draw_nameplate
+
+    frame = _blank_map(1280, 720)
+    for x in (611, 678):
+        _draw_in_view_player(frame, x, 381, scale=.77, with_nameplate=False)
+        _draw_nameplate(frame, x, 345, glyph_count=5, scale=.77)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+def test_reference_coordinates_are_not_sent_to_full_frame_recorder(monkeypatch):
+    from maapetit.agent import video_annotations
+    from maapetit.agent.game_view import GameViewport
+    from maapetit.agent.navigation.orchard_view import reference_view
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    view = GameViewport((1920, 1200), 0, 1200)
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 610, 165, scale=.77)
+    raw = np.zeros_like(frame)
+    raw[36:684] = cv2.resize(frame, (1280, 648))
+    published = []
+    monkeypatch.setattr(video_annotations, "listening", lambda: True)
+    monkeypatch.setattr(video_annotations, "publish", lambda *a, **kw: published.append(a))
+    assert player(reference_view(raw, view)).distance(Point(610, 165)) < 4
+    assert not published
+
+
+def test_dim_corner_name_still_vetoes_another_player_and_gets_masked():
+    from tests.test_map_player_locator import _draw_in_view_player
+
+    frame = plaza_frame()
+    _draw_in_view_player(frame, 1110, 345, scale=.77)
+    corner = frame[280:370, 1050:1180]
+    corner[np.all(corner == (232, 244, 250), axis=2)] = (144, 160, 166)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+    assert not Atlas(frame).frames[0][0][301:316, 1087:1133].any()
+
+
+def test_off_screen_marker_does_not_hide_a_second_visible_player():
+    from tests.test_map_player_locator import _draw_off_screen_marker
+
+    frame = plaza_frame()
+    _draw_off_screen_marker(frame, 1110, 345, arrow_offset=(54, 0), arrow_angle_deg=0, scale=.77)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+@pytest.mark.parametrize("glyphs", [2, 3])
+def test_short_offscreen_label_still_vetoes_a_visible_player(glyphs):
+    from tests.test_map_player_locator import _draw_nameplate, _draw_triangle
+
+    frame = plaza_frame()
+    _draw_nameplate(frame, 1100, 345, glyph_count=glyphs, scale=.77)
+    _draw_triangle(frame, (1142, 345), 0, tip_len=12, base_half=8.5,
+                   fill_bgr=(232, 244, 250), stroke_bgr=(24, 48, 86), stroke_thickness=4)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+def test_light_strip_on_stone_is_not_an_isolated_nameplate():
+    frame = np.full((720, 1280, 3), (160, 176, 185), dtype=np.uint8)
+    frame[330:342, 575:648] = (201, 208, 222)
+    with pytest.raises(OrchardError, match="未能确认"):
+        player(frame)
+
+
+@pytest.mark.parametrize("x,y,offset,angle", [
+    (1050, 400, (54, 24), 35), (640, 496, (0, 35), 90), (1030, 365, (42, 0), 0),
+])
+def test_white_arrow_and_its_brown_outline_cannot_confirm_a_player(x, y, offset, angle):
+    from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
+
+    frame = _blank_map(1280, 720)
+    frame[436:576, 545:735] = (186, 207, 213)
+    _draw_off_screen_marker(frame, x, y, arrow_offset=offset, arrow_angle_deg=angle, scale=.77)
+    with pytest.raises(OrchardError):
+        player(frame)
+
+
+def test_small_brown_decoration_by_a_bright_patch_is_not_another_player():
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player, _draw_nameplate, _draw_triangle
+
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 611, 381, scale=.77)
+    _draw_nameplate(frame, 830, 280, glyph_count=2, scale=.77)
+    _draw_triangle(frame, (862, 322), 0, tip_len=6, base_half=8, fill_bgr=(32, 68, 96))
+
+    assert player(frame).distance(Point(611, 381)) < 4
+
+
 def test_ambiguous_labels_are_masked_even_when_no_player_can_be_chosen():
     frame = scene()
     frame[173:185, 250:320] = 244
@@ -322,12 +514,25 @@ def test_picker_progress_is_optional_and_bad_local_data_is_left_alone(tmp_path):
 
 @pytest.mark.parametrize("x,y", [(835, 99), (863, 107), (1110, 310)])
 def test_white_arrow_is_a_pan_hint_not_a_character_position(x, y):
+    from maapetit.agent.navigation.orchard_view import PlayerNotFound
     from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
 
     f = _blank_map(1280, 720)
     _draw_off_screen_marker(f, x, y, arrow_offset=(54, 0) if x > 1000 else (0, -30),
                             arrow_angle_deg=0. if x > 1000 else -90., scale=.77)
-    with pytest.raises(OrchardError):
+    with pytest.raises(PlayerNotFound):
+        player(f)
+
+
+@pytest.mark.parametrize("x,dx,angle", [(1100, 54, 0), (145, -54, 180)])
+@pytest.mark.parametrize("scale", [.75, .77, .80])
+def test_horizontal_pointer_fragments_do_not_count_as_another_player(x, dx, angle, scale):
+    from maapetit.agent.navigation.orchard_view import PlayerNotFound
+    from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
+
+    f = _blank_map(1280, 720)
+    _draw_off_screen_marker(f, x, 345, arrow_offset=(dx, 0), arrow_angle_deg=angle, scale=scale)
+    with pytest.raises(PlayerNotFound):
         player(f)
 
 
