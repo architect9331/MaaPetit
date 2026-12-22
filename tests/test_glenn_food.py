@@ -20,16 +20,24 @@ from maapetit.agent.glenn_food import (
 from maapetit.agent.glenn_food_view import ShopView
 
 
+def price_cell(x: int, y: int, price: int) -> Cell:
+    return Cell(x, y, np.full((22, 27, 3), price, np.uint8))
+
+
 @pytest.fixture
 def target():
-    with ThreadPoolExecutor(max_workers=1) as worker, patch("maapetit.agent.glenn_food.worker_ocr"):
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch("maapetit.agent.glenn_food.worker_ocr"),
+        patch("maapetit.agent.glenn_food.read_price_row", side_effect=lambda _, crops: [int(c[0, 0, 0]) for c in crops]),
+    ):
         yield lambda prices: Selection(worker, Dish(0, "料理", 70, False, False, prices), set())
 
 
 def test_picker_anchors_partial_last_page_by_quantity(target):
     # Two identical complete pages followed by a bottom-clamped overlap.
-    row = [Cell(i, 295, 31) for i in range(7)]
-    last = [Cell(0, 435, 29)]
+    row = [price_cell(i, 295, 31) for i in range(7)]
+    last = [price_cell(0, 435, 29)]
     with (
         patch(
             "maapetit.agent.glenn_food.price_rows",
@@ -51,7 +59,7 @@ def test_picker_anchors_partial_last_page_by_quantity(target):
 
 
 def test_picker_rejects_wrong_sum_and_changed_order(target):
-    cells = [Cell(365, 294, 53), Cell(456, 294, 31)]
+    cells = [price_cell(365, 294, 53), price_cell(456, 294, 31)]
     with (
         patch("maapetit.agent.glenn_food.picker_open", return_value=True),
         patch("maapetit.agent.glenn_food.price_rows", return_value=[cells]),
@@ -132,7 +140,7 @@ def test_stale_picker_page_cannot_pass_with_matching_count_and_total(target):
 
     # The real second page contains fourteen 32s. Reading the first page
     # twice also totals 896, but gives the wrong keep/sell split.
-    cells = [[Cell(i, y, price) for i in range(7)] for y, price in [(294, 31), (399, 33)]]
+    cells = [[price_cell(i, y, price) for i in range(7)] for y, price in [(294, 31), (399, 33)]]
     stale = [(cell.y, cell.x) for row in cells for cell in row]
     with (
         patch.object(food, "price_rows", return_value=cells),
@@ -398,7 +406,10 @@ def test_overlapping_final_page_only_recognizes_the_new_row():
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "read_price_row", return_value=[29]) as read,
     ):
-        assert food.price_rows(Mock(), image, 1) == [[Cell(357, 435, 29)]]
+        cells = food.page_cells(image, 1)
+        assert [(c.x, c.y) for c in cells] == [(357, 435)]
+        with patch.object(food, "worker_ocr"):
+            assert food._read_page(cells) == [29]
         read.assert_called_once()
 
 
@@ -460,15 +471,18 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
     reading, moving = (Event(), Event()), (Event(), Event())
     view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), Mock(), panel="picker")
 
-    def rows(rt, image, remaining):
-        i = 0 if image is first else 1
+    def recognize(cells):
+        i = 0 if len(cells) == 14 else 1
         reading[i].set()
         assert moving[i].wait(2)
+        return [int(cell.patch[0, 0, 0]) for cell in cells]
+
+    def rows(image, remaining):
         if image is last:
             assert remaining == 1
-            return [[Cell(365, 435, 9)]]
+            return [[price_cell(365, 435, 9)]]
         assert image is first and remaining == 15
-        return [[Cell(365, y, 4)] * 7 for y in (293, 399)]
+        return [[price_cell(365, y, 4)] * 7 for y in (293, 399)]
 
     def advance(rt, bounds, left, *, read_only):
         assert read_only
@@ -487,6 +501,7 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "price_coins", return_value=[(293, 350)] * 7 + [(399, 350)] * 7),
         patch.object(food, "price_rows", side_effect=rows),
+        patch.object(food, "_read_page", side_effect=recognize),
         patch.object(food, "next_picker_page", side_effect=advance),
     ):
         assert food.scan_prices(view, first, 15, 65, worker, dismiss) == [4] * 14 + [9]
@@ -591,9 +606,12 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
     closed = Event()
     view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), Mock(), panel="picker")
 
-    def read_page(rt, frame, remaining):
+    def recognize(cells):
         assert closed.wait(2)
-        return [Cell(365, 301, frame)] * min(14, remaining)
+        return [int(cell.patch[0, 0, 0]) for cell in cells]
+
+    def read_page(frame, remaining):
+        return [price_cell(365, 301, frame)] * min(14, remaining)
 
     with (
         ThreadPoolExecutor(max_workers=1) as worker,
@@ -601,6 +619,7 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
         patch.object(food, "picker_open", return_value=True),
         patch.object(food, "price_coins", return_value=[(293, 350)] * 7 + [(399, 350)] * 7),
         patch.object(food, "page_cells", side_effect=read_page),
+        patch.object(food, "_read_page", side_effect=recognize),
         patch.object(food, "next_picker_page", side_effect=[2, 3]),
     ):
         prices = food.scan_prices(view, 1, 29, 45, worker, closed.set)
@@ -646,7 +665,7 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
 
     import cv2
 
-    from maapetit.agent.glenn_food import _read_page
+    from maapetit.agent.glenn_food import _read_page, page_cells
     from maapetit.agent.image_ocr import ocr_worker
     from maapetit.paths import app_root
 
@@ -660,8 +679,8 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
     with ocr_worker(app_root() / "resource") as (worker, ready):
         ready.result(timeout=10)
         assert worker.submit(os.getpid).result(timeout=10) != os.getpid()
-        with pending_read(worker, partial(_read_page, frame, 1)) as page:
-            assert [cell.price for cell in page.result(timeout=10)] == [42]
+        with pending_read(worker, partial(_read_page, page_cells(frame, 1))) as page:
+            assert page.result(timeout=10) == [42]
 
 
 def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
@@ -686,7 +705,7 @@ def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
 def test_checkbox_moves_to_next_cell_only_after_visual_feedback():
     from maapetit.agent.glenn_food import match_checks
 
-    left, right = Cell(365, 294, 53), Cell(456, 294, 31)
+    left, right = price_cell(365, 294, 53), price_cell(456, 294, 31)
     frames = [set(), set(), {left}, {left}, {left, right}]
     view = Mock()
     seen = []
@@ -740,7 +759,7 @@ def test_check_uses_rim_contrast_and_ignores_bright_dish(paper, rim):
     from maapetit.agent.glenn_food import checked
 
     image = np.full((100, 100, 3), paper, dtype=np.uint8)
-    cell = Cell(50, 99, 31)
+    cell = price_cell(50, 99, 31)
     cv2.circle(image, (50, 50), 22, (255, 255, 255), -1)
     assert not checked(image, cell)
     cv2.circle(image, (50, 50), 32, (rim, rim, rim), 5)
@@ -794,3 +813,31 @@ def test_unreliable_badge_pair_falls_back_to_independent_reads(text, score):
         patch.object(food, "amount", return_value=125),
     ):
         assert food.stack_numbers(Mock(), Mock(), Mock()) == (3, 125)
+
+
+def test_picker_cancels_provisional_checks_when_equal_total_prices_move(target):
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(stopped=False, panel="shop")
+    plan = target([31, 53])
+    plan.keep.add(0)
+    cells = [price_cell(365, 301, 53), price_cell(456, 301, 31)]
+    edited = Event()
+
+    def recognize(page):
+        assert edited.wait(timeout=2)
+        return [53, 31]
+
+    with (
+        patch.object(food.Picker, "open", return_value="opened"),
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "page_cells", return_value=cells),
+        patch.object(food, "_read_page", side_effect=recognize),
+        patch.object(food, "match_checks", side_effect=lambda *_: edited.set()) as checks,
+        patch.object(food, "require_frame", return_value="closed"),
+        pytest.raises(Unreadable, match="单价已变化"),
+    ):
+        food.select_servings(view, Mock(), plan, reduced=False)
+    checks.assert_called_once_with(view, [(cells[0], False), (cells[1], True)], "opened")
+    assert [call.args for call in view.click.call_args_list] == [(829, 531), (521, 544)]
+    assert view.panel == "shop"

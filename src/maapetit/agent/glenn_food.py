@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Self
 
@@ -82,7 +82,7 @@ def picker_open(frame: Frame) -> bool:
 class Cell:
     x: int
     y: int
-    price: int
+    patch: Frame = field(compare=False, repr=False)
 
 
 def read_price(rt: ImageOCR, patch: Frame) -> int:
@@ -170,10 +170,10 @@ def next_picker_page(
     return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
 
-def price_rows(rt: ImageOCR, frame: Frame, remaining: int = 14) -> list[list[Cell]]:
+def price_rows(frame: Frame, remaining: int) -> list[list[Cell]]:
     require(picker_open(frame), "未检测到逐份选择窗口")
     coins = price_coins(frame)
-    crops: list[list[tuple[int, int, Frame]]] = []
+    crops: list[list[Cell]] = []
     for y, right in coins:
         # The coin and the number are centered together, so the offset depends on digit count.
         dark = frame[y - 8 : y + 9, right + 1 : right + 49, 2] < 155
@@ -183,15 +183,14 @@ def price_rows(rt: ImageOCR, frame: Frame, remaining: int = 14) -> list[list[Cel
         width = int(cols[-1]) + 5
         patch = frame[y - 11 : y + 11, right + 1 : right + width + 1]
         require(np.count_nonzero((patch[:, :, 2] < 145).any(axis=1)) >= 8, "单价截断")
-        if not crops or y - crops[-1][0][1] > 6:
+        if not crops or y - crops[-1][0].y > 6:
             crops.append([])
-        crops[-1].append((right - 10 + width // 2, y, patch))
-    rows = []
-    for row in crops[-((remaining + 6) // 7) :]:
-        row.sort(key=lambda item: item[0])
-        require(len(row) <= 7 and all(abs(x - (365 + i * 91.5)) < 12 for i, (x, _, _) in enumerate(row)), "逐份价格缺列")
-        prices = read_price_row(rt, [patch for _, _, patch in row])
-        rows.append([Cell(x, y, price) for (x, y, _), price in zip(row, prices, strict=True)])
+        crops[-1].append(Cell(right - 10 + width // 2, y, patch.copy()))
+    rows = crops[-((remaining + 6) // 7) :]
+    for row in rows:
+        row.sort(key=lambda cell: cell.x)
+        aligned = all(abs(cell.x - (365 + i * 91.5)) < 12 for i, cell in enumerate(row))
+        require(len(row) <= 7 and aligned, "逐份价格缺列")
     require(rows, "未找到单价")
     return rows
 
@@ -236,15 +235,20 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]], frame: Frame) -> 
     raise Unreadable("个别份数未按方案勾选")
 
 
-def page_cells(rt: ImageOCR, frame: Frame, remaining: int) -> list[Cell]:
-    rows = price_rows(rt, frame, remaining)
+def page_cells(frame: Frame, remaining: int) -> list[Cell]:
+    rows = price_rows(frame, remaining)
     count = min(remaining, 14)
     require([len(row) for row in rows] == [min(count - i, 7) for i in range(0, count, 7)], "逐份列表页不完整")
     return [cell for row in rows for cell in row]
 
 
-def _read_page(frame: Frame, remaining: int) -> list[Cell]:
-    return page_cells(worker_ocr(), frame, remaining)
+def _read_page(cells: list[Cell]) -> list[int]:
+    rt = worker_ocr()
+    return [
+        price
+        for i in range(0, len(cells), 7)
+        for price in read_price_row(rt, [cell.patch for cell in cells[i : i + 7]])
+    ]
 
 
 def verified_prices(prices: list[int], count: int, total: int) -> list[int]:
@@ -264,6 +268,7 @@ def pending_read[T](worker: Executor, read: Callable[[], T]) -> Generator[Future
         if not job.done() and not job.cancel():
             wait([job])
 
+
 def scan_prices(
     rt: ShopView,
     frame: Frame,
@@ -271,26 +276,32 @@ def scan_prices(
     total: int,
     worker: Executor,
     dismiss: Callable[[], None] | None = None,
+    *,
+    keep: set[int] | None = None,
 ) -> list[int]:
-    # Each wheel tick moves 70 px. Three ticks advance almost exactly two
-    # rows. Read the trailing overlap from the bottom using the known count.
+    # The layout is needed for both input and recognition. Only send the
+    # immutable price crops to the worker, never the entire picker image.
     with ExitStack() as reads:
         pages = []
-        for remaining in range(count, 0, -14):
-            require(picker_open(frame), "逐份选择已关闭")
-            pages.append(reads.enter_context(pending_read(worker, partial(_read_page, frame, remaining))))
+        for offset in range(0, count, 14):
+            remaining = count - offset
+            cells = page_cells(frame, remaining)
+            pages.append(reads.enter_context(pending_read(worker, partial(_read_page, cells))))
+            if keep:
+                # Edits are provisional until every price matches in order.
+                match_checks(rt, [(c, i not in keep) for i, c in enumerate(cells, offset)], frame)
             if remaining <= 14:
                 if dismiss:
                     dismiss()
                 break
-            coins = price_coins(frame)
-            require(len(coins) == 14, "逐份列表页不完整")
-            bounds = coins[0][0], coins[-1][0]
-            rt.after_input()
-            require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-            frame = next_picker_page(rt, bounds, remaining - 14, read_only=True)
-        # At most eight pages (99 servings). No pending work crosses a stack.
-        prices = [cell.price for page in pages for cell in page.result()]
+            bounds = min(c.y for c in cells), max(c.y for c in cells)
+            if keep:
+                wheel(rt, 641, 329, -3)
+            else:
+                rt.after_input()
+                require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
+            frame = next_picker_page(rt, bounds, remaining - 14, read_only=not keep)
+        prices = [price for page in pages for price in page.result()]
     return verified_prices(prices, count, total)
 
 
@@ -303,28 +314,9 @@ class Selection:
 
 def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
     expected = target.dish.prices
-    count = len(expected)
-    keep = target.keep
-    if not keep:
-        # The stack is already selected. Inspect it without touching any checks.
-        prices = scan_prices(rt, frame, count, sum(expected), target.worker)
-        require(prices == expected, "单价已变化")
-        return prices
-    prices = []
-    for remaining in range(count, 0, -14):
-        cells = target.worker.submit(_read_page, frame, remaining).result()
-        checks = []
-        for cell in cells:
-            index = len(prices)
-            require(expected[index] == cell.price, "单价已变化")
-            checks.append((cell, index not in keep))
-            prices.append(cell.price)
-        match_checks(rt, checks, frame)
-        if remaining > 14:
-            wheel(rt, 641, 329, -3)
-            bounds = min(c.y for c in cells), max(c.y for c in cells)
-            frame = next_picker_page(rt, bounds, remaining - 14)
-    return verified_prices(prices, count, sum(expected))
+    prices = scan_prices(rt, frame, len(expected), sum(expected), target.worker, keep=target.keep)
+    require(prices == expected, "单价已变化")
+    return prices
 
 
 def normalize(name: str) -> str:
