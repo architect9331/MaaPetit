@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cv2
 
+from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_record import (
     Collected,
     CuisineRecordError,
@@ -244,11 +245,12 @@ def explain_gaps(gaps: Iterable[tuple[int, int]], spans: Mapping[int, tuple[int,
     return lines
 
 
-def _progress(tally: InventoryTally, page: int | None = None) -> str:
-    head = "扫描料理库存" + (f" · 第 {page} 屏" if page else " · 完成")
-    text = f"{head}\n已识别 {tally.named} 格 · 未识别 {tally.failed} 格"
+def _progress(tally: InventoryTally, page: int | None = None,
+              t: CookingText = CookingText()) -> str:
+    head = t("扫描料理库存") + " · " + (t("第 {n} 屏", n=page) if page else t("完成"))
+    text = f"{head}\n{t('已识别 {n} 格', n=tally.named)} · {t('未识别 {n} 格', n=tally.failed)}"
     if tally.failed:
-        text += "\n下面是没认出的格子："
+        text += "\n" + t("下面是没认出的格子：")
     return text
 
 
@@ -268,15 +270,16 @@ class InventoryScan:
 def scan_inventory(macros: CookingMacros, show: Callable[..., None], materials: MaterialIndex,
                    collected: Callable[[str], Collected | None] = read_collected,
                    save: Callable[[int, Failure], str | None] | None = None,
+                   t: CookingText = CookingText(),
                    ) -> InventoryScan:
     """Run the plan and return what it read. Raises ``MacroFailed``."""
-    show("扫描料理库存 · 进入自由烹饪")
+    show(t("扫描料理库存") + " · " + t("进入自由烹饪"))
     macros.enter_free_cooking()
     # Unread UID: the record the client has open (the user's choice for this case).
     key = macros.account_key() or default_account_key()
     # Unnamed icons get a second look among this account's possible ingredients.
     macros.expect_ingredients(materials.candidates(collected(key)))
-    show("扫描料理库存 · 切换到「全部」")
+    show(t("扫描料理库存") + " · " + t("切换到「全部」"))
     macros.open_all_category()
     tally = InventoryTally()
     walk = macros.inventory_pages()
@@ -288,11 +291,11 @@ def scan_inventory(macros: CookingMacros, show: Callable[..., None], materials: 
         for failure in tally.add(reading):
             path = save(reading.page, failure) if save else None
             macros.log(f"第 {reading.page} 屏：{failure.label}" + (f"，截图：{path}" if path else "") + "。")
-        show(_progress(tally, reading.page), tally.open_pictures())
+        show(_progress(tally, reading.page, t), tally.open_pictures())
     for name, stars, value in tally.recount(macros.read_count):
         stars_text = f"（{_stars(stars)}）" if stars else ""
         macros.log(f"按这次扫描读到的数字形状补读：{name}{stars_text}的数量为 {value}。")
-    show(_progress(tally), tally.open_pictures())
+    show(_progress(tally, t=t), tally.open_pictures())
     for line in explain_gaps(tally.gaps(), spans):
         macros.log(line)
     items, unresolved, unknown = tally.items(materials)
@@ -334,18 +337,19 @@ def _warnings(tally: InventoryTally, unknown: Iterable[str]) -> list[str]:
 
 def inventory_scan_task(macros: CookingMacros) -> bool:
     """The task ``maapetit.next.cooking_inventory_scan`` (registered in ``next.wiring``)."""
+    t = CookingText.load()
     pictures = FailurePictures()
     with macros.overlay() as show:
         try:
-            scan = scan_inventory(macros, show, MaterialIndex.load(), save=pictures)
+            scan = scan_inventory(macros, show, MaterialIndex.load(), save=pictures, t=t)
         except MacroFailed as error:
             macros.log(f"库存扫描未完成，没有写入记录：{error}")
-            show(f"库存扫描未完成\n{error}")
+            show(f"{t('库存扫描未完成')}\n{t.detail(str(error))}")
             return False
         refusal = write_refusal(scan)
         if refusal:
             macros.log(f"{refusal}。没有写入记录。")
-            show(f"库存扫描未完成\n{refusal}")
+            show(f"{t('库存扫描未完成')}\n{t.detail(refusal, '没有读到任何格子')}")
             return False
         try:
             replace_inventory(scan.key, scan.items, unresolved=scan.unresolved, complete=scan.complete)
@@ -362,5 +366,7 @@ def inventory_scan_task(macros: CookingMacros) -> bool:
         if pictures.saved:
             warnings.append(f"没认出的格子截图在 {pictures.relative.as_posix()}")
         macros.log(summary + ("" if not warnings else "注意：" + "；".join(warnings) + "。"))
-        show(summary if scan.complete else f"{summary}\n{scan.reason}")
+        if t.words:
+            summary = t("inventorySaved" if scan.complete else "inventoryPartial", n=len(scan.items))
+        show(summary if scan.complete else f"{summary}\n{t.detail(str(scan.reason))}")
     return True

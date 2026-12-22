@@ -447,7 +447,7 @@ export function SyncCookingStationButton() {
   const stopping = useCuisineScan((state) => state.stopping);
   const message = useCuisineScan((state) => (state.messageKind === 'recipes' ? state.message : ''));
   const available = cuisineScanAvailable();
-  const note = !available ? t('cookingWorkbench.inventoryScanDesktopOnly') : message;
+  const note = !available ? t('cookingWorkbench.syncStationDesktopOnly') : message;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       {note && <span className="text-caption text-text-muted" role="status">{note}</span>}

@@ -40,6 +40,7 @@ interface CuisineScanState {
   food: DishScan | null;
   active: AbortController | null;
   kind: CuisineScanKind | null;
+  exploring: boolean;
   /** Stop was asked for and the agent is winding down: the stop button takes no more clicks. */
   stopping: boolean;
   message: string;
@@ -60,6 +61,7 @@ export const useCuisineScan = create<CuisineScanState>((set) => ({
   food: null,
   active: null,
   kind: null,
+  exploring: false,
   stopping: false,
   message: '',
   messageKind: null,
@@ -129,11 +131,17 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
 async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
   const shop = kind === 'foodScan' || kind === 'foodSelect';
   if (useCuisineScan.getState().active || !(shop ? dishScanAvailable() : cuisineScanAvailable())) return;
-  const scan = SCANS[kind];
+  const exploring = kind === 'autoCook' && params.explore === true;
+  const scan = exploring ? {
+    ...SCANS.autoCook,
+    label: 'cookingWorkbench.exploreStart',
+    running: 'cookingWorkbench.exploreRunning',
+    done: 'cookingWorkbench.exploreDone',
+  } : SCANS[kind];
   const active = new AbortController();
   let startedRecordTask = false;
   let reloaded = false;
-  useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: kind });
+  useCuisineScan.setState({ active, kind, exploring, stopping: false, message: i18n.t(scan.running), messageKind: kind });
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
     if (shop) {
@@ -211,7 +219,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
     notifyToast('error', message);
   } finally {
     document.removeEventListener('mxu-stop-tasks', stopCuisineScan);
-    useCuisineScan.setState({ active: null, kind: null, stopping: false });
+    useCuisineScan.setState({ active: null, kind: null, exploring: false, stopping: false });
     // 停止或出错时，智能体已经写进记录的（比如探索成功的菜）也要显示出来；看的账号不变
     if (startedRecordTask && !reloaded) await useCuisineRecordStore.getState().load().catch(() => undefined);
   }

@@ -165,6 +165,19 @@ const escapeHtml = (text: string) =>
 const render = (inventory: CuisineInventory) => renderToStaticMarkup(createElement(CookingInventoryPanel, { inventory }));
 
 describe('inventory panel', () => {
+  it('localizes the displayed name even when the scanner only returned a name', () => {
+    setLanguage('vi-VN');
+    const html = render({
+      items: { 41002: [1, 0, 0] },
+      source: 'scan',
+      updated_at: null,
+      unresolved: [{ rank: 1, stars: 1, count: null, name: '鲑鱼' }],
+    });
+    expect(html).toContain('Cá Hồi Chinook');
+    expect(html).not.toContain('鲑鱼');
+  });
+
+
   it('shows an old record as before, with no notes', () => {
     const html = render({ items: { 41002: [1, 0, 2] }, source: 'scan', updated_at: null });
     expect(html).toContain('data-stock-item="41002"');

@@ -236,7 +236,7 @@ export function OverlaySection() {
                                         : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                                     )}
                                   >
-                                    {sec}s
+                                    {t('fishingIsland.durationSeconds', { count: sec })}
                                   </button>
                                 );
                               })}

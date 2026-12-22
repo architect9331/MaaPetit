@@ -40,7 +40,10 @@ function RunButton({ plan, mode }: { plan: AutoCookPlan; mode: PanelMode }) {
   const kind = useCuisineScan((state) => state.kind);
   const message = useCuisineScan((state) => (state.messageKind === 'autoCook' ? state.message : ''));
   const available = cuisineScanAvailable();
-  const note = !available ? t('cookingWorkbench.autoCookDesktopOnly') : message;
+  const exploring = useCuisineScan((state) => state.exploring);
+  const note = !available
+    ? t(explore ? 'cookingWorkbench.exploreDesktopOnly' : 'cookingWorkbench.autoCookDesktopOnly')
+    : message;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       {note && <span className="text-caption text-text-muted" role="status">{note}</span>}
@@ -52,7 +55,7 @@ function RunButton({ plan, mode }: { plan: AutoCookPlan; mode: PanelMode }) {
           data-autocook-run="running"
         >
           <Square className="h-3.5 w-3.5 shrink-0" />
-          {t('cookingWorkbench.autoCookStop')}
+          {t(exploring ? 'cookingWorkbench.exploreStop' : 'cookingWorkbench.autoCookStop')}
         </button>
       ) : (
         <button

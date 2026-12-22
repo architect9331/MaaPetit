@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 
+from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.cuisine_record import CuisineRecordError, apply_recipe_scan, default_account_key
 from maapetit.agent.next.l3 import PENDING, RECIPE_TABS, MacroFailed, RecipeCatalogMacros, TabReading
@@ -25,26 +26,28 @@ def load_categories(catalog: CuisineCatalog | None = None) -> dict[str, list[str
     return categories
 
 
-def _progress(label: str, index: int, reading: TabReading | None = None) -> str:
-    text = f"扫描料理菜谱 · {label}（{index + 1}/{len(RECIPE_TABS)}）"
+def _progress(label: str, index: int, reading: TabReading | None = None,
+              t: CookingText = CookingText()) -> str:
+    text = f"{t('扫描料理菜谱')} · {t(label)}（{index + 1}/{len(RECIPE_TABS)}）"
     if reading is not None:
-        text += f"\n已读 {len(reading.tiers)} 道菜"
+        text += "\n" + t("已读 {n} 道菜", n=len(reading.tiers))
         if reading.counts:
-            text += f" · 已掌握 {reading.mastered}/{reading.counts[0]}"
+            text += f" · {t('已掌握')} {reading.mastered}/{reading.counts[0]}"
     return text
 
 
 def scan_recipes(macros: RecipeCatalogMacros, show: Callable[..., None],
-                 categories: Mapping[str, Sequence[str]]) -> tuple[str, int | None, list[TabReading]]:
+                 categories: Mapping[str, Sequence[str]],
+                 t: CookingText = CookingText()) -> tuple[str, int | None, list[TabReading]]:
     """Run the plan and return (account key, cooking level, one reading per tab). Raises ``MacroFailed``."""
-    show("扫描料理菜谱 · 打开菜谱列表")
+    show(t("扫描料理菜谱 · 打开菜谱列表"))
     level = macros.enter_catalog()
     key = macros.account_key() or default_account_key()
     readings = []
     for index, (label, category) in enumerate(RECIPE_TABS):
-        show(_progress(label, index))
+        show(_progress(label, index, t=t))
         names = set(categories.get(category, ()))
-        readings.append(macros.read_tab(index, names, lambda reading, label=label, index=index: show(_progress(label, index, reading))))
+        readings.append(macros.read_tab(index, names, lambda reading, label=label, index=index: show(_progress(label, index, reading, t))))
     return key, level, readings
 
 
@@ -82,13 +85,14 @@ def _summary(readings: Sequence[TabReading], unlocked: Mapping[str, int | None],
 
 def recipe_scan_task(macros: RecipeCatalogMacros) -> bool:
     """The task ``maapetit.next.cooking_recipe_scan`` (registered in ``next.wiring``)."""
+    t = CookingText.load()
     categories = load_categories()
     with macros.overlay() as show:
         try:
-            key, level, readings = scan_recipes(macros, show, categories)
+            key, level, readings = scan_recipes(macros, show, categories, t)
         except MacroFailed as error:
             macros.log(f"菜谱扫描未完成，没有写入记录：{error}")
-            show(f"菜谱扫描未完成\n{error}")
+            show(f"{t('菜谱扫描未完成')}\n{t.detail(str(error))}")
             return False
         unlocked, locked, notes = recipe_changes(readings, categories)
         try:
@@ -100,5 +104,5 @@ def recipe_scan_task(macros: RecipeCatalogMacros) -> bool:
         level_text = f"烹饪能力 {level} 级，" if level else ""
         summary = f"菜谱扫描完成：{level_text}{_summary(readings, unlocked, locked)}，已写入{account}的料理记录。"
         macros.log(summary + ("" if not notes else "注意：" + "；".join(notes) + "。"))
-        show(summary)
+        show(t("recipesSaved", unlocked=len(unlocked), locked=len(locked)) if t.words else summary)
     return True

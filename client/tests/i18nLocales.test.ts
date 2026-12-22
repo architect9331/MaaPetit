@@ -83,3 +83,11 @@ it.each(Object.entries({ 'vi-VN': viVN }))(
     expect(differences).toEqual({});
   },
 );
+
+it('provides Vietnamese cooking and overlay messages without English fallback', () => {
+  const actual = collectPlaceholders(viVN);
+  const required = Object.keys(reference).filter((key) =>
+    /^(cookingWorkbench\.|album\.dishRecordUnavailable$|fishingIsland\.|harvestIsland\.|fishingOverlay\.|chrome\.debugHud\.|settings\.(overlay|island|fishingIsland|fishingOverlay|debugOverlay))/.test(key),
+  );
+  expect(required.filter((key) => !(key in actual))).toEqual([]);
+});
