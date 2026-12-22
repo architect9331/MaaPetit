@@ -52,7 +52,8 @@ class ShopView:
         shop[:70, :250] = frame[:70, :250]
         shop[630:720, :250] = frame[-90:, :250]
         shop[600:720, 600:870] = frame[-120:, -680:-410]
-        shop[100:600, 500:880] = frame[100 + top : 600 + top, -780:-400]
+        # Keep the centered refusal toast intact across the edge of the detail panel.
+        shop[100:600, 340:880] = frame[100 + top : 600 + top, -940:-400]
         return shop
 
     def point(self, x: int, y: int) -> tuple[int, int]:

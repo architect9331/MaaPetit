@@ -599,8 +599,13 @@ def pick_servings(
         nonlocal pointer_ready
         if not picker_open(img):
             return False
-        if count > 14 and not keep and not pointer_ready:
-            require(rt.move(641, 329), "无法定位逐份列表")
+        if not pointer_ready and not keep:
+            if count > 14:
+                require(rt.move(641, 329), "无法定位逐份列表")
+            elif cursor:
+                # The inventory is right-aligned and the dialog is centered.
+                # Move over Cancel on all aspect ratios to observe input readiness.
+                require(rt.move(521, 544), "无法定位取消按钮")
             pointer_ready = True
             return False
         if img[220, 315, 1] < 225:
@@ -613,9 +618,9 @@ def pick_servings(
             # wheel still goes to the opening animation. Wait for full pitch.
             return picker_aligned(coins)
         if cursor is not None and len(coins) == count and coins[0][0] == 299:
-            # Prices appear before the dialog accepts clicks. The opening
-            # pointer is over Confirm; its gold hover outline proves input is live.
-            stripe = img[505:523, 705:813]
+            # Prices appear before the dialog accepts clicks. Its gold hover
+            # outline proves the button is receiving input.
+            stripe = img[505:523, 469:577]
             return bool(np.count_nonzero((stripe[:, :, 2] > 215) & (stripe[:, :, 0] < 100)) > 100)
         return len(coins) >= count and abs(coins[0][0] - 301) <= 1
 
@@ -740,7 +745,8 @@ def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
 
 def market_refusal(rt: ShopView, frame: Frame) -> bool:
     """The shop explicitly refused a crop bought by Today's Greenmarket."""
-    toast = frame[111:236, 370:910].copy()
+    center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
+    toast = frame[111:236, center - 270 : center + 270].copy()
     text = normalize("".join(h.text for h in rt.ocr(frame=toast, roi=(0, 0, 540, 125)) if h.score >= 0.9))
     return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
         "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可"))

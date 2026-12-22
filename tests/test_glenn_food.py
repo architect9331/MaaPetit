@@ -587,5 +587,6 @@ def test_market_refusal_requires_both_the_market_and_a_rejection(message, expect
     from maapetit.agent.glenn_food import market_refusal
 
     view = Mock()
+    view.runtime.capture_horizontal_scale = 1
     view.ocr.return_value = [Mock(text=message, score=0.98)]
     assert market_refusal(view, np.zeros((720, 1280, 3), np.uint8)) is expected
