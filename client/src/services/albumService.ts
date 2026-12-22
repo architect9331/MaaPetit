@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { randomUUID } from '@/utils/randomUUID';
 import {
+  ALBUM_SECTIONS,
   AlbumMismatchError,
   commitAlbumSync,
   CREATURE_TABS,
@@ -16,6 +17,7 @@ import {
   type AlbumSectionKey,
   type AlbumSyncPlan,
   type AlbumSuggestion,
+  type AlbumTab,
   type AlbumTabSummary,
 } from '@/utils/albumProgress';
 import { recallChoices, rememberChoices } from '@/utils/albumCorrections';
@@ -461,10 +463,11 @@ export async function startAlbum(): Promise<void> {
   if (cancellation || albumLocked()) return;
   const { speed, sections, creatureTabs, skipUnchanged, overwrite } = useAlbum.getState();
   if (!sections.length || (sections.includes('creature') && !creatureTabs.length)) return;
-  const creatureOptions = sections.includes('creature') ? {
-    creature_tabs: creatureTabs,
-    ...(skipUnchanged && !overwrite ? { creature_counts: readCreatureCounts() } : {}),
-  } : {};
+  const options = {
+    tabs: ALBUM_SECTIONS.filter(({ key }) => sections.includes(key))
+      .flatMap<AlbumTab>(({ key, tabs: all }) => (key === 'creature' ? creatureTabs : all)),
+    ...(sections.includes('creature') && skipUnchanged && !overwrite ? { known_counts: readCreatureCounts() } : {}),
+  };
 
   const session = randomUUID().replace(/-/g, '');
   cancellation = new AbortController();
@@ -507,8 +510,8 @@ export async function startAlbum(): Promise<void> {
       instanceId: INSTANCE_ID,
       taskName: 'album_sync',
       label: i18n.t('album.task'),
-      entry: 'MaaPetit_AlbumSync',
-      params: { session, speed, sections, ...creatureOptions },
+      entry: 'MaaPetit_AlbumScanNext',
+      params: { session, speed, ...options },
       signal,
       allowWeb: true,
       pollIntervalMs: 750,

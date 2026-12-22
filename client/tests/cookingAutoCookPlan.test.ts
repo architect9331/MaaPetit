@@ -24,7 +24,9 @@ import {
   reserveParam,
   reserveStock,
   sanitizeReserve,
+  parseReserveCount,
   setReserveKeep,
+  setReserveLevel,
   setReserveStars,
   totalStock,
   usableStock,
@@ -327,6 +329,23 @@ describe('the reserve per star level', () => {
     expect(reserveStock(null, '41002', { keep: { 1: 3 } })).toBeNull(); // no record: no estimate
     const fancy = slotCandidates(recipe('时鱼汤'))[0].find((id) => (cookingItems[id]?.quality ?? 0) >= 2)!;
     expect(reserveStock(stock({ [fancy]: [0, 0, 4] }), fancy, undefined, { maxQuality: 'blue' })).toMatchObject({ usable: 0, qualityOut: true });
+  });
+
+  it('reads a count, and inf or -1 as keeping all', () => {
+    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseReserveCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
+    // Typed over a count that is still in the box, too.
+    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseReserveCount)).toEqual(Array(8).fill('all'));
+    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseReserveCount)).toEqual(Array(8).fill(null));
+  });
+
+  it('closes a star level with all kept and opens it with a count, never closing the last one', () => {
+    // Saving 3★ leaves 1★ and 2★ usable.
+    expect(setReserveLevel({ 41002: { keep: { 1: 4 } } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [1, 2], keep: { 1: 4 } } });
+    expect(setReserveLevel({ 41002: { stars: [1, 2], keep: {} } }, '41002', 3, 6)).toEqual({ 41002: { stars: [1, 2, 3], keep: { 3: 6 } } });
+    // A usable level only changes its count: the default star levels still apply.
+    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 2, 2)).toEqual({ 41002: { keep: { 1: 2 } } });
+    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 'all', 2)).toEqual({ 41002: { stars: [2], keep: {} } });
+    expect(setReserveLevel({ 41002: { stars: [3], keep: {} } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [3], keep: {} } });
   });
 
   it('switches an old-format row to per star level on the first change, without splitting the total', () => {

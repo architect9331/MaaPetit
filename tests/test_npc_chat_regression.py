@@ -255,8 +255,8 @@ class TestNpcChatRealGameRegressions(unittest.TestCase):
 
     def test_map_selected_name_roi_covers_friendship_and_service_npcs(self):
         # 复现实机地图追踪：有亲密度栏的友邻名字被顶至 y≈315..365，功能 NPC 名字在 y≈444..482。
-        from maapetit.agent.navigation import beacon_nav
-        rx, ry, rw, rh = beacon_nav.MAP_SELECTED_NAME_ROI
+        from maapetit.agent.navigation import map_session
+        rx, ry, rw, rh = map_session.MAP_SELECTED_NAME_ROI
         self.assertLessEqual(rx, 1000)
         self.assertGreaterEqual(rx + rw, 1240)
         self.assertLessEqual(ry, 300)

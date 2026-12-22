@@ -413,7 +413,7 @@ pub fn project(
  "values":[format!("{}{}",prices::number(hits,s(c,"lang")),l("countUnit")),speed(actual),speed(estimated),income],
  "tabs":[{"title":l(if today{"speciesToday"}else{"speciesSession"}),"rows":rows}],
  "speciesPanel": species_panel,
- "catchNotice":{"owner":format!("{}:{}",today,s(row,"started_at")),"count":hits,"label":if rare{name}else{""}},
+ "catchNotice":{"owner":format!("{}:{}",today,s(row,"started_at")),"count":hits,"label":if rare{name}else{""},"rarity":last["rarity"].as_str().or(item["rarity"].as_str()).unwrap_or("normal"),"radiant":last["radiant"]==true},
  "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
 }
 

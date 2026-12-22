@@ -124,7 +124,10 @@ impl Feed {
         if changed {
             let settle = self.scene == scene && self.active && !o.fishing_active;
             let owner = run.map(str::to_owned);
-            let retained = if self.scene == scene && self.run == owner {
+            // Keep the previous rendered frame across idle <-> active run transitions
+            // so starting a task does not tear down the visible native popup while
+            // the async ledger read catches up.
+            let retained = if self.scene == scene {
                 self.frame.take()
             } else {
                 None

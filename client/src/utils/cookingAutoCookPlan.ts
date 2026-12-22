@@ -23,7 +23,7 @@ export type ReserveLevelKey = '0' | '1' | '2' | '3';
 
 /**
  * 一种食材的保留数量（交给智能体的格式，见 cookingPlanOption.ts）：
- * - stars：指定了这种食材的槽位只用这几个星级；没有这一项时按全局的「食材星级范围」。没有星级的食材不设。
+ * - stars：指定了这种食材的槽位只用这几个星级；没有这一项时按全局的「默认可用星级」。没有星级的食材不设。
  * - keep：每个星级做完后至少留几个，键是星级（"1"～"3"，没有星级的食材用 "0"），缺的星级按 0。
  */
 export interface ReserveEntry {
@@ -151,7 +151,7 @@ export interface ReserveLevelStock {
   allowed: boolean;
   /** max(0, 库存 − 保留)，不在星级范围里为 0 */
   usable: number;
-  /** 保留比库存多 */
+  /** 能用的星级里，保留比库存多；不在星级范围里的一个都不用，留多少都不算 */
   over: boolean;
 }
 
@@ -181,7 +181,7 @@ export function reserveStock(
   const levels = levelCounts(inventory, id).map(([level, have]): ReserveLevelStock => {
     const keep = value !== undefined && !isLegacyReserve(value) ? (value.keep[String(level) as ReserveLevelKey] ?? 0) : 0;
     const inside = levelAllowed(level, value, limits.maxStars);
-    return { level, have, keep, allowed: inside, usable: inside ? Math.max(0, have - keep) : 0, over: keep > have };
+    return { level, have, keep, allowed: inside, usable: inside ? Math.max(0, have - keep) : 0, over: inside && keep > have };
   });
   let usable = levels.reduce((sum, level) => sum + level.usable, 0);
   if (legacy > 0) usable = Math.max(0, Math.min(usable, levels.reduce((sum, level) => sum + level.have, 0) - legacy));
@@ -617,7 +617,7 @@ export function setReserveKeep(
 }
 
 /**
- * 设一种食材的星级范围；空数组表示不单独设，按全局的「食材星级范围」。
+ * 设一种食材能用哪些星级，其余的全部保留（∞）；空数组表示不单独设，按全局的「默认可用星级」。
  * 旧格式的一项一改就换成按星级，各星级保留先填 0。
  */
 export function setReserveStars(
@@ -628,6 +628,35 @@ export function setReserveStars(
   const entry = entryOf(reserve[material]);
   const chosen = AUTO_COOK_STARS.filter((level) => stars.includes(level));
   return { ...reserve, [material]: chosen.length ? { stars: chosen, keep: entry.keep } : { keep: entry.keep } };
+}
+
+/** 输入框里填的：个数；'all' 是全部保留（inf、-1 或 ∞）；还没输完或认不出时是 null */
+export function parseReserveCount(text: string): number | 'all' | null {
+  const plain = text.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+  if (/^∞+$|(?:[-−]1|inf)$/.test(plain)) return 'all';
+  const digits = plain.replace(/∞/g, ''); // 在 ∞ 旁边直接输入个数
+  return /^\d+$/.test(digits) ? Number(digits) : null;
+}
+
+/**
+ * 填一个星级留几个；'all' 是全部保留，这个星级一个都不用。`maxStars` 是默认可用星级，没单独设过星级时从它开始算。
+ * 填了个数的星级就能用。不能让所有星级都全部保留：智能体不接受一个星级都没有的设置，这时原样返回。
+ */
+export function setReserveLevel(
+  reserve: Readonly<Record<string, ReserveValue>>,
+  material: string,
+  level: ReserveLevel,
+  count: number | 'all',
+  maxStars?: AutoCookStars,
+): Record<string, ReserveValue> {
+  const allowed = reserveStars(material, reserve[material], maxStars);
+  const stars = (levels: readonly ReserveLevel[]) => AUTO_COOK_STARS.filter((star) => levels.includes(star));
+  if (count !== 'all') {
+    const next = setReserveKeep(reserve, material, level, count);
+    return allowed.includes(level) ? next : setReserveStars(next, material, stars([...allowed, level]));
+  }
+  const rest = stars(allowed.filter((other) => other !== level));
+  return rest.length ? setReserveStars(reserve, material, rest) : { ...reserve };
 }
 
 /*

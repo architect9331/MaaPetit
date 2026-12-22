@@ -235,9 +235,6 @@ export function CookingAutoCookPanel({
   return (
     <section className="shrink-0 space-y-3" data-cooking-autocook={explore ? 'explore' : ''}>
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-bold text-text-primary">
-          {t(explore ? 'cookingWorkbench.exploreTitle' : 'cookingWorkbench.autoCookTitle', { count: plan.entries.length })}
-        </h3>
         <AutoCookAddRecipe
           entries={plan.entries}
           statusById={statusById}
@@ -281,12 +278,6 @@ export function CookingAutoCookPanel({
             triggerClassName="mp-control-sm"
           />
         </label>
-        {!explore && (
-          <label className="inline-flex cursor-pointer items-center gap-1.5" data-mp-tooltip={t('cookingWorkbench.autoCookStopWhenFullHint')}>
-            <input type="checkbox" checked={plan.stopWhenFull} onChange={(event) => setStopWhenFull(event.target.checked)} />
-            {t('cookingWorkbench.autoCookStopWhenFull')}
-          </label>
-        )}
         {plan.entries.length > 0 && (
           <button type="button" onClick={clear} className="mp-btn mp-btn-sm mp-btn-ghost mp-btn-destructive ml-auto">
             {t('cookingWorkbench.autoCookClear')}
@@ -305,6 +296,14 @@ export function CookingAutoCookPanel({
           </span>
         }
       />
+      {!explore && (
+        <div className="text-xs text-text-secondary">
+          <label className="inline-flex cursor-pointer items-center gap-1.5" data-mp-tooltip={t('cookingWorkbench.autoCookStopWhenFullHint')}>
+            <input type="checkbox" checked={plan.stopWhenFull} onChange={(event) => setStopWhenFull(event.target.checked)} />
+            {t('cookingWorkbench.autoCookStopWhenFull')}
+          </label>
+        </div>
+      )}
 
       <AutoCookPlanList
         entries={plan.entries}

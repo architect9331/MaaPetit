@@ -182,7 +182,7 @@ impl Capsule {
 
     pub fn valid(&self) -> bool {
         (self.compact() || (120..=4096).contains(&self.width))
-            && (32..=1024).contains(&self.height)
+            && (32..=2048).contains(&self.height)
             && (0.0..=1.0).contains(&self.progress)
             && (0.45..=0.95).contains(&self.opacity)
             && matches!(self.theme.as_str(), "dark" | "light" | "aurora")

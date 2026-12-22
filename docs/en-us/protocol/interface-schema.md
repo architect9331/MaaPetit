@@ -440,6 +440,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
+| `TreeChopping_PickupOnMove` | Pick Up Along the Way | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |

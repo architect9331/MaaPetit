@@ -47,7 +47,7 @@ from maapetit.agent.next.l2.cooking_inventory import (
     cell_centers,
     inventory_thumb,
 )
-from maapetit.agent.recipe_vision import SWATCHES
+from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
 from maapetit.agent.next.l3 import CookingMacros, MacroFailed, PageReading
 from maapetit.agent.next.l3.cooking import PageGrid, ShiftEstimate, place, row_offsets
 from maapetit.agent.next.l4.cooking_inventory_scan import (
@@ -680,7 +680,7 @@ class ExploreListLayoutTest(unittest.TestCase):
     @staticmethod
     def frame(rows, thumb):
         from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, THUMB_COLOR
-        from maapetit.agent.recipe_vision import SWATCHES
+        from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
 
         frame = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
         for y in rows:
@@ -1175,9 +1175,9 @@ class ReplayTest(unittest.TestCase):
     def test_recorded_pages_name_most_cells(self):
         import cv2
 
-        from maapetit.agent.recipe_vision import IngredientAtlas
+        from maapetit.agent.next.l2.cooking_resources import ingredient_pictures
 
-        atlas = IngredientAtlas(ROOT / "resource/data/cuisine_ingredient_icons.npz")
+        atlas = ingredient_pictures().atlas
         vision = CookingInventoryVision(FakeOps([np.zeros((720, 1280, 3), np.uint8)]), atlas)  # type: ignore[arg-type]
         total = named = 0
         for path in sorted(Path(os.environ["MAAPETIT_TEST_FRAMES"]).glob("*.png")):

@@ -101,7 +101,7 @@ fn live_popup_ownership() {
     };
     let frame = diagnostics::make_frame(&opts, &[], 0);
     debug
-        .show(frame, rect, None, true, |w, _, _| {
+        .show(frame, rect, None, true, true, |w, _, _| {
             (rect.right - w, rect.top)
         })
         .unwrap();
@@ -109,7 +109,7 @@ fn live_popup_ownership() {
     let mut original = None;
     for scene in ["fish", "shore", "insect"] {
         let f = business::frame(&fixture(scene, "dark")).unwrap();
-        host.show(f, rect, None, true, pos).unwrap();
+        host.show(f, rect, None, true, false, pos).unwrap();
         let hwnd = host.popup.as_ref().unwrap().hwnd();
         assert_eq!(*original.get_or_insert(hwnd), hwnd);
         assert_ne!(debug_hwnd, hwnd);
@@ -124,18 +124,18 @@ fn live_popup_ownership() {
     let hwnd = host.popup.as_ref().unwrap().hwnd();
     let frame = business::frame(&fixture("fish", "dark")).unwrap();
     for protect in [false, true] {
-        host.show(frame.clone(), rect, Some(rect), protect, pos)
+        host.show(frame.clone(), rect, Some(rect), protect, false, pos)
             .unwrap();
         assert!(!unsafe { IsWindowVisible(hwnd).as_bool() });
     }
     host.retry_count = 3;
-    host.show(frame, rect, None, true, pos).unwrap();
+    host.show(frame, rect, None, true, false, pos).unwrap();
     assert_eq!(host.retry_count, 0);
     assert!(unsafe { IsWindowVisible(hwnd).as_bool() });
     assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     let mut unlocked = business::frame(&fixture("fish", "dark")).unwrap();
     unlocked.locked = false;
-    host.show(unlocked.clone(), rect, None, true, pos).unwrap();
+    host.show(unlocked.clone(), rect, None, true, false, pos).unwrap();
     let before = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
     assert_eq!(before & WS_EX_TRANSPARENT.0, 0);
     assert_ne!(before & WS_EX_NOACTIVATE.0, 0);
@@ -147,7 +147,7 @@ fn live_popup_ownership() {
         false,
         "更多",
     );
-    host.show(unlocked.clone(), rect, None, true, pos).unwrap();
+    host.show(unlocked.clone(), rect, None, true, false, pos).unwrap();
     assert_eq!(host.popup.as_ref().unwrap().hwnd(), hwnd);
     assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     // SAFETY: this test owns the popup on the current thread.
@@ -160,7 +160,7 @@ fn live_popup_ownership() {
         assert!(!host.input.expanded && host.last.is_none());
     }
     unlocked.locked = true;
-    host.show(unlocked, rect, None, true, pos).unwrap();
+    host.show(unlocked, rect, None, true, false, pos).unwrap();
     assert_ne!(
         unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT.0,
         0
@@ -171,6 +171,7 @@ fn live_popup_ownership() {
         rect,
         None,
         true,
+        false,
         pos,
     )
     .unwrap();
@@ -293,7 +294,7 @@ fn live_two_monitors() {
         for rect in [first, second, first] {
             for _ in 0..2 {
                 let f = business::frame(&fixture("fish", "dark")).unwrap();
-                host.show(f, rect, None, true, |w, _, _| (rect.right - w, rect.top))
+                host.show(f, rect, None, true, false, |w, _, _| (rect.right - w, rect.top))
                     .unwrap();
             }
             let hwnd = host.popup.as_ref().unwrap().hwnd();
@@ -354,7 +355,7 @@ fn desktop_drag_and_reconnect() {
         o.desktop_custom_x = Some(point.0 as f64);
         o.desktop_custom_y = Some(point.1 as f64);
         let f = business::frame(&o).unwrap();
-        host.show(f, area, None, true, |w, h, s| {
+        host.show(f, area, None, true, false, |w, h, s| {
             compute_fishing_anchor_position(area, w, h, s, &o, None, None, None)
         })
         .unwrap();
@@ -570,6 +571,17 @@ fn fresh_session_restores_retry_budget() {
     assert!(host.retry_at.is_none());
     host.presentation_failed();
     assert!(host.retry_at.is_some());
+    assert!(!host.available());
+    // Backoff automatically recovers when timer expires or on options change wake,
+    // without requiring the user to toggle the overlay off and on in Settings.
+    host.retry_at = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+    assert!(host.available());
+    assert!(host.retry_at.is_none());
+    host.presentation_failed();
+    host.presentation_failed();
+    assert!(host.retry_at.is_some());
+    host.wake_if_suspended();
+    assert!(host.available());
 }
 
 #[test]
@@ -855,4 +867,26 @@ fn switch_scene_resets_analysis_and_non_rich_offset_is_clamped() {
     let composed = business::compose_for_test(&mut host, &o, base, o.native_summary.as_ref().unwrap()).unwrap();
     assert_eq!(host.input.offset, 0);
     assert_eq!(composed.drawer.as_ref().unwrap().offset, 0);
+}
+
+#[test]
+fn tiny_anchor_and_hidpi_200_percent_drawer_do_not_suspend_host() {
+    let mut host = Host::default();
+    let f = business::frame(&fixture("fish", "dark")).unwrap();
+    let tiny = ScreenRect {
+        left: 0,
+        top: 0,
+        right: 40,
+        bottom: 20,
+    };
+    assert!(host
+        .show(f, tiny, None, false, false, |_, _, _| (0, 0))
+        .is_ok());
+    assert!(host.retry_at.is_none() && !host.rebuild_attempted);
+
+    // 200% HiDPI expanded drawer (484*2 = 968, 520*2 = 1040) must remain valid.
+    let mut hidpi = business::frame(&fixture("fish", "aurora")).unwrap();
+    hidpi.width = 968;
+    hidpi.height = 1040;
+    assert!(hidpi.valid());
 }

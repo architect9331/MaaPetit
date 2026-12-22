@@ -43,6 +43,8 @@ const PLANNING_ITEMS: SidebarNavItem[] = [
 const HANDBOOK_ITEMS: SidebarNavItem[] = [
   { page: 'neighbor', labelKey: 'redesign.nav.neighbor', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
   { page: 'creature', labelKey: 'redesign.nav.creature', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
+  { page: 'furniture', labelKey: 'handbook.living.furniture', fallback: '家具', iconSrc: GAME_ICONS.furniture },
+  { page: 'clothing', labelKey: 'handbook.living.clothing', fallback: '服饰', iconSrc: GAME_ICONS.clothing },
   { page: 'starsea', labelKey: 'redesign.nav.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
 ];
 

@@ -33,7 +33,7 @@ class Reserve:
 
     ``keep`` gives the units to leave of each star level, indexed 0 to 3 (0 is a material without
     star levels). ``stars`` are the star levels its chosen slots may use; None leaves that to the
-    task's 食材星级范围. ``total`` is the old format: units to leave of every star level and
+    task's 默认可用星级. ``total`` is the old format: units to leave of every star level and
     quality together. It is never set with the other two."""
 
     keep: tuple[int, int, int, int] = (0, 0, 0, 0)

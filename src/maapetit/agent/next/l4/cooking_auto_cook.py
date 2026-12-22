@@ -13,11 +13,11 @@ With a plan (from the workbench's 自动做菜 tab or the task's own 菜谱清�
 dish is found in the recipe list by its card picture, selected, checked (探索菜肴, 食材不足
 and optionally 今日熟练度已满 are skipped, as in #352), and cooked for its portions. Both
 launchers can choose the ingredient of a slot, bound the stars used for it, and keep a
-reserve of an ingredient (``保留数量``) that the chosen slots leave alone. They keep their own
+reserve of an ingredient (``单独保留``) that the chosen slots leave alone. They keep their own
 settings; nothing here reads the other's.
 
 A reserve is set per ingredient and star level, ``{material id: {"stars": [1], "keep": {"1": 4,
-"3": 6}}}``: the slots chosen for it use only the star levels in ``stars`` (the task's 食材星级范围
+"3": 6}}}``: the slots chosen for it use only the star levels in ``stars`` (the task's 默认可用星级
 when left out), and leave at least ``keep`` units of each level (a level left out keeps none).
 A material without star levels keeps its units under ``"0"`` and has no ``stars``. A level may
 give what it holds beyond its reserve; the ingredient, the sum over the levels it may use
@@ -66,10 +66,9 @@ from pathlib import Path
 import re
 from typing import Any, Protocol
 
-from maapetit.agent.action.recipe_hint import recipe_key
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
-from maapetit.agent.recipe_inventory import INVENTORY_TABS
 from maapetit.agent.next.l3 import (
+    INVENTORY_TABS,
     NO_RESERVE,
     NO_STARS,
     QUALITY_DESC,
@@ -86,6 +85,7 @@ from maapetit.agent.next.l3 import (
     Stack,
     StoveMacros,
     Used,
+    recipe_key,
 )
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
@@ -539,7 +539,7 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
     errors = errors if errors is not None else notes
     raw = _option_json(raw)
     if raw is _UNREADABLE or isinstance(raw, list):
-        notes.append("保留数量的内容读不出来，已忽略")
+        notes.append("「单独保留」的内容读不出来，已忽略")
         raw = None
     if isinstance(raw, Mapping):
         unknown = 0
@@ -548,11 +548,11 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             if name is None:
                 unknown += 1
                 continue
-            reserve = _reserve(f"保留数量里「{name}」", value, name in recipes.starred, errors)
+            reserve = _reserve(f"单独保留里「{name}」", value, name in recipes.starred, errors)
             if reserve is not None and not reserve.empty:
                 keep[name] = reserve
         if unknown:
-            notes.append(f"保留数量里有 {unknown} 种食材认不出，已忽略")
+            notes.append(f"单独保留里有 {unknown} 种食材认不出，已忽略")
     elif isinstance(raw, str):
         for part in re.split(r"[,，、;；\n]+", raw):
             part = part.strip()
@@ -561,9 +561,9 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             match = _KEEP_ITEM.fullmatch(part)
             name = recipes.ingredient(match["name"]) if match else None
             if name is None and recipes.ingredient(part) is not None:
-                notes.append(f"保留数量里的「{part}」没写保留几个，已忽略")
+                notes.append(f"单独保留里的「{part}」没写保留几个，已忽略")
             elif name is None or match is None:
-                notes.append(f"保留数量里的「{part}」认不出是哪种食材，已忽略")
+                notes.append(f"单独保留里的「{part}」认不出是哪种食材，已忽略")
             elif count := _keep_count(match["count"]):
                 keep[name] = Reserve(total=count)
     return keep, notes
@@ -866,7 +866,7 @@ def log_reserve(log: Callable[[str], None], keep: Mapping[str, Reserve], plan: S
     again per level."""
     if not keep:
         return
-    log("保留数量（指定了这种食材的槽位，以及游戏自动放了它的槽位）：" + "；".join(
+    log("单独保留（指定了这种食材的槽位，以及游戏自动放了它的槽位）：" + "；".join(
         f"{name}：{reserve.describe()}" for name, reserve in keep.items()) + "。")
     old = [name for name, reserve in keep.items() if not reserve.by_star]
     if old:
@@ -1210,14 +1210,14 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
     raw_reserve = _option_json(params.get("reserve"))
     if raw_reserve is _UNREADABLE or not (raw_reserve is None or isinstance(raw_reserve, (str, Mapping))):
         # The reserve keeps ingredients from being used up: never cook without it.
-        stove.log("保留数量的内容读不出来，没有做菜。请在任务选项里清空保留数量后重新添加。")
+        stove.log("「单独保留」的内容读不出来，没有做菜。请在任务选项里清空「单独保留」后重新添加。")
         return False
     keep, notes = parse_reserve(raw_reserve, recipes, errors=errors)
     if isinstance(raw_reserve, str) and notes:
         # Plain text the reserve could not read may be an ingredient meant to be kept.
         for note in notes[:20]:
             stove.log(note)
-        stove.log("保留数量里有读不出的内容，为免用掉要保留的食材，没有做菜。")
+        stove.log("「单独保留」里有读不出的内容，为免用掉要保留的食材，没有做菜。")
         return False
     raw_plan = _option_json(params.get("plan"))
     if raw_plan is _UNREADABLE or isinstance(raw_plan, Mapping):

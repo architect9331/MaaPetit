@@ -1,8 +1,7 @@
 """L2 for the stove's recipe list (菜谱目录): tabs, recipe cards, the selected dish and scrolling.
 
-Card geometry, the scroll thumb and the level padlocks reuse the stable edition's detectors in
-``recipe_explore`` (#401/#812/#822), which work on the 1280x720 capture with its residual
-squeeze. This module adds what a full recipe scan needs on top: each card's proficiency from
+Card geometry, the scroll thumb and the level padlocks are in ``cooking_cards``, which works on
+the 1280x720 capture with its residual squeeze. This module adds what a full recipe scan needs on top: each card's proficiency from
 its bottom row, the tab header's ``unlocked/total`` count and the cooking level.
 
 Every input here is aimed from an observation and names it (``basis``). When L1 refuses one as
@@ -21,22 +20,23 @@ from typing import Any, cast
 import cv2
 import numpy as np
 
-from maapetit.agent.action.recipe_explore import (
-    _dimmed_catalog_cards,
-    card_selected,
-    catalog_cards,
-    catalog_moved,
-    catalog_overlap,
-    catalog_thumb,
-    locked_rows,
-)
-from maapetit.agent.action.recipe_hint import dish_title_roi, recipe_key
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking_cards import (
+    card_selected,
+    catalog_cards,
+    catalog_moved,
+    catalog_overlap,
+    catalog_thumb,
+    dimmed_catalog_cards,
+    dish_title_roi,
+    locked_rows,
+    recipe_key,
+)
 from .cooking_inventory import CATALOG_ROI, CookingInventoryVision, DetectionFailed, StaleBudget
 from .cooking_resources import DISH_ATLAS, dish_icons
 
@@ -274,7 +274,7 @@ class CookingCatalogVision:
         bright = catalog_cards(frame, scales, include_dimmed=False)
         cards = [CatalogCard((cx, cy), card_tier(frame, (cx, cy), scales), False) for cx, cy, _ in bright]
         cards += [CatalogCard((cx, cy), card_tier(frame, (cx, cy), scales), True)
-                  for cx, cy in _dimmed_catalog_cards(frame, scales, bright)]
+                  for cx, cy in dimmed_catalog_cards(frame, scales, bright)]
         cards.sort(key=lambda card: (card.center[1] // 15, card.center[0]))
         page = CatalogPage(tuple(cards), len(locked_rows(frame, scales)), catalog_thumb(frame, scales))
         self._page = (observation.seq, page)
@@ -309,7 +309,7 @@ class CookingCatalogVision:
                 anchor: tuple[int, int, str] | None, prior_thumb: tuple[int, int] | None,
                 names: Collection[str]) -> tuple[dict[tuple[int, int], tuple[str, bool]], str]:
         """Cards already read on the page before, from the kept selection or the thumb's travel
-        (``recipe_explore.catalog_overlap``); never from icon similarity."""
+        (``cooking_cards.catalog_overlap``); never from icon similarity."""
         cards = [(card.center[0], card.center[1], card.tier == PENDING) for card in page.cards]
         scales = observation.scales
 

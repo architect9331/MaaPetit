@@ -83,6 +83,9 @@ pub(in crate::commands::overlay) fn tick(
         host.hide();
         return Some(o.watch_harvest);
     }
+    if changed {
+        host.wake_if_suspended();
+    }
     if !host.available() {
         return Some(o.watch_harvest);
     }
@@ -143,15 +146,17 @@ pub(in crate::commands::overlay) fn tick(
         o.island_auto_collapse_sec,
         f.locked,
     );
-    if let Some(label) = host
+    if let Some((label, accent)) = host
         .input
         .rare
         .update(&data["catchNotice"], compact && o.island_rare_catch_toast)
     {
         f.detail = label.to_owned();
         f.status = "★".into();
-        f.accent = 0xf59e0b;
+        f.accent = accent;
         f.progress = 0.;
+        f.drawer = None;
+        f.height = 115;
     } else {
         if rich && o.fishing_active {
             if let Some(packet) = feed.telemetry() {
@@ -160,10 +165,18 @@ pub(in crate::commands::overlay) fn tick(
         }
         host.apply_collapse(&mut f, &o.island_collapse_mode, o.island_auto_collapse_sec);
     }
+    let allow_hover_expand = o.island_collapse_mode == "pinned-header";
     if host
-        .show(f, rect, avoid, o.anti_capture, |w, h, s| {
-            model::compute_fishing_anchor_position(rect, w, h, s, o, preview, None, None)
-        })
+        .show(
+            f,
+            rect,
+            avoid,
+            o.anti_capture,
+            allow_hover_expand,
+            |w, h, s| {
+                model::compute_fishing_anchor_position(rect, w, h, s, o, preview, None, None)
+            },
+        )
         .is_err()
     {
         host.presentation_failed();
@@ -189,8 +202,13 @@ fn compose(
     {
         let scene = data["scene"].as_str().unwrap_or_default();
         host.switch_scene(scene);
-        host.input
-            .sync_fishing(o.fishing_active, o.island_auto_expand_on_fishing, f.locked);
+        host.input.sync_collapse_mode(&o.island_collapse_mode);
+        host.input.sync_fishing(
+            o.fishing_active,
+            o.island_auto_expand_on_fishing,
+            f.locked,
+            &o.island_collapse_mode,
+        );
         let source = data;
         if host.input.expanded {
             let rich = is_rich_scene(scene);
@@ -386,7 +404,7 @@ pub(super) struct RareNotice {
 }
 
 impl RareNotice {
-    fn update<'a>(&mut self, event: &'a serde_json::Value, enabled: bool) -> Option<&'a str> {
+    fn update<'a>(&mut self, event: &'a serde_json::Value, enabled: bool) -> Option<(&'a str, u32)> {
         let (Some(owner), Some(count)) = (event["owner"].as_str(), event["count"].as_u64()) else {
             *self = Self::default();
             return None;
@@ -409,23 +427,35 @@ impl RareNotice {
             .then(std::time::Instant::now);
             self.last = Some((owner.into(), count));
         }
-        label.filter(|_| {
-            self.since
-                .is_some_and(|start| start.elapsed().as_millis() < 2800)
-        })
+        let accent = if event["radiant"] == true {
+            0xe879f9
+        } else if event["rarity"] == "purple" {
+            0xa855f7
+        } else {
+            0xf59e0b
+        };
+        label
+            .filter(|_| {
+                self.since
+                    .is_some_and(|start| start.elapsed().as_millis() < 2800)
+            })
+            .map(|l| (l, accent))
     }
 }
 
 #[test]
 fn rare_notice_tracks_only_new_catches_in_the_same_session() {
     let mut state = RareNotice::default();
-    let mut e = serde_json::json!({"owner":"a","count":1,"label":"fish"});
+    let mut e = serde_json::json!({"owner":"a","count":1,"label":"fish","rarity":"gold","radiant":false});
     assert_eq!(state.update(&e, true), None);
     e["count"] = 2.into();
-    assert_eq!(state.update(&e, true), Some("fish"));
+    assert_eq!(state.update(&e, true), Some(("fish", 0xf59e0b)));
     assert_eq!(state.update(&e, false), None);
     assert_eq!(state.update(&e, true), None);
     e["owner"] = "b".into();
     e["count"] = 4.into();
     assert_eq!(state.update(&e, true), None);
+    e["count"] = 5.into();
+    e["radiant"] = true.into();
+    assert_eq!(state.update(&e, true), Some(("fish", 0xe879f9)));
 }

@@ -1,7 +1,7 @@
 /**
  * 自动做菜的方案编辑组件：选菜加入清单、每道菜的份数、轮数提示、每格食材、上下移和删除，
- * 以及每种食材的保留数量（每个星级留几个、这种食材的星级范围）。都是受控组件（value + onChange），
- * 工作台「自动做菜」页签用 store 驱动，自动流里「自动做菜（重构版）」的「菜谱清单」「保留数量」选项用选项值驱动，
+ * 以及「单独保留」（每种食材每个星级留几个，或者全部保留）。都是受控组件（value + onChange），
+ * 工作台「自动做菜」页签用 store 驱动，自动流里「自动做菜（重构版）」的「菜谱清单」「单独保留」选项用选项值驱动，
  * 两边外观和能设的内容一样。
  *
  * 有库存记录时显示「库存约够 N 份」、每种食材每个星级的库存和还能用几个；inventory 为 null 时显示「没有库存记录」，不估算。
@@ -19,8 +19,6 @@ import {
   AUTO_COOK_CATEGORIES,
   AUTO_COOK_MAX_DISHES,
   AUTO_COOK_MAX_PORTIONS,
-  AUTO_COOK_MAX_RESERVE,
-  AUTO_COOK_STARS,
   NO_STAR_LEVEL,
   addPlanEntry,
   addReserve,
@@ -32,18 +30,18 @@ import {
   recipeRounds,
   removePlanEntry,
   removeReserve,
+  parseReserveCount,
   reserveLevels,
+  reserveStars,
   reserveStock,
   setPlanMaterial,
   setPlanPortions,
-  setReserveKeep,
-  setReserveStars,
+  setReserveLevel,
   slotCandidates,
   isLegacyReserve,
   totalStock,
   usableStock,
   type AutoCookPlanEntry,
-  type AutoCookStars,
   type ReserveLevel,
   type ReserveValue,
   type StockLimits,
@@ -454,8 +452,67 @@ function useLevelLabel() {
 }
 
 /**
- * 保留数量的一行：食材、星级范围（1★/2★/3★ 三个开关，都不选时按全局的「食材星级范围」）、每个星级留几个、
- * 还能用几个。某个星级留的比库存多，或者还能用 0 个时标红并说明；旧格式的一行标出来，一改就换成按星级填。
+ * 一个星级留几个的输入框：填个数，或填 inf、-1 表示全部保留，显示成 ∞。
+ * 没输完的（例如只有一个负号）先留在框里，离开时恢复原值；输入法还在选字时不处理。
+ * `allRefused` 给了就不接受 ∞，把它显示在后面。
+ */
+function ReserveCountInput({
+  value,
+  allRefused,
+  over,
+  disabled,
+  onChange,
+  label,
+  tooltip,
+}: {
+  value: number | 'all';
+  allRefused?: string;
+  over: boolean;
+  disabled: boolean;
+  onChange: (count: number | 'all') => void;
+  label: string;
+  tooltip?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const refused = draft !== null && allRefused !== undefined && parseReserveCount(draft) === 'all';
+  const read = (text: string, composing: boolean) => {
+    const count = parseReserveCount(text);
+    if (composing || count === null || (count === 'all' && allRefused !== undefined)) {
+      setDraft(text);
+      return;
+    }
+    setDraft(null);
+    onChange(count);
+  };
+  return (
+    <>
+      <input
+        type="text"
+        autoComplete="off"
+        spellCheck={false}
+        value={draft ?? (value === 'all' ? '∞' : String(value))}
+        disabled={disabled}
+        onChange={(event) => read(event.target.value, (event.nativeEvent as InputEvent).isComposing)}
+        onCompositionEnd={(event) => read(event.currentTarget.value, false)}
+        onBlur={() => setDraft(null)}
+        className={clsx('mp-input mp-control-xs w-14 text-right tabular-nums', (over || refused) && 'border-error text-error')}
+        aria-label={label}
+        aria-invalid={over || refused || undefined}
+        data-mp-tooltip={tooltip}
+      />
+      {refused && (
+        <span className="text-caption text-error" role="status" data-autocook-reserve-refused>
+          {allRefused}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * 「单独保留」的一行：每个星级留几个，或者全部保留（∞，这个星级一个都不用），后面是还能用几个。
+ * 没单独改过哪些星级全部保留时，按「默认可用星级」。某个星级留的比库存多，或者还能用 0 个时标红并说明；
+ * 旧格式的一行标出来，一改就换成按星级填。
  */
 function ReserveRow({
   id,
@@ -470,7 +527,7 @@ function ReserveRow({
   value: ReserveValue;
   inventory: CuisineInventory | null;
   limits: Pick<StockLimits, 'maxQuality' | 'maxStars'>;
-  onChange: (change: { level: ReserveLevel; count: number } | { stars: AutoCookStars[] }) => void;
+  onChange: (level: ReserveLevel, count: number | 'all') => void;
   onRemove: () => void;
   disabled: boolean;
 }) {
@@ -481,8 +538,9 @@ function ReserveRow({
   const levels = reserveLevels(id);
   const starred = levels[0] !== NO_STAR_LEVEL;
   const legacy = isLegacyReserve(value) ? value : null;
-  const own = !isLegacyReserve(value) && value.stars?.length ? value.stars : undefined;
+  const own = !isLegacyReserve(value) && Boolean(value.stars?.length);
   const stock = reserveStock(inventory, id, value, limits);
+  const allowed = reserveStars(id, value, limits.maxStars);
   const levelStock = (level: ReserveLevel) => stock?.levels.find((entry) => entry.level === level);
   const overs = stock?.levels.filter((entry) => entry.over) ?? [];
   const zero = stock !== null && stock.usable === 0;
@@ -507,41 +565,16 @@ function ReserveRow({
             {t('cookingWorkbench.autoCookReserveLegacy', { count: legacy })}
           </span>
         )}
-        {starred && (
-          <span
-            className="inline-flex items-center gap-1"
-            role="group"
-            aria-label={t('cookingWorkbench.autoCookReserveStars', { name })}
-            data-mp-tooltip={t('cookingWorkbench.autoCookReserveStarsHint')}
-          >
-            {AUTO_COOK_STARS.map((level) => {
-              const on = own?.includes(level) ?? false;
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  disabled={disabled}
-                  aria-pressed={on}
-                  onClick={() => onChange({ stars: on ? (own ?? []).filter((star) => star !== level) : [...(own ?? []), level] })}
-                  className={clsx('mp-btn mp-btn-xs tabular-nums', on && 'mp-btn-selected')}
-                  data-autocook-reserve-star={level}
-                >
-                  {level}★
-                </button>
-              );
-            })}
-            {!own && <span className="text-caption text-text-muted">{t('cookingWorkbench.autoCookReserveStarsGlobal')}</span>}
-          </span>
-        )}
         <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
           {levels.map((level) => {
             const entry = levelStock(level);
             const keep = isLegacyReserve(value) ? 0 : (value.keep[String(level) as '0' | '1' | '2' | '3'] ?? 0);
             const over = entry?.over ?? false;
+            const unused = !allowed.includes(level);
             return (
-              <label
+              <span
                 key={level}
-                className={clsx('inline-flex items-center gap-1', entry && !entry.allowed && 'opacity-50')}
+                className="inline-flex items-center gap-1"
                 data-autocook-reserve-level={level}
               >
                 <span className="whitespace-nowrap">
@@ -549,23 +582,34 @@ function ReserveRow({
                     ? t('cookingWorkbench.autoCookReserveLevelNone')
                     : t('cookingWorkbench.autoCookReserveLevel', { level: levelLabel(level) })}
                 </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={AUTO_COOK_MAX_RESERVE}
-                  value={keep}
+                <ReserveCountInput
+                  value={unused ? 'all' : keep}
+                  allRefused={
+                    allowed.length === 1 && !unused ? t('cookingWorkbench.autoCookReserveNoneLeft', { name }) : undefined
+                  }
+                  over={over}
                   disabled={disabled}
-                  onChange={(event) => onChange({ level, count: Number(event.target.value) })}
-                  className={clsx('mp-input mp-control-xs w-14 text-right tabular-nums', over && 'border-error text-error')}
-                  aria-label={t('cookingWorkbench.autoCookReserveLevelCount', { name, level: levelLabel(level) })}
-                  aria-invalid={over || undefined}
+                  onChange={(count) => onChange(level, count)}
+                  label={t('cookingWorkbench.autoCookReserveLevelCount', { name, level: levelLabel(level) })}
+                  tooltip={
+                    starred
+                      ? t(
+                          !unused
+                            ? 'cookingWorkbench.autoCookReserveLevelHint'
+                            : own
+                              ? 'cookingWorkbench.autoCookReserveAllKept'
+                              : 'cookingWorkbench.autoCookReserveByDefault',
+                          { name, level: levelLabel(level) },
+                        )
+                      : undefined
+                  }
                 />
                 {entry && (
                   <span className={clsx('whitespace-nowrap text-caption tabular-nums', over ? 'font-semibold text-error' : 'text-text-muted')}>
                     {t('cookingWorkbench.autoCookReserveHave', { count: entry.have })}
                   </span>
                 )}
-              </label>
+              </span>
             );
           })}
         </span>
@@ -604,7 +648,7 @@ function ReserveRow({
 }
 
 /**
- * 每种食材的保留数量：每个星级做完后至少留几个，以及指定了它的槽位只用哪些星级（不选时按全局的「食材星级范围」）。
+ * 「单独保留」：给个别食材设每个星级做完后至少留几个，或者全部保留（∞），覆盖全局的「默认可用星级」。
  * 可加的食材是清单里各道菜槽位能放的，指定了的排前面。没有可加的也没有已加的时，
  * 显示 emptyText（不给就什么都不显示）。`limits` 是全局的品质和星级范围，用来算「还能用 N 个」。
  */
@@ -672,6 +716,11 @@ export function AutoCookReserveList({
           )}
         </div>
       )}
+      {reserved.some((id) => reserveLevels(id)[0] !== NO_STAR_LEVEL) && (
+        <p className="text-caption text-text-muted" data-autocook-reserve-note>
+          {t('cookingWorkbench.autoCookReserveNote')}
+        </p>
+      )}
       {reserved.length > 0 && (
         <ul className="space-y-1">
           {reserved.map((id) => (
@@ -683,9 +732,7 @@ export function AutoCookReserveList({
               limits={limits}
               disabled={disabled}
               onRemove={() => onChange(removeReserve(reserve, id))}
-              onChange={(change) =>
-                onChange('stars' in change ? setReserveStars(reserve, id, change.stars) : setReserveKeep(reserve, id, change.level, change.count))
-              }
+              onChange={(level, count) => onChange(setReserveLevel(reserve, id, level, count, limits.maxStars))}
             />
           ))}
         </ul>

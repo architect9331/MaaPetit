@@ -315,7 +315,7 @@ class FallbackTest(unittest.TestCase):
         runtime.swipe = lambda *args, **kwargs: False  # refused midway: uncertain
         catalog = CookingCatalogVision(RuntimeOps(runtime))
         moves = iter([False, False, True])  # the drag: two looks; then the wheel
-        with patch("maapetit.agent.action.recipe_explore.native_inventory_input", side_effect=native), \
+        with patch("maapetit.agent.next.l1.runtime_adapter.native_input", side_effect=native), \
                 patch("maapetit.agent.next.l2.cooking_catalog.catalog_thumb", return_value=None), \
                 patch("maapetit.agent.next.l2.cooking_catalog.catalog_moved", side_effect=lambda *a: next(moves)):
             self.assertIsNotNone(catalog.scroll(catalog.observe()))
@@ -325,7 +325,7 @@ class FallbackTest(unittest.TestCase):
         runtime = FakeRuntime()
         runtime.swipe = lambda *args, **kwargs: False
         catalog = CookingCatalogVision(RuntimeOps(runtime))
-        with patch("maapetit.agent.action.recipe_explore.native_inventory_input", return_value=False), \
+        with patch("maapetit.agent.next.l1.runtime_adapter.native_input", return_value=False), \
                 patch("maapetit.agent.next.l2.cooking_catalog.catalog_thumb", return_value=(300, 360)), \
                 patch("maapetit.agent.next.l2.cooking_catalog.catalog_moved", return_value=False):
             with self.assertRaises(DetectionFailed):
@@ -337,7 +337,7 @@ class FallbackTest(unittest.TestCase):
                 runtime = FakeRuntime()
                 inventory = CookingInventoryVision(RuntimeOps(runtime), SimpleNamespace())  # type: ignore[arg-type]
                 labels = iter(header)
-                with patch("maapetit.agent.action.recipe_explore.native_inventory_input", return_value=False), \
+                with patch("maapetit.agent.next.l1.runtime_adapter.native_input", return_value=False), \
                         patch.object(CookingInventoryVision, "category", side_effect=lambda *a: next(labels)), \
                         patch("maapetit.agent.next.l2.cooking_inventory.strip_position", return_value=(300, False)):
                     inventory.select_category(0, "全部")
@@ -435,7 +435,7 @@ class StaleBasisTest(unittest.TestCase):
             "drag": lambda: self.ops.drag((1, 2), (3, 4), duration_ms=10, basis=old),
             "move": lambda: self.ops.move(1, 2, basis=old),
         }
-        with patch("maapetit.agent.action.recipe_explore.native_inventory_input") as native, \
+        with patch("maapetit.agent.next.l1.runtime_adapter.native_input") as native, \
                 patch("maapetit.agent.game_view.click_panel") as panel:
             for name, send in commands.items():
                 with self.subTest(name):
@@ -475,8 +475,8 @@ class SharedResourceTest(unittest.TestCase):
                 patch("numpy.load", side_effect=counting):
             (inventory, catalog), first = self.build(), list(opened)
             (inventory2, catalog2), second = self.build(), opened[len(first):]
-        # The first callback loads each atlas; the stable IngredientAtlas opens its file itself.
-        self.assertEqual(sorted(first), ["cuisine_dish_icons.npz", *["cuisine_ingredient_icons.npz"] * 2])
+        # The first callback loads each atlas.
+        self.assertEqual(sorted(first), ["cuisine_dish_icons.npz", "cuisine_ingredient_icons.npz"])
         self.assertEqual(second, [])
         shared = inventory._vision._pictures
         self.assertIs(inventory2._vision._pictures, shared)

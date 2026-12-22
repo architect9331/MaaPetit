@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from maapetit.agent.action.recipe_hint import recipe_key
 from maapetit.agent.cuisine_catalog import Recipe, Slot
 from maapetit.agent.cuisine_record import mark_unlocked, read_record, record_path
 from maapetit.agent.next.l1 import Command, Observation, Sent, TextHit
 from maapetit.agent.game_view import panel_x
+from maapetit.agent.next.l2.cooking_cards import recipe_key
 from maapetit.agent.next.l2.cooking_catalog import DishAtlas, DishGuess
 from maapetit.agent.next.l2.cooking_free import (
     REWARD_DISH_CENTER,

@@ -55,6 +55,7 @@
   --mp-chip-purple-text: #6d31c8;
 
   /* Responsive desktop shell dimensions (Chapter 8 Scheme 1 / Scheme A) */
+  /* 展开态宽度不随窗口断点变化；窄窗只收窄 --mp-queue-width。 */
   --mp-sidebar-width: 180px;
   --mp-sidebar-collapsed-width: 56px;
   --mp-rail-duration: 240ms;
@@ -105,16 +106,16 @@ html.dark {
   --mp-chip-purple-text: #c9abff;
 }
 
+/* 展开态侧栏宽度在宽窗与窄窗恒为 180px：164px 会把「常驻辅助 · ● · F9」压到放不下，
+   导致导航名称被截断。窄窗只收窄队列与页边距，不靠压缩侧栏适配。 */
 @media (max-width: 1179px) {
   :root {
-    --mp-sidebar-width: 180px;
     --mp-queue-width: 300px;
   }
 }
 
 @media (max-width: 959px) {
   :root {
-    --mp-sidebar-width: 164px;
     --mp-queue-width: 260px;
   }
 }
