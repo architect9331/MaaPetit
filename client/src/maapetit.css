@@ -993,16 +993,12 @@ table.mp-table.mp-table-compact td {
   width: min(340px, 100%);
   flex-shrink: 0;
 }
-.mp-s-ctrl, .mp-s-times {
+.mp-s-ctrl {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-.mp-s-times {
-  min-width: 0;
-  max-width: 340px;
 }
 .mp-time-picker {
   display: inline-flex;
@@ -1040,10 +1036,6 @@ table.mp-table.mp-table-compact td {
   }
   .mp-s-row > .mp-weekdays, .mp-s-ctrl {
     width: 100%;
-  }
-  .mp-s-times {
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 .mp-s-label {
