@@ -5,6 +5,23 @@ import type { AggregatorItemIcon } from './aggregatorIcons';
 import { aggregatorIconFallback } from './aggregatorIcons';
 import { marketItemName } from './aggregatorLocale';
 
+// WebView may need native IPC after the HTTP icon fails. Reuse only successfully
+// decoded fallbacks on remount, and bound the retained data URLs.
+const fallbackSources = new Map<string, string>();
+const maxSourceLength = 8 * 1024 * 1024;
+let retainedLength = 0;
+
+function rememberFallback(url: string, source: string) {
+  if (fallbackSources.has(url) || source.length > maxSourceLength) return;
+  for (const [key, value] of fallbackSources) {
+    if (fallbackSources.size < 256 && retainedLength + source.length <= maxSourceLength) break;
+    fallbackSources.delete(key);
+    retainedLength -= value.length;
+  }
+  fallbackSources.set(url, source);
+  retainedLength += source.length;
+}
+
 type ItemVisualVariant = 'card' | 'list' | 'inline' | 'compact';
 
 export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: ItemVisualVariant) {
@@ -72,15 +89,21 @@ export function AggregatorItemVisual({
     >
       {shown.map((icon, index) => {
         const displayLabel = localLabel(icon.label);
+        const cached = fallbackSources.get(icon.url);
         return (
         <img
           {...thumbnailProps}
           key={icon.url}
-          src={icon.url}
+          src={cached ?? icon.url}
+          onLoad={event => {
+            thumbnailProps.onLoad(event);
+            const image = event.currentTarget;
+            if (image.dataset.fallbackAttempted) rememberFallback(icon.url, image.src);
+          }}
           alt={displayLabel}
           data-mp-tooltip={displayLabel}
-          loading="lazy"
-          decoding="async"
+          loading={cached ? "eager" : "lazy"}
+          decoding={cached ? "auto" : "async"}
           referrerPolicy="no-referrer"
           className={`object-contain min-w-0 min-h-0 mp-sprite-shadow ${
             variant === 'list'
@@ -99,7 +122,7 @@ export function AggregatorItemVisual({
               image.hidden = true;
               setFailed((previous) => new Set([...previous, icon.url]));
             };
-            if (image.dataset?.fallbackAttempted) {
+            if (cached || image.dataset?.fallbackAttempted) {
               hide();
               return;
             }
@@ -107,7 +130,6 @@ export function AggregatorItemVisual({
             try {
               const source = await aggregatorIconFallback(icon);
               if (image.isConnected) image.src = source;
-              else hide();
             } catch {
               hide();
             }
