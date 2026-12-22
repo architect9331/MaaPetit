@@ -531,7 +531,7 @@ export default {
     "customIdentity": "Custom / manual",
     "identityItemTitle": "Identity {{count}}",
     "starCode": "Star code",
-    "authorName": "Nickname (optional, up to 15 characters)",
+    "authorName": "Nickname (optional, max 15)",
     "authorUid": "Game UID (optional, 9 digits)",
     "publishHint": "Check the details in game before posting. You can manage your own posts from this device.",
     "batchNames": "Item names (1–15 characters each, up to 50)",

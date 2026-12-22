@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { AlertCircle, Camera, Flower2, HandHeart, Keyboard, Minus, Package, Sprout, Store, Plus, Star, Trash2 } from 'lucide-react';
+import { AlertCircle, Camera, Flower2, HandHeart, Minus, Package, Sprout, Store, Plus, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { aggregatorMutate, captureShopItemFromGame, createAggregatorIdentityProfileId, formatAggregatorIdentityLabel, getAggregatorIdentity, getAggregatorIdentityStore, getShopOcrHotkey, releaseShopOcrSession, saveAggregatorIdentityStore, setShopOcrHotkey, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken, splitShopItemNames } from '@/services/aggregatorService';
@@ -45,7 +45,7 @@ function makeEmptyProfile(): AggregatorIdentityProfile {
 
 export function IdentityFields({ value, onChange }: { value: AggregatorIdentity; onChange: (next: AggregatorIdentity) => void }) {
   const { t } = useTranslation();
-  return <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+  return <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-3">
     <Field label={t('aggregator.starCode')}><input className={inputClass} value={value.starCode} placeholder="AB12CD34" maxLength={20} onChange={e => onChange({ ...value, starCode: normalizeStarCode(e.target.value) })} autoComplete="off" /></Field>
     <Field label={t('aggregator.authorName')}><input className={inputClass} value={value.authorName} maxLength={30} onChange={e => onChange({ ...value, authorName: e.target.value })} /></Field>
     <Field label={t('aggregator.authorUid')}><input className={inputClass} inputMode="numeric" value={value.authorUid} maxLength={9} onChange={e => onChange({ ...value, authorUid: e.target.value })} /></Field>
@@ -591,16 +591,21 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
             <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
               <Camera size={15} />{t(ocrBusy ? 'aggregator.ocr.capturing' : 'aggregator.ocr.captureNow')}
             </button>
-            <button type="button" className={`mp-btn mp-btn-sm ${recordingHotkey ? 'mp-btn-selected' : 'mp-btn-ghost'}`}
-              onClick={() => setRecordingHotkey(prev => !prev)}>
-              <Keyboard size={15} />{recordingHotkey ? t('aggregator.ocr.pressAnyKey') : t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
-            </button>
             <HelpTip alwaysVisible content={t('aggregator.ocr.hint', { hotkey: ocrHotkey })} />
-            <button type="button" role="switch" aria-checked={ocrHotkeyEnabled} className="ml-auto flex items-center gap-2 text-xs text-text-secondary"
-              onClick={() => setOcrHotkeyEnabled(prev => !prev)}>
-              {t(ocrHotkeyEnabled ? 'aggregator.ocr.hotkeyOn' : 'aggregator.ocr.hotkeyOff')}
-              <SwitchTrack checked={ocrHotkeyEnabled} />
-            </button>
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" className="mp-kbd hover:text-accent" aria-pressed={recordingHotkey}
+                aria-label={recordingHotkey ? t('aggregator.ocr.pressAnyKey') : t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
+                data-mp-tooltip={t(recordingHotkey ? 'aggregator.ocr.pressAnyKey' : 'optionEditor.hotkeyPlaceholder')}
+                onClick={() => setRecordingHotkey(prev => !prev)}>
+                {recordingHotkey ? t('aggregator.ocr.pressAnyKey') : ocrHotkey}
+              </button>
+              <button type="button" role="switch" aria-checked={ocrHotkeyEnabled} disabled={recordingHotkey}
+                aria-label={t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
+                data-mp-tooltip={t(ocrHotkeyEnabled ? 'aggregator.ocr.hotkeyOn' : 'aggregator.ocr.hotkeyOff')}
+                onClick={() => setOcrHotkeyEnabled(prev => !prev)}>
+                <SwitchTrack checked={ocrHotkeyEnabled} />
+              </button>
+            </div>
           </div>}
           {ocrHotkeyError && <p role="alert" className="text-caption text-error">{ocrHotkeyError}</p>}
           {catalogChecking && (
@@ -633,7 +638,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
                             className={`${buttonClass} mp-btn-xs`}
                             onClick={() => applyCatalogCorrection(item.input, suggestion)}
                           >
-                            {suggestion}
+                            {marketItemName(suggestion, i18n.language)}
                           </button>
                         ))}
                       </div>
@@ -652,7 +657,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               starCode: v.starCode, authorName: v.authorName, gameUid: v.authorUid,
             });
             const label = t('aggregator.friendRow', { count: i + 1 });
-            return <section key={row.rowId} role="group" aria-label={label} className="space-y-3 border-t border-border pt-3 first:pt-0 first:border-0">
+            return <section key={row.rowId} role="group" aria-label={label} className="space-y-3 pt-3 first:pt-0">
               {vegetables.length > 1 && <div className="flex items-center justify-between text-sm font-medium">
                 {label}
                 {removeRow(() => setVegetables(rows => rows.filter(r => r.rowId !== row.rowId)))}
@@ -726,7 +731,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
             <input className={inputClass} value={post} maxLength={2048} placeholder="https://" onChange={e => setPost(e.target.value)} />
           </Field>
         </>}
-        {channel !== 'vegetable_price' && channel !== 'featured_flower' && <div className="border-t border-border pt-4 space-y-3">
+        {channel !== 'vegetable_price' && channel !== 'featured_flower' && <div className="space-y-3">
           <IdentitySwitcher profiles={savedProfiles} defaultId={defaultProfileId} value={identity} onSelect={setIdentity} disabled={busy} />
           <IdentityFields value={identity} onChange={setIdentity} />
         </div>}
