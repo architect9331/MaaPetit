@@ -69,6 +69,9 @@ class ReadFrame:
             reply = self._receive.read(8)
             if len(reply) == 8:
                 (stamp,) = struct.unpack("<q", reply)
+                if stamp == 0:
+                    # No new WGC frame. Use Maa for this request only.
+                    return None
                 if stamp > self._after:
                     self._after = stamp
                     # OCR may keep the pixels after the next capture.

@@ -35,6 +35,17 @@ def test_stalled_or_closed_reader_falls_back_permanently(tail):
     assert len(send.getvalue()) == 16
 
 
+def test_quiet_window_resumes_without_reusing_pixels_or_losing_watermark():
+    send = BytesIO()
+    pixels = np.zeros((1, 1, 3), dtype=np.uint8)
+    read = ReadFrame(send, BytesIO(struct.pack("<qqq", 7, 0, 11)), pixels)
+    assert np.all(read() == 0)
+    assert read() is None
+    pixels.fill(42)
+    assert np.all(read() == 42)
+    assert struct.unpack("<qqq", send.getvalue()) == (0, 7, 7)
+
+
 def test_stuck_child_is_terminated_and_reader_stays_closed():
     from threading import Event, Thread
     from unittest.mock import Mock

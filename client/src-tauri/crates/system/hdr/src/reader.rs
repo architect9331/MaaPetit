@@ -104,8 +104,12 @@ fn serve() -> io::Result<()> {
         let stamp = capture
             .next_bgr(i64::from_le_bytes(request), exposure, &mut pixels)
             .map_err(|e| io::Error::other(format!("{e:?}")))?;
-        mapping.publish(&pixels)?;
-        output.write_all(&stamp.to_le_bytes())?;
+        // A quiet window may not present for a whole request. Zero grants
+        // no pixels and keeps the pool alive for the next request.
+        if stamp.is_some() {
+            mapping.publish(&pixels)?;
+        }
+        output.write_all(&stamp.unwrap_or_default().to_le_bytes())?;
         output.flush()?;
     }
     Ok(())

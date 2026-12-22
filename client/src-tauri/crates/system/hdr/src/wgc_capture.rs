@@ -401,7 +401,7 @@ impl WgcHdrCapturer {
         after: i64,
         exposure: f32,
         out: &mut Vec<u8>,
-    ) -> Result<i64, CaptureError> {
+    ) -> Result<Option<i64>, CaptureError> {
         let geom = query_window_geometry(self.hwnd).map_err(CaptureError::WindowUnavailable)?;
         if self.stream.map(|s| s.source)
             != Some((geom.client_size[0] as u32, geom.client_size[1] as u32))
@@ -413,9 +413,9 @@ impl WgcHdrCapturer {
             let left = deadline
                 .saturating_duration_since(Instant::now())
                 .as_millis() as u32;
-            let frame = self
-                .wait_for_latest_frame(left)
-                .ok_or_else(|| CaptureError::Transient("frame timeout".into()))?;
+            let Some(frame) = self.wait_for_latest_frame(left) else {
+                return Ok(None);
+            };
             let stamp = frame
                 .SystemRelativeTime()
                 .map_err(|e| CaptureError::Transient(e.to_string()))?
@@ -423,14 +423,14 @@ impl WgcHdrCapturer {
             if stamp <= after {
                 let _ = frame.Close();
                 if left == 0 {
-                    return Err(CaptureError::Transient("stale frame".into()));
+                    return Ok(None);
                 }
                 continue;
             }
             let result = self.process_frame(&frame, geom, exposure, out);
             let _ = frame.Close();
             return match result? {
-                FrameOutcome::Captured(_) => Ok(stamp),
+                FrameOutcome::Captured(_) => Ok(Some(stamp)),
                 FrameOutcome::NeedsRecreate(_) => {
                     Err(CaptureError::Transient("frame size changed".into()))
                 }
