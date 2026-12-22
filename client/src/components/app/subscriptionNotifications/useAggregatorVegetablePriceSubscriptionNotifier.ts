@@ -42,14 +42,12 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
           windowKey: response.windowKey,
         };
       },
-      // Keep the high-water mark for uncertain sends too. A higher price
-      // or a new market window remains a distinct notification.
       (content, batch) => persistVegetablePriceDispatch(batch, requestId,
         () => submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content), current),
       (batch) => {
         const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
         return buildAggregatorVegetablePriceAlertText(batch, {
-          highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
+          targetReached: i18n.t('aggregator.priceSubscriptions.targetReached'),
           price: i18n.t('aggregator.priceSubscriptions.price'),
           starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
           noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),

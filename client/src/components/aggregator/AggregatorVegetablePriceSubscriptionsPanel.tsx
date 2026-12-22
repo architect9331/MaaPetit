@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { CROP_PRICE_RANGES } from '@/market/listingRules';
+import { SelectDropdown } from '../ui/SelectDropdown';
 import { useTranslation } from 'react-i18next';
 import { BellOff, BellRing } from 'lucide-react';
 import { toast } from 'sonner';
@@ -26,8 +29,9 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
 }) {
   const { t, i18n } = useTranslation();
 
-  const add = (scope: string) => {
-    const result = addAggregatorVegetablePriceSubscription(subscriptions, scope);
+  const [drafts, setDrafts] = useState<Record<string, number>>({});
+  const add = (scope: string, target: number) => {
+    const result = addAggregatorVegetablePriceSubscription(subscriptions, scope, target);
     if (result.status === 'duplicate') {
       toast.info(t('aggregator.priceSubscriptions.duplicate'));
       return;
@@ -58,14 +62,37 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
     const subscription = subscriptions.find(entry => entry.crop === crop);
     const label = marketItemName(crop, i18n.language);
     const disabled = !subscription && atLimit;
-    return <button key={crop} type="button" role="switch" aria-checked={!!subscription} aria-label={label}
-      disabled={disabled} data-mp-tooltip={disabled ? limitHint : undefined}
-      onClick={() => subscription ? remove(subscription.id) : add(crop)}
-      className={`mp-card flex items-center text-start min-w-0 gap-3 px-3 transition-colors disabled:opacity-50 enabled:cursor-pointer enabled:hover:border-border-strong py-2 ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
-      <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
-      <span className="flex-1 min-w-0 font-semibold break-words">{label}</span>
-      <SwitchTrack checked={!!subscription} />
-    </button>;
+    const [min, max] = CROP_PRICE_RANGES[crop];
+    const target = subscription?.target ?? drafts[crop] ?? max;
+    const changeTarget = (value: number) => {
+      if (value === target) return;
+      if (subscription && !onChange(subscriptions.map(entry => entry.id === subscription.id
+        ? { id: entry.id, crop, target: value } : entry))) {
+        toast.error(t('aggregator.priceSubscriptions.saveFailed'));
+        return;
+      }
+      setDrafts(previous => ({ ...previous, [crop]: value }));
+    };
+    return <div key={crop}
+      className={`mp-card flex items-center min-w-0 gap-2 px-3 py-2 transition-colors ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
+      <button type="button" role="switch" aria-checked={!!subscription} aria-label={label}
+        disabled={disabled} data-mp-tooltip={disabled ? limitHint : undefined}
+        onClick={() => {
+          if (!subscription) return add(crop, target);
+          setDrafts(previous => ({ ...previous, [crop]: target }));
+          remove(subscription.id);
+        }}
+        className="group flex flex-1 items-center min-w-0 gap-2 disabled:opacity-50 enabled:cursor-pointer enabled:hover:text-accent">
+        <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
+        <span className="flex-1 text-start min-w-0 font-semibold break-words">{label}</span>
+        <SwitchTrack checked={!!subscription} />
+      </button>
+      <SelectDropdown ariaLabel={label + ' ' + t('aggregator.priceSubscriptions.target')}
+        className="w-[84px] shrink-0 tabular-nums" triggerClassName="mp-control-xs"
+        minMenuWidth={100} value={String(target)} disabled={disabled}
+        options={Array.from({ length: max - min + 1 }, (_, i) => ({ value: String(max - i), label: `≥ ${max - i}` }))}
+        onChange={value => changeTarget(Number(value))} />
+    </div>;
   };
   const setup = notificationConfigured === false;
   const settingsLabel = t('aggregator.priceSubscriptions.openNotificationSettings');
@@ -88,7 +115,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
             {subscriptions.length} / {MAX_VEGETABLE_PRICE_SUBSCRIPTIONS}
           </span>
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(204px,100%),1fr))] gap-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-2">
           {DEFAULT_VEGETABLE_CROPS.map(toggle)}
         </div>
       </div>

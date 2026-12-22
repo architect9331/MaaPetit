@@ -77,7 +77,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
   vi.setSystemTime(boundary - 1000);
   const initial = shopping
     ? { id: 'due', itemName: '小麦', remindAt: boundary - 2000 }
-    : { id: 'due', crop: '小麦' };
+    : { id: 'due', crop: '小麦', target: 12 };
   const key = 'maapetit.aggregator.' + (shopping ? 'itemSubscriptions' : 'vegetablePriceSubscriptions');
   let saved = JSON.stringify([initial]);
   const write = vi.fn();
@@ -273,7 +273,9 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     await flush();
     const original = m.read();
     expect(original.pendingRequestId).toBe('request-1');
-    if (endpoint === 'shop_items') m.replace([{ ...m.initial, id: 'new' }, original]);
+    // A second check in the same window needs a new price target subscription.
+    const replacement = { ...m.initial, id: 'new' };
+    m.replace(endpoint === 'shop_items' ? [replacement, original] : [replacement]);
     await vi.advanceTimersByTimeAsync(119_999);
     m.focus();
     await flush();
