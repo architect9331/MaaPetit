@@ -435,6 +435,52 @@ class CastAimRangeCalibrationTests(unittest.TestCase):
         )
 
 
+    def test_navigate_to_learns_from_overshoot_at_equal_or_larger_error(self) -> None:
+        # With an overestimated return gain the anchor is crossed on every
+        # step.  A symmetric overshoot keeps the error size unchanged and a
+        # larger overshoot grows it, so the old "only learn when the error
+        # shrinks" guard never corrected the gain and the return stalled in
+        # a limit cycle.  Both cases must now learn from the crossing.
+        cases = [
+            (610.0, 5.0),  # error 30 -> 30: equal-size overshoot
+            (600.0, 2.0),  # error 40 -> 110: overshoot grows the error
+        ]
+        for start_x, real_gain in cases:
+            with self.subTest(start_x=start_x, real_gain=real_gain):
+                state = {"x": start_x, "moves": []}
+                logs: list[str] = []
+
+                def move(_controller, dx, dy, humanize=False, *, _state=state, _gain=real_gain):
+                    _state["moves"].append((dx, dy))
+                    _state["x"] = max(400.0, min(1000.0, _state["x"] + dx / _gain))
+                    return True
+
+                def detect(_frame, _hint=None, *, _state=state):
+                    return cv_mod.CastReticle(
+                        "miss", _state["x"], 300.0, 0.9, 0.4, 8, 50
+                    )
+
+                session = _new_diagnostic_session(move, detect, logs=logs)
+                session.servo = SimpleNamespace(gain_x=20.0, gain_y=3.2)
+                result = session.navigate_to(
+                    640.0,
+                    300.0,
+                    cv_mod.CastReticle("miss", start_x, 300.0, 0.9, 0.4, 8, 50),
+                    tolerance_px=3.0,
+                )
+                self.assertFalse(
+                    session.cancelled,
+                    (session.reason, state["moves"], logs),
+                )
+                self.assertIsNotNone(result, (session.reason, state["moves"], logs))
+                assert result is not None
+                self.assertLessEqual(abs(result.cx - 640.0), 3.0)
+                self.assertTrue(
+                    any("校正本轮回锚倍率" in line and "X 20.00→" in line for line in logs),
+                    logs,
+                )
+
+
     def test_navigate_to_resets_stall_when_return_gain_is_corrected(self) -> None:
         positions = [
             (500.0, 99.0),

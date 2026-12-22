@@ -948,14 +948,21 @@ class _MappingDiagnosticSession:
         scale: float,
         tolerance: float,
     ) -> tuple[float, float, list[str]]:
-        """Learn this return trip's axis gains only from steps that reduced error."""
+        """Learn this return trip's gains from steps that reduced or crossed the error.
+
+        A crossing that shrinks the error proves the move was not clipped and
+        yields a clean gain measurement.  A crossing that keeps or grows the
+        error can also come from a far boundary clipping the overshoot, which
+        understates the travel and overstates the measured gain; step one
+        adjustment band below that measurement and let later moves refine it.
+        Without learning from these crossings an overestimated gain could
+        bounce across the anchor at a constant amplitude until the stall
+        guard cancelled the return.
+        """
         changes: list[str] = []
-        # A step that moved an axis farther from the anchor can have been
-        # clipped by a reachable-range boundary (the reticle stops, so the
-        # observed displacement understates the true response and would
-        # overestimate the gain).  Only learn from steps that actually
-        # reduced that axis's error.
-        if abs(new_ex) < abs(ex):
+        closer_x = abs(new_ex) < abs(ex)
+        crossed_x = ex * new_ex < 0.0
+        if closer_x or crossed_x:
             new_gain_x, measured_x = _return_gain_update(
                 gain_x,
                 dx,
@@ -963,6 +970,11 @@ class _MappingDiagnosticSession:
                 min_gain=CAST_AIM_GAIN_MIN,
                 max_gain=CAST_AIM_GAIN_MAX,
             )
+            if crossed_x and not closer_x and new_gain_x < gain_x:
+                new_gain_x = max(
+                    CAST_AIM_GAIN_MIN,
+                    new_gain_x / _RANGE_RETURN_GAIN_ADJUST_RATIO,
+                )
         else:
             new_gain_x, measured_x = gain_x, None
         if new_gain_x != gain_x:
@@ -979,7 +991,9 @@ class _MappingDiagnosticSession:
                 tolerance_px=tolerance,
             )
             gain_x = new_gain_x
-        if abs(new_ey) < abs(ey):
+        closer_y = abs(new_ey) < abs(ey)
+        crossed_y = ey * new_ey < 0.0
+        if closer_y or crossed_y:
             new_gain_y, measured_y = _return_gain_update(
                 gain_y,
                 dy,
@@ -987,6 +1001,11 @@ class _MappingDiagnosticSession:
                 min_gain=CAST_AIM_GAIN_MIN / scale,
                 max_gain=CAST_AIM_GAIN_MAX / scale,
             )
+            if crossed_y and not closer_y and new_gain_y < gain_y:
+                new_gain_y = max(
+                    CAST_AIM_GAIN_MIN / scale,
+                    new_gain_y / _RANGE_RETURN_GAIN_ADJUST_RATIO,
+                )
         else:
             new_gain_y, measured_y = gain_y, None
         if new_gain_y != gain_y:
