@@ -11,7 +11,6 @@ import type {
   WindowSize,
   WindowPosition,
   UpdateChannel,
-  AggregatorSource,
   GameServer,
   MirrorChyanSettings,
   ProxySettings,
@@ -213,9 +212,7 @@ export interface AppState {
   interfaceMotionEnabled: boolean;
   setInterfaceMotionEnabled: (enabled: boolean) => void;
   /** 社区市场（聚合站）数据源 */
-  aggregatorSource: AggregatorSource;
-  setAggregatorSource: (source: AggregatorSource) => void;
-  gameServer: GameServer | undefined;
+  gameServer: GameServer;
   setGameServer: (server: GameServer) => void;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance: number;

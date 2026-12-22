@@ -807,39 +807,15 @@ export default {
     hotkeys: 'Hotkeys',
     general: 'General',
     aggregatorSource: {
-      navLabel: 'Community Market',
-      title: 'Community Market Data Source',
-      subtitle: 'Choose the region server and data source used by the Community Market tab. Listings refresh automatically after switching.',
-      serverLabel: 'Select market server',
-      switchTooltip: 'Switch Community Market server source',
+      title: 'Game server',
+      subtitle: 'Sets the game clock, daily statistics and community market. Scheduled tasks use local computer time.',
+      switchTooltip: 'Switch game server',
       short: {
         cn: 'China',
         gameta_asia: 'Asia',
         gameta_us: 'America',
         gameta_eu: 'Europe',
         gameta_cht: 'TW/HK/MO',
-      },
-      options: {
-        cn: {
-          name: 'China (Default)',
-          desc: 'xbgd.sanha2333.cn aggregator with direct in-app posting, likes, and helper offers.',
-        },
-        gameta_asia: {
-          name: 'Asia Server',
-          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for Asia from gameta.gg.',
-        },
-        gameta_us: {
-          name: 'America Server',
-          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for America from gameta.gg.',
-        },
-        gameta_eu: {
-          name: 'Europe Server',
-          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for Europe from gameta.gg.',
-        },
-        gameta_cht: {
-          name: 'TW / HK / MO Server',
-          desc: 'Live crop prices, items at Glenn\'s Goods, listings, and requests for TW/HK/MO from gameta.gg.',
-        },
       },
     },
     groups: {

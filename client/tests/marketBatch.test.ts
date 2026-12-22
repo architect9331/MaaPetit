@@ -6,18 +6,18 @@ import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/ap
 import { aggregatorWindowKey } from '@/market/listingRules';
 
 const store = vi.hoisted(() => {
-  const listeners = new Set<(state: { aggregatorSource: string }) => void>();
-  let aggregatorSource = 'cn';
+  const listeners = new Set<(state: { gameServer: string }) => void>();
+  let gameServer = 'cn';
   return {
-    getState: () => ({ aggregatorSource }),
+    getState: () => ({ gameServer }),
     listeners: () => listeners.size,
-    subscribe(fn: (state: { aggregatorSource: string }) => void) {
+    subscribe(fn: (state: { gameServer: string }) => void) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
     change(source: string) {
-      aggregatorSource = source;
-      listeners.forEach(fn => fn({ aggregatorSource }));
+      gameServer = source.replace('gameta_', '');
+      listeners.forEach(fn => fn({ gameServer }));
     },
   };
 });

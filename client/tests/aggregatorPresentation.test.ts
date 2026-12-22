@@ -16,7 +16,7 @@ vi.mock('../src/stores/appStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/stores/appStore')>();
   const mockStore = Object.assign(
     (selector?: (state: Record<string, unknown>) => unknown) => {
-      const state = { ...actual.useAppStore.getState(), aggregatorSource: fixture.source };
+      const state = { ...actual.useAppStore.getState(), gameServer: fixture.source?.replace("gameta_", "") };
       return selector ? selector(state) : state;
     },
     actual.useAppStore,

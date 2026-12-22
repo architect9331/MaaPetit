@@ -206,7 +206,7 @@ export function GeneralSection() {
           </div>
         </div>
       </div>
-      {show('settings.aggregatorSource.title') && <AggregatorSection embedded />}
+      {show('settings.aggregatorSource.title') && <AggregatorSection />}
     </section>
   );
 }

@@ -14,8 +14,8 @@ import {
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
-  normalizeAggregatorSource,
   parseGameServer,
+  serverForSource,
 } from '@/types/config';
 import type { Instance, OptionValue, SelectedTask } from '@/types/interface';
 import { isMxuSpecialTask, MXU_SPECIAL_TASKS } from '@/types/specialTasks';
@@ -403,8 +403,7 @@ export function prepareConfigImport(
     backgroundBlur: effectiveBgBlur,
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
-    aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
-    gameServer: parseGameServer(config.settings.gameServer),
+    gameServer: parseGameServer(config.settings.gameServer) ?? serverForSource(config.settings.aggregatorSource),
     maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
     ...resolveLogRetentionPolicy(

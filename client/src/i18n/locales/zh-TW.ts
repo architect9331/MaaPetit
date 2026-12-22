@@ -807,39 +807,15 @@ export default {
     hotkeys: '快捷鍵',
     general: '一般',
     aggregatorSource: {
-      navLabel: '社群市場來源',
-      title: '社群市場資料來源',
-      subtitle: '選擇社群市場（聚合站）的資料來源與對應伺服器，切換後會自動拉取該伺服器的即時資料。',
-      serverLabel: '選擇市場伺服器',
-      switchTooltip: '切換社群市場伺服器資料來源',
+      title: '遊戲伺服器',
+      subtitle: '遊戲時鐘、每日統計和社群市場會跟隨所選伺服器。排程任務依電腦本機時間執行。',
+      switchTooltip: '切換遊戲伺服器',
       short: {
         cn: '中國服',
         gameta_asia: '亞洲服',
         gameta_us: '美洲服',
         gameta_eu: '歐洲服',
         gameta_cht: '港澳台服',
-      },
-      options: {
-        cn: {
-          name: '中國服（預設）',
-          desc: '星布谷地聚合站（xbgd.sanha2333.cn），支援在應用程式內直接發佈與互動。',
-        },
-        gameta_asia: {
-          name: '亞洲服（Asia）',
-          desc: 'gameta.gg 亞洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
-        },
-        gameta_us: {
-          name: '美洲服（America）',
-          desc: 'gameta.gg 美洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
-        },
-        gameta_eu: {
-          name: '歐洲服（Europe）',
-          desc: 'gameta.gg 歐洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
-        },
-        gameta_cht: {
-          name: '港澳台服（TW / HK / MO）',
-          desc: 'gameta.gg 港澳台伺服器即時今日菜價、格連商店、寄售與求購資料。',
-        },
       },
     },
     groups: {

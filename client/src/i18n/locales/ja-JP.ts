@@ -807,39 +807,15 @@ export default {
     hotkeys: 'ショートカットキー',
     general: '一般',
     aggregatorSource: {
-      navLabel: 'マーケット取得元',
-      title: 'コミュニティマーケットのデータ取得元',
-      subtitle: 'コミュニティマーケットで使用するサーバーとデータソースを選択します。切り替えると自動で最新データを取得します。',
-      serverLabel: 'マーケットサーバーを選択',
-      switchTooltip: 'コミュニティマーケットのサーバーを切り替える',
+      title: 'ゲームサーバー',
+      subtitle: 'ゲーム内時計、日別統計、コミュニティのマーケットに適用されます。予約タスクはPCの現地時刻で実行されます。',
+      switchTooltip: 'ゲームサーバーを切り替える',
       short: {
         cn: '中国',
         gameta_asia: 'アジア',
         gameta_us: 'アメリカ',
         gameta_eu: 'ヨーロッパ',
         gameta_cht: '台港澳',
-      },
-      options: {
-        cn: {
-          name: '中国サーバー（既定）',
-          desc: 'xbgd.sanha2333.cn のデータを使用。アプリ内での直接投稿・いいね・お手伝いに対応。',
-        },
-        gameta_asia: {
-          name: 'アジアサーバー（Asia）',
-          desc: 'gameta.gg のアジアサーバー向けリアルタイム農作物相場・グレンマート・出品・募集データ。',
-        },
-        gameta_us: {
-          name: 'アメリカサーバー（America）',
-          desc: 'gameta.gg のアメリカサーバー向けリアルタイム農作物相場・グレンマート・出品・募集データ。',
-        },
-        gameta_eu: {
-          name: 'ヨーロッパサーバー（Europe）',
-          desc: 'gameta.gg のヨーロッパサーバー向けリアルタイム農作物相場・グレンマート・出品・募集データ。',
-        },
-        gameta_cht: {
-          name: '台湾・香港・マカオ（TW / HK / MO）',
-          desc: 'gameta.gg の台港澳サーバー向けリアルタイム農作物相場・グレンマート・出品・募集データ。',
-        },
       },
     },
     groups: {

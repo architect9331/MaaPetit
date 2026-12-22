@@ -807,39 +807,15 @@ export default {
     hotkeys: '快捷键',
     general: '通用',
     aggregatorSource: {
-      navLabel: '社区市场源',
-      title: '社区市场数据源',
-      subtitle: '选择社区市场（聚合站）的数据来源与对应区服，切换后自动拉取该区服的实时数据。',
-      serverLabel: '选择市场区服',
-      switchTooltip: '切换社区市场区服数据源',
+      title: '游戏区服',
+      subtitle: '游戏时钟、每日统计和社区市场跟随所选区服。定时任务按电脑本地时间执行。',
+      switchTooltip: '切换游戏区服',
       short: {
         cn: '中国服',
         gameta_asia: '亚洲服',
         gameta_us: '美洲服',
         gameta_eu: '欧洲服',
         gameta_cht: '港澳台服',
-      },
-      options: {
-        cn: {
-          name: '中国服（默认）',
-          desc: '星布谷地聚合站（xbgd.sanha2333.cn），支持应用内直接发布与互动。',
-        },
-        gameta_asia: {
-          name: '亚洲服（Asia）',
-          desc: 'gameta.gg 亚洲区服实时今日菜价、格连商店、寄售与求购数据。',
-        },
-        gameta_us: {
-          name: '美洲服（America）',
-          desc: 'gameta.gg 美洲区服实时今日菜价、格连商店、寄售与求购数据。',
-        },
-        gameta_eu: {
-          name: '欧洲服（Europe）',
-          desc: 'gameta.gg 欧洲区服实时今日菜价、格连商店、寄售与求购数据。',
-        },
-        gameta_cht: {
-          name: '港澳台服（TW / HK / MO）',
-          desc: 'gameta.gg 港澳台区服实时今日菜价、格连商店、寄售与求购数据。',
-        },
       },
     },
     groups: {

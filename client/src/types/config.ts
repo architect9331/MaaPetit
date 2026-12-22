@@ -143,23 +143,17 @@ export function parseGameServer(value: unknown): GameServer | undefined {
   return GAME_SERVERS.find((server) => server === value);
 }
 
-// 社区市场（聚合站）数据源
-export type AggregatorSource = 'cn' | 'gameta_asia' | 'gameta_us' | 'gameta_eu' | 'gameta_cht';
+// Market providers are a consequence of the game server, never a second preference.
+export type AggregatorSource = 'cn' | `gameta_${Exclude<GameServer, 'cn'>}`;
 
-export const AGGREGATOR_SOURCES: readonly AggregatorSource[] = [
-  'cn',
-  'gameta_asia',
-  'gameta_us',
-  'gameta_eu',
-  'gameta_cht',
-];
+export function marketSource(server: GameServer = 'cn'): AggregatorSource {
+  return server === 'cn' ? 'cn' : `gameta_${server}`;
+}
 
-export const defaultAggregatorSource: AggregatorSource = 'cn';
+export const AGGREGATOR_SOURCES = GAME_SERVERS.map(marketSource);
 
-export function normalizeAggregatorSource(value: unknown): AggregatorSource {
-  return typeof value === 'string' && AGGREGATOR_SOURCES.includes(value as AggregatorSource)
-    ? (value as AggregatorSource)
-    : defaultAggregatorSource;
+export function serverForSource(source: unknown): GameServer {
+  return GAME_SERVERS.find(server => marketSource(server) === source) ?? 'cn';
 }
 
 // 截图帧率类型
@@ -614,6 +608,7 @@ export interface AppSettings {
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
   /** 社区市场（聚合站）数据源，默认 cn（中国服） */
+  /** Legacy import only. */
   aggregatorSource?: AggregatorSource;
   gameServer?: GameServer;
 }
@@ -705,7 +700,7 @@ export const defaultConfig: MxuConfig = {
     lastCacheCleanupAt: 0,
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
-    aggregatorSource: defaultAggregatorSource,
+    gameServer: 'cn',
     helpImproveSoftware: false,
     helpImproveUsageTelemetry: false,
     helpImproveCoastalSamples: false,

@@ -1,5 +1,5 @@
 import { catalogTagLabel } from '@/i18n/catalogLabels';
-import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
+import { marketSource, serverForSource, AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings, cropLayout } from './aggregator/CropPriceListings';
@@ -181,7 +181,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const isMobile = useIsMobile();
   const isDesktopRuntime = isTauri();
   const externalNotification = useAppStore((state) => state.externalNotification);
-  const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
+  const aggregatorSource = useAppStore((state) => marketSource(state.gameServer));
   const market = marketFor(aggregatorSource);
   const visibleChannels = market.channels;
   const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
@@ -262,7 +262,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const switchSource = (source: AggregatorSource) => {
     if (source === aggregatorSource) return;
     resetForSource(source);
-    useAppStore.getState().setAggregatorSource(source);
+    useAppStore.getState().setGameServer(serverForSource(source));
   };
   const trade = channel === 'consignment' || channel === 'wanted' || channel === 'featured_flower';
   const useShopCatalog = channel === 'shop';
