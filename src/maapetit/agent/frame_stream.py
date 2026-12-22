@@ -20,6 +20,7 @@ import numpy as np
 from maa.define import MaaWin32ScreencapMethodEnum
 
 from maapetit.agent.img_types import Frame
+from maapetit.agent.navigation.controller import is_win32_controller_info
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -106,10 +107,8 @@ def frame_stream(
         info = None
     if (
         not isinstance(info, dict)
-        or info.get("type") not in ("win32", "custom")
+        or not is_win32_controller_info(info)
         or info.get("screencap_method") != MaaWin32ScreencapMethodEnum.FramePool
-        or type(info.get("hwnd")) is not int
-        or not info["hwnd"]
         or not _client().is_file()
     ):
         yield None

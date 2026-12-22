@@ -66,3 +66,58 @@ def test_stuck_child_is_terminated_and_reader_stays_closed():
     guard.join(1)
     child.kill.assert_called_once()
     assert reader() is None
+
+
+@pytest.mark.parametrize(
+    "metadata,expected_mode",
+    [
+        ({"type": "win32"}, "off"),
+        ({"type": "custom", "hdr_mode": "auto"}, "auto"),
+        ({"type": "custom", "hdr_mode": "off"}, "off"),
+        ({"type": "custom", "hdr_mode": "force"}, "force"),
+    ],
+)
+def test_native_and_hdr_controllers_share_the_frame_reader(
+    monkeypatch, tmp_path, metadata, expected_mode
+):
+    import json
+    import mmap
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from maapetit.agent import frame_stream as stream
+
+    client = tmp_path / "mxu.exe"
+    client.touch()
+    monkeypatch.setattr(stream, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(stream, "_client", lambda: client)
+    # Model the Windows mapping and pipe handoff on all CI hosts.
+    shared = mmap.mmap(-1, 18)
+    monkeypatch.setattr(stream, "mmap", SimpleNamespace(mmap=lambda *a, **kw: shared))
+    process = MagicMock(stdin=BytesIO(), stdout=BytesIO(struct.pack("<q", 17)))
+    launch = MagicMock(return_value=process)
+    monkeypatch.setattr(
+        stream, "subprocess", SimpleNamespace(Popen=launch, PIPE=-1, CREATE_NO_WINDOW=0)
+    )
+    controller = SimpleNamespace(
+        info={
+            **metadata,
+            "hwnd": 123,
+            "hdr_brightness": 125,
+            "screencap_method": stream.MaaWin32ScreencapMethodEnum.FramePool,
+        },
+        resolution=(3840, 2160),
+    )
+    with stream.frame_stream(controller, (3, 2)) as read:
+        assert read is not None
+        (size,) = struct.unpack_from("<H", process.stdin.getvalue())
+        header = json.loads(process.stdin.getvalue()[2 : 2 + size])
+        assert header["source"] == [3840, 2160]
+        assert header["target"] == [3, 2]
+        assert header["mode"] == expected_mode
+        assert header["brightness"] == 125
+        shared[0:3] = bytes([1, 2, 3])
+        image = read()
+        assert image.shape == (2, 3, 3)
+        assert image[0, 0].tolist() == [1, 2, 3]
+    assert launch.call_args.args[0] == [str(client), "--frame-reader"]
