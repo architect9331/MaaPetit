@@ -761,3 +761,19 @@ def test_speculative_picker_never_changes_checks_if_details_changed(target):
         food.preselect(view, Mock(), frame, {}, target([31, 33]))
     close.assert_called_once_with(confirm=False)
     adjust.assert_not_called()
+
+
+def test_downward_scroll_accepts_a_clipped_first_row():
+    from maapetit.agent import glenn_food as food
+
+    settled = np.array([45.0])
+    rt = Mock()
+    rt.capture.side_effect = [settled, settled]
+    with (
+        patch.object(food, "wheel", return_value=settled),
+        patch.object(food, "blank_edge", return_value=False),
+        patch.object(food, "compute_grid_fingerprint", side_effect=lambda frame: frame),
+        patch.object(food, "grid_rows", return_value=[[Mock(cy=160)], [Mock(cy=575)]]),
+    ):
+        frame, at_end = food.scroll_grid(rt, np.array([0.0]), -5)
+    assert frame is settled and not at_end

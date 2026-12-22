@@ -421,7 +421,10 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
                     # At the apex of the top bounce even several successive frames
                     # can match. A resting grid starts within one row of y=78.
                     rows = grid_rows(frame)
-                    if rows and rows[0][0].cy <= 150:
+                    # On a downward scroll, grid_rows may discard a clipped
+                    # first row (including a raised selection badge). The
+                    # overlap check validates the remaining rows by identity.
+                    if rows and (ticks < 0 or rows[0][0].cy <= 150):
                         # Require the icons to return after overscroll. Otherwise
                         # the caller still probes the boundary with another wheel.
                         edge = rows[0][0].cy <= 115 if ticks > 0 else rows[-1][0].cy >= frame.shape[0] - 135
