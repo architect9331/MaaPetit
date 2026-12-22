@@ -350,6 +350,29 @@ export function CreatureWorkbenchModal({
     );
   }
 
+  function addTargets(ids: readonly string[]) {
+    if (ids.length === 0) return;
+    setTargetIds((previous) => {
+      const existing = new Set(previous);
+      const next = [...previous];
+      for (const id of ids) {
+        if (existing.has(id) || !creatureById.has(id)) continue;
+        existing.add(id);
+        next.push(id);
+      }
+      return next.length === previous.length ? previous : next;
+    });
+  }
+
+  function removeTargets(ids: readonly string[]) {
+    if (ids.length === 0) return;
+    setTargetIds((previous) => {
+      const removing = new Set(ids);
+      const next = previous.filter((entry) => !removing.has(entry));
+      return next.length === previous.length ? previous : next;
+    });
+  }
+
   function openPlannerForCreature(creatureId: string) {
     setTargetIds((previous) => (previous.includes(creatureId) ? previous : [...previous, creatureId]));
     setId(null);
@@ -572,6 +595,8 @@ export function CreatureWorkbenchModal({
               targetIds={targetIds}
               pinnedPlans={pinnedPlans}
               onToggleTarget={toggleTarget}
+              onAddTargets={addTargets}
+              onRemoveTargets={removeTargets}
               onClearTargets={() => setTargetIds([])}
               onToggleOwned={toggle}
               onOpenCreature={(creatureId) => setId(creatureId)}
