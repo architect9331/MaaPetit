@@ -5,7 +5,6 @@ import { isPinyinSearchQuery } from '@/utils/pinyinSearch';
 import { resolvePrimaryChineseSearch } from './aggregatorLocale';
 import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, isGametaSource, isLocalSearchChannel } from './aggregatorUtils';
 import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, useAggregatorFeed } from './useAggregatorFeed';
-
 import { EMPTY_SHOP_FILTERS, SHOP_FILTER_GROUP_ORDER, type AggregatorShopFilters } from './aggregatorShopFilters';
 
 const filterParams = {
@@ -53,8 +52,6 @@ export function marketFor(source: AggregatorSource) {
 interface MarketFilters {
   source: AggregatorSource;
   channel: AggregatorChannel;
-  page: number;
-  limit: number;
   language: string;
   search: string;
   exact: string | null;
@@ -66,7 +63,7 @@ interface MarketFilters {
 }
 
 export function useMarketFeed({
-  source, channel, page, limit, language, search, exact, serverSearchFallback, fullShop, habitat, flower, filters,
+  source, channel, language, search, exact, serverSearchFallback, fullShop, habitat, flower, filters,
 }: MarketFilters) {
   const market = marketFor(source);
   const plan = useMemo(() => planShopFilters(filters), [filters]);
@@ -82,19 +79,18 @@ export function useMarketFeed({
   // A crop query removes other quotes. Rank complete player listings before slicing the UI page.
   const prices = channel === 'vegetable_price';
   const aggregateAllPages = prices || localSearchActive || fullCatalog;
-  const fetchPage = shop || aggregateAllPages ? 1 : page;
-  const fetchLimit = shop ? (market.groupedProducts && habitat ? 100 : market.productBatch) : aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : limit;
+  const fetchLimit = shop ? (market.groupedProducts && habitat ? 100 : market.productBatch) : aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : 24;
   const fetchSearch = hasServerSearch && !localPinyinSearch && search
     ? exact || resolvePrimaryChineseSearch(search, language) || search : '';
   const query = useMemo<AggregatorFetchRequest>(() => ({
     endpoint: CHANNEL_ENDPOINT_MAP[channel],
-    page: fetchPage,
+    page: 1,
     limit: fetchLimit,
     ...(fetchSearch ? { search: fetchSearch } : {}),
-    ...(shop && market.groupedProducts ? { habitat, shop: { kind: 'products' as const, filters: plan.remote } } : {}),
+    ...(shop && market.groupedProducts ? { habitat, shop: { kind: 'products' as const, ...(Object.keys(plan.remote).length ? { filters: plan.remote } : {}) } } : {}),
     ...(channel === 'featured_flower' ? { flower } : {}),
     ...(source === 'cn' ? {} : { source }),
-  }), [channel, fetchPage, fetchLimit, fetchSearch, shop, market, habitat, flower, source, plan]);
+  }), [channel, fetchLimit, fetchSearch, shop, market, habitat, flower, source, plan]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
     maxPages: prices && !market.searchCatalogLocally ? 40

@@ -760,7 +760,7 @@ export default {
         "price_out_of_range": "Price is outside the allowed range for this crop.",
         "flower_required": "Select a flower."
     },
-    "pageSort": "Sort loaded page",
+    "pageSort": "Sort within each batch",
 },
   // Common
   picker: {

@@ -760,7 +760,7 @@ export default {
         "price_out_of_range": "가격이 해당 작물의 허용 범위를 벗어났습니다.",
         "flower_required": "꽃을 선택하세요."
     },
-    "pageSort": "현재 페이지 정렬",
+    "pageSort": "불러온 묶음별 정렬",
 },
   // 공통
   picker: {

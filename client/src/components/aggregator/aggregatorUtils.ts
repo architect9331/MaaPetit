@@ -450,6 +450,7 @@ export function buildAggregatorPageView(
     page: number;
     limit: number;
     localSearchPaginated: boolean;
+    continuous?: boolean;
     now: number;
     language?: string;
   },
@@ -471,9 +472,14 @@ export function buildAggregatorPageView(
   const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)
     : baseItems;
+  // Keep the original per-page sort so new batches cannot displace already visible rows.
+  const batchSize = options.continuous && !options.localSearchPaginated ? Number(data?.pagination?.limit) : 0;
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
-    : sortClientItems(filteredItems, options.localOrder);
+    : batchSize > 0 && batchSize < filteredItems.length
+      ? Array.from({ length: Math.ceil(filteredItems.length / batchSize) }, (_, i) =>
+        sortClientItems(filteredItems.slice(i * batchSize, (i + 1) * batchSize), options.localOrder)).flat()
+      : sortClientItems(filteredItems, options.localOrder);
   if (isProductCatalog) {
     // Products have their own virtual viewport. Do not slice twice or allocate ticket listings.
     const total = options.localSearchPaginated ? orderedItems.length : Number(data?.pagination?.total ?? orderedItems.length);
@@ -509,6 +515,10 @@ export function buildAggregatorPageView(
     });
   }
 
+  if (options.continuous) {
+    const total = options.localSearchPaginated ? orderedItems.length : Number(data?.pagination?.total ?? orderedItems.length);
+    return { isProductCatalog, baseItems, items: orderedItems, listings: allListings, total, totalPages: 1, page: 1 };
+  }
   if (options.localSearchPaginated) {
     const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));
     const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));

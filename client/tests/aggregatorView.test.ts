@@ -244,6 +244,10 @@ describe('channel and reset view model', () => {
       language: 'vi-VN',
     });
     expect(new Set(allView.listings.map(l => l.key)).size).toBe(3);
+    const continuous = buildAggregatorPageView('consignment', {
+      ...dupConsignResponse, data: { ...dupConsignResponse.data, pagination: { page: 2, limit: 2, total: 3 } },
+    }, { localOrder: 'recent', page: 1, limit: 2, continuous: true, localSearchPaginated: false, now, language: 'vi-VN' });
+    expect(continuous.listings.map(row => row.item.item_name)).toEqual(['蓝莓', '菠萝', '陨星矿石']);
     const oreView = buildAggregatorPageView('consignment', dupConsignResponse, {
       search: 'Thiên Thạch',
       localOrder: 'recent',

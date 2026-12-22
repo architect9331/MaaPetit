@@ -138,21 +138,27 @@ export async function fetchAggregatedPages(
   };
 }
 
-type ProductBatch = AggregatorFetchResponse<AggregatorListData>;
+type ListingBatch = AggregatorFetchResponse<AggregatorListData>;
 
-function nextProductPage(batch: ProductBatch | null) {
-  if (!batch?.data.grouped || !batch.data.pagination || !batch.data.items.length) return;
+function nextBatch(batch: ListingBatch | null) {
+  if (!batch?.data.pagination || !batch.data.items.length) return;
   const { page, limit, total, totalPages } = batch.data.pagination;
-  if (Number(page) < Number(totalPages || Math.ceil(total / limit))) return Number(page) + 1;
+  if (!(limit > 0 && page > 0 && page < (totalPages || Math.ceil(total / limit)))) return;
+  // Increase only at aligned offsets so changing page size neither skips nor repeats rows.
+  const offset = Number(page) * Number(limit);
+  const grow = batch.data.grouped && (limit === 25 || limit === 50);
+  const size = grow && offset % 100 === 0 ? 100 : grow && offset % 50 === 0 ? 50 : limit;
+  return { page: offset / size + 1, limit: size };
 }
 
-function appendProducts(previous: ProductBatch, batch: ProductBatch): ProductBatch {
-  const seen = new Set(previous.data.items.map(item => item.item_name));
+function appendPage(previous: ListingBatch, batch: ListingBatch): ListingBatch {
+  const key = (item: AggregatorItem) => batch.data.grouped ? item.item_name : JSON.stringify([item.id, item.star_code, item.item_name]);
+  const seen = new Set(previous.data.items.map(key));
   const items = [...previous.data.items];
   for (const item of batch.data.items) {
-    if (seen.has(item.item_name)) continue;
+    if (seen.has(key(item))) continue;
     items.push(item);
-    seen.add(item.item_name);
+    seen.add(key(item));
   }
   return {
     ...previous,
@@ -160,7 +166,8 @@ function appendProducts(previous: ProductBatch, batch: ProductBatch): ProductBat
     cooldownUntil: Math.max(previous.cooldownUntil, batch.cooldownUntil),
     stale: previous.stale || batch.stale,
     degradedReason: previous.degradedReason ?? batch.degradedReason,
-    data: { ...batch.data, items },
+    data: { ...batch.data, items, pagination: batch.data.items.length ? batch.data.pagination
+      : { ...batch.data.pagination, totalPages: batch.data.pagination.page } },
   };
 }
 
@@ -179,7 +186,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const [metadataReset, setMetadataReset] = useState(0);
   // Keep one exact result per channel for the first frame of a return visit.
   // The normal fetch still revalidates it, including after mutations.
-  const previews = useRef(new Map<string, { key: string; response: ProductBatch }>());
+  const previews = useRef(new Map<string, { key: string; response: ListingBatch }>());
   useEffect(() => {
     if (response && responseRequestKey === requestKey && !response.stale && !error) {
       previews.current.set(request.endpoint, { key: requestKey, response });
@@ -221,7 +228,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   }, [request.endpoint, request.source, visible, metadataReset]);
   const load = useCallback(async (forceRefresh = false, append = false) => {
     const previous = append ? current.current : null;
-    const next = nextProductPage(previous);
+    const next = nextBatch(previous);
     if (append && (!next || aggregateAllPages || inFlight.current)) return;
     if (
       !alive.current
@@ -245,12 +252,14 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     try {
       const batch = aggregateAllPages
         ? await fetchAggregatedPages(request, forceRefresh, isCancelled, maxPages, preserveSearch)
-        : await aggregatorFetch<AggregatorListData>({ ...request, page: next ?? request.page, forceRefresh });
+        : await aggregatorFetch<AggregatorListData>({ ...request, ...next, forceRefresh });
       if (!batch || isCancelled() || !responseBelongsToWindow(batch, Date.now())) return;
-      if (previous && (batch.windowKey !== previous.windowKey || !batch.data.grouped || Number(batch.data.pagination.page) !== next)) {
-        throw new Error('Unexpected product page');
+      if (previous && (batch.windowKey !== previous.windowKey || batch.endpoint !== previous.endpoint
+        || Boolean(batch.data.grouped) !== Boolean(previous.data.grouped)
+        || Number(batch.data.pagination.page) !== next?.page)) {
+        throw new Error('Unexpected listing page');
       }
-      const r = previous ? appendProducts(previous, batch) : batch;
+      const r = previous ? appendPage(current.current ?? previous, batch) : batch;
       setNow(Date.now());
       setResponse(r); setResponseAggregated(aggregateAllPages); setResponseRequestKey(requestKey); setReset(false); resetEndpoint.current = null; current.current = r;
     } catch (cause) {
@@ -316,7 +325,10 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     return () => { cancelled = true; sequence.current++; inFlight.current = false; cancelReload(); window.clearInterval(timer); };
   }, [load, request.endpoint, visible]);
   const updateItem = (id: string, update: (item: AggregatorItem) => AggregatorItem) => setResponse(r => r && r.endpoint === request.endpoint ? { ...r, data: { ...r.data, items: (r.data.items ?? []).map(item => String(item.id) === id ? update(item) : item) } } : r);
-  const moreProducts = !aggregateAllPages && request.shop?.kind === 'products' && nextProductPage(response) !== undefined;
+  const scrollable = request.shop?.kind === 'products' || request.endpoint === 'featured_flowers'
+    || request.endpoint === 'consignment_items' || request.endpoint === 'wanted_items';
+  const hasNextPage = scrollable && !aggregateAllPages && responseRequestKey === requestKey
+    && nextBatch(response) !== undefined;
   const switching = lastQuery.current !== requestKey;
   const matches = responseRequestKey === requestKey;
   const saved = !matches && (switching || loading) ? previews.current.get(request.endpoint) : undefined;
@@ -324,7 +336,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const preview = saved?.key === requestKey && saved.response.expiresAt > time
     && responseBelongsToWindow(saved.response, time) ? saved.response : null;
   return {
-    moreProducts, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
+    hasNextPage, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
     aggregated: preview ? aggregateAllPages : Boolean(matches && response && responseAggregated),
     loading: switching || loading, error: switching ? '' : error, reset: switching ? false : reset,
     now: switching ? time : now, crops, load, updateItem, visible,

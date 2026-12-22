@@ -760,7 +760,7 @@ export default {
         "price_out_of_range": "価格がこの作物の範囲外です。",
         "flower_required": "花を選んでください。"
     },
-    "pageSort": "現在のページを並べ替え",
+    "pageSort": "読み込み単位で並べ替え",
 },
   // 共通
   picker: {

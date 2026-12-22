@@ -361,7 +361,7 @@ it('appends CN products once per page and ignores a late batch after search chan
   let feed!: ReturnType<typeof useAggregatorFeed>;
   harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
   harness.render();
-  await vi.waitFor(() => expect(feed.moreProducts).toBe(true));
+  await vi.waitFor(() => expect(feed.hasNextPage).toBe(true));
   await Promise.all([feed.load(false, true), feed.load(false, true)]);
   expect(network.fetch).toHaveBeenCalledTimes(2);
   expect(feed.response?.data.items.map(item => item.item_name)).toEqual([1, 2, 3]);
@@ -371,7 +371,7 @@ it('appends CN products once per page and ignores a late batch after search chan
   finish();
   await pending;
   await vi.waitFor(() => expect(feed.response?.data.items).toEqual([{ item_name: '星球' }]));
-  expect(feed.moreProducts).toBe(false);
+  expect(feed.hasNextPage).toBe(false);
 });
 
 it('switches directly to loading or a fresh matching channel without painting a false empty state', async () => {
@@ -399,4 +399,44 @@ it('switches directly to loading or a fresh matching channel without painting a 
   harness.render();
   expect(feed.response).toBeNull();
   await vi.waitFor(() => expect(feed.loading).toBe(false));
+});
+
+it('grows product batches at aligned offsets until the catalog ends', async () => {
+  vi.stubGlobal('window', { setInterval, clearInterval });
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const request: AggregatorFetchRequest = { endpoint: 'shop_items', shop: { kind: 'products' }, page: 1, limit: 25 };
+  network.fetch.mockImplementation(async ({ page, limit }) => {
+    const start = (page - 1) * limit;
+    return { endpoint: 'shop_items', windowKey: aggregatorWindowKey('shop_items'), data: {
+      grouped: true, pagination: { page, limit, total: 211 },
+      items: Array.from({ length: Math.min(limit, 211 - start) }, (_, i) => ({ item_name: String(start + i) })),
+    } };
+  });
+  let feed!: ReturnType<typeof useAggregatorFeed>;
+  harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
+  harness.render();
+  await vi.waitFor(() => expect(feed.hasNextPage).toBe(true));
+  for (let i = 0; i < 4; i++) await feed.load(false, true);
+  expect(network.fetch.mock.calls.map(([q]) => [q.page, q.limit])).toEqual([[1, 25], [2, 25], [2, 50], [2, 100], [3, 100]]);
+  expect(feed.response?.data.items.map(item => item.item_name)).toEqual(Array.from({ length: 211 }, (_, i) => String(i)));
+  expect(feed.hasNextPage).toBe(false);
+});
+
+it('keeps different products on one rack while dropping overlaps between trading batches', async () => {
+  vi.stubGlobal('window', { setInterval, clearInterval });
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const request: AggregatorFetchRequest = { endpoint: 'consignment_items', page: 1, limit: 2 };
+  network.fetch.mockImplementation(async ({ page }) => ({
+    endpoint: request.endpoint, windowKey: aggregatorWindowKey(request.endpoint), data: {
+      pagination: { page, limit: 2, total: 4 },
+      items: (page === 1 ? ['苹果', '蓝莓'] : ['蓝莓', '菠萝']).map(item_name => ({ id: 'rack', item_name })),
+    },
+  }));
+  let feed!: ReturnType<typeof useAggregatorFeed>;
+  harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
+  harness.render();
+  await vi.waitFor(() => expect(feed.hasNextPage).toBe(true));
+  await feed.load(false, true);
+  expect(feed.response?.data.items.map(item => item.item_name)).toEqual(['苹果', '蓝莓', '菠萝']);
+  expect(feed.hasNextPage).toBe(false);
 });

@@ -761,7 +761,7 @@ export default {
         "price_out_of_range": "Giá nằm ngoài phạm vi cho phép của cây trồng này.",
         "flower_required": "Chọn một loài hoa."
     },
-    "pageSort": "Sắp xếp trang đã tải",
+    "pageSort": "Sắp xếp trong từng đợt tải",
 },
   // Common
   picker: {

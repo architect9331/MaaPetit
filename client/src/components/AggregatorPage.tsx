@@ -2,6 +2,7 @@ import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings, cropLayout } from './aggregator/CropPriceListings';
+import { VirtualMarketRows } from './aggregator/VirtualMarketRows';
 import { GlennShop, shopLayout } from './aggregator/GlennShop';
 import { preparePublicationStore } from '@/services/publicationStore';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -304,7 +305,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     return cancelSearchDebounce;
   }, [search, debounced]);
   const { query, feed, localFilters, aggregateAllPages, localSearchActive, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
-    source: aggregatorSource, channel, page, limit, language: i18n.language, search: debounced,
+    source: aggregatorSource, channel, language: i18n.language, search: debounced,
     exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
     serverSearchFallback, filters: shopFilters, fullShop: selectedOrder !== 'recent',
     habitat, flower,
@@ -350,10 +351,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       page,
       limit,
       localSearchPaginated: effectiveLocalSearchPaginated,
+      continuous: trade,
       now: windowStart,
       language: i18n.language,
     }),
-    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, page, limit, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, page, limit, trade, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -386,7 +388,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       : EMPTY_SHOP_FACETS),
     [useShopCatalog, facetSourceItems, shopFilters, debounced, habitat, response, feed.aggregated],
   );
-  const appendProducts = useCallback(() => { void feed.load(false, true); }, [feed.load]);
+  const appendPage = useCallback(() => { void feed.load(false, true); }, [feed.load]);
   const shopScannedCount = response?.data.items?.length ?? 0;
   const shopUpstreamTotal = Number(response?.data.pagination?.upstreamTotal ?? response?.data.pagination?.total ?? shopScannedCount);
   const toggleShopFilter = (group: ShopFilterGroupKey, value: string) => {
@@ -907,8 +909,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   ];
 
   const scrollKey = useShopCatalog
-    ? JSON.stringify([activePanel, shopScopeKey, shopFilters, selectedOrder, view])
-    : `${activePanel}:${channel}:${page}`;
+    ? JSON.stringify([activePanel, shopScopeKey, selectedOrder, view])
+    : JSON.stringify([activePanel, channel, aggregatorSource, page, flower, debounced, localOrder, view]);
+  const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
   return <PageFrame as="section" scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
@@ -1113,7 +1116,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           )
           : isProductCatalog ? <>
             <GlennShop items={items}
-              loadMore={feed.moreProducts && !feed.loading && !feed.error && feed.visible ? appendProducts : undefined}
+              loadMore={loadMore}
               key={`${shopScopeKey}:${displayResponse?.fetchedAt}`} renderSeller={(seller, update) => <>
                 <div className="min-w-0">
                   {identity(seller)}
@@ -1123,16 +1126,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               </>} source={aggregatorSource} view={view}
               nameOf={itemName} actions={itemActions}
               renderCode={codeControl} />
-            {feed.moreProducts && (feed.loading || feed.error) && (
-              <div role="status" className="shrink-0 text-center text-caption text-text-muted">
-                {feed.loading ? t('common.loading') : <button type="button" className={compactBtn} onClick={appendProducts}>
-                  {t('aggregator.retrySync')}
-                </button>}
-              </div>
-            )}
           </>
-          : trade ? <div className={view === 'card' ? marketCardGrid : 'mp-card shrink-0 @container divide-y divide-border'}>
-            {listings.map(({ key, item, records }) => {
+          : trade ? <VirtualMarketRows key={channel} items={listings} card={view === 'card'} gridClass={marketCardGrid}
+            cardHeight={channel === 'featured_flower' ? 66 : 128} loadMore={loadMore}
+            render={({ key, item, records }) => {
               const flower = channel === 'featured_flower';
               const card = view === 'card';
               const name = itemName(item);
@@ -1163,8 +1160,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
                 </div>
                 {!card && actions && <div className="min-w-0 justify-self-end [&>div]:justify-end">{actions}</div>}
               </article>;
-            })}
-          </div>
+            }} />
           : view === 'card' ? <div className={marketCardGrid}>{listings.map(({ key, item, records }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = !activeStatus(item);
@@ -1211,6 +1207,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               </div>;
             })}</div>
               : <div className="mp-card mp-card-panel w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col />{showActionColumn && <col className="w-[22%]" />}</colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th>{showActionColumn && <th className="r !pr-4">{t('aggregator.actions')}</th>}</tr></thead><tbody>{listings.map(({ key, item, records }, index) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4 !py-1.5"><div className="flex items-start gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} /><div className="min-w-0 break-words pt-0.5"><div className="text-heading font-bold leading-5 text-text-primary">{itemName(item)}</div><time className="block text-xs font-normal text-text-muted mt-1 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td className="!py-1.5">{identity(item, undefined, records.some(activeStatus))}</td><td className="space-y-1 !py-1.5">{details(item, 'list')}</td>{showActionColumn && <td className="!pr-4 !py-1.5"><div className="flex justify-end">{tableActions[index]}</div></td>}</tr>)}</tbody></table></div>}
+      {feed.hasNextPage && (feed.loading || feed.error) && (
+        <div role="status" className="shrink-0 text-center text-caption text-text-muted">
+          {feed.loading ? t('common.loading') : <button type="button" className={compactBtn} onClick={appendPage}>
+            {t('aggregator.retrySync')}
+          </button>}
+        </div>
+      )}
       </>
       )}
     </div>
@@ -1224,7 +1227,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
         </>}
       </div>
-      {activePanel === 'channel' && !useShopCatalog && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
+      {activePanel === 'channel' && isCropChannel && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block min-w-[112px] shrink-0" triggerClassName="mp-control-xs whitespace-nowrap" minMenuWidth={124} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
     </footer>
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}

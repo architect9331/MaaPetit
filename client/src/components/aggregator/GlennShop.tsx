@@ -5,83 +5,8 @@ import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { shopCardGrid, getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
 import { SellerButton, type CodeRenderer, type SellerRenderer, type SellerCache } from './SellerCodes';
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
-
-interface ProductCellsProps {
-  items: AggregatorItem[];
-  render: (item: AggregatorItem) => ReactNode;
-}
-
-const ProductCells = memo(function ProductCells({ items, render, first, columns }: ProductCellsProps & {
-  first: number;
-  columns: number;
-}) {
-  return items.slice(first, first + columns).map(render);
-});
-
-function ProductRows({ items, card, render, loadMore }: ProductCellsProps & {
-  card: boolean;
-  loadMore?: () => void;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const [geometry, setGeometry] = useState({ columns: 1, margin: 0, gap: 0 });
-  const { columns, margin, gap } = geometry;
-  const count = Math.ceil(items.length / columns);
-  const virtual = useVirtualizer<HTMLElement, HTMLDivElement>({
-    count, overscan: 2, gap, scrollMargin: margin, useFlushSync: false,
-    initialRect: { width: 1024, height: 720 },
-    getScrollElement: () => root.current?.closest<HTMLElement>('.mp-scroll-pane') ?? null,
-    estimateSize: () => card ? 124 : 49,
-  });
-  const anchor = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const grid = root.current;
-    const pane = virtual.scrollElement;
-    if (!grid || !pane) return;
-    const measure = () => {
-      const row = grid.firstElementChild;
-      if (!row) return;
-      const style = getComputedStyle(row);
-      const next = card ? style.gridTemplateColumns.split(' ').length : 1;
-      const offset = Math.round(grid.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop);
-      const spacing = card ? parseFloat(style.rowGap) || 0 : 0;
-      if (next === columns && margin === offset && gap === spacing) return;
-      if (next !== columns && pane.scrollTop > offset) {
-        anchor.current = (virtual.range?.startIndex ?? 0) * columns;
-      }
-      setGeometry({ columns: next, margin: offset, gap: spacing });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(grid);
-    if (grid.parentElement) observer.observe(grid.parentElement);
-    return () => observer.disconnect();
-  }, [card, columns, margin, gap, virtual]);
-  useLayoutEffect(() => {
-    virtual.measure();
-    if (anchor.current !== null) {
-      virtual.scrollToIndex(Math.floor(anchor.current / columns), { align: 'start' });
-      anchor.current = null;
-    }
-  }, [card, columns, virtual]);
-  const rows = virtual.getVirtualItems();
-  const last = rows[rows.length - 1]?.index ?? -1;
-  useEffect(() => {
-    if (last >= count - 4) loadMore?.();
-  }, [last, count, loadMore]);
-  return <div ref={root} className={`relative shrink-0 [overflow-anchor:none] ${card ? '' : 'mp-card'}`}
-    style={{ height: virtual.getTotalSize() }}>
-    {rows.map(row => {
-      const first = row.index * columns;
-      return <div key={row.key} data-index={row.index} ref={virtual.measureElement}
-        className={`absolute inset-x-0 ${card ? shopCardGrid : 'border-b border-border'}`}
-        style={{ top: row.start - margin }}>
-        <ProductCells items={items} render={render} first={first} columns={columns} />
-      </div>;
-    })}
-  </div>;
-}
+import { useState, type ReactNode } from 'react';
+import { VirtualMarketRows } from './VirtualMarketRows';
 
 export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderSeller, loadMore }: {
   loadMore?: () => void;
@@ -96,7 +21,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
   const { t, i18n } = useTranslation();
   const card = view === 'card';
   const [cache] = useState<SellerCache>(() => new Map());
-  return <ProductRows items={items} card={card} loadMore={loadMore} render={item => {
+  return <VirtualMarketRows gridClass={shopCardGrid} cardHeight={124} items={items} card={card} loadMore={loadMore} render={item => {
     const price = getItemDisplayPrice(item);
     return <article key={item.id ?? item.item_name} data-aggregator-card={card ? 'shop' : undefined}
       data-aggregator-list-row={!card ? 'shop' : undefined}

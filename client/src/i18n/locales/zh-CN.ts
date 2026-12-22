@@ -760,7 +760,7 @@ export default {
         "price_out_of_range": "价格超出该作物允许区间。",
         "flower_required": "请选择花卉。"
     },
-    "pageSort": "当前页排序",
+    "pageSort": "按加载批次分别排序",
 },
   // 通用
   picker: {
