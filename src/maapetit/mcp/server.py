@@ -173,14 +173,14 @@ def text_result(text, is_error=False):
 
 
 def main():
+    # argparse prints the Chinese --help text during parsing, before the stdio loop.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(description=mcp.__doc__)
     parser.add_argument("--allow-write", action="store_true", help="允许修改配置；默认只读")
     mcp.ALLOW_WRITE = parser.parse_args().allow_write
-    # Keep Chinese text and line endings intact on a Windows console pipe.
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8")
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for line in sys.stdin:
         if not line.strip():
             continue

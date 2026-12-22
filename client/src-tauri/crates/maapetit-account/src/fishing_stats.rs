@@ -8,6 +8,7 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value};
 
 use super::account_rules::multi_account_stats_enabled_in;
+use super::bot_stats::BotStatsAccount;
 use super::ledger::{account_summary, stats_response, Ledger::Fishing};
 use super::sessions::normalize_stale_running_sessions;
 use maapetit_storage::{get_app_data_dir, read_json, read_json_with};
@@ -507,24 +508,37 @@ pub fn build_fishing_stats_response(account_key: Option<String>) -> Result<Value
     build_fishing_stats_response_in_root(&root, account_key)
 }
 
-/// Read one explicitly selected ledger without enumerating other accounts or
-/// running cleanup/migration writes. Used by the Bot query path.
+/// Read one explicitly selected ledger without cleanup or migration writes.
 fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Result<Value, String> {
+    read_scoped_stats(root, account_key, None)
+}
+
+pub(super) fn read_scoped_stats(
+    root: &Path,
+    account_key: &str,
+    bot_account: Option<&BotStatsAccount>,
+) -> Result<Value, String> {
     let key = account_key.trim();
     let path = Fishing.path(root, key)?;
-    let doc = read_stats_file(&path, key)?;
+    let raw = read_json(&path)?;
+    if bot_account.is_some() && raw.as_ref().is_some_and(|doc| !Fishing.supports(doc, key)) {
+        return Err("钓鱼账本账号或格式不匹配。".into());
+    }
+    let loaded = raw.is_some();
+    let doc = normalize_ledger(raw.unwrap_or_default(), key);
     // A removed UID has no file and is no longer the active game account; omit
     // it so the caller can report a changed scope. The active account may lag
     // behind its first ledger write and still legitimately return empty stats.
-    let active_key = read_json(&root.join("config/accounts/index.json"))
-        .ok()
-        .flatten()
-        .and_then(|index| {
-            index["active_game_account"]
-                .as_str()
-                .map(str::to_string)
-        });
-    let visible = key == "default" || path.is_file() || active_key.as_deref() == Some(key);
+    let visible = if let Some(account) = bot_account {
+        account.still_current(root, key, loaded)?
+    } else {
+        key == "default"
+            || path.is_file()
+            || read_json(&root.join("config/accounts/index.json"))
+                .ok()
+                .flatten()
+                .is_some_and(|index| index["active_game_account"] == key)
+    };
     let accounts = if visible {
         let (days, updated) = ledger_summary(&doc);
         vec![account_summary(key, days, &updated)]
@@ -535,7 +549,7 @@ fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Resul
         key,
         multi_account_stats_enabled_in(root),
         accounts,
-        doc,
+        if visible { doc } else { empty_stats(key) },
     ))
 }
 
@@ -581,6 +595,17 @@ pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, St
     tokio::task::spawn_blocking(move || build_fishing_stats_readonly(&account_key))
         .await
         .map_err(|error| error.to_string())?
+}
+
+pub async fn get_bot_fishing_stats_readonly(
+    account_key: String,
+    account: BotStatsAccount,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        read_scoped_stats(&get_app_data_dir()?, &account_key, Some(&account))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn clear_fishing_stats_file_in(root: &Path, account_key: Option<String>) -> Result<Value, String> {

@@ -23,12 +23,14 @@ pub(super) struct Host {
     popup: Option<Popup>,
     last: Option<(Capsule, (i32, i32))>,
     protected: Option<bool>,
-    suspended: bool,
+    retry_at: Option<std::time::Instant>,
+    retry_count: u32,
     basic: bool,
     rebuild_attempted: bool,
     input: input::Input,
     comparison: comparison::Cache,
     versions: comparison::Versions,
+    z_order: super::z_order::Tracker,
     scale: f64,
 }
 
@@ -50,6 +52,7 @@ impl Host {
         self.input.pending = None;
         self.comparison = Default::default();
         self.versions = Default::default();
+        self.z_order = Default::default();
         self.last = None;
         self.protected = None;
     }
@@ -63,17 +66,42 @@ impl Host {
         }
     }
 
-    pub(super) fn suspend(&mut self) {
-        self.hide();
-        // Suspend after a bounded retry until the overlay is disabled.
-        self.suspended = true;
+    pub(super) fn backoff_seconds(&self) -> u64 {
+        1u64 << self.retry_count.min(5)
     }
-    pub(super) fn available(&self) -> bool {
-        !self.suspended
+
+    pub(super) fn suspend(&mut self) {
+        self.release_surface();
+        // A device reset or capture-affinity failure can outlive two ticks.
+        // Stay hidden between probes, retaining the selected drawer and lock.
+        let seconds = self.backoff_seconds();
+        self.retry_count = self.retry_count.saturating_add(1);
+        self.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+        log::warn!("Native island presentation failed repeatedly; retrying in {seconds}s");
+    }
+    pub(super) fn cooling_down(&self) -> bool {
+        self.retry_at.is_some()
+    }
+    pub(super) fn available(&mut self) -> bool {
+        if let Some(deadline) = self.retry_at {
+            if std::time::Instant::now() < deadline {
+                return false;
+            }
+            self.retry_at = None;
+            self.rebuild_attempted = false;
+        }
+        true
+    }
+    pub(super) fn wake_if_suspended(&mut self) {
+        if self.retry_at.is_some() {
+            self.retry_at = None;
+            self.rebuild_attempted = false;
+        }
     }
     pub(super) fn hide(&mut self) {
         self.release_surface();
-        self.suspended = false;
+        self.retry_at = None;
+        self.retry_count = 0;
         self.basic = false;
         self.rebuild_attempted = false;
         self.input = Default::default();
@@ -94,7 +122,7 @@ impl Host {
         self.comparison = Default::default();
         self.versions = Default::default();
         self.input.scene = scene.to_owned();
-        if scene == "fish" {
+        if matches!(scene, "fish" | "beachcombing") {
             self.input.update(input::Action::Scope(false));
         }
     }
@@ -129,13 +157,26 @@ impl Host {
             ..Default::default()
         });
     }
-    fn apply_collapse(&self, frame: &mut Capsule, mode: &str, seconds: u32) {
+    fn apply_collapse(&mut self, frame: &mut Capsule, mode: &str, seconds: u32) {
         if self.input.compact(mode, seconds, frame.locked) {
+            if matches!(mode, "auto-dot" | "auto") {
+                self.input.expanded = false;
+                self.input.auto = false;
+                self.input.offset = 0;
+            }
             frame.width = 44;
             frame.height = 44;
             frame.show_dot = true;
             frame.drawer = None;
         }
+    }
+
+    pub(super) fn sanitize_basic(frame: &mut Capsule) {
+        frame.height = 44;
+        frame.width = 484;
+        frame.drawer = None;
+        frame.locked = true;
+        frame.shimmer = 0.0;
     }
 
     pub(super) fn show(
@@ -144,15 +185,19 @@ impl Host {
         anchor: ScreenRect,
         avoid: Option<ScreenRect>,
         protect: bool,
+        allow_hover_expand: bool,
         position: impl Fn(i32, i32, f64) -> (i32, i32),
     ) -> Result<()> {
         if self.basic {
-            frame.height = 44;
-            frame.width = 484;
-            frame.drawer = None;
-            frame.locked = true;
+            Self::sanitize_basic(&mut frame);
         }
         let logical_width = if frame.compact() { 44 } else { 484 };
+        // Transient tiny or zero game rects during fullscreen/windowed transitions
+        // should temporarily hide the surface without burning the retry budget.
+        if anchor.width() < 120 || anchor.height() < 32 {
+            self.release_surface();
+            return Ok(());
+        }
         let (x, y) = position(logical_width, frame.height as i32, 1.);
         // SAFETY: standard STATIC class, no custom callback. All operations, including
         // message dispatch and teardown, execute on the coordinator owning this popup.
@@ -166,6 +211,7 @@ impl Host {
                 hwnd,
                 self.last.as_ref().filter(|_| !self.basic),
                 frame.locked,
+                allow_hover_expand,
             )?;
             if let Some(drawer) = frame.drawer.as_mut() {
                 drawer.scroll_hover = self.input.scroll_hover;
@@ -189,7 +235,7 @@ impl Host {
             let fit = scale
                 .min(anchor.width() as f64 / logical_width as f64)
                 .min(anchor.height() as f64 / frame.height as f64)
-                .min(1024. / frame.height as f64);
+                .min(2048. / frame.height as f64);
             frame.width = (logical_width as f64 * fit).round() as u32;
             frame.height = (frame.height as f64 * fit).round() as u32;
             if !frame.valid() {
@@ -205,6 +251,7 @@ impl Host {
             };
             if avoid.is_some_and(|game| super::rects_overlap(game, area)) {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                self.z_order = Default::default();
                 self.last = None;
                 self.input.cancel(hwnd);
                 return Ok(());
@@ -227,7 +274,10 @@ impl Host {
                 }
             }
             popup.show_at(pos, self.last.as_ref().is_none_or(|(_, p)| *p != pos))?;
+            self.z_order
+                .update_hwnd("native_island", hwnd.0 as usize, area, true);
             self.rebuild_attempted = false;
+            self.retry_count = 0;
             self.last = Some((frame, pos));
             Ok(())
         }

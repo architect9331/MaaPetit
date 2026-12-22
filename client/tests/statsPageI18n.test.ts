@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { getSelectedFishingAccountKey, rememberSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
@@ -11,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   fish: {} as Record<string, unknown>,
   accounts: [] as unknown[],
   multiAccountStats: true,
+  botCommands: false,
   backendMultiAccountEnabled: true,
   running: false,
   residentRun: undefined as string | undefined,
@@ -40,12 +42,17 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 }));
 vi.mock('@/utils/backendApi', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('@/stores/appStore', () => ({
-  useAppStore: (select: (state: { instances: unknown[]; multiAccountStats: boolean }) => unknown) =>
+  useAppStore: (select: (state: {
+    instances: unknown[];
+    multiAccountStats: boolean;
+    externalNotification: { delivery: { botCommands: boolean } };
+  }) => unknown) =>
     select({
       instances: fixture.fishingRun ? [{ id: 'one', isRunning: true, activeRunId: 'run-a',
         selectedTasks: [{ taskName: 'fishing', enabled: true }] }] :
         fixture.running ? [{ id: 'one', isRunning: true, selectedTasks: [] }] : [],
       multiAccountStats: fixture.multiAccountStats,
+      externalNotification: { delivery: { botCommands: fixture.botCommands } },
     }),
 }));
 vi.mock('@/stores/accountStateStore', () => ({
@@ -70,7 +77,10 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement('div', { 'aria-label': props.ariaLabel, 'data-mock-value': props.value },
       props.options.map((option) => React.createElement('button', {
-        key: option.value, onClick: () => props.onChange(option.value),
+        key: option.value,
+        onClick: () => option.value === props.value
+          ? props.onReselect?.(option.value)
+          : props.onChange(option.value),
       }, option.label))),
 }));
 vi.mock('@/components/ConfirmDialog', () => ({
@@ -163,6 +173,8 @@ beforeEach(() => {
   trace.mark.mockClear();
   trace.useIslandTrace.mockClear();
   fixture.multiAccountStats = true;
+  fixture.botCommands = false;
+  rememberSelectedFishingAccountKey(null);
   fixture.fishingRun = false;
   fixture.backendMultiAccountEnabled = true;
   fixture.isMobile = false;
@@ -609,6 +621,19 @@ describe('TaskStatsPage localization', () => {
     expect(allCopy(dom)).toContain('单账号模式');
     expect(buttonByName(dom, '显示完整 UID')).toBeUndefined();
     expect(allCopy(dom)).not.toContain('显示完整 UID');
+  });
+
+  it('lets the user confirm the only visible UID for Bot queries without switching ledgers', async () => {
+    fixture.botCommands = true;
+    fixture.accounts = fixture.accounts.slice(0, 1);
+    const storage = { getItem: () => null, setItem: vi.fn() };
+    const dom = await renderPage('zh-CN', storage);
+    expect(getSelectedFishingAccountKey()).toBeNull();
+    invokeMock.mockClear();
+    await React.act(async () => buttonByText(dom, 'UID 100***001（2 天）')!.click());
+    expect(getSelectedFishingAccountKey()).toBe('CN:100000001');
+    expect(storage.setItem).toHaveBeenCalledWith('maapetit.selectedFishingAccountKey', 'CN:100000001');
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it('keeps the eye toggle for a single UID account shown as a badge', async () => {

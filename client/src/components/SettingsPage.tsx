@@ -361,6 +361,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                       className={clsx(
                         'px-3 pb-1 text-caption font-semibold text-text-muted',
                         index ? 'pt-3' : 'pt-1',
+                        !matches && index > 0 && item.group === 'support' && 'mt-auto',
                       )}
                     >
                       {t('settings.navGroups.' + item.group)}

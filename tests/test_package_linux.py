@@ -3,15 +3,65 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import package_linux
 import release
 
 
 class TestPackageLinuxHelpers(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform == "linux" and shutil.which("cc") and shutil.which("strip"),
+        "requires Linux, a C compiler and binutils",
+    )
+    def test_package_strips_only_staged_debug_info_before_hashing(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="linux package ") as tmp:
+            root = Path(tmp)
+            stage = root / "stage"
+            for name in (
+                "interface.json", "tasks/a.json", "options/a.json", "resource/pipeline/a.json",
+                "python/lib/python3.12/site-packages/maapetit/__init__.py",
+            ):
+                (stage / name).parent.mkdir(parents=True, exist_ok=True)
+                (stage / name).touch()
+
+            executable = root / "mxu"
+            subprocess.run(
+                ["cc", "-g", "-x", "c", "-o", executable, "-"],
+                input=b"int main(void) { return 0; }\n", check=True,
+            )
+            shutil.copy2(executable, root / "maapetitd")
+            original = executable.read_bytes()
+            self.assertIn(b".debug_info\0", original)
+
+            with (
+                patch.object(release, "verify_source"),
+                patch.object(package_linux, "prepare_linux_runtime", return_value=stage),
+                patch.object(release, "collect_dependency_licenses"),
+                patch.object(package_linux, "verify_tarball_relocatable"),
+            ):
+                archive, _ = package_linux.package_linux(executable, output_dir=root, signing_key_pem="")
+
+            unpacked = root / "unpacked"
+            with tarfile.open(archive) as tar:
+                tar.extractall(unpacked, filter="data")
+            manifest = json.loads((unpacked / "integrity-manifest.json").read_bytes())
+            for source, name in ((executable, "MaaPetit"), (root / "maapetitd", "maapetitd")):
+                with self.subTest(name=name):
+                    self.assertEqual(source.read_bytes(), original)
+                    binary = unpacked / name
+                    data = binary.read_bytes()
+                    self.assertNotIn(b".debug_info\0", data)
+                    self.assertIn(b".symtab\0", data)
+                    self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
+                    self.assertEqual(manifest["tier2"][name]["sha256"], release.sha256(binary))
+
     def test_stage_maafw_from_wheels_moves_libs_agent_binary_and_license(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -18,7 +18,7 @@
         <div class="brand">地砖设计图</div>
         <span class="subtitle">星布谷地拼豆助手</span>
         <div class="spacer"></div>
-        <button id="help" class="guide"><i data-i="book"></i><span>使用指南</span></button>
+        <button id="help" class="guide" aria-label="使用指南"><i data-i="book"></i><span>使用指南</span></button>
         <div class="menuAnchor">
           <button id="export" disabled class="primary" aria-expanded="false">
             <i data-i="download"></i>导出图纸<i data-i="down"></i>
@@ -49,6 +49,7 @@
             <canvas id="original" role="img" aria-label="待转换的图片"></canvas>
           </button>
           <button type="button" class="upload"><i data-i="upload"></i>上传图片</button>
+          <p id="adminHint" hidden>管理员模式下无法从资源管理器拖入，请点击选择文件或按 Ctrl+V 粘贴图片。</p>
           <div class="importLinks">
             <p class="hint" id="filename">支持拖拽或粘贴图片</p>
             <button id="loadCSV" class="text" type="button">导入清单 CSV</button>
@@ -59,7 +60,6 @@
           <p class="note">
             保留了原清单的格子位置和印花方向。切换到施工图纸可逐层查看。上传新图片可重新配砖。
           </p>
-          <label class="toggle"><input type="checkbox" id="csvPrints" checked />预览印花</label>
         </section>
         <section class="settings">
           <div class="row">
@@ -68,7 +68,19 @@
           </div>
           <div class="label">
             最大可用面积 <span>（格）</span
-            ><button type="button" id="sizeInfo" aria-label="可用面积说明"><i data-i="info"></i></button>
+            ><button type="button" id="sizeInfo" aria-label="可用面积说明" aria-describedby="sizeTip">
+              <i data-i="info"></i>
+              <span id="sizeTip" role="tooltip">游戏内计划铺设的最大可用面积<br />宽、高各为 1–160 格的整数</span>
+            </button>
+            <div class="menuAnchor ratioAnchor">
+              <button type="button" id="aspect" aria-expanded="false" aria-controls="ratios" disabled title="请先上传图片">
+                按原图比例<i data-i="down"></i>
+              </button>
+              <div id="ratios" class="menu" hidden>
+                <button type="button" data-keep="width">固定宽度，计算高度</button>
+                <button type="button" data-keep="height">固定高度，计算宽度</button>
+              </div>
+            </div>
           </div>
           <div class="sizes">
             <label
@@ -113,14 +125,14 @@
           </div>
           <div class="spacer"></div>
           <label class="toggle"><input type="checkbox" id="grid" checked />网格</label>
+          <label class="toggle"><input id="prints" type="checkbox" checked />显示印花</label>
           <div class="menuAnchor">
-            <button id="lighting" title="预览光照和印花" aria-label="预览光照和印花" aria-expanded="false">
+            <button id="lighting" title="预览光照" aria-label="预览光照" aria-expanded="false">
               <i data-i="sun"></i><span>日照</span><i data-i="down"></i>
             </button>
             <div id="lights" class="menu" hidden>
               <button data-light="sun">日照</button>
               <button data-light="soft">柔光</button>
-              <label class="toggle"><input id="prints" type="checkbox" checked />显示印花</label>
             </div>
           </div>
           <div class="menuAnchor">
@@ -134,6 +146,7 @@
           <div id="steps" class="tabs" hidden>
             <button data-step="tile">① 铺地砖</button>
             <button data-step="stamp">② 加印花</button>
+            <button id="combined" data-step="all" hidden>叠加</button>
           </div>
           <button id="expand" title="展开画布" aria-label="展开画布"><i data-i="expand"></i></button>
         </div>
@@ -145,7 +158,7 @@
             <button id="plus" title="放大"><i data-i="plus"></i></button>
             <button id="fit" title="适应画布" aria-label="适应画布"><i data-i="fit"></i></button>
           </div>
-          <button id="unfilter" hidden><span></span><i data-i="close"></i></button>
+          <button id="unfilter" aria-label="清空材料高亮" hidden><span></span><i data-i="close"></i></button>
         </div>
         <div class="status">
           <span><i data-i="size"></i><b id="dimensions"></b></span>
@@ -157,9 +170,10 @@
       <section id="materials" class="panel">
         <div class="row">
           <h2><i data-i="box"></i>材料清单</h2>
-          <span id="summary"></span>
+          <span id="summary" aria-live="polite"></span>
           <div class="spacer"></div>
-          <span class="muted">点击材料高亮对应位置</span>
+          <span class="muted">可多选材料，再次点击取消</span>
+          <button id="clearMaterials" class="text" hidden>清空高亮</button>
         </div>
         <div id="list"></div>
       </section>
@@ -172,7 +186,7 @@
       <ol>
         <li>
           <b>上传图片并测量空地</b>按游戏网格数出最大宽度和高度，各填 1–160
-          格。图片会等比缩放并居中，多余位置和透明部分留空。支持拖入图片（最大 16 MiB）或逐格清单 CSV（最大 4 MiB），也可以粘贴截图。已有逐格清单时可直接导入 CSV，按原位置恢复图纸。
+          格。上传图片后，点「按原图比例」可固定宽或高，另一边会取最接近的整数格并更新预览。图片会等比缩放并居中，多余位置和透明部分留空。点击上传图片（最大 16 MiB）或导入逐格清单 CSV（最大 4 MiB），也可粘贴截图。普通权限下支持拖入文件。
         </li>
         <li>
           <b>选择铺设模式，再点「生成预览」</b
@@ -180,7 +194,7 @@
         </li>
         <li>
           <b>对照游戏中的地砖</b
-          >在效果预览上方的光照菜单里切换日照或柔光。关闭「显示印花」可单看地砖。光照和印花开关仅影响预览及效果图导出，不改变铺设清单。
+          >在效果预览上方的光照菜单里切换日照或柔光。关闭「显示印花」可单看地砖。光照、印花开关和视角仅影响预览及效果图导出，不改变施工图纸和清单。
         </li>
         <li>
           <b>从左上角第 1 行、第 1 列开始</b
@@ -188,16 +202,11 @@
         </li>
         <li>
           <b>按材料分批铺设</b
-          >点击清单高亮一种材料。滚轮缩放，拖动画布移动。可导出带图例的施工图纸或包含每格行列与方向的 CSV。
+          >依次点击多种材料，同时高亮对应格子。再点一次取消该材料，点「清空高亮」恢复全图。地砖和印花混选时，可在施工图纸中叠加或分层查看。滚轮缩放，拖动画布移动。可导出带图例的施工图纸或包含每格行列与方向的 CSV。
         </li>
       </ol>
       <p class="note">
-        图片只在本机处理。纹理、色彩、透视和印花覆盖为模拟效果，实际外观会随光照和相邻地砖变化。路面样本来自
-        <a href="https://github.com/xShadowMoon/PetitPlanet-TileArt" target="_blank" rel="noopener"
-          >PetitPlanet-TileArt</a
-        >，印花排线参考<a href="https://www.bilibili.com/video/BV1gFyTzaEwu/" target="_blank" rel="noopener"
-          >演示视频</a
-        >。非官方工具，游戏素材版权归原作者所有。
+        图片只在本机处理。纹理、色彩、透视和印花覆盖为模拟效果，实际外观会随光照和相邻地砖变化。非官方工具，游戏素材版权归游戏官方所有。
       </p>
     </dialog>
     <dialog id="picker">

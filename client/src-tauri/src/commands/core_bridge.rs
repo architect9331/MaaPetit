@@ -163,8 +163,21 @@ pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, Str
 }
 
 #[tauri::command]
-pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
-    maapetit_account::get_fishing_stats_readonly(account_key).await
+pub async fn resolve_bot_stats_account(
+    selected_account_key: Option<String>,
+) -> Result<maapetit_account::BotStatsAccount, String> {
+    maapetit_account::resolve_bot_stats_account(selected_account_key).await
+}
+
+#[tauri::command]
+pub async fn get_fishing_stats_readonly(
+    account_key: String,
+    bot_account: Option<maapetit_account::BotStatsAccount>,
+) -> Result<Value, String> {
+    match bot_account {
+        Some(account) => maapetit_account::get_bot_fishing_stats_readonly(account_key, account).await,
+        None => maapetit_account::get_fishing_stats_readonly(account_key).await,
+    }
 }
 
 #[tauri::command]
@@ -1246,6 +1259,19 @@ pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
 }
 
 #[tauri::command]
+pub fn private_webhook_access(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    spec: maapetit_config::WebhookSpec,
+    allow: Option<bool>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    state.private_webhook_access(&spec, allow)
+}
+
+#[tauri::command]
 pub async fn send_external_notifications(
     window: tauri::WebviewWindow,
     configs: Vec<NotificationConfig>,
@@ -1342,6 +1368,24 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
 #[tauri::command]
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
     maapetit_notification::qq_bind_poll(session_id).await
+}
+
+#[tauri::command]
+pub async fn qq_botkey_start(
+    state: State<'_, Arc<AppConfigState>>,
+    credentials: maapetit_app::qq_botkey::Credentials,
+) -> Result<maapetit_app::qq_botkey::Start, String> {
+    Ok(maapetit_app::qq_botkey::start(state.inner().clone(), credentials))
+}
+
+#[tauri::command]
+pub fn qq_botkey_poll(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::poll(&session_id)
+}
+
+#[tauri::command]
+pub async fn qq_botkey_cancel(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::cancel(&session_id).await
 }
 
 // ============================================================================

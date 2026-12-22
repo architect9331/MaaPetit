@@ -7,7 +7,8 @@ import { DialogFrame } from './ui/DialogFrame';
 import { Segmented } from './ui/Segmented';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { NeighborGiftFilterRow } from './CookingNeighborFilter';
-import { EMPTY_NEIGHBOR_GIFT_FILTER, matchesNeighborGift, type NeighborGiftFilter } from '@/utils/cookingNeighborGifts';
+import { matchesNeighborGift } from '@/utils/cookingNeighborGifts';
+import { EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
@@ -169,6 +170,8 @@ export function CookingWorkbenchModal({
     [cuisineRecord, owned],
   );
   // 卡片右下角和详情里的「+自动做菜」（自由烹饪专属菜没收集时是「+自动探索」）
+  // 「待确认」的菜不算未解锁：工具还不知道，图标照常亮着
+  const isLocked = (recipeId: string) => statusById.get(recipeId)?.status === 'locked';
   const planButton = (recipe: CuisineRecipe) => <PlanButton recipe={recipe} info={statusById.get(recipe.id)} />;
   // 只随库存重算：改状态、勾图鉴时不用把每道菜的槽位组合再试一遍
   const inventory = cuisineRecord?.inventory ?? null;
@@ -872,6 +875,7 @@ export function CookingWorkbenchModal({
                           key={recipe.id}
                           recipe={recipe}
                           onOpen={() => setDetailId(recipe.id)}
+                          locked={isLocked(recipe.id)}
                           statusSlot={
                             <RecipeStatusControl
                               recipeId={recipe.id}
@@ -890,6 +894,7 @@ export function CookingWorkbenchModal({
                   <CookingCatalogList
                     recipes={filteredRecipes}
                     onOpen={(recipeId) => setDetailId(recipeId)}
+                    isLocked={isLocked}
                     renderStatus={(recipeId) => (
                       <>
                         <RecipeStatusControl

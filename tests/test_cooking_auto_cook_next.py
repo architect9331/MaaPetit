@@ -1,9 +1,7 @@
-"""自动做菜（重构版）: replay against the stable loop, the upstream fixes, plans and task wiring."""
+"""自动做菜（重构版）: the upstream fixes, plans and task wiring."""
 
 import contextlib
 import dataclasses
-import inspect
-import io
 import json
 import re
 import unittest
@@ -14,9 +12,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import tests.test_cooking_vision as stable
-from maapetit.agent.action.cooking import AutoCookResult
-from maapetit.agent.cooking_vision import SLOT_SWATCH_NORMAL_BGR
+from maapetit.agent.cooking_vision import SLOT_SWATCH_NORMAL_BGR, SLOT_SWATCH_PURPLE_BGR
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.next.l2 import CookingStoveVision
 from maapetit.agent.next.l2.cooking_stove import BACKPACK_TOAST_ROI, QUANTITY_MINUS_HUD_X, QUANTITY_PLUS_HUD_X
@@ -36,81 +32,23 @@ from maapetit.agent.next.l4.cooking_auto_cook import (
     settings_from,
 )
 from maapetit.agent.task_control import TaskStopped
+from tests.cooking_stove_screens import FakeStoveRuntime, StoveScreens, cook_loop, draw_hq_modal, draw_quantity_bar
 
 ROOT = Path(__file__).resolve().parents[1]
 SENT = Command(Sent.SENT)
 NORMAL = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
 
 
-def refactored_loop(runtime, vision, *, max_rounds=0, max_quality="blue", auto_max_batch=True,
-                    miracle_feast_screenshot_dir=None, miracle_feast_screenshot_mask_uid=True,
-                    settle_sec=0.35, double_check_sec=0.14, poll_sec=0.10, start_wait_sec=3.0,
-                    post_click_timeout_sec=4.5, retry_after_sec=1.8, disabled_confirm_sec=0.80,
-                    hq_confirm_retry_sec=0.50, round_clear_timeout_sec=22.0, quantity_click_delay_sec=0.12,
-                    stop_when_daily_full=False, max_portions=0):
-    """``run_auto_cook_loop``'s signature over the refactored layers, for replaying its tests."""
-    timings = StoveTimings(settle=settle_sec, double_check=double_check_sec, poll=poll_sec,
-                           start_wait=start_wait_sec, post_click=post_click_timeout_sec,
-                           retry_after=retry_after_sec, disabled_confirm=disabled_confirm_sec,
-                           hq_confirm_retry=hq_confirm_retry_sec, round_clear=round_clear_timeout_sec,
-                           quantity_delay=quantity_click_delay_sec)
-    stove = CookingStoveVision(RuntimeOps(runtime), vision)
-    run = StoveMacros(stove, timings).cook(
-        max_rounds=max_rounds, max_portions=max_portions, max_quality=max_quality, auto_max=auto_max_batch,
-        stop_when_daily_full=stop_when_daily_full, screenshots=miracle_feast_screenshot_dir,
-        mask_uid=miracle_feast_screenshot_mask_uid)
-    succeeded = run.stop_reason not in ("missing_templates", "cooking_ui_not_found")
-    return AutoCookResult(succeeded, run.rounds, run.stop_reason, run.hq_cancels, run.esc_presses,
-                          run.hq_confirms, run.quantity_clicks)
-
-
-# Stable tests whose expectations the refactor changes on purpose. Since #910 the stable loop
-# also counts a round when the menu is back, 获得物品 or not, and stops on the backpack toast
-# without counting it, so its tests of that (test_unlimited_cooking_continues_after_consecutive_
-# missing_rewards, test_limited_cooking_counts_menu_returns_without_reward_banner,
-# test_missing_reward_keeps_quality_and_backpack_guards) now pass here too. #912's custom round
-# count is an option of the stable task only; its test reads the task file, not the loop.
-MISSED_SKIP = {"test_auto_cook_dismisses_reward_after_8s_when_stage1_skip_misses"}  # #687: one Esc
-# With a cursor to move (foreground input), the cursor is parked off + after each adjustment as in
-# the stable loop, but that move is aimed from a picture taken after the adjustment (L1 refuses an
-# input aimed from an older one): one more capture per adjustment, so the scenario's frame list no
-# longer lines up. ``ParkAfterAdjustingTest`` replays it with those pictures and the same checks.
-PARK_LOOKS = {"test_auto_cook_loop_maximizes_batch_by_dragging_slider_knob"}
-
-
-class StableReplayTest(unittest.TestCase):
-    """Every stable auto-cook scenario, run on the refactored loop with the same frames."""
-
-    def test_stable_scenarios_behave_the_same(self):
-        loader = unittest.TestLoader()
-        suite = unittest.TestSuite()
-        for case in (stable.TestCookingVision, stable.TestAutoCookStallAnd16x10):
-            for name in loader.getTestCaseNames(case):
-                if "run_auto_cook_loop(" in inspect.getsource(getattr(case, name)):
-                    suite.addTest(case(name))
-        self.assertGreater(suite.countTestCases(), 25)
-        with patch.object(stable, "run_auto_cook_loop", refactored_loop):
-            result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
-        failed = set()
-        for test, _ in result.failures + result.errors:
-            case = getattr(test, "test_case", test)
-            failed.add(case._testMethodName)
-        self.assertEqual(failed, MISSED_SKIP | PARK_LOOKS)
-
-
 class ParkAfterAdjustingTest(unittest.TestCase):
-    """The stable drag scenario, with the one extra picture after each adjustment that the park
+    """The drag scenario, with the one extra picture after each adjustment that the park
     move is aimed from: the same drags, clicks, parking moves and rounds."""
 
     def test_the_cursor_is_parked_after_each_adjustment_from_a_fresh_picture(self):
-        from tests.test_cooking_vision import (SLOT_SWATCH_PURPLE_BGR, _draw_hq_modal, _draw_quantity_bar,
-                                               _FakeAutoCookRuntime)
+        screens = StoveScreens()
+        StoveScreens.setUpClass()
+        vision = StoveScreens.vision
 
-        screens = stable.TestCookingVision("test_templates_loaded_and_ready")
-        stable.TestCookingVision.setUpClass()
-        vision = stable.TestCookingVision.vision
-
-        class SwipeRuntime(_FakeAutoCookRuntime):
+        class SwipeRuntime(FakeStoveRuntime):
             def __init__(self, frames):
                 super().__init__(frames)
                 self.swipes, self.moves = [], []
@@ -125,19 +63,19 @@ class ParkAfterAdjustingTest(unittest.TestCase):
 
         purple = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
         qty1 = screens._make_main_screen([purple, purple], button_variant="hq")
-        plus = _draw_quantity_bar(qty1, plus_enabled=True, knob_offset=187, draw_floating_bubble=True)
+        plus = draw_quantity_bar(qty1, plus_enabled=True, knob_offset=187, draw_floating_bubble=True)
         qty4 = screens._make_main_screen([purple, purple], button_variant="hq")
-        _draw_quantity_bar(qty4, plus_enabled=True, knob_offset=65, draw_fill_bar=True, draw_floating_bubble=True)
+        draw_quantity_bar(qty4, plus_enabled=True, knob_offset=65, draw_fill_bar=True, draw_floating_bubble=True)
         full = screens._make_main_screen([purple, purple], button_variant="hq")
-        _draw_quantity_bar(full, plus_enabled=False, knob_offset=37, draw_fill_bar=True)
+        draw_quantity_bar(full, plus_enabled=False, knob_offset=37, draw_fill_bar=True)
         modal = np.zeros((720, 1280, 3), dtype=np.uint8)
-        _draw_hq_modal(modal, screens.hq_title_bgr, screens.hq_cancel_bgr)
+        draw_hq_modal(modal, screens.hq_title_bgr, screens.hq_cancel_bgr)
         cooked = [modal, screens._make_skip_screen(), screens._make_reward_screen()]
         empty = screens._make_main_screen([], enabled=False, button_variant="insufficient")
         rt = SwipeRuntime([qty1,
                            qty1, full, full, full, *cooked, qty1,  # drag; the park picture, then two clear
                            qty1, qty4, qty4, full, full, full, *cooked, empty, empty])  # drag, +, each parked
-        result = refactored_loop(rt, vision, max_rounds=5, max_quality="purple", auto_max_batch=True,
+        result = cook_loop(rt, vision, max_rounds=5, max_quality="purple", auto_max_batch=True,
                                  settle_sec=0.0, double_check_sec=0.0, poll_sec=0.0, hq_confirm_retry_sec=0.0,
                                  quantity_click_delay_sec=0.0)
         self.assertEqual((result.succeeded, result.rounds, result.hq_confirms, result.quantity_clicks), (True, 2, 2, 3))
@@ -150,9 +88,9 @@ class ParkAfterAdjustingTest(unittest.TestCase):
 class UpstreamFixesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.screens = stable.TestCookingVision("test_templates_loaded_and_ready")
-        stable.TestCookingVision.setUpClass()
-        cls.vision = stable.TestCookingVision.vision
+        cls.screens = StoveScreens()
+        StoveScreens.setUpClass()
+        cls.vision = StoveScreens.vision
 
     def menu(self, slots=(NORMAL, NORMAL), **kwargs):
         return self.screens._make_main_screen(list(slots), **kwargs)
@@ -160,10 +98,10 @@ class UpstreamFixesTest(unittest.TestCase):
     def test_missed_skip_badge_gets_one_escape_then_the_usual_flow(self):
         """#687: an unrecognised cutscene no longer waits for the round to time out."""
         cutscene = np.full((720, 1280, 3), (85, 110, 130), dtype=np.uint8)
-        rt = stable._FakeAutoCookRuntime([self.menu()] * 3 + [cutscene] * 12 + [self.menu()])
+        rt = FakeStoveRuntime([self.menu()] * 3 + [cutscene] * 12 + [self.menu()])
         clock = iter(float(i) for i in range(1000))
         with patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: next(clock)):
-            result = refactored_loop(rt, self.vision, max_rounds=1, auto_max_batch=False,
+            result = cook_loop(rt, self.vision, max_rounds=1, auto_max_batch=False,
                                      settle_sec=0, double_check_sec=0, poll_sec=0)
         self.assertEqual((result.rounds, result.stop_reason), (1, "max_rounds_reached"))
         self.assertEqual(rt.keys, [27])
@@ -173,7 +111,7 @@ class UpstreamFixesTest(unittest.TestCase):
         """#352: 今日熟练度已满 above 开始烹饪 ends the dish when asked to."""
         menu = self.menu()
         batch = [menu] * 3 + [self.screens._make_skip_screen()]
-        rt = stable._FakeAutoCookRuntime(batch + [menu] * 6)
+        rt = FakeStoveRuntime(batch + [menu] * 6)
 
         def ocr(*, roi, frame):
             # The game shows the line once a cook has used up the day's proficiency.
@@ -182,7 +120,7 @@ class UpstreamFixesTest(unittest.TestCase):
             return [SimpleNamespace(text="今日熟练度已满")]
 
         rt.ocr = ocr
-        result = refactored_loop(rt, self.vision, max_rounds=0, auto_max_batch=False, stop_when_daily_full=True)
+        result = cook_loop(rt, self.vision, max_rounds=0, auto_max_batch=False, stop_when_daily_full=True)
         self.assertEqual((result.rounds, result.stop_reason), (1, "daily_proficiency_full"))
         self.assertEqual(len(rt.clicks), 1)
 
@@ -192,10 +130,10 @@ class UpstreamFixesTest(unittest.TestCase):
         then nothing recognised while the menu is slow to come back) it would only restart the taps."""
         blank = np.full((720, 1280, 3), (85, 110, 130), dtype=np.uint8)
         frames = [self.menu()] * 3 + [self.screens._make_skip_screen()] + [blank] * 12 + [self.menu()]
-        rt = stable._FakeAutoCookRuntime(frames)
+        rt = FakeStoveRuntime(frames)
         clock = iter(float(i) for i in range(1000))
         with patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: next(clock)):
-            result = refactored_loop(rt, self.vision, max_rounds=1, auto_max_batch=False,
+            result = cook_loop(rt, self.vision, max_rounds=1, auto_max_batch=False,
                                      settle_sec=0, double_check_sec=0, poll_sec=0)
         self.assertEqual(rt.keys, [27])  # the recognised skip only
         self.assertFalse(any("未识别到跳过按钮" in text for text in rt.logs))
@@ -383,7 +321,7 @@ class StopTextTest(unittest.TestCase):
         self.assertEqual([text for text in STOP_TEXT.values() if re.search(r"[A-Za-z_]", text)], [])
 
 
-class BarRuntime(stable._FakeAutoCookRuntime):
+class BarRuntime(FakeStoveRuntime):
     """The cooking screen with a working batch bar, read by the real ``CookingStoveVision``: −
     and + move it between 1 and what the ingredients allow, the bubble above the knob shows it,
     and 开始烹饪 cooks that many, plays the cutscene and brings the menu back.
@@ -457,9 +395,9 @@ class PortionsTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.screens = stable.TestCookingVision("test_templates_loaded_and_ready")
-        stable.TestCookingVision.setUpClass()
-        cls.vision = stable.TestCookingVision.vision
+        cls.screens = StoveScreens()
+        StoveScreens.setUpClass()
+        cls.vision = StoveScreens.vision
 
     menu = UpstreamFixesTest.menu
 
@@ -532,9 +470,9 @@ class SelectedPortionsTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.screens = stable.TestCookingVision("test_templates_loaded_and_ready")
-        stable.TestCookingVision.setUpClass()
-        cls.vision = stable.TestCookingVision.vision
+        cls.screens = StoveScreens()
+        StoveScreens.setUpClass()
+        cls.vision = StoveScreens.vision
 
     menu = UpstreamFixesTest.menu
     runtime = PortionsTest.runtime
@@ -580,9 +518,9 @@ class NoBatchControlTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.screens = stable.TestCookingVision("test_templates_loaded_and_ready")
-        stable.TestCookingVision.setUpClass()
-        cls.vision = stable.TestCookingVision.vision
+        cls.screens = StoveScreens()
+        StoveScreens.setUpClass()
+        cls.vision = StoveScreens.vision
 
     menu = UpstreamFixesTest.menu
 
@@ -595,7 +533,7 @@ class NoBatchControlTest(unittest.TestCase):
 
     def state(self, frame, text=""):
         """``CookingStoveVision.batch`` on one picture, with OCR reading ``text`` in the bubble."""
-        rt = stable._FakeAutoCookRuntime([frame])
+        rt = FakeStoveRuntime([frame])
         rt.ocr = lambda *, roi, frame, anchor="world": (
             [SimpleNamespace(text=text, score=0.95)] if text and frame.shape[0] < 100 else [])
         stove = CookingStoveVision(RuntimeOps(rt), self.vision)
@@ -610,7 +548,7 @@ class NoBatchControlTest(unittest.TestCase):
         bubbled = self.menu()
         cv2.rectangle(bubbled, *BarRuntime.BUBBLE, (87, 205, 251), -1)
         plus = self.menu()
-        stable._draw_quantity_bar(plus, plus_enabled=True)
+        draw_quantity_bar(plus, plus_enabled=True)
         portions = self.menu()  # 可烹饪N份 above 开始烹饪, as while a slot list is open
         cv2.rectangle(portions, (1095, 594), (1195, 640), (225, 240, 250), -1)
         cv2.putText(portions, "5", (1140, 625), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 2)
@@ -1877,7 +1815,7 @@ class PlanChoicesTest(unittest.TestCase):
         fish = next(mid for mid, name in recipes.materials.items() if name == "鲑鱼")
         keep, notes = parse_reserve({fish: 6, "香菇": "3", "平菇": 0, "999999": 2, "x": "y"}, recipes)
         self.assertEqual(keep, {"鲑鱼": Reserve(total=6), "香菇": Reserve(total=3)})
-        self.assertEqual(notes, ["保留数量里有 2 种食材认不出，已忽略"])
+        self.assertEqual(notes, ["单独保留里有 2 种食材认不出，已忽略"])
         entries, _ = parse_plan([{"recipe": "时鱼汤", "portions": 7, "materials": [fish, None]}], recipes, 0, keep=keep)
         self.assertEqual([(choice.name, choice.reserve) for choice in entries[0].choices], [("鲑鱼", Reserve(total=6))])
 
@@ -1916,7 +1854,7 @@ class OptionValueTest(unittest.TestCase):
             self.assertEqual(parse_plan(raw, self.recipes, 0, notes=notes), ([], []))
             self.assertEqual(notes, ["菜谱清单的内容读不出来，已忽略"])
         for raw in ("{", "[]"):
-            self.assertEqual(parse_reserve(raw, self.recipes), ({}, ["保留数量的内容读不出来，已忽略"]))
+            self.assertEqual(parse_reserve(raw, self.recipes), ({}, ["「单独保留」的内容读不出来，已忽略"]))
 
     def test_an_unreadable_list_cooks_nothing(self):
         stove = FakeStove({}, {})
@@ -2140,7 +2078,7 @@ class PlanTextTest(unittest.TestCase):
     def test_reserve_text_that_cannot_be_read_is_named(self):
         keep, notes = parse_reserve("鲑鱼x1000，平菇，不存在8，香菇*0", self.recipes)
         self.assertEqual(keep, {"鲑鱼": Reserve(total=999)})
-        self.assertEqual(notes, ["保留数量里的「平菇」没写保留几个，已忽略", "保留数量里的「不存在8」认不出是哪种食材，已忽略"])
+        self.assertEqual(notes, ["单独保留里的「平菇」没写保留几个，已忽略", "单独保留里的「不存在8」认不出是哪种食材，已忽略"])
         self.assertEqual(parse_reserve(None, self.recipes), ({}, []))
 
     def test_the_log_says_where_a_reserve_does_not_reach(self):

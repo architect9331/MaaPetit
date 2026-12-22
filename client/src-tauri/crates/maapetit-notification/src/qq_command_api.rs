@@ -63,6 +63,26 @@ pub fn qq_invalidate_token(token: &std::sync::Arc<str>) {
     crate::qq_bot_invalidate_token(token);
 }
 
+pub enum PairingFailure {
+    Rejected,
+    Network,
+}
+
+/// Verify new credentials without reading or populating the delivery cache.
+pub async fn pairing_token(app_id: &str, app_secret: &str) -> Result<std::sync::Arc<str>, PairingFailure> {
+    super::qq::qq_access_token(
+        &client().map_err(|_| PairingFailure::Network)?,
+        super::qq::QQ_SERVICE.token_url,
+        app_id,
+        app_secret,
+        true,
+    )
+    .await
+    .map_err(|error| {
+        if error.rejected { PairingFailure::Rejected } else { PairingFailure::Network }
+    })
+}
+
 /// Resolve the WebSocket gateway URL for the bot.
 pub async fn qq_gateway_url(token: &std::sync::Arc<str>) -> Result<String, String> {
     let response = client()?

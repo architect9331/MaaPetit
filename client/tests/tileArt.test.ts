@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { openGuideLink, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
+import { pickDrawing, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
 
 const publicRoot = new URL('../public/petitbeads/', import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, publicRoot), 'utf8');
@@ -30,6 +30,71 @@ describe('embedded PetitBeads planner', () => {
     expect(statSync(new URL('../favicon.png', publicRoot)).size).toBeGreaterThan(0);
     const bytes = readdirSync(publicRoot).reduce((n, name) => n + statSync(new URL(name, publicRoot)).size, 0);
     expect(bytes).toBeLessThan(150 * 1024);
+  });
+
+  it('keeps the stamp toggle outside the lighting menu and explains the size limits inline', () => {
+    const html = read('index.html');
+    expect(html).toMatch(/id="grid"[^]*id="prints"[^]*id="lighting"/);
+    expect(html).toContain('aria-describedby="sizeTip"');
+    expect(html).toMatch(/id="sizeTip"[^]*游戏内计划铺设的最大可用面积[^]*1–160/);
+    expect(html).toContain('游戏素材版权归游戏官方所有');
+    expect(html.match(/<dialog id="guide">[^]*?<\/dialog>/)?.[0]).not.toContain('<a ');
+  });
+
+  it('rounds the other dimension from original pixels and leaves overflow detectable', () => {
+    const { proportionalSize } = runInNewContext(read('engine.js') + '\nBeads');
+    expect(proportionalSize(55, 1920, 1080)).toBe(31);
+    expect(proportionalSize(55, 1080, 1920)).toBe(98);
+    expect(proportionalSize(1, 200, 1)).toBe(1);
+    expect(proportionalSize(90, 9, 16)).toBe(160);
+    expect(proportionalSize(100, 9, 16)).toBe(178);
+  });
+
+  it('keeps cells selectable in the fixed perspective preview', () => {
+    const code = ['tiles.js', 'engine.js', 'terrain.js', 'render.js'].map(read).join('\n');
+    const { project } = runInNewContext(code + '\nDrawing');
+    const screen = project({ w: 81, h: 52 }, 850, 500, true, 2.3, { x: 44, y: -85 });
+    for (const [x, y] of [[0, 0], [81, 0], [0, 52], [81, 52], [39.5, 27.5]]) {
+      const [col, row] = screen.inverse(...screen.point(x, y));
+      expect(col).toBeCloseTo(x);
+      expect(row).toBeCloseTo(y);
+    }
+  });
+
+  it('highlights the union of selected tiles and stamps across orientations and layers', () => {
+    const masked: number[] = [];
+    const context = {
+      fillStyle: '',
+      fillRect(x: number, _y: number, width: number) {
+        if (this.fillStyle === '#f2f7f2d9') masked.push(x / width);
+      },
+      fillText() {}, save() {}, translate() {}, scale() {}, beginPath() {},
+      moveTo() {}, lineTo() {}, stroke() {}, restore() {},
+    };
+    const document = { createElement: () => ({ getContext: () => context }) };
+    const code = ['engine.js', 'render.js'].map(read).join('\n');
+    const { raster } = runInNewContext(code + '\nDrawing', { document });
+    const model = { w: 5, h: 1, cells: [
+      { tile: 0, stamp: -1 }, { tile: 1, stamp: -1 }, { tile: 2, stamp: 0 },
+      { tile: 0, stamp: 1 }, { tile: 2, stamp: -1 },
+    ] };
+    const selected = new Set<string | number>();
+    const dimmed = (layer = 'all') => {
+      masked.length = 0;
+      raster(model, true, selected, layer);
+      return masked;
+    };
+    expect(dimmed()).toEqual([]);
+    selected.add(0).add(1);
+    expect(dimmed()).toEqual([2, 4]);
+    selected.add('绿茵直线印花');
+    expect(dimmed()).toEqual([4]);
+    expect(dimmed('tile')).toEqual([2, 4]);
+    expect(dimmed('stamp')).toEqual([0, 1, 4]);
+    selected.delete(0);
+    expect(dimmed()).toEqual([0, 4]);
+    selected.clear();
+    expect(dimmed()).toEqual([]);
   });
 
   it('prepares each ground texture once within its original dimensions', async () => {
@@ -82,11 +147,10 @@ describe('embedded PetitBeads planner', () => {
 });
 
 const api = vi.hoisted(() => ({
-  stat: vi.fn(), readFile: vi.fn(), save: vi.fn(), writeFile: vi.fn(), openUrl: vi.fn(),
+  open: vi.fn(), stat: vi.fn(), readFile: vi.fn(), save: vi.fn(), writeFile: vi.fn(),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => api);
 vi.mock('@tauri-apps/plugin-dialog', () => api);
-vi.mock('@tauri-apps/plugin-opener', () => api);
 
 describe('tile art desktop bridge', () => {
   beforeEach(() => { vi.resetAllMocks(); });
@@ -102,6 +166,45 @@ describe('tile art desktop bridge', () => {
     },
   );
 
+  it.each([
+    ['image', 'sample.PNG', 'image/png'],
+    ['csv', '施工清单.CSV', 'text/csv'],
+  ] as const)('imports %s through the native picker without sharing the full path', async (kind, name, type) => {
+    api.open.mockResolvedValue('D:/art/' + name);
+    api.stat.mockResolvedValue({ isFile: true, size: 3 });
+    api.readFile.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const file = await pickDrawing(kind);
+    expect(api.open).toHaveBeenCalledWith({
+      multiple: false, directory: false,
+      filters: [{ name: expect.any(String), extensions: kind === 'csv'
+        ? ['csv'] : ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'] }],
+    });
+    expect(file?.name).toBe(name);
+    expect(file?.type).toBe(type);
+    expect(api.readFile).toHaveBeenCalledWith('D:/art/' + name);
+  });
+
+  it('leaves the current design intact after cancelling or picking the wrong kind', async () => {
+    api.open.mockResolvedValueOnce(null).mockResolvedValueOnce('D:/art/a.png').mockResolvedValueOnce('D:/art/a.csv');
+    await expect(pickDrawing('image')).resolves.toBeNull();
+    await expect(pickDrawing('csv')).rejects.toThrow('unsupported');
+    await expect(pickDrawing('image')).rejects.toThrow('unsupported');
+    expect(api.stat).not.toHaveBeenCalled();
+    expect(api.readFile).not.toHaveBeenCalled();
+  });
+
+  it('checks size before native imports and rejects files that changed during reading', async () => {
+    api.open.mockResolvedValueOnce('a.csv').mockResolvedValueOnce('b.jpg').mockResolvedValueOnce('c.png');
+    api.stat.mockResolvedValueOnce({ isFile: true, size: 4 * 1024 * 1024 + 1 })
+      .mockResolvedValueOnce({ isFile: true, size: 16 * 1024 * 1024 + 1 })
+      .mockResolvedValueOnce({ isFile: true, size: 12 });
+    await expect(pickDrawing('csv')).rejects.toThrow('size');
+    await expect(pickDrawing('image')).rejects.toThrow('size');
+    expect(api.readFile).not.toHaveBeenCalled();
+    api.readFile.mockResolvedValue(new Uint8Array(3));
+    await expect(pickDrawing('image')).rejects.toThrow('changed');
+  });
+
   it('rejects oversize drops before reading their contents', async () => {
     for (const [ext, limit] of [['csv', 4], ['png', 16]] as const) {
       api.stat.mockResolvedValue({ isFile: true, size: limit * 1024 * 1024 + 1 });
@@ -109,14 +212,6 @@ describe('tile art desktop bridge', () => {
     }
     await expect(readDrop('no.exe')).rejects.toThrow('unsupported');
     expect(api.readFile).not.toHaveBeenCalled();
-  });
-
-  it('only opens the two guide links', async () => {
-    const links = [...read('index.html').matchAll(/href="(https:[^"]+)"/g)];
-    expect(links).toHaveLength(2);
-    for (const [, url] of links) await openGuideLink(url);
-    await expect(openGuideLink('https://example.com/')).rejects.toThrow('link');
-    expect(api.openUrl).toHaveBeenCalledTimes(2);
   });
 
   it.each([['施工图.png', 'image/png'], ['预览.png', 'image/png'], ['清单.csv', 'text/csv;charset=utf-8']])(

@@ -70,9 +70,36 @@ impl Tracker {
         let Some(inspected) = inspect(window, self.demote_denied_hwnd) else {
             return;
         };
+        self.apply_inspection(window.label(), inspected, now);
+    }
+
+    pub(super) fn update_hwnd(
+        &mut self,
+        label: &str,
+        overlay_hwnd: usize,
+        overlay_rect: ScreenRect,
+        active: bool,
+    ) {
+        if !active || overlay_hwnd == 0 {
+            *self = Self::default();
+            return;
+        }
+        let now = Instant::now();
+        let foreground = HWND::GetForegroundWindow().map(|h| h.ptr() as usize);
+        if !self.due(now, foreground) {
+            return;
+        }
+        let Some(inspected) = inspect_hwnd(overlay_hwnd, overlay_rect, self.demote_denied_hwnd)
+        else {
+            return;
+        };
+        self.apply_inspection(label, inspected, now);
+    }
+
+    fn apply_inspection(&mut self, label: &str, inspected: Inspection, now: Instant) {
         if !inspected.plan.needed() {
             if self.attempts > 0 {
-                log::debug!("{}: overlay Z-order restored", window.label());
+                log::debug!("{label}: overlay Z-order restored");
             }
             self.attempts = 0;
             return;
@@ -96,8 +123,7 @@ impl Tracker {
             if matches!(res, Err(co::ERROR::ACCESS_DENIED)) {
                 self.demote_denied_hwnd = Some(inspected.game_hwnd);
                 log::debug!(
-                    "{}: game HWND_NOTOPMOST denied (UIPI); skipping game demotion for this window",
-                    window.label()
+                    "{label}: game HWND_NOTOPMOST denied (UIPI); skipping game demotion for this window"
                 );
                 if !inspected.plan.raise_overlay {
                     self.attempts = 0;
@@ -119,7 +145,6 @@ impl Tracker {
             None
         };
         if self.attempts.is_power_of_two() {
-            let label = window.label();
             let n = self.attempts;
             match (demote_result, raise_result) {
                 (_, Some(Err(e))) => log::warn!("{label}: Z-order repair #{n} failed: {e}"),
@@ -170,13 +195,23 @@ fn overlaps(a: ScreenRect, b: ScreenRect) -> bool {
 
 // 仅在低频检查时取得最新游戏句柄，不跨轮次复用可能已销毁的 HWND。
 fn inspect(window: &WebviewWindow, demote_denied_hwnd: Option<usize>) -> Option<Inspection> {
+    let overlay_hwnd = window.hwnd().ok()?.0 as usize;
+    let overlay_rect = window_rect(window)?;
+    inspect_hwnd(overlay_hwnd, overlay_rect, demote_denied_hwnd)
+}
+
+fn inspect_hwnd(
+    overlay_hwnd: usize,
+    overlay_rect: ScreenRect,
+    demote_denied_hwnd: Option<usize>,
+) -> Option<Inspection> {
     let game = probe_game_window()?;
     let rect = game.client_rect?;
-    if game.minimized || game.hwnd == 0 || !overlaps(rect, window_rect(window)?) {
+    if game.minimized || game.hwnd == 0 || overlay_hwnd == 0 || !overlaps(rect, overlay_rect) {
         return None;
     }
-    let overlay = unsafe { HWND::from_ptr(window.hwnd().ok()?.0) };
-    if !overlay.IsWindowVisible() || overlay.IsIconic() {
+    let overlay = unsafe { HWND::from_ptr(overlay_hwnd as *mut c_void) };
+    if !overlay.IsWindow() || !overlay.IsWindowVisible() || overlay.IsIconic() {
         return None;
     }
     let game_window = unsafe { HWND::from_ptr(game.hwnd as *mut c_void) };

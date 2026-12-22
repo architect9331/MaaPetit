@@ -18,6 +18,47 @@ impl sentry::Transport for InMemoryTransport {
 
 static SENTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_survives_missing_ca_certificates() {
+    // Keep the empty trust store and process-wide Sentry state out of other tests.
+    const CHILD: &str = "MAAPETIT_TEST_NO_CA";
+    const DONE: &str = "startup completed without telemetry";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("interface.json"),
+            r#"{"name":"offline","version":"1.0.0","telemetry":{"sentry":{"dsn":"https://public@127.0.0.1:9/1"}}}"#,
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "telemetry::tests::startup_survives_missing_ca_certificates",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, "1")
+            .env("MXU_TELEMETRY_FORCE", "1")
+            .env("SSL_CERT_FILE", "/dev/null")
+            .env("SSL_CERT_DIR", dir.path())
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(DONE));
+        return;
+    }
+
+    let root = std::env::current_dir().unwrap();
+    let state = AppConfigState::open(&root, &root);
+    init_at_startup(&state);
+    assert!(desired_telemetry_config().is_some());
+    assert!(!is_active());
+    on_app_exit();
+    println!("{DONE}");
+}
+
 struct IntegrityTagGuard;
 
 impl Drop for IntegrityTagGuard {

@@ -1,5 +1,5 @@
 /**
- * 自动流里「自动做菜（重构版）」的「菜谱清单」「保留数量」选项的编辑器（input_type
+ * 自动流里「自动做菜（重构版）」的「菜谱清单」「单独保留」选项的编辑器（input_type
  * `cooking_plan`、`cooking_reserve`）。用工作台「自动做菜」页签的同一组组件，选项值是
  * 和页签交给智能体的参数同形状的 JSON 文本（见 utils/cookingPlanOption.ts）。
  *

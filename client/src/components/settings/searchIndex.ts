@@ -26,7 +26,11 @@ const groupRows: Record<string, string[]> = {
   'settings.helpImproveSoftware': [
     'settings.helpImproveDiagnostics', 'settings.helpImproveUsageTelemetry', 'settings.helpImproveCoastalSamples',
   ],
-  'notification.reportGroup': ['notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat'],
+  'notification.reportGroup': [
+    'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat',
+    'notificationReport.includeFishingStats', 'notification.fishing', 'notification.special',
+    'radiantCatch.style', 'notificationReport.catchPreviewTitle', 'notification.intervals',
+  ],
   'notification.botRemoteCardTitle': ['notification.botControl', 'notification.botCommands'],
 };
 

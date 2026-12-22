@@ -1,8 +1,7 @@
 """L2 for the stove's recipe list (菜谱目录): tabs, recipe cards, the selected dish and scrolling.
 
-Card geometry, the scroll thumb and the level padlocks reuse the stable edition's detectors in
-``recipe_explore`` (#401/#812/#822), which work on the 1280x720 capture with its residual
-squeeze. This module adds what a full recipe scan needs on top: each card's proficiency from
+Card geometry, the scroll thumb and the level padlocks are in ``cooking_cards``, which works on
+the 1280x720 capture with its residual squeeze. This module adds what a full recipe scan needs on top: each card's proficiency from
 its bottom row, the tab header's ``unlocked/total`` count and the cooking level.
 
 Every input here is aimed from an observation and names it (``basis``). When L1 refuses one as
@@ -21,22 +20,23 @@ from typing import Any, cast
 import cv2
 import numpy as np
 
-from maapetit.agent.action.recipe_explore import (
-    _dimmed_catalog_cards,
-    card_selected,
-    catalog_cards,
-    catalog_moved,
-    catalog_overlap,
-    catalog_thumb,
-    locked_rows,
-)
-from maapetit.agent.action.recipe_hint import dish_title_roi, recipe_key
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking_cards import (
+    card_selected,
+    catalog_cards,
+    catalog_moved,
+    catalog_overlap,
+    catalog_thumb,
+    dimmed_catalog_cards,
+    dish_title_roi,
+    locked_rows,
+    recipe_key,
+)
 from .cooking_inventory import CATALOG_ROI, CookingInventoryVision, DetectionFailed, StaleBudget
 from .cooking_resources import DISH_ATLAS, dish_icons
 
@@ -52,8 +52,10 @@ TAB_Y = 50
 # has them and the ones left of it close up from the left edge (宴客 open: 简单 80, 招牌 132; 2026-12-20).
 TAB_ICON_LEFT, TAB_ICON_STEP = 80, 52
 CARD_ROW_PITCH = 154  # from one row of recipe cards to the next
+WHEEL_TICKS = 3  # one page by the ordinary wheel; how far a tick goes differs between systems
 CARD_BELOW_CENTER = 78  # a card reaches this far below its centre
 LIST_BOTTOM_MARGIN = 62  # the list ends this far above the bottom edge
+THUMB_TRACK_TOP = 86  # the thumb's track starts this far below the top edge
 LABEL_ROI = (0, 33, 62, 24)  # x comes from the tab
 COUNT_ROI = (0, 55, 62, 18)
 LEVEL_ROI = (994, 29, 36, 26)  # the number in the Lv badge, top right
@@ -272,7 +274,7 @@ class CookingCatalogVision:
         bright = catalog_cards(frame, scales, include_dimmed=False)
         cards = [CatalogCard((cx, cy), card_tier(frame, (cx, cy), scales), False) for cx, cy, _ in bright]
         cards += [CatalogCard((cx, cy), card_tier(frame, (cx, cy), scales), True)
-                  for cx, cy in _dimmed_catalog_cards(frame, scales, bright)]
+                  for cx, cy in dimmed_catalog_cards(frame, scales, bright)]
         cards.sort(key=lambda card: (card.center[1] // 15, card.center[0]))
         page = CatalogPage(tuple(cards), len(locked_rows(frame, scales)), catalog_thumb(frame, scales))
         self._page = (observation.seq, page)
@@ -307,7 +309,7 @@ class CookingCatalogVision:
                 anchor: tuple[int, int, str] | None, prior_thumb: tuple[int, int] | None,
                 names: Collection[str]) -> tuple[dict[tuple[int, int], tuple[str, bool]], str]:
         """Cards already read on the page before, from the kept selection or the thumb's travel
-        (``recipe_explore.catalog_overlap``); never from icon similarity."""
+        (``cooking_cards.catalog_overlap``); never from icon similarity."""
         cards = [(card.center[0], card.center[1], card.tier == PENDING) for card in page.cards]
         scales = observation.scales
 
@@ -419,7 +421,22 @@ class CookingCatalogVision:
             start, end = (180, 562) if upward else (535, 260)
             return self._ops.drag(basis.panel_point(163, start), basis.panel_point(163, end),
                                   duration_ms=310, end_hold_ms=120, basis=basis)
-        return self._ops.native_wheel(*basis.panel_point(230, 375), delta=480 if upward else -480, basis=basis)
+        point = basis.panel_point(230, 375)
+        if method == "前台滚轮":
+            return self._ops.native_wheel(*point, delta=480 if upward else -480, basis=basis)
+        return self._ops.wheel(*point, dy=120 if upward else -120, ticks=WHEEL_TICKS, basis=basis)
+
+    @staticmethod
+    def _skips_a_row(before: tuple[int, int] | None, after: Observation) -> bool:
+        """Whether the list went down further than a screen less one row, by its thumb: a row may
+        then have passed unseen. Unknown (no thumb) counts as no."""
+        now = catalog_thumb(after.frame, after.scales)
+        if before is None or now is None:
+            return False
+        sy = after.scales[1]
+        view = 720 - round(THUMB_TRACK_TOP * sy) - round(LIST_BOTTOM_MARGIN * sy)
+        travel = (now[0] - before[0]) * view / (before[1] - before[0] + 1)
+        return bool(travel > view - CARD_ROW_PITCH * sy)
 
     def scroll(self, observation: Observation, *, upward: bool = False) -> Observation | None:
         """Move the list one page and return the new observation.
@@ -429,11 +446,14 @@ class CookingCatalogVision:
         it (a short list: nothing more to see, though its end was not seen). A list whose
         thumb is short of the end and that no attempt moved raises ``DetectionFailed``: that
         is not the end. Ask ``thumb(observation)`` to tell the two kinds of None apart.
+
+        The ordinary wheel comes last: how far it moves the list is not known on every system,
+        so a page that went too far to keep a row in common raises instead of skipping dishes.
         """
         thumb = catalog_thumb(observation.frame, observation.scales)
         if thumb and (thumb[0] <= THUMB_TOP if upward else thumb[1] >= THUMB_BOTTOM):
             return None
-        methods = ["拖动列表", "前台滚轮"]
+        methods = ["拖动列表", "前台滚轮", "滚轮"]
         looks = StaleBudget(self._ops, "翻动菜谱列表")
         basis = observation  # the latest picture: each gesture is aimed from it
         tried = []
@@ -459,6 +479,8 @@ class CookingCatalogVision:
                 current = self._ops.observe()
                 moved = catalog_moved(observation.frame, current.frame, not upward, current.scales)
             if moved:
+                if method == "滚轮" and not upward and self._skips_a_row(thumb, current):
+                    raise DetectionFailed("菜谱列表翻动跨度超过一屏减一行，可能漏过一行。")
                 return current
             if thumb is None and command.sent:
                 return None  # a short list without a thumb: nothing more to see

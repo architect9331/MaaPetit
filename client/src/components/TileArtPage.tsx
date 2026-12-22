@@ -1,9 +1,18 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isTauri } from '@/utils/paths';
-import { openGuideLink, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
+import { detectPlatform, isTauri } from '@/utils/paths';
+import { pickDrawing, readDrop, saveDrawing } from '@/utils/tileArtDesktop';
 
 const root = import.meta.env.BASE_URL;
+
+// The sandbox cannot inherit CSS custom properties from the shell.
+const palette = [
+  'color-bg-canvas', 'color-bg-elevated', 'mxu-bg-elevated', 'color-bg-hover',
+  'color-text-primary', 'color-text-secondary', 'color-text-muted', 'color-border',
+  'color-border-strong', 'color-switch-off', 'color-accent', 'color-accent-text',
+  'color-accent-light', 'color-cta-bg', 'color-cta-hover', 'color-cta-text',
+  'color-cta-hover-text', 'mp-card-shadow', 'shadow-md',
+];
 
 export default function TileArtPage({ open }: { open: boolean }) {
   const { t } = useTranslation();
@@ -16,21 +25,41 @@ export default function TileArtPage({ open }: { open: boolean }) {
     const frame = iframe.current!;
     let disposed = false;
     let saving = false;
-    let drop = 0;
+    let picking = false;
+    let importId = 0;
     let zone: DOMRect | undefined;
     const send = (message: object) => {
       if (!disposed) frame.contentWindow?.postMessage(message, '*');
     };
-    const sync = () => send({
-      type: 'tile-art:layout',
-      dark: document.documentElement.classList.contains('dark'),
-      right: caption.current?.offsetWidth ?? 0,
-      height: caption.current?.offsetHeight ?? 0,
-    });
+    const sync = () => {
+      const style = getComputedStyle(frame);
+      send({
+        type: 'tile-art:layout',
+        dark: document.documentElement.classList.contains('dark'),
+        palette: Object.fromEntries(palette.map(key => [key, style.getPropertyValue('--' + key)])),
+        right: caption.current?.offsetWidth ?? 0,
+        height: caption.current?.offsetHeight ?? 0,
+      });
+    };
+    const receiveFile = async (pending: Promise<File | null>) => {
+      const id = ++importId;
+      try {
+        const file = await pending;
+        if (id === importId && file) send({ type: 'tile-art:drop-file', file });
+      } catch {
+        if (id === importId) send({ type: 'tile-art:drop-error' });
+      }
+    };
     // An opaque-origin iframe cannot sample a normal URL on a canvas.
     // Share the existing local icon as a Blob, keeping the sandbox intact.
     const start = () => {
       sync();
+      if (desktop && detectPlatform() === 'windows') {
+        void import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke<boolean>('is_elevated'))
+          .then(elevated => send({ type: 'tile-art:privileges', elevated }))
+          .catch(() => { /* The picker works even if the drag hint is unavailable. */ });
+      }
       void fetch(root + 'favicon.png')
         .then(response => response.ok ? response.blob() : null)
         .then(blob => send({ type: 'tile-art:example', blob }))
@@ -49,8 +78,10 @@ export default function TileArtPage({ open }: { open: boolean }) {
           }
           break;
         }
-        case 'tile-art:open':
-          void openGuideLink(data.url).catch(() => send({ type: 'tile-art:link-error' }));
+        case 'tile-art:pick':
+          if (picking || !frame.getClientRects().length || (data.kind !== 'image' && data.kind !== 'csv')) return;
+          picking = true;
+          void receiveFile(pickDrawing(data.kind)).finally(() => { picking = false; });
           break;
         case 'tile-art:save':
           if (saving) return;
@@ -63,7 +94,11 @@ export default function TileArtPage({ open }: { open: boolean }) {
       }
     };
     const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    observer.observe(document.documentElement, { attributeFilter: ['class', 'style'] });
+    // Wallpaper mode toggles on the shell without changing the root theme.
+    for (let node = frame.parentElement; node && node !== document.body; node = node.parentElement) {
+      observer.observe(node, { attributeFilter: ['class'] });
+    }
     const resize = new ResizeObserver(sync);
     resize.observe(frame);
     if (caption.current) resize.observe(caption.current);
@@ -85,10 +120,7 @@ export default function TileArtPage({ open }: { open: boolean }) {
           && y >= outer.top + zone.y && y < outer.top + zone.y + zone.height;
         send({ type: 'tile-art:drop-active', active: inside && payload.type !== 'drop' });
         if (!inside || payload.type !== 'drop' || !payload.paths[0]) return;
-        const id = ++drop;
-        void readDrop(payload.paths[0])
-          .then(file => { if (id === drop) send({ type: 'tile-art:drop-file', file }); })
-          .catch(() => { if (id === drop) send({ type: 'tile-art:drop-error' }); });
+        if (!picking) void receiveFile(readDrop(payload.paths[0]));
       })).catch(() => send({ type: 'tile-art:drop-error' }));
     return () => {
       disposed = true;

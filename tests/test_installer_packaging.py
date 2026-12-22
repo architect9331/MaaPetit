@@ -919,12 +919,29 @@ class InstallerPackagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'only the optional'):
                     publish_release.verify_packages('0.2.2')
 
+    def test_release_notes_do_not_advertise_missing_installers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            version = "0.3.0-beta.1"
+            (root / "CHANGELOG.md").write_text(f"## [{version}]\n- updates\n", encoding="utf-8")
+            env = {"GITHUB_SERVER_URL": "https://git.example", "GITHUB_REPOSITORY": "example/MaaPetit"}
+            with mock.patch.object(publish_release, "ROOT", root), mock.patch.dict(os.environ, env):
+                notes = publish_release.release_notes(version, f"v{version}", "fixture")
+
+        self.assertIn(f"MaaPetit-v{version}-win-x86_64.zip", notes)
+        self.assertNotIn(f"MaaPetit-v{version}-win-x86_64-setup.exe", notes)
+        self.assertNotIn(f"MaaPetit-v{version}-macos-aarch64.dmg", notes)
+        self.assertIn(f"](https://git.example/example/MaaPetit/releases/tag/v{version})", notes)
+        self.assertIn("](https://git.example/example/MaaPetit/blob/fixture/docs/zh-cn/manual/macos.md)", notes)
+
     def test_release_notes_and_ci_retain_portable_patch_and_installer_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'CHANGELOG.md').write_text('## [0.2.2]\n- updates\n')
             with mock.patch.object(publish_release, 'ROOT', root), mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'example/MaaPetit'}):
-                notes = publish_release.release_notes('0.2.2', 'v0.2.2', 'fixture')
+                notes = publish_release.release_notes(
+                    '0.2.2', 'v0.2.2', 'fixture', assets={'MaaPetit-v0.2.2-win-x86_64-setup.exe'},
+                )
             for suffix in ('-setup.exe', '-win-x86_64.zip', '.patch.zip'):
                 self.assertIn(suffix, notes)
         workflow = (ROOT / '.github/workflows/build-windows.yml').read_text()

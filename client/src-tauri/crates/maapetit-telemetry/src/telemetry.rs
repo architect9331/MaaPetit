@@ -17,6 +17,8 @@
 
 mod hardware;
 mod lifecycle;
+#[cfg(target_os = "linux")]
+mod linux_transport;
 mod logs;
 #[cfg(test)]
 mod tests;
@@ -653,9 +655,6 @@ fn do_init(config: &TelemetryInitConfig) {
         0.0
     };
 
-    pending_failure_workers().cancel_all();
-    FAILURE_WORKERS_CLOSING.store(false, Ordering::SeqCst);
-
     let options = sentry::ClientOptions::new()
         .dsn(&config.dsn)
         .release(config.release.clone())
@@ -674,6 +673,18 @@ fn do_init(config: &TelemetryInitConfig) {
         .session_mode(sentry::SessionMode::Application)
         // 应用退出时由 Lifecycle 额外限制整个收尾流程的等待时间。
         .shutdown_timeout(Duration::from_secs(1));
+    #[cfg(target_os = "linux")]
+    let options = match linux_transport::prepare(options) {
+        Ok(options) => options,
+        Err(err) => {
+            let cause = std::error::Error::source(&err).unwrap_or(&err);
+            log::warn!("[telemetry] 无法创建 Sentry HTTP 客户端，跳过本次初始化: {cause}");
+            return;
+        }
+    };
+
+    pending_failure_workers().cancel_all();
+    FAILURE_WORKERS_CLOSING.store(false, Ordering::SeqCst);
     let guard = sentry::init(options);
 
     if let Ok(mut slot) = TELEMETRY_GUARD.lock() {

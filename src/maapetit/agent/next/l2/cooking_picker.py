@@ -13,7 +13,7 @@ batch. The same ingredient has one stack per star level and quality; the stars s
 stack's upper left. The real cursor stays where it last clicked and can hide that badge.
 
 The list itself is the free-cooking list, so cells, rings and the minus badge reuse the
-inventory detectors (``cooking_inventory``, ``recipe_vision.minus_centers``).
+inventory detectors (``cooking_inventory``, ``cooking_ingredients.minus_centers``).
 """
 
 from __future__ import annotations
@@ -29,9 +29,8 @@ from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
-from maapetit.agent.recipe_inventory import INVENTORY_TABS
-from maapetit.agent.recipe_vision import SWATCHES, minus_centers, stack_stars
 
+from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars
 from .cooking_inventory import (
     FREE_LIST,
     MIN_THUMB_DRAG,

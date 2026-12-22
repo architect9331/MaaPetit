@@ -456,7 +456,7 @@ class IslandPanoramaCache:
                 "east_end": [round(float(east_x), 2), round(float(ch) * 0.5, 2)],
                 **({"south_pier": [round(float(pier_x), 2), round(float(ch) * 0.5, 2)]} if pier_x is not None else {}),
             },
-            "traversable_grid_path": None, "grid_resolution_px": None,
+            "grid_resolution_px": None,
             "zoom": str(zoom), "tile_count": len(used_indices),
             "raw_tile_count": len(frames), "rejected_count": len(rejections),
             "rejections": [[int(i), str(r), float(c)] for i, r, c in rejections[:10]],

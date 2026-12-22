@@ -38,9 +38,9 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 - 动作返回失败或抛出异常时，自动通过 `session.evidence.save()` 保存现场帧与堆栈尾部，并推送 `MaaPetit_Daily_Message` 提示。
 - 统计节点耗时与业务指标，对非静默动作发送匿名 `task_summary` 事件；若装饰器声明了 `stop_on_failure=True`，失败后会立即调用 `context.tasker.post_stop()` 终止后续队列。
 
-### Custom Action 全表（18 个 `maapetit.*` 动作 + 4 个内部/调试动作）
+### Custom Action 全表（19 个 `maapetit.*` 动作 + 4 个内部/调试动作）
 
-仓库当前在 12 个模块中共注册 22 个 `@agent_action` 名称，包含 18 个 `maapetit.*` 标准命名空间动作与 4 个 `PascalCase` 内部辅助或开发占位动作：
+仓库当前在 13 个模块中共注册 23 个 `@agent_action` 名称，包含 19 个 `maapetit.*` 标准命名空间动作与 4 个 `PascalCase` 内部辅助或开发占位动作：
 
 | 注册名 | 入口文件与位置 | `stop_on_failure` | 绑定节点示例 | 职责说明 |
 | --- | --- | --- | --- | --- |
@@ -59,6 +59,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.next.cooking_inventory_scan` | `agent/next/wiring/cooking_inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入账号料理记录；不选料、不做菜 |
 | `maapetit.next.cooking_recipe_scan` | `agent/next/wiring/cooking_recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入账号料理记录；不做菜 |
 | `maapetit.next.auto_cook` | `agent/next/wiring/cooking_auto_cook.py` | `False` | `MaaPetit_AutoCookNext` | 重构版实验任务：做当前选中的菜或按菜谱清单逐道制作，按份数自动分轮，可为槽位指定食材，开火前检查食材品质范围 |
+| `maapetit.next.album_scan` | `agent/next/wiring/album_scan.py` | `False` | `MaaPetit_AlbumScanNext` | 客户端「同步万象收藏」使用：从万象收藏首页逐栏翻阅生物、植物和菜肴，读出已收集物品的名字，写入 `cache/album-sync.json`；只查看和翻页 |
 | `maapetit.exploration` | `agent/action/exploration.py:9` | `False` | `MaaPetit_Exploration` | 手操探索期间的常驻后台轮询入口，按开关调度 11 项轻量辅助 |
 | `maapetit.feature_settings` | `agent/action/daily_config.py:19` | `False` | `MaaPetit_FocusLost`, `MaaPetit_Assist_*` | 静态遥测豁免的配置载体动作，供运行时查询 `pipeline_override` 参数 |
 | `maapetit.daily_module` | `agent/action/daily_tasks.py:116` | `False` | `MaaPetit_CropMarket`, `MaaPetit_GalacticBazaar` | 单独运行 `MODULE_REGISTRY` 中的指定开发中日常子模块 |

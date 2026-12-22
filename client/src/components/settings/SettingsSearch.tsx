@@ -36,7 +36,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
       ...(windows && fishingOverlay.enabled ? [
         'settings.fishingOverlayUiMode', 'settings.overlayAntiCapture', 'settings.fishingOverlayShowMode',
         'settings.fishingOverlayPlacementMode', 'settings.fishingOverlayPosition', 'settings.fishingOverlayClickThrough',
-        ...(island ? ['settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode',
+        ...(island ? ['settings.islandScene', 'settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode',
           'settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast', 'settings.fishingIslandOpacity',
           ...(fishingOverlay.islandCollapseMode === 'auto-dot' ? ['settings.fishingIslandAutoCollapseSec'] : []),
         ] : ['settings.fishingOverlayDefaultState', 'settings.fishingOverlayOpacity']),
@@ -53,6 +53,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     notification: [
       'notification.enable', 'notification.sendWhenError', 'notification.sendWhenComplete',
       'notification.sendWhenStopped', 'notificationReport.includeFishingStats', 'notification.fishing',
+      'notification.special', 'radiantCatch.style', 'notificationReport.catchPreviewTitle', 'notification.intervals',
       'notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle',
       'notification.qqFormat', 'notification.addDestination', 'notification.historyTitle',
     ],

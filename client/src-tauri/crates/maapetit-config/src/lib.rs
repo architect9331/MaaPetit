@@ -17,7 +17,7 @@ mod credential;
 
 pub use app_config::{
     AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, NotificationHost, Project,
-    Snapshot,
+    Snapshot, WebhookApprovals, WebhookSpec,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
@@ -31,7 +31,7 @@ pub use config_secrets::{
 pub use web::ConfigChange;
 
 pub use app_config::{parse_jsonc, read_interface_project_name};
-pub use credential::clear_os_credentials;
+pub use credential::{clear_os_credentials,preview_os_credentials};
 
 impl AppConfigState {
     /// A desktop form can omit a locked field. Check the saved task before running it.
@@ -72,3 +72,6 @@ impl AppConfigState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod credential_boundaries;

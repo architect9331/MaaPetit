@@ -10,6 +10,7 @@ interface Adapter {
   id: string | null;
   index: number;
   name: string;
+  indirectDisplay?: boolean;
 }
 
 interface Props {
@@ -43,9 +44,10 @@ export function DirectMLDevicePicker({ label, ariaLabel, value, disabled, onChan
     { value: 'auto', label: t('optionEditor.directmlAuto') },
     ...(devices ?? []).map(gpu => {
       const unique = devices?.filter(item => item.id === gpu.id).length === 1 ? gpu.id : null;
+      const name = gpu.indirectDisplay ? `${t('optionEditor.directmlIndirectDisplay')} · ${gpu.name}` : gpu.name;
       return {
         value: unique ?? `unverified-${gpu.index}`,
-        label: `GPU ${gpu.index} - ${gpu.name}`,
+        label: `GPU ${gpu.index} - ${name}`,
         disabled: !unique,
         disabledReason: unique ? undefined : t('optionEditor.directmlUnverified'),
       };

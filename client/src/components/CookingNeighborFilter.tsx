@@ -9,7 +9,8 @@ import { uiLanguage } from '@/i18n';
 import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { GIFT_REACTIONS, giftReactions, type NeighborGiftFilter } from '@/utils/cookingNeighborGifts';
+import { giftReactions } from '@/utils/cookingNeighborGifts';
+import { countGifts, GIFT_REACTIONS, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import { MultiChipGroup } from './CookingRecipeStatus';
 
 export function NeighborGiftFilterRow({
@@ -23,24 +24,12 @@ export function NeighborGiftFilterRow({
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   // 每位友邻、每种反应各有几道菜；资料不随界面变，只算一次
   const counts = useMemo(
-    () =>
-      new Map(
-        neighbors.map((neighbor) => {
-          const byReaction = new Map(GIFT_REACTIONS.map((reaction) => [reaction, 0]));
-          let any = 0;
-          for (const recipe of CUISINE_RECIPES) {
-            const reactions = giftReactions(recipe, neighbor.id);
-            if (reactions.length) any += 1;
-            for (const reaction of reactions) byReaction.set(reaction, (byReaction.get(reaction) ?? 0) + 1);
-          }
-          return [neighbor.id, { any, byReaction }];
-        }),
-      ),
+    () => countGifts(CUISINE_RECIPES, neighbors.map(({ id }) => id), giftReactions),
     [],
   );
   const listed = neighbors.filter((neighbor) => (counts.get(neighbor.id)?.any ?? 0) > 0);
   const selected = value.neighbor ? counts.get(value.neighbor) : undefined;
-  const title = t('cookingWorkbench.neighborFilter');
+  const title = t('handbook.neighborFilter');
   return (
     <>
       <div className="flex flex-wrap items-center gap-1" role="group" aria-label={title} data-neighbor-filter>
@@ -72,8 +61,8 @@ export function NeighborGiftFilterRow({
       </div>
       {selected && (
         <MultiChipGroup
-          title={t('cookingWorkbench.neighborReaction')}
-          options={GIFT_REACTIONS.map((id) => ({ id, count: selected.byReaction.get(id) ?? 0 }))}
+          title={t('handbook.neighborReaction')}
+          options={GIFT_REACTIONS.map((id) => ({ id, count: selected.byReaction[id] }))}
           selected={value.reactions}
           label={(id) => t(`handbook.${id}`)}
           onChange={(reactions) => onChange({ ...value, reactions })}

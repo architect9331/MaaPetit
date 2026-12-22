@@ -77,6 +77,8 @@ export const PAGE_VIEWS = [
   'cooking',
   'neighbor',
   'creature',
+  'furniture',
+  'clothing',
   'starsea',
   'assist',
   'album',

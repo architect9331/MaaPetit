@@ -195,7 +195,7 @@ describe('albumService lifecycle', () => {
   function sentParams() {
     const [, tasks] = mocks.maaService.startTasks.mock.calls[0] as unknown as [string, { pipeline_override: string }[]];
     const overrides = JSON.parse(tasks[0].pipeline_override);
-    return overrides[overrides.length - 1].MaaPetit_AlbumSync.custom_action_param;
+    return overrides[overrides.length - 1].MaaPetit_AlbumScanNext.custom_action_param;
   }
 
   it('counts unique known IDs by tab and handles a fully skipped scan without writing', async () => {
@@ -209,8 +209,8 @@ describe('albumService lifecycle', () => {
     mocks.waitForTaskResult.mockResolvedValueOnce('succeeded');
     mocks.apiGet.mockResolvedValue({ status: 'succeeded', lines: [], results: {}, skipped: { land: 1 } });
     await startAlbum();
-    expect(sentParams().creature_tabs).toEqual(['land']);
-    expect(sentParams().creature_counts).toEqual(readCreatureCounts());
+    expect(sentParams().tabs).toEqual(['land']);
+    expect(sentParams().known_counts).toEqual(readCreatureCounts());
     expect(readCreatureCounts()).toMatchObject({ fish: { owned: 0 }, land: { owned: 1 }, star: { owned: 0 } });
     expect(storage.getItem('maapetit-creature-owned-v1')).toBe(raw);
     expect(useAlbum.getState().lastPlan).toBeNull();
@@ -234,8 +234,8 @@ describe('albumService lifecycle', () => {
       expect(useAlbum.getState().pendingPlan).toBeNull();
       expect(useAlbum.getState().lastPlan?.totalRemoved).toBe(0);
     }
-    expect(sentParams().creature_tabs).toEqual(['fish']);
-    expect(sentParams().creature_counts).toBeUndefined();
+    expect(sentParams().tabs).toEqual(['fish']);
+    expect(sentParams().known_counts).toBeUndefined();
     expect(useAlbum.getState().lastPlan?.totalAdded).toBe(0);
   });
 
@@ -244,9 +244,18 @@ describe('albumService lifecycle', () => {
     mocks.waitForTaskResult.mockResolvedValueOnce('failed');
     mocks.apiGet.mockResolvedValue({ status: 'running', lines: ['OCR in progress'], results: {} });
     await startAlbum();
-    expect(sentParams().creature_counts).toBeUndefined();
+    expect(sentParams().known_counts).toBeUndefined();
     expect(useAlbum.getState().lines).toHaveLength(2);
     expect(mocks.toastError).toHaveBeenCalledOnce();
+  });
+
+  it('sends every tab of the chosen sections', async () => {
+    mocks.waitForTaskResult.mockResolvedValue('succeeded');
+    mocks.apiGet.mockResolvedValue({ status: 'succeeded', lines: [], results: { crop: { count: 0, names: [] } } });
+    useAlbum.setState({ sections: ['dishes', 'plant', 'creature'], creatureTabs: ['star', 'fish'] });
+    await startAlbum();
+    expect(sentParams().tabs).toEqual(['star', 'fish', 'crop', 'flower', 'dishes']);
+    expect(sentParams()).not.toHaveProperty('sections');
   });
 
   it('merges changed tabs only when another tab is skipped', async () => {

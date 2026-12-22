@@ -4,8 +4,9 @@
 - Inside the new package each layer imports only itself and the layer directly below;
   no layer imports ``wiring``.
 - The L1 adapter's construction module is imported only by ``wiring`` and is not
-  re-exported from the L1 package. L1's inputs borrowed from stable-edition action
-  modules are an explicit exception list.
+  re-exported from the L1 package.
+- The new package and its tests never reach the old cooking modules, not even through a
+  shared module, so those can be deleted as they are.
 - Wiring imports only construction interfaces: the layers, the host registration and
   parameter decoding, and resource loaders. It never reaches ``Runtime`` directly.
 - L2 to L4 never reach ``Runtime``; side services never import a behaviour layer.
@@ -26,10 +27,23 @@ LAYERS = ("l1", "l2", "l3", "l4")
 ADAPTER = "maapetit.agent.next.l1.runtime_adapter"
 RUNTIME = "maapetit.agent.daily.runtime"
 
-# Stable-edition action modules L1 borrows inputs from, with the reason. Growing this list needs one.
-L1_BORROWED_ACTIONS = {
-    "maapetit.agent.action.recipe_explore": "native_inventory_input: foreground retry for missed list input",
+# The stable edition's cooking modules, which the refactored tasks replace (``recipe_hint`` and
+# ``recipe_survey`` stay for the hint overlay until that is retired). ``cooking_vision`` and
+# ``recipe_hint_window`` are not among them: shops, crafting and the resident assist use them too.
+OLD_COOKING = {
+    "maapetit.agent.action.cooking",
+    "maapetit.agent.action.recipe_explore",
+    "maapetit.agent.action.recipe_hint",
+    "maapetit.agent.recipe_history",
+    "maapetit.agent.recipe_inventory",
+    "maapetit.agent.recipe_result",
+    "maapetit.agent.recipe_survey",
+    "maapetit.agent.recipe_vision",
 }
+# Tests of the new package, which stay when the old cooking modules and their own tests go.
+NEW_TESTS = ("cooking_stove_screens.py", "test_cooking_stove_replay.py", "test_cooking_inventory_scan.py",
+             "test_cooking_recipe_scan.py", "test_next_*.py", "test_cooking_*_next.py")
+OLD_TESTS = {"tests.test_cooking_vision", "tests.test_recipe_hint"}
 # What a wiring module may import besides the new package and the standard library.
 # Resources are loaded through ``l2.cooking_resources`` (once per process), not opened here.
 WIRING_ALLOWED = {
@@ -41,7 +55,8 @@ STDLIB = {"__future__", "dataclasses", "pathlib", "typing", "collections.abc"}
 
 
 def _parse(path: Path) -> tuple[ast.AST, str]:
-    package = ".".join(path.relative_to(ROOT / "src").with_suffix("").parts[:-1])
+    base = ROOT / "src" if path.is_relative_to(ROOT / "src") else ROOT
+    package = ".".join(path.relative_to(base).with_suffix("").parts[:-1])
     return ast.parse(path.read_text(encoding="utf-8")), package
 
 
@@ -80,6 +95,25 @@ def _targets(path: Path) -> set[str]:
     return names
 
 
+def _module_file(module: str) -> Path | None:
+    base = ROOT / "src" / Path(*module.split("."))
+    return next((path for path in (base.with_suffix(".py"), base / "__init__.py") if path.is_file()), None)
+
+
+def _reached(start: list[Path]) -> dict[str, str]:
+    """Every ``maapetit`` module the files import, directly or through others, with who imports it."""
+    seen: dict[str, str] = {}
+    queue = list(start)
+    while queue:
+        path = queue.pop()
+        for name in _targets(path):
+            if name in seen or not name.startswith("maapetit.") or not (target := _module_file(name)):
+                continue
+            seen[name] = str(path.relative_to(ROOT))
+            queue.append(target)
+    return seen
+
+
 def _part(module: str) -> str | None:
     parts = module.split(".")
     if parts[:3] == ["maapetit", "agent", "next"] and len(parts) > 3:
@@ -101,7 +135,7 @@ OPENERS = {"np.load", "numpy.load", "cv2.imread", "IngredientAtlas"}
 
 
 def _opens_pictures(tree: ast.AST) -> list[int]:
-    """Lines that open a picture file or build the stable atlas, which opens one."""
+    """Lines that open a picture file or build the ingredient atlas from one."""
     return sorted(node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call)
                   and (ast.unparse(node.func) in OPENERS or ast.unparse(node.func).endswith(".IngredientAtlas")))
 
@@ -211,11 +245,29 @@ class NextLayerImportTest(unittest.TestCase):
         self.assertNotIn("RuntimeOps", getattr(l1, "__all__", ()))
         self.assertNotIn(ADAPTER, _targets(NEXT / "l1" / "__init__.py"))
 
-    def test_l1_borrows_inputs_only_from_listed_action_modules(self):
-        borrowed: set[str] = set()
-        for path in (NEXT / "l1").rglob("*.py"):
-            borrowed |= {name for name in _imports(path) if name.startswith("maapetit.agent.action")}
-        self.assertLessEqual(borrowed, set(L1_BORROWED_ACTIONS))
+    def test_no_layer_imports_an_old_action_module(self):
+        problems = [f"{path.relative_to(ROOT)} imports {name}" for path in NEXT.rglob("*.py")
+                    for name in _imports(path) if name.startswith("maapetit.agent.action")]
+        self.assertEqual(problems, [])
+
+    def test_the_old_cooking_modules_can_be_deleted_as_they_are(self):
+        reached = _reached(sorted(NEXT.rglob("*.py")))
+        self.assertIn("maapetit.agent.cooking_vision", reached)  # the walk does follow imports
+        self.assertEqual({name: by for name, by in reached.items() if name in OLD_COOKING}, {})
+        # Nothing else in the program uses them either: only each other and the registration in main.
+        old = {_module_file(name) for name in OLD_COOKING}
+        others = {str(path.relative_to(ROOT)) for path in (ROOT / "src").rglob("*.py")
+                  if path not in old and path != AGENT / "main.py" and _targets(path) & OLD_COOKING}
+        self.assertEqual(others, set())
+
+    def test_the_new_tests_do_not_need_the_old_ones(self):
+        problems = []
+        for pattern in NEW_TESTS:
+            files = sorted((ROOT / "tests").glob(pattern))
+            self.assertTrue(files, pattern)
+            for path in files:
+                problems += [f"{path.name} imports {name}" for name in _targets(path) & (OLD_COOKING | OLD_TESTS)]
+        self.assertEqual(problems, [])
 
     def test_wiring_imports_only_construction_interfaces(self):
         problems = []

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -184,7 +185,7 @@ def report(message: str):
             stream.write(message + "\n")
 
 
-def release_notes(version: str, tag: str, sha: str) -> str:
+def release_notes(version: str, tag: str, sha: str, *, assets: Collection[str] = ()) -> str:
     changelog = ROOT / "CHANGELOG.md"
     if not changelog.is_file():
         return _require_str(
@@ -201,12 +202,22 @@ def release_notes(version: str, tag: str, sha: str) -> str:
         raise ValueError(f"CHANGELOG.md has no release notes for {version}")
     # Relative links in repository documentation need a commit URL on Releases.
     body = match[1].strip()
-    base = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}/blob/{sha}/"
+    repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}"
+    base = f"{repo}/blob/{sha}/"
     body = re.sub(r"(\]\()(docs/[^)]+)(\))", lambda m: m[1] + base + m[2] + m[3], body)
+    installer = f"MaaPetit-v{version}-win-x86_64-setup.exe"
+    windows = f"下载便携包 **`MaaPetit-v{version}-win-x86_64.zip`**，完整解压到独立文件夹运行。"
+    if installer in assets:
+        windows = f"推荐使用安装包 **`{installer}`**，默认支持后台静默更新。也可{windows}"
+    # macOS artifacts are attached separately after the Windows release goes public.
     download_notice = (
         "> [!IMPORTANT]\n"
-        f"> **下载指引**：推荐传统安装包 **`MaaPetit-v{version}-win-x86_64-setup.exe`**（向导安装，默认支持后台静默下载更新）；也可下载绿色便携包 **`MaaPetit-v{version}-win-x86_64.zip`**，完整解压到独立文件夹运行。\n"
-        f"> Apple Silicon Mac 下载 **`MaaPetit-v{version}-macos-aarch64.dmg`**，拖入应用程序目录；配置参见 [macOS 指南]({base}docs/zh-cn/manual/macos.md)。\n"
+        f"> **Windows** {windows}\n"
+        ">\n"
+        f"> **Apple Silicon Mac** 安装包单独上传。请在[本版附件]({repo}/releases/tag/{tag})中查找 `*-macos-aarch64.dmg`。"
+        "若未列出，本版暂未提供 Mac 安装包。"
+        f"下载后将 `MaaPetit.app` 拖入应用程序目录，配置见 [macOS 指南]({base}docs/zh-cn/manual/macos.md)。\n"
+        ">\n"
         "> 带 `*.patch.zip`、`*-update.json` 后缀的文件仅供软件内自动更新使用，**请勿手动下载直接解压**。\n\n"
     )
     return download_notice + body
@@ -745,7 +756,7 @@ def publish_release():
     card_path = ROOT / "artifacts" / f"MaaPetit-v{version}-release-card.png"
     if card_path.is_file():
         upload_assets[card_path.name] = digest(card_path)
-    body = release_notes(version, tag, sha)
+    body = release_notes(version, tag, sha, assets=upload_assets)
     ensure_tag(tag, sha)
     if release is None:
         release = api("releases", "POST", {

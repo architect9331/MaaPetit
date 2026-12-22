@@ -48,6 +48,8 @@ Arch:
 sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base-devel
 ```
 
+Packaging the portable Linux build requires `strip` from GNU `binutils`. Before generating the integrity manifest, `scripts/package_linux.py package` runs `strip --strip-debug` on the staged copies of `MaaPetit` and `maapetitd`. The original Cargo binaries retain their debug information for troubleshooting.
+
 Runtime dependencies and tools:
 
 - **Linux controller libraries**: PipeWire (`libpipewire-0.3`), `libei` (Gamescope input), and `dbus` (`xdg-desktop-portal` ScreenCast). For `Portal + UInput`, the current user also needs read/write access to `/dev/uinput`.

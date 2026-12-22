@@ -63,6 +63,8 @@ export function PhotoAlbumToolbar({
   onDismissExportResult,
 }: PhotoAlbumToolbarProps) {
   const { t } = useTranslation();
+  const showExportWarning =
+    lastExportResult && (lastExportResult.cancelled || lastExportResult.failed > 0);
 
   const dateOptions = useMemo(
     () => [
@@ -177,6 +179,7 @@ export function PhotoAlbumToolbar({
               type="button"
               className="mp-btn mp-btn-sm max-w-[200px]"
               onClick={onPickExportDir}
+              disabled={exporting}
               data-mp-tooltip={exportDir || t('photoAlbum.chooseExportDir')}
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-muted" />
@@ -210,7 +213,7 @@ export function PhotoAlbumToolbar({
                 {t('photoAlbum.exportingProgress', {
                   done: exportProgress.done,
                   total: exportProgress.total,
-                  file: exportProgress.currentName || '...',
+                  file: exportProgress.currentName || t('common.loading'),
                 })}
               </span>
               <span className="tabular-nums text-text-muted shrink-0">
@@ -235,25 +238,28 @@ export function PhotoAlbumToolbar({
       {!exporting && lastExportResult && (
         <div
           className={clsx(
-      'shrink-0 border-b px-[var(--mp-page-gutter)] py-2 flex flex-wrap items-center justify-between gap-2 text-body',
-            lastExportResult.failed > 0
+            'shrink-0 border-b px-[var(--mp-page-gutter)] py-2 flex flex-wrap items-center justify-between gap-2 text-body',
+            showExportWarning
               ? 'border-warning/35 bg-warning/10 text-text-primary'
               : 'border-success/30 bg-success/10 text-text-primary',
           )}
         >
           <div className="flex items-center gap-2 min-w-0">
-            {lastExportResult.failed > 0 ? (
+            {showExportWarning ? (
               <AlertCircle className="h-4 w-4 shrink-0 text-warning" />
             ) : (
               <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
             )}
             <span className="truncate">
-              {t('photoAlbum.exportSummaryBanner', {
-                exported: lastExportResult.exported,
-                skipped: lastExportResult.skipped,
-                failed: lastExportResult.failed,
-                size: formatByteSize(lastExportResult.totalBytes),
-              })}
+              {t(
+                lastExportResult.cancelled ? 'photoAlbum.exportCancelledToast' : 'photoAlbum.exportSummaryBanner',
+                {
+                  exported: lastExportResult.exported,
+                  skipped: lastExportResult.skipped,
+                  failed: lastExportResult.failed,
+                  size: formatByteSize(lastExportResult.totalBytes),
+                },
+              )}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">

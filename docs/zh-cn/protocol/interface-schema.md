@@ -237,8 +237,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AutoCookNext_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空，激活 `AutoCookNext_SelectedPortions`）、`plan`（按菜谱清单，激活 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`） |
 | `AutoCookNext_SelectedPortions` | 做菜份数 | `input` | `"0"` | 字段 `portions`（`pipeline_type: "int"`，`^(0\|[1-9][0-9]{0,2})$`），写入 `max_portions`：当前选中的菜一共做几份，0 表示做到食材用完；只在 `selected` 下出现 |
 | `AutoCookNext_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
-| `AutoCookNext_MaxStars` | 食材星级范围 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCookNext_Reserve` 里单独设了星级范围的食材按它自己的 |
-| `AutoCookNext_Reserve` | 保留数量 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，和页签交给智能体的 `reserve` 形状相同：`stars` 是这种食材只用的星级（1～3，不给时按 `max_stars`），`keep` 是每个星级至少留几个（0～999，缺的按 0），没有星级的食材只用 `"0"` 并且不设 `stars`；旧格式 `{"材料 id": 0～999}`（所有星级合计）仍能读；只在清单里指定了这种食材的槽位遵守 |
+| `AutoCookNext_MaxStars` | 默认可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCookNext_Reserve` 里设了 `stars` 的食材按它自己的 |
+| `AutoCookNext_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，和页签交给智能体的 `reserve` 形状相同：`stars` 是这种食材只用的星级（1～3，不给时按 `max_stars`），`keep` 是每个星级至少留几个（0～999，缺的按 0），没有星级的食材只用 `"0"` 并且不设 `stars`；旧格式 `{"材料 id": 0～999}`（所有星级合计）仍能读；只在清单里指定了这种食材的槽位遵守 |
 | `AutoCookNext_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `white`（仅白色）、`blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
 | `AutoCookNext_MaxBatch` | 每轮自动调至最大数量（5 份） | `switch` | `"Yes"` | `Yes`, `No` |
 | `AutoCookNext_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
@@ -413,6 +413,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TreeChopping_LineWalk` | 行走方式 | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | 游戏日照设置（日出 / 日落） | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | 自动拾取 | switch | Yes | `Yes`, `No` |
+| `TreeChopping_PickupOnMove` | 随手拾取 | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | 力气为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | 首列砍树方向 | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | 树阵与路线 | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |

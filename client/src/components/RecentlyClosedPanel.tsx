@@ -198,6 +198,14 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
     setShowClearConfirm(true);
   };
 
+  // 读屏名称会合并连续空白。重名时给每行都加位置，避免与自带位置后缀的流名称冲突。
+  const names = recentlyClosed.map(item => item.name.replace(/\s+/g, ' ').trim());
+  const showPositions = new Set(names).size < names.length;
+  const rows = recentlyClosed.map((item, index) => ({
+    item,
+    actionTarget: showPositions ? `${names[index]} (${index + 1}/${names.length})` : names[index],
+  }));
+
   const listBody = (
     <div className={clsx(isMobile ? 'overflow-y-auto' : 'max-h-80 overflow-y-auto')}>
       {recentlyClosed.length === 0 ? (
@@ -207,10 +215,15 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
             </div>
           ) : (
             <div className="py-1">
-              {recentlyClosed.map((item) => (
+              {rows.map(({ item, actionTarget }) => (
                 <div
                   key={item.id}
                   onClick={() => handleReopen(item.id)}
+                  onFocus={(e) => {
+                    if (e.target.matches(':focus-visible')) {
+                      e.currentTarget.scrollIntoView({ block: 'nearest' });
+                    }
+                  }}
                   className={clsx(
                     'group px-4 py-2.5 cursor-pointer',
                     'hover:bg-bg-hover transition-colors',
@@ -228,23 +241,27 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                         'flex items-center gap-1 transition-opacity shrink-0',
                         isMobile
                           ? 'opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 [@media(any-hover:none)]:opacity-100',
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-focus-within:transition-none [@media(any-hover:none)]:opacity-100',
                       )}
                     >
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleReopen(item.id);
                         }}
                         className="p-1 rounded-lg hover:bg-bg-hover text-accent transition-colors"
-                        data-mp-tooltip="" aria-label={t('recentlyClosed.reopen')}
+                        data-mp-tooltip=""
+                        aria-label={`${t('recentlyClosed.reopen')} · ${actionTarget}`}
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                       </button>
                       <button
+                        type="button"
                         onClick={(e) => handleRemove(e, item.id)}
                         className="p-1 rounded-lg hover:bg-error/10 text-text-muted hover:text-error transition-colors"
-                        data-mp-tooltip="" aria-label={t('recentlyClosed.remove')}
+                        data-mp-tooltip=""
+                        aria-label={`${t('recentlyClosed.remove')} · ${actionTarget}`}
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>

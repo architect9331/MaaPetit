@@ -9,7 +9,8 @@ const host = vi.hoisted(() => ({
 // The service listens for the global 停止任务 event on the document; Node has none.
 vi.stubGlobal('document', new EventTarget());
 
-vi.mock('@/utils/paths', () => ({ isTauri: () => true, isWindowsOS: () => true }));
+// Any desktop system: Linux and macOS clients scan and cook too.
+vi.mock('@/utils/paths', () => ({ isTauri: () => true, isWindowsOS: () => false }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/services/cuisineCollectedSync', () => ({
   syncCollectedIngredients: () => (host.sync ? host.sync() : Promise.resolve(true)),

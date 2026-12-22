@@ -95,6 +95,7 @@ vi.mock('@/services/credentialService', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { loadWebUILayout } from '../src/services/appearanceStorage';
 import {
+  commitPairedChannel,
   flushPendingConfig,
   flushSaveConfigAsync,
   hasPendingConfigSave,
@@ -1108,6 +1109,94 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(h.saved).toHaveLength(2);
     expect((h.saved[0].config.settings as Record<string, unknown>).theme).toBe('light');
     expect((h.saved[1].config.settings as Record<string, unknown>).language).toBe('ja-JP');
+  });
+
+  const original = { type: 'qqBot' as const, id: 'qq', appId: '123', appSecret: 'old', userOpenid: 'original' };
+  const paired = { ...original, appSecret: 'fixture', userOpenid: 'new' };
+
+  async function prepareChannel(desktop: boolean) {
+    setTauriEnv(desktop);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    store.addExternalNotificationConfig(original);
+    await flushSaveConfigAsync();
+    return store;
+  }
+
+  it.each([true, false])('keeps the previous recipient until the host accepts the new one (desktop=%s)', async desktop => {
+    const store = await prepareChannel(desktop);
+    const pending = Promise.withResolvers<boolean>();
+    const uploads: unknown[] = [];
+    h.saveImpl = async (_, config) => {
+      uploads.push((config.settings as MxuConfig['settings']).externalNotification?.configs[0]);
+      return uploads.length === 1 ? pending.promise : true;
+    };
+    const save = commitPairedChannel(original, paired, () => true);
+    expect(uploads).toEqual([expect.objectContaining(paired)]);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+    store.setFishingOverlay({ antiCapture: false });
+    const flush = flushSaveConfigAsync();
+    pending.resolve(false);
+    expect(await save).toBe(false);
+    await flush;
+    expect(uploads[1]).toMatchObject(original);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+    expect(await commitPairedChannel(original, paired, () => true)).toBe(true);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(paired);
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it('requires a host receipt even when re-pairing the same recipient', async () => {
+    await prepareChannel(true);
+    h.saveImpl = vi.fn(async () => false);
+    expect(await commitPairedChannel(original, { ...original }, () => true)).toBe(false);
+    expect(h.saveImpl).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+  });
+
+  it('reloads the winning host snapshot when a stale pairing is rejected', async () => {
+    await prepareChannel(true);
+    const config = makeConfig();
+    config.settings.externalNotification = {
+      ...useAppStore.getState().externalNotification,
+      configs: [{ ...original, userOpenid: 'other' }],
+    };
+    h.loadImpl = async () => ({ config: { ...config }, lockedSecrets: [] });
+    h.saveImpl = async () => ({ ok: false, errorKind: 'staleDegradedView' });
+    expect(await commitPairedChannel(original, paired, () => true)).toBe(false);
+    expect(useAppStore.getState().externalNotification.configs[0]).toMatchObject({ userOpenid: 'other' });
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it('flushes an edit that superseded a pairing commit without overwriting the edit', async () => {
+    const store = await prepareChannel(true);
+    const pending = Promise.withResolvers<boolean>();
+    h.saveImpl = () => pending.promise;
+    const save = commitPairedChannel(original, paired, () => true);
+    const edited = { ...original, enabled: false };
+    store.updateExternalNotificationConfig(original.id, edited);
+    h.saveImpl = null;
+    pending.resolve(true);
+    expect(await save).toBe(false);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(edited);
+    expect(h.saved.at(-1)?.config.settings).toMatchObject({ externalNotification: { configs: [edited] } });
+  });
+
+  it('drops a cancelled pairing queued behind another save', async () => {
+    const store = await prepareChannel(false);
+    const pending = Promise.withResolvers<boolean>();
+    h.saveImpl = vi.fn(() => pending.promise);
+    store.updateExternalNotificationConfig(original.id, { ...original, enabled: false });
+    const flush = flushSaveConfigAsync();
+    let active = true;
+    const draft = useAppStore.getState().externalNotification.configs[0];
+    const save = commitPairedChannel(draft, paired, () => active);
+    active = false;
+    pending.resolve(true);
+    await flush;
+    expect(await save).toBe(false);
+    expect(h.saveImpl).toHaveBeenCalledTimes(1);
   });
 
   it('waits for an already in-flight debounced save before flushSaveConfigAsync or credential updates proceed', async () => {

@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import i18n from '@/i18n';
+import { getSelectedFishingAccountKey, rememberSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import * as core from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import {
   sendQqStats,
-  resolveQqStatsAccount,
   resolveQqStatsScope,
   selectQqStatsInstance,
   selectQqStatsSessions,
@@ -152,25 +153,10 @@ describe('Bot fishing report session selection', () => {
     expect(selected.map((entry) => entry.id)).toEqual(['current', 'stale', 'finished']);
   });
 
-  it('single-account mode explicitly targets default even with a cached UID', () => {
-    expect(resolveQqStatsAccount(false, 'CN:102337275')).toBe('default');
-  });
-
-  it('prefers the detected account, then an explicit non-default selection, and never guesses when missing', () => {
-    expect(resolveQqStatsAccount(true, 'CN:102337275', 'CN:102337276')).toBe('CN:102337275');
-    expect(resolveQqStatsAccount(true, null, 'CN:102337276')).toBe('CN:102337276');
-    expect(resolveQqStatsAccount(true, '   ', 'CN:102337276')).toBe('CN:102337276');
-    expect(resolveQqStatsAccount(true, null, 'default')).toBeNull();
-    expect(resolveQqStatsAccount(true, null)).toBeNull();
-    expect(resolveQqStatsAccount(true, '   ')).toBeNull();
-    expect(resolveQqStatsAccount(false, 'CN:102337275', 'CN:102337276')).toBe('default');
-  });
-
   it('freezes the game day at query time across the 06:00 reset', () => {
     const beforeReset = resolveQqStatsScope(
       'summary',
       false,
-      'CN:102337275',
       undefined,
       undefined,
       Date.parse('2026-12-17T05:59:00+08:00'),
@@ -178,14 +164,12 @@ describe('Bot fishing report session selection', () => {
     const afterReset = resolveQqStatsScope(
       'summary',
       false,
-      'CN:102337275',
       undefined,
       undefined,
       Date.parse('2026-12-17T06:01:00+08:00'),
     );
     expect(beforeReset?.gameDay).toBe('2026-12-16');
     expect(afterReset?.gameDay).toBe('2026-12-17');
-    expect(beforeReset?.accountKey).toBe('default');
   });
 
   it('progress follows the running instance even when another tab is foregrounded', () => {
@@ -209,11 +193,111 @@ describe('Bot fishing report session selection', () => {
     expect(statsContainsAccount(response, 'CN:102337275')).toBe(false);
     expect(statsContainsAccount(stats, 'default')).toBe(false);
   });
+});
 
-  it('refuses to create a scope when multi-account mode cannot identify the account', () => {
-    expect(
-      resolveQqStatsScope('summary', true, null, undefined, undefined, Date.parse('2026-12-17T12:00:00+08:00')),
-    ).toBeNull();
+describe('Bot account resolution', () => {
+  const invoke = vi.mocked(core.invoke);
+  const accountKey = 'CN:100000001';
+  const unique = { accountKey, source: 'unique', staleSelection: false, hadLedger: true };
+  const ledger = {
+    selected_key: accountKey,
+    accounts: [{ key: accountKey }],
+    multi_account_enabled: true,
+    stats: { ...stats.stats, account_key: accountKey },
+  };
+
+  beforeEach(() => {
+    const state = useAppStore.getState();
+    vi.spyOn(useAppStore, 'getState').mockReturnValue({
+      ...state,
+      multiAccountStats: true,
+      activeInstanceId: 'active',
+      instances: [{ ...state.instances[0], id: 'active', isRunning: true, activeRunId: 'run-current' }],
+      instancePendingTaskIds: { active: [7] },
+    });
+    rememberSelectedFishingAccountKey(null);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-18T05:59:59+08:00'));
+  });
+
+  afterEach(() => {
+    rememberSelectedFishingAccountKey(null);
+    vi.useRealTimers();
+    invoke.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['progress', 'summary'] as const)('uses the sole UID for %s without persisting it', async kind => {
+    invoke.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date('2026-12-18T06:00:01+08:00'));
+      useAppStore.getState().instancePendingTaskIds.active[0] = 99;
+      return unique;
+    }).mockResolvedValueOnce(ledger);
+    await sendQqStats(kind, 'single');
+    expect(invoke).toHaveBeenNthCalledWith(1, 'resolve_bot_stats_account', { selectedAccountKey: null });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'get_fishing_stats_readonly', { accountKey, botAccount: unique });
+    expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', expect.objectContaining({
+      requestId: 'single', markdown: expect.any(String),
+    }));
+    expect(getSelectedFishingAccountKey()).toBeNull();
+  });
+
+  it.each([null, 'CN:100000003'])('clears only the stale selection, preserving a later choice %s', async next => {
+    rememberSelectedFishingAccountKey('CN:100000002');
+    invoke.mockImplementationOnce(async () => {
+      if (next) rememberSelectedFishingAccountKey(next);
+      return { ...unique, staleSelection: true };
+    }).mockResolvedValueOnce(ledger);
+    await sendQqStats('summary', 'recover');
+    expect(invoke).toHaveBeenNthCalledWith(1, 'resolve_bot_stats_account', { selectedAccountKey: 'CN:100000002' });
+    expect(getSelectedFishingAccountKey()).toBe(next);
+    expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', expect.objectContaining({ markdown: expect.any(String) }));
+  });
+
+  it.each([
+    ['missing', 'notification.botStatsAccountUnknown'],
+    ['multiple', 'notification.botStatsMultipleAccounts'],
+  ] as const)('explains %s without reading a ledger', async (source, message) => {
+    rememberSelectedFishingAccountKey('CN:100000002');
+    invoke.mockResolvedValueOnce({ accountKey: null, source, staleSelection: true, hadLedger: false });
+    await sendQqStats('summary', 'unknown');
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', { requestId: 'unknown', plain: i18n.t(message) });
+    expect(getSelectedFishingAccountKey()).toBeNull();
+  });
+
+  it.each([{ accounts: [] }, { selected_key: 'default' }, { multi_account_enabled: false }])(
+    'stops on a changed ledger or mode %o', async changed => {
+      invoke.mockResolvedValueOnce(unique).mockResolvedValueOnce({ ...ledger, ...changed });
+      await sendQqStats('summary', 'changed');
+      expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', {
+        requestId: 'changed', plain: i18n.t('notification.botStatsScopeChanged'),
+      });
+    },
+  );
+
+  it('rejects a default ledger when multi-account mode is enabled during the read', async () => {
+    const state = useAppStore.getState();
+    state.multiAccountStats = false;
+    invoke.mockResolvedValueOnce({ accountKey: 'default', source: 'default', staleSelection: false, hadLedger: true })
+      .mockImplementationOnce(async () => {
+        state.multiAccountStats = true;
+        return { ...stats, multi_account_enabled: false, accounts: [{ key: 'default' }] };
+      });
+    await sendQqStats('summary', 'changed-mode');
+    expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', {
+      requestId: 'changed-mode', plain: i18n.t('notification.botStatsScopeChanged'),
+    });
+  });
+
+  it('reports a failed scan without discarding the selection', async () => {
+    rememberSelectedFishingAccountKey(accountKey);
+    invoke.mockRejectedValueOnce(new Error('unreadable'));
+    await sendQqStats('summary', 'failed');
+    expect(invoke).toHaveBeenLastCalledWith('qq_stats_reply', {
+      requestId: 'failed', plain: i18n.t('notification.botStatsReadFailed'),
+    });
+    expect(getSelectedFishingAccountKey()).toBe(accountKey);
   });
 });
 
@@ -222,21 +306,22 @@ it('escapes Markdown only in the QQ stats reply after filtering the stop reason'
   const app = vi.spyOn(useAppStore, 'getState').mockReturnValue({ ...state, multiAccountStats: false });
   const invoke = vi.mocked(core.invoke);
   const finished = { ...session('one', 'completed', 'run'), stop_reason: '*stop* [A] https://example.org/private' };
-  invoke.mockResolvedValueOnce({
-    ...stats, stats: { ...stats.stats, days: { '2026-12-17': { sessions: [finished] } } },
+  const botAccount = { accountKey: 'default', source: 'default', staleSelection: false, hadLedger: true };
+  invoke.mockResolvedValueOnce(botAccount).mockResolvedValueOnce({
+    ...stats, multi_account_enabled: false, accounts: [{ key: 'default' }], stats: { ...stats.stats, days: { '2026-12-17': { sessions: [finished] } } },
   }).mockResolvedValueOnce(undefined);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-17T12:00:00+08:00'));
   try {
     await sendQqStats('summary', 'stats-query');
-    expect(invoke).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenNthCalledWith(1, 'get_fishing_stats_readonly', { accountKey: 'default' });
-    expect(invoke).toHaveBeenNthCalledWith(2, 'qq_stats_reply', {
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(invoke).toHaveBeenNthCalledWith(2, 'get_fishing_stats_readonly', { accountKey: 'default', botAccount });
+    expect(invoke).toHaveBeenNthCalledWith(3, 'qq_stats_reply', {
       requestId: 'stats-query',
       plain: expect.stringContaining('*stop* [A]'),
       markdown: expect.stringContaining('\\*stop\\* \\[A\\]'),
     });
-    expect(JSON.stringify(invoke.mock.calls[1])).not.toMatch(/example|private/);
+    expect(JSON.stringify(invoke.mock.calls[2])).not.toMatch(/example|private/);
   } finally {
     vi.useRealTimers();
     invoke.mockReset();

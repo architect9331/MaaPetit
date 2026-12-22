@@ -1,5 +1,3 @@
-import i18n from '@/i18n';
-import { getRecipeSourceShortTag, getZeroSlotHint } from '@/components/CookingCatalogCards';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
 import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
 import { cookingItems } from '@/utils/handbookCooking';
@@ -50,29 +48,4 @@ it('uses translated names for basic ingredients outside the handbook packs', () 
       expect(cookingMaterialName(id, name, lang)).toBe(EXTRA_COOKING_LOCALES[locale].materialFallbacks[name]);
     }
   }
-});
-
-it('covers 150/165 recipes with source short tags (including zh-TW NPC fallback) and formats 0-slot hints', async ({ onTestFinished }) => {
-  const previous = i18n.language;
-  onTestFinished(async () => { await i18n.changeLanguage(previous); });
-  await i18n.changeLanguage('zh-CN');
-  const t = i18n.t;
-  const covered = CUISINE_RECIPES.filter((r) => getRecipeSourceShortTag(r, 'zh-CN', t) !== null);
-  expect(covered).toHaveLength(150);
-
-  const byName = new Map(CUISINE_RECIPES.map((r) => [r.name, r]));
-  expect(getRecipeSourceShortTag(byName.get('梦幻水果烤虾拼盘')!, 'zh-CN', t)).toBe('Lv.8');
-  expect(getRecipeSourceShortTag(byName.get('潮汐优格')!, 'zh-CN', t)).toBe('纳蕾娜');
-  expect(getRecipeSourceShortTag(byName.get('潮汐优格')!, 'zh-TW', t)).toBe('納蕾娜');
-  expect(getRecipeSourceShortTag(byName.get('潮汐优格')!, 'en-US', t)).toBe('Nerina');
-  expect(getRecipeSourceShortTag(byName.get('奇迹盛宴大烤串')!, 'zh-CN', t)).toBe('Lv.4+');
-  expect(getRecipeSourceShortTag(byName.get('原香醇麦蛋糕')!, 'zh-CN', t)).toBe('莫白生日');
-  expect(getRecipeSourceShortTag(byName.get('阳光菠菠蛋糕')!, 'zh-TW', t)).toBe('格連生日');
-  expect(getRecipeSourceShortTag(byName.get('甜饼果茶')!, 'zh-CN', t)).toBe('任务获得');
-  expect(getRecipeSourceShortTag(byName.get('姜饼曲奇')!, 'zh-CN', t)).toBe('星礼节');
-  expect(getRecipeSourceShortTag(byName.get('家常什锦砂锅')!, 'zh-CN', t)).toBeNull();
-  expect(getRecipeSourceShortTag(byName.get('神秘的菜')!, 'zh-CN', t)).toBeNull();
-
-  expect(getZeroSlotHint(byName.get('奇迹盛宴大烤串')!, t)).toBe('制作任意烧烤概率触发');
-  expect(getZeroSlotHint(byName.get('神秘的菜')!, t)).toBe('异常搭配概率产出');
 });

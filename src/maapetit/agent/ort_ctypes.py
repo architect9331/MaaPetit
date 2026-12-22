@@ -464,7 +464,10 @@ class OrtCtypesSession:
                 if adapter not in _dxgi_hardware_adapters():
                     _LOG.warning("DirectML 绑定期间设备列表已变化，无法确认 GPU %d 的名称", index)
                     adapter = None
-            self._device_label = f"DirectML GPU {index}" + (f" - {adapter.name}" if adapter else "")
+            self._device_label = f"DirectML GPU {index}"
+            if adapter is not None:
+                prefix = "虚拟/间接显示 · " if adapter.indirect_display else ""
+                self._device_label += f" - {prefix}{adapter.name}"
         elif self.backend_device == "cpu" and dml_devices:
             _LOG.warning("DirectML 初始化失败（%s，候选 GPU %s），回退 CPU", model_id, dml_devices)
         with _DML_LOCK:
@@ -976,6 +979,7 @@ class _Adapter:
     index: int
     name: str
     id: str | None
+    indirect_display: bool = False
 
 
 def _matching_indices(adapters: list[_Adapter], identity: str) -> list[int]:
@@ -1003,6 +1007,51 @@ def _adapter_id(desc) -> str | None:
         # Keep the adapter available for automatic selection without logging its PnP path.
         _LOG.debug("读取 DirectML 适配器指纹失败: %s", type(exc).__name__)
         return None
+
+
+def _indirect_display_driver(luid: int) -> str | None:
+    """Match directml.rs. An empty string means a confirmed display with no driver name."""
+    class OpenAdapter(ctypes.Structure):
+        _fields_ = [("luid", ctypes.c_uint32 * 2), ("handle", ctypes.c_uint32)]
+
+    class QueryAdapterInfo(ctypes.Structure):
+        _fields_ = [
+            ("handle", ctypes.c_uint32), ("type", ctypes.c_uint32),
+            ("data", ctypes.c_void_p), ("size", ctypes.c_uint32),
+        ]
+
+    # D3DKMT_ADAPTERTYPE bitfields. Query the display side, since DXGI can
+    # repeat the backing GPU's description for several indirect displays.
+    render_supported = 1 << 0
+    indirect_display_device = 1 << 6
+    adapter_type = 15  # KMTQAITYPE_ADAPTERTYPE
+    driver_description = 65  # KMTQAITYPE_DRIVER_DESCRIPTION
+    adapter = OpenAdapter()
+    adapter.luid[:] = luid & 0xffffffff, luid >> 32
+    driver: str | None = None
+    try:
+        gdi = ctypes.windll.gdi32
+        # These calls return signed NTSTATUS. Match windows-rs NTSTATUS::is_ok.
+        if gdi.D3DKMTOpenAdapterFromLuid(ctypes.byref(adapter)) < 0:
+            return None
+        try:
+            flags = ctypes.c_uint32()
+            query = QueryAdapterInfo(adapter.handle, adapter_type, ctypes.addressof(flags), ctypes.sizeof(flags))
+            if gdi.D3DKMTQueryAdapterInfo(ctypes.byref(query)) < 0:
+                return None
+            if not flags.value & indirect_display_device or flags.value & render_supported:
+                return None
+            # The optional name lookup must not undo the confirmed classification.
+            driver = ""
+            name = ctypes.create_unicode_buffer(4096)  # D3DKMT_DRIVER_DESCRIPTION (WDDM 2.6+)
+            query = QueryAdapterInfo(adapter.handle, driver_description, ctypes.addressof(name), ctypes.sizeof(name))
+            if gdi.D3DKMTQueryAdapterInfo(ctypes.byref(query)) >= 0:
+                driver = str(name.value)
+        finally:
+            gdi.D3DKMTCloseAdapter(ctypes.byref(ctypes.c_uint32(adapter.handle)))
+    except (AttributeError, ctypes.ArgumentError, OSError, ValueError) as exc:
+        _LOG.debug("读取 DirectML 显示设备信息失败: %s", type(exc).__name__)
+    return driver
 
 
 def _dxgi_hardware_adapters() -> list[_Adapter]:
@@ -1064,7 +1113,8 @@ def _dxgi_hardware_adapters() -> list[_Adapter]:
                 if get_desc1(adapter, ctypes.byref(desc)) == 0:
                     is_software = (int(desc.Flags) & 0x2) != 0 or "Basic Render" in desc.Description
                     if not is_software:
-                        out.append(_Adapter(idx, desc.Description, _adapter_id(desc)))
+                        driver = _indirect_display_driver(desc.AdapterLuid)
+                        out.append(_Adapter(idx, driver or desc.Description, _adapter_id(desc), driver is not None))
             except Exception:
                 pass
             finally:
@@ -1089,7 +1139,7 @@ def _dxgi_hardware_adapters() -> list[_Adapter]:
 
 
 def _dml_device_candidates(adapters: list[_Adapter] | None = None) -> list[int]:
-    """设备优先级：显式指定的 → DXGI 枚举到的硬件设备（默认 0 号优先）；仅当枚举为空时回退 0..3。"""
+    """环境变量优先，确认无渲染能力的间接显示设备最后尝试。组内保留 DXGI 顺序和编号。"""
     raw = os.environ.get("MAAPETIT_DML_DEVICE", "").strip()
     out: list[int] = []
     try:
@@ -1099,7 +1149,7 @@ def _dml_device_candidates(adapters: list[_Adapter] | None = None) -> list[int]:
         pass
     if adapters is None:
         adapters = _dxgi_hardware_adapters()
-    hw = [adapter.index for adapter in adapters]
+    hw = [adapter.index for adapter in sorted(adapters, key=lambda a: a.indirect_display)]
     for d in (hw if hw else (0, 1, 2, 3)):
         if d not in out:
             out.append(d)

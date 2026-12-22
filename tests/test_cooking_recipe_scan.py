@@ -508,6 +508,9 @@ class CatalogOps:
     def native_wheel(self, x, y, *, delta, basis=None):
         return self._send("native_wheel", (x, y), basis)
 
+    def wheel(self, x, y, *, dy, ticks, basis=None):
+        return self._send("wheel", (x, y), basis)
+
     def click(self, x, y, *, post_delay=0.45, basis=None):
         return self._send("click", (x, y), basis)
 
@@ -532,11 +535,11 @@ class CatalogScrollTest(unittest.TestCase):
     def test_a_list_short_of_its_end_that_does_not_move_is_not_the_end(self):
         for state in Sent:
             with self.subTest(state=state):
-                ops = CatalogOps(drag=state, native_wheel=state)
+                ops = CatalogOps(drag=state, native_wheel=state, wheel=state)
                 with self.assertRaises(DetectionFailed):
                     self.scroll(ops, (300, 360), [False, False])
                 with self.assertRaises(DetectionFailed):
-                    self.scroll(CatalogOps(drag=state, native_wheel=state), (300, 360), [False, False], upward=True)
+                    self.scroll(CatalogOps(drag=state, native_wheel=state, wheel=state), (300, 360), [False, False], upward=True)
 
     def test_the_thumb_at_the_end_is_the_end(self):
         ops = CatalogOps()

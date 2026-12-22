@@ -31,15 +31,15 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from maapetit.agent.action.recipe_hint import recipe_key
 from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK, CookStartButton, HighQualityWarningHit
 from maapetit.agent.game_view import panel_x
 from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import BasicOps, Command, Observation, Sent
 from maapetit.agent.task_control import TaskStopped
-from maapetit.agent.recipe_vision import minus_centers
 
+from .cooking_cards import recipe_key
 from .cooking_catalog import DishAtlas, DishGuess
+from .cooking_ingredients import minus_centers
 from .cooking_inventory import EXPLORE_LIST, FREE_LIST, CookingInventoryVision, DetectionFailed
 from .cooking_picker import IngredientPicker, ListCell, SlotIcon, aim
 from .cooking_stove import VK_ESCAPE, CookingStoveVision

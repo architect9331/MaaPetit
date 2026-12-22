@@ -30,7 +30,7 @@ from maapetit.agent.creature_catalog import (
 )
 from maapetit.agent.client_events import CatchTiming, emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
-from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.file_io import write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
 from maapetit.agent.stats_accounts import (
     ResidentAccountResolver,
@@ -42,7 +42,7 @@ from maapetit.agent.stats_accounts import (
 )
 from maapetit.agent.img_types import Frame
 from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path
+from maapetit.agent.stats_ledger import has_legacy_default_marker, ledger_lock, ledger_path, read_ledger_for_update
 from maapetit.agent.stats_sessions import SessionProgress, next_revision, reconcile_running_sessions, run_plan_id
 from maapetit.paths import app_root
 
@@ -291,6 +291,12 @@ def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
         else:
             entry.pop("last_catch", None)
 
+        clean_app_version = fishing_stats._sanitize_app_version(entry.get("app_version"))
+        if clean_app_version is not None:
+            entry["app_version"] = clean_app_version
+        else:
+            entry.pop("app_version", None)
+
         for sname, qty in species_map.items():
             merged_species[sname] = merged_species.get(sname, 0) + qty
         for sname, qty in radiant_map.items():
@@ -412,23 +418,18 @@ def _recompute_kind_totals(days: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return totals
 
 
-def _ensure_ledger_shape(doc: Any, account_key: str) -> dict[str, Any]:
-    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+def _load_harvest_ledger(path: Path, account_key: str) -> dict[str, Any]:
+    doc = read_ledger_for_update(path, "harvest_stats", SCHEMA_VERSION)
+    if doc is None:
         return _blank_ledger(account_key)
     doc["account_key"] = account_key
-    kinds = doc.get("kinds")
-    if not isinstance(kinds, dict):
-        kinds = {}
-        doc["kinds"] = kinds
+    kinds = doc["kinds"]
     for kind in VALID_KINDS:
         kdoc = kinds.get(kind)
-        if not isinstance(kdoc, dict):
+        if kdoc is None:
             kinds[kind] = _blank_kind_ledger()
-        else:
-            if not isinstance(kdoc.get("days"), dict):
-                kdoc["days"] = {}
-            if not isinstance(kdoc.get("totals"), dict):
-                kdoc["totals"] = _empty_kind_totals()
+        elif not isinstance(kdoc.get("totals"), dict):
+            kdoc["totals"] = _empty_kind_totals()
     return doc
 
 
@@ -487,13 +488,15 @@ def _migrate_legacy_default_locked(
     # Only auto-migrate when there are no other CN accounts yet (or only this target exists).
     if any(p.resolve() != target_path.resolve() for p in existing_cn):
         return False
-    legacy_doc = read_json(default_path, default=None)
-    if not isinstance(legacy_doc, dict) or legacy_doc.get("schema_version") != SCHEMA_VERSION:
+    try:
+        legacy_doc = read_ledger_for_update(default_path, "harvest_stats", SCHEMA_VERSION)
+    except (OSError, ValueError):
+        # Defer migration without blocking writes to an independent, healthy account.
         return False
-    legacy_kinds = legacy_doc.get("kinds")
-    if not isinstance(legacy_kinds, dict):
+    if legacy_doc is None:
         return False
-    target_doc = _ensure_ledger_shape(read_json(target_path, default=None), normalized)
+    legacy_kinds = legacy_doc["kinds"]
+    target_doc = _load_harvest_ledger(target_path, normalized)
     for kind in VALID_KINDS:
         src_k = legacy_kinds.get(kind)
         if isinstance(src_k, dict):
@@ -546,6 +549,7 @@ def upsert_harvest_session(
     hourly: Mapping[str, Any] | None = None,
     last_catch: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
+    app_version: str | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -601,11 +605,14 @@ def upsert_harvest_session(
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
+    clean_app_version = fishing_stats._sanitize_app_version(app_version)
+    if clean_app_version is not None:
+        entry["app_version"] = clean_app_version
 
     with ledger_lock(harvest_stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
             _migrate_legacy_default_locked(root, normalized_account_key, now_iso)
-        doc = _ensure_ledger_shape(read_json(path, default=None), normalized_account_key)
+        doc = _load_harvest_ledger(path, normalized_account_key)
         kind_doc = doc["kinds"][kind]
         days = kind_doc["days"]
         day_doc = days.get(day_key)
@@ -619,6 +626,10 @@ def upsert_harvest_session(
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
                 entry["revision"] = max(entry["revision"], next_revision(existing))
+                if "app_version" not in entry:
+                    existing_ver = fishing_stats._sanitize_app_version(existing.get("app_version"))
+                    if existing_ver is not None:
+                        entry["app_version"] = existing_ver
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -754,6 +765,7 @@ class HarvestSessionTracker(SessionProgress):
         *,
         mode: str = "assist",
         meta: Mapping[str, Any] | None = None,
+        app_version: str | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -766,6 +778,7 @@ class HarvestSessionTracker(SessionProgress):
         self.mode: str = str(mode or "assist")[:32]
         self._run_id = run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
+        self.app_version: str | None = fishing_stats.resolve_session_app_version(app_version)
         self.root = root
         self.account_key = (
             normalize_account_key(account_key)
@@ -1023,6 +1036,7 @@ class HarvestSessionTracker(SessionProgress):
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta={"maa_run_id": self._run_id, **details},
+            app_version=self.app_version,
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,
