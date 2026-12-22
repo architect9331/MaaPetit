@@ -224,15 +224,15 @@ def test_scan_wont_scroll_away_from_residual_selection():
 def test_prices_keep_order_and_duplicates_in_one_ocr_call():
     crops = [np.zeros((22, w, 3), np.uint8) for w in (38, 27, 27)]
     with (
-        patch("maapetit.agent.glenn_food.recognize_line", return_value=[("200 56 56", 0.99)]) as line,
+        patch("maapetit.agent.glenn_food.recognize_line", return_value=[("200.56.56", 0.99)]) as line,
         patch("maapetit.agent.glenn_food.read_number") as single,
     ):
         assert read_price_row(Mock(), crops) == [200, 56, 56]
-        assert line.call_args.args[1].shape == (22, 92, 3)
+        assert line.call_args.args[1].shape == (22, 116, 3)
         single.assert_not_called()
 
 
-@pytest.mark.parametrize("hit", [("5658", 1), ("56 58", 0.8), ("56 5B", 1), ("56 0", 1)])
+@pytest.mark.parametrize("hit", [("5658", 1), ("56.58", 0.8), ("56.5B", 1), ("56.0", 1), ("56..58", 1)])
 def test_uncertain_row_reads_each_price_from_its_own_crop(hit):
     crops = [np.zeros((22, 27, 3), np.uint8)] * 2
     with (

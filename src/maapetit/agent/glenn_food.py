@@ -90,10 +90,14 @@ def read_price(rt: ShopView, patch: Frame) -> int:
 
 
 def read_price_row(rt: ShopView, patches: list[Frame]) -> list[int]:
-    # The margins around each crop become spaces. Never infer missing separators.
     if len(patches) > 1:
-        for text, score in recognize_line(rt.context, np.hstack(patches)):
-            parts = text.split()
+        # OCR often merges repeated single digits across whitespace. Draw one
+        # explicit boundary per pair and reject any missing or extra separators.
+        dot = np.full_like(patches[0][:, :12], patches[0][0, 0])
+        cv2.putText(dot, ".", (0, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (60, 65, 71), 1, cv2.LINE_AA)
+        line = np.hstack([piece for patch in patches for piece in (patch, dot)][:-1])
+        for text, score in recognize_line(rt.context, line):
+            parts = [part.strip() for part in text.split(".")]
             if score >= 0.98 and len(parts) == len(patches) and all(re.fullmatch(r"[1-9][0-9]*", p) for p in parts):
                 return [int(p) for p in parts]
     return [read_price(rt, patch) for patch in patches]
