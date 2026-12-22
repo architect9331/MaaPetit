@@ -635,21 +635,34 @@ def pick_servings(
     return prices
 
 
-def fast_label(rt: ShopView, frame: Frame, names: dict[str, str]) -> tuple[str, int] | None:
-    # A wrapped title reaches above the single-line band. Never match just
-    # its second line to a shorter recipe.
-    if np.any(frame[207:216, 610:850, 2] < 150):
-        return None
+def title_line(frame: Frame) -> Frame | None:
+    if not np.any(frame[207:216, 610:850, 2] < 150):
+        return frame[211:243, 578:877].copy()
+    # Wrapped titles use two smaller lines. Join both in reading order; a
+    # fragment by itself could identify a different, shorter recipe.
+    lines = []
+    for y in (207, 222):
+        band = frame[y : y + 15, 588:875]
+        ink = np.flatnonzero((band[:, :, 2] < 150).any(axis=0))
+        if not len(ink) or ink[0] < 4 or ink[-1] + 5 > band.shape[1]:
+            return None
+        lines.append(band[:, ink[0] - 4 : ink[-1] + 5])
+    return np.hstack(lines)
 
+
+def fast_label(rt: ShopView, frame: Frame, names: dict[str, str]) -> tuple[str, int] | None:
     def line(crop: Frame) -> str:
-        hits = recognize_line(rt.context, crop.copy())
+        hits = recognize_line(rt.context, crop)
         return hits[0][0] if len(hits) == 1 and hits[0][1] >= 0.95 else ""
 
-    name = names.get(normalize(line(frame[211:243, 578:877])))
+    title = title_line(frame)
+    if title is None:
+        return None
+    name = names.get(normalize(line(title)))
     if not name:
         return None
     try:
-        return name, read_stamina(line(frame[282:311, 623:841]))
+        return name, read_stamina(line(frame[282:311, 623:841].copy()))
     except Unreadable:
         return None
 
@@ -701,6 +714,15 @@ def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
         wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
 
 
+def market_refusal(rt: ShopView, frame: Frame) -> bool:
+    """The shop explicitly refused a crop bought by Today's Greenmarket."""
+    toast = frame[111:236, 370:910].copy()
+    text = normalize("".join(h.text for h in rt.ocr(frame=toast, roi=(0, 0, 540, 125)) if h.score >= 0.9))
+    return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
+        "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可"))
+    )
+
+
 def inspect(
     rt: ShopView,
     index: int,
@@ -721,10 +743,16 @@ def inspect(
         if frame is not None:
             break
     else:
+        if cursor:
+            after = rt.capture()
+            # A lingering toast from the previous tile is not a response.
+            if not selected(after, slot) and market_refusal(rt, after) and not market_refusal(rt, before):
+                return None
         raise Unreadable("无法确认选中状态")
     retain = False
     try:
         opening = not cursor or not cursor.previous
+
         def read() -> tuple[str, int, int, int] | None:
             # The first slot runs synchronously, after recording it for cleanup.
             if opening:

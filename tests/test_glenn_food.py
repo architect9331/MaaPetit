@@ -527,3 +527,33 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
     ):
         prices = food.scan_prices(view, 1, 29, food.ScanCursor(worker), closed.set)
     assert prices == [1] * 14 + [2] * 14 + [3]
+
+
+def test_two_line_title_preserves_reading_order_without_divider():
+    from maapetit.agent.glenn_food import title_line
+
+    frame = np.full((720, 1280, 3), 230, np.uint8)
+    frame[211:214, 660:680] = 30
+    frame[226:229, 740:750] = 50
+    frame[245:249, 620:820] = 10
+    title = title_line(frame)
+    assert title is not None
+    assert list(np.unique(title)) == [30, 50, 230]
+    assert np.max(np.where(title == 30)[1]) < np.min(np.where(title == 50)[1])
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("This crop cannot be sold at Glenn's Goods right now because Today's Greenmarket is purchasing it in bulk.", True),
+        ("今日菜市正在收购，无法出售", True),
+        ("Today's Greenmarket", False),
+        ("物品不可出售", False),
+    ],
+)
+def test_market_refusal_requires_both_the_market_and_a_rejection(message, expected):
+    from maapetit.agent.glenn_food import market_refusal
+
+    view = Mock()
+    view.ocr.return_value = [Mock(text=message, score=0.98)]
+    assert market_refusal(view, np.zeros((720, 1280, 3), np.uint8)) is expected
