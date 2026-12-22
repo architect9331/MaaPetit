@@ -448,6 +448,17 @@ class Runtime:
         """Process an already captured frame while the controller completes one click."""
         self._foreground_guard(require_foreground=True)
         self.check_stopped()
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+        adapter = self._foreground_input()
+        if isinstance(adapter, Win32ForegroundInput):
+            viewport = self._input_viewport()
+            if not adapter.click_foreground(*viewport.to_capture(x, y), ref_size=viewport.frame_size):
+                raise NavigationError("前台点击失败")
+            video_annotations.publish("click", [(x, y)])
+            self.check_stopped()
+            yield
+            return
         # Maa's default click holds for 50 ms. For feedback-driven controls
         # submit the release immediately and always drain it, even on stop.
         cx, cy = self._input_viewport().to_capture(x, y)

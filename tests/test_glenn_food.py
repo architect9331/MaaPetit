@@ -380,6 +380,7 @@ def test_failed_press_still_releases_before_aborting():
     context.tasker.stopping = False
     runtime = Runtime(context)
     runtime.controller = Mock()
+    runtime._input = Mock()
     runtime.controller.post_touch_down.return_value.wait.return_value.succeeded = False
     with pytest.raises(NavigationError), runtime.foreground_click(800, 300):
         pytest.fail("must not proceed after a failed press")
