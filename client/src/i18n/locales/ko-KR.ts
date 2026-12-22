@@ -524,6 +524,13 @@ export default {
         "wanted": "구매 희망 물품"
     },
     "refresh": "새로고침",
+    "publishTitles": {
+        "shop": "글렌 상점 상품 등록",
+        "vegetable_price": "오늘의 작물 가격 제보",
+        "featured_flower": "특색 꽃 등록",
+        "consignment": "물품 판매 등록",
+        "wanted": "구매 요청 등록"
+    },
     "publish": "게시",
     "openSite": "원본 사이트 열기",
     "subscriptions": {

@@ -524,6 +524,13 @@ export default {
         "wanted": "求购物品"
     },
     "refresh": "刷新",
+    "publishTitles": {
+        "shop": "发布格连商店商品",
+        "vegetable_price": "上报今日菜价",
+        "featured_flower": "发布特色花卉",
+        "consignment": "寄售物品",
+        "wanted": "求购物品"
+    },
     "publish": "发布",
     "openSite": "打开原站",
     "subscriptions": {

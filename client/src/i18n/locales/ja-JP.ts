@@ -524,6 +524,13 @@ export default {
         "wanted": "募集アイテム"
     },
     "refresh": "更新",
+    "publishTitles": {
+        "shop": "グレン商店の商品を投稿",
+        "vegetable_price": "本日の野菜価格を報告",
+        "featured_flower": "特色の花を投稿",
+        "consignment": "アイテムを出品",
+        "wanted": "購入希望を投稿"
+    },
     "publish": "投稿",
     "openSite": "元のサイトを開く",
     "subscriptions": {

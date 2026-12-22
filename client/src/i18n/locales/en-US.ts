@@ -524,6 +524,13 @@ export default {
         "wanted": "Wanted items"
     },
     "refresh": "Refresh",
+    "publishTitles": {
+        "shop": "Share Glenn’s goods",
+        "vegetable_price": "Report crop prices",
+        "featured_flower": "Share featured flowers",
+        "consignment": "List items for sale",
+        "wanted": "Request an item"
+    },
     "publish": "Publish",
     "openSite": "Open original site",
     "subscriptions": {

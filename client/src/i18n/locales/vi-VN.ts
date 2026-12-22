@@ -525,6 +525,13 @@ export default {
         "wanted": "Vật phẩm cần tìm"
     },
     "refresh": "Làm mới",
+    "publishTitles": {
+        "shop": "Đăng hàng ở cửa hàng Glenn",
+        "vegetable_price": "Báo giá nông sản hôm nay",
+        "featured_flower": "Đăng hoa đặc trưng",
+        "consignment": "Đăng bán vật phẩm",
+        "wanted": "Đăng mua vật phẩm"
+    },
     "publish": "Đăng",
     "openSite": "Mở trang gốc",
     "subscriptions": {
