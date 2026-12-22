@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from threading import Event, get_ident
 from unittest.mock import MagicMock, Mock, patch
 
@@ -95,6 +96,7 @@ def test_shop_switch_account_stops_before_any_game_input(tmp_path):
     with (
         patch.object(action, "app_root", return_value=tmp_path),
         patch.object(action, "shop_uid", return_value="100000002"),
+        patch.object(action, "ocr_worker", return_value=nullcontext((Mock(), Mock()))),
         patch.object(
             action,
             "read_json",
@@ -280,7 +282,7 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
         patch.object(action, "shop_uid", return_value="100000002"),
         patch.object(action, "read_json", return_value=[{"name": "料理", "id": "料理"}]),
         patch.object(action, "filter_food"),
-        patch.object(action, "ocr_worker"),
+        patch.object(action, "ocr_worker", return_value=nullcontext((Mock(), Mock()))),
         patch.object(action, "report"),
         patch.object(action, "grid", return_value=[(0, Mock())]),
         patch.object(action, "inspect", side_effect=Unreadable("滚动失败")) as inspect,
@@ -638,7 +640,8 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
 
     # MaaAgentServer makes the entire parent process use its reverse socket.
     # A second thread or a new Tasker in this process would still share it.
-    with ocr_worker(app_root() / "resource") as worker:
+    with ocr_worker(app_root() / "resource") as (worker, ready):
+        ready.result(timeout=10)
         assert worker.submit(os.getpid).result(timeout=10) != os.getpid()
         cursor = ScanCursor(worker)
         with cursor.reading(partial(_read_page, frame, 1)) as page:

@@ -111,23 +111,25 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
         if isinstance(label, str) and label
     }
     require(names, "未加载菜谱")
-    uid = shop_uid(rt)
-    targets = {}
     selecting = "sell" in params
-    if selecting:
-        previous = read_json(path, {})
-        require(previous.get("scan") == token, "扫描已过期")
-        require(previous.get("uid") == uid, "游戏账号已变化，请重新扫描")
-        targets = selection(
-            [Dish(**row) for row in previous["dishes"]],
-            params["sell"],
-            params.get("reserve", 0),
-        )
+    # Load the local models while the controller verifies the account.
+    with ocr_worker(root / "resource") as (worker, ready):
+        uid = shop_uid(rt)
+        targets = {}
+        if selecting:
+            previous = read_json(path, {})
+            require(previous.get("scan") == token, "扫描已过期")
+            require(previous.get("uid") == uid, "游戏账号已变化，请重新扫描")
+            targets = selection(
+                [Dish(**row) for row in previous["dishes"]],
+                params["sell"],
+                params.get("reserve", 0),
+            )
 
-    stream = frame_stream(runtime.controller, runtime.viewport.frame_size)
-    with stream as reader, ocr_worker(root / "resource") as worker:
-        rt.reader = reader
-        dishes, skipped = _scan(rt, params, targets, names, worker)
+        with frame_stream(runtime.controller, runtime.viewport.frame_size) as reader:
+            rt.reader = reader
+            ready.result()
+            dishes, skipped = _scan(rt, params, targets, names, worker)
     runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")

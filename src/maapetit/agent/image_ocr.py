@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager
 from multiprocessing import get_context
 from pathlib import Path
@@ -32,13 +32,11 @@ def worker_ocr() -> ImageOCR:
 
 
 @contextmanager
-def ocr_worker(bundle: Path) -> Generator[ProcessPoolExecutor]:
+def ocr_worker(bundle: Path) -> Generator[tuple[ProcessPoolExecutor, Future[None]]]:
     # MaaAgentServer replaces the process-wide Maa API with IPC proxies.
     # Spawn a fresh interpreter so OCR has a real Tasker and no agent socket.
     with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-        ready = pool.submit(_load, bundle)
-        ready.result()
-        yield pool
+        yield pool, pool.submit(_load, bundle)
 
 
 class ImageOCR:
