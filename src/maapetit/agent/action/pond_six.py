@@ -40,7 +40,7 @@ from maapetit.agent.stamina import FoodBagGuard
 from maapetit.agent.task_control import FocusLost, TaskStopped
 from maapetit.agent.vision import prepared_template
 
-SIX_VERSION = "v1.22"
+SIX_VERSION = "v1.23"
 
 
 def six_water_segmenter():

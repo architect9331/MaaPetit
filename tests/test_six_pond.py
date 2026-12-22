@@ -461,3 +461,43 @@ def test_six_uses_standard_water_model(monkeypatch):
     monkeypatch.setattr(six.lake, "get_inland_segmenter", factory)
     assert six.six_water_segmenter() is model
     factory.assert_called_once_with(six.DEFAULT_INLAND_LINE_MODEL)
+
+
+@pytest.mark.parametrize(
+    "other_brightness,previous,expected",
+    [(155, 640, 640), (220, 640, None), (155, 680, None), (155, None, None)],
+)
+def test_divider_rejects_ambiguous_reflections(other_brightness, previous, expected):
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    frame[160:460, 630:651] = 220
+    frame[160:460, 710:731] = other_brightness
+    # A short bright glint near the ring cannot establish a second waterfall.
+    frame[280:300, 710:731] = 240
+    water = np.ones(frame.shape[:2], np.uint8)
+    info = {}
+    assert calibration.divider_x(frame, water, previous=previous, info=info) == expected
+    assert len(info["candidates"]) == 2
+    if expected is not None:
+        assert info["method"] == "foam_continuity"
+        assert info["bright_rows"][640] >= 0.70
+        assert calibration.divider_x(frame, previous=previous) is None
+        water[:, :640] = 0
+        assert calibration.divider_x(frame, water, previous=previous) is None
+
+
+def test_divider_diagnostics_are_masked_and_only_saved_in_debug(tmp_path):
+    route = make_route(tmp_path)
+    cal = calibration.Calibrator(
+        route, six.ROUTE, six.seed_model, six.six_water_segmenter
+    )
+    frame = route.rt.capture()
+    cal.ring_images = {"divider_3_first": frame, "other": frame}
+    cal.save_ring_evidence(attempt=1)
+    assert not list(tmp_path.glob("*.png"))
+    route.params["six_debug"] = True
+    for attempt in (1, 2):
+        cal.save_ring_evidence(attempt=attempt)
+        expected, _ = diagnostic_image(frame, full_frame=True)
+        image = tmp_path / f"cal_ring_divider_3_first_try{attempt}.png"
+        assert np.array_equal(cv2.imdecode(np.fromfile(image, np.uint8), 1), expected)
+    assert not list(tmp_path.glob("cal_ring_other_try*.png"))

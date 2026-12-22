@@ -472,7 +472,7 @@ def feature_shift(before, after, reticle):
     return float(delta[0]), float(delta[1])
 
 
-def divider_candidates(frame):
+def divider_candidates(frame, *, strength=None):
     """Locate the nearly vertical waterfall separating pools 3 and 2 at aim height."""
     y = np.arange(172, 453, 3)
     x = np.arange(340, 901)
@@ -494,17 +494,27 @@ def divider_candidates(frame):
         if len(part) < 8 or np.ptp(part) > 73:
             continue
         mid = round(float(np.median(part)))
-        seen = foam[:, max(0, mid - 17) : mid + 18].sum(axis=1) >= 5
+        band = slice(max(0, mid - 17), mid + 18)
+        seen = foam[:, band].sum(axis=1) >= 5
         if seen.mean() >= 0.52 and np.ptp(np.flatnonzero(seen)) >= len(y) * 0.56:
-            candidates.append(int(x[mid]))
+            mark = int(x[mid])
+            candidates.append(mark)
+            if strength is not None:
+                # A ring and its ripples can light up a few rows of a dim
+                # reflection. A waterfall has a bright core along its height.
+                bright = foam[:, band] & (v[:, band] >= 190)
+                strength[mark] = float(np.mean(bright.sum(axis=1) >= 6))
     return candidates
 
 
 def divider_x(frame, water=None, *, previous=None, info=None):
     """A bright outer bank can resemble foam. Verify water on both sides."""
-    marks = divider_candidates(frame)
+    strength = {}
+    marks = divider_candidates(frame, strength=strength)
     if info is not None:
         info["candidates"] = marks
+        if len(marks) > 1:
+            info["bright_rows"] = {m: round(v, 3) for m, v in strength.items()}
     if not marks:
         return None
     if water is None or water.shape != (720, 1280):
@@ -527,6 +537,19 @@ def divider_x(frame, water=None, *, previous=None, info=None):
     # inconclusive: accept only unambiguous results or local continuity.
     supported = [m for m in marks if min(scores[m]) >= 0.58]
     if previous is not None:
+        # Resolve a nearby reflection only if independent signals agree.
+        # Never guess between two comparable falls or skip a bank check.
+        if len(marks) == len(supported) == 2 and abs(marks[0] - marks[1]) <= 120:
+            bright, dim = sorted(marks, key=strength.__getitem__, reverse=True)
+            if (
+                strength[bright] >= 0.70
+                and strength[dim] <= 0.25
+                and abs(bright - previous) <= 100
+                and abs(bright - previous) + 15 <= abs(dim - previous)
+            ):
+                if info is not None:
+                    info["method"] = "foam_continuity"
+                return bright
         near = [m for m in supported if abs(m - previous) <= 145]
         if len(near) == 1 and all(
             m == near[0] or abs(m - previous) >= 230 or min(scores[m]) <= 0.2
@@ -873,7 +896,7 @@ class Calibrator:
             if i + 1 < count:
                 self.rt.sleep(0.02)
 
-    def save_ring_evidence(self, *, divider_only=False):
+    def save_ring_evidence(self, *, divider_only=False, attempt=None):
         if not self.p.params.get("six_debug"):
             return
         # Capture before release. The standard failure frame is taken after
@@ -887,6 +910,10 @@ class Calibrator:
                 masked, _ = diagnostic_image(frame, full_frame=True)
                 data = cv2.imencode(".png", masked)[1].tobytes()
                 (self.p.folder / f"cal_ring_{label}.png").write_bytes(data)
+                if attempt is not None and label.startswith("divider_"):
+                    (self.p.folder / f"cal_ring_{label}_try{attempt}.png").write_bytes(
+                        data
+                    )
             except (OSError, ValueError, cv2.error) as exc:
                 self.p.event(f"cal_image_error {exc}")
 
@@ -1315,7 +1342,7 @@ class Calibrator:
             try:
                 x, y = self.aim(station, data)
             except SampleUnavailable as exc:
-                self.save_ring_evidence()
+                self.save_ring_evidence(attempt=attempt)
                 if not auto:
                     raise
                 self.guard()
@@ -1330,7 +1357,7 @@ class Calibrator:
                 self.rt.log(f"{number} 号池未通过，保留已有配置。{exc}")
                 return False
             except Lost:
-                self.save_ring_evidence()
+                self.save_ring_evidence(attempt=attempt)
                 raise
             if self.bank() != station:
                 raise Lost("试抛后未确认原钓位")

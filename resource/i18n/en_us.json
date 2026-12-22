@@ -749,7 +749,7 @@
   "option.Beachcombing_RechaseConfidence.input.rechase_confidence_percent.label": "Rechase confidence after a clamp (%)",
   "option.Beachcombing_Debug.label": "Save additional diagnostic screenshots",
   "option.Beachcombing_Debug.description": "The last frame is always saved in debug/beachcombing with the UID masked. Enable to also save lost-target screenshots and detailed tracking logs. Diagnostic screenshots may accompany error reports if reporting is enabled.",
-  "task.six_fishing.label": "Clockwise fishing in six ponds v1.22",
+  "task.six_fishing.label": "Clockwise fishing in six ponds v1.23",
   "task.six_fishing.description": "Start at the southwest corner a1 facing west between A3 and A2. Turn right at each stop: a1 (A3, A2), a2 (A1), b1 (B3, B2), b2 (B1). Test the route first. Fishing can resume at a single pond. The task handles daily reset prompts and follows a closed path to recover its position.",
   "task.six_calibration.label": "Six-pond calibration (automatic or stationary)",
   "task.six_calibration.description": "For automatic calibration, face the divider at a1 with your rod equipped and enough stamina. Calibrate turning, A3 and A2, then turn right and walk to a2 to calibrate A1. Finish at a2. Allow one or two casts per pond. Stationary modes are also available.",
