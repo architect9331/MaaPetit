@@ -742,7 +742,6 @@ export default {
     "details": "Details",
     "actions": "Actions",
     "rolling": "Rolling listings",
-    "cacheStats": "Cache hits {{hits}} · requests {{requests}}",
     "pageSize": "Items per page",
     "perPage": "{{count}} / page",
     "previousPage": "Previous page",

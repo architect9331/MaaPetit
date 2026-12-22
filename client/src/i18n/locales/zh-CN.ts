@@ -742,7 +742,6 @@ export default {
     "details": "详情",
     "actions": "操作",
     "rolling": "长期滚动信息",
-    "cacheStats": "缓存命中 {{hits}} · 上游请求 {{requests}}",
     "pageSize": "每页条数",
     "perPage": "{{count}} 条/页",
     "previousPage": "上一页",

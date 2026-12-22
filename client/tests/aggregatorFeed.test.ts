@@ -37,11 +37,11 @@ const harness = vi.hoisted(() => {
   };
   return h;
 });
-const network = vi.hoisted(() => ({ fetch: vi.fn(), status: vi.fn(), clear: vi.fn(), owners: vi.fn() }));
+const network = vi.hoisted(() => ({ fetch: vi.fn(), clear: vi.fn(), owners: vi.fn() }));
 vi.mock('react', () => ({ useState: harness.useState, useRef: harness.useRef, useCallback: harness.useCallback, useEffect: harness.useEffect }));
 vi.mock('../src/services/aggregatorService', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/services/aggregatorService')>();
-  return { ...actual, aggregatorFetch: network.fetch, aggregatorCacheStatus: network.status, aggregatorClearCache: network.clear, clearAggregatorOwnerTokens: network.owners, aggregatorWindowJitter: () => 3000 };
+  return { ...actual, aggregatorFetch: network.fetch, aggregatorClearCache: network.clear, clearAggregatorOwnerTokens: network.owners, aggregatorWindowJitter: () => 3000 };
 });
 import { LOCAL_SEARCH_PAGE_LIMIT, fetchAggregatedPages, useAggregatorFeed } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
@@ -59,7 +59,7 @@ describe('F-01 real feed reset acceptance', () => {
       if (fail) throw new Error('fixture new-window failure');
       return { endpoint: request.endpoint, windowKey: aggregatorWindowKey(request.endpoint), expiresAt: Date.now() + 60_000, data: { items: [], pagination: { total: 0 } } } as AggregatorFetchResponse<AggregatorListData>;
     });
-    network.clear.mockResolvedValue({}); network.status.mockResolvedValue({});
+    network.clear.mockResolvedValue({});
     let request: AggregatorFetchRequest = { endpoint: 'vegetable_prices' };
     let feed!: ReturnType<typeof useAggregatorFeed>;
     harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
@@ -85,7 +85,7 @@ describe('F-01 real feed reset acceptance', () => {
     network.fetch.mockImplementation(async (req: AggregatorFetchRequest) => {
       return { endpoint: req.endpoint, windowKey: aggregatorWindowKey(req.endpoint), expiresAt: Date.now() + 120_000, data: { items: [], pagination: { total: 0 } } } as AggregatorFetchResponse<AggregatorListData>;
     });
-    network.clear.mockResolvedValue({}); network.status.mockResolvedValue({});
+    network.clear.mockResolvedValue({});
     let request: AggregatorFetchRequest = { endpoint: 'shop_items', page: 1 };
     let feed!: ReturnType<typeof useAggregatorFeed>;
     harness.render = () => { harness.begin(); feed = useAggregatorFeed(request); harness.flush(); };
@@ -155,7 +155,6 @@ describe('#261 cross-page aggregation for local-search channels', () => {
       } as AggregatorFetchResponse<AggregatorListData>;
     });
     network.clear.mockResolvedValue({});
-    network.status.mockResolvedValue({});
 
     let request: AggregatorFetchRequest = { endpoint: 'vegetable_prices', page: 1, limit: LOCAL_SEARCH_PAGE_LIMIT, sort: 'price', order: 'desc' };
     let aggregateAllPages = true;
@@ -205,7 +204,6 @@ describe('#261 cross-page aggregation for local-search channels', () => {
       } as AggregatorFetchResponse<AggregatorListData>);
     });
     network.clear.mockResolvedValue({});
-    network.status.mockResolvedValue({});
 
     let request: AggregatorFetchRequest = { endpoint: 'featured_flowers', page: 1, limit: LOCAL_SEARCH_PAGE_LIMIT };
     let aggregateAllPages = true;
@@ -272,7 +270,6 @@ describe('#261 cross-page aggregation for local-search channels', () => {
       } as AggregatorFetchResponse<AggregatorListData>;
     });
     network.clear.mockResolvedValue({});
-    network.status.mockResolvedValue({});
 
     const request: AggregatorFetchRequest = { endpoint: 'vegetable_prices', page: 1, limit: LOCAL_SEARCH_PAGE_LIMIT };
     let feed!: ReturnType<typeof useAggregatorFeed>;
@@ -311,7 +308,6 @@ describe('#261 cross-page aggregation for local-search channels', () => {
       } as AggregatorFetchResponse<AggregatorListData>;
     });
     network.clear.mockResolvedValue({});
-    network.status.mockResolvedValue({});
 
     const request: AggregatorFetchRequest = { endpoint: 'shop_items', page: 1, limit: LOCAL_SEARCH_PAGE_LIMIT, search: '冬日' };
     let feed!: ReturnType<typeof useAggregatorFeed>;

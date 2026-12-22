@@ -742,7 +742,6 @@ export default {
     "details": "詳細",
     "actions": "操作",
     "rolling": "継続掲載",
-    "cacheStats": "キャッシュ {{hits}} · リクエスト {{requests}}",
     "pageSize": "表示件数",
     "perPage": "{{count}}件/ページ",
     "previousPage": "前のページ",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens } from '@/services/aggregatorService';
-import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, AggregatorCacheStatus, VegetablePresetData } from '@/market/contract';
+import { aggregatorFetch, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens } from '@/services/aggregatorService';
+import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, VegetablePresetData } from '@/market/contract';
 import { isGametaSource } from './aggregatorUtils';
 import { scheduleResetReload } from './resetScheduler';
 
@@ -149,7 +149,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const requestKey = JSON.stringify({ request, aggregateAllPages, maxPages, preserveSearch });
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [reset, setReset] = useState(false);
   const [now, setNow] = useState(Date.now()), [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
-  const [status, setStatus] = useState<AggregatorCacheStatus | null>(null), [crops, setCrops] = useState<string[] | null>(null);
+  const [crops, setCrops] = useState<string[] | null>(null);
   const sequence = useRef(0), inFlight = useRef(false), alive = useRef(true);
   const [metadataReset, setMetadataReset] = useState(0);
   const lastQuery = useRef('');
@@ -212,7 +212,6 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       if (!r || isCancelled() || !responseBelongsToWindow(r, Date.now())) return;
       setNow(Date.now());
       setResponse(r); setResponseAggregated(aggregateAllPages); setResponseRequestKey(requestKey); setReset(false); resetEndpoint.current = null; current.current = r;
-      try { const s = await aggregatorCacheStatus(); if (alive.current && id === sequence.current) setStatus(s); } catch { /* status is supplementary */ }
     } catch (cause) {
       if (alive.current && id === sequence.current) { setError(cause instanceof Error ? cause.message : String(cause)); }
     } finally { if (alive.current && id === sequence.current) { inFlight.current = false; setLoading(false); } }
@@ -275,5 +274,5 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     return () => { cancelled = true; sequence.current++; inFlight.current = false; cancelReload(); window.clearInterval(timer); };
   }, [load, request.endpoint, visible]);
   const updateItem = (id: string, update: (item: AggregatorItem) => AggregatorItem) => setResponse(r => r && r.endpoint === request.endpoint ? { ...r, data: { ...r.data, items: (r.data.items ?? []).map(item => String(item.id) === id ? update(item) : item) } } : r);
-  return { response, responseMatchesRequest: responseRequestKey === requestKey, aggregated: Boolean(response && responseAggregated), loading, error, reset, now, status, crops, load, updateItem, visible, resetPending: pendingReset.current?.endpoint === request.endpoint };
+  return { response, responseMatchesRequest: responseRequestKey === requestKey, aggregated: Boolean(response && responseAggregated), loading, error, reset, now, crops, load, updateItem, visible, resetPending: pendingReset.current?.endpoint === request.endpoint };
 }

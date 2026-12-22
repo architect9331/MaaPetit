@@ -743,7 +743,6 @@ export default {
     "details": "Chi tiết",
     "actions": "Thao tác",
     "rolling": "Tin đăng liên tục",
-    "cacheStats": "Dùng bộ nhớ đệm {{hits}} · yêu cầu máy chủ {{requests}}",
     "pageSize": "Số mục mỗi trang",
     "perPage": "{{count}} / trang",
     "previousPage": "Trang trước",

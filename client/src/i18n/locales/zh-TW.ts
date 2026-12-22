@@ -742,7 +742,6 @@ export default {
     "details": "詳情",
     "actions": "操作",
     "rolling": "長期滾動資訊",
-    "cacheStats": "快取命中 {{hits}} · 上游請求 {{requests}}",
     "pageSize": "每頁筆數",
     "perPage": "{{count}} 筆/頁",
     "previousPage": "上一頁",

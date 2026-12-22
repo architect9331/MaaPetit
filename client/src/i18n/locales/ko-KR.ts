@@ -742,7 +742,6 @@ export default {
     "details": "상세",
     "actions": "작업",
     "rolling": "지속 게시 정보",
-    "cacheStats": "캐시 적중 {{hits}} · 요청 {{requests}}",
     "pageSize": "페이지당 항목 수",
     "perPage": "페이지당 {{count}}개",
     "previousPage": "이전 페이지",
