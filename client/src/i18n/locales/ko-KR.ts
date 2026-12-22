@@ -693,7 +693,7 @@ export default {
     "noCode": "코드 또는 UID 없음",
     "starVisit": {
       "action": "원클릭 방문",
-      "buttonTitle": "스타 코드 {{code}}로 자동 방문",
+      "buttonTitle": "이 행성 자동 방문",
       "visitingShort": "방문 중…",
       "waitingShort": "응답 대기…",
       "stoppingShort": "중지 중…",

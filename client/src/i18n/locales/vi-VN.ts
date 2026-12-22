@@ -694,7 +694,7 @@ export default {
     "noCode": "Không có mã sao hoặc UID",
     "starVisit": {
       "action": "Đến ngay",
-      "buttonTitle": "Tự động ghé thăm hành tinh này bằng mã sao {{code}}",
+      "buttonTitle": "Tự động ghé thăm hành tinh này",
       "visitingShort": "Đang đến…",
       "waitingShort": "Đang chờ…",
       "stoppingShort": "Đang dừng…",

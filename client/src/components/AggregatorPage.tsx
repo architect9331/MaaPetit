@@ -1228,7 +1228,7 @@ export function StarVisitButton({
   const title = isVisitingThis
     ? (isStoppingThis ? t('aggregator.starVisit.statusStopping') : t('aggregator.starVisit.cancelAction'))
     : availability.available
-      ? t('aggregator.starVisit.buttonTitle', { code: visitCode })
+      ? t('aggregator.starVisit.buttonTitle')
       : t(getStarVisitUnavailableHintKey(availability.reason));
   const label = isVisitingThis
     ? (starVisit.phase === 'waiting_response' ? t('aggregator.starVisit.waitingShort') : starVisit.phase === 'stopping' ? t('aggregator.starVisit.stoppingShort') : t('aggregator.starVisit.visitingShort'))

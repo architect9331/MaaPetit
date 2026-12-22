@@ -693,7 +693,7 @@ export default {
     "noCode": "コード・UIDなし",
     "starVisit": {
       "action": "ワンクリック訪問",
-      "buttonTitle": "星空コード {{code}} で自動訪問",
+      "buttonTitle": "この星を自動訪問",
       "visitingShort": "訪問中…",
       "waitingShort": "応答待ち…",
       "stoppingShort": "停止中…",

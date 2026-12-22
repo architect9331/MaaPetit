@@ -693,7 +693,7 @@ export default {
     "noCode": "No star code or UID",
     "starVisit": {
       "action": "Visit",
-      "buttonTitle": "Auto-visit this planet with Star Code {{code}}",
+      "buttonTitle": "Auto-visit this planet",
       "visitingShort": "Visiting…",
       "waitingShort": "Waiting…",
       "stoppingShort": "Stopping…",

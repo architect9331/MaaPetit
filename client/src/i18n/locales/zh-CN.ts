@@ -693,7 +693,7 @@ export default {
     "noCode": "暂无星空码或UID",
     "starVisit": {
       "action": "一键前往",
-      "buttonTitle": "使用星空码 {{code}} 自动拜访该星球",
+      "buttonTitle": "自动拜访该星球",
       "visitingShort": "拜访中…",
       "waitingShort": "等待回应…",
       "stoppingShort": "停止中…",
