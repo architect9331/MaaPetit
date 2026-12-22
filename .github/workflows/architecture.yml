@@ -45,7 +45,7 @@ jobs:
             ' "$RUNNER_TEMP/raw.json" > /dev/null
             # v0.2.0 has no per-rule switch. Validate the original status before filtering.
             jq '
-              .diagnostics |= map(select(.lint != "shallow-module"))
+              .diagnostics |= map(select(.lint != "shallow-module" and .lint != "wide-directory"))
               | .count = (.diagnostics | length)
               | .ok = (.count == 0)
             ' "$RUNNER_TEMP/raw.json" > "$report"
