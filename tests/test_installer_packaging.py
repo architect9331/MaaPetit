@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 import uuid
 from unittest import mock
 import zipfile
@@ -992,6 +993,28 @@ class InstallerPackagingTests(unittest.TestCase):
 
             self.assertIn("x86--64-Apple_Silicon-1f6feb", publish_release._badge("x86-64", "Apple Silicon", "1f6feb"))
 
+            branch_ref = publish_release.render_download_section(version, tag, "release/0.3", assets=set())
+            self.assertIn("/blob/release/0.3/docs/zh-cn/manual/macos.md", branch_ref)
+            self.assertNotIn("release%2F0.3", branch_ref)
+            self.assertIn("请勿手动下载。\n\n<!-- MAAPETIT-DOWNLOAD-TABLE:END -->", branch_ref)
+
+            # HTTPError is a URLError subclass; 403/404 must not be treated as transient.
+            self.assertFalse(publish_release._is_transient_api_error(
+                urllib.error.HTTPError("https://git.example", 404, "Not Found", {}, None)
+            ))
+            self.assertFalse(publish_release._is_transient_api_error(
+                urllib.error.HTTPError("https://git.example", 403, "Forbidden", {}, None)
+            ))
+            self.assertTrue(publish_release._is_transient_api_error(
+                urllib.error.HTTPError("https://git.example", 503, "Service Unavailable", {}, None)
+            ))
+            self.assertTrue(publish_release._is_transient_api_error(
+                urllib.error.HTTPError("https://git.example", 429, "Too Many Requests", {}, None)
+            ))
+            self.assertTrue(publish_release._is_transient_api_error(
+                urllib.error.URLError("connection reset")
+            ))
+
     def test_release_notes_download_table_and_refresh(self):
         version = "0.3.0-beta.4"
         tag = f"v{version}"
@@ -1093,24 +1116,38 @@ class InstallerPackagingTests(unittest.TestCase):
             self.assertFalse(publish_release.refresh_release_notes(tag))
         self.assertFalse(any(method == "PATCH" for method, _ in no_patch_calls))
 
-        # Legacy release without markers falls back to find_release when tags endpoint returns None,
-        # and is left untouched (no assets GET or PATCH).
+        # Legacy release without markers falls back to find_release (with retry) when tags
+        # endpoint returns None, and is left untouched (no assets GET or PATCH).
+        fallback_attempts = {"list_p1": 0}
+
         def fake_api_legacy(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
             if method == "GET" and path == f"releases/tags/{tag}" and missing_ok:
                 return None
+            if method == "GET" and path == "releases?per_page=100&page=1":
+                fallback_attempts["list_p1"] += 1
+                if fallback_attempts["list_p1"] == 1:
+                    raise RuntimeError("GitHub GET releases?per_page=100&page=1 failed: HTTP 503")
+                return [{"id": 99, "tag_name": tag, "body": "### 新功能\n- legacy"}]
             raise AssertionError(f"Unexpected API call: {method} {path}")
 
         with (
+            mock.patch.object(publish_release, "REFRESH_RETRY_DELAYS", (0.0, 0.0)),
             mock.patch.object(publish_release, "api", side_effect=fake_api_legacy),
-            mock.patch.object(publish_release, "find_release", return_value={"id": 99, "body": "### 新功能\n- legacy"}),
             mock.patch.dict(os.environ, env),
         ):
             self.assertFalse(publish_release.refresh_release_notes(tag))
+        self.assertEqual(fallback_attempts["list_p1"], 2)
 
         # Missing release raises ValueError.
+        def fake_api_missing(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
+            if method == "GET" and path == f"releases/tags/{tag}" and missing_ok:
+                return None
+            if method == "GET" and path == "releases?per_page=100&page=1":
+                return []
+            raise AssertionError(f"Unexpected API call: {method} {path}")
+
         with (
-            mock.patch.object(publish_release, "api", side_effect=fake_api_legacy),
-            mock.patch.object(publish_release, "find_release", return_value=None),
+            mock.patch.object(publish_release, "api", side_effect=fake_api_missing),
             mock.patch.dict(os.environ, env),
             self.assertRaises(ValueError),
         ):

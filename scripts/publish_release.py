@@ -67,11 +67,12 @@ def api(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
         raise RuntimeError(f"GitHub {method} {path} failed: HTTP {error.code}") from error
 
 
-def find_release(tag: str):
+def find_release(tag: str, *, fetch=None):
     # List authenticated releases so interrupted drafts are included as well.
+    getter = fetch or api
     page = 1
     while True:
-        releases = api(f"releases?per_page=100&page={page}")
+        releases = getter(f"releases?per_page=100&page={page}")
         for release in releases:
             if release["tag_name"] == tag:
                 return release
@@ -221,6 +222,8 @@ def _pending_badge(label: str, message: str, logo: str | None = None) -> str:
 
 
 def _is_transient_api_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in TRANSIENT_HTTP_CODES
     if isinstance(error, (urllib.error.URLError, TimeoutError)):
         return True
     cause = error.__cause__
@@ -247,7 +250,7 @@ def render_download_section(
     assets: Collection[str] | None = None,
 ) -> str:
     repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}"
-    doc_ref = urllib.parse.quote(sha or tag, safe="")
+    doc_ref = urllib.parse.quote(sha or tag, safe="/")
     macos_guide = f"{repo}/blob/{doc_ref}/docs/zh-cn/manual/macos.md"
     dl_base = f"{repo}/releases/download/{urllib.parse.quote(tag, safe='')}/"
     prefix = f"MaaPetit-v{version}"
@@ -320,6 +323,7 @@ def render_download_section(
         f"| Linux | {'<br>'.join(linux_badges)} | {linux_note} |",
         "",
         "> 底部附件中 `*.patch.zip`、`*-update.json` 仅供软件内自动更新使用，请勿手动下载。",
+        "",
         DOWNLOAD_SECTION_END,
     ]
     return "\n".join(lines)
@@ -353,7 +357,7 @@ def refresh_release_notes(tag: str) -> bool:
     """Refresh the OS download badge table on an existing GitHub Release from its uploaded assets."""
     release = _api_with_retry(f"releases/tags/{urllib.parse.quote(tag, safe='')}", missing_ok=True)
     if release is None:
-        release = find_release(tag)
+        release = find_release(tag, fetch=_api_with_retry)
     if release is None:
         raise ValueError(f"Release {tag} not found")
     existing_body = release.get("body") or ""

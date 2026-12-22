@@ -951,7 +951,7 @@ async function checkGitHubUpdate(
     return {
       hasUpdate,
       versionName: hasUpdate ? release.tag_name : normalizedCurrent,
-      releaseNote: stripReleaseDownloadSection(release.body || fallbackReleaseNote),
+      releaseNote: stripReleaseDownloadSection(release.body) || stripReleaseDownloadSection(fallbackReleaseNote),
       downloadUrl: hasUpdate ? selected.browser_download_url : undefined,
       filename: selected.name,
       fileSize: selected.size || undefined,
