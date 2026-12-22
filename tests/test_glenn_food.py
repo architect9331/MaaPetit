@@ -404,3 +404,40 @@ def test_scroll_ignores_stationary_apex_with_blank_space_above_grid():
         patch.object(food, "grid_rows", side_effect=[[[Mock(cy=686)]], [[Mock(cy=99)]]]),
     ):
         assert food.scroll_grid(rt, np.array([0.0]), 10) is settled
+
+
+def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
+    from maapetit.agent import glenn_food as food
+
+    first, last = object(), object()
+    reading, moving = (Event(), Event()), (Event(), Event())
+    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), panel="picker")
+
+    def rows(rt, image, remaining):
+        i = 0 if image is first else 1
+        reading[i].set()
+        assert moving[i].wait(2)
+        if image is last:
+            assert remaining == 1
+            return [[Cell(365, 435, 9)]]
+        assert image is first and remaining == 15
+        return [[Cell(365, y, 4)] * 7 for y in (293, 399)]
+
+    def advance(rt, bounds, left):
+        assert bounds == (293, 399) and left == 1
+        assert reading[0].wait(2)
+        moving[0].set()
+        return last
+
+    def dismiss():
+        assert reading[1].wait(2)
+        moving[1].set()
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", return_value=[(293, 350)] * 7 + [(399, 350)] * 7),
+        patch.object(food, "price_rows", side_effect=rows),
+        patch.object(food, "next_picker_page", side_effect=advance),
+    ):
+        assert servings(view, first, 15, 65, dismiss=dismiss, cursor=food.ScanCursor(worker)) == [4] * 14 + [9]

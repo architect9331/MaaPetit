@@ -194,22 +194,32 @@ def servings(
     keep: set[int] | None = None,
     expected: list[int] | None = None,
     dismiss: Callable[[], None] | None = None,
+    cursor: ScanCursor | None = None,
 ) -> list[int]:
     prices: list[int] = []
     # Three wheel ticks advance almost exactly two rows. At the lower stop the
     # final page overlaps. Anchor that page by the known stack size, not its text.
     while True:
         remaining = count - len(prices)
-        # On read-only scans start the next scroll while Maa reads this frozen frame.
-        advance = remaining > 14 and not keep
-        if advance:
+        following = None
+        if remaining > 14 and not keep:
             require(picker_open(frame), "逐份选择已关闭")
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-        elif remaining <= 14 and dismiss is not None:
-            # A scan always cancels the picker, even if the last frame fails OCR.
-            require(picker_open(frame), "逐份选择已关闭")
-            dismiss()
-        rows = price_rows(rt, frame, remaining)
+        if cursor is not None:
+            require(not keep and expected is None and picker_open(frame), "逐份选择状态已变化")
+            if remaining > 14:
+                coins = price_coins(frame)
+                require(len(coins) == 14, "逐份列表页不完整")
+                bounds = coins[0][0], coins[-1][0]
+                rows, following = cursor.read_while(
+                    lambda: price_rows(rt, frame, remaining),
+                    lambda: next_picker_page(rt, bounds, remaining - 14),
+                )
+            else:
+                assert dismiss is not None
+                rows, _ = cursor.read_while(lambda: price_rows(rt, frame, remaining), dismiss)
+        else:
+            rows = price_rows(rt, frame, remaining)
         checks = []
         if remaining > 14:
             require(len(rows) == 2 and all(len(row) == 7 for row in rows), "逐份列表页不完整")
@@ -224,10 +234,13 @@ def servings(
         match_checks(rt, checks)
         if len(prices) >= count or remaining <= 14:
             break
-        if not advance:
-            wheel(rt, 641, 329, -3)
-        bounds = min(c.y for c in rows[0]), max(c.y for c in rows[-1])
-        frame = next_picker_page(rt, bounds, count - len(prices))
+        if following is not None:
+            frame = following
+        else:
+            if keep:
+                wheel(rt, 641, 329, -3)
+            bounds = min(c.y for c in rows[0]), max(c.y for c in rows[-1])
+            frame = next_picker_page(rt, bounds, count - len(prices))
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
 
@@ -511,6 +524,7 @@ def pick_servings(
     total: int,
     keep: set[int],
     expected: list[int] | None,
+    cursor: ScanCursor | None = None,
 ) -> list[int]:
     # The slider removes earlier entries from the current selection.
     # Use it only as a starting point. Verify actual checks on every page.
@@ -550,10 +564,16 @@ def pick_servings(
 
     closing = False
 
+    def wait_closed() -> None:
+        rt.panel = "shop"
+        require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
+        rt.picker_closed = True
+
     def cancel() -> None:
         nonlocal closing
         require(safe_click(rt, 521, 544, post_delay=0), "关闭逐份选择失败")
         closing = True
+        wait_closed()
 
     confirm = False
     try:
@@ -568,15 +588,13 @@ def pick_servings(
                 return len(coins) == 14 and 300 <= coins[0][0] <= 301
 
             popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        prices = servings(rt, popup, count, total, keep, expected, cancel if expected is None and not keep else None)
+        prices = servings(rt, popup, count, total, keep, expected, cancel, cursor)
         confirm = bool(keep)
     finally:
-        if not rt.stopped:
-            if not closing and picker_open(rt.capture()):
+        if not closing and not rt.stopped:
+            if picker_open(rt.capture()):
                 require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
-            rt.panel = "shop"
-            require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
-            rt.picker_closed = True
+            wait_closed()
     return prices
 
 
@@ -664,7 +682,7 @@ def inspect(
         if count > 1:
             if cursor:
                 cursor.released = None
-            prices = pick_servings(rt, slot, count, total, keep, expected)
+            prices = pick_servings(rt, slot, count, total, keep, expected, cursor)
             if target:
                 frame = rt.capture()
         if target:
