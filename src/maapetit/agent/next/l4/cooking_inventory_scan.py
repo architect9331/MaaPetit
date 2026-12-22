@@ -367,6 +367,6 @@ def inventory_scan_task(macros: CookingMacros) -> bool:
             warnings.append(f"没认出的格子截图在 {pictures.relative.as_posix()}")
         macros.log(summary + ("" if not warnings else "注意：" + "；".join(warnings) + "。"))
         if t.words:
-            summary = t("inventorySaved" if scan.complete else "inventoryPartial", n=len(scan.items))
+            summary = t(account) + " · " + t("inventorySaved" if scan.complete else "inventoryPartial", n=len(scan.items))
         show(summary if scan.complete else f"{summary}\n{t.detail(str(scan.reason))}")
     return True

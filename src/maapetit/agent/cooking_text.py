@@ -23,24 +23,43 @@ class CookingText:
             language = settings.get("language", "system") if isinstance(settings, dict) else "system"
             if language == "system":
                 language = locale.getlocale()[0] or ""
-            if str(language).lower().split("-")[0].split("_")[0] in ("vi", "vietnamese"):
-                path = root / "resource" / "data" / "cooking_overlay_vi.json"
-                words = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(words, dict) and all(isinstance(v, str) for v in words.values()):
-                    return cls(words)
+            code = str(language).replace("_", "-").lower()
+            if code in {"zh", "zh-cn", "zh-hans", "zh-sg"}:
+                return cls()
+            data = root / "resource" / "data"
+            bundle = json.loads((data / "cooking_overlay.json").read_text(encoding="utf-8"))
+            if code.startswith(("zh-tw", "zh-hk", "zh-mo", "zh-hant")):
+                language = "zh-TW"
+            else:
+                prefix = code.split("-")[0]
+                prefix = {"vietnamese": "vi", "english": "en", "japanese": "ja", "korean": "ko"}.get(prefix, prefix)
+                language = next((lang for lang in bundle["languages"] if lang.startswith(prefix + "-")), None)
+            if not language:
+                return cls()
+            index = bundle["languages"].index(language)
+            words = {key: row[index] for key, row in bundle["messages"].items()}
+            # Source checkouts read the same names used by React. Releases include a small subset.
+            packed = data / "cooking_names.json"
+            if packed.is_file():
+                names = json.loads(packed.read_text(encoding="utf-8"))[language]
+            else:
+                source = bundle["handbooks"][language]
+                path = root / "client/src/data/handbook" / f"{source}.json"
+                names = json.loads(path.read_text(encoding="utf-8"))["names"]
+            return cls({**names, **words})
         except TaskStopped:
             raise
-        except (OSError, ValueError):
-            # A missing translation or a config being rewritten must not block a task.
-            pass
-        return cls()
+        except (OSError, ValueError, IndexError, KeyError, TypeError):
+            return cls()
 
     def __call__(self, source: str, **values: object) -> str:
         template = self.words.get(source, source)
         return template.format(**values) if values else template
 
     def detail(self, source: str, fallback: str = "详见日志") -> str:
-        """The log retains the complete diagnostic, including dynamic agent details."""
+        """Keep dynamic details visible even if the agent has no matching translation."""
         if not self.words:
             return source
-        return self.words.get(source, self(fallback))
+        if source in self.words:
+            return self.words[source]
+        return f"{self(fallback)} · {source}"

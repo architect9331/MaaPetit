@@ -233,9 +233,24 @@ def _is_native_library(path: Path) -> bool:
     return name.endswith(".dll") or name.endswith(".so") or ".so." in name
 
 
+def write_cooking_names(output: Path) -> None:
+    """Ship only cooking names from the client handbook, without bundling the whole client."""
+    data = ROOT / "resource/data"
+    recipes = read_json(data / "cuisine_recipes.json")
+    names = {recipe["name"] for recipe in recipes}
+    names.update(slot["label"] for recipe in recipes for slot in recipe["ingredients"])
+    names.update(item["name"] for item in read_json(data / "material_prices.json")["items"] if item.get("cookingTags"))
+    packs = {}
+    for language, source in read_json(data / "cooking_overlay.json")["handbooks"].items():
+        labels = read_json(ROOT / "client/src/data/handbook" / f"{source}.json")["names"]
+        packs[language] = {name: labels[name] for name in sorted(names) if name in labels}
+    (output / "resource/data/cooking_names.json").write_text(json.dumps(packs, ensure_ascii=False), encoding="utf-8")
+
+
 def copy_runtime_assets(output: Path) -> None:
     for directory in RUNTIME_DIRS:
         shutil.copytree(ROOT / directory, output / directory, ignore=runtime_ignored)
+    write_cooking_names(output)
     shutil.copy2(ROOT / "interface.json", output / "interface.json")
     if (ROOT / "licenses").is_dir():
         shutil.copytree(ROOT / "licenses", output / "licenses", dirs_exist_ok=True)

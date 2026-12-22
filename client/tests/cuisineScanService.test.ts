@@ -101,9 +101,11 @@ describe('cuisine scans from the workbench', () => {
     });
     await startAutoCook({ explore: true });
     expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ label: 'Bắt đầu khám phá' }));
+    expect(useCuisineScan.getState().messageKind).toBe('explore');
     expect(running).toBe('Đang khám phá món…');
     expect(useCuisineScan.getState().message).toBe('Đã hoàn thành lượt khám phá');
     await startAutoCook({});
+    expect(useCuisineScan.getState().messageKind).toBe('autoCook');
     expect(running).toBe('Đang nấu theo kế hoạch…');
     expect(useCuisineScan.getState().message).toBe('Đã hoàn thành kế hoạch nấu ăn');
   });

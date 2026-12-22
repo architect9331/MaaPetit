@@ -823,6 +823,16 @@ class RunPlanTest(unittest.TestCase):
         catalog.select_dish = select
         return run_plan(catalog, stove, lambda *args: None, settings, plan, self.RECIPES)
 
+    def test_overlay_keeps_per_dish_details_separate_from_the_log(self):
+        from dataclasses import replace
+        from maapetit.agent.cooking_text import CookingText
+
+        text = CookingText({"甲": "Soup", "食材不足": "Low stock", "跳过": "Skipped"})
+        result = self.run_plan([PlanEntry("甲", 3)], FakeCatalog(), FakeStove({"甲": "no_ingredients"}, {}),
+                               replace(self.SETTINGS, text=text))
+        self.assertEqual(result.overlay_lines, ["Soup · Low stock · Skipped"])
+        self.assertEqual(result.lines, ["甲：食材不足，跳过"])
+
     def test_skips_what_cannot_be_cooked_and_cooks_the_rest(self):
         catalog = FakeCatalog(missing={"乙"})
         stove = FakeStove({"丙": "unlearned", "丁": "no_ingredients", "戊": "daily_full"},

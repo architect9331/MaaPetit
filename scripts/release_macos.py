@@ -135,6 +135,7 @@ def prepare(output):
     shutil.copytree(ROOT/"src/maapetit", site/"maapetit", ignore=release.runtime_ignored)
     for name in release.RUNTIME_DIRS:
         shutil.copytree(ROOT/name, output/name, ignore=release.runtime_ignored)
+    release.write_cooking_names(output)
     shutil.copytree(ROOT/"licenses", output/"licenses", dirs_exist_ok=True)
     for name in ("interface.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"):
         shutil.copy2(ROOT/name, output/name)

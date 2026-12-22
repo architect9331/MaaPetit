@@ -764,6 +764,7 @@ class PlanResult:
     stop_reason: str = ""
     lines: list[str] | None = None
     unlocked: int = 0
+    overlay_lines: list[str] = field(default_factory=list)
     endings: list[str] = field(default_factory=list)  # how each run of the plan ended, for ``completed``
 
 
@@ -786,6 +787,12 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
     if result.lines is None:
         result.lines = []
     lines = result.lines
+
+    def report(recipe: str, reason: str, display: str | None = None) -> None:
+        lines.append(f"{recipe}：{reason}")
+        if t.words:
+            result.overlay_lines.append(f"{t(recipe)} · {display or t(reason)}")
+
     blocked = 0
     catalog.enter_catalog()
     for index, entry in enumerate(plan):
@@ -796,9 +803,10 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         if entry.blocked:
             # Left to the game such a slot could take the very ingredient that is ruled out.
             where = "、".join(f"第 {slot + 1} 格" for slot in entry.blocked)
-            lines.append(f"{entry.recipe}：{where}选的食材都被星级上限和保留数量排除了，没有能用的，跳过")
             slots = ", ".join(t("第 {n} 格", n=slot + 1) for slot in entry.blocked)
-            show(f"{title}\n{slots}{t('没有能用的食材，跳过')}")
+            warning = slots + t("没有能用的食材，跳过")
+            report(entry.recipe, f"{where}选的食材都被星级上限和保留数量排除了，没有能用的，跳过", warning)
+            show(f"{title}\n{warning}")
             continue
         category = recipes.category[entry.recipe]
         unlocked_now = False
@@ -808,7 +816,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                                     tab=recipes.tab, max_quality=settings.max_quality,
                                     max_stars=settings.max_stars, choices=entry.choices, keep=keep or {},
                                     then_cook=entry.portions > 0)
-            lines.append(f"{entry.recipe}：{unlocked.text}")
+            label = {"already": "已学会", "unlocked": "探索成功"}.get(unlocked.status)
+            report(entry.recipe, unlocked.text, t(label) if label else t(unlocked.text))
             if unlocked.status == "skipped":
                 show(f"{title}\n{t.detail(unlocked.text, '已跳过，详见日志')}")
             unlocked_now = unlocked.status == "unlocked"
@@ -842,30 +851,32 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                     title + "\n" + t("已做 {n}/{target} 份" if target else "已做 {n} 份", n=done, target=target)))
             catalog.enter_catalog()  # every dish starts from the list
             if not free.stop_reason:
-                lines.append(f"{entry.recipe}：{free.note}，跳过")
+                report(entry.recipe, f"{free.note}，跳过", f"{t(free.note)} · {t('跳过')}")
                 continue
             result.rounds += free.portions
             result.endings.append(free.stop_reason)
             why = STOP_TEXT.get(free.stop_reason, free.stop_reason)
-            lines.append(f"{entry.recipe}：{free.portions} 份（自由烹饪），{why}" + (f"：{free.note}" if free.note else ""))
+            display = t("{n} 份（自由烹饪）", n=free.portions) + " · " + t(why)
+            report(entry.recipe, f"{free.portions} 份（自由烹饪），{why}" + (f"：{free.note}" if free.note else ""),
+                   display + (" · " + t(free.note) if free.note else ""))
             if free.stop_reason in DISH_DONE:
                 blocked = 0
                 continue
             result.stop_reason = free.stop_reason
             break
         if category not in LISTED:
-            lines.append(f"{entry.recipe}：不在菜谱列表里，自动做菜做不了")
+            report(entry.recipe, "不在菜谱列表里，自动做菜做不了")
             continue
         show(f"{title}\n{t('在菜谱列表里查找')}")
         if not catalog.select_dish(entry.recipe, category, recipes.names(category)):
-            lines.append(f"{entry.recipe}：菜谱列表里没有找到（可能还没到解锁等级或不在四个分类里）")
+            report(entry.recipe, "菜谱列表里没有找到（可能还没到解锁等级或不在四个分类里）")
             continue
         show(f"{title}\n{t('正在检查菜谱和食材槽')}")
         status = stove.dish_status()
         if status is None:
             result.stop_reason = "cooking_ui_closed"
             result.endings.append("cooking_ui_closed")
-            lines.append(f"{entry.recipe}：烹饪界面已关闭")
+            report(entry.recipe, "烹饪界面已关闭")
             break
         skip = {"unlearned": "还没学会（需要先探索）", "no_ingredients": "食材不足"}.get(status)
         if status == "no_ingredients" and entry.choices:
@@ -873,7 +884,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         if status == "daily_full" and settings.stop_when_daily_full:
             skip = "今日熟练度已满"
         if skip is not None:
-            lines.append(f"{entry.recipe}：{skip}，跳过")
+            report(entry.recipe, f"{skip}，跳过", f"{t(skip)} · {t('跳过')}")
             continue
         if entry.unknown:
             stove.log(f"「{entry.recipe}」第 {'、'.join(str(i + 1) for i in entry.unknown)} 格选的食材暂时认不出，"
@@ -890,7 +901,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
             lambda run, target, title=title: show(f"{title}\n{_done(run, target, t=t)}"),
             bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"))
         if refused is not None:
-            lines.append(f"{entry.recipe}：{refused}")
+            report(entry.recipe, refused)
             result.endings.append("ingredient_choice_failed")
             stove.log(f"「{entry.recipe}」{refused}。")
             continue
@@ -898,7 +909,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         result.endings.append(run.stop_reason)
         made = f"{run.portions} 份（{run.rounds} 轮）" if portions else f"{run.rounds} 轮"
         why = run.notes[-1] if run.notes else STOP_TEXT.get(run.stop_reason, run.stop_reason)
-        lines.append(f"{entry.recipe}：{made}，{why}")
+        amount = t("{n} 份（{rounds} 轮）", n=run.portions, rounds=run.rounds) if portions else t("共 {n} 轮", n=run.rounds)
+        report(entry.recipe, f"{made}，{why}", f"{amount} · {t(why)}")
         if run.stop_reason in DISH_DONE:
             blocked = 0
             continue
@@ -1610,7 +1622,7 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any],
                      t("共 {n} 轮", n=result.rounds)]
             if unlocker:
                 parts.append(t("探索成功 {n} 道", n=result.unlocked))
-            show(" · ".join(parts) + "\n" + t("详见日志"))
+            show("\n".join([" · ".join(parts), *result.overlay_lines[-6:]]))
         else:
             show(summary + "\n" + "\n".join(lines[-6:]))
         record_task_metrics(rounds=result.rounds, stop_reason=result.stop_reason or "plan_done",

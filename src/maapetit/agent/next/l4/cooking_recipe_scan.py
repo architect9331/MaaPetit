@@ -74,12 +74,15 @@ def recipe_changes(readings: Sequence[TabReading], categories: Mapping[str, Sequ
     return unlocked, locked, notes
 
 
-def _summary(readings: Sequence[TabReading], unlocked: Mapping[str, int | None], locked: Sequence[str]) -> str:
+def _summary(readings: Sequence[TabReading], unlocked: Mapping[str, int | None], locked: Sequence[str],
+             t: CookingText = CookingText()) -> str:
     tiers: dict[str, int] = {}
     for tier in unlocked.values():
         label = TIER_NAMES.get(tier, "熟练度未读清") if tier is not None else "熟练度未读清"
         tiers[label] = tiers.get(label, 0) + 1
-    parts = "、".join(f"{label} {count}" for label, count in tiers.items())
+    parts = "、".join(f"{t(label)} {count}" for label, count in tiers.items())
+    if t.words:
+        return t("recipesSaved", unlocked=len(unlocked), locked=len(locked)) + ("\n" + parts if parts else "")
     return f"已解锁 {len(unlocked)} 道（{parts}），未解锁 {len(locked)} 道"
 
 
@@ -104,5 +107,10 @@ def recipe_scan_task(macros: RecipeCatalogMacros) -> bool:
         level_text = f"烹饪能力 {level} 级，" if level else ""
         summary = f"菜谱扫描完成：{level_text}{_summary(readings, unlocked, locked)}，已写入{account}的料理记录。"
         macros.log(summary + ("" if not notes else "注意：" + "；".join(notes) + "。"))
-        show(t("recipesSaved", unlocked=len(unlocked), locked=len(locked)) if t.words else summary)
+        if t.words:
+            header = [t(account)]
+            if level:
+                header.append(t("烹饪能力 {level} 级", level=level))
+            summary = " · ".join(header) + "\n" + _summary(readings, unlocked, locked, t)
+        show(summary)
     return True

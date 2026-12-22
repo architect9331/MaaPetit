@@ -38,9 +38,10 @@ function RunButton({ plan, mode }: { plan: AutoCookPlan; mode: PanelMode }) {
   const { t } = useTranslation();
   const explore = mode === 'explore';
   const kind = useCuisineScan((state) => state.kind);
-  const message = useCuisineScan((state) => (state.messageKind === 'autoCook' ? state.message : ''));
+  const messageKind = explore ? 'explore' : 'autoCook';
+  const message = useCuisineScan((state) => state.messageKind === messageKind ? state.message : '');
   const available = cuisineScanAvailable();
-  const exploring = useCuisineScan((state) => state.exploring);
+  const exploring = useCuisineScan((state) => state.messageKind === 'explore');
   const note = !available
     ? t(explore ? 'cookingWorkbench.exploreDesktopOnly' : 'cookingWorkbench.autoCookDesktopOnly')
     : message;
