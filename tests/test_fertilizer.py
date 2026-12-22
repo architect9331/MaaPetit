@@ -29,11 +29,13 @@ def test_batch(materials, summary, expected):
     assert fert.parse_batch(materials, summary) == expected
 
 
-@pytest.mark.parametrize('height', [720, 800])
-def test_foreground_click_must_be_followed_by_closure(height, monkeypatch):
-    runtime = Mock(viewport=GameViewport((1280, height), 0, height))
+@pytest.mark.parametrize(('width', 'height'), [(1280, 720), (1280, 800), (3440, 1440)])
+def test_foreground_click_must_be_followed_by_closure(width, height, monkeypatch):
+    viewport = GameViewport((width, height), 0, height)
+    runtime = Mock(viewport=viewport)
     sampler = Mock(viewport=runtime.viewport, clicks=SimpleQueue(), pressed_at=None)
-    monkeypatch.setattr(fert, 'ButtonSampler', lambda *args: sampler)
+    make_sampler = Mock(return_value=sampler)
+    monkeypatch.setattr(fert, 'ButtonSampler', make_sampler)
     sent = []
     monkeypatch.setattr('maapetit.agent.client_events._write_event_line', sent.append)
     monkeypatch.setattr(fert.time, 'monotonic', lambda: 100.0)
@@ -41,13 +43,16 @@ def test_foreground_click_must_be_followed_by_closure(height, monkeypatch):
     scene = np.zeros((720, 1280, 3), dtype=np.uint8)
     scene[400:, :, 1] = 180
     panel = scene.copy()
-    panel[140:570, 68:94] = 230
-    panel[22:40, 1200:1240] = 230
-    label = scale_bottom_anchored_roi((1042, 652, 87, 28), runtime.viewport.vertical_scale)
-    output = scale_bottom_anchored_roi((1016, 581, 112, 45), runtime.viewport.vertical_scale)
+    fert._crop(panel, viewport.hud_roi((68, 140, 26, 430)))[:] = 230
+    fert._crop(panel, viewport.hud_roi((1200, 22, 40, 18)))[:] = 230
+    label = viewport.hud_roi(scale_bottom_anchored_roi((1042, 652, 87, 28), viewport.vertical_scale))
+    output = viewport.hud_roi(scale_bottom_anchored_roi((1016, 581, 112, 45), viewport.vertical_scale))
     hit = lambda text: [OCRHit(text, (0, 0, 80, 20))]
     runtime.ocr.side_effect = [hit('配肥'), hit('3/50'), hit('10份开始配肥'), hit('17/50'), hit('50份开始配肥')]
     watcher.observe(panel, 98.0)
+    if viewport.is_ultrawide:
+        button = make_sampler.call_args.args[2]
+        assert fert._inside((1180, 666), button) and not fert._inside((980, 666), button)
     assert watcher.batch is None
     fert._crop(panel, label)[:] = 50
     fert._crop(panel, label)[:, :40] = 230
@@ -72,6 +77,82 @@ def test_foreground_click_must_be_followed_by_closure(height, monkeypatch):
     payload = json.loads(sent[0].removeprefix('__MAAPETIT_FERTILIZER_V1__'))
     assert (payload['startedAt'], payload['minutes'], payload['bags']) == (3000, 800, 50)
     assert watcher.batch is None
+
+
+@pytest.mark.parametrize(('case', 'expected'), [
+    ('retry', (2800, 50, 800)),
+    ('new_recipe', (1750, 10, 160)),
+    ('double', (1000, 50, 800)),
+    ('late_confirmation', (1000, 50, 800)),
+    ('expired', None),
+    ('overlay', None),
+    ('empty', None),
+    ('ocr_miss', (1000, 50, 800)),
+    ('stale', None),
+    ('conflict', None),
+    ('zero', None),
+])
+def test_click_timing_and_final_capture(case, expected, monkeypatch):
+    runtime = Mock(viewport=REFERENCE_VIEWPORT)
+    sampler = Mock(viewport=REFERENCE_VIEWPORT, clicks=SimpleQueue(), pressed_at=None)
+    monkeypatch.setattr(fert, 'ButtonSampler', lambda *args: sampler)
+    watcher = fert.FertilizerWatcher(runtime)
+    sent = Mock()
+    monkeypatch.setattr(fert, 'emit_fertilizer_start', sent)
+    clock = Mock()
+    monkeypatch.setattr(fert.time, 'monotonic', clock)
+
+    def observe(frame, now, capture=None):
+        clock.return_value = now
+        watcher.observe(frame, capture if capture is not None else now - 0.01)
+
+    scene = np.zeros((720, 1280, 3), dtype=np.uint8)
+    scene[400:, :, 1] = 180
+    panel = scene.copy()
+    panel[140:570, 68:94] = 230
+    panel[22:40, 1200:1240] = 230
+    panel[652:680, 1042:1129] = 50
+    panel[652:680, 1042:1082] = 230
+    summary = {'new_recipe': '10份开始配肥', 'conflict': '8小时50份开始配肥'}.get(case, '')
+    runtime.ocr.side_effect = [
+        [OCRHit(text, (0, 0, 80, 20))] if text else []
+        for text in ('配肥', '17/50', '50份开始配肥', '0/50' if case == 'zero' else '3/50', summary)
+    ]
+    observe(panel, 0.1 if case == 'stale' else 0.7)
+    sampler.clicks.put(fert.Click(0.95, 1.0, 1000))
+    close = 1.2
+    if case in ('retry', 'new_recipe'):
+        observe(panel, 1.3)
+        if case == 'retry':
+            sampler.clicks.put(fert.Click(2.75, 2.8, 2800))
+            observe(panel, 2.85)
+            close = 2.95
+        else:
+            panel[581:626, 1016:1128] = 230
+            sampler.clicks.put(fert.Click(1.70, 1.75, 1750))
+            observe(panel, 1.76, 1.68)
+            close = 1.9
+    elif case == 'double':
+        sampler.clicks.put(fert.Click(1.04, 1.09, 1090))
+    elif case in ('late_confirmation', 'expired'):
+        close = 2.96 if case == 'late_confirmation' else 3.1
+    elif case == 'overlay':
+        dimmed = (panel * 0.72).astype(np.uint8)
+        observe(dimmed, 1.1)
+        observe(dimmed, 1.2)
+        observe(panel, 1.3)
+        close = 3.2
+    else:
+        panel[581:626, 1016:1128] = 230
+        if case == 'empty':
+            panel[652:680, 1042:1129] = 150
+        observe(panel, 1.01, 0.93)
+    observe(scene, close)
+    observe(scene, close + 0.1)
+    if expected:
+        sent.assert_called_once_with(*expected)
+    else:
+        sent.assert_not_called()
 
 
 def test_new_recipe_after_unconfirmed_click_requires_a_new_click(monkeypatch):

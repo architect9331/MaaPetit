@@ -744,7 +744,7 @@ impl AppConfigState {
         }
         let project = self.project_name.as_deref().unwrap_or_default();
         let Prepared {
-            config,
+            mut config,
             status,
             backup_required,
         } = self
@@ -797,14 +797,16 @@ impl AppConfigState {
             self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
         }
 
+        let notification = current
+            .notification
+            .advance(&current.value, &config, project, next);
+        notification.persist_fertilizer_since(&mut config);
         let content = to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
 
         let mut updated = Snapshot {
             revision: next,
             webhooks: Default::default(),
-            notification: current
-                .notification
-                .advance(&current.value, &config, project, next),
+            notification,
             value: Arc::new(config),
         };
         self.prune_webhook_access(&mut current, &updated)?;

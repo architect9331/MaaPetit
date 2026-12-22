@@ -284,6 +284,16 @@ mod tests {
             let snapshot = config.snapshot();
             assert!(!snapshot.allows_fertilizer_at(now - 1000));
             assert!(snapshot.allows_fertilizer_at(now + 60_000));
+            // A stale UI save and a restart before the timer worker wakes up
+            // must both preserve the host's re-enable time.
+            let mut stale = settings(true, true);
+            stale["settings"]["fertilizerReminderEnabledSince"] = json!(0);
+            config.commit(2, stale).unwrap();
+            drop(config);
+            let config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+            let snapshot = config.snapshot();
+            assert!(!snapshot.allows_fertilizer_at(now - 1000));
+            assert!(snapshot.allows_fertilizer_at(now + 60_000));
             assert_eq!(check_timer(&config, &bus, &mut None, true).unwrap(), None);
             assert!(active(&config).unwrap().unwrap().handled);
         }
@@ -338,6 +348,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let open = || Arc::new(AppConfigState::open(dir.path(), dir.path()));
         let now = Utc::now().timestamp_millis() - 49_000_000;
+        // Simulate a previously enabled installation upgrading with an offline batch.
+        let config_dir = dir.path().join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("mxu.json"), settings(true).to_string()).unwrap();
         let config = open();
         config.commit(0, settings(true)).unwrap();
         crate::automatic_targets::approve_local_receivers(&config);

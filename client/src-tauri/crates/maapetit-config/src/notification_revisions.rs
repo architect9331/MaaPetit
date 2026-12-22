@@ -2,6 +2,8 @@ use crate::{channel_index::ChannelIndex, progress_options};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
+const FERTILIZER_SINCE: &str = "fertilizerReminderEnabledSince";
+
 // Only registered automatic delivery switches may authorize a plan.
 const SWITCHES: [(&str, bool); 5] = [
     ("enable", false),
@@ -99,6 +101,18 @@ impl NotificationRevisions {
         Self::fertilizer_enabled(config) && self.fertilizer_enabled_since <= due_at
     }
 
+    // The host owns this timestamp. UI snapshots and imports may omit it or
+    // contain an older value. Commit it atomically with the two switches.
+    pub(crate) fn persist_fertilizer_since(&self, config: &mut Value) {
+        if let Some(settings) = config.get_mut("settings").and_then(Value::as_object_mut) {
+            if self.fertilizer_enabled_since > 0 {
+                settings.insert(FERTILIZER_SINCE.into(), self.fertilizer_enabled_since.into());
+            } else {
+                settings.remove(FERTILIZER_SINCE);
+            }
+        }
+    }
+
     fn task(&self, instance: &str, task: &str) -> TaskRevisions {
         self.tasks
             .get(&(instance.to_owned(), task.to_owned()))
@@ -118,6 +132,8 @@ impl NotificationRevisions {
 
     pub(crate) fn initial(value: &Value) -> Self {
         Self {
+            // Older configurations have no cutoff and can still catch up offline batches.
+            fertilizer_enabled_since: value["settings"][FERTILIZER_SINCE].as_i64().unwrap_or(0),
             channels: Arc::new(ChannelIndex::build(
                 &value["settings"]["externalNotification"]["configs"],
                 0,
@@ -154,10 +170,10 @@ impl NotificationRevisions {
                     .collect(),
             )
         };
-        // A fresh host may catch up offline timers. A live off/on change cannot
-        // retroactively authorize a deadline missed while asleep or between polls.
+        // Re-enabling cannot authorize deadlines missed between polls or across restarts.
         let (fertilizer, fertilizer_enabled_since) = match (
-            Self::fertilizer_enabled(previous), Self::fertilizer_enabled(next),
+            Self::fertilizer_enabled(previous),
+            Self::fertilizer_enabled(next),
         ) {
             (false, true) => (revision, chrono::Utc::now().timestamp_millis()),
             (true, false) => (revision, 0),

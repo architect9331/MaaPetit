@@ -1111,6 +1111,38 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect((h.saved[1].config.settings as Record<string, unknown>).language).toBe('ja-JP');
   });
 
+  it.each([true, false])('immediately persists reminder revocations during a slow save (desktop=%s)', async desktop => {
+    setTauriEnv(desktop);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    store.setExplorationFeature('AssistFertilizerReminder', true);
+    expect(h.saved).toHaveLength(1);
+    await flushSaveConfigAsync();
+
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    h.saveImpl = async (dataPath, config, projectName) => {
+      h.saved.push({ dataPath, config, projectName });
+      await gate;
+      return true;
+    };
+    store.setExternalNotificationDelivery({ enable: true });
+    expect(h.saved).toHaveLength(2);
+    store.setExplorationFeature('AssistFertilizerReminder', false);
+    store.setExplorationFeature('AssistFertilizerReminder', true);
+    store.setExternalNotificationDelivery({ enable: false });
+    store.setExternalNotificationDelivery({ enable: true });
+    expect(h.saved).toHaveLength(2);
+    release();
+    await flushSaveConfigAsync();
+    expect(h.saved.map(({ config }) => {
+      const settings = config.settings as MxuConfig['settings'];
+      return [settings.exploration?.AssistFertilizerReminder, settings.externalNotification?.delivery.enable];
+    })).toEqual([[true, false], [true, true], [false, false], [true, true]]);
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
   const original = { type: 'qqBot' as const, id: 'qq', appId: '123', appSecret: 'old', userOpenid: 'original' };
   const paired = { ...original, appSecret: 'fixture', userOpenid: 'new' };
 
