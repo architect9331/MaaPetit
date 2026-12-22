@@ -57,7 +57,9 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const [responseAggregated, setResponseAggregated] = useState(false);
   const [responseRequestKey, setResponseRequestKey] = useState('');
   const requestKey = JSON.stringify({ request, aggregateAllPages, maxPages, preserveSearch });
-  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [reset, setReset] = useState(false);
+  const [loading, setLoading] = useState(true), [reset, setReset] = useState(false);
+  const [failure, setFailure] = useState<{ reason: string; cached: boolean; append: boolean } | null>(null);
+  const error = failure && !failure.cached ? failure.reason : '';
   const [now, setNow] = useState(Date.now()), [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const [crops, setCrops] = useState<string[] | null>(null);
   const sequence = useRef(0), inFlight = useRef(false), alive = useRef(true);
@@ -118,7 +120,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       || pendingReset.current?.endpoint === request.endpoint
     ) return;
     if (forceRefresh) previews.current.delete(request.endpoint);
-    const id = ++sequence.current; inFlight.current = true; setLoading(true); setError('');
+    const id = ++sequence.current; inFlight.current = true; setLoading(true); setFailure(null);
     const isCancelled = () => (
       !alive.current
       || latestRequest.current !== request
@@ -137,11 +139,16 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
         || Number(batch.data.pagination.page) !== next?.page)) {
         throw new Error('Unexpected listing page');
       }
+      if (batch.stale) setFailure({ reason: batch.degradedReason || 'NETWORK_CONNECT', cached: true, append });
       const r = previous ? appendPage(current.current ?? previous, batch) : batch;
       setNow(Date.now());
       setResponse(r); setResponseAggregated(aggregateAllPages); setResponseRequestKey(requestKey); setReset(false); resetEndpoint.current = null; current.current = r;
     } catch (cause) {
-      if (alive.current && id === sequence.current) { setError(cause instanceof Error ? cause.message : String(cause)); }
+      if (!isCancelled()) {
+        const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause
+          : JSON.stringify(cause) || 'Unknown error';
+        setFailure({ reason, cached: false, append });
+      }
     } finally { if (alive.current && id === sequence.current) { inFlight.current = false; setLoading(false); } }
   }, [request, aggregateAllPages, maxPages, preserveSearch, requestKey]);
   useEffect(() => {
@@ -154,7 +161,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     const queryKey = requestKey, changed = lastQuery.current !== queryKey;
     lastQuery.current = queryKey;
     if (changed) setNow(Date.now());
-    if (changed) { current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setError(''); }
+    if (changed) { current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setFailure(null); }
     const key = aggregatorWindowKey(request.endpoint);
     if (!visible) { setLoading(false); return; }
     const rolled = windows.current.has(request.endpoint) && windows.current.get(request.endpoint) !== key && Boolean(key);
@@ -172,7 +179,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       });
     };
     const clearReset = (detectedAt: number) => {
-      sequence.current++; inFlight.current = false; current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setCrops(null); setLoading(false); setError(''); setReset(true);
+      sequence.current++; inFlight.current = false; current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setCrops(null); setLoading(false); setFailure(null); setReset(true);
       const e = request.endpoint;
       previews.current.delete(e);
       resetEndpoint.current = e;
@@ -214,7 +221,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const preview = saved?.key === requestKey && saved.response.expiresAt > time
     && responseBelongsToWindow(saved.response, time) ? saved.response : null;
   return {
-    hasNextPage, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
+    failure: switching ? null : failure, hasNextPage, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
     aggregated: preview ? aggregateAllPages : Boolean(matches && response && responseAggregated),
     loading: switching || loading, error: switching ? '' : error, reset: switching ? false : reset,
     now: switching ? time : now, crops, load, updateItem, visible,

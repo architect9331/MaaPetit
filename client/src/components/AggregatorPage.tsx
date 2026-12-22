@@ -62,7 +62,7 @@ import { AggregatorVegetablePriceSubscriptionsPanel } from './aggregator/Aggrega
 import { AGGREGATOR_VEGETABLE_PRICE_SUBSCRIPTIONS_UPDATED, loadAggregatorVegetablePriceSubscriptions, saveAggregatorVegetablePriceSubscriptions } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import type { AggregatorVegetablePriceSubscription } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import clsx from 'clsx';
-import { getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
+import { feedFailureDetail, getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
 import { marketFor, useMarketFeed } from './aggregator/useMarketFeed';
 import {
   getStarVisitAvailability,
@@ -916,6 +916,18 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const scrollKey = useShopCatalog
     ? JSON.stringify([activePanel, shopScopeKey, selectedOrder, view])
     : JSON.stringify([activePanel, channel, aggregatorSource, priceSort, flower, debounced, localOrder, view]);
+  const reportedFailure = useRef<typeof feed.failure>(null);
+  useEffect(() => {
+    const failure = feed.failure;
+    if (!failure || reportedFailure.current === failure) return;
+    reportedFailure.current = failure;
+    if (activePanel !== 'channel') return;
+    const description = feedFailureDetail(failure.reason, key => t(key));
+    toast.error(t('aggregator.loadFailed'), {
+      id: 'market-sync', duration: 5000,
+      description: failure.cached ? description + '  ' + t('aggregator.errors.cached') : description,
+    });
+  }, [activePanel, feed.failure, t]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
   return <PageFrame as="section" split={activePanel === 'shoppingList'} scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
@@ -993,7 +1005,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               ariaLabel={t('aggregator.refresh')}
               tooltip={cooldown ? `${cooldown}s` : t('aggregator.refresh')}
               disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending}
-              onClick={() => void feed.load(true)}
+              onClick={() => void feed.load(true, Boolean(feed.error && feed.failure?.append))}
             />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
@@ -1028,7 +1040,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
             ariaLabel={t('aggregator.refresh')}
             tooltip={cooldown ? `${cooldown}s` : t('aggregator.refresh')}
             disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending}
-            onClick={() => void feed.load(true)}
+            onClick={() => void feed.load(true, Boolean(feed.error && feed.failure?.append))}
           />
         </div>
       </div>
@@ -1040,7 +1052,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           facets={shopFacets}
           expanded={shopFilterOpen}
           isMobile={isMobile}
-          loading={aggregateAllPages && (feed.loading || !feed.aggregated)}
+          loading={aggregateAllPages && (feed.loading || (!feed.aggregated && !feed.error))}
           aggregated={Boolean(response && feed.aggregated)}
           scannedCount={shopScannedCount}
           upstreamTotal={shopUpstreamTotal}
@@ -1062,52 +1074,13 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {((feed.reset && items.length > 0) || feed.error || response?.stale) && (
-        <div role={feed.error ? 'alert' : 'status'} className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-warning/35 bg-warning/10 text-warning text-xs font-medium">
-          <span className="min-w-0">
-            {feed.reset ? t('aggregator.resetNotice') : ''}
-            {feed.error ? ` ${t('aggregator.loadFailed')} ${t(getAggregatorErrorKey(feed.error))}` : ''}
-            {response?.stale ? ` ${t('aggregator.staleHint')}` : ''}
-          </span>
-          {(feed.error || response?.stale) && (
-            <button type="button" disabled={feed.loading || cooldown > 0} onClick={() => void feed.load(true)} className="mp-btn mp-btn-sm shrink-0">
-              {t('aggregator.retrySync')}
-            </button>
-          )}
-        </div>
-      )}
-
       {(feed.loading || (aggregateAllPages && !feed.aggregated && !feed.error && !feed.reset)) && !displayResponse ? (
         <MarketSkeleton view={view} channel={channel} writable={market.canPost} count={24} />
       )
         : !items.length ? (
-          feed.error && !response ? (
-            <section className="flex-1 min-h-56 rounded-md border border-dashed border-error/40 bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
-              <h2 className="text-base font-bold text-text-primary">{t('aggregator.loadFailed')}</h2>
-              <p role="alert" className="text-reading text-text-muted max-w-md">{t(getAggregatorErrorKey(feed.error))}</p>
-              <div className="flex items-center gap-2 pt-1">
-                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" disabled={feed.loading || cooldown > 0} onClick={() => void feed.load(true)}>
-                  {t('aggregator.retrySync')}
-                </button>
-              </div>
-            </section>
-          ) : hasActiveFilters ? (
-            <section className="flex-1 min-h-56 rounded-md border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
-              <h2 className="text-base font-bold text-text-primary">{t('aggregator.emptyTitle')}</h2>
-              <p className="text-reading text-text-muted max-w-md">{t('aggregator.emptyHint')}</p>
-              <div className="flex items-center gap-2 pt-1">
-                {clearFiltersButton}
-              </div>
-            </section>
-          ) : (
-            <section className="flex-1 min-h-56 rounded-md border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
-              <h2 className="text-base font-bold text-text-primary">{t('aggregator.emptyTitle')}</h2>
-              <p role={feed.reset ? 'status' : undefined} className="text-reading text-text-muted max-w-md">{feed.reset && !feed.error && !response?.stale ? t('aggregator.resetNotice') : t('aggregator.emptyHint')}</p>
-              <div className="flex items-center gap-2 pt-1">
-                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" onClick={handlePublishClick}>{publishIcon}{t('aggregator.publishFirst')}</button>
-              </div>
-            </section>
-          )
+          <p role="status" className="flex-1 min-h-56 grid place-items-center text-center text-text-muted">
+            {feed.reset && !feed.error ? t('aggregator.resetNotice') : t('aggregator.emptyTitle')}
+          </p>
         )
           : isCropChannel ? (
             <CropPriceListings season={season} listings={listings} view={view} note={meaningfulNote}
@@ -1209,12 +1182,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
               </div>;
             })}</div>
               : <div className="mp-card mp-card-panel w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col />{showActionColumn && <col className="w-[22%]" />}</colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th>{showActionColumn && <th className="r !pr-4">{t('aggregator.actions')}</th>}</tr></thead><tbody>{listings.map(({ key, item, records }, index) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4 !py-1.5"><div className="flex items-start gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, item)} language={i18n.language} /><div className="min-w-0 break-words pt-0.5"><div className="text-heading font-bold leading-5 text-text-primary">{itemName(item)}</div><time className="block text-xs font-normal text-text-muted mt-1 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td className="!py-1.5">{identity(item, undefined, records.some(activeStatus))}</td><td className="space-y-1 !py-1.5">{details(item, 'list')}</td>{showActionColumn && <td className="!pr-4 !py-1.5"><div className="flex justify-end">{tableActions[index]}</div></td>}</tr>)}</tbody></table></div>}
-      {feed.hasNextPage && (feed.loading || feed.error) && (
-        <div role="status" className="shrink-0 text-center text-caption text-text-muted">
-          {feed.loading ? t('common.loading') : <button type="button" className={compactBtn} onClick={appendPage}>
-            {t('aggregator.retrySync')}
-          </button>}
-        </div>
+      {feed.hasNextPage && feed.loading && (
+        <div role="status" className="shrink-0 text-center text-caption text-text-muted">{t('common.loading')}</div>
       )}
       </>
       )}

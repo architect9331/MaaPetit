@@ -8,7 +8,7 @@ import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
 import type { AggregatorFetchResponse, AggregatorListData } from '../src/market/contract';
-import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
+import { feedFailureDetail, getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
 
 describe('aggregator errors shown to users', () => {
   it.each([
@@ -332,4 +332,16 @@ it('exposes the entire loaded product batch to the virtual viewport', () => {
 it('finds a GameTA product by exact numeric ID while retaining the catalog row', () => {
   const items = ['12', '123'].map(id => ({ id: 'glenn-cat-' + id, item_name: '灯', gameta_catalog_item: true }));
   expect(filterClientItems('shop', items, { search: '#12', now })).toEqual([items[0]]);
+});
+
+it.each([
+  ['{"error":{"code":"UPSTREAM_UNAVAILABLE","message":"NETWORK_DNS"}}', 'aggregator.errors.dns'],
+  ['NETWORK_REFUSED', 'aggregator.errors.refused'],
+  ['TimeoutError: request timed out', 'aggregator.errors.timeout'],
+  ['NETWORK_TLS', 'aggregator.errors.tls'],
+  ['Failed to fetch', 'aggregator.errors.connect'],
+  ['API POST /aggregator/fetch failed (502): {"error":{"message":"Aggregator upstream unavailable (504)"}}', 'HTTP 504'],
+  ['private-token', 'aggregator.operationFailed'],
+])('shows a safe sync failure for %s', (reason, expected) => {
+  expect(feedFailureDetail(reason, key => key)).toBe(expected);
 });
