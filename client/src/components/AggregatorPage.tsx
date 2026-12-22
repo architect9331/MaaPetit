@@ -18,7 +18,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, PackageX, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -602,11 +602,12 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           key="sold-out"
           type="button"
           disabled={isBusy}
-          className={compactBtn}
-          data-mp-tooltip={t('aggregator.soldOutRule')}
+          className="mp-icon-btn mp-icon-btn-xs"
+          aria-label={t('aggregator.soldOut')}
+          data-mp-tooltip={`${t('aggregator.soldOut')}\n${t('aggregator.soldOutRule')}`}
           aria-describedby={ruleId}
           onClick={() => setOverlay({ type: 'confirm', item, action: { action: 'mark_consignment_sold_out', id, data: { clientToken: getAggregatorClientToken() } } })}
-        >{t('aggregator.soldOut')}</button>,
+        ><PackageX size={16} aria-hidden /></button>,
         <p key="sold-out-rule" id={ruleId} className="sr-only">
           {t('aggregator.soldOutRule')}
         </p>,
