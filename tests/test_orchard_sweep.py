@@ -18,7 +18,8 @@ from tests.test_orchard_map import scene
 
 
 def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, stops=None,
-              keep_rear_prompt=False, uid="123456789"):
+              keep_rear_prompt=False, uid="123456789", fast=False,
+              on_walk=None, landing=None):
     """模拟定位和屏幕观测。正式控制器规划、分配次数、决策及保存结果。"""
     monkeypatch.setattr(acct, "STATE_PATH", folder/"account.json")
     monkeypatch.setattr(action, "ensure_axe_equipped", lambda *a: True)
@@ -27,17 +28,21 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     frame[322:470, 585:695] = (124, 69, 75)  # 主流程回放中角色可见，遮挡在专项用例中注入。
     canvas = np.full((OY+440, OX+800, 3), (21, 147, 65), np.uint8)
     monkeypatch.setattr(Selection, "load", lambda s, d: (frame, canvas))
+    if not (folder / "candidates.json").exists():
+        (folder / "candidates.json").write_text('{"version":"0123456789ab","points":[]}', encoding="utf8")
     points = [Point(650, 175+i*36) for i in range(len(observations))]
     at = Point(638, 190)
     c = fake_controller()
-    c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|")
+    c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|",
+                    orchard_fast=fast)
     c.folder = folder
     c.vision = MagicMock()
     c.rt.capture_vertical_scale = 1.
     c.rt.capture.return_value = frame
     c.rt.ocr.return_value = [SimpleNamespace(text=f"UID: {uid}", score=.99, box=(1125, 700, 130, 18))]
-    c.map_frame, c.hud = lambda: frame, lambda: frame
+    c.map_frame, c.hud = MagicMock(return_value=frame), lambda: frame
     c.ensure_stamina = c.play = c.probe_canopy = MagicMock()
+    c.rt.hold_key.side_effect = on_walk
     cuts = []
     behind = set(rear)
     stamina = start_energy
@@ -58,7 +63,7 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
         if stops:
             stops(len(cuts))
         if goal not in [p.tree_foot() for p in points]:
-            at = goal
+            at = goal if landing is None else landing(goal)
         for i in list(behind):
             if at.distance(Point(662, 190+i*36)) < 2:
                 visible = "热木"
@@ -76,6 +81,27 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     c.swing, c.collect = swing, collect
     c.prompt, c.feed = lambda f: bool(visible), lambda f: Counter()
     return c, cuts, c.execute()
+
+
+def test_obstacles_are_never_reserved_or_counted_as_harvests(tmp_path, monkeypatch):
+    candidates = [[OX + 650, OY + y] for y in (175, 211, 247)]
+    data = {"version": "0123456789ab", "points": candidates}
+    (tmp_path / "candidates.json").write_text(json.dumps(data), encoding="utf8")
+    c, cuts, done = run_field(tmp_path, monkeypatch, [(3, "碎木")])
+    assert done and cuts == [0] and c.goal == 1
+    assert list(c.book.confirmed) == ["T01"]
+    assert json.loads(c.ledger.file.read_text(encoding="utf8"))["trees"] == {"650,175": 3}
+
+
+@pytest.mark.parametrize("x", [643, 650])
+def test_fast_navigation_reads_intermediate_trunks_without_visiting_them(tmp_path, monkeypatch, x):
+    points = [[OX + 650, OY + 175], [OX + x, OY + 194], [OX + 650, OY + 211]]
+    data = {"version": "0123456789ab", "points": points}
+    (tmp_path / "candidates.json").write_text(json.dumps(data), encoding="utf8")
+    c, cuts, done = run_field(tmp_path, monkeypatch, [(3, "碎木")] * 2, fast=True)
+    assert done and cuts == [0, 1] and len(c.book.confirmed) == 2
+    c.rt.hold_key.assert_not_called()
+    assert json.loads(c.ledger.file.read_text(encoding="utf8"))["trees"] == {"650,175": 3, "650,211": 3}
 
 
 def test_identity_comes_from_live_frames_even_when_account_cache_changes(tmp_path, monkeypatch):
@@ -148,8 +174,8 @@ def test_interrupted_sweep_resumes_pickups_without_swinging_again(tmp_path, monk
 
 
 def test_blocked_reverse_side_stays_pending_but_other_trees_are_harvested(tmp_path, monkeypatch):
-    def edge(image, selected):
-        grid, floor = terrain(image, selected)
+    def edge(image, selected, *, obstacles):
+        grid, floor = terrain(image, selected, obstacles=obstacles)
         x, _ = cell(Point(650, 190))
         grid[:, x+1:] = floor[:, x+1:] = 0
         return grid, floor

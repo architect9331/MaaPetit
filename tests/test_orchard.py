@@ -735,7 +735,14 @@ def test_single_map_entry_and_optional_code_share_the_same_task_contract():
     assert route["default_case"] == "line"
     cases = [case for case in route["cases"] if case["name"].startswith("orchard")]
     assert [case["name"] for case in cases] == ["orchard_select"]
-    assert cases[0]["option"] == ["TreeChopping_OrchardCode", "TreeChopping_OrchardHeading", "TreeChopping_AutoEat"]
+    assert cases[0]["option"] == [
+        "TreeChopping_OrchardCode", "TreeChopping_OrchardHeading", "TreeChopping_OrchardFast", "TreeChopping_AutoEat",
+    ]
+    fast = opts["TreeChopping_OrchardFast"]
+    assert fast["default_case"] == "No"
+    for case in fast["cases"]:
+        params = case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]
+        assert config(**params).fast is (case["name"] == "Yes")
     code = opts["TreeChopping_OrchardCode"]["inputs"][0]
     assert code["default"] == "" and re.fullmatch(code["verify"], "")
     assert re.fullmatch(code["verify"], "01234abcdef0|125,140;-51,-53|212,110")

@@ -92,6 +92,57 @@ def test_click_picker_round_trip_and_stale_map(tmp_path):
         selection.load(tmp_path)
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_unselected_trunks_block_paths_without_becoming_targets(tmp_path, legacy):
+    from maapetit.agent.orchard_map import clear_of_neighbours, clear_segment, walkable
+    from maapetit.agent.orchard_navigation import Route
+
+    atlas = Atlas(scene())
+    page = publish(tmp_path, atlas, player(scene()))
+    first, middle, last = sorted((p for p in atlas.points if p.x < 640), key=lambda p: p.y)[:3]
+    version = json.JSONDecoder().raw_decode(page.read_text(encoding="utf8").split("const data=")[1])[0]["version"]
+    if legacy:
+        (tmp_path / "candidates.json").unlink()
+    else:
+        page.unlink()
+    selection = Selection.parse(f"{version}|{int(first.x)},{int(first.y)};{int(last.x)},{int(last.y)}|")
+    _, canvas = selection.load(tmp_path)
+    obstacles = selection.obstacles(tmp_path)
+    grid, floor = terrain(canvas, selection, obstacles=obstacles)
+    foot = middle.tree_foot()
+    left, right = Point(foot.x - 18, foot.y), Point(foot.x + 18, foot.y)
+    assert selection.trees == [first, last]
+    assert middle in obstacles and first not in obstacles and last not in obstacles
+    assert walkable(floor, foot) and not walkable(grid, foot)
+    assert not clear_segment(grid, left, right)
+    trees = [Tree("A", first, 1, 40.), Tree("B", last, 1, 40.)]
+    route = Route(trees, {"A"}, heading=1, interval=160, grid=grid, floor=floor, obstacles=obstacles)
+    assert route.remaining == {"B": last}
+    assert len(trees) == 2
+    assert not clear_of_neighbours(trees[0], foot, route.trees)
+
+
+@pytest.mark.parametrize("data", [
+    "truncated", '{"version":"000000000000","points":[]}',
+    '{"version":"0123456789ab","points":[[0,false]]}',
+    '{"version":"0123456789ab","points":[[-1,300]]}',
+])
+def test_broken_or_stale_candidates_stop_planning(tmp_path, data):
+    selection = Selection.parse("0123456789ab|620,180|")
+    (tmp_path / "candidates.json").write_text(data, encoding="utf8")
+    with pytest.raises(OrchardError, match="重新扫描"):
+        selection.obstacles(tmp_path)
+
+
+@pytest.mark.parametrize("xs", [(610, 630), (609,), (631,)])
+def test_manual_tree_near_candidates_cannot_open_a_corridor(tmp_path, xs):
+    data = {"version": "0123456789ab", "points": [[OX+x, OY+180] for x in xs]}
+    (tmp_path / "candidates.json").write_text(json.dumps(data), encoding="utf8")
+    selection = Selection.parse("0123456789ab|620,180|")
+    with pytest.raises(OrchardError, match="复核"):
+        selection.obstacles(tmp_path)
+
+
 @pytest.mark.parametrize("brightness", [1., .65])
 def test_picker_excludes_long_cliff_edges_but_keeps_their_registration_features(brightness):
     frame = scene()
@@ -352,3 +403,81 @@ def test_short_or_long_name_needs_a_matching_player_arrow(glyphs):
     assert player(f).distance(Point(575, 292)) < 2
     with pytest.raises(OrchardError):
         player(f, near=Point(882, 410))
+
+
+def _lateral_samples(sign=1):
+    start = Point(355, 333)
+    mid = Point(373, 333 - sign * 19)
+    end = Point(398, 333 - sign * 39.5)
+    tree = Tree("shore", Point(435, end.y-23), 1, 40)
+    commands = tuple(movement(start, Point(start.x+35, start.y), 1, 160))
+    return start, mid, end, tree, commands
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_round_trip_near_south_keeps_the_short_arc_across_pi(sign):
+    history = MotionHistory()
+    start, end = Point(410, 300), Point(396, 300 + sign)
+    back = Point(410, 300 + 2 * sign)
+    tree = Tree("shore", Point(490, 300), 1, 40.)
+    forward = tuple(movement(start, Point(424, 300), 1, 160))
+    reverse = tuple(movement(Point(424, 300), start, 1, 160))
+    history.record(tree, start, end, forward, 1, probe=True)
+    history.confirm_return(tree, end, back, reverse, 1)
+    assert history.orient(Pulse(110, duration_ms=110)) == Pulse(-110, duration_ms=110)
+    with pytest.raises(OrchardError, match="未确认"):
+        history.check_facing()
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_lateral_drift_requires_two_measurements_and_a_short_verified_landing(sign):
+    a, b, c, tree, commands = _lateral_samples(sign)
+    history = MotionHistory()
+    history.record(tree, a, b, commands, 1)
+    assert history.orient(commands[0]) == commands[0]
+    with pytest.raises(OrchardError, match="未确认"):
+        history.check_facing()
+    history.record(tree, b, c, commands, 1)
+    assert history.orient(Pulse(110, duration_ms=110)) == Pulse(110, -110*sign, duration_ms=110)
+    assert history.orient(Pulse(75, 45*sign, 0, 12, 88)) == Pulse(75, -30*sign, 0, 12, 88)
+    assert history.orient(Pulse(dx=77, duration_ms=98)) == Pulse(dx=77, duration_ms=98)
+    with pytest.raises(OrchardError, match="未确认"):
+        history.check_facing()
+    dest = Point(c.x+32, c.y)
+    verify = history.verification_step(c, dest)
+    assert c.distance(verify) == pytest.approx(16)
+    history.record(tree, c, verify, tuple(movement(c, verify, 1, 160)), 1)
+    history.check_facing()
+    assert history.verification_step(c, dest) == dest
+    with pytest.raises(OrchardError, match="再次偏离"):
+        history.record(tree, verify, Point(verify.x + 25, verify.y - sign * 21), commands, 1)
+    with pytest.raises(OrchardError, match="未确认"):
+        history.check_facing()
+
+
+@pytest.mark.parametrize("bad", ["blocked", "pitch", "disjoint", "other_tree", "stall"])
+def test_unsafe_movement_does_not_train_the_control_direction(bad):
+    a, b, c, tree, commands = _lateral_samples()
+    history = MotionHistory()
+    history.record(tree, a, b, commands, 1)
+    if bad == "pitch":
+        commands += (Pulse(dy=12, duration_ms=50),)
+    if bad == "disjoint":
+        b = Point(b.x + 2, b.y)
+    if bad == "other_tree":
+        tree = Tree("other", Point(435, 280), 1, 40)
+    if bad == "stall":
+        history.record(tree, b, b, commands, 1)
+    history.record(tree, b, c, commands, 1, clear_path=bad != "blocked")
+    assert history.orient(commands[0]) == commands[0]
+
+
+def test_failed_direction_check_halts_before_swing():
+    a, b, c, tree, commands = _lateral_samples()
+    history = MotionHistory()
+    history.record(tree, a, b, commands, 1)
+    history.record(tree, b, c, commands, 1)
+    with pytest.raises(OrchardError, match="未挥斧"):
+        history.record(tree, c, Point(c.x, c.y+29), commands, 1)
+    with pytest.raises(OrchardError, match="未确认"):
+        history.check_facing()

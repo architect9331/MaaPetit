@@ -592,6 +592,8 @@
   "option.TreeChopping_Orchard.hint": "코드를 비우고 시작하면 지도를 스캔합니다. config/orchard/picker.html에서 같은 높이의 성목을 선택해 코드를 복사해 붙여넣은 뒤 다시 시작하세요. Windows 전면·중국어 간체 게임·16:9 또는 16:10 지원. 재스캔 전 코드를 지우세요.",
   "option.TreeChopping_Orchard.heading": "카메라 방향",
   "option.TreeChopping_Orchard.heading_hint": "실행 시에만 사용됩니다. W 키가 선택한 지도 방향으로 이동하도록 미리 정북 또는 정남을 바라보세요. 포커스 이탈 시 입력이 중단됩니다.",
+  "option.TreeChopping_Orchard.fast": "같은 열에서 빠르게 이동 (실험)",
+  "option.TreeChopping_Orchard.fast_hint": "평지에 일정한 간격으로 심은 나무에 사용하세요. 목재 획득 후 같은 열의 다음 나무까지 정해진 시간 동안 걷고 지도에서 위치를 확인합니다. 열을 바꾸거나 길이 불분명하면 지도로 경로를 찾습니다.",
   "option.TreeChopping_Orchard.north": "W 키로 지도 위쪽 이동",
   "option.TreeChopping_Orchard.south": "W 키로 지도 아래쪽 이동",
   "option.TreeChopping_Route.description": "흰색 선 경로(권장): 경작 흙길 중앙에 '잔디 구장' 흰색 선을 깔고 벌목 지점에 원시 모래길을 배치합니다. 기본적으로 AI 강화 인식을 사용합니다(모델을 사용할 수 없으면 클래식 비전으로 자동 폴백). 저부각 후진 흰색 선(실험): 저부각 카메라를 고정하고 흰색 선을 따라 후진하여 수관이 시야 위쪽으로 올라가 길을 가리지 않게 하며, 발밑 ROI에서만 흰색 선·코너·근접 벌목 타일을 인식합니다. 블라인드 벌목(2열 지그재그): 길 표시나 나무 인식 없이 카메라를 고정하고 사용자 지정 배열과 키 입력 시간으로 이동하는 규칙적 나무 농장용 방식입니다. 지도 나무 선택(실험): 유도 타일이 없는 평지 숲에서 수동으로 나무를 지정해 벌목합니다.",

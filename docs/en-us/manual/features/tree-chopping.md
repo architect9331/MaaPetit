@@ -26,7 +26,13 @@ Use this route for mature trees at uneven intervals on level ground without guid
 2. Open `orchard/picker.html` in the configuration directory. Select mature trees on the same level. Add missed crowns and mark banks, houses and cliffs as exclusions. Check tree maturity, elevation and any trees harvested manually today. Try one or two trees first. The map may omit plants such as cacti. Check their locations in the game and skip uncertain spots.
 3. Copy the selection code, paste it into the same task, confirm **Camera direction** and start again. The task orders reachable standing positions and faces each trunk after approaching. Switching away ends the current run. Restart the task after returning to the game so it can locate the player again. Clear the code to rescan, then select again.
 
+**Fast column travel (experimental)** is off by default. Enable it only for evenly spaced trees on the same level with clear paths. Mark cliffs in the picker before starting. After a wood receipt, the task walks straight to the next tree and checks the landing on the map. If consecutive steps in the same direction fall short, the task gradually extends the key hold only when there is room to stop. It falls back to map navigation for column changes, irregular gaps or missing receipts.
+
+After picking up an old drop, the task rechecks the position and faces the trunk again. If that fails, the attempt is left unused. If backing away is blocked, it tries one diagonal step on verified ground on the same side. Return visits are ordered from the current position.
+
 Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
+
+Scans save all candidate trees from the picker in `orchard/candidates.json`. Navigation and pickup avoid unselected trunks. Only selected trees count toward the task. Older scans can use the matching picker page. Rescan if the candidates are missing or out of date. Mark exclusions around trees missing from the map.
 
 ### Reading results
 

@@ -592,6 +592,8 @@
   "option.TreeChopping_Orchard.hint": "空欄で起動するとマップをスキャンします。config/orchard/picker.html を開いて同じ高さの成木を選び、選択コードをここに貼って再実行してください。Windows 前面・簡体字ゲーム・16:9 または 16:10 対応。再スキャン前にコードを消去してください。",
   "option.TreeChopping_Orchard.heading": "カメラの向き",
   "option.TreeChopping_Orchard.heading_hint": "実行時のみ使用。W キーが選択したマップ方向へ進むよう、あらかじめ真北または真南を向けてください。非アクティブで入力停止します。",
+  "option.TreeChopping_Orchard.fast": "同じ列を高速移動（試験版）",
+  "option.TreeChopping_Orchard.fast_hint": "平地に等間隔で植えた木が対象です。木材の入手後、同じ列の隣の木まで一定時間歩き、地図で位置を確認します。列を移るときや通路が不明なときは地図で経路を探します。",
   "option.TreeChopping_Orchard.north": "W でマップ上方向へ移動",
   "option.TreeChopping_Orchard.south": "W でマップ下方向へ移動",
   "option.TreeChopping_Route.description": "白線ルート（推奨）：耕作土の道の中央に「芝生フィールド」の白線を敷き、伐採地点に原初の砂利道を配置します。標準で AI 強化認識を使用します（モデル利用不可時はクラシック視覚へ自動フォールバック）。低俯角バック白線（実験的）：低俯角カメラを固定して白線沿いに後退し、樹冠を画面上部に逃がして足元 ROI のみで白線・角・近接伐採タイルを認識します。ブラインド伐採（2 列ジグザグ）：道や木認識なしでカメラを固定し、指定配列とキー押下時間で移動する整列林向け方式。マップ木選択（実験的）：ガイドタイルなしの平坦な林で手動選択した木を伐採します。",
