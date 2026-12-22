@@ -93,30 +93,30 @@ class VisitRequestDetectionTests(unittest.TestCase):
 
 class VisitWhitelistTests(unittest.TestCase):
     def test_parse_separators_dedup_and_normalize(self) -> None:
-        parsed = parse_visit_whitelist("米诺; ELCAMX；米诺;； alice ;  bob")
-        self.assertEqual(parsed, ("米诺", "elcamx", "alice", "bob"))
+        parsed = parse_visit_whitelist("小明; TestUser；小明;； alice ;  bob")
+        self.assertEqual(parsed, ("小明", "testuser", "alice", "bob"))
         self.assertEqual(parse_visit_whitelist(""), ())
         self.assertEqual(parse_visit_whitelist(None), ())
 
     def test_only_semicolons_split_nicknames(self) -> None:
         self.assertEqual(parse_visit_whitelist("   "), ())
         self.assertEqual(parse_visit_whitelist(" ; ； "), ())
-        self.assertEqual(parse_visit_whitelist("米诺,ELCAMX Alice"), ("米诺,elcamxalice",))
-        self.assertEqual(parse_visit_whitelist("米诺、ELCAMX"), ("米诺、elcamx",))
+        self.assertEqual(parse_visit_whitelist("小明,TestUser Alice"), ("小明,testuseralice",))
+        self.assertEqual(parse_visit_whitelist("小明、TestUser"), ("小明、testuser",))
 
     def test_has_whitelist_ignores_separators_only(self) -> None:
         self.assertFalse(has_visit_whitelist(""))
         self.assertFalse(has_visit_whitelist(" ; ； "))
-        self.assertTrue(has_visit_whitelist("米诺;ELCAMX"))
-        self.assertTrue(has_visit_whitelist(" ; 米诺 "))
+        self.assertTrue(has_visit_whitelist("小明;TestUser"))
+        self.assertTrue(has_visit_whitelist(" ; 小明 "))
 
     def test_exact_match_only_and_empty_warns_never_approves(self) -> None:
-        self.assertTrue(match_visit_whitelist("米诺", "米诺;ELCAMX"))
-        self.assertTrue(match_visit_whitelist("ELCAMX", "米诺;elcamx"))
-        self.assertFalse(match_visit_whitelist("米诺2", "米诺"))
-        self.assertFalse(match_visit_whitelist("", "米诺"))
-        self.assertFalse(match_visit_whitelist("米诺", ""))
-        self.assertEqual(normalize_visit_nickname(" ELCAMX "), "elcamx")
+        self.assertTrue(match_visit_whitelist("小明", "小明;TestUser"))
+        self.assertTrue(match_visit_whitelist("TestUser", "小明;testuser"))
+        self.assertFalse(match_visit_whitelist("小明2", "小明"))
+        self.assertFalse(match_visit_whitelist("", "小明"))
+        self.assertFalse(match_visit_whitelist("小明", ""))
+        self.assertEqual(normalize_visit_nickname(" TestUser "), "testuser")
 
 
 class _GuardRuntimeStub:
@@ -195,8 +195,8 @@ class _NetworkStub:
 
 class PatrolVisitApprovalGuardTests(unittest.TestCase):
     def _run(
-        self, runtime, frame, state, *, auto_accept=True, whitelist="米诺",
-        now=100.0, nickname="米诺", request=VisitRequest(
+        self, runtime, frame, state, *, auto_accept=True, whitelist="小明",
+        now=100.0, nickname="小明", request=VisitRequest(
             capsule_box=(873, 147, 404, 106),
             accept_point=(1237, 200),
             decline_point=(1163, 200),
@@ -230,7 +230,7 @@ class PatrolVisitApprovalGuardTests(unittest.TestCase):
         status, _ = self._run(runtime, runtime._frame, state, now=100.0)
         self.assertEqual(status, "ok")
         self.assertEqual(runtime.clicks, [])
-        self.assertEqual(state.visit_request_nickname, "米诺")
+        self.assertEqual(state.visit_request_nickname, "小明")
         status, _ = self._run(runtime, runtime._frame, state, now=101.2)
         self.assertEqual(status, "continue")
         self.assertEqual(runtime.clicks, [(1237, 200, True)])
@@ -258,7 +258,7 @@ class PatrolVisitApprovalGuardTests(unittest.TestCase):
         runtime = _GuardRuntimeStub(_request_frame())
         state = ilf._PatrolPopupState()
         self._run(runtime, runtime._frame, state, now=100.0)
-        self.assertEqual(state.visit_request_nickname, "米诺")
+        self.assertEqual(state.visit_request_nickname, "小明")
         self._run(runtime, runtime._frame, state, now=101.2, request=None)
         self.assertEqual(state.visit_request_nickname, "")
         self.assertEqual(runtime.clicks, [])
@@ -291,14 +291,14 @@ class PatrolVisitApprovalGuardTests(unittest.TestCase):
     def test_new_request_with_different_nickname_resets_confirmation(self) -> None:
         runtime = _GuardRuntimeStub(_request_frame())
         state = ilf._PatrolPopupState()
-        self._run(runtime, runtime._frame, state, now=100.0, nickname="米诺")
+        self._run(runtime, runtime._frame, state, now=100.0, nickname="小明")
         status, _ = self._run(
-            runtime, runtime._frame, state, whitelist="ELCAMX", now=101.2, nickname="ELCAMX",
+            runtime, runtime._frame, state, whitelist="TestUser", now=101.2, nickname="TestUser",
         )
         self.assertEqual(status, "ok")
         self.assertEqual(runtime.clicks, [])
         status, _ = self._run(
-            runtime, runtime._frame, state, whitelist="ELCAMX", now=102.4, nickname="ELCAMX",
+            runtime, runtime._frame, state, whitelist="TestUser", now=102.4, nickname="TestUser",
         )
         self.assertEqual(status, "continue")
         self.assertEqual(runtime.clicks, [(1237, 200, True)])
@@ -336,15 +336,15 @@ class VisitRequestPhaseHookTests(unittest.TestCase):
                 decline_point=(1163, 200),
                 nickname_box=(950, 168, 120, 25),
             )),
-            patch.object(ov, "read_visit_request_nickname", return_value="米诺"),
+            patch.object(ov, "read_visit_request_nickname", return_value="小明"),
         ):
             first = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="米诺", allow_click=False, now=100.0,
+                auto_accept_visit=True, visit_whitelist="小明", allow_click=False, now=100.0,
             )
             second = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="米诺", allow_click=False, now=101.2,
+                auto_accept_visit=True, visit_whitelist="小明", allow_click=False, now=101.2,
             )
             self.assertEqual((first, second), ("pending", "pending"))
             self.assertEqual(runtime.clicks, [])
@@ -352,13 +352,13 @@ class VisitRequestPhaseHookTests(unittest.TestCase):
             # uses the remembered confirmation instead of requiring two new frames.
             clicked = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="米诺", allow_click=True, now=102.4,
+                auto_accept_visit=True, visit_whitelist="小明", allow_click=True, now=102.4,
             )
             self.assertEqual(clicked, "clicked")
             self.assertEqual(runtime.clicks, [(1237, 200, True)])
             latched = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="米诺", allow_click=True, now=103.6,
+                auto_accept_visit=True, visit_whitelist="小明", allow_click=True, now=103.6,
             )
             self.assertEqual(latched, "latched")
             self.assertEqual(runtime.clicks, [(1237, 200, True)])

@@ -707,7 +707,7 @@
   "option.InlandLakeFishing_VisitWhitelist.label": "拜访申请白名单（好友昵称）",
   "option.InlandLakeFishing_VisitWhitelist.description": "用全角“；”或半角“;”分隔的完整好友昵称列表。匹配忽略大小写与空格，必须是完整昵称。钓鱼全过程都会检测右上角的拜访星球申请弹窗（按住左键瞄准或收线时只记录、不点击），读取申请人昵称并与之完全匹配；同一昵称连续两帧识别一致后才会按住 Alt 点击同意。中文、英文和数字昵称可准确识别，其他语言的昵称第一版不会自动同意；同昵称好友会一并放行。",
   "option.InlandLakeFishing_VisitWhitelist.input.keywords.label": "好友昵称",
-  "option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder": "例如：米诺；ELCAMX",
+  "option.InlandLakeFishing_VisitWhitelist.input.keywords.placeholder": "在此输入完整昵称，昵称间以分号（；或;）隔开",
   "option.CoastalFishing_CastAimAutoCalibrate.label": "首次使用自动标定抛竿",
   "option.CoastalFishing_CastAimAutoCalibrate.description": "选择独立标定瞄准且没有标定文件时，钓鱼任务会先测量浮漂可达范围，再测量浮漂移动与鼠标模拟移动距离的关系。标定期间请勿移动鼠标；标定失败或检测到移动鼠标时，会自动使用内置默认标定并继续钓鱼，不会中断本局。",
   "option.InlandLakeFishing_CastAimAutoCalibrate.label": "首次使用自动标定抛竿",
