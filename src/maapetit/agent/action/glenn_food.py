@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import BrokenExecutor, Executor
+from concurrent.futures import BrokenExecutor, Future
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -80,12 +80,13 @@ def report(params: dict[str, Any], **details: object) -> None:
     write_json(path, {"request": params.get("request"), **details}, sync=False)
 
 
-def shop_uid(rt: ShopView) -> str:
+def shop_uid(rt: ShopView, ready: Future[None]) -> str:
     # The larger HUD ROI also catches the sort selector here. Read only the
     # labelled bottom strip, without repairing partial digits from local accounts.
     previous = None
     for _ in range(3):
         frame = rt.capture()
+        ready.result()
         hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
         uid = extract_uid_from_texts(
             h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
@@ -97,7 +98,6 @@ def shop_uid(rt: ShopView) -> str:
 
 
 def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
-    rt = ShopView(runtime)
     root = app_root()
     path = data_directory(root) / "config" / "glenn-food.json"
     token = params.get("scan")
@@ -112,9 +112,10 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     }
     require(names, "未加载菜谱")
     selecting = "sell" in params
-    # Load the local models while the controller verifies the account.
+    # Load the local models during the first controller capture.
     with ocr_worker(root / "resource") as (worker, ready):
-        uid = shop_uid(rt)
+        rt = ShopView(runtime, worker)
+        uid = shop_uid(rt, ready)
         targets = {}
         if selecting:
             previous = read_json(path, {})
@@ -128,8 +129,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
 
         with frame_stream(runtime.controller, runtime.viewport.frame_size) as reader:
             rt.reader = reader
-            ready.result()
-            dishes, skipped = _scan(rt, params, targets, names, worker)
+            dishes, skipped = _scan(rt, params, targets, names)
     runtime.check_stopped()
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
@@ -153,11 +153,10 @@ def _scan(
     params: dict[str, Any],
     targets: dict[int, tuple[Dish, set[int]]],
     names: dict[str, str],
-    worker: Executor,
 ) -> tuple[list[dict[str, Any]], int]:
     runtime = rt.runtime
     selecting = "sell" in params
-    cursor = None if selecting else ScanCursor(worker)
+    cursor = None if selecting else ScanCursor(rt.worker)
     filter_food(rt)
     dishes = []
     skipped = 0
@@ -167,7 +166,7 @@ def _scan(
         report(params, slot=index + 1, checked=len(dishes))
         for attempt in range(2):
             try:
-                operation = cursor if cursor is not None else Selection(worker, *targets[index])
+                operation = cursor if cursor is not None else Selection(rt.worker, *targets[index])
                 dish = inspect(rt, index, slot, names, operation)
                 if dish is None:
                     require(not selecting, "料理名称已变化")

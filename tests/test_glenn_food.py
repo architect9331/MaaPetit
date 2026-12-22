@@ -35,7 +35,7 @@ def test_picker_anchors_partial_last_page_by_quantity(target):
     ):
         view = ShopView(
             Mock(capture_horizontal_scale=0.75, capture_vertical_scale=1),
-            panel="picker",
+            worker=Mock(), panel="picker",
         )
         assert servings(view, MagicMock(), target([31] * 28 + [29])) == [31] * 28 + [29]
 
@@ -258,7 +258,7 @@ def test_stop_during_frame_wait_is_not_a_timeout():
     context = Mock()
     context.get_node_data.return_value = {}
     context.tasker.stopping = False
-    view = ShopView(Runtime(context))
+    view = ShopView(Runtime(context), Mock())
 
     def stop(_):
         context.tasker.stopping = True
@@ -441,7 +441,7 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
 
     first, last = object(), object()
     reading, moving = (Event(), Event()), (Event(), Event())
-    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), panel="picker")
+    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), Mock(), panel="picker")
 
     def rows(rt, image, remaining):
         i = 0 if image is first else 1
@@ -572,7 +572,7 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
     from maapetit.agent import glenn_food as food
 
     closed = Event()
-    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), panel="picker")
+    view = ShopView(Mock(capture_horizontal_scale=1, capture_vertical_scale=1), Mock(), panel="picker")
 
     def read_page(rt, frame, remaining):
         assert closed.wait(2)
@@ -651,7 +651,7 @@ def test_scanner_reads_frozen_pages_in_a_controller_free_process():
 def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
     from maapetit.agent.action import glenn_food as action
 
-    view = ShopView(Mock())
+    view = ShopView(Mock(), Mock())
     with (
         patch.object(action, "filter_food"),
         patch.object(action, "report"),
@@ -663,7 +663,7 @@ def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
         patch.object(ShopView, "capture"),
         pytest.raises(Unreadable, match="翻页"),
     ):
-        action._scan(view, {}, {}, {}, Mock())
+        action._scan(view, {}, {}, {})
     assert inspect.call_count == 2
 
 
@@ -690,3 +690,15 @@ def test_checkbox_moves_to_next_cell_only_after_visual_feedback():
         match_checks(view, [(left, True), (right, True)])
     assert clicks == [set(), {left}]
     assert not frames
+
+
+def test_shop_ocr_maps_filter_hits_back_to_the_original_panel():
+    from maapetit.agent.img_types import OCRHit
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    frame[530:550, 860:904] = 255
+    worker = Mock()
+    worker.submit.return_value.result.return_value = [OCRHit("Food", (20, 180, 44, 20), 0.99)]
+    hits = ShopView(Mock(), worker).ocr(roi=(840, 350, 214, 308), frame=frame)
+    assert hits[0].center == (882, 540)
+    assert np.array_equal(worker.submit.call_args.args[1], frame[350:658, 840:1054])

@@ -14,7 +14,7 @@ from maa.pipeline import JOCR, JRecognitionType
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, OCRHit
 
 
 _worker: ImageOCR | None = None
@@ -54,7 +54,7 @@ class ImageOCR:
         if not Library.framework().MaaTaskerBindResource(self.context._handle, resource._handle):
             raise ValueError("无法绑定本地 OCR 资源")
 
-    def ocr(self, *, roi: Sequence[int], frame: Frame | None = None):
+    def ocr(self, *, roi: Sequence[int], frame: Frame | None = None) -> list[OCRHit]:
         from maapetit.agent.daily.runtime import _extract_ocr_hits
 
         if frame is None:

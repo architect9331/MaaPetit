@@ -1,35 +1,37 @@
 """Map the independently anchored panels in Glenn's Goods to reference pixels."""
 
 from collections.abc import Sequence
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from typing import Literal
 
 import cv2
 
+from maapetit.agent import video_annotations
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.frame_stream import ReadFrame
 from maapetit.agent.game_view import desquash_frame
 from maapetit.agent.glenn_goods import safe_point
-from maapetit.agent.img_types import Frame
+from maapetit.agent.image_ocr import worker_ocr
+from maapetit.agent.img_types import Frame, OCRHit
+
+
+def _read_crop(crop: Frame) -> list[OCRHit]:
+    height, width = crop.shape[:2]
+    return worker_ocr().ocr(roi=(0, 0, width, height), frame=crop)
 
 
 @dataclass
 class ShopView:
     runtime: Runtime
+    worker: Executor
     panel: Literal["shop", "picker", "filter"] = "shop"
     picker_closed: bool = False
     reader: ReadFrame | None = None
 
     @property
-    def context(self):
-        return self.runtime.context
-
-    @property
     def stopped(self) -> bool:
         return self.runtime.stopped
-
-    def sleep(self, seconds: float):
-        self.runtime.sleep(seconds)
 
     def capture(self) -> Frame:
         rt = self.runtime
@@ -78,5 +80,20 @@ class ShopView:
     def move(self, x: int, y: int):
         return self.runtime.move(*self.point(x, y))
 
-    def ocr(self, *, roi: Sequence[int], frame: Frame | None = None):
-        return self.runtime.ocr(frame=self.capture() if frame is None else frame, roi=roi, anchor="natural")
+    def ocr(self, *, roi: Sequence[int], frame: Frame | None = None) -> list[OCRHit]:
+        source = self.capture() if frame is None else frame
+        x, y, w, h = roi
+        # Transfer only the natural-size panel region. Keep hit coordinates
+        # in the caller's frame for filter clicks and video annotations.
+        crop = source[y : y + h, x : x + w].copy()
+        hits = self.worker.submit(_read_crop, crop).result()
+        mapped = []
+        for hit in hits:
+            left, top, width, height = hit.box
+            mapped.append(OCRHit(hit.text, (left + x, top + y, width, height), hit.score, hit.video_score))
+        if mapped:
+            video_annotations.publish_frame_boxes(
+                source, (hit.box for hit in mapped), label=video_annotations.Label.OCR,
+                scores=(hit.video_score for hit in mapped),
+            )
+        return mapped
