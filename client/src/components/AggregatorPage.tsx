@@ -931,7 +931,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     });
   }, [activePanel, feed.failure, t]);
   const loadMore = feed.hasNextPage && !feed.loading && !feed.error && feed.visible ? appendPage : undefined;
-  return <PageFrame as="section" split={activePanel === 'shoppingList'} scrollKey={scrollKey} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
+  // Keep the header mounted across tabs. The cart owns its scroll panes.
+  return <PageFrame as="section" scrollKey={scrollKey} className={clsx('aggregator-surface w-full', activePanel === 'shoppingList' && 'mp-page-split')} aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
       navigation={
