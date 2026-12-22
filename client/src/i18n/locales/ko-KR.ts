@@ -554,7 +554,7 @@ export default {
     },
     "priceSubscriptions": {
         "tabTitle": "가격 알림",
-        "title": "최고가 알림",
+        "title": "작물 목표 가격 알림",
         "refreshHint": "가격 데이터는 보통 12:00와 20:00에 갱신됩니다. 클라이언트가 실행 중이고 알림 채널을 사용할 수 있을 때 주기적으로 확인합니다.",
         "setup": "알림 꺼짐",
         "notificationSetupHint": "가격 알림을 받으려면 알림 설정에서 외부 알림을 켜고 사용 가능한 채널 중 하나 이상에서 자동 전송을 켜세요.",
