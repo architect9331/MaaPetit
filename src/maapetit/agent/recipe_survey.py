@@ -11,10 +11,12 @@ PICKER_LABEL_ROI = (129, 10, 98, 27)
 PICKER_NAME_ROI = (130, 39, 238, 35)
 
 
-def read_exploration_picker(read_roi):
+def read_exploration_picker(read_roi, *, japanese_only=False):
     """Identify the dedicated exploration picker by its title and dish name."""
-    label = read_roi(PICKER_LABEL_ROI)
-    if "".join(normalize_zh_ocr(label).split()) != "探索菜肴":
+    label = "".join(normalize_zh_ocr(read_roi(PICKER_LABEL_ROI)).split())
+    if label == "料理探求":
+        return read_roi((130, 39, 300, 35)).strip()
+    if japanese_only or label != "探索菜肴":
         return ""
     return read_roi(PICKER_NAME_ROI).strip()
 
