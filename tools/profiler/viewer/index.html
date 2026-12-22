@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>自动化性能回放</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="logo">
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+        >
+          <path d="M1 12h5l3-8 5 16 4-12 2 4h3" />
+        </svg>
+        MaaPetit
+      </div>
+      <h1>自动化性能回放</h1>
+      <span class="meta" id="meta"></span><button id="info">采样说明</button>
+    </header>
+    <main>
+      <section id="toolbar">
+        <button id="play" class="accent">▶ 播放</button
+        ><button id="prev" aria-label="上一帧">◀│</button
+        ><button id="next" aria-label="下一帧">│▶</button
+        ><button id="rate">1×</button><b id="clock"></b
+        ><span id="frameNo"></span>
+        <div class="space"></div>
+        <select id="source" aria-label="录像"></select
+        ><select id="runs" aria-label="采集记录"></select>
+      </section>
+      <section id="views">
+        <div id="movie">
+          <div class="picture">
+            <video muted playsinline preload="auto"></video>
+          </div>
+          <div class="caption">
+            <strong id="dish"></strong><span id="action"></span>
+          </div>
+          <div id="feedback"></div>
+        </div>
+        <div id="stack">
+          <div class="sub">
+            <b>调用栈</b><span>叶帧在上</span
+            ><button id="raw">展开系统帧</button>
+          </div>
+          <div class="stackcol">
+            <div>
+              <div class="sub py">
+                <select id="lang" aria-label="语言栈"></select
+                ><small id="pytime"></small>
+              </div>
+              <ol id="python"></ol>
+            </div>
+            <div>
+              <div class="sub cpp">
+                <select id="nativeTrack" aria-label="原生栈"></select
+                ><small id="ctime"></small>
+              </div>
+              <ol id="native"></ol>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="track">
+        <div class="sub">
+          <b id="viewtime"></b><span>滚轮缩放，拖动平移，点击轨道定位</span>
+          <div class="space"></div>
+          <select id="languageThread" aria-label="语言线程"></select
+          ><select id="thread" aria-label="原生线程"></select
+          ><button id="minus">−</button><button id="plus">＋</button
+          ><button id="reset">全程</button>
+        </div>
+        <canvas id="overview"></canvas>
+        <div id="plot">
+          <canvas id="lanes"></canvas>
+          <div id="cursor"></div>
+        </div>
+        <div id="tip" hidden></div>
+      </section>
+      <footer>
+        <span>Space 播放　← → 逐帧</span><span>QPC · CPU 采样与线程调度</span>
+      </footer>
+    </main>
+    <dialog>
+      <button id="close">关闭</button>
+      <h2>采样说明</h2>
+      <p id="details"></p>
+      <p>
+        调用栈显示光标附近 12 ms
+        内的最近样本或覆盖光标的线程切出区间。切出包含就绪排队，多线程区间可以重叠。原生地址未解析时保留模块和偏移。紫色表示线程切出，绿色表示
+        CPU 样本，蓝色表示语言栈，金色表示业务事件。
+      </p>
+    </dialog>
+    <script src="sessions.js"></script>
+    <script src="viewer.js"></script>
+  </body>
+</html>
