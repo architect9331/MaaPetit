@@ -166,9 +166,9 @@ describe('#261 cross-page aggregation for local-search channels', () => {
 
     const vegCalls = network.fetch.mock.calls.filter(c => c[0].endpoint === 'vegetable_prices');
     expect(vegCalls.map(c => ({ page: c[0].page, limit: c[0].limit }))).toEqual([
-      { page: 1, limit: LOCAL_SEARCH_PAGE_LIMIT },
-      { page: 2, limit: LOCAL_SEARCH_PAGE_LIMIT },
-      { page: 3, limit: LOCAL_SEARCH_PAGE_LIMIT },
+      { page: 1, limit: 100 },
+      { page: 2, limit: 100 },
+      { page: 3, limit: 100 },
     ]);
     expect(feed.aggregated).toBe(true);
     expect(feed.response?.data.items.map(item => item.id)).toEqual(['p1-1', 'p1-2', 'p2-1', 'p3-1']);
