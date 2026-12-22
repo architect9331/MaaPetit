@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { captureMarketBatch } from '@/components/app/subscriptionNotifications/marketBatch';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorVegetablePriceSubscriptionNotifier';
+import { marketSource, type GameServer } from '@/types/config';
 import { aggregatorWindowKey } from '@/market/listingRules';
 
 const store = vi.hoisted(() => {
@@ -118,7 +119,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
     cross: () => vi.setSystemTime(boundary + 1000),
     run: shopping ? useAggregatorItemSubscriptionNotifier : useAggregatorVegetablePriceSubscriptionNotifier,
     response: (price = 18) => ({
-      endpoint, stale: false, windowKey: aggregatorWindowKey(endpoint),
+      endpoint, stale: false, windowKey: aggregatorWindowKey(endpoint, Date.now(), marketSource(store.getState().gameServer as GameServer)),
       data: { items: [{ id: 1, item_name: '小麦', crops_data: '小麦:' + price, star_code: 'AA11BB22' }] },
     }),
   };
@@ -427,7 +428,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
   it(endpoint + ' settles a submitted request under its original source', async () => {
     const m = market(endpoint);
     const receipt = Promise.withResolvers<typeof accepted>();
-    host.fetch.mockResolvedValueOnce(m.response(24)).mockResolvedValueOnce(m.response(12));
+    host.fetch.mockResolvedValueOnce(m.response(24)).mockImplementationOnce(async () => m.response(12));
     m.submit.mockReturnValueOnce(receipt.promise);
     m.run();
     await flush();

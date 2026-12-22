@@ -38,7 +38,7 @@ const shopping: MarketPolicy<ReturnType<typeof loadAggregatorItemSubscriptions>>
           limit: 50,
           ...(external ? { source } : {}),
         });
-        if (!current() || response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
+        if (!current() || response.stale || response.windowKey !== aggregatorWindowKey('shop_items', Date.now(), source)) {
           throw new Error('Shop item data is stale');
         }
         return response.data.items ?? [];

@@ -2031,3 +2031,14 @@ async fn disconnected_market_does_not_expose_request_parameters() {
     assert_eq!(error.code, "UPSTREAM_UNAVAILABLE");
     assert_eq!(error.message, "NETWORK_REFUSED");
 }
+
+#[test]
+fn server_windows_follow_each_regions_reset() {
+    let time = DateTime::parse_from_rfc3339("2026-12-08T11:00:00Z").unwrap().timestamp_millis();
+    let us = AggregatorSource::GametaUs;
+    let eu = AggregatorSource::GametaEu;
+    assert_eq!(market_window(us, AggregatorEndpoint::ShopItems, time - 1), "2026-12-07");
+    assert_eq!(market_window(us, AggregatorEndpoint::ShopItems, time), "2026-12-08");
+    assert_eq!(market_window(us, AggregatorEndpoint::VegetablePrices, time), "2026-12-07#20");
+    assert_eq!(market_window(eu, AggregatorEndpoint::VegetablePrices, time), "2026-12-08#12");
+}

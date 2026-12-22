@@ -98,7 +98,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
             endpoint: 'vegetable_preset',
             ...(request.source && request.source !== 'cn' ? { source: request.source } : {}),
           });
-          if (!cancelled && responseBelongsToWindow(r, Date.now())) setCrops(r.data.crops ?? []);
+          if (!cancelled && responseBelongsToWindow(r, Date.now(), request.source)) setCrops(r.data.crops ?? []);
         }
       } catch {
         if (!cancelled && request.endpoint === 'vegetable_prices') setCrops([]);
@@ -133,7 +133,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
       const batch = aggregateAllPages
         ? await fetchAggregatedPages(request, forceRefresh, isCancelled, maxPages, preserveSearch)
         : await aggregatorFetch<AggregatorListData>({ ...request, ...next, forceRefresh });
-      if (!batch || isCancelled() || !responseBelongsToWindow(batch, Date.now())) return;
+      if (!batch || isCancelled() || !responseBelongsToWindow(batch, Date.now(), request.source)) return;
       if (previous && (batch.windowKey !== previous.windowKey || batch.endpoint !== previous.endpoint
         || Boolean(batch.data.grouped) !== Boolean(previous.data.grouped)
         || Number(batch.data.pagination.page) !== next?.page)) {
@@ -162,10 +162,11 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     lastQuery.current = queryKey;
     if (changed) setNow(Date.now());
     if (changed) { current.current = null; setResponse(null); setResponseAggregated(false); setResponseRequestKey(''); setFailure(null); }
-    const key = aggregatorWindowKey(request.endpoint);
+    const scope = (request.source ?? 'cn') + ':' + request.endpoint;
+    const key = aggregatorWindowKey(request.endpoint, Date.now(), request.source);
     if (!visible) { setLoading(false); return; }
-    const rolled = windows.current.has(request.endpoint) && windows.current.get(request.endpoint) !== key && Boolean(key);
-    windows.current.set(request.endpoint, key);
+    const rolled = windows.current.has(scope) && windows.current.get(scope) !== key && Boolean(key);
+    windows.current.set(scope, key);
     let cancelled = false;
     let cancelReload = () => {};
     const armResetReload = () => {
@@ -200,15 +201,15 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       const time = Date.now();
-      const next = aggregatorWindowKey(request.endpoint, time);
-      if (next !== windows.current.get(request.endpoint)) { setNow(time); windows.current.set(request.endpoint, next); clearReset(time); return; }
+      const next = aggregatorWindowKey(request.endpoint, time, request.source);
+      if (next !== windows.current.get(scope)) { setNow(time); windows.current.set(scope, next); clearReset(time); return; }
       // The shop reset label ticks independently. Keep ticking the page through
       // the last cooldown second so its refresh action becomes available.
       const until = current.current?.cooldownUntil ?? 0;
       setNow(previous => request.endpoint !== 'shop_items' || previous < until ? time : previous);
     }, 1000);
     return () => { cancelled = true; sequence.current++; inFlight.current = false; cancelReload(); window.clearInterval(timer); };
-  }, [load, request.endpoint, visible]);
+  }, [load, request.endpoint, request.source, visible]);
   const updateItem = (id: string, update: (item: AggregatorItem) => AggregatorItem) => setResponse(r => r && r.endpoint === request.endpoint ? { ...r, data: { ...r.data, items: (r.data.items ?? []).map(item => String(item.id) === id ? update(item) : item) } } : r);
   const scrollable = request.shop?.kind === 'products' || request.endpoint === 'featured_flowers'
     || request.endpoint === 'consignment_items' || request.endpoint === 'wanted_items';
@@ -219,7 +220,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest, options: UseA
   const saved = !matches && (switching || loading) ? previews.current.get(request.endpoint) : undefined;
   const time = Date.now();
   const preview = saved?.key === requestKey && saved.response.expiresAt > time
-    && responseBelongsToWindow(saved.response, time) ? saved.response : null;
+    && responseBelongsToWindow(saved.response, time, request.source) ? saved.response : null;
   return {
     failure: switching ? null : failure, hasNextPage, response: matches ? response : preview, responseMatchesRequest: matches || Boolean(preview),
     aggregated: preview ? aggregateAllPages : Boolean(matches && response && responseAggregated),

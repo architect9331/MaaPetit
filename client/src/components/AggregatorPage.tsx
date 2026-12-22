@@ -307,7 +307,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     serverSearchFallback, filters: shopFilters, fullShop: selectedOrder !== 'recent',
     habitat, flower,
   });
-  const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
+  const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now, aggregatorSource) ? feed.response : null;
   const shopScopeKey = JSON.stringify([aggregatorSource, channel, debounced, habitat, shopFilters]);
   const [shopSnapshot, setShopSnapshot] = useState<{
     scopeKey: string;
@@ -322,7 +322,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     && !feed.reset
     && shopSnapshot.scopeKey === shopScopeKey
     && shopSnapshot.response !== null
-    && responseBelongsToWindow(shopSnapshot.response, feed.now);
+    && responseBelongsToWindow(shopSnapshot.response, feed.now, aggregatorSource);
   const displayResponse = response ?? (keepShopDisplayDuringScan ? shopSnapshot.response : null);
   const effectiveLocalSearchPaginated = keepShopDisplayDuringScan ? shopSnapshot.aggregated : aggregateAllPages;
   const season = useMemo(() => {
@@ -338,7 +338,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const sortCrop = activePrice?.crop;
   const ascending = activePrice?.reverse === priceSort;
   // Rebuild the catalog on window rollover, not on every countdown tick.
-  const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now);
+  const windowStart = aggregatorWindowStartMs(query.endpoint, feed.now, aggregatorSource);
   const { isProductCatalog, baseItems, items, listings, total } = useMemo(
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
@@ -348,9 +348,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       localSearchPaginated: effectiveLocalSearchPaginated,
       continuous: true,
       now: windowStart,
-      language: i18n.language,
+      language: i18n.language, source: aggregatorSource,
     }),
-    [channel, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, aggregatorSource, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -809,7 +809,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       ariaLabel={t('aggregator.copyPagePrices')} tooltip={t('aggregator.copyPagePrices')}
       disabled={!listings.length || feed.loading || feed.resetPending || search.trim() !== debounced}
       onClick={async () => {
-        if (!response || !responseBelongsToWindow(response, Date.now())) return toast.info(t('aggregator.resetNotice'));
+        if (!response || !responseBelongsToWindow(response, Date.now(), aggregatorSource)) return toast.info(t('aggregator.resetNotice'));
         const rows = formatPagePrices(listings, localName);
         if (rows.length && await copyTextToClipboard(rows.join('\n'))) {
           toast.success(t('aggregator.pricesCopied', { count: rows.length }));

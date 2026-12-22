@@ -375,6 +375,7 @@ export function filterClientItems(
     search?: string;
     now?: number;
     language?: string;
+    source?: AggregatorSource;
   } = {},
 ): AggregatorItem[] {
   const endpoint = CHANNEL_ENDPOINT_MAP[channel];
@@ -384,7 +385,7 @@ export function filterClientItems(
     const guarded = filterAggregatorWindowItems(
       endpoint,
       { items, pagination: { page: 1, limit: items.length || 1, total: items.length } },
-      options.now ?? Date.now(),
+      options.now ?? Date.now(), options.source,
     ) as { items?: AggregatorItem[] };
     list = Array.isArray(guarded?.items) ? guarded.items : items;
   }
@@ -470,6 +471,7 @@ export function buildAggregatorPageView(
     continuous?: boolean;
     now: number;
     language?: string;
+    source?: AggregatorSource;
   },
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit ?? 24) || 24);
@@ -484,7 +486,7 @@ export function buildAggregatorPageView(
   const baseItems = filterClientItems(channel, viewItems, {
     search: options.search,
     now: options.now,
-    language: options.language,
+    language: options.language, source: options.source,
   });
   const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)

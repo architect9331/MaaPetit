@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from '@/utils/paths';
 import { apiGet } from '@/utils/backendApi';
 import i18n from '@/i18n';
-import type { GameServer } from '@/types/config';
+import { SERVER_UTC_HOURS, type GameServer } from '@/types/config';
+export { SERVER_UTC_HOURS };
 import type { OptionValue } from '@/types/interface';
 
 export interface CollectionKey { name: string; slot: string; color: string }
@@ -73,10 +74,6 @@ const requiredItems: Record<string, string[]> = {
   weekly_free_gifts: ['虹迹赠礼', '芳馨赠礼', '星实置业之礼'],
   monthly_crystal_exchange: ['启示水晶', '共鸣水晶'],
   crown: ['challenge'],
-};
-// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
-export const SERVER_UTC_HOURS: Record<GameServer, number> = {
-  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
 };
 const HOUR_MS = 60 * 60 * 1000;
 export const PETIT_DAILY_RESET_HOUR = 6;

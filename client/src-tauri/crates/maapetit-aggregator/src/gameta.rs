@@ -6,7 +6,7 @@
 //! normalizes them into the `AggregatorListData` / `AggregatorItem` contract.
 
 use super::{
-    bounded_text, window_key, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
+    bounded_text, market_window, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
     AggregatorFetchResponse, AggregatorState, Normalized,
 };
 use futures_util::future::{join_all, BoxFuture, Shared};
@@ -125,11 +125,6 @@ impl GametaRawCache {
         self.lru.retain(|k| self.entries.contains_key(k));
     }
 
-    pub(super) fn purge_window(&mut self, endpoint: AggregatorEndpoint, current_window: &str) {
-        self.entries
-            .retain(|_, v| !v.kind.matches_endpoint(endpoint) || v.window_key == current_window);
-        self.lru.retain(|k| self.entries.contains_key(k));
-    }
 }
 
 pub(super) struct GametaRawRequest<'a> {
@@ -920,7 +915,7 @@ pub(super) async fn fetch_gameta(
         crop: bounded_text(&request.crop, 32),
         sort_asc: request.order.as_deref() == Some("asc"),
         force: request.force_refresh == Some(true),
-        window: window_key(endpoint, now),
+        window: market_window(n.source, endpoint, now),
         n,
     };
 

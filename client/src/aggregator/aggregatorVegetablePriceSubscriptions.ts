@@ -119,9 +119,14 @@ export async function persistVegetablePriceDispatch(
   const marked = current.map(item => {
     const alert = byId.get(item.id);
     if (!alert) return item;
-    const period = alert.windowKey.split(':')[0];
-    const otherWindows = [item.lastNotifiedWindow, ...(item.otherWindows ?? [])]
-      .filter((key): key is string => key?.split(':')[0] === period);
+    // Different regions can be in different local periods at the same instant.
+    const latest = new Map<string, string>();
+    for (const key of [alert.windowKey, item.lastNotifiedWindow, ...(item.otherWindows ?? [])]) {
+      if (!key) continue;
+      const region = key.split(':')[1] ?? 'cn';
+      if (!latest.has(region)) latest.set(region, key);
+    }
+    const otherWindows = [...latest.values()].slice(1);
     return { ...item, otherWindows, lastNotifiedWindow: alert.windowKey,
       lastNotifiedPrice: alert.price, pendingRequestId: requestId };
   });
@@ -193,7 +198,7 @@ export function findAggregatorVegetablePriceAlerts(
   now = Date.now(),
   source: AggregatorFetchRequest['source'] = 'cn',
 ): AggregatorVegetablePriceAlert[] {
-  const key = aggregatorWindowKey('vegetable_prices', now);
+  const key = aggregatorWindowKey('vegetable_prices', now, source);
   const windowKey = sourceWindow(key, source);
   const observations = getPriceObservations(items);
   const alerts: AggregatorVegetablePriceAlert[] = [];
@@ -260,7 +265,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   } = {},
 ): Promise<DispatchVegetablePriceSubscriptionsResult> {
   const isActive = options.isActive ?? (() => true);
-  const expectedWindowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
+  const expectedWindowKey = aggregatorWindowKey('vegetable_prices', checkedAt, options.source);
   const windowKey = sourceWindow(expectedWindowKey, options.source);
   const pending = sanitizeAggregatorVegetablePriceSubscriptions(subscriptions).filter(item => !notified(item, windowKey));
   const empty = { delivered: [], hadFailures: false, hasMore: false, sendFailed: false };

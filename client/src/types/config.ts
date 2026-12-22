@@ -139,6 +139,11 @@ export type UpdateChannel = 'stable' | 'beta';
 export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
 export type GameServer = typeof GAME_SERVERS[number];
 
+// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
+export const SERVER_UTC_HOURS: Record<GameServer, number> = {
+  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
+};
+
 export function parseGameServer(value: unknown): GameServer | undefined {
   return GAME_SERVERS.find((server) => server === value);
 }

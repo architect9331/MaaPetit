@@ -8,8 +8,8 @@ export function pricePageBudget(source: AggregatorFetchRequest['source']) {
   return source && source !== 'cn' ? 80 : 40;
 }
 
-export function responseBelongsToWindow(response: AggregatorFetchResponse, now: number) {
-  return response.windowKey === aggregatorWindowKey(response.endpoint, now);
+export function responseBelongsToWindow(response: AggregatorFetchResponse, now: number, source?: AggregatorFetchRequest['source']) {
+  return response.windowKey === aggregatorWindowKey(response.endpoint, now, source);
 }
 
 export async function fetchAggregatedPages(
@@ -30,7 +30,7 @@ export async function fetchAggregatedPages(
     limit: pageSize,
     forceRefresh,
   });
-  if (isCancelled() || !responseBelongsToWindow(first, Date.now())) return null;
+  if (isCancelled() || !responseBelongsToWindow(first, Date.now(), request.source)) return null;
 
   const firstItems = Array.isArray(first.data?.items) ? first.data.items : [];
   const reportedTotal = Number(first.data?.pagination?.total ?? firstItems.length);
@@ -72,7 +72,7 @@ export async function fetchAggregatedPages(
       limit: pageSize,
       forceRefresh,
     });
-    if (isCancelled() || !responseBelongsToWindow(next, Date.now())) return null;
+    if (isCancelled() || !responseBelongsToWindow(next, Date.now(), request.source)) return null;
     if (next.windowKey !== first.windowKey) return null;
 
     responses.push(next);

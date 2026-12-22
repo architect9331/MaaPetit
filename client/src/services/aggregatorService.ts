@@ -159,11 +159,11 @@ function parseItemTime(value: unknown): number | null {
   const timestamp = Date.parse(normalized); return Number.isFinite(timestamp) ? timestamp : null;
 }
 /** Also exported for UI-side filtering before rendering responses received near reset. */
-export function filterAggregatorWindowItems(endpoint: AggregatorEndpoint, data: unknown, now = Date.now()): unknown {
+export function filterAggregatorWindowItems(endpoint: AggregatorEndpoint, data: unknown, now = Date.now(), source?: AggregatorSource): unknown {
   if (!['vegetable_prices', 'shop_items'].includes(endpoint) || !data || typeof data !== 'object') return data;
   const record = data as Record<string, unknown>;
   if (!Array.isArray(record.items)) return data;
-  const start = aggregatorWindowStartMs(endpoint, now);
+  const start = aggregatorWindowStartMs(endpoint, now, source);
   const items = record.items.filter(item => {
     const timestamp = parseItemTime(item?.published_at) ?? parseItemTime(item?.created_at);
     return timestamp === null || timestamp >= start;

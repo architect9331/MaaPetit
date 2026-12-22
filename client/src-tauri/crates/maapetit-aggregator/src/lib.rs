@@ -528,6 +528,16 @@ pub fn valid_publication_window(endpoint: AggregatorEndpoint, window: &str) -> b
 pub fn publication_window(endpoint: AggregatorEndpoint) -> String {
     window_key(endpoint, now_ms())
 }
+// Window labels are server-local. The CN publication clock uses UTC+8.
+fn market_window(source: AggregatorSource, endpoint: AggregatorEndpoint, now: i64) -> String {
+    let hours = match source {
+        AggregatorSource::GametaUs => -5,
+        AggregatorSource::GametaEu => 1,
+        _ => 8,
+    };
+    window_key(endpoint, now + (hours - 8) * 3_600_000)
+}
+
 fn window_key(e: AggregatorEndpoint, now: i64) -> String {
     let start = window_start_ms(e, now);
     if start == 0 {
@@ -1188,9 +1198,17 @@ fn purge_windows(inner: &mut Inner, now: i64) -> bool {
                 .retain(|_, (_, kind, _)| !kind.matches_endpoint(endpoint));
         }
         inner.windows.insert(endpoint.name(), current.clone());
-        inner.gameta_raw.purge_window(endpoint, &current);
-        inner.entries.retain(|_, entry| {
-            let keep = entry.response.endpoint != endpoint || entry.response.window_key == current;
+        let us = market_window(AggregatorSource::GametaUs, endpoint, now);
+        let eu = market_window(AggregatorSource::GametaEu, endpoint, now);
+        inner.entries.retain(|key, entry| {
+            let expected = if key.starts_with("gameta_us:") {
+                &us
+            } else if key.starts_with("gameta_eu:") {
+                &eu
+            } else {
+                &current
+            };
+            let keep = entry.response.endpoint != endpoint || &entry.response.window_key == expected;
             dirty |= !keep;
             keep
         });
@@ -1815,7 +1833,8 @@ impl AggregatorState {
                 return Ok(present(r, &n));
             }
         }
-        let flight = if let Some((_, f)) = i.flights.get(&n.key) {
+        let flight_key = format!("{}:{}", n.key, market_window(n.source, n.endpoint, now));
+        let flight = if let Some((_, f)) = i.flights.get(&flight_key) {
             f.clone()
         } else {
             i.sequence += 1;
@@ -1829,7 +1848,7 @@ impl AggregatorState {
             );
             let host = self.clone();
             let req = request.clone();
-            let key = n.key.clone();
+            let key = flight_key.clone();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             // The host finishes even if every IPC/HTTP caller disconnects. The stored
             // receiver does not own an Arc back to the host, so cancellation cannot
@@ -1853,13 +1872,13 @@ impl AggregatorState {
             }
             .boxed()
             .shared();
-            i.flights.insert(n.key.clone(), (id, flight.clone()));
+            i.flights.insert(flight_key, (id, flight.clone()));
             flight
         };
         drop(i);
         let result = flight.await;
         result.and_then(|r| {
-            if r.window_key == window_key(n.endpoint, self.now()) {
+            if r.window_key == market_window(n.source, n.endpoint, self.now()) {
                 Ok(present(r, &n))
             } else {
                 Err(window_error())
@@ -1914,7 +1933,8 @@ impl AggregatorState {
         }
 
         let stale_backup = i.gameta_raw.get_stale(req.path, req.window_key);
-        let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(req.path) {
+        let flight_key = format!("{}:{}", req.path, req.window_key);
+        let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(&flight_key) {
             existing.clone()
         } else {
             i.sequence += 1;
@@ -1922,7 +1942,7 @@ impl AggregatorState {
             let generation = gameta_kind_generation(&i, req.kind);
             let host = self.clone();
             let path = req.path.to_owned();
-            let key = path.clone();
+            let key = flight_key.clone();
             let kind = req.kind;
             let ttl_ms = req.ttl_ms;
             let req_window = req.window_key.to_owned();
@@ -1949,7 +1969,7 @@ impl AggregatorState {
             .boxed()
             .shared();
             i.gameta_raw_flights
-                .insert(req.path.to_owned(), (id, req.kind, flight.clone()));
+                .insert(flight_key, (id, req.kind, flight.clone()));
             flight
         };
         drop(i);
@@ -2109,12 +2129,12 @@ impl AggregatorState {
         generation: (u64, u64),
     ) -> Result<AggregatorFetchResponse, AggregatorError> {
         let n = normalize(&request)?;
-        let requested_window = window_key(n.endpoint, self.now());
+        let requested_window = market_window(n.source, n.endpoint, self.now());
         let cached = cached.filter(|c| c.response.window_key == requested_window);
         if let Some(server) = n.source.gameta_server() {
             let result = gameta::fetch_gameta(self, &request, &n, server).await;
             let mut i = self.inner.lock().await;
-            if requested_window != window_key(n.endpoint, self.now()) {
+            if requested_window != market_window(n.source, n.endpoint, self.now()) {
                 return Err(window_error());
             }
             let cached = cached.filter(|c| c.response.window_key == requested_window);
@@ -2153,7 +2173,7 @@ impl AggregatorState {
         let result = self.read_response(req, cached.as_ref(), &n).await;
         self.active.fetch_sub(1, Ordering::Relaxed);
         let mut i = self.inner.lock().await;
-        if requested_window != window_key(n.endpoint, self.now()) {
+        if requested_window != market_window(n.source, n.endpoint, self.now()) {
             return Err(window_error());
         }
         let cached = cached.filter(|c| c.response.window_key == requested_window);
