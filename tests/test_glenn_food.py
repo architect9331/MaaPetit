@@ -18,7 +18,7 @@ def test_picker_anchors_partial_last_page_by_quantity():
             side_effect=[
                 [row, row],
                 [row, row],
-                [row, row, last],
+                [last],
             ],
         ),
         patch("maapetit.agent.glenn_food.picker_open", return_value=True),
@@ -314,3 +314,18 @@ def test_failed_press_still_releases_before_aborting():
     with pytest.raises(NavigationError), runtime.foreground_click(800, 300):
         pytest.fail("must not proceed after a failed press")
     runtime.controller.post_touch_up.return_value.wait.assert_called_once()
+
+
+def test_overlapping_final_page_only_recognizes_the_new_row():
+    from maapetit.agent import glenn_food as food
+
+    image = np.full((720, 1280, 3), 240, dtype=np.uint8)
+    for y in [329, 435]:
+        image[y - 6:y + 6, 359:375] = 40
+    with (
+        patch.object(food, "price_coins", return_value=[(329, 357), (435, 357)]),
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "read_price_row", return_value=[29]) as read,
+    ):
+        assert food.price_rows(Mock(), image, 1) == [[Cell(357, 435, 29)]]
+        read.assert_called_once()

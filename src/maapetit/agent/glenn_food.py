@@ -121,7 +121,7 @@ def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
     return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
 
-def price_rows(rt: ShopView, frame: Frame) -> list[list[Cell]]:
+def price_rows(rt: ShopView, frame: Frame, remaining: int = 14) -> list[list[Cell]]:
     require(picker_open(frame), "未检测到逐份选择窗口")
     coins = price_coins(frame)
     crops: list[list[tuple[int, int, Frame]]] = []
@@ -138,7 +138,7 @@ def price_rows(rt: ShopView, frame: Frame) -> list[list[Cell]]:
             crops.append([])
         crops[-1].append((right - 10 + width // 2, y, patch))
     rows = []
-    for row in crops:
+    for row in crops[-((remaining + 6) // 7) :]:
         row.sort(key=lambda item: item[0])
         require(len(row) <= 7 and all(abs(x - (365 + i * 91.5)) < 12 for i, (x, _, _) in enumerate(row)), "逐份价格缺列")
         prices = read_price_row(rt, [patch for _, _, patch in row])
@@ -180,6 +180,7 @@ def servings(
     total: int,
     keep: set[int] | None = None,
     expected: list[int] | None = None,
+    dismiss: Callable[[], None] | None = None,
 ) -> list[int]:
     prices: list[int] = []
     # Three wheel ticks advance almost exactly two rows. At the lower stop the
@@ -190,15 +191,14 @@ def servings(
         advance = remaining > 14 and not keep
         if advance:
             require(picker_open(frame), "逐份选择已关闭")
-            if not prices:
-                require(rt.move(641, 329), "无法定位逐份列表")
-                rt.sleep(0.055)
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-        rows = price_rows(rt, frame)
+        elif remaining <= 14 and dismiss is not None:
+            # A scan always cancels the picker, even if the last frame fails OCR.
+            require(picker_open(frame), "逐份选择已关闭")
+            dismiss()
+        rows = price_rows(rt, frame, remaining)
         checks = []
-        if remaining <= 14:
-            rows = rows[-((remaining + 6) // 7) :]
-        else:
+        if remaining > 14:
             require(len(rows) == 2 and all(len(row) == 7 for row in rows), "逐份列表页不完整")
         for row in rows:
             for cell in row:
@@ -473,8 +473,17 @@ def pick_servings(
     require(safe_click(rt, 829, 531, post_delay=0), "打开逐份选择失败")
     rt.panel = "picker"
 
+    pointer_ready = False
+
     def ready(img: Frame) -> bool:
-        if not picker_open(img) or img[220, 315, 1] < 225:
+        nonlocal pointer_ready
+        if not picker_open(img):
+            return False
+        if count > 14 and not keep and not pointer_ready:
+            require(rt.move(641, 329), "无法定位逐份列表")
+            pointer_ready = True
+            return False
+        if img[220, 315, 1] < 225:
             return False
         coins = price_coins(img)
         if reduced_to_one and count > 14:
@@ -482,6 +491,13 @@ def pick_servings(
         # The non-scrollable layout centers its first row seven pixels lower.
         first_y = 301 if count <= 14 else 294
         return len(coins) >= min(count, 14) and abs(coins[0][0] - first_y) <= 1
+
+    closing = False
+
+    def cancel() -> None:
+        nonlocal closing
+        require(safe_click(rt, 521, 544, post_delay=0), "关闭逐份选择失败")
+        closing = True
 
     confirm = False
     try:
@@ -496,11 +512,11 @@ def pick_servings(
                 return len(coins) == 14 and 300 <= coins[0][0] <= 301
 
             popup = require_frame(rt, at_top, "逐份列表未回到顶部")
-        prices = servings(rt, popup, count, total, keep, expected)
+        prices = servings(rt, popup, count, total, keep, expected, cancel if expected is None and not keep else None)
         confirm = bool(keep)
     finally:
         if not rt.stopped:
-            if picker_open(rt.capture()):
+            if not closing and picker_open(rt.capture()):
                 require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0), "关闭逐份选择失败")
             rt.panel = "shop"
             require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
