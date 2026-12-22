@@ -928,11 +928,12 @@ class InstallerPackagingTests(unittest.TestCase):
             with mock.patch.object(publish_release, "ROOT", root), mock.patch.dict(os.environ, env):
                 notes = publish_release.release_notes(version, f"v{version}", "fixture")
 
-        self.assertIn(f"MaaPetit-v{version}-win-x86_64.zip", notes)
+        self.assertIn(f"https://git.example/example/MaaPetit/releases/download/v{version}/MaaPetit-v{version}-win-x86_64.zip", notes)
         self.assertNotIn(f"MaaPetit-v{version}-win-x86_64-setup.exe", notes)
         self.assertNotIn(f"MaaPetit-v{version}-macos-aarch64.dmg", notes)
-        self.assertIn(f"](https://git.example/example/MaaPetit/releases/tag/v{version})", notes)
-        self.assertIn("](https://git.example/example/MaaPetit/blob/fixture/docs/zh-cn/manual/macos.md)", notes)
+        self.assertNotIn(f"MaaPetit-v{version}-linux-x86_64.tar.gz", notes)
+        self.assertNotIn(".patch.zip", notes)
+        self.assertNotIn("update.json", notes)
 
     def test_release_notes_and_ci_retain_portable_patch_and_installer_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -942,8 +943,9 @@ class InstallerPackagingTests(unittest.TestCase):
                 notes = publish_release.release_notes(
                     '0.2.2', 'v0.2.2', 'fixture', assets={'MaaPetit-v0.2.2-win-x86_64-setup.exe'},
                 )
-            for suffix in ('-setup.exe', '-win-x86_64.zip', '.patch.zip'):
+            for suffix in ('-setup.exe', '-win-x86_64.zip'):
                 self.assertIn(suffix, notes)
+            self.assertNotIn('.patch.zip', notes)
         workflow = (ROOT / '.github/workflows/build-windows.yml').read_text()
         self.assertIn('--installer auto', workflow)
         self.assertNotIn('--installer required', workflow)
@@ -954,6 +956,115 @@ class InstallerPackagingTests(unittest.TestCase):
         self.assertIn('卸载', chinese_build)
         self.assertIn('static file whitelist', english_build.lower())
         self.assertIn('uninstall', english_build.lower())
+
+    def test_release_notes_download_table_and_refresh(self):
+        version = "0.3.0-beta.4"
+        tag = f"v{version}"
+        env = {"GITHUB_SERVER_URL": "https://git.example", "GITHUB_REPOSITORY": "example/MaaPetit"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "CHANGELOG.md").write_text(f"## [{version}]\n### 新功能\n- item\n", encoding="utf-8")
+            with mock.patch.object(publish_release, "ROOT", root), mock.patch.dict(os.environ, env):
+                initial = publish_release.release_notes(
+                    version,
+                    tag,
+                    "abc1234",
+                    assets={
+                        f"MaaPetit-{tag}-win-x86_64-setup.exe",
+                        f"MaaPetit-{tag}-win-x86_64.zip",
+                    },
+                )
+        self.assertIn("| Windows |", initial)
+        self.assertIn("| macOS |", initial)
+        self.assertIn("| Linux |", initial)
+        self.assertIn("img.shields.io/badge/Setup-x64-", initial)
+        self.assertIn("img.shields.io/badge/Portable-x64-", initial)
+        self.assertIn("Apple_Silicon-%E5%BE%85%E4%B8%8A%E4%BC%A0-lightgrey", initial)
+        self.assertIn("x64-%E5%BE%85%E4%B8%8A%E4%BC%A0-lightgrey", initial)
+        self.assertNotIn("logo=windows", initial)
+        self.assertIn("logo=apple", initial)
+        self.assertIn("logo=linux", initial)
+        self.assertNotIn("\n> ", initial)
+        self.assertNotIn(f"MaaPetit-{tag}-macos-aarch64.dmg", initial)
+        self.assertNotIn(f"MaaPetit-{tag}-linux-x86_64.tar.gz", initial)
+
+        patched: dict[str, object] = {}
+
+        def fake_api(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
+            if method == "GET" and path.startswith("releases/42/assets"):
+                return [
+                    {"name": f"MaaPetit-{tag}-win-x86_64-setup.exe", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-win-x86_64.zip", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-macos-aarch64.dmg", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-macos-aarch64.zip", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-linux-x86_64.tar.gz", "state": "uploaded"},
+                ]
+            if method == "PATCH" and path == "releases/42":
+                patched["body"] = data["body"]
+                return {"id": 42, "body": data["body"]}
+            raise AssertionError(f"Unexpected API call: {method} {path}")
+
+        release = {"id": 42, "body": initial}
+        with (
+            mock.patch.object(publish_release, "find_release", return_value=release),
+            mock.patch.object(publish_release, "api", side_effect=fake_api),
+            mock.patch.dict(os.environ, env),
+        ):
+            updated = publish_release.refresh_release_notes(tag)
+
+        self.assertTrue(updated)
+        body = str(patched["body"])
+        self.assertIn(f"releases/download/{tag}/MaaPetit-{tag}-macos-aarch64.dmg", body)
+        self.assertIn(f"releases/download/{tag}/MaaPetit-{tag}-macos-aarch64.zip", body)
+        self.assertIn(f"releases/download/{tag}/MaaPetit-{tag}-linux-x86_64.tar.gz", body)
+        self.assertNotIn("%E5%BE%85%E4%B8%8A%E4%BC%A0", body)
+        self.assertNotIn("logo=windows", body)
+        self.assertIn("logo=apple", body)
+        self.assertIn("logo=linux", body)
+        self.assertNotIn("\n> ", body)
+        self.assertIn("### 新功能\n- item", body)
+
+        # Calling refresh a second time with the updated body is a no-op (no PATCH).
+        no_patch_calls: list[tuple[str, str]] = []
+
+        def fake_api_idempotent(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
+            no_patch_calls.append((method, path))
+            if method == "GET" and path.startswith("releases/42/assets"):
+                return [
+                    {"name": f"MaaPetit-{tag}-win-x86_64-setup.exe", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-win-x86_64.zip", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-macos-aarch64.dmg", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-macos-aarch64.zip", "state": "uploaded"},
+                    {"name": f"MaaPetit-{tag}-linux-x86_64.tar.gz", "state": "uploaded"},
+                ]
+            raise AssertionError(f"Unexpected API call: {method} {path}")
+
+        with (
+            mock.patch.object(publish_release, "find_release", return_value={"id": 42, "body": body}),
+            mock.patch.object(publish_release, "api", side_effect=fake_api_idempotent),
+            mock.patch.dict(os.environ, env),
+        ):
+            self.assertFalse(publish_release.refresh_release_notes(tag))
+        self.assertFalse(any(method == "PATCH" for method, _ in no_patch_calls))
+
+        # Legacy release without markers is left untouched (no assets GET or PATCH).
+        with (
+            mock.patch.object(publish_release, "find_release", return_value={"id": 99, "body": "### 新功能\n- legacy"}),
+            mock.patch.object(publish_release, "api", side_effect=AssertionError("should not call API")),
+            mock.patch.dict(os.environ, env),
+        ):
+            self.assertFalse(publish_release.refresh_release_notes(tag))
+
+        # Workflows invoking refresh-notes must sparse-checkout both scripts and build
+        # (publish_release -> release -> build/integrity_manifest.py).
+        for wf_path in (
+            ROOT / ".github/workflows/build-linux.yml",
+            ROOT / ".github/workflows/build-macos.yml",
+            ROOT / ".github/workflows/build-windows.yml",
+        ):
+            text = wf_path.read_text(encoding="utf-8")
+            self.assertIn("refresh-notes", text, str(wf_path))
+            self.assertIn("sparse-checkout: |\n            scripts\n            build", text, str(wf_path))
 
 
 if __name__ == '__main__':

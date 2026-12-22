@@ -259,10 +259,21 @@ jobs:
       needs.publish.outputs.published == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: ${{ (needs.macos.outputs.primary_built == 'true' || needs.macos.outputs.fallback_built == 'true') && format('release-publish-v{0}', needs.prepare.outputs.version || github.run_id) || format('release-retry-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: write
     steps:
+      - uses: actions/checkout@v6
+        if: needs.macos.outputs.primary_built == 'true' || needs.macos.outputs.fallback_built == 'true'
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          sparse-checkout: |
+            scripts
+            build
+          persist-credentials: false
       - name: Download macOS ARM64 artifact
         if: needs.macos.outputs.primary_built == 'true' || needs.macos.outputs.fallback_built == 'true'
         uses: actions/download-artifact@v7
@@ -281,6 +292,7 @@ jobs:
             artifacts/MaaPetit-*-macos-aarch64.zip \
             artifacts/MaaPetit-*-macos-aarch64-SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
+          python3 scripts/publish_release.py refresh-notes --tag "$RELEASE_TAG"
       - name: Schedule delayed macOS retry when both runner pools are exhausted
         if: >-
           !cancelled() &&
