@@ -181,13 +181,21 @@ def reacquire_pending_target(
     detected: list[FishShadow] | tuple[FishShadow, ...],
     *,
     now: float,
+    scanned: bool = True,
 ) -> tuple[FishShadow | None, str]:
     """Match the post-turn target in raw detections, not the cast-filtered list.
 
     Skip zones and reach-envelope filters avoid repeating bad casts, but they
     must not hide the fish whose fresh reach is about to be judged.  Reach
     judgment runs after this identity match and owns the skip-zone decision.
+
+    A tick whose fish scan was intentionally gated (stall/skip interval or a
+    missing plan) passes ``scanned=False``: an absent detection list is then
+    not evidence that the target left, and the caller keeps waiting instead of
+    dropping the pending target.
     """
+    if not scanned:
+        return None, "scan_skipped"
     return match_pending_target(pending, detected, now=now)
 
 

@@ -417,6 +417,17 @@ class TurnToForwardViewTests(unittest.TestCase):
         self.assertIs(matched, target)
         self.assertEqual(reason, "")
 
+    def test_reacquire_pending_target_does_not_fail_on_a_gated_scan(self) -> None:
+        target = make_fish(668.0, 204.0)
+        pending = PendingTurnTarget("right", target, 100.0)
+        matched, reason = reacquire_pending_target(pending, [], now=101.0, scanned=False)
+        self.assertIsNone(matched)
+        self.assertEqual(reason, "scan_skipped")
+        # With a real scan, the same empty list still reports the target lost.
+        matched, reason = reacquire_pending_target(pending, [], now=101.0)
+        self.assertIsNone(matched)
+        self.assertEqual(reason, "target_lost_after_turn")
+
 
 class SidePostureTests(unittest.TestCase):
     def test_hud_capability_matches_guard_idiom_and_side_keys(self) -> None:

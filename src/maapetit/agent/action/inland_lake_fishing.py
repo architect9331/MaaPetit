@@ -1902,9 +1902,13 @@ def _run_inland_session(
                     skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
                 else:
                     fresh_target, lost_reason = reacquire_pending_target(
-                        pending_turn, detected, now=now_t,
+                        pending_turn, detected, now=now_t, scanned=can_scan_fish,
                     )
-                    if fresh_target is None:
+                    if fresh_target is None and lost_reason == "scan_skipped":
+                        # A gated scan (skip interval / missing plan) is not evidence
+                        # that the target left: keep the pending target for the next scan.
+                        skip_fish_until = max(skip_fish_until, now_t + PATROL_TICK_S)
+                    elif fresh_target is None:
                         turn_gate.note_skip_lost(lost_reason)
                         skip_zones.append(
                             (
