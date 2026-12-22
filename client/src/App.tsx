@@ -11,8 +11,6 @@ import { LoadingScreen } from '@/components/app';
 import { FishingOverlaySyncBridge } from '@/hooks/useFishingOverlaySync';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
-import { AnnouncementHost } from '@/components/announcement';
-import { hasValidConsentRecord } from '@/types/config';
 import { SETUP_VERSION, useAppBindings } from '@/hooks/app/useAppBindings';
 import { useRuntimeMonitors } from '@/hooks/app/useRuntimeMonitors';
 import { useMaaLogListeners } from '@/hooks/app/useMaaLogListeners';
@@ -90,7 +88,6 @@ function App() {
     setShowAddTaskPanel,
     onboardingCompleted,
     setupVersion,
-    consentRecord,
     loadingState,
   } = bindings;
   useRuntimeMonitors(bindings);
@@ -167,8 +164,6 @@ function App() {
     );
   }
 
-  const needsSetupConsent = setupVersion < SETUP_VERSION || !hasValidConsentRecord(consentRecord);
-
   // 统一使用新版桌面壳层，不再切回旧版 UI。
   // 窗口下限由 tauri.conf.json 的 minWidth/minHeight(850×525) 与 windowUtils 的
   // MIN_WINDOW_WIDTH/HEIGHT(800×500) 约束；壳层内部没有横向滚动兜底。
@@ -176,7 +171,7 @@ function App() {
   // 队列宽度与页边距），因此跨断点缩放时展开态宽度不会跳变，导航名称也不会被截断。
   const globalModals = (
     <>
-      {projectInterface?.welcome && !needsSetupConsent && (
+      {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
         <Suspense
           fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
         >
@@ -184,19 +179,17 @@ function App() {
         </Suspense>
       )}
 
-      {projectInterface && needsSetupConsent && (
+      {projectInterface && setupVersion < SETUP_VERSION && (
         <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
           <LazyFirstRunSetup />
         </Suspense>
       )}
 
-      {projectInterface && !needsSetupConsent && !onboardingCompleted && (
+      {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (
         <Suspense fallback={null}>
           <LazyOnboardingOverlay />
         </Suspense>
       )}
-
-      <AnnouncementHost />
 
       {(showInstallConfirmModal || installStatus === 'installing') && (
         <Suspense fallback={null}>
@@ -228,7 +221,7 @@ function App() {
   const canShowIntegrityBanner =
     !showBadPathModal &&
     !showVCRedistModal &&
-    !needsSetupConsent &&
+    setupVersion >= SETUP_VERSION &&
     onboardingCompleted &&
     !showInstallConfirmModal &&
     installStatus !== 'installing';
