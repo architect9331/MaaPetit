@@ -754,7 +754,7 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
     toast = frame[111:236, center - 270 : center + 270].copy()
     text = normalize("".join(h.text for h in rt.ocr(frame=toast, roi=(0, 0, 540, 125)) if h.score >= 0.9))
     return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
-        "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可"))
+        "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可", "暂不收购"))
     )
 
 

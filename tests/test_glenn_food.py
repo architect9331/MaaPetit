@@ -597,6 +597,8 @@ def test_two_line_title_preserves_reading_order_without_divider():
     [
         ("This crop cannot be sold at Glenn's Goods right now because Today's Greenmarket is purchasing it in bulk.", True),
         ("今日菜市正在收购，无法出售", True),
+        ("今日菜市正在大量收购该作物，格连商店暂不收购", True),
+        ("今日菜市正在大量收购该作物", False),
         ("Today's Greenmarket", False),
         ("物品不可出售", False),
     ],
