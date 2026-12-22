@@ -217,10 +217,10 @@ describe('Market theme integration', () => {
         { id: 'gm-p1', star_code: 'AA11BB22', crops_data: '番茄:45' },
       ]);
       const externalVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(externalVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
+      expect(externalVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportPriceCheck')));
       fixture.source = 'cn';
       const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(cnVegHtml).toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
+      expect(cnVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportPriceCheck')));
 
       // Non-zh-CN locales must localize both crop titles and swap notes (e.g. "丰硕玉米 ×1").
       fixture.source = 'gameta_asia';
@@ -265,7 +265,7 @@ describe('Market theme integration', () => {
 });
 
 it('names vegetable listings using crops_data with related_name and caller fallback', () => {
-  expect(getVegetableReportTarget({ id: '1', crops_data: '[{"crop":"草莓","price":150},{"crop":"水稻","price":10}]' }, '未命名')).toBe('草莓、水稻');
+  expect(getVegetableReportTarget({ id: '1', crops_data: '[{"crop":"草莓","price":150},{"crop":"水稻","price":10}]' }, '未命名')).toBe('草莓 150、水稻 10');
   expect(getVegetableReportTarget({ id: '2', related_name: '胡萝卜' }, '未命名')).toBe('胡萝卜');
   expect(getVegetableReportTarget({ id: '3', crops_data: 'invalid' }, '未命名')).toBe('未命名');
 });

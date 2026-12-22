@@ -615,7 +615,6 @@ export interface AppSettings {
   debugOverlay?: DebugOverlaySettings;
   /** 社区市场（聚合站）数据源，默认 cn（中国服） */
   aggregatorSource?: AggregatorSource;
-  showCropPriceNotice?: boolean;
   gameServer?: GameServer;
 }
 
@@ -707,7 +706,6 @@ export const defaultConfig: MxuConfig = {
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
     aggregatorSource: defaultAggregatorSource,
-    showCropPriceNotice: true,
     helpImproveSoftware: false,
     helpImproveUsageTelemetry: false,
     helpImproveCoastalSamples: false,

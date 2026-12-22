@@ -28,7 +28,7 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     startup: [
       ...(desktop ? ['settings.autoStart', 'settings.minimizeToTray'] : []),
       'settings.autoStartInstance', 'settings.autoRunOnLaunch', 'settings.multiAccountStats',
-      'settings.aggregatorSource.title', 'aggregator.reportRiskBannerTitle',
+      'settings.aggregatorSource.title',
     ],
     overlays: [
       'minimap.autoShowLabel',

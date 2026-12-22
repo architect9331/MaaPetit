@@ -38,7 +38,6 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
     aggregatorSource: defaultAggregatorSource,
-    showCropPriceNotice: true,
     gameServer: undefined,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
@@ -96,7 +95,6 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
     setAggregatorSource: (source) => set({ aggregatorSource: normalizeAggregatorSource(source) }),
-    setShowCropPriceNotice: (showCropPriceNotice) => set({ showCropPriceNotice }),
     setGameServer: (gameServer) => set({ gameServer }),
     setMaxLogsPerInstance: (value) => {
       set({

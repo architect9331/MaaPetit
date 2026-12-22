@@ -18,7 +18,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { X, Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -165,7 +165,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const externalNotification = useAppStore((state) => state.externalNotification);
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
   const market = marketFor(aggregatorSource);
-  const showCropPriceNotice = useAppStore(state => state.showCropPriceNotice);
   const visibleChannels = market.channels;
   const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
   const { canReceiveAutomatically } = useWeixinSession();
@@ -805,13 +804,18 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       <House size={14} />{t('aggregator.habitatOnly')}
     </button>
   );
-  const flowerFilters = channel === 'featured_flower' && ['', ...FEATURED_FLOWER_TYPES].map(value => (
-    <button key={value} type="button" className="mp-dex-chip shrink-0"
-      aria-pressed={flower === value}
-      onClick={() => { setFlower(value); setPage(1); }}>
-      {value ? localName(value) : t('aggregator.all')}
-    </button>
-  ));
+  const flowerFilters = channel === 'featured_flower' && <>
+    <Button variant="quiet" size="sm" iconOnly icon={<ExternalLink size={15} />}
+      tooltip={t('aggregator.openSite')}
+      onClick={() => void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed')))} />
+    {['', ...FEATURED_FLOWER_TYPES].map(value => (
+      <button key={value} type="button" className="mp-dex-chip shrink-0"
+        aria-pressed={flower === value}
+        onClick={() => { setFlower(value); setPage(1); }}>
+        {value ? localName(value) : t('aggregator.all')}
+      </button>
+    ))}
+  </>;
   const clearFiltersButton = (
     <Button variant="quiet" iconOnly icon={<FunnelX size={16} />}
       ariaLabel={t('aggregator.clearFilters')} tooltip={t('aggregator.clearFilters')}
@@ -1027,21 +1031,6 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         {!habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {showCropPriceNotice && market.canPost && channel === 'vegetable_price' && (
-        <div role="note" className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-panel border border-warning/40 bg-warning/10 text-xs text-text-primary">
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldAlert className="w-4 h-4 shrink-0 text-warning" />
-            <span className="leading-relaxed">
-              <strong className="font-semibold text-warning mr-1.5">{t('aggregator.reportRiskBannerTitle')}</strong>
-              {t('aggregator.reportRiskBannerBody')}
-            </span>
-          </div>
-          <Button variant="quiet" size="sm" iconOnly icon={<X size={15} />}
-            tooltip={t('aggregator.hidePriceNotice')}
-            onClick={() => useAppStore.getState().setShowCropPriceNotice(false)} />
-        </div>
-      )}
-
       {((feed.reset && items.length > 0) || feed.error || response?.stale) && (
         <div role={feed.error ? 'alert' : 'status'} className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-warning/35 bg-warning/10 text-warning text-xs font-medium">
           <span className="min-w-0">
@@ -1174,15 +1163,15 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     )}
     {overlay?.type === 'report_risk' && (
       <AggregatorDialog
-        title={t('aggregator.reportRiskDialogTitle')}
+        title={t('aggregator.reportRiskAction')}
         busy={false}
         onClose={() => setOverlay(null)}
         footer={
           <>
-            <button type="button" className={buttonClass} onClick={() => setOverlay(null)}>{t('aggregator.reportRiskAcknowledge')}</button>
+            <button type="button" className={buttonClass} onClick={() => setOverlay(null)}>{t('common.cancel')}</button>
             <button
               type="button"
-              className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
+              className="mp-btn mp-btn-sm mp-btn-primary font-semibold"
               onClick={() => {
                 setOverlay(null);
                 void openExternalUrl(getChannelSiteUrl('vegetable_price', aggregatorSource, i18n.language)).catch(() => toast.error(t('aggregator.operationFailed')));
@@ -1194,22 +1183,19 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           </>
         }
       >
-        <div className="space-y-3 text-xs leading-relaxed">
-          <div className="rounded-xl border border-warning/40 bg-warning/12 p-3 text-warning space-y-1">
-            <div className="font-semibold flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>{t('aggregator.reportRiskDialogTitle')}</span>
-            </div>
-            <p className="text-text-primary/90">
-              {t('aggregator.reportRiskDialogBody')}
-            </p>
+        <div className="space-y-3 text-body">
+          <div className="flex items-center gap-2 flex-wrap">
+            <strong>{getVegetableReportTarget(overlay.item, itemName(overlay.item), localName)}</strong>
+            <span className="text-text-secondary">{getItemAuthorName(overlay.item)}</span>
+            {getItemStarCode(overlay.item) && (
+              <button type="button" className="mp-btn mp-btn-sm font-mono" data-mp-tooltip={t('aggregator.copyIdentity')}
+                onClick={() => void copy(getItemStarCode(overlay.item))}>
+                <Copy size={14} />{getItemStarCode(overlay.item)}
+              </button>
+            )}
           </div>
-          <p className="text-text-secondary">
-            <span>{t('aggregator.reportRiskTarget')}</span>
-            <span className="mx-1 text-text-muted">·</span>
-            <strong className="text-text-primary">{getVegetableReportTarget(overlay.item, itemName(overlay.item), localName, i18n.language.toLowerCase().startsWith('zh') ? '、' : ', ')}</strong>
-            <span className="ml-1.5 text-text-muted">({getItemAuthorName(overlay.item) || t('aggregator.anonymous')})</span>
-          </p>
+          <p>{t('aggregator.reportRiskDialogBody')}</p>
+          <p className="text-text-secondary">{t('aggregator.reportPriceCheck')}</p>
         </div>
       </AggregatorDialog>
     )}

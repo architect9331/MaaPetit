@@ -40,7 +40,7 @@ export function getVegetableReportTarget(
   formatName: (name: string) => string = (name) => name,
   separator = '、',
 ): string {
-  const crops = vegetablePrices(item).map(entry => formatName(entry.crop));
+  const crops = vegetablePrices(item).map(entry => `${formatName(entry.crop)} ${entry.price}`);
   if (crops.length) return [...new Set(crops)].join(separator);
   const related = String(item.related_name ?? '').trim();
   return related ? formatName(related) : fallback;
