@@ -116,6 +116,16 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html.match(new RegExp(`aria-label="${likeLabel}`, 'g'))).toHaveLength(3);
     expect(html).not.toContain('fixture-a'); expect(html).not.toContain('fixture-b');
   });
+  it('keeps each repeated price next to its own ticket actions', () => {
+    fixture.channel = 'vegetable_price';
+    fixture.response = response('vegetable_prices', [
+      { id: 'first', star_code: 'AB12CD34', crops_data: '辣椒:9' },
+      { id: 'second', star_code: 'AB12CD34', crops_data: '辣椒:8' },
+    ]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html).toContain('>9</strong><div data-vegetable-record="first"');
+    expect(html).toContain('>8</strong><div data-vegetable-record="second"');
+  });
   it.each(['card', 'list'])('keeps the same crop price layout for both sources in %s', view => {
     fixture.channel = 'vegetable_price';
     fixture.view = view;

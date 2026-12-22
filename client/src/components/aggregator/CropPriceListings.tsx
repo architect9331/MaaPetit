@@ -27,7 +27,7 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
       const { key, item, crops } = listing;
       const message = note(item, crops);
       const names = aligned ? columns : crops?.map(entry => entry.crop) ?? [];
-      const byCrop = new Map<string, ReactNode[]>();
+      const byCrop = new Map<string, { id: string; price: number; control: ReactNode }[]>();
       const other: ReactNode[] = [];
       for (const record of writable ? listing.records : []) {
         const prices = vegetablePrices(record);
@@ -35,7 +35,7 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
         if (prices.length === 1) {
           const name = prices[0].crop;
           const group = byCrop.get(name) ?? [];
-          group.push(control);
+          group.push({ id: String(record.id), price: prices[0].price, control });
           byCrop.set(name, group);
         } else {
           // Multi-crop tickets have one shared action target.
@@ -50,6 +50,7 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
             {names.map(crop => {
               const entry = crops?.find(price => price.crop === crop);
               const pct = entry?.pct;
+              const offers = byCrop.get(crop);
               const label = marketItemName(crop, i18n.language);
               return <div key={crop} className={card
                 ? 'min-w-0 text-center'
@@ -59,16 +60,27 @@ export function CropPriceListings({ listings, view, seller, note, season, writab
                   <AggregatorItemVisual language={i18n.language} variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
                   <span className={card ? 'truncate' : 'sr-only @[1020px]:not-sr-only @[1020px]:truncate'}>{label}</span>
                 </dt>
-                <dd className="flex items-baseline justify-center gap-1 tabular-nums shrink-0">
-                  {entry ? <>
-                    <strong className={card ? 'text-title text-accent' : 'text-reading text-accent'}>{entry.price}</strong>
-                    <span className="sr-only">{t('aggregator.currency')}</span>
-                    {pct != null && <span className={`text-caption ${pct > 0 ? 'text-success' : pct < 0 ? 'text-error' : 'text-text-muted'}`}>
-                      {pct > 0 ? '+' : ''}{pct}%
-                    </span>}
-                  </> : <span className="text-text-muted">—</span>}
-                </dd>
-                {byCrop.has(crop) && <dd className="flex flex-wrap justify-center">{byCrop.get(crop)}</dd>}
+                {offers && offers.length > 1 ? (
+                  <dd className="flex flex-col items-center">
+                    {offers.map(offer => (
+                      <div key={offer.id} className="flex flex-wrap items-center justify-center gap-x-1">
+                        <strong className="tabular-nums text-accent">{offer.price}</strong>
+                        {offer.control}
+                      </div>
+                    ))}
+                  </dd>
+                ) : <>
+                  <dd className="flex items-baseline justify-center gap-1 tabular-nums shrink-0">
+                    {entry ? <>
+                      <strong className={card ? 'text-title text-accent' : 'text-reading text-accent'}>{entry.price}</strong>
+                      <span className="sr-only">{t('aggregator.currency')}</span>
+                      {pct != null && <span className={`text-caption ${pct > 0 ? 'text-success' : pct < 0 ? 'text-error' : 'text-text-muted'}`}>
+                        {pct > 0 ? '+' : ''}{pct}%
+                      </span>}
+                    </> : <span className="text-text-muted">—</span>}
+                  </dd>
+                  {offers && <dd className="flex flex-wrap justify-center">{offers[0].control}</dd>}
+                </>}
               </div>;
             })}
           </dl>
