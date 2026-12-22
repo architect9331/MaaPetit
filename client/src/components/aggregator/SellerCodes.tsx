@@ -145,6 +145,8 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller,
     }
   }
 
+  // Leave room for three domestic codes or two region-prefixed codes and the scrollbar.
+  const popoverWidth = renderSeller ? 'w-[480px]' : source === 'cn' ? 'w-[412px]' : 'w-[352px]';
   const label = t('aggregator.moreStarCodes');
   const viewLabel = t(error ? 'aggregator.retrySync' : 'aggregator.viewSellers');
   const count = item?.seller_count ?? item?.item_count;
@@ -181,7 +183,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller,
       </div>
     </div>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}
-      className="w-[480px] max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2">
+      className={`${popoverWidth} max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2`}>
       <h3 className="font-semibold truncate shrink-0">{itemName}</h3>
       <div className="overflow-y-auto max-h-[48vh]">
         <div className={renderSeller ? undefined : 'flex flex-wrap gap-2 py-1'}>
