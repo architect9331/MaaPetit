@@ -616,6 +616,7 @@ pub async fn unattended(
         maa,
         events,
     };
+    let fertilizer = super::fertilizer::run(config.clone(), runner.events.clone());
     let mut catches = runner.events.agent_events();
     let notifications = super::delivery::radiant(&config, &mut catches);
     let runner = Arc::new(runner);
@@ -635,6 +636,7 @@ pub async fn unattended(
             biased;
             () = clock => (),
             () = notifications => (),
+            () = fertilizer => (),
         }
     };
     tokio::pin!(clock);

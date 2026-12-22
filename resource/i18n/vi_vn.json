@@ -451,6 +451,8 @@
   "option.AssistCooking.description": "Tự động nhấn Esc để bỏ qua đoạn cắt cảnh nấu ăn và đóng màn hình Nhận vật phẩm mà không di chuyển chuột.",
   "option.AssistCrafting.label": "Hỗ trợ chế tạo",
   "option.AssistCrafting.description": "Sau khi xác nhận chế tạo tại bàn chế tạo, tự động nhấn Esc để bỏ qua hoạt ảnh chế tạo và nhấn Tiếp tục chế tạo để trở về danh sách vật phẩm mà không ảnh hưởng đến các đoạn cắt cảnh khác.",
+  "option.AssistFertilizerReminder.label": "Nhắc ủ phân",
+  "option.AssistFertilizerReminder.description": "Nhấp bắt đầu ủ trong trò chơi để đếm giờ. Xem tiến độ trong thùng phân và nhận thông báo khi ủ xong.",
   "option.AssistFootprints.label": "Tự động nhận thưởng Dấu Chân Loomix",
   "option.AssistFootprints.description": "Khi bạn mở Dấu Chân Loomix, tự động nhận các mốc vĩnh viễn và phần thưởng vòng hằng ngày đang hiển thị mà không đóng trang.",
   "option.AssistEncyclopedia.label": "Tự động nhận thưởng Bộ Sưu Tập",

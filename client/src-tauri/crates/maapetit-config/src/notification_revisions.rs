@@ -28,6 +28,7 @@ pub fn bot_commands_enabled(delivery: &Value) -> bool {
 pub(crate) struct NotificationRevisions {
     tasks: Arc<HashMap<(String, String), TaskRevisions>>,
     switches: [u64; SWITCHES.len()],
+    pub(crate) fertilizer: u64,
     channels: Arc<ChannelIndex>,
     query: u64,
     control: u64,
@@ -142,6 +143,12 @@ impl NotificationRevisions {
                     .collect(),
             )
         };
+        let reminder = |v: &Value| v["settings"]["exploration"]["AssistFertilizerReminder"] == true;
+        let fertilizer = if reminder(previous) == reminder(next) {
+            self.fertilizer
+        } else {
+            revision
+        };
         let previous = &previous["settings"]["externalNotification"];
         let next = &next["settings"]["externalNotification"];
         let (channels, owner_changed) = if previous["configs"] == next["configs"] {
@@ -182,6 +189,7 @@ impl NotificationRevisions {
         Self {
             tasks,
             switches,
+            fertilizer,
             channels,
             query,
             control,

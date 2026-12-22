@@ -152,6 +152,7 @@ export function useAppStartup(
         // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
         delivery?.enable === true ||
         (delivery?.botCommands ?? delivery?.qqCommands) === true ||
+        config.settings.exploration?.AssistFertilizerReminder === true ||
         config.settings.exploration?.AssistStarOrder === true ||
         config.settings.exploration?.starOrderMuted === true ||
         !!config.settings.exploration?.starOrderOptions ||

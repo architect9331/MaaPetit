@@ -465,6 +465,8 @@
   "option.AssistCooking.description": "做菜时自动按 Esc 跳过烹饪过场动画，并在弹出「获得物品」结算页时自动按 Esc 关闭，全程不移动鼠标。",
   "option.AssistCrafting.label": "辅助制作",
   "option.AssistCrafting.description": "在手工图桌确认制作后自动按 Esc 跳过制作动画，并在「制作完成」页自动点击「继续制作」回到列表（不误伤其他过场）。",
+  "option.AssistFertilizerReminder.label": "配肥提醒",
+  "option.AssistFertilizerReminder.description": "手动点击「开始配肥」后自动计时，在肥料桶查看进度，到期通过已配置的渠道提醒。",
   "option.AssistFootprints.label": "络米足迹自动领取",
   "option.AssistFootprints.description": "手动打开络米足迹时自动领取可见的常驻卡片与每日绕圈奖励，领完留在当前页面不强制关闭。",
   "option.AssistEncyclopedia.label": "万象收藏自动领取",

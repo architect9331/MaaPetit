@@ -347,7 +347,12 @@ impl AppConfigState {
         status
             .locked_secrets
             .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
+        let mut view = self.project_config(&snapshot.value);
+        // Read-only for the fertilizer card. Resident preferences stay desktop-owned.
+        if snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true {
+            view["settings"]["exploration"] = json!({"AssistFertilizerReminder": true});
+        }
+        json!({"revision":snapshot.revision,"config":view,"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.

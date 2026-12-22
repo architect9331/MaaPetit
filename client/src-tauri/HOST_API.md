@@ -46,8 +46,8 @@
 
 ### 账号与统计
 
-- IPC　`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`
-- HTTP　`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`
+- IPC　`get_fertilizer_timer`、`clear_fertilizer_timer`、`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`
+- HTTP　`GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`
 
 ### 项目与媒体
 

@@ -22,6 +22,10 @@ Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Tod
 
 ![Compost N-P-K calculator and recommended presets](../../../images/crop-fertilizer-en.png)
 
+**Fertilizer timer**. Select **Fertilizer reminder** in Resident Assist on the desktop and enable Resident Assist (default `F9`). With the game in the foreground, click Start Mixing with the mouse. Once the panel closes, the fertilizer tab shows the yield, time left and expected finish. For example, 17 ingredients yielding 50 bags take 13 hours and 20 minutes. A new batch replaces the previous timer across all accounts. Cancelling the timer only clears the local reminder.
+
+Enable automatic delivery and configure recipients in [Notifications](../notifications.md). Turning off Resident Assist or running other tasks keeps the timer running. If the batch finishes while the app is closed or the computer is asleep, the host sends one reminder on return. Deselecting **Fertilizer reminder** keeps the timer visible. Batches that finish while this option is off stay silent even after you enable it again.
+
 - **Market Profit**:
   - Synced to **Today's Greenmarket** `12:00` and `20:00` server-time price refreshes across all 14 market crops.
   - Enter crops to sell, units sold today (daily cap `200`), and home vs. friend/Bazaar board price ratios to compute optimal `Home + Visit` dispatch splits, extra gain over home-only sales, Dream King base pricing, and `50%` off-period harvest penalty warnings.

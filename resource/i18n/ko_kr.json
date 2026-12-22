@@ -442,6 +442,8 @@
   "option.AssistCooking.description": "요리 중 컷신과 아이템 획득 화면을 Esc로 자동 건너뜁니다(마우스 이동 없음).",
   "option.AssistCrafting.label": "제작 보조",
   "option.AssistCrafting.description": "작업대 제작 확인 후 Esc로 연출을 건너뛰고 완료 화면에서 '계속 제작'을 자동 클릭합니다.",
+  "option.AssistFertilizerReminder.label": "비료 완성 알림",
+  "option.AssistFertilizerReminder.description": "게임에서 배합 시작을 클릭하면 타이머가 시작됩니다. 비료통에서 진행 상황을 확인하고 완료 알림을 받으세요.",
   "option.AssistFootprints.label": "루미 발자취 자동 수령",
   "option.AssistFootprints.description": "루미 발자취를 수동으로 열면 보이는 상시·일일 보상을 자동 수령합니다(화면 유지).",
   "option.AssistEncyclopedia.label": "만물 아카이브 자동 수령",

@@ -453,6 +453,8 @@
   "option.AssistCooking.description": "做菜時自動按 Esc 略過烹飪過場動畫，並在出現「獲得物品」結算頁時自動按 Esc 關閉，全程不移動滑鼠。",
   "option.AssistCrafting.label": "輔助製作",
   "option.AssistCrafting.description": "在手工圖桌確認製作後自動按 Esc 略過製作動畫，並在「製作完成」頁自動點擊「繼續製作」回到清單（不誤觸其他過場）。",
+  "option.AssistFertilizerReminder.label": "配肥提醒",
+  "option.AssistFertilizerReminder.description": "手動點擊「開始配肥」後自動計時，在肥料桶查看進度，到期透過已設定的管道提醒。",
   "option.AssistFootprints.label": "絡米足跡自動領取",
   "option.AssistFootprints.description": "手動開啟絡米足跡時自動領取可見的常駐卡片與每日繞圈獎勵，領完留在目前頁面不強制關閉。",
   "option.AssistEncyclopedia.label": "萬象收藏自動領取",

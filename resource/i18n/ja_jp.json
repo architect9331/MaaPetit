@@ -442,6 +442,8 @@
   "option.AssistCooking.description": "調理時のカットシーンとアイテム獲得画面を Esc で自動スキップします（マウスは動かしません）。",
   "option.AssistCrafting.label": "クラフトアシスト",
   "option.AssistCrafting.description": "作業台での製作確定後、Esc で演出をスキップし完了画面で「続けて製作」を自動クリックします。",
+  "option.AssistFertilizerReminder.label": "肥料の完成通知",
+  "option.AssistFertilizerReminder.description": "ゲームで配合開始をクリックすると計測を開始。肥料バケツで進捗を確認でき、完成時に設定した通知先に届きます。",
   "option.AssistFootprints.label": "ルミートレイルの自動受取",
   "option.AssistFootprints.description": "ルミートレイルを手動で開いた際、表示中の常設・デイリー報酬を自動受取します（画面は閉じません）。",
   "option.AssistEncyclopedia.label": "万象フォリオ自動受取",

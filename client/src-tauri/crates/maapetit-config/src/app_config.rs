@@ -98,6 +98,10 @@ impl Snapshot {
         self.notification.channels(&self.value)
     }
 
+    pub fn fertilizer_reminder_revision(&self) -> u64 {
+        self.notification.fertilizer
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }

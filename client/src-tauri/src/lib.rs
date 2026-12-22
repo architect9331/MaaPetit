@@ -138,6 +138,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
+            maapetit_maa::CoreEvent::FertilizerTimerChanged => (
+                "fertilizer-timer-changed",
+                self.0.emit("fertilizer-timer-changed", ()),
+            ),
             maapetit_maa::CoreEvent::CuisineRecordChanged => (
                 "cuisine-record-changed",
                 self.0.emit("cuisine-record-changed", ()),

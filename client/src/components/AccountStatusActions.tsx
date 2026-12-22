@@ -174,6 +174,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                 onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'crop' && <CropWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialTab={target.tab}
+                onOpenAssist={() => setAssistModalOpen(true)}
                 onJumpToFlower={jumpToFlower} onJumpToRecipe={jumpToRecipe} />}
               {target.type === 'cooking' && <CookingWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialRecipeId={target.id ?? null}

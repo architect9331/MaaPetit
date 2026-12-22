@@ -465,6 +465,8 @@
   "option.AssistCooking.description": "Automatically presses Esc to skip cooking cutscenes and dismiss the Item Obtained screen without moving the mouse.",
   "option.AssistCrafting.label": "Crafting Assist",
   "option.AssistCrafting.description": "After confirming a craft at the workbench, automatically presses Esc to skip the crafting animation and clicks Continue Crafting to return to the item list without affecting other cutscenes.",
+  "option.AssistFertilizerReminder.label": "Fertilizer reminder",
+  "option.AssistFertilizerReminder.description": "Click Start Mixing in the game to start the timer. Check the fertilizer bin for progress and get notified when ready.",
   "option.AssistFootprints.label": "Footprints Auto-Claim",
   "option.AssistFootprints.description": "When you open Loomix Footprints, automatically claims visible permanent milestones and daily lap rewards without closing the page.",
   "option.AssistEncyclopedia.label": "Auto-Claim Omnidex Rewards",
