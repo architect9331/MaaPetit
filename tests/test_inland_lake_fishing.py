@@ -252,12 +252,12 @@ _TURN_GATE_PATCHER = None
 
 
 def setUpModule() -> None:
-    """Keep legacy loop harnesses on the pre-turn-flow path.
+    """Keep the legacy loop harnesses on the direct confirm/cast path.
 
     These tests drive static screen-space fish through mock cameras and do not
-    simulate a camera turn; the turn-then-reach flow itself is covered by
+    simulate a camera turn; the turn/reach helpers are covered by
     tests/test_turn_then_forward_reach.py and
-    test_turn_flow_aligns_then_casts_with_forward_reach.
+    test_ready_target_is_confirmed_and_cast_without_preturn_alignment.
     """
     global _TURN_GATE_PATCHER
     _TURN_GATE_PATCHER = patch.object(ilf, "make_forward_reach_store", return_value=None)
@@ -1591,7 +1591,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(observe_window.call_args.args[1].status, "hit_cast")
         self.assertGreaterEqual(observe_window.call_args.args[2], 0.0)
 
-    def test_turn_flow_aligns_then_casts_with_forward_reach(self) -> None:
+    def test_ready_target_is_confirmed_and_cast_without_preturn_alignment(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         world = _VirtualTileWorld(
             cells,
@@ -1714,8 +1714,10 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             )
         self.assertTrue(result.succeeded)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(len(turn_calls), 1)
-        self.assertEqual(gate.assess_calls, 1)
+        # Main-style fast acquisition: a ready fish is confirmed once and cast
+        # directly; no pre-turn reach assessment or side-posture cycle runs.
+        self.assertEqual(turn_calls, [])
+        self.assertEqual(gate.assess_calls, 0)
         independent_aim.assert_called_once()
 
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
