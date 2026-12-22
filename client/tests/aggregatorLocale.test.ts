@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { TFunction } from 'i18next';
-import enUS from '@/i18n/locales/en-US';
-import viVN from '@/i18n/locales/vi-VN';
+import { catalogTagLabel } from '@/i18n/catalogLabels';
+import catalog from '@/data/aggregator/shopCatalog.json';
 import {
-  catalogAttributeLabel,
-  catalogTagLabel,
   expandLocalizedMarketSearch,
   marketItemName,
   matchesLocalizedText,
@@ -13,9 +10,6 @@ import {
   searchLocalizedMarketCatalog,
 } from '@/components/aggregator/aggregatorLocale';
 import { DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES, getChannelSiteUrl, isGametaSource } from '@/components/aggregator/aggregatorUtils';
-
-const translator = (dict: Record<string, unknown>) => ((key: string) =>
-  key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], dict) ?? key) as unknown as TFunction;
 
 describe('community market localisation', () => {
   it('shows official localized names for market items across all 6 UI languages', () => {
@@ -64,10 +58,17 @@ describe('community market localisation', () => {
     expect(marketItemName('雏菊', 'zh-TW')).toBe('小雛菊');
   });
 
+  it('covers every shipped shop facet without leaking Chinese into Latin or Korean UIs', () => {
+    const tags = new Set(Object.values(catalog).flatMap(row => row.flatMap(value => value.split('、'))).filter(Boolean));
+    for (const language of ['en-US', 'ko-KR', 'vi-VN']) {
+      expect([...tags].filter(tag => /\p{Script=Han}/u.test(catalogTagLabel(tag, language)))).toEqual([]);
+    }
+  });
+
   it('translates catalog categories and qualities, passing unknown tags through', () => {
-    const vi = translator(viVN), en = translator(enUS);
+    const vi = 'vi-VN', en = 'en-US';
     expect(catalogTagLabel('家具', vi)).toBe('Nội thất');
-    expect(catalogTagLabel('蓝色', vi)).toBe('Xanh lam');
+    expect(catalogTagLabel('蓝色', vi)).toBe('Xanh Lam');
     expect(catalogTagLabel('服饰', en)).toBe('Clothing');
     expect(catalogTagLabel('未知分类', en)).toBe('未知分类');
   });
@@ -187,14 +188,14 @@ describe('community market localisation', () => {
   });
 
   it('translates shop filter subcategories, colors, materials, and styles while passing unknown values through', () => {
-    const vi = translator(viVN), en = translator(enUS);
-    expect(catalogAttributeLabel('categories', '服饰', en)).toBe('Clothing');
-    expect(catalogAttributeLabel('subcategories', '户外布设', en)).toBe('Outdoor');
-    expect(catalogAttributeLabel('subcategories', '饰品', vi)).toBe('Phụ kiện');
-    expect(catalogAttributeLabel('colors', '粉色', en)).toBe('Pink');
-    expect(catalogAttributeLabel('materials', '木制', en)).toBe('Wood');
-    expect(catalogAttributeLabel('styles', '浪漫', en)).toBe('Romantic');
-    expect(catalogAttributeLabel('itemTypes', '头饰', en)).toBe('头饰');
-    expect(catalogAttributeLabel('styles', '未知风格', vi)).toBe('未知风格');
+    const vi = 'vi-VN', en = 'en-US';
+    expect(catalogTagLabel('服饰', en)).toBe('Clothing');
+    expect(catalogTagLabel('户外布设', en)).toBe('Outdoor');
+    expect(catalogTagLabel('饰品', vi)).toBe('Phụ kiện');
+    expect(catalogTagLabel('粉色', en)).toBe('Pink');
+    expect(catalogTagLabel('木制', en)).toBe('Wood');
+    expect(catalogTagLabel('浪漫', en)).toBe('Romantic');
+    expect(catalogTagLabel('头饰', en)).toBe('Headwear');
+    expect(catalogTagLabel('未知风格', vi)).toBe('未知风格');
   });
 });

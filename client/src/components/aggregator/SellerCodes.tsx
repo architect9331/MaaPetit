@@ -1,3 +1,4 @@
+import { marketItemName } from './aggregatorLocale';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Ellipsis } from 'lucide-react';
@@ -184,7 +185,7 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller,
     </div>
     {open && <AnchoredPopover anchorRef={anchor} label={label} onClose={close}
       className={`${popoverWidth} max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2`}>
-      <h3 className="font-semibold truncate shrink-0">{itemName}</h3>
+      <h3 className="font-semibold truncate shrink-0">{item ? itemName : marketItemName(name, i18n.language)}</h3>
       <div className="overflow-y-auto max-h-[48vh]">
         <div className={renderSeller ? undefined : 'flex flex-wrap gap-2 py-1'}>
           {rows.slice(0, visible).map(seller => <div key={getItemStarCode(seller)}

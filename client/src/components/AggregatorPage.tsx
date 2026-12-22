@@ -1,3 +1,4 @@
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import { aggregatorWindowStartMs } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
@@ -31,7 +32,7 @@ import { responseBelongsToWindow } from './aggregator/useAggregatorFeed';
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import type { TabRailItem } from './ui/TabRail';
-import { catalogAttributeLabel, catalogTagLabel, marketItemName } from './aggregator/aggregatorLocale';
+import { marketItemName } from './aggregator/aggregatorLocale';
 import { shopCatalogItems } from './aggregator/shopCatalogFallback';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import {
@@ -682,7 +683,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     const classificationParts = shopMeta ? formatShopClassificationBadge(shopMeta) : [];
     const classificationText = shopMeta && classificationParts.length > 0
       ? classificationParts
-        .map((part, idx) => catalogAttributeLabel(idx === 0 && shopMeta.subcategory ? 'subcategories' : 'itemTypes', part, t))
+        .map(part => catalogTagLabel(part, i18n.language))
         .join(' · ')
       : '';
     const hasShopAttrs = Boolean(
@@ -693,7 +694,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
         {displayPrice !== null && <span className="inline-flex items-baseline gap-1 mr-2 text-body tabular-nums"><span className="text-text-secondary">{t('aggregator.price')}</span><strong className={mode === 'card' ? 'text-title font-bold text-accent' : 'text-reading font-bold text-accent'}>{displayPrice}</strong><span className="text-caption text-text-muted">{t('aggregator.currency')}</span></span>}
         <span className="inline-flex items-baseline gap-1 text-body text-text-secondary tabular-nums">{t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
         {(shopTags.length > 0 || classificationText) && <div className="flex flex-wrap gap-1 basis-full">
-          {shopTags.map((tag, index) => <span key={index} className="mp-badge mp-badge-neutral">{catalogTagLabel(String(tag), t)}</span>)}
+          {shopTags.map((tag, index) => <span key={index} className="mp-badge mp-badge-neutral">{catalogTagLabel(String(tag), i18n.language)}</span>)}
           {classificationText && <span className="mp-badge mp-badge-neutral">{classificationText}</span>}
         </div>}
       </div>
@@ -711,7 +712,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
                 className={`inline-flex items-center gap-1 h-5 px-1.5 rounded-xs border text-caption transition-colors cursor-pointer ${active ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-medium' : 'border-border/80 bg-bg-canvas text-text-muted hover:text-text-primary hover:border-border-strong'}`}
               >
                 {swatch && <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${color === '白色' || color === '银色' ? 'ring-1 ring-border-strong' : 'ring-1 ring-black/15 dark:ring-white/20'}`} style={{ background: swatch }} />}
-                <span>{catalogAttributeLabel('colors', color, t)}</span>
+                <span>{catalogTagLabel(color, i18n.language)}</span>
               </button>
             );
           })}
@@ -725,7 +726,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
                 onClick={() => toggleShopFilter('materials', material)}
                 className={`inline-flex items-center h-5 px-1.5 rounded-xs border text-caption transition-colors cursor-pointer ${active ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-medium' : 'border-border/80 bg-bg-canvas text-text-muted hover:text-text-primary hover:border-border-strong'}`}
               >
-                {catalogAttributeLabel('materials', material, t)}
+                {catalogTagLabel(material, i18n.language)}
               </button>
             );
           })}
@@ -739,7 +740,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
                 onClick={() => toggleShopFilter('styles', style)}
                 className={`inline-flex items-center h-5 px-1.5 rounded-xs border text-caption transition-colors cursor-pointer ${active ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-medium' : 'border-border/80 bg-bg-canvas text-text-muted hover:text-text-primary hover:border-border-strong'}`}
               >
-                {catalogAttributeLabel('styles', style, t)}
+                {catalogTagLabel(style, i18n.language)}
               </button>
             );
           })}

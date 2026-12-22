@@ -1,8 +1,8 @@
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { Button } from '@/components/ui/Button';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { catalogAttributeLabel } from './aggregatorLocale';
 import {
   listActiveShopFilterChips,
   SHOP_COLOR_SWATCHES,
@@ -61,13 +61,13 @@ export function AggregatorShopFilterBar({
   onRemoveChip,
   extraChips,
 }: AggregatorShopFilterBarProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const activeChips = [
     ...extraChips.map(chip => ({ ...chip, prefix: '', color: '' })),
     ...listActiveShopFilterChips(filters).map(({ group, value }) => ({
       key: `${group}:${value}`,
       prefix: group === 'categories' ? '' : t(`aggregator.itemFilter.groups.${group}`),
-      label: catalogAttributeLabel(group, value, t),
+      label: catalogTagLabel(value, i18n.language),
       color: group === 'colors' ? value : '',
       remove: () => onRemoveChip(group, value),
     })),
@@ -135,7 +135,7 @@ export function AggregatorShopFilterBar({
                 className={`${pillBase} ${selected ? pillActive : pillIdle}`}
                 onClick={() => onToggleTag('categories', cat)}
               >
-                {catalogAttributeLabel('categories', cat, t)}
+                {catalogTagLabel(cat, i18n.language)}
               </button>
             );
           })}
@@ -204,7 +204,7 @@ export function AggregatorShopFilterBar({
                         onClick={() => onToggleTag(group, tag)}
                       >
                         {group === 'colors' && <ColorDot color={tag} />}
-                        <span>{catalogAttributeLabel(group, tag, t)}</span>
+                        <span>{catalogTagLabel(tag, i18n.language)}</span>
                       </button>
                     );
                   })}

@@ -1,3 +1,4 @@
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -63,7 +64,7 @@ describe('F-02 catalog price and metadata', () => {
   it.each(['card', 'list'])('renders catalog fallback and category in %s without null or fabricated zero', view => {
     fixture.view = view; fixture.response = response('shop_items', [{ id: 'catalog', item_name: 'fixture', price: null, catalog_price: 540, catalog_category: '家具', notes: null }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('540'); expect(html).toContain(i18n.t('aggregator.currency')); expect(html).toContain(i18n.t('aggregator.catalogCategory.furniture')); expect(html).not.toContain('null');
+    expect(html).toContain('540'); expect(html).toContain(i18n.t('aggregator.currency')); expect(html).toContain(catalogTagLabel('家具', i18n.language)); expect(html).not.toContain('null');
     fixture.response = response('shop_items', [{ id: 'no-price', item_name: 'fixture', price: null, catalog_price: null, notes: null }]);
     expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain(i18n.t('aggregator.price'));
   });
@@ -87,12 +88,12 @@ describe('F-02 catalog price and metadata', () => {
     }]);
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-testid="aggregator-shop-filter-bar"');
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogCategory.clothing'));
+    expect(shopHtml).toContain(catalogTagLabel('服饰', i18n.language));
     expect(shopHtml).toContain('data-shop-item-attrs="true"');
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.blue'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.pink'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogMaterial.fabric'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogStyle.romantic'));
+    expect(shopHtml).toContain(catalogTagLabel('蓝色', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('粉色', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('布艺', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('浪漫', i18n.language));
 
     fixture.channel = 'wanted';
     fixture.response = response('wanted_items', [{ id: 'w-1', item_name: '求购木材' }]);

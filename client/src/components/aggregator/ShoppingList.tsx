@@ -1,3 +1,5 @@
+import { marketItemName } from './aggregatorLocale';
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { useRef, useState } from 'react';
 import { Bell, BellRing, BellOff, Minus, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -18,9 +20,9 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
   item: ShoppingItem;
   onChange: (quantity: number) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<string>();
-  const label = t('aggregator.quantity') + ' · ' + item.itemName;
+  const label = t('aggregator.quantity') + ' · ' + marketItemName(item.itemName, i18n.language);
   const removing = allowRemoval && item.quantity === 1;
   const minusLabel = removing ? t('aggregator.removeShoppingItem') : '− ' + label;
   return <div className="mp-segmented shrink-0 [&_.mp-action]:[--mp-action-size:var(--mp-control-xs)]">
@@ -112,7 +114,7 @@ export function ShoppingList({
                   className="flex items-center gap-2 whitespace-nowrap overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&>*]:shrink-0">
                   <h3 className="font-semibold">{nameOf(name)}</h3>
                   {[item.catalogCategory, item.catalogQuality].map((tag, i) =>
-                    tag && <span key={i} className="mp-badge mp-badge-neutral">{tag}</span>)}
+                    tag && <span key={i} className="mp-badge mp-badge-neutral">{catalogTagLabel(tag, i18n.language)}</span>)}
                 </div>
               </div>
             </div>

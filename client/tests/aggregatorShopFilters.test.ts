@@ -1,3 +1,4 @@
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -412,7 +413,7 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
     }));
 
     expect(html).toContain('data-testid="aggregator-shop-filter-bar"');
-    expect(html).toContain(i18n.t('aggregator.catalogCategory.furniture'));
+    expect(html).toContain(catalogTagLabel('家具', i18n.language));
     expect(html).toContain('data-shop-filter-row="subcategories"');
     expect(html).toContain('data-shop-filter-row="itemTypes"');
     expect(html).toContain('data-shop-filter-row="colors"');

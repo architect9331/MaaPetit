@@ -5,9 +5,9 @@
  * 来源都是中文，其他语言的说法在 locales/living.json。两边各自的入口见 furnitureCatalog.ts、
  * clothingCatalog.ts：分开是为了各页只加载自己的资料，以后各自的功能也加在自己那边。
  */
-import labelPacks from '@/data/handbook/locales/living.json';
+import { livingLabel } from '@/i18n/catalogLabels';
 import { marketItemName } from '@/components/aggregator/aggregatorLocale';
-import { localizedPackName, matchesHandbookQuery, matchesProgress, resolveHandbookPackLocale } from './handbook';
+import { localizedPackName, matchesHandbookQuery, matchesProgress } from './handbook';
 import { giftTagItems } from './handbookGiftTags';
 import { neighborById } from './handbookNeighbors';
 import { GIFT_REACTIONS, matchesGiftFilter, type GiftReaction, type NeighborGiftFilter } from './neighborGifts';
@@ -104,13 +104,7 @@ export function createLivingCatalog(id: LivingCatalogId, data: LivingCatalogData
   };
 }
 
-const LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = labelPacks.labels;
-
-/** 分类、颜色、套组、来源这些中文说法在界面语言里的写法 */
-export function livingLabel(text: string, language: string): string {
-  const locale = resolveHandbookPackLocale(language);
-  return (locale && LABELS[locale]?.[text]) || text;
-}
+export { livingLabel };
 
 /** 物品名：少数没有市场译名的（工具外观、肤色）在标签包里 */
 export function livingItemName(item: Pick<LivingItem, 'name'>, language: string): string {
