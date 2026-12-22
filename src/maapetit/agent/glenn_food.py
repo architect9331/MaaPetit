@@ -662,7 +662,7 @@ def fast_label(rt: ShopView, frame: Frame, names: dict[str, str]) -> tuple[str, 
     if not name:
         return None
     try:
-        return name, read_stamina(line(frame[282:311, 623:841].copy()))
+        return name, read_stamina(line(frame[282:311, 646:818].copy()))
     except Unreadable:
         return None
 
