@@ -517,6 +517,18 @@ def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
     assert line.call_count == (0 if wrapped else 2)
 
 
+def test_gold_inside_dish_artwork_is_not_an_extra_price_row():
+    import cv2
+
+    from maapetit.agent.glenn_food import price_coins
+
+    frame = np.full((720, 1280, 3), 228, dtype=np.uint8)
+    cv2.circle(frame, (365, 361), 24, (47, 66, 75), -1)
+    for x, y in ((356, 299), (365, 361), (356, 405)):
+        cv2.circle(frame, (x, y), 8, (40, 170, 232), -1)
+    assert price_coins(frame) == [(299, 365), (405, 365)]
+
+
 def test_picker_footer_survives_pointer_over_confirm_but_needs_both_buttons():
     from maapetit.agent.glenn_food import picker_open
 

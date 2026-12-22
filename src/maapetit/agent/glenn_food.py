@@ -115,6 +115,10 @@ def price_coins(frame: Frame) -> list[tuple[int, int]]:
         and 14 <= h <= 21
         and area >= 115
         and abs((x + w - 61 + 46) % 91.5 - 46) < 14
+        # Gold fruit on a skewer can match the coin mask. Real coins have
+        # bare panel immediately above and below, outside the dish artwork.
+        and frame[250 + y - 3, 300 + x + w // 2, 1] > 180
+        and frame[250 + y + h + 2, 300 + x + w // 2, 1] > 180
     )
 
 
