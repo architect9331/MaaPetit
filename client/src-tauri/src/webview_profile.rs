@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use winsafe::{co::MB, prelude::*, HWND};
@@ -51,11 +51,18 @@ fn select_in(
 }
 
 fn is_program_files(path: &Path, roots: &[PathBuf]) -> bool {
-    path.components().any(|component| {
-        let name = component.as_os_str().to_string_lossy();
+    let first_dir = path.components().find_map(|component| match component {
+        Component::Normal(name) => Some(name.to_string_lossy()),
+        _ => None,
+    });
+    if first_dir.is_some_and(|name| {
         name.eq_ignore_ascii_case("Program Files")
             || name.eq_ignore_ascii_case("Program Files (x86)")
-    }) || roots.iter().any(|root| {
+    }) {
+        return true;
+    }
+
+    roots.iter().any(|root| {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
         let mut path_components = path.components();
         root.components().all(|component| {
@@ -108,20 +115,22 @@ mod tests {
     fn program_files_and_blocked_portable_paths_use_isolated_profiles() {
         let root = tempfile::tempdir().unwrap();
         let local = root.path().join("local");
-        let protected = root.path().join("program files (x86)").join("MaaPetit");
+        let program_files = root.path().join("program files (x86)");
+        let protected = program_files.join("MaaPetit");
+        let roots = [program_files];
         let blocked = root.path().join("blocked");
         fs::create_dir_all(&protected).unwrap();
         fs::create_dir_all(blocked.join("cache")).unwrap();
         fs::write(blocked.join("cache/webview_data"), b"not a directory").unwrap();
 
-        let protected_profile = select_in(&protected, Some(&local), &[]).unwrap();
+        let protected_profile = select_in(&protected, Some(&local), &roots).unwrap();
         let blocked_profile = select_in(&blocked, Some(&local), &[]).unwrap();
         assert!(protected_profile.starts_with(&local));
         assert!(blocked_profile.starts_with(&local));
         assert_ne!(protected_profile, blocked_profile);
         assert!(!protected.join("cache/webview_data").exists());
         assert_eq!(
-            select_in(&protected, Some(&local), &[]).unwrap(),
+            select_in(&protected, Some(&local), &roots).unwrap(),
             protected_profile
         );
         assert!(select_in(&blocked, None, &[]).is_err());
@@ -140,6 +149,10 @@ mod tests {
         ));
         assert!(!is_program_files(
             Path::new(r"C:\Custom Apps Backup\MaaPetit"),
+            &roots
+        ));
+        assert!(!is_program_files(
+            Path::new(r"D:\Portable\Program Files\MaaPetit"),
             &roots
         ));
     }

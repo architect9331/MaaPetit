@@ -635,10 +635,18 @@ pub fn run_pre_window_cleanup(data_dir: &Path) -> CleanupStats {
 }
 
 pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupStats {
-    let mut total = CleanupStats::default();
     let cache_dir = data_dir.join(CACHE_DIR);
     let main_webview_dir = main_webview_dir(&cache_dir);
-    let marker_dir = main_webview_dir.parent().unwrap_or(&cache_dir);
+    prune_startup_webview_cache(&cache_dir, &main_webview_dir, now)
+}
+
+fn prune_startup_webview_cache(
+    cache_dir: &Path,
+    main_webview_dir: &Path,
+    now: SystemTime,
+) -> CleanupStats {
+    let mut total = CleanupStats::default();
+    let marker_dir = main_webview_dir.parent().unwrap_or(cache_dir);
     if !marker_dir.is_dir() || is_symlink(marker_dir) {
         return total;
     }
@@ -667,7 +675,7 @@ pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupSta
     };
 
     let main_stats = prune_webview_cache_dir(
-        &main_webview_dir,
+        main_webview_dir,
         WEBVIEW_AUTO_PRUNE_THRESHOLD_BYTES,
         interval_expired,
         force_purge,
@@ -676,7 +684,7 @@ pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupSta
     total.deleted_files = total.deleted_files.saturating_add(main_stats.deleted_files);
     total.freed_bytes = total.freed_bytes.saturating_add(main_stats.freed_bytes);
 
-    if cache_dir.is_dir() && !is_symlink(&cache_dir) {
+    if marker_dir == cache_dir {
         let pearpal_stats = prune_webview_cache_dir(
             &cache_dir.join(PEARPAL_WEBVIEW_SUBDIR),
             PEARPAL_WEBVIEW_PRUNE_THRESHOLD_BYTES,
@@ -1533,6 +1541,38 @@ mod tests {
         // 预约标记已被消费，时间戳标记已更新
         assert!(!root.join("cache").join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER).exists());
         assert!(root.join("cache").join(WEBVIEW_LAST_CLEANUP_MARKER).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fallback_webview_cleanup_leaves_portable_cache_and_marker_alone() {
+        let root = temp_root("webview_fallback");
+        let now = SystemTime::now();
+        let cache_dir = root.join("cache");
+        let fallback_dir = root.join("local");
+        let main_webview_dir = fallback_dir.join(WEBVIEW_DATA_SUBDIR);
+        let cache_file = "EBWebView/Default/Cache/data_0";
+        let fallback_cache = main_webview_dir.join(cache_file);
+        let portable_cache = cache_dir.join(WEBVIEW_DATA_SUBDIR).join(cache_file);
+        let pearpal_cache = cache_dir.join(PEARPAL_WEBVIEW_SUBDIR).join(cache_file);
+        let cookies = main_webview_dir.join("EBWebView/Default/Network/Cookies");
+        for path in [&fallback_cache, &portable_cache, &pearpal_cache, &cookies] {
+            write_sized_file(path, 1, 0, now);
+        }
+        let fallback_marker = fallback_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+        let portable_marker = cache_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+        write_unix_timestamp(&fallback_marker, now);
+        write_unix_timestamp(&portable_marker, now);
+
+        let stats = prune_startup_webview_cache(&cache_dir, &main_webview_dir, now);
+        assert_eq!(stats.deleted_files, 1);
+        assert!(!fallback_cache.exists());
+        assert!(!fallback_marker.exists());
+        assert!(cookies.exists());
+        assert!(portable_cache.exists());
+        assert!(pearpal_cache.exists());
+        assert!(portable_marker.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
