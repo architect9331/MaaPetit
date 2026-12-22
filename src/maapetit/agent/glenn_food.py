@@ -64,8 +64,9 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
 
 
 def picker_open(frame: Frame) -> bool:
-    # Both dark footer buttons and the light sheet. Never click a stale Confirm.
-    return all(float(frame[y : y + 6, x : x + 6].mean()) < 105 for x, y in ((486, 550), (837, 550))) and all(
+    # Sample both footer buttons away from the pointer left at (829, 531)
+    # by the opening click. It can cover the right end of Confirm.
+    return all(float(frame[y : y + 6, x : x + 6].mean()) < 105 for x, y in ((486, 550), (705, 550))) and all(
         float(frame[y : y + 6, x : x + 6].mean()) > 185 for x, y in ((303, 215), (962, 448), (635, 508))
     )
 
@@ -573,6 +574,11 @@ def pick_servings(
             # While the picker scales in, both rows can be visible but the
             # wheel still goes to the opening animation. Wait for full pitch.
             return picker_aligned(coins)
+        if cursor is not None and len(coins) == count and coins[0][0] == 299:
+            # Prices appear before the dialog accepts clicks. The opening
+            # pointer is over Confirm; its gold hover outline proves input is live.
+            stripe = img[505:523, 705:813]
+            return bool(np.count_nonzero((stripe[:, :, 2] > 215) & (stripe[:, :, 0] < 100)) > 100)
         return len(coins) >= count and abs(coins[0][0] - 301) <= 1
 
     closing = False

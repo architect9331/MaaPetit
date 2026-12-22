@@ -494,3 +494,14 @@ def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
     with patch.object(food, "recognize_line", side_effect=[[("Soup", 0.99)], [("Strength +60", 0.8)]]) as line:
         assert food.read_label(view, frame, names, False) == ("full", 80)
     assert line.call_count == (0 if wrapped else 2)
+
+
+def test_picker_footer_survives_pointer_over_confirm_but_needs_both_buttons():
+    from maapetit.agent.glenn_food import picker_open
+
+    frame = np.full((720, 1280, 3), 220, np.uint8)
+    frame[520:565, 420:630] = 47
+    assert not picker_open(frame)
+    frame[520:565, 650:855] = 47
+    frame[531:558, 829:849] = (80, 195, 255)
+    assert picker_open(frame)
