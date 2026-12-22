@@ -548,6 +548,51 @@ class AdaptiveSteeringTests(unittest.TestCase):
         self.assertIsInstance(result.phase, cv_mod._ApproachTarget)
         self.assertEqual(servo.calls, [(510.0, 320.0, 5.0, False)])
 
+    def test_stale_target_allows_bounded_micro_probe_without_releasing_fresh_gate(self) -> None:
+        fish = cv_mod.FishShadow(
+            500.0, 320.0, 300, 40.0, (480, 300, 40, 40), 80.0, False, "ai_fish"
+        )
+        ret = cv_mod.CastReticle("miss", 500.0, 320.0, 0.9, 0.4, 8, 50)
+        stale = cv_mod._TrackedFish.from_live(fish, 1.0).after_scan(1.0)
+        fresh = replace(stale, last_seen_at=3.8)
+
+        class ProbeServo:
+            flick = False
+
+            def approach_move(self, *_args: object, **_kwargs: object) -> tuple[int, int]:
+                return (0, 0)
+
+            def probe_move(self, *_args: object, **_kwargs: object) -> tuple[int, int]:
+                return (0, 0)
+
+        servo = ProbeServo()
+        runtime = SimpleNamespace(log=lambda *_a, **_kw: None)
+        evidence = cv_mod._AimEvidence(last_frame=np.zeros((720, 1280, 3), dtype=np.uint8))
+        for target, expect_blocked, expect_probe in (
+            (stale, False, True),
+            (fresh, True, False),
+        ):
+            phase = cv_mod._ApproachTarget(target=target)
+            _lead, adaptive_active, blocked = entry_mod._resolve_adaptive_steering_lead(
+                phase,
+                verify_fish_before_release=True,
+                adaptive_enabled=True,
+                speed_range=MovingSpeedRange(),
+                now_t=4.0,
+            )
+            self.assertEqual((adaptive_active, blocked), (False, expect_blocked))
+            step = cv_mod._compute_steering_step(
+                phase,
+                ret,
+                servo,  # type: ignore[arg-type]
+                predictive_lead=False,
+                evidence=evidence,
+                runtime=runtime,  # type: ignore[arg-type]
+                suppress_micro_probe=adaptive_active or blocked,
+            )
+            assert isinstance(step, cv_mod._SteeringMove)
+            self.assertEqual(isinstance(step.phase, cv_mod._MicroProbing), expect_probe)
+
 
 class AdaptiveVerifiedHitTests(unittest.TestCase):
     class _Servo:
