@@ -2,9 +2,15 @@ import { homeDir, isAbsolute, resolve } from '@tauri-apps/api/path';
 import { mkdir } from '@tauri-apps/plugin-fs';
 import { getDataPath, openDirectory } from './paths';
 
+export const screenshotDirectories = new Map([
+  ['AutoCook_MiracleFeastScreenshotDir', 'config/cooking_screenshots/miracle_feast'],
+  ['CoastalFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
+  ['InlandLakeFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
+]);
+
 export const defaultScreenshotFolders = {
-  fishing: 'config/fishing_screenshots',
-  feast: 'config/cooking_screenshots/miracle_feast',
+  fishing: screenshotDirectories.get('CoastalFishing_RadiantScreenshotDir')!,
+  feast: screenshotDirectories.get('AutoCook_MiracleFeastScreenshotDir')!,
 };
 export type ScreenshotSource = keyof typeof defaultScreenshotFolders;
 
@@ -30,10 +36,6 @@ export const screenshotTasks = new Map<string, {
     directory: 'AutoCook_MiracleFeastScreenshotDir',
   }],
 ]);
-
-export const screenshotDirectories = new Map(
-  Array.from(screenshotTasks.values(), (task) => [task.directory, defaultScreenshotFolders[task.source]]),
-);
 
 /** Resolve relative to the same writable data directory as the agent, without creating it. */
 export async function resolveScreenshotFolder(value: string, fallback: string): Promise<string> {

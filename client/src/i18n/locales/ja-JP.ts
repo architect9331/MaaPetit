@@ -3882,6 +3882,7 @@ export default {
     coastal: '海岸巡回',
     pond: '池・湖',
     defaultFolder: '既定の保存先',
+    legacyFolder: '旧バージョンの保存先',
     customFolder: 'カスタムフォルダー',
     pickFolder: '別のフォルダーを選択',
     folderEmpty: 'フォルダーが空です',

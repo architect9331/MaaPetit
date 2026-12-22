@@ -18,6 +18,8 @@ import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, getDataPath: async () => 'C:/Data' }));
 vi.mock('@tauri-apps/api/path', () => ({ resolve: win32.resolve }));
+const readDir = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/plugin-fs', () => ({ readDir, stat: async () => ({ mtime: null }) }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: Object.assign(() => null, {
@@ -47,10 +49,6 @@ vi.mock('@/services/photoAlbumService', async (importOriginal) => ({
       photoCount: 2,
       entries: ['a', 'b'].map((id) => ({ id, timestampMs: null, cacheFile: id + '.cache' })),
     }],
-  }),
-  scanScreenshotAlbum: async (directory: string) => ({
-    uid: null, directory,
-    entries: [{ id: 'fish.png', imageFile: 'fish.png', timestampMs: null, cacheFile: null, upFile: null, tnFile: null }],
   }),
   loadPhotoPreviewUrl: async () => null,
   getDefaultExportDir: vi.fn(),
@@ -87,6 +85,7 @@ const exportSingle = () => album.executeExport([album.visibleEntries[0]]);
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  readDir.mockResolvedValue([{ name: 'fish.png', isFile: true }]);
   vi.mocked(getDefaultExportDir).mockResolvedValue('');
   vi.mocked(pickAlbumDirectory).mockResolvedValue(null);
   vi.mocked(exportLocalPhotos).mockResolvedValue(result);
@@ -391,6 +390,24 @@ describe('screenshot folder and export ownership', () => {
     expect(exportLocalPhotos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       uid: null, uidDir: fishDir, screenshotDirs: expect.arrayContaining([fishDir]),
     }));
+  });
+
+  it('hides a picked empty folder, then restores it on rescan without listing it twice', async () => {
+    const selected = win32.resolve('D:/Empty');
+    vi.mocked(pickAlbumDirectory).mockResolvedValueOnce(selected);
+    readDir.mockImplementation(async (path) => path === selected ? [] : [{ name: 'fish.png', isFile: true }]);
+    await act(async () => album.pickSourceDir());
+    expect(album.folders.some((item) => item.path === selected)).toBe(false);
+    expect(toast.info).toHaveBeenCalledWith(i18n.t('photoAlbum.folderEmpty'));
+    readDir.mockClear().mockResolvedValue([{ name: 'new.jpg', isFile: true }]);
+    await act(async () => album.runScan());
+    expect(album.activeFolder?.directory).toBe(selected);
+    expect(album.visibleEntries[0].id).toBe('new.jpg');
+    expect(readDir.mock.calls.filter(([path]) => path === selected)).toHaveLength(1);
+    readDir.mockResolvedValue([]);
+    await act(async () => album.runScan());
+    expect(album.folders).toEqual([]);
+    expect(album.visibleEntries).toEqual([]);
   });
 
   it('discards a pending source picker when the page closes', async () => {

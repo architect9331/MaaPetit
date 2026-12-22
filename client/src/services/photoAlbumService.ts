@@ -9,7 +9,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { parseScreenshotTime } from './screenshotAlbum';
+import { listScreenshotFiles, parseScreenshotTime } from './screenshotAlbum';
 import type { ScreenshotSource } from '@/utils/screenshotFolder';
 import { isTauri, getDataPath, openDirectory } from '@/utils/paths';
 import {
@@ -425,20 +425,18 @@ export async function scanLocalPhotoAlbum(
 }
 
 /** Read only the selected directory. Most agent captures need no per-file metadata I/O. */
-export async function scanScreenshotAlbum(directory: string, signal?: AbortSignal): Promise<PhotoAlbumFolder> {
+export async function scanScreenshotAlbum(
+  directory: string,
+  signal?: AbortSignal,
+  files?: string[],
+): Promise<PhotoAlbumFolder> {
   if (!isTauri()) throw new Error('PHOTO_ALBUM_DESKTOP_ONLY');
-  const { readDir, stat } = await import('@tauri-apps/plugin-fs');
-  const files = await readDir(directory).catch((error) => {
-    // plugin-fs forwards the native I/O error code, including localized Windows messages.
-    if (/\(os error [23]\)|ENOENT\b/.test(String(error))) throw new Error('PHOTO_ALBUM_FOLDER_MISSING');
-    throw error;
-  });
-  const images = files.filter((file) => file.isFile && !file.isSymlink && /\.(png|jpe?g|webp)$/i.test(file.name));
-  if (files.length && !images.length) throw new Error('PHOTO_ALBUM_NO_IMAGES');
+  const { stat } = await import('@tauri-apps/plugin-fs');
+  const images = files ?? await listScreenshotFiles(directory);
   const entries: PhotoAlbumEntry[] = [];
   for (let i = 0; i < images.length; i += 16) {
     signal?.throwIfAborted();
-    const batch = await Promise.all(images.slice(i, i + 16).map(async ({ name }) => {
+    const batch = await Promise.all(images.slice(i, i + 16).map(async (name) => {
       const timestampMs = parseScreenshotTime(name) ?? await stat(joinNative(directory, name))
         .then((info) => info.mtime?.getTime() ?? null)
         .catch(() => null);

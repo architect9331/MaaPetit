@@ -3870,6 +3870,7 @@ export default {
     coastal: '해안 순찰',
     pond: '연못',
     defaultFolder: '기본 스크린샷 폴더',
+    legacyFolder: '이전 스크린샷 폴더',
     customFolder: '사용자 지정 폴더',
     pickFolder: '다른 폴더 선택',
     folderEmpty: '스크린샷 폴더가 비어 있습니다',

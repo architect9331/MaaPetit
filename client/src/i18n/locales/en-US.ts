@@ -3914,6 +3914,7 @@ export default {
     coastal: 'Coastal patrol',
     pond: 'Pond',
     defaultFolder: 'Default screenshots',
+    legacyFolder: 'Previous screenshot folder',
     customFolder: 'Custom folder',
     pickFolder: 'Choose another folder',
     folderEmpty: 'The screenshot folder is empty',

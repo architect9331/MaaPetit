@@ -7,6 +7,7 @@ import {
 } from '@/services/photoAlbumService';
 import { formatPhotoDateOnly, isForbiddenExportTarget, sortPhotoEntries } from '@/utils/photoAlbum';
 import { migrateAutoCookTask } from '@/utils/autoCookMigration';
+import { defaultScreenshotFolders } from '@/utils/screenshotFolder';
 import type { SelectedTask } from '@/types/interface';
 
 const fs = vi.hoisted(() => ({
@@ -19,8 +20,8 @@ vi.mock('@tauri-apps/plugin-fs', () => fs);
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: async () => 'C:\\User', resolve: win32.resolve }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, getDataPath: async () => 'C:\\Data', openDirectory: vi.fn() }));
 
-const labels = { cook: 'Cook', coastal: 'Coast', pond: 'Pond', custom: 'Custom', default: 'Default' };
-const directory = 'C:\\Data\\config\\fishing_screenshots';
+const labels = { cook: 'Cook', coastal: 'Coast', pond: 'Pond', custom: 'Custom', default: 'Default', legacy: 'Legacy' };
+const directory = win32.resolve('C:/Data', defaultScreenshotFolders.fishing);
 const capture = '20261203-235959-123456-1234abcd.PNG';
 const file = (name: string) => ({ name, isFile: true });
 const jpeg = new Uint8Array([255, 216, 255, 222]);
@@ -44,7 +45,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   fs.exists.mockResolvedValue(false);
   invoke.mockResolvedValue(true);
-  fs.readDir.mockResolvedValue([]);
+  fs.readDir.mockResolvedValue([file(capture)]);
   fs.stat.mockResolvedValue({ mtime: new Date(2026, 11, 4) });
   fs.readFile.mockResolvedValue(jpeg);
   vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }));
@@ -54,12 +55,13 @@ afterEach(() => vi.unstubAllGlobals());
 it('follows the preferred task across edits, prioritizes enabled captures, and merges duplicate paths', async () => {
   const selectedTasks = [fishingTask('coast', 'fish', false), fishingTask('pond', 'C:/DATA/Fish')];
   const first = await getScreenshotFolders('fishing', { selectedTasks }, '', '', labels);
-  expect(first.options).toHaveLength(2);
+  expect(first.options).toHaveLength(3);
+  expect(fs.readDir).toHaveBeenCalledTimes(3);
   expect(first.active).toMatchObject({ key: 'task:pond', labels: ['Coast', 'Pond'] });
   selectedTasks[1] = fishingTask('pond', '~/new');
   const next = await getScreenshotFolders('fishing', { selectedTasks }, first.active.key, 'D:\\other', labels);
   expect(next.active.path).toBe('C:\\User\\new');
-  expect(next.options).toHaveLength(4);
+  expect(next.options).toHaveLength(5);
   selectedTasks.pop();
   expect((await getScreenshotFolders('fishing', { selectedTasks }, first.active.key, '', labels)).active.path).toBe('C:\\Data\\fish');
   expect((await getScreenshotFolders('fishing', null, first.active.key, '', labels)).active.path).toBe(directory);
@@ -84,11 +86,55 @@ it('retains the Miracle Feast directory and switch when an older cooking task is
   const instance = { selectedTasks: [fishingTask('coast', 'C:\\Fish'), cook, migrateAutoCookTask(legacy)] };
   const { active, options } = await getScreenshotFolders('feast', instance, '', '', labels);
   expect(active).toMatchObject({ key: 'task:b', path: 'D:\\Meals' });
-  expect(options.map((item) => item.path)).toEqual([
+  expect(options.map((item) => item.path)).toEqual(expect.arrayContaining([
     'C:\\Data\\Recipes', 'D:\\Meals', 'C:\\Data\\config\\cooking_screenshots\\miracle_feast',
-  ]);
+    'C:\\Data\\screenshots\\cooking\\miracle_feast',
+  ]));
   expect((await getScreenshotFolders('fishing', instance, '', '', labels)).active.path).toBe('C:\\Fish');
-  expect((await getScreenshotFolders('feast', null, '', '', labels)).active.path).toBe(options[2].path);
+  expect((await getScreenshotFolders('feast', null, '', '', labels)).active.path)
+    .toBe(win32.resolve('C:/Data', defaultScreenshotFolders.feast));
+});
+
+it.each([
+  ['fishing', 'config/fishing_screenshots', 'screenshots/fishing'],
+  ['feast', 'config/cooking_screenshots/miracle_feast', 'screenshots/cooking/miracle_feast'],
+] as const)('discovers both %s paths and hides empty or missing folders on each scan', async (source, oldDir, newDir) => {
+  const oldPath = win32.resolve('C:/Data', oldDir);
+  const newPath = win32.resolve('C:/Data', newDir);
+  const populated = new Set([oldPath]);
+  fs.readDir.mockImplementation(async (path) => {
+    if (path === 'D:\\missing') throw new Error('ENOENT');
+    return populated.has(path) ? [file('photo.WebP')] : [];
+  });
+  const scan = () => getScreenshotFolders(source, null, 'custom', 'D:\\missing', labels);
+  expect((await scan()).options.map((item) => item.path)).toEqual([oldPath]);
+  populated.add(newPath);
+  const both = await scan();
+  expect(both.options).toHaveLength(2);
+  expect(both.active.path).toBe(win32.resolve('C:/Data', defaultScreenshotFolders[source]));
+  populated.delete(oldPath);
+  expect((await scan()).active.path).toBe(newPath);
+  populated.clear();
+  expect((await scan()).options).toEqual([]);
+  expect(await protectedScreenshotDirs([], [])).toEqual(expect.arrayContaining([oldPath, newPath]));
+  expect(fs.mkdir).not.toHaveBeenCalled();
+  expect(fs.stat).not.toHaveBeenCalled();
+});
+
+it('skips unavailable tasks and restores a preferred task when its first image arrives', async () => {
+  const instance = { selectedTasks: [fishingTask('coast', 'A'), fishingTask('pond', 'B', false)] };
+  const scan = () => getScreenshotFolders('fishing', instance, 'task:coast', 'D:/denied', labels);
+  fs.readDir.mockImplementation(async (path) => {
+    if (path === 'D:\\denied') throw new Error('access denied');
+    if (path === 'C:\\Data\\B') return [file('b.jpg')];
+    return [file('log.txt'), { ...file('link.png'), isSymlink: true }];
+  });
+  const first = await scan();
+  expect(first.hasPreference).toBe(true);
+  expect(first.options.map((item) => item.key)).toEqual(['task:pond']);
+  expect(first.active.key).toBe('task:pond');
+  fs.readDir.mockResolvedValue([file(capture)]);
+  expect((await scan()).active.key).toBe('task:coast');
 });
 
 it('restores the source, manual folder and task preference independently from the game directory', () => {
@@ -127,6 +173,7 @@ it('uses local capture dates, falls back to mtime and keeps same-stem images sep
 
 it('distinguishes missing, empty, unsupported and unreadable folders without creating them', async () => {
   fs.readDir.mockRejectedValueOnce(new Error('系统找不到指定的路径。 (os error 3)'));
+  fs.readDir.mockResolvedValueOnce([]);
   await expect(scanScreenshotAlbum(directory)).rejects.toThrow('PHOTO_ALBUM_FOLDER_MISSING');
   expect((await scanScreenshotAlbum(directory)).entries).toEqual([]);
   fs.readDir.mockResolvedValueOnce([file('x.txt')]).mockRejectedValueOnce(new Error('access denied'));
@@ -167,7 +214,7 @@ it('exports original bytes with the exact name, skips existing and damaged image
   expect(fs.writeFile).toHaveBeenCalledTimes(1);
 });
 
-it.each([directory, directory + '\\sub', 'C:/Data/config/other/../FISHING_SCREENSHOTS',
+it.each([directory, directory + '\\sub', directory.toUpperCase() + '/other/..',
   'D:/Games/Planet/new', 'D:/Games/PetitPlanet Game', 'D:/other/shots/test'])('blocks creation and export inside %s', async (outputDir) => {
   const guards = { ...options, screenshotDirs: ['D:/other/shots'] };
   expect(isForbiddenExportTarget(outputDir, guards)).toBe(true);

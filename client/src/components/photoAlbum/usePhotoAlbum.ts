@@ -248,7 +248,14 @@ export function usePhotoAlbum(open: boolean) {
     savePhotoAlbumPref(source === 'feast' ? 'feastFolder' : 'fishingFolder', key, instanceId);
   }
 
-  async function runScan({ directory = gameDir, detect = false } = {}) {
+  function screenshotError(err: unknown) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === 'PHOTO_ALBUM_FOLDER_MISSING') return t('photoAlbum.folderMissing');
+    if (code === 'PHOTO_ALBUM_NO_IMAGES') return t('photoAlbum.noImages');
+    return t('photoAlbum.folderUnreadable');
+  }
+
+  async function runScan({ directory = gameDir, detect = false, pickedFolder = false } = {}) {
     if (!tauriRuntime || activeExportRef.current) return;
     scanRef.current?.abort();
     const controller = new AbortController();
@@ -262,6 +269,8 @@ export function usePhotoAlbum(open: boolean) {
     setAccounts([]);
     try {
       if (isScreenshot) {
+        setFolders([]);
+        setCurrentFolder(null);
         const prefs = folderPrefs.current;
         if (prefs.instanceId !== instanceId) {
           const saved = loadSavedPhotoAlbumPrefs(instanceId);
@@ -271,16 +280,23 @@ export function usePhotoAlbum(open: boolean) {
         }
         const instance = useAppStore.getState().getActiveInstance();
         const { key: preferred, custom } = prefs[source];
-        const { options, active } = await getScreenshotFolders(source, instance, preferred, custom, {
+        const discovery = await getScreenshotFolders(source, instance, preferred, custom, {
           coastal: t('photoAlbum.coastal'), pond: t('photoAlbum.pond'),
           cook: t('photoAlbum.cook'),
           default: t('photoAlbum.defaultFolder'), custom: t('photoAlbum.customFolder'),
-        });
+          legacy: t('photoAlbum.legacyFolder'),
+        }, signal);
         if (signal.aborted) return;
+        const { options, active, listing, hasPreference, preferredListing } = discovery;
         setFolders(options);
         setCurrentFolder(active);
-        if (preferred && preferred !== active.key) rememberFolder('');
-        const result = await scanScreenshotAlbum(active.path, signal);
+        if (preferred && !hasPreference) rememberFolder('');
+        if (pickedFolder && active.key !== preferred) {
+          if (preferredListing?.status === 'fulfilled') toast.info(t('photoAlbum.folderEmpty'));
+          else toast.info(screenshotError(preferredListing?.reason));
+        }
+        if (listing.status === 'rejected') throw listing.reason;
+        const result = await scanScreenshotAlbum(active.path, signal, listing.value);
         if (!signal.aborted) setScreenshots(result);
         return;
       }
@@ -308,9 +324,7 @@ export function usePhotoAlbum(open: boolean) {
     } catch (err) {
       if (signal.aborted) return;
       const code = err instanceof Error ? err.message : String(err);
-      if (code === 'PHOTO_ALBUM_FOLDER_MISSING') setScanError(t('photoAlbum.folderMissing'));
-      else if (code === 'PHOTO_ALBUM_NO_IMAGES') setScanError(t('photoAlbum.noImages'));
-      else if (isScreenshot) setScanError(t('photoAlbum.folderUnreadable'));
+      if (isScreenshot) setScanError(screenshotError(err));
       else if (code === 'PHOTO_ALBUM_PHDATA_NOT_FOUND') setScanError(t('photoAlbum.errorPhDataNotFound'));
       else if (code === 'PHOTO_ALBUM_DIR_EMPTY') setScanError(t('photoAlbum.errorDirEmpty'));
       else setScanError(t('photoAlbum.errorScanFailed', { error: code }));
@@ -358,7 +372,7 @@ export function usePhotoAlbum(open: boolean) {
   function selectFolder(key: string) {
     if (activeExportRef.current) return;
     rememberFolder(key);
-    void runScan();
+    void runScan({ pickedFolder: true });
   }
 
   const closePreview = useCallback(() => {

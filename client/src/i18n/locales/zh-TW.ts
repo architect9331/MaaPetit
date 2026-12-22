@@ -3840,6 +3840,7 @@ export default {
     coastal: '海岸巡邏',
     pond: '魚塘',
     defaultFolder: '預設截圖資料夾',
+    legacyFolder: '舊版截圖資料夾',
     customFolder: '自訂資料夾',
     pickFolder: '選擇其他資料夾',
     folderEmpty: '截圖資料夾是空的',

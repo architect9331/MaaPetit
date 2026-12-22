@@ -3633,6 +3633,7 @@ export default {
     coastal: 'Tuần tra bờ biển',
     pond: 'Ao cá',
     defaultFolder: 'Thư mục mặc định',
+    legacyFolder: 'Thư mục ảnh chụp phiên bản cũ',
     customFolder: 'Thư mục tùy chỉnh',
     pickFolder: 'Chọn thư mục khác',
     folderEmpty: 'Thư mục ảnh chụp trống',

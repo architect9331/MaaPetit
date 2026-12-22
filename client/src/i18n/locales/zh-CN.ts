@@ -3853,6 +3853,7 @@ export default {
     coastal: '海岸巡逻',
     pond: '鱼塘',
     defaultFolder: '默认截图目录',
+    legacyFolder: '旧版截图目录',
     customFolder: '自定义目录',
     pickFolder: '选择其他文件夹',
     folderEmpty: '截图目录为空',
