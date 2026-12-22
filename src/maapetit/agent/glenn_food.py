@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Container, Generator, Iterator
 from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -310,6 +310,7 @@ class Selection:
     worker: Executor
     dish: Dish
     keep: set[int]
+    upcoming: GridSlot | None = None
 
 
 def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
@@ -472,7 +473,9 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
     return candidates[0][1]
 
 
-def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, GridSlot]]:
+def grid(
+    rt: ShopView, cursor: ScanCursor | None = None, targets: Container[int] | None = None
+) -> Iterator[tuple[int, GridSlot, GridSlot | None]]:
     frame = rt.capture()
     rows = grid_rows(frame)
     bottom = False
@@ -480,13 +483,15 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
     for _ in range(30):
         require(rows and all(len(row) == 4 for row in rows[:-1]), "背包格子不完整")
         slots = [slot for row in rows[skip:] for slot in row]
-        for i, slot in enumerate(slots):
-            if cursor:
-                # Selected icons do not animate on hover. At a page boundary
-                # observe a released neighbour before clicking the cancel badge.
-                cursor.upcoming = slots[(i + 1) % len(slots)] if len(slots) > 1 else None
-            yield index, slot
-            index += 1
+        page = [(i, slot) for i, slot in enumerate(slots, index) if targets is None or i in targets]
+        index += len(slots)
+        for i, (position, slot) in enumerate(page):
+            # A scan releases its first slot, making it a safe hover witness
+            # at the page boundary. Preselection leaves checked slots alone.
+            upcoming = page[i + 1][1] if i + 1 < len(page) else None
+            if cursor and upcoming is None and len(page) > 1:
+                upcoming = page[0][1]
+            yield position, slot, upcoming
         if cursor:
             cursor.clear(rt)
             # A missed cancel badge must not leave a hidden selection on an earlier page.
@@ -837,7 +842,7 @@ def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> 
         return False
     rt = worker_ocr()
     try:
-        return read_selected_quantity(rt, frame, slot) == count and amount(rt, frame) == total
+        return stack_numbers(rt, frame, slot) == (count, total)
     except Unreadable:
         return False
 
@@ -895,11 +900,14 @@ def preselect(
     wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
     matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
 
-    def verified(img: Frame) -> bool:
-        return target.worker.submit(matches, img).result()
-
-    if not verified(closed):
-        require_frame(rt, verified, f"第 {dish.slot + 1} 格勾选数量或售价与方案不符")
+    with pending_read(target.worker, partial(matches, closed)) as verified:
+        if target.upcoming:
+            wait_for_hover(rt, closed, target.upcoming)
+        if not verified.result():
+            require_frame(
+                rt, lambda img: target.worker.submit(matches, img).result(),
+                f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
+            )
     return True
 
 

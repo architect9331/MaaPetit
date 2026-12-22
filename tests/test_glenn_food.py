@@ -218,7 +218,7 @@ def test_observed_bottom_bounce_still_scans_and_clears_the_final_page():
         patch.object(food, "require_frame", return_value=Mock()),
         patch.object(food, "overlap", return_value=1),
     ):
-        assert list(food.grid(rt, cursor))[-1] == (4, last[-1][0])
+        assert list(food.grid(rt, cursor))[-1] == (4, last[-1][0], None)
         scroll.assert_called_once()
         assert cursor.clear.call_count == 2
 
@@ -308,7 +308,7 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
         patch.object(action, "filter_food"),
         patch.object(action, "ocr_worker", return_value=nullcontext((Mock(), Mock()))),
         patch.object(action, "report"),
-        patch.object(action, "grid", return_value=[(0, Mock())]),
+        patch.object(action, "grid", return_value=[(0, Mock(), None)]),
         patch.object(action, "inspect", side_effect=Unreadable("滚动失败")) as inspect,
         patch.object(action, "write_json") as write_scan,
         pytest.raises(TaskStopped),
@@ -690,7 +690,7 @@ def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
     with (
         patch.object(action, "filter_food"),
         patch.object(action, "report"),
-        patch.object(action, "grid", return_value=[(0, Mock()), (1, Mock())]),
+        patch.object(action, "grid", return_value=[(0, Mock(), None), (1, Mock(), None)]),
         patch.object(action, "inspect", side_effect=Unreadable("逐份列表未能确认翻页")) as inspect,
         patch.object(action, "picker_open", return_value=False),
         patch.object(action, "is_glenn_sell_screen", return_value=True),
@@ -841,3 +841,21 @@ def test_picker_cancels_provisional_checks_when_equal_total_prices_move(target):
     checks.assert_called_once_with(view, [(cells[0], False), (cells[1], True)], "opened")
     assert [call.args for call in view.click.call_args_list] == [(829, 531), (521, 544)]
     assert view.panel == "shop"
+
+
+def test_preselection_looks_ahead_only_to_targets_on_this_page():
+    from maapetit.agent import glenn_food as food
+
+    first = [Mock() for _ in range(4)]
+    last = [Mock()]
+    with (
+        patch.object(food, "grid_rows", side_effect=[[first], [last]]),
+        patch.object(food, "scroll_grid", return_value=(Mock(), True)),
+        patch.object(food, "same_grid", return_value=False),
+        patch.object(food, "overlap", return_value=0),
+    ):
+        assert list(food.grid(Mock(), targets={0, 3, 4})) == [
+            (0, first[0], first[3]),
+            (3, first[3], None),
+            (4, last[0], None),
+        ]

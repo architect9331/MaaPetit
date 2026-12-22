@@ -165,13 +165,13 @@ def _scan(
     filter_food(rt)
     dishes = []
     skipped = 0
-    for index, slot in grid(rt, cursor):
-        if selecting and index not in targets:
-            continue
+    for index, slot, upcoming in grid(rt, cursor, targets if selecting else None):
+        if cursor:
+            cursor.upcoming = upcoming
         report(params, slot=index + 1, checked=len(dishes))
         for attempt in range(2):
             try:
-                operation = cursor if cursor is not None else Selection(rt.worker, *targets[index])
+                operation = cursor if cursor is not None else Selection(rt.worker, *targets[index], upcoming)
                 dish = inspect(rt, index, slot, names, operation)
                 if dish is None:
                     require(not selecting, "料理名称已变化")
