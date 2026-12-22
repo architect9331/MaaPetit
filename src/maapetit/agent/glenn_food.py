@@ -882,12 +882,29 @@ def inspect(
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
     wait_for_hover(rt, before, slot)
+    # A rejected crop never acquires a badge. A new toast changes the
+    # central text band. Only a positive OCR match may skip the slot.
+    center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
+    band = np.s_[155:190, center - 120 : center + 120]
+    attempted = False
+
+    def responded(img: Frame) -> bool:
+        nonlocal attempted
+        if selected(img, slot):
+            return True
+        if cursor and not attempted and cv2.absdiff(before[band], img[band]).mean() > 45:
+            attempted = True
+            return market_refusal(rt, img) and not market_refusal(rt, before)
+        return False
+
     # Scans retry the whole slot after checking the screen and clearing any
     # previous selection. Preselection aborts on errors and must retry here.
     for _ in range(1 if cursor else 2):
         require(safe_click(rt, slot.cx, slot.cy, post_delay=0), "选中失败")
-        frame = wait_frame(rt, lambda img: selected(img, slot), 0.32)
+        frame = wait_frame(rt, responded, 0.32)
         if frame is not None:
+            if not selected(frame, slot):
+                return None
             break
     else:
         if cursor:
