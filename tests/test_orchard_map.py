@@ -92,6 +92,57 @@ def test_click_picker_round_trip_and_stale_map(tmp_path):
         selection.load(tmp_path)
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_unselected_trunks_block_paths_without_becoming_targets(tmp_path, legacy):
+    from maapetit.agent.orchard_map import clear_of_neighbours, clear_segment, walkable
+    from maapetit.agent.orchard_navigation import Route
+
+    atlas = Atlas(scene())
+    page = publish(tmp_path, atlas, player(scene()))
+    first, middle, last = sorted((p for p in atlas.points if p.x < 640), key=lambda p: p.y)[:3]
+    version = json.JSONDecoder().raw_decode(page.read_text(encoding="utf8").split("const data=")[1])[0]["version"]
+    if legacy:
+        (tmp_path / "candidates.json").unlink()
+    else:
+        page.unlink()
+    selection = Selection.parse(f"{version}|{int(first.x)},{int(first.y)};{int(last.x)},{int(last.y)}|")
+    _, canvas = selection.load(tmp_path)
+    obstacles = selection.obstacles(tmp_path)
+    grid, floor = terrain(canvas, selection, obstacles=obstacles)
+    foot = middle.tree_foot()
+    left, right = Point(foot.x - 18, foot.y), Point(foot.x + 18, foot.y)
+    assert selection.trees == [first, last]
+    assert middle in obstacles and first not in obstacles and last not in obstacles
+    assert walkable(floor, foot) and not walkable(grid, foot)
+    assert not clear_segment(grid, left, right)
+    trees = [Tree("A", first, 1, 40.), Tree("B", last, 1, 40.)]
+    route = Route(trees, {"A"}, heading=1, interval=160, grid=grid, floor=floor, obstacles=obstacles)
+    assert route.remaining == {"B": last}
+    assert len(trees) == 2
+    assert not clear_of_neighbours(trees[0], foot, route.trees)
+
+
+@pytest.mark.parametrize("data", [
+    "truncated", '{"version":"000000000000","points":[]}',
+    '{"version":"0123456789ab","points":[[0,false]]}',
+    '{"version":"0123456789ab","points":[[-1,300]]}',
+])
+def test_broken_or_stale_candidates_stop_planning(tmp_path, data):
+    selection = Selection.parse("0123456789ab|620,180|")
+    (tmp_path / "candidates.json").write_text(data, encoding="utf8")
+    with pytest.raises(OrchardError, match="重新扫描"):
+        selection.obstacles(tmp_path)
+
+
+@pytest.mark.parametrize("xs", [(610, 630), (609,), (631,)])
+def test_manual_tree_near_candidates_cannot_open_a_corridor(tmp_path, xs):
+    data = {"version": "0123456789ab", "points": [[OX+x, OY+180] for x in xs]}
+    (tmp_path / "candidates.json").write_text(json.dumps(data), encoding="utf8")
+    selection = Selection.parse("0123456789ab|620,180|")
+    with pytest.raises(OrchardError, match="复核"):
+        selection.obstacles(tmp_path)
+
+
 @pytest.mark.parametrize("brightness", [1., .65])
 def test_picker_excludes_long_cliff_edges_but_keeps_their_registration_features(brightness):
     frame = scene()
