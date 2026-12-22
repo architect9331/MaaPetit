@@ -36,6 +36,37 @@ from maapetit.agent.claim_assist import (
 )
 
 
+class TestJapaneseBazaar(unittest.TestCase):
+    def test_reward_card_requires_completed_state(self):
+        hit = _FakeHit("受け取る", (305, 554, 80, 20))
+        for completed, still_claimable, expected in ((True, False, True), (False, False, False), (True, True, False)):
+            with self.subTest(completed=completed, still_claimable=still_claimable):
+                rt = mock.Mock()
+                rt.click_box.return_value = True
+                rt.wait_for_text.return_value = _FakeHit("完了", hit.box) if completed else None
+                rt.find_text.side_effect = lambda label, **_: _FakeHit(label, hit.box) if label == "マーケットガイド" or still_claimable else None
+                self.assertIs(claim_tasks._claim_japanese_bazaar_card(rt, hit), expected)
+                rt.click_box.assert_called_once_with(hit.box, post_delay=0.8)
+
+    def test_market_choice_never_clicks_starsea_travel(self):
+        from maapetit.agent.navigation import beacon_nav
+        for text, expected in (("スターマーケットへGO！", True), ("スターマーケットヘGO！", True),
+                               ("星の海の旅へ出発！", False)):
+            with self.subTest(text=text):
+                rt = mock.Mock(stopped=False)
+                hit = _FakeHit(text, (900, 320, 230, 40))
+                rt.find_text.side_effect = lambda words, **_: hit if any(w in text if not _.get("exact") else w == text for w in ((words,) if isinstance(words, str) else words)) else None
+                rt.click_box.return_value = True
+                with mock.patch.object(beacon_nav, "start_map_tracking", return_value=True), mock.patch.object(beacon_nav, "BeaconNavigator") as nav, mock.patch.object(beacon_nav, "is_in_bazaar", side_effect=[False, False, True] if expected else [False, False]), mock.patch.object(beacon_nav, "click_panel") as blind:
+                    nav.return_value.navigate_to.return_value = True
+                    self.assertIs(beacon_nav.travel_to_bazaar(rt), expected)
+                    blind.assert_not_called()
+                    if expected:
+                        rt.click_box.assert_called_once_with(hit.box, post_delay=0.95)
+                    else:
+                        rt.click_box.assert_not_called()
+
+
 @dataclass(frozen=True)
 class _FakeHit:
     text: str
