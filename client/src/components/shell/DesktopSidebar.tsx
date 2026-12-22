@@ -341,7 +341,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         </div>
         <div className={clsx(
           'relative z-[1] grid justify-items-center',
-          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-4',
+          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-[repeat(4,minmax(0,2rem))] justify-between',
         )}>
           <Tooltip
             content={connectionPill.label}
@@ -409,12 +409,13 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
             data-testid="sidebar-collapse-toggle"
             data-mp-no-press
             className={clsx(
-              RAIL_ROW,
-              'relative z-[1] flex shrink-0 items-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent',
-              collapsed ? 'w-full' : 'w-8 justify-center',
+              'group relative z-[1] flex shrink-0 rounded-md text-text-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent',
+              collapsed ? '-mx-3 px-3' : 'w-8',
             )}
           >
-            <ToggleIcon className={RAIL_GLYPH} strokeWidth={1.75} aria-hidden="true" />
+            <span className={clsx(RAIL_ROW, 'flex w-full items-center rounded-md group-hover:bg-bg-hover', !collapsed && 'justify-center')}>
+              <ToggleIcon className={RAIL_GLYPH} strokeWidth={1.75} aria-hidden="true" />
+            </span>
           </button>
         </div>
       </div>
