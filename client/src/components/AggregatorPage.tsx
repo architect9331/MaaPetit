@@ -821,6 +821,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   );
   const habitatFilter = market.groupedProducts && channel === 'shop' && (
     <button type="button" className="mp-dex-chip shrink-0" aria-pressed={habitat}
+      data-mp-tooltip={t('aggregator.habitatHint')}
       onClick={() => { setHabitat(value => !value); setPage(1); }}>
       <House size={14} />{t('aggregator.habitatOnly')}
     </button>
