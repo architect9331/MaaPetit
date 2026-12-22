@@ -856,6 +856,16 @@ export default {
     hotkeys: 'Hotkeys',
     general: 'General',
     aggregatorSource: {
+      recommended: 'Recommended',
+      autoLabel: '{{server}} · Auto',
+      autoStatus: 'Using {{server}} · {{reason}}',
+      reason: {
+        gameServer: 'Game server',
+        timezone: 'Host time zone',
+        region: 'System region',
+        language: 'System language',
+        fallback: 'Fallback',
+      },
       navLabel: 'Community Market',
       title: 'Community Market Data Source',
       subtitle: 'Choose the region server and data source used by the Community Market tab. Listings refresh automatically after switching.',
@@ -869,8 +879,12 @@ export default {
         gameta_cht: 'TW/HK/MO',
       },
       options: {
+        auto: {
+          name: 'Automatic',
+          desc: 'Follow the game server. If unset, use the host’s time zone, region and language.',
+        },
         cn: {
-          name: 'China (Default)',
+          name: 'China',
           desc: 'xbgd.sanha2333.cn aggregator with direct in-app posting, likes, and helper offers.',
         },
         gameta_asia: {

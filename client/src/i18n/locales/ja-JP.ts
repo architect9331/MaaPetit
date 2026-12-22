@@ -856,6 +856,16 @@ export default {
     hotkeys: 'ショートカットキー',
     general: '一般',
     aggregatorSource: {
+      recommended: '推奨',
+      autoLabel: '{{server}} · 自動',
+      autoStatus: '使用中のサーバー：{{server}} · {{reason}}',
+      reason: {
+        gameServer: 'ゲームサーバー',
+        timezone: 'ホストのタイムゾーン',
+        region: 'システムの地域',
+        language: 'システムの言語',
+        fallback: '既定のサーバー',
+      },
       navLabel: 'マーケット取得元',
       title: 'コミュニティマーケットのデータ取得元',
       subtitle: 'コミュニティマーケットで使用するサーバーとデータソースを選択します。切り替えると自動で最新データを取得します。',
@@ -869,8 +879,12 @@ export default {
         gameta_cht: '台港澳',
       },
       options: {
+        auto: {
+          name: '自動選択',
+          desc: 'ゲームサーバーに合わせます。未設定の場合はホストのタイムゾーン、地域、言語から選択します。',
+        },
         cn: {
-          name: '中国サーバー（既定）',
+          name: '中国サーバー',
           desc: 'xbgd.sanha2333.cn のデータを使用。アプリ内での直接投稿・いいね・お手伝いに対応。',
         },
         gameta_asia: {

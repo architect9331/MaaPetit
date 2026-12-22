@@ -15,6 +15,12 @@ use serde_json::{
 };
 use std::{collections::HashSet, io::Result as IoResult};
 
+fn market_preference(value: &Value) -> Option<&str> {
+    value.as_str().filter(|source| {
+        matches!(*source, "auto" | "cn" | "gameta_asia" | "gameta_us" | "gameta_eu" | "gameta_cht")
+    })
+}
+
 /// Copy only fields owned by this view.
 fn select(source: &Value, fields: &[&str]) -> Value {
     Object(
@@ -443,6 +449,9 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        if let Some(source) = data["settings"].get("aggregatorSource") {
+            view["settings"]["aggregatorSource"] = json!(market_preference(source).unwrap_or("auto"));
+        }
         if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
             view["settings"]["gameServer"] = json!(server);
         }
@@ -544,7 +553,22 @@ impl AppConfigState {
         let mut config = (*snapshot.value).clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
-        // Older clients omit the clock setting. Keep the host's selection in that case.
+        // Older clients can omit either preference. Keep the host's selection in that case.
+        if let Some(source) = incoming["settings"].get("aggregatorSource") {
+            let preference = market_preference(source).ok_or(Invalid("未知市场数据源"))?;
+            // Old Web builds re-send cn for auto on unrelated edits. Explicit imports
+            // have no change ID and must still be able to restore a fixed CN selection.
+            let legacy_default = preference == "cn"
+                && change.change.is_some()
+                && incoming["supportsAutoMarket"] != true
+                && matches!(
+                    market_preference(&config["settings"]["aggregatorSource"]),
+                    None | Some("auto")
+                );
+            if !legacy_default {
+                config["settings"]["aggregatorSource"] = json!(preference);
+            }
+        }
         if let Some(server) = incoming["settings"].get("gameServer") {
             match server.as_str() {
                 Some("cn" | "asia" | "us" | "eu" | "cht") => {
@@ -928,6 +952,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_web_edits_do_not_pin_an_automatic_market_to_cn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(dir.path(), dir.path());
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:1");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        edit["config"]["settings"]["gameServer"] = json!("us");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["gameServer"], "us");
+        assert!(saved["settings"].get("aggregatorSource").is_none());
+
+        let mut edit = store.web_config();
+        edit["config"]["settings"]["aggregatorSource"] = json!("auto");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:2");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
+
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:3");
+        edit["config"]["supportsAutoMarket"] = json!(true);
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["aggregatorSource"], "cn");
+        assert!(saved.get("supportsAutoMarket").is_none());
+    }
+
+    #[test]
+    fn invalid_market_preference_is_repaired_in_portable_views() {
+        let dir = temp_dir().join(format!("maapetit-market-{}", process_id()));
+        let store = AppConfigState::open(&dir, &dir);
+        store.save_config(0, json!({
+            "version": "1.0", "instances": [], "settings": {"aggregatorSource": "unknown"}
+        })).unwrap();
+        assert_eq!(store.web_config()["config"]["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn first_use_can_create_edit_and_reorder_without_importing_host_actions() {
         let dir = temp_dir().join(format!("maapetit-new-{}", process_id()));
         create_dir_all(&dir).unwrap();
@@ -946,6 +1014,7 @@ mod tests {
         ));
         let mut config = config;
         config["settings"]["gameServer"] = json!("us");
+        config["settings"]["aggregatorSource"] = json!("auto");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -957,6 +1026,11 @@ mod tests {
         ));
         let mut read = store.web_config()["config"].take();
         assert_eq!(read["settings"]["gameServer"], "us");
+        assert_eq!(read["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        read["settings"]["aggregatorSource"] = json!("invalid");
+        assert!(matches!(store.apply_web(change(1, read.clone())), Err(Invalid(_))));
+        read["settings"].as_object_mut().unwrap().remove("aggregatorSource");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -971,6 +1045,7 @@ mod tests {
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }

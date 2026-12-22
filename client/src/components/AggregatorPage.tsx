@@ -3,7 +3,7 @@ import { Segmented } from './ui/Segmented';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Button } from './ui/Button';
-import { useOptionalShell } from './shell/ShellContext';
+import { NAV_AUTO_COLLAPSE_QUERY, useOptionalShell } from './shell/ShellContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -78,10 +78,12 @@ export default function AggregatorPage() {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
   const isBelowLg = useMediaQuery('(max-width: 1023px)');
+  const compactMarketMenu = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);
   const isCompactList = isMobile || isBelowLg;
   const isDesktopRuntime = isTauri();
   const externalNotification = useAppStore((state) => state.externalNotification);
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
+  const autoSource = useAppStore((state) => state.aggregatorSourcePreference === 'auto');
   const isExternalSource = isGametaSource(aggregatorSource);
   const openSourceSettings = () => {
     const store = useAppStore.getState();
@@ -797,6 +799,7 @@ export default function AggregatorPage() {
     />
   );
   const sourceLabel = t(`settings.aggregatorSource.short.${aggregatorSource}`);
+  const marketLabel = autoSource ? t('settings.aggregatorSource.autoLabel', { server: sourceLabel }) : sourceLabel;
   const accountMenuItems: ActionMenuItem[] = [
     ...(!isExternalSource
       ? [
@@ -837,13 +840,14 @@ export default function AggregatorPage() {
       }
       context={
         <ActionMenu
-          label={sourceLabel}
+          label={marketLabel}
           icon={<Globe className="size-4 text-accent" />}
           showLabel
           collapseLabel
           items={[
             {
               label: t('settings.aggregatorSource.switchTooltip'),
+              shortcut: compactMarketMenu ? marketLabel : undefined,
               onSelect: openSourceSettings,
             },
           ]}

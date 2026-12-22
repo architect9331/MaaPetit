@@ -856,6 +856,16 @@ export default {
     hotkeys: '快捷键',
     general: '通用',
     aggregatorSource: {
+      recommended: '推荐',
+      autoLabel: '{{server}} · 自动',
+      autoStatus: '当前使用{{server}} · {{reason}}',
+      reason: {
+        gameServer: '游戏区服',
+        timezone: '主机时区',
+        region: '系统地区',
+        language: '系统语言',
+        fallback: '默认区服',
+      },
       navLabel: '社区市场源',
       title: '社区市场数据源',
       subtitle: '选择社区市场（聚合站）的数据来源与对应区服，切换后自动拉取该区服的实时数据。',
@@ -869,8 +879,12 @@ export default {
         gameta_cht: '港澳台服',
       },
       options: {
+        auto: {
+          name: '自动选择',
+          desc: '优先跟随游戏区服，未选择时根据主机时区、地区和语言判断。',
+        },
         cn: {
-          name: '中国服（默认）',
+          name: '中国服',
           desc: '星布谷地聚合站（xbgd.sanha2333.cn），支持应用内直接发布与互动。',
         },
         gameta_asia: {

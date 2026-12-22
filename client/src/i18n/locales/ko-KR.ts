@@ -856,6 +856,16 @@ export default {
     hotkeys: '단축키',
     general: '일반',
     aggregatorSource: {
+      recommended: '권장',
+      autoLabel: '{{server}} · 자동',
+      autoStatus: '현재 서버: {{server}} · {{reason}}',
+      reason: {
+        gameServer: '게임 서버',
+        timezone: '호스트 시간대',
+        region: '시스템 지역',
+        language: '시스템 언어',
+        fallback: '기본 서버',
+      },
       navLabel: '커뮤니티 마켓 소스',
       title: '커뮤니티 마켓 데이터 소스',
       subtitle: '커뮤니티 마켓 탭에서 불러올 서버와 데이터 소스를 선택합니다. 변경 시 해당 서버의 실시간 데이터를 자동으로 불러옵니다.',
@@ -869,8 +879,12 @@ export default {
         gameta_cht: '대만/홍콩',
       },
       options: {
+        auto: {
+          name: '자동 선택',
+          desc: '게임 서버를 따릅니다. 설정하지 않은 경우 호스트의 시간대, 지역, 언어로 선택합니다.',
+        },
         cn: {
-          name: '중국 서버 (기본값)',
+          name: '중국 서버',
           desc: 'xbgd.sanha2333.cn 기반 데이터. 앱 내 직접 게시 및 좋아요·도움 신청을 지원합니다.',
         },
         gameta_asia: {

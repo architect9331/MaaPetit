@@ -856,6 +856,16 @@ export default {
     hotkeys: '快捷鍵',
     general: '一般',
     aggregatorSource: {
+      recommended: '推薦',
+      autoLabel: '{{server}} · 自動',
+      autoStatus: '目前使用{{server}} · {{reason}}',
+      reason: {
+        gameServer: '遊戲伺服器',
+        timezone: '主機時區',
+        region: '系統地區',
+        language: '系統語言',
+        fallback: '預設伺服器',
+      },
       navLabel: '社群市場來源',
       title: '社群市場資料來源',
       subtitle: '選擇社群市場（聚合站）的資料來源與對應伺服器，切換後會自動拉取該伺服器的即時資料。',
@@ -869,8 +879,12 @@ export default {
         gameta_cht: '港澳台服',
       },
       options: {
+        auto: {
+          name: '自動選擇',
+          desc: '優先跟隨遊戲伺服器，未選擇時依主機時區、地區和語言判斷。',
+        },
         cn: {
-          name: '中國服（預設）',
+          name: '中國服',
           desc: '星布谷地聚合站（xbgd.sanha2333.cn），支援在應用程式內直接發佈與互動。',
         },
         gameta_asia: {

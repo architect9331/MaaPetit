@@ -36,7 +36,10 @@ import {
 import { isTauri, isValidWindowSize, setWindowSize, setWindowPosition, showWindow } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
 import { loadLastPage } from '@/utils/pageMemory';
-import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
+import {
+  defaultConfig, defaultWindowSize, fallbackRecommendation,
+  isValidMxuConfig, parseGameServer, resolveMarketSettings,
+} from '@/types/config';
 import type { AppBindings } from './useAppBindings';
 import { SETUP_VERSION } from './useAppBindings';
 
@@ -146,7 +149,16 @@ export function useAppStartup(
         !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
-      const migratedFlows = shouldImport ? importConfig(config) : [];
+      const aggregatorRecommendation = result.aggregatorRecommendation ?? fallbackRecommendation;
+      // Even an empty workspace can have a saved market preference and game clock.
+      const migratedFlows = shouldImport ? importConfig(config, { aggregatorRecommendation }) : [];
+      if (!shouldImport) {
+        useAppStore.setState(resolveMarketSettings(
+          config.settings.aggregatorSource,
+          parseGameServer(config.settings.gameServer),
+          aggregatorRecommendation,
+        ));
+      }
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
       // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启

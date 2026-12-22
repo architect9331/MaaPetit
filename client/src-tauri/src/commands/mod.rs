@@ -192,6 +192,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         system::autostart_enable,
         system::autostart_disable,
         system::autostart_is_enabled,
+        system::get_aggregator_recommendation,
         system::get_arch,
         system::get_os,
         system::get_system_info,

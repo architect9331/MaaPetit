@@ -859,6 +859,16 @@ export default {
     hotkeys: 'Phím tắt',
     general: 'Chung',
     aggregatorSource: {
+      recommended: 'Đề xuất',
+      autoLabel: '{{server}} · Tự động',
+      autoStatus: 'Đang dùng {{server}} · {{reason}}',
+      reason: {
+        gameServer: 'Máy chủ trò chơi',
+        timezone: 'Múi giờ máy chủ',
+        region: 'Khu vực hệ thống',
+        language: 'Ngôn ngữ hệ thống',
+        fallback: 'Mặc định',
+      },
       navLabel: 'Chợ cộng đồng',
       title: 'Nguồn dữ liệu Chợ cộng đồng',
       subtitle: 'Chọn máy chủ khu vực cho tab Chợ cộng đồng. Sau khi đổi nguồn, danh sách sẽ tự động cập nhật dữ liệu mới nhất từ máy chủ tương ứng.',
@@ -872,8 +882,12 @@ export default {
         gameta_cht: 'Đài / Hồng / Áo',
       },
       options: {
+        auto: {
+          name: 'Tự động chọn',
+          desc: 'Theo máy chủ trò chơi. Nếu chưa chọn, dùng múi giờ, khu vực và ngôn ngữ của máy chủ ứng dụng.',
+        },
         cn: {
-          name: 'Trung Quốc (Mặc định gốc)',
+          name: 'Trung Quốc',
           desc: 'Trạm tổng hợp xbgd.sanha2333.cn, hỗ trợ đăng bài, thả tim và tương tác trực tiếp trong ứng dụng.',
         },
         gameta_asia: {
