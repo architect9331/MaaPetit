@@ -115,7 +115,9 @@ def picker_aligned(coins: list[tuple[int, int]]) -> bool:
     return len(coins) == 14 and 293 <= coins[0][0] <= 294 and coins[-1][0] - coins[0][0] >= 106
 
 
-def next_picker_page(rt: ShopView, previous_y: tuple[int, int], remaining: int) -> Frame:
+def next_picker_page(
+    rt: ShopView, previous_y: tuple[int, int], remaining: int, *, read_only: bool = False
+) -> Frame:
     # A wheel step is 70 px, a row is ~106 px. Even identical pages
     # shift by 2-3 px. At the end Unity clamps the last row to y=435.
     def arrived(img: Frame) -> bool:
@@ -123,7 +125,18 @@ def next_picker_page(rt: ShopView, previous_y: tuple[int, int], remaining: int) 
             return False
         coins = price_coins(img)
         if remaining <= 14:
-            return len(coins) >= remaining and 433 <= coins[-1][0] <= 437
+            if len(coins) >= remaining and 433 <= coins[-1][0] <= 437:
+                return True
+            # During the final rebound a read-only scan can already see exactly
+            # the new rows. Wait for the clamp before targeting any checkbox.
+            if not read_only or len(coins) != remaining:
+                return False
+            for offset in range(0, remaining, 7):
+                origin = previous_y[offset // 7]
+                row = coins[offset : offset + 7]
+                if not (6 <= row[0][0] - origin <= 26 and row[-1][0] - row[0][0] <= 3):
+                    return False
+            return True
         if len(coins) != 14:
             return False
         # Rounding can shift a single row by one pixel on the same page.
@@ -213,7 +226,7 @@ def servings(
                 bounds = coins[0][0], coins[-1][0]
                 rows, following = cursor.read_while(
                     lambda: price_rows(rt, frame, remaining),
-                    lambda: next_picker_page(rt, bounds, remaining - 14),
+                    lambda: next_picker_page(rt, bounds, remaining - 14, read_only=True),
                 )
             else:
                 assert dismiss is not None

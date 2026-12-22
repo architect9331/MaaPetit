@@ -423,7 +423,8 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
         assert image is first and remaining == 15
         return [[Cell(365, y, 4)] * 7 for y in (293, 399)]
 
-    def advance(rt, bounds, left):
+    def advance(rt, bounds, left, *, read_only):
+        assert read_only
         assert bounds == (293, 399) and left == 1
         assert reading[0].wait(2)
         moving[0].set()
@@ -441,3 +442,27 @@ def test_scan_observes_page_and_dismissal_while_reading_frozen_prices():
         patch.object(food, "next_picker_page", side_effect=advance),
     ):
         assert servings(view, first, 15, 65, dismiss=dismiss, cursor=food.ScanCursor(worker)) == [4] * 14 + [9]
+
+
+@pytest.mark.parametrize("tail", [1, 4, 7, 8, 11, 14])
+@pytest.mark.parametrize("read_only", [True, False])
+def test_tail_rebound_requires_exact_rows_and_only_allows_reading(tail, read_only):
+    from maapetit.agent import glenn_food as food
+
+    def rows(count, top, bottom):
+        return [(top if i < 7 else bottom, 350 + i % 7 * 91) for i in range(count)]
+
+    frames = iter(["stale", "partial", "rebound", "clamp"])
+    seen = {
+        "stale": rows(14, 294, 400),
+        "partial": rows(tail - 1, 302, 408),
+        "rebound": rows(tail, 302, 408),
+        "clamp": rows(tail, 435 if tail <= 7 else 329, 435),
+    }
+    view = Mock(capture=lambda: next(frames))
+    with (
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", side_effect=seen.__getitem__),
+    ):
+        final = food.next_picker_page(view, (293, 399), tail, read_only=read_only)
+    assert final == ("rebound" if read_only else "clamp")
