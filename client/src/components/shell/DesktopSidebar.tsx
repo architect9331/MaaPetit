@@ -141,6 +141,10 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const collapsed = sidebarCollapsed;
+  const toggleLabel = collapsed
+    ? t('redesign.nav.expandSidebar', '展开侧边栏')
+    : t('redesign.nav.collapseSidebar', '收起侧边栏');
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const assistEnabled = useExplorationStore(state => state.enabled);
   const assistStatus = useExplorationStore((state) => state.status);
 
@@ -372,64 +376,47 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
             </>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => navigateRootPage('settings')}
-          aria-current={currentPage === 'settings' ? 'page' : undefined}
-          data-selection-key="settings"
-          data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
-          className={clsx(
-            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-            RAIL_ROW,
-            'relative z-[1]',
-            currentPage === 'settings'
-              ? 'text-accent font-semibold'
-              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-          )}
-        >
-          <Settings
-            className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
-            strokeWidth={1.75}
-          />
-          <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
-        </button>
-        {/* 收起/展开就是一条常规导轨行：和设置行共用 mp-nav-row 的行高与内边距，
-            因此它天然长在导航栏表面上，材质、宽度插值和图标对齐都不需要额外规则。 */}
-        <button
-          type="button"
-          onClick={toggleSidebarCollapsed}
-          aria-label={
-            collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')
-          }
-          aria-expanded={!collapsed}
-          aria-controls="desktop-sidebar"
-          data-mp-tooltip={
-            collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')
-          }
-          data-testid="sidebar-collapse-toggle"
-          data-mp-no-press
-          className={clsx(
-            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-            RAIL_ROW,
-            'relative z-[1]',
-            'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-          )}
-        >
-          {collapsed ? (
-            <PanelLeftOpen className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <PanelLeftClose className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
-          )}
-          <span className={RAIL_LABEL}>
-            {collapsed
-              ? t('redesign.nav.expandSidebar', '展开侧边栏')
-              : t('redesign.nav.collapseSidebar', '收起侧边栏')}
-          </span>
-        </button>
+        <div className={clsx('flex gap-1', collapsed && 'flex-col')}>
+          <button
+            type="button"
+            onClick={() => navigateRootPage('settings')}
+            aria-current={currentPage === 'settings' ? 'page' : undefined}
+            data-selection-key="settings"
+            data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
+            className={clsx(
+              'min-w-0 rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+              RAIL_ROW,
+              collapsed ? 'w-full' : 'flex-1',
+              'relative z-[1]',
+              currentPage === 'settings'
+                ? 'text-accent font-semibold'
+                : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+            )}
+          >
+            <Settings
+              className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
+              strokeWidth={1.75}
+            />
+            <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            aria-label={toggleLabel}
+            aria-expanded={!collapsed}
+            aria-controls="desktop-sidebar"
+            data-mp-tooltip={toggleLabel}
+            data-testid="sidebar-collapse-toggle"
+            data-mp-no-press
+            className={clsx(
+              RAIL_ROW,
+              'relative z-[1] flex shrink-0 items-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent',
+              collapsed ? 'w-full' : 'w-8 justify-center',
+            )}
+          >
+            <ToggleIcon className={RAIL_GLYPH} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </>
   );
