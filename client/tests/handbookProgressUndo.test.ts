@@ -27,7 +27,10 @@ vi.mock('../src/utils/handbook', () => ({
 }));
 
 describe('useHandbookProgress manual toggle undo', () => {
-  beforeEach(() => mocks.toast.mockReset());
+  beforeEach(() => {
+    mocks.toast.mockReset();
+    mocks.dismiss.mockReset();
+  });
 
   async function mount(initialOwned: string[] = [], open = true, getLabel?: (id: string) => string | undefined) {
     mocks.initialOwned = initialOwned;
@@ -105,6 +108,14 @@ describe('useHandbookProgress manual toggle undo', () => {
     expect(hook.result.owned.has('first')).toBe(true);
 
     await hook.unmount();
+  });
+
+  it('dismisses an active undo toast when the workbench unmounts', async () => {
+    const hook = await mount();
+    await hook.run(() => hook.result.toggle('first', '第一项'));
+
+    await hook.unmount();
+
     expect(mocks.dismiss).toHaveBeenCalledWith('workbench-progress-progress');
   });
 });
