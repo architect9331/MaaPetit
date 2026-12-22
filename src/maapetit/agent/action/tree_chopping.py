@@ -963,6 +963,8 @@ def _hold_chop(
         if after_eat is not None and vision.axe_action_ready and not vision.is_axe_equipped(after_eat, runtime=runtime):
             # Eating can momentarily fade the bottom-right tool icon; wait briefly and re-verify before opening Tab.
             runtime.sleep(0.25)
+            if runtime.stopped:
+                return ("stopped", eaten)
             recheck_eat = runtime.capture()
             check_frame = recheck_eat if recheck_eat is not None else after_eat
             if not vision.is_axe_equipped(check_frame, runtime=runtime):

@@ -1227,10 +1227,6 @@ class AiLineDetectorOptionTests(unittest.TestCase):
             set_tile_segmenter(None)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PartialTileTrustTests(unittest.TestCase):
     def test_a_tile_piece_needs_a_second_sight_before_it_can_start_a_chop(self) -> None:
         from maapetit.agent.action.tree_chopping_line_route import _SeenTile, _track_seen_tiles, _trusted_tiles
@@ -1265,10 +1261,16 @@ class PartialTileTrustTests(unittest.TestCase):
         small = ForwardChopTile((OX - 90.0, OY - 10.0), -90.0, -10.0, "west", 350, OX - 100, OX - 80)
         self.assertEqual(_trusted_tiles([small], [], trust_min_area_px=TASK_AI_TRUST_AREA_PX), [])
 
-        seen = [_SeenTile("east", 90.0, -75.0, hits=2, misses=0)]
+        seen = [
+            _SeenTile("east", 90.0, -75.0, hits=2, misses=0),  # -> gx=-100.0 (inside TASK_SIDE_DX)
+            _SeenTile("east", 90.0, 0.0, hits=2, misses=0),  # -> gx=0.0 (on the new road centerline, must drop)
+            _SeenTile("east", 90.0, -15.0, hits=2, misses=0),  # -> gx=-20.0 (< 45, must drop)
+            _SeenTile("east", 90.0, -160.0, hits=2, misses=0),  # -> gx=-213.3 (> 170 parallel lane, must drop)
+        ]
         _rotate_seen_tiles(seen, 1)  # East -> North: dx=90, dy=-75 -> dx'=-100, dy'=-67.5
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0].side, "west")
+        self.assertAlmostEqual(seen[0].pred_dx, -100.0, delta=0.1)
         self.assertLess(seen[0].pred_dy, 0.0)
 
 
@@ -1447,10 +1449,191 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
                 line_detector="cv",
                 chop_hits=3,
                 walk_step_s=0.22,
-                max_grid_steps=60,
+                max_steps_without_tree=60,
             )
         self.assertTrue(res.succeeded, world.logs[-6:])
         self.assertEqual(res.trees_chopped, 1)
+
+    def test_in_place_confirm_does_not_penalize_other_seen_tiles_or_boost_noise(self) -> None:
+        from maapetit.agent.action import tree_chopping as tc
+        from maapetit.agent.action.tree_chopping_line_route import (
+            _SeenTile,
+            _confirm_untrusted_ready_tile,
+            _hidden_ready_tile,
+            _track_seen_tiles,
+        )
+        from maapetit.agent.tree_chopping_line import LineRouteView
+        from maapetit.agent.tree_chopping_vision import ForwardChopTile
+
+        # A real east tile seen twice on approach is now occluded right at its final miss budget (misses=3).
+        # Simultaneously a one-frame west speck appears at feet and triggers in-place confirmation.
+        seen = [_SeenTile("east", 95.0, -10.0, hits=2, misses=2)]
+        untrusted = ForwardChopTile((OX - 90.0, OY - 5.0), -90.0, -5.0, "west", 320, OX - 102, OX - 78)
+        static_noise = ForwardChopTile((OX + 110.0, OY - 150.0), 110.0, -150.0, "east", 300, OX + 98, OX + 122)
+
+        # Normal loop step tracks once: east occluded tile reaches misses=3 (still alive); static_noise has hits=1.
+        _track_seen_tiles(seen, [untrusted, static_noise], 0.0, [])
+        east_track = next(s for s in seen if s.side == "east" and abs(s.pred_dy + 10.0) < 1.0)
+        noise_track = next(s for s in seen if s.side == "east" and abs(s.pred_dy + 150.0) < 1.0)
+        self.assertEqual(east_track.misses, 3)
+        self.assertEqual(noise_track.hits, 1)
+
+        # In-place confirmation view: untrusted speck vanished, static_noise still there -> must return None
+        # WITHOUT touching `seen`, so `east_track` is still eligible for `_hidden_ready_tile` and `noise_track` stays hits=1.
+        miss_view = LineRouteView(float(OX), 0.0, 200.0, 200.0, (), False, False, 3000, tiles=(static_noise,))
+        self.assertIsNone(_confirm_untrusted_ready_tile(untrusted, miss_view, []))
+        self.assertEqual(east_track.misses, 3)
+        self.assertEqual(noise_track.hits, 1)
+        hidden = _hidden_ready_tile(seen)
+        self.assertIsNotNone(hidden)
+        assert hidden is not None
+        self.assertEqual(hidden.side, "east")
+
+        # When untrusted target reappears nearby and is not in `memories`, confirmation adopts it immediately.
+        reseen = ForwardChopTile((OX - 92.0, OY - 2.0), -92.0, -2.0, "west", 340, OX - 104, OX - 80)
+        hit_view = LineRouteView(float(OX), 0.0, 200.0, 200.0, (), False, False, 3000, tiles=(reseen, static_noise))
+        self.assertEqual(_confirm_untrusted_ready_tile(untrusted, hit_view, []), reseen)
+        self.assertEqual(noise_track.hits, 1)
+        # Already-chopped memory blocks confirmation.
+        self.assertIsNone(
+            _confirm_untrusted_ready_tile(untrusted, hit_view, [tc._ChopMemory(pred_dx=-90.0, pred_dy=-5.0)])
+        )
+
+    def test_navigator_init_respects_monkeypatched_single_arg_observer(self) -> None:
+        import maapetit.agent.navigation.line_route as lr
+        from maapetit.agent.tree_chopping_line import LineRouteView
+
+        calls: list[int] = []
+        dummy_view = LineRouteView(float(OX), 0.0, 200.0, 200.0, (), False, False, 3000)
+
+        def single_arg_obs(frame):
+            calls.append(frame.shape[0])
+            return dummy_view
+
+        with patch.object(lr, "observe_line_route", single_arg_obs):
+            nav = lr.LineRouteNavigator(observe=lr.observe_line_route)
+            res = nav._observe_line(np.zeros((720, 1280, 3), dtype=np.uint8))
+        self.assertIs(res, dummy_view)
+        self.assertEqual(calls, [720])
+
+    def test_hold_chop_stops_before_rechecking_axe_when_stopped_during_post_eat_wait(self) -> None:
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from maapetit.agent.action import tree_chopping as tc
+
+        class _FakeRuntime:
+            def __init__(self) -> None:
+                self.stopped = False
+                self.logs: list[str] = []
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, sec: float) -> None:
+                if abs(sec - 0.25) < 1e-6:
+                    self.stopped = True
+
+            def log(self, msg: str, **_kwargs) -> None:
+                self.logs.append(msg)
+
+        class _FakeAdapter:
+            def check(self) -> None:
+                return None
+
+            def pressed(self, *_args, **_kwargs):
+                return nullcontext()
+
+            def wait(self, *_args, **_kwargs) -> None:
+                return None
+
+        rt = _FakeRuntime()
+        fake_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        vision = SimpleNamespace(
+            axe_action_ready=True,
+            is_axe_equipped=lambda *_args, **_kwargs: False,
+        )
+        with (
+            patch.object(tc, "_has_low_stamina_signal", return_value=True),
+            patch.object(tc, "_ensure_stamina", return_value=(True, 1, fake_frame)),
+            patch.object(tc, "ensure_axe_equipped") as mock_equip,
+        ):
+            outcome, eaten = tc._hold_chop(
+                rt,  # type: ignore[arg-type]
+                _FakeAdapter(),  # type: ignore[arg-type]
+                vision,  # type: ignore[arg-type]
+                None,  # type: ignore[arg-type]
+                None,
+                hold_s=3.5,
+                face_key="right",
+                reface_s=0.1,
+                reface_wait_s=0.05,
+                auto_eat=True,
+                empty_tile_probe=None,
+            )
+        self.assertEqual(outcome, "stopped")
+        self.assertEqual(eaten, 1)
+        mock_equip.assert_not_called()
+
+    def test_startup_near_branch_turn_recenter_and_passes_yaw_calibration(self) -> None:
+        import maapetit.agent.navigation.line_route as lr
+        from maapetit.agent.tree_chopping_line import LineBranch, LineRouteView
+
+        class _StubRuntime:
+            def __init__(self) -> None:
+                self.stopped = False
+                self.logs: list[str] = []
+                self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def capture(self):
+                return self.frame
+
+            def sleep(self, _sec: float) -> None:
+                return None
+
+            def log(self, msg: str, **_kwargs) -> None:
+                self.logs.append(msg)
+
+        class _StubAdapter:
+            pass
+
+        # Initial view sees a horizontal east branch 60 px ahead (within START_BRANCH_MAX_DY_PX).
+        # After turning +90 deg, the line sits 110 px off-center (> START_RAIL_MAX_PX) and should recenter.
+        views = iter(
+            [
+                LineRouteView(None, None, 0.0, 0.0, (LineBranch("east", -60.0, 200.0),), False, False, 2000),
+                LineRouteView(float(OX) + 110.0, 0.0, 240.0, 100.0, (), False, False, 3000),
+                LineRouteView(float(OX) + 5.0, 0.0, 240.0, 100.0, (), False, False, 3000),
+            ]
+        )
+        turn_cals: list[object] = []
+        recenter_calls: list[str] = []
+
+        def fake_turn(_rt, _ad, _k, *, yaw_calibration=None, **_kw):
+            turn_cals.append(yaw_calibration)
+
+        def fake_recenter(_rt, _ad, _obs, *, log_tag="", **_kw):
+            recenter_calls.append(log_tag)
+            return (float(OX) + 5.0, "right")
+
+        rt = _StubRuntime()
+        nav = lr.LineRouteNavigator(observe=lambda _f: next(views))
+        try:
+            with (
+                patch.object(lr, "ensure_walk_mode"),
+                patch.object(lr, "pitch_to_top_down"),
+                patch.object(lr, "align_camera_to_line"),
+                patch.object(lr, "turn_quarter", side_effect=fake_turn),
+                patch.object(lr, "recenter_on_rail", side_effect=fake_recenter),
+            ):
+                res = nav.startup(rt, _StubAdapter(), align_camera=True)  # type: ignore[arg-type]
+            self.assertTrue(res.ok, res.reason)
+            self.assertEqual(res.k_start, 1)
+            self.assertEqual(turn_cals, [nav.yaw_calibration])
+            self.assertEqual(recenter_calls, ["启动转角后"])
+            assert res.view is not None
+            self.assertAlmostEqual(float(res.view.rail_x or 0.0), float(OX) + 5.0, delta=0.1)
+        finally:
+            nav.close()
 
     def test_select_behind_revealed_tile_guards(self) -> None:
         from maapetit.agent.action import tree_chopping as tc
@@ -1463,33 +1646,37 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
 
         t_ok = _tile("west", 170.0, area=2400)
         t_far = _tile("east", 230.0, area=2400)
-        # Picks closest eligible whole tile behind the feet.
-        picked = _select_behind_revealed_tile([t_far, t_ok], [], behind_px=260.0, came_from=None, since_turn_px=0.0)
+        # Picks closest eligible whole tile behind the feet when leg_pos_px has cleared the start/corner.
+        picked = _select_behind_revealed_tile([t_far, t_ok], [], behind_px=260.0, leg_pos_px=260.0)
         self.assertEqual(picked, t_ok)
 
-        # Rejects partial (< 1200 px), too-far (> 260 px), insufficient line behind, and post-corner backup.
+        # Rejects partial (< 1200 px), too-far (> 260 px), insufficient line behind, and start/corner overshoot
+        # (even after walking > 75 px where `nav.came_from` has already cleared).
         self.assertIsNone(
-            _select_behind_revealed_tile([_tile("west", 170.0, area=800)], [], behind_px=260.0, came_from=None, since_turn_px=0.0)
+            _select_behind_revealed_tile([_tile("west", 170.0, area=800)], [], behind_px=260.0, leg_pos_px=260.0)
         )
         self.assertIsNone(
-            _select_behind_revealed_tile([_tile("west", 280.0)], [], behind_px=300.0, came_from=None, since_turn_px=0.0)
+            _select_behind_revealed_tile([_tile("west", 280.0)], [], behind_px=300.0, leg_pos_px=350.0)
         )
         self.assertIsNone(
-            _select_behind_revealed_tile([t_ok], [], behind_px=100.0, came_from=None, since_turn_px=0.0)
+            _select_behind_revealed_tile([t_ok], [], behind_px=100.0, leg_pos_px=260.0)
         )
         self.assertIsNone(
-            _select_behind_revealed_tile([t_ok], [], behind_px=260.0, came_from="west", since_turn_px=120.0)
+            _select_behind_revealed_tile([t_ok], [], behind_px=260.0, leg_pos_px=110.0)
+        )
+        self.assertIsNone(
+            _select_behind_revealed_tile([t_ok], [], behind_px=260.0, leg_pos_px=0.0)
         )
 
         # Rejects tile already near a same-side chop memory (prevents re-chop loops even with odometry drift).
         mem_same = [tc._ChopMemory(pred_dx=-95.0, pred_dy=110.0)]  # 60 px away (< 85 px guard)
         self.assertIsNone(
-            _select_behind_revealed_tile([t_ok], mem_same, behind_px=260.0, came_from=None, since_turn_px=0.0)
+            _select_behind_revealed_tile([t_ok], mem_same, behind_px=260.0, leg_pos_px=260.0)
         )
         # Opposite-side memory at the same row must NOT block this side.
         mem_other = [tc._ChopMemory(pred_dx=95.0, pred_dy=170.0)]
         self.assertEqual(
-            _select_behind_revealed_tile([t_ok], mem_other, behind_px=260.0, came_from=None, since_turn_px=0.0),
+            _select_behind_revealed_tile([t_ok], mem_other, behind_px=260.0, leg_pos_px=260.0),
             t_ok,
         )
         # Per-side monotonic watermark blocks earlier rows scrolling back onto screen after a backup.
@@ -1498,8 +1685,6 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
                 [t_ok],
                 [],
                 behind_px=260.0,
-                came_from=None,
-                since_turn_px=0.0,
                 leg_pos_px=300.0,
                 cleared_up_to={"west": 200.0, "east": -1e9},
             )
@@ -1509,8 +1694,6 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
                 [t_far],
                 [],
                 behind_px=260.0,
-                came_from=None,
-                since_turn_px=0.0,
                 leg_pos_px=300.0,
                 cleared_up_to={"west": 200.0, "east": -1e9},
             ),
@@ -1569,8 +1752,12 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
                 tile_segmenter=_StubSeg(),
                 chop_hits=3,
                 walk_step_s=0.22,
-                max_grid_steps=120,
+                max_steps_without_tree=120,
             )
         self.assertTrue(res.succeeded, world.logs[-8:])
         self.assertEqual(res.stop_reason, "route_end")
         self.assertEqual(res.trees_chopped, 3, world.logs[-10:])
+
+
+if __name__ == "__main__":
+    unittest.main()
