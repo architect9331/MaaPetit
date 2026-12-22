@@ -360,7 +360,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     const m = market(endpoint);
     const first = endpoint === 'shop_items'
       ? { ...m.initial, id: 'other', itemName: '土豆' }
-      : { ...m.initial, id: 'other', crop: null };
+      : { ...m.initial, id: 'other', crop: '土豆' };
     m.replace([m.initial, first]);
     const late = Promise.withResolvers<ReturnType<typeof m.response>>();
     host.fetch.mockResolvedValueOnce(m.response(24)).mockReturnValueOnce(late.promise)
@@ -382,7 +382,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     host.fetch.mockReturnValueOnce(late.promise);
     m.run();
     await flush();
-    const edited = endpoint === 'shop_items' ? { itemName: '土豆' } : { crop: null };
+    const edited = endpoint === 'shop_items' ? { itemName: '土豆' } : { crop: '土豆' };
     m.replace(action === 'delete' ? [] : [{ ...m.initial, ...edited }]);
     late.resolve(m.response());
     await flush();

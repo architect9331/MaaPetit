@@ -19,16 +19,14 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('aggregator vegetable price subscriptions', () => {
-  it('adds one subscription per crop and one overall subscription within the configured cap', () => {
+  it('adds one subscription per crop within the configured cap', () => {
     const crop = addAggregatorVegetablePriceSubscription([], '小麦');
     expect(crop.status).toBe('added');
     expect(addAggregatorVegetablePriceSubscription(crop.subscriptions, '小麦').status).toBe('duplicate');
-    const all = addAggregatorVegetablePriceSubscription(crop.subscriptions, null);
-    expect(all.status).toBe('added');
-    expect(addAggregatorVegetablePriceSubscription(all.subscriptions, 'unknown').status).toBe('invalid');
+    expect(addAggregatorVegetablePriceSubscription(crop.subscriptions, 'unknown').status).toBe('invalid');
     const crops = ['小麦', '辣椒', '水稻', '番茄', '菠萝', '卷心菜', '玉米', '土豆', '甜瓜', '胡萝卜'];
     const full = crops.slice(0, MAX_VEGETABLE_PRICE_SUBSCRIPTIONS).map((name, index) => ({ id: String(index), crop: name }));
-    expect(addAggregatorVegetablePriceSubscription(full, null).status).toBe('limit');
+    expect(addAggregatorVegetablePriceSubscription(full, '蓝莓').status).toBe('limit');
   });
 
   it('sanitizes saved scopes and contains local storage failures', () => {
@@ -37,7 +35,7 @@ describe('aggregator vegetable price subscriptions', () => {
       { id: 'duplicate', crop: '小麦' },
       { id: 'bad', crop: 'unknown' },
       { id: 'all', crop: null },
-    ])).toEqual([{ id: 'one', crop: '小麦' }, { id: 'all', crop: null }]);
+    ])).toEqual([{ id: 'one', crop: '小麦' }]);
     vi.stubGlobal('localStorage', { getItem: () => '{bad', setItem: () => { throw new Error('blocked'); } });
     expect(loadAggregatorVegetablePriceSubscriptions()).toEqual([]);
     expect(saveAggregatorVegetablePriceSubscriptions([{ id: 'one', crop: '小麦' }])).toBe(false);
@@ -55,10 +53,10 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(subscriptions[3].lastNotifiedPrice).toBe(24);
   });
 
-  it('finds the current crop or overall maximum and limits unique star codes', () => {
+  it('finds the maximum for each selected crop and limits unique star codes', () => {
     const subscriptions = [
       { id: 'wheat', crop: '小麦' },
-      { id: 'all', crop: null },
+      { id: 'tomato', crop: '番茄' },
     ] as const;
     const items = [
       { id: 1, star_code: 'AB12CD34', crops_data: '小麦:24,番茄:48' },
@@ -72,7 +70,7 @@ describe('aggregator vegetable price subscriptions', () => {
     const alerts = findAggregatorVegetablePriceAlerts(subscriptions, items as never, Date.parse('2026-12-14T13:00:00+08:00'));
     expect(alerts).toHaveLength(2);
     expect(alerts[0]).toMatchObject({ subscription: { id: 'wheat' }, price: 24, crops: ['小麦'], starCodes: ['AB12CD34', 'ST12UV34', 'WX56YZ78'] });
-    expect(alerts[1]).toMatchObject({ subscription: { id: 'all' }, price: 48, crops: ['番茄', '胡萝卜'], starCodes: ['AB12CD34', 'EF56GH78', 'ST12UV34'] });
+    expect(alerts[1]).toMatchObject({ subscription: { id: 'tomato' }, price: 48, crops: ['番茄'], starCodes: ['AB12CD34', 'ST12UV34', 'WX56YZ78'] });
     expect(MAX_STAR_CODES_PER_PRICE_ALERT).toBe(3);
   });
 
@@ -95,7 +93,7 @@ describe('aggregator vegetable price subscriptions', () => {
       starCodes: ['AB12CD34', 'EF56GH78', 'JK12LM34', 'NO56PQ78'],
     }));
     const content = buildAggregatorVegetablePriceAlertText(alerts, {
-      allCrops: 'All crops', highestPrice: 'new high', price: 'price', starCodes: 'codes', noStarCodes: 'none', currency: 'coins',
+      highestPrice: 'new high', price: 'price', starCodes: 'codes', noStarCodes: 'none', currency: 'coins',
     });
     expect(content.split('new high')).toHaveLength(MAX_PRICE_ALERTS_PER_MESSAGE + 1);
     expect(content).not.toContain('NO56PQ78');
@@ -133,7 +131,7 @@ describe('aggregator vegetable price subscriptions', () => {
       crops: ['小麦'],
       starCodes: [],
     }], {
-      allCrops: 'All crops', highestPrice: 'highest price', price: 'price', starCodes: 'codes', noStarCodes: 'none', currency: 'coins',
+      highestPrice: 'highest price', price: 'price', starCodes: 'codes', noStarCodes: 'none', currency: 'coins',
     });
 
     expect(content).toContain('小麦 · highest price：price 24 coins');
@@ -277,7 +275,7 @@ describe('aggregator vegetable price subscriptions', () => {
     const now = Date.parse('2026-12-14T13:00:00+08:00');
     const subscriptions = [
       { id: 'blueberry', crop: '蓝莓' },
-      { id: 'all', crop: null },
+      { id: 'tomato', crop: '番茄' },
     ] as const;
     const items = [
       { id: 'gm-1', star_code: 'ASIA-XCRREENR', crops_data: '蓝莓:46,番茄:48' },
@@ -288,11 +286,10 @@ describe('aggregator vegetable price subscriptions', () => {
     const alerts = findAggregatorVegetablePriceAlerts(subscriptions, items as never, now);
     expect(alerts).toHaveLength(2);
     expect(alerts[0]).toMatchObject({ subscription: { id: 'blueberry' }, price: 46, starCodes: ['ASIA-XCRREENR'] });
-    expect(alerts[1]).toMatchObject({ subscription: { id: 'all' }, price: 48, crops: ['番茄'], starCodes: ['ASIA-XCRREENR', 'US-ABCD1234'] });
+    expect(alerts[1]).toMatchObject({ subscription: { id: 'tomato' }, price: 48, crops: ['番茄'], starCodes: ['ASIA-XCRREENR', 'US-ABCD1234'] });
 
     const names: Record<string, string> = { '蓝莓': 'Việt Quất', '番茄': 'Cà Chua' };
     const text = buildAggregatorVegetablePriceAlertText(alerts, {
-      allCrops: 'Tất cả nông sản',
       highestPrice: 'Giá cao mới',
       price: 'Giá',
       starCodes: 'Mã sao',
@@ -302,7 +299,7 @@ describe('aggregator vegetable price subscriptions', () => {
       listSeparator: ', ',
     });
     expect(text).toContain('Việt Quất · Giá cao mới：Giá 46 xu');
-    expect(text).toContain('Tất cả nông sản · Giá cao mới：Cà Chua Giá 48 xu');
+    expect(text).toContain('Cà Chua · Giá cao mới：Giá 48 xu');
     expect(text).toContain('ASIA-XCRREENR, US-ABCD1234');
     expect(text).not.toContain('ASIAXCRR');
     expect(text).not.toContain('蓝莓');

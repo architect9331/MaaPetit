@@ -29,7 +29,7 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
       async (crop) => {
         const response = await aggregatorFetch<AggregatorListData>({
           endpoint: 'vegetable_prices',
-          crop: crop ?? undefined,
+          crop,
           sort: 'price',
           order: 'desc',
           page: 1,
@@ -49,7 +49,6 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
       (batch) => {
         const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
         return buildAggregatorVegetablePriceAlertText(batch, {
-          allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
           highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
           price: i18n.t('aggregator.priceSubscriptions.price'),
           starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),

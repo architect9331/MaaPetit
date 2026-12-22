@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { BellOff, BellRing, TrendingUp } from 'lucide-react';
+import { BellOff, BellRing } from 'lucide-react';
 import { toast } from 'sonner';
 import { DEFAULT_VEGETABLE_CROPS } from './aggregatorUtils';
 import { marketItemName } from './aggregatorLocale';
@@ -26,7 +26,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
 }) {
   const { t, i18n } = useTranslation();
 
-  const add = (scope: string | null) => {
+  const add = (scope: string) => {
     const result = addAggregatorVegetablePriceSubscription(subscriptions, scope);
     if (result.status === 'duplicate') {
       toast.info(t('aggregator.priceSubscriptions.duplicate'));
@@ -54,21 +54,16 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
 
   const atLimit = subscriptions.length >= MAX_VEGETABLE_PRICE_SUBSCRIPTIONS;
   const limitHint = t('aggregator.priceSubscriptions.limit', { count: MAX_VEGETABLE_PRICE_SUBSCRIPTIONS });
-  const toggle = (crop: string | null) => {
+  const toggle = (crop: string) => {
     const subscription = subscriptions.find(entry => entry.crop === crop);
-    const label = crop ? marketItemName(crop, i18n.language) : t('aggregator.priceSubscriptions.allCrops');
+    const label = marketItemName(crop, i18n.language);
     const disabled = !subscription && atLimit;
-    return <button key={crop ?? '*'} type="button" role="switch" aria-checked={!!subscription} aria-label={label}
+    return <button key={crop} type="button" role="switch" aria-checked={!!subscription} aria-label={label}
       disabled={disabled} data-mp-tooltip={disabled ? limitHint : undefined}
       onClick={() => subscription ? remove(subscription.id) : add(crop)}
-      className={`mp-card flex items-center text-start min-w-0 gap-3 px-3 transition-colors disabled:opacity-50 enabled:cursor-pointer enabled:hover:border-border-strong ${crop ? 'py-2' : 'py-3'} ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
-      {crop
-        ? <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
-        : <span className="size-9 shrink-0 grid place-items-center text-accent"><TrendingUp size={22} /></span>}
-      <span className="flex-1 min-w-0">
-        <span className="block font-semibold break-words">{label}</span>
-        {!crop && <span className="block text-caption text-text-secondary">{t('aggregator.priceSubscriptions.allScope')}</span>}
-      </span>
+      className={`mp-card flex items-center text-start min-w-0 gap-3 px-3 transition-colors disabled:opacity-50 enabled:cursor-pointer enabled:hover:border-border-strong py-2 ${subscription ? '!border-accent/50 !bg-[var(--mp-accent-soft)]' : ''}`}>
+      <AggregatorItemVisual variant="compact" language={i18n.language} icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
+      <span className="flex-1 min-w-0 font-semibold break-words">{label}</span>
       <SwitchTrack checked={!!subscription} />
     </button>;
   };
@@ -86,7 +81,6 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
           {setup ? t('aggregator.priceSubscriptions.setup') : settingsLabel}
         </button>
       </div>
-      {toggle(null)}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3 text-body text-text-secondary">
           <h3 className="font-semibold text-text-primary">{t('aggregator.priceSubscriptions.cropScope')}</h3>
