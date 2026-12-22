@@ -39,19 +39,15 @@ def require(condition: object, message: str) -> None:
         raise Unreadable(message)
 
 
-def wait_for[T](rt: ShopView, read: Callable[[Frame], T | None], timeout: float = 0.7) -> T | None:
+def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
     """Return only an observed match. A stalled stream is never a new page."""
     deadline = task_time.monotonic() + timeout
     while task_time.monotonic() < deadline:
         rt.runtime.check_stopped()
-        value = read(rt.capture())
-        if value is not None:
-            return value
+        frame = rt.capture()
+        if ready(frame):
+            return frame
     return None
-
-
-def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame | None:
-    return wait_for(rt, lambda frame: frame if ready(frame) else None, timeout)
 
 
 def require_frame(rt: ShopView, ready: Callable[[Frame], bool], message: str) -> Frame:
@@ -84,7 +80,7 @@ class Cell:
     price: int
 
 
-def read_price(rt: ShopView | ImageOCR, patch: Frame) -> int:
+def read_price(rt: ImageOCR, patch: Frame) -> int:
     value, _ = read_number(rt.context, np.ascontiguousarray(patch), min_score=0.82)
     if not value:
         value, _ = read_number(rt.context, cv2.resize(patch, None, fx=3, fy=3), min_score=0.65)
@@ -93,7 +89,7 @@ def read_price(rt: ShopView | ImageOCR, patch: Frame) -> int:
     return value
 
 
-def read_price_row(rt: ShopView | ImageOCR, patches: list[Frame]) -> list[int]:
+def read_price_row(rt: ImageOCR, patches: list[Frame]) -> list[int]:
     if len(patches) > 1:
         # OCR often merges repeated single digits across whitespace. Draw one
         # explicit boundary per pair and reject any missing or extra separators.
@@ -162,7 +158,7 @@ def next_picker_page(
     return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
 
-def price_rows(rt: ShopView | ImageOCR, frame: Frame, remaining: int = 14) -> list[list[Cell]]:
+def price_rows(rt: ImageOCR, frame: Frame, remaining: int = 14) -> list[list[Cell]]:
     require(picker_open(frame), "未检测到逐份选择窗口")
     coins = price_coins(frame)
     crops: list[list[tuple[int, int, Frame]]] = []
@@ -219,7 +215,7 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
     raise Unreadable("个别份数未按方案勾选")
 
 
-def page_cells(rt: ShopView | ImageOCR, frame: Frame, remaining: int) -> list[Cell]:
+def page_cells(rt: ImageOCR, frame: Frame, remaining: int) -> list[Cell]:
     rows = price_rows(rt, frame, remaining)
     count = min(remaining, 14)
     require([len(row) for row in rows] == [min(count - i, 7) for i in range(0, count, 7)], "逐份列表页不完整")
@@ -475,7 +471,7 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
     raise Unreadable("背包滚动次数超限")
 
 
-def amount(rt: ShopView | ImageOCR, frame: Frame) -> int:
+def amount(rt: ImageOCR, frame: Frame) -> int:
     # Price badge moves with the slider when selecting part of a stack.
     gold = cv2.inRange(
         cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
@@ -696,20 +692,20 @@ def title_line(frame: Frame) -> Frame | None:
     return np.hstack(lines)
 
 
-def confident_line(rt: ShopView | ImageOCR, crop: Frame) -> str:
+def confident_line(rt: ImageOCR, crop: Frame) -> str:
     hits = recognize_line(rt.context, crop)
     return hits[0][0] if len(hits) == 1 and hits[0][1] >= 0.95 else ""
 
 
 def read_label(
-    rt: ShopView | ImageOCR, frame: Frame, names: dict[str, str], refresh: Callable[[], Frame] | None
+    rt: ImageOCR, frame: Frame, names: dict[str, str]
 ) -> tuple[str, int] | None:
     def detect_title(source: Frame) -> str:
         hits = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
         return normalize("".join(hit.text for hit in hits))
 
     detected = None
-    if refresh is None and (title := title_line(frame)) is not None:
+    if (title := title_line(frame)) is not None:
         key = normalize(confident_line(rt, title))
         if name := names.get(key):
             try:
@@ -733,9 +729,8 @@ def read_label(
     name = names.get(normalize(label))
     if not name:
         # Short Chinese titles can merge with the divider in the larger crop.
-        # The first title can still be sliding when the panel becomes legible.
         if detected is None:
-            detected = detect_title(refresh() if refresh else frame)
+            detected = detect_title(frame)
         name = names.get(detected)
         if not name:
             return None
@@ -743,10 +738,9 @@ def read_label(
     return name, stamina
 
 
-def read_details(
-    rt: ShopView | ImageOCR, frame: Frame, slot: GridSlot, names: dict[str, str], refresh: Callable[[], Frame] | None
-) -> tuple[str, int, int, int] | None:
-    label = read_label(rt, frame, names, refresh)
+def _read_details(frame: Frame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
+    rt = worker_ocr()
+    label = read_label(rt, frame, names)
     if label is None:
         return None
     name, stamina = label
@@ -755,10 +749,6 @@ def read_details(
         raise Unreadable(f"{name} 数量或体力异常")
     total = amount(rt, frame)
     return name, stamina, count, total
-
-
-def _read_details(frame: Frame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
-    return read_details(worker_ocr(), frame, slot, names, None)
 
 
 def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
@@ -796,23 +786,23 @@ def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> 
         return False
 
 
-def read_target(
-    rt: ShopView, target: Selection, slot: GridSlot, names: dict[str, str]
-) -> tuple[str, int, int, int]:
-    # The selected badge can precede the detail panel. Retry only recognition
-    # on fresh frames, never the click or a recognized inventory mismatch.
-    def ready(frame: Frame) -> tuple[str, int, int, int] | None:
-        if frame[224, 587, 1] > 170 and selected(frame, slot):
+def opening_details(
+    rt: ShopView, worker: Executor, frame: Frame, slot: GridSlot, names: dict[str, str]
+) -> tuple[str, int, int, int] | None:
+    # The selected badge may arrive before the detail panel finishes sliding.
+    # Retry recognition on a fresh frame without repeating the click.
+    def read(img: Frame) -> tuple[str, int, int, int] | None:
+        if img[224, 587, 1] > 170 and selected(img, slot):
             try:
-                return target.worker.submit(_read_details, frame, slot, names).result()
+                return worker.submit(_read_details, img, slot, names).result()
             except Unreadable:
                 pass
         return None
 
-    details = wait_for(rt, ready)
-    if details is None:
-        raise Unreadable("无法核对待售料理详情")
-    return details
+    if details := read(frame):
+        return details
+    fresh = require_frame(rt, lambda img: img[224, 587, 1] > 170 and selected(img, slot), "未显示料理详情")
+    return worker.submit(_read_details, fresh, slot, names).result()
 
 
 def inspect(
@@ -843,17 +833,14 @@ def inspect(
         raise Unreadable("无法确认选中状态")
     retain = False
     try:
-        if isinstance(operation, Selection):
-            details = read_target(rt, operation, slot, names)
-        elif cursor and cursor.previous:
+        if cursor and cursor.previous:
             # The worker receives pixels and a controller-free OCR instance.
             # Only the action thread may call the remote context or controller.
             details = cursor.focus(rt, slot, partial(_read_details, frame, slot, names))
         else:
             if cursor:
                 cursor.previous = slot
-            detail = require_frame(rt, lambda img: img[224, 587, 1] > 170, "未显示料理详情")
-            details = read_details(rt, detail, slot, names, rt.capture)
+            details = opening_details(rt, operation.worker, frame, slot, names)
         if details is None:
             return None
         name, stamina, count, total = details

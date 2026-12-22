@@ -506,7 +506,7 @@ def test_single_line_label_uses_known_title_and_strength(title, energy):
     frame = np.full((720, 1280, 3), 220, np.uint8)
     view = Mock()
     with patch.object(food, "recognize_line", side_effect=[[(title, 0.99)], [(energy, 0.99)]]):
-        assert food.read_label(view, frame, {food.normalize(title): "stew"}, None) == ("stew", 55)
+        assert food.read_label(view, frame, {food.normalize(title): "stew"}) == ("stew", 55)
     view.ocr.assert_not_called()
 
 
@@ -523,7 +523,7 @@ def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
     ]
     names = {"soup": "short", "mixedsoup": "full"}
     with patch.object(food, "recognize_line", side_effect=[[("Soup", 0.99)], [("Strength +60", 0.8)]]) as line:
-        assert food.read_label(view, frame, names, None) == ("full", 80)
+        assert food.read_label(view, frame, names) == ("full", 80)
     assert line.call_count == (0 if wrapped else 2)
 
 
@@ -537,7 +537,7 @@ def test_an_unlisted_name_only_skips_the_detail_when_both_title_reads_agree(dete
         [Mock(text="Apple Pie", box=(0, 21)), Mock(text="Strength +60", box=(0, 90))],
     ]
     with patch.object(food, "recognize_line", return_value=[("Apple", 0.99)]):
-        result = food.read_label(view, np.full((720, 1280, 3), 220, np.uint8), {"applepie": "pie"}, None)
+        result = food.read_label(view, np.full((720, 1280, 3), 220, np.uint8), {"applepie": "pie"})
     if detected == "Apple":
         assert result is None
         assert view.ocr.call_count == 1
