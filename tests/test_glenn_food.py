@@ -613,3 +613,27 @@ def test_market_refusal_requires_both_the_market_and_a_rejection(message, expect
     view.runtime.capture_horizontal_scale = 1
     view.ocr.return_value = [Mock(text=message, score=0.98)]
     assert market_refusal(view, np.zeros((720, 1280, 3), np.uint8)) is expected
+
+
+def test_scanner_reads_frozen_pages_in_a_controller_free_process():
+    import os
+    from functools import partial
+
+    import cv2
+
+    from maapetit.agent.glenn_food import ScanCursor, _read_page
+    from maapetit.agent.image_ocr import ocr_worker
+    from maapetit.paths import app_root
+
+    frame = np.full((720, 1280, 3), 228, np.uint8)
+    frame[520:565, 420:855] = 47
+    cv2.circle(frame, (356, 299), 8, (40, 170, 232), -1)
+    cv2.putText(frame, "42", (367, 305), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (60, 60, 60), 2, cv2.LINE_AA)
+
+    # MaaAgentServer makes the entire parent process use its reverse socket.
+    # A second thread or a new Tasker in this process would still share it.
+    with ocr_worker(app_root() / "resource") as worker:
+        assert worker.submit(os.getpid).result(timeout=10) != os.getpid()
+        cursor = ScanCursor(worker)
+        with cursor.reading(partial(_read_page, frame, 1)) as page:
+            assert [cell.price for cell in page.result(timeout=10)] == [42]
