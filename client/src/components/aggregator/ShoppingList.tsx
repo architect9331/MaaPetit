@@ -101,13 +101,13 @@ export function ShoppingList({
       className="mp-pane-scroll px-[var(--mp-page-gutter)] py-4 @container">
       {!items.length ? <p className="min-h-56 grid place-items-center text-center text-text-secondary">
         {t('aggregator.shoppingEmpty')}
-      </p> : <section aria-label={t('aggregator.shoppingList')} className="flex flex-col gap-2">
+      </p> : <section aria-label={t('aggregator.shoppingList')} className="mp-card divide-y divide-border">
         {items.map(item => {
           const name = item.itemName;
           const key = normalizeShoppingName(name);
           const alerts = groups.get(key);
           const count = alerts?.filter(alert => !alert.sentAt).length ?? 0;
-          return <article key={key} className={`mp-card flex items-center gap-3 px-3 py-2 overflow-x-auto [scrollbar-width:none] ${selected === key ? '!border-accent/50' : ''}`}>
+          return <article key={key} className={`flex items-center gap-3 px-3 py-1.5 overflow-x-auto [scrollbar-width:none] ${selected === key ? 'bg-[var(--mp-accent-soft)]' : ''}`}>
             <div className="flex items-center gap-3 min-w-32 flex-1">
               <AggregatorItemVisual language={i18n.language} variant="compact" icons={resolveAggregatorItemIcons('shop', { item_name: name })} />
               <div className="min-w-0">
