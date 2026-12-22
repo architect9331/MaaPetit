@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -11,6 +12,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.frame_stream import frame_stream
 from maapetit.agent.glenn_food import (
     Dish,
     ScanCursor,
@@ -118,6 +120,36 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
             params.get("reserve", 0),
         )
 
+    stream = nullcontext(None) if selecting else frame_stream(runtime.controller, runtime.viewport.frame_size)
+    with stream as reader:
+        rt.reader = reader
+        dishes, skipped = _scan(rt, params, targets, names)
+    runtime.check_stopped()
+    if selecting:
+        require(len(dishes) == len(targets), "未找到全部待售料理")
+        runtime.log(f"已勾选 {len(params['sell'])} 格料理，请在游戏中核对后自行出售")
+    else:
+        write_json(
+            path,
+            {
+                "scan": token,
+                "uid": uid,
+                "time": datetime.now(UTC).isoformat(),
+                "dishes": dishes,
+                "skipped": skipped,
+            },
+        )
+        runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
+
+
+def _scan(
+    rt: ShopView,
+    params: dict[str, Any],
+    targets: dict[int, tuple[Dish, set[int]]],
+    names: dict[str, str],
+) -> tuple[list[dict[str, Any]], int]:
+    runtime = rt.runtime
+    selecting = "sell" in params
     filter_food(rt)
     dishes = []
     skipped = 0
@@ -149,22 +181,7 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                     runtime.log(f"第 {index + 1} 格未计入，{error}")
         if selecting and len(dishes) == len(targets):
             break
-    runtime.check_stopped()
-    if selecting:
-        require(len(dishes) == len(targets), "未找到全部待售料理")
-        runtime.log(f"已勾选 {len(params['sell'])} 格料理，请在游戏中核对后自行出售")
-    else:
-        write_json(
-            path,
-            {
-                "scan": token,
-                "uid": uid,
-                "time": datetime.now(UTC).isoformat(),
-                "dishes": dishes,
-                "skipped": skipped,
-            },
-        )
-        runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
+    return dishes, skipped
 
 
 @agent_action("maapetit.glenn_food")

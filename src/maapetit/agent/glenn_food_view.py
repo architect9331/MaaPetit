@@ -7,6 +7,7 @@ from typing import Literal
 import cv2
 
 from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.frame_stream import ReadFrame
 from maapetit.agent.game_view import desquash_frame
 from maapetit.agent.glenn_goods import safe_point
 from maapetit.agent.img_types import Frame
@@ -17,6 +18,7 @@ class ShopView:
     runtime: Runtime
     panel: Literal["shop", "picker", "filter"] = "shop"
     picker_closed: bool = False
+    reader: ReadFrame | None = None
 
     @property
     def context(self):
@@ -31,7 +33,7 @@ class ShopView:
 
     def capture(self) -> Frame:
         rt = self.runtime
-        raw = rt.capture()
+        raw = rt.capture(reader=self.reader)
         frame = desquash_frame(raw, rt.capture_horizontal_scale)
         if rt.capture_vertical_scale < 1:
             frame = cv2.resize(frame, (1280, round(720 / rt.capture_vertical_scale)))

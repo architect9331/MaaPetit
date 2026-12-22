@@ -11,6 +11,7 @@ dependencies = [
     "maafw==5.14.2",
     "numpy==1.26.4",
     "opencv-python==4.10.0.84",
+    "windows-capture==2.0.1 ; platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 
 [dependency-groups]

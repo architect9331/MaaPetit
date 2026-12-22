@@ -266,20 +266,26 @@ class Runtime:
                 {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": focus}}},
             )
 
-    def capture(self, *, stop_on_bad_frame: bool = True) -> Frame:
+    def capture(
+        self, *, stop_on_bad_frame: bool = True, reader: Callable[[], Frame | None] | None = None
+    ) -> Frame:
         with _budget_timed("capture"):
-            return self._capture_inner(stop_on_bad_frame=stop_on_bad_frame)
+            return self._capture_inner(stop_on_bad_frame=stop_on_bad_frame, reader=reader)
 
-    def _capture_inner(self, *, stop_on_bad_frame: bool) -> Frame:
+    def _capture_inner(
+        self, *, stop_on_bad_frame: bool, reader: Callable[[], Frame | None] | None = None
+    ) -> Frame:
         session = active_session()
         if session is not None:
             session.set_allow_background(self.allow_background)
             session.wait(allow_background=self.allow_background)
         self.frame_viewport = None
         t0 = _wall_time.perf_counter()
-        job = self.controller.post_screencap()
-        job.wait()
-        frame = self.controller.cached_image if job.succeeded else None
+        frame = reader() if reader else None
+        if frame is None:
+            job = self.controller.post_screencap()
+            job.wait()
+            frame = self.controller.cached_image if job.succeeded else None
         # FramePool can briefly return an empty frame. Retry before parse_frame
         # triggers the session safety stop, never reusing a failed job's cache.
         if self.retry_empty_capture and (frame is None or frame.size == 0):
