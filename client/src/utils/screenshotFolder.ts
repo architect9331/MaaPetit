@@ -4,9 +4,9 @@ import { mkdir } from '@tauri-apps/plugin-fs';
 import { openDirectory } from './paths';
 
 export const screenshotDirectories = new Map([
-  ['AutoCook_MiracleFeastScreenshotDir', 'config/cooking_screenshots/miracle_feast'],
-  ['CoastalFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
-  ['InlandLakeFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
+  ['AutoCook_MiracleFeastScreenshotDir', 'screenshots/cooking/miracle_feast'],
+  ['CoastalFishing_RadiantScreenshotDir', 'screenshots/fishing'],
+  ['InlandLakeFishing_RadiantScreenshotDir', 'screenshots/fishing'],
 ]);
 
 /** Match the agent's project-relative defaults and user-selected paths. */

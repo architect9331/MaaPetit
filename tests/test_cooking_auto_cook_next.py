@@ -801,6 +801,13 @@ def parts(catalog, stove, free=None):
 
 
 class SettingsTest(unittest.TestCase):
+    def test_miracle_feast_screenshot_directory(self):
+        with patch("maapetit.agent.runtime_paths.data_directory", return_value=ROOT):
+            for value, folder in (("   ", "screenshots/cooking/miracle_feast"), (" photos/feasts ", "photos/feasts")):
+                with self.subTest(value=value):
+                    settings = settings_from({"auto_miracle_feast_screenshot": True, "miracle_feast_screenshot_dir": value})
+                    self.assertEqual(settings.screenshots, ROOT / folder)
+
     def test_star_limit_defaults_to_none_and_ignores_bad_values(self):
         self.assertEqual(settings_from({}).max_stars, 3)
         self.assertEqual(settings_from({"max_stars": 1}).max_stars, 1)
@@ -958,6 +965,8 @@ class TaskWiringTest(unittest.TestCase):
             self.assertLessEqual(set(cases), {case["name"] for case in options[name]["cases"]}, name)
         self.assertIn("AutoCook_CustomRounds", names)
         self.assertIn("AutoCook_MiracleFeastScreenshotDir", names)
+        directory = options["AutoCook_MiracleFeastScreenshotDir"]["inputs"][0]
+        self.assertEqual(directory["placeholder"], "screenshots/cooking/miracle_feast")
         self.assertEqual((options["AutoCook_Scope"]["default_case"], options["AutoCook_MaxRounds"]["default_case"]),
                          ("selected", "unlimited"))
         self.assertEqual((defaults["max_rounds"], defaults["max_portions"]), (0, 0))
