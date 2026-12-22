@@ -49,7 +49,7 @@ describe('sidebar dynamic island quick toggle', () => {
   it('keeps the 4-column desktop quick-tool row single-line by folding active minimap actions into a popover', () => {
     expect(sidebar).toContain('<IslandToolbarButton />');
     expect(sidebar.indexOf('<IslandToolbarButton />')).toBeLessThan(sidebar.indexOf('<MinimapToolbarButtons'));
-    expect(sidebar).toContain("collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-4'");
+    expect(sidebar).toContain("grid-cols-[repeat(4,minmax(0,2rem))]");
     expect(minimapButtons).toContain('const showMenu = visible;');
     expect(minimapButtons).toContain('collapsed={collapsed}');
   });
