@@ -211,7 +211,9 @@ fn ensure_coordinator_running(app: &AppHandle) {
                             request.wait_for_harvest();
                             continue;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(if feed.pending() { 10 } else { 55 }));
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            if feed.pending() && !host.cooling_down() { 10 } else { 55 },
+                        ));
                         continue;
                     }
                 }

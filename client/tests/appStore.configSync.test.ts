@@ -1,4 +1,5 @@
 import { migrateSharedTab, migrateSpotFlow } from '@/utils/spotFishingMigration';
+import { computeNextScheduleLabel } from '@/components/toolbar/schedule';
 import { filterTasksForRun } from '@/utils/taskRunFilter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,6 +95,7 @@ vi.mock('@/services/credentialService', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { loadWebUILayout } from '../src/services/appearanceStorage';
 import {
+  commitPairedChannel,
   flushPendingConfig,
   flushSaveConfigAsync,
   hasPendingConfigSave,
@@ -294,6 +296,55 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(edited.instances[1].tasks[1].enabledByController).toEqual({ win32_ctrl: false, other: false });
   });
 
+  it.each([
+    [undefined, 'toggle', true, false],
+    ['', 'all', false, true],
+    [undefined, 'once', true, false],
+    ['', 'none', true, false],
+  ] as const)('keeps edits after reload with controller %s (%s)', async (controllerName, edit, before, after) => {
+    setTauriEnv(edit === 'toggle' || edit === 'none');
+    // The UI filters controllers by platform. The host's unfiltered list may start with Win32.
+    useAppStore.setState({
+      projectInterface: { ...TEST_INTERFACE, controller: [{ name: 'linux_ctrl', type: 'Linux' }] },
+    });
+    const config = makeConfig();
+    config.instances[1].controllerName = undefined;
+    const flow = config.instances[0];
+    flow.controllerName = controllerName;
+    flow.tasks[0].enabledByController = { linux_ctrl: before, win32_ctrl: before };
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setConfigPersistenceReady(true);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(before);
+    if (edit === 'all' || edit === 'none') store.selectAllTasks(flow.id, edit === 'all');
+    else if (edit === 'once') store.setTaskRunOnce(flow.id, 'task-1', true);
+    else store.toggleTaskEnabled(flow.id, 'task-1');
+    await flushSaveConfigAsync();
+
+    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
+    const task = saved.instances[0].tasks[0];
+    expect(saved.instances[0].controllerName).toBe('linux_ctrl');
+    expect(saved.instances[1].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBe('linux_ctrl');
+    expect(task.enabled).toBe(after);
+    expect(task.enabledByController).toEqual({ linux_ctrl: after, win32_ctrl: before });
+    store.importConfig(saved);
+    expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(after);
+  });
+
+  it('leaves the controller implicit until an existing task is edited', () => {
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.controllerName = undefined;
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.toggleTaskEnabled(flow.id, 'removed');
+    store.setTaskRunOnce(flow.id, 'task-1', false);
+    store.toggleTaskExpanded(flow.id, 'task-1');
+    expect(useAppStore.getState().instances[0].controllerName).toBeUndefined();
+    expect(useAppStore.getState().selectedController[flow.id]).toBeUndefined();
+  });
+
   it('uses the default controller only when none is specified', () => {
     const config = makeConfig();
     config.instances[0].controllerName = '';
@@ -413,6 +464,40 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
   const spot = { id: 'spot', taskName: 'fishing_spot', enabled: true, optionValues: {} };
   const close = { id: 'close', taskName: 'close_game', enabled: true, optionValues: {} };
 
+  it('keeps only executable schedule slots when loading mixed local data', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { schedulePolicies: [{
+      ...policy, weekdays: [1, '2', 1.5, -1, 7, 1],
+      times: [null, 700, '7:00', ' 07:30', '24:00', '07:60', '08:00', '08:00'],
+    }] });
+    expect(useAppStore.getState().importConfig(config)).toEqual([]);
+    const policies = useAppStore.getState().instances[0].schedulePolicies;
+    expect(computeNextScheduleLabel(policies, new Date(2026, 11, 21, 6))).toBe('08:00');
+    expect(policies).toEqual([policy]);
+  });
+
+  it('keeps usable schedules next to malformed rows when reopening a closed flow', () => {
+    const config = makeConfig();
+    const closed = { ...config.instances[0], id: 'closed', closedAt: 1 };
+    Object.assign(closed, { schedulePolicies: [
+      null, { ...policy, name: {} }, policy, { name: 'Legacy', enabled: 'false', weekdays: '1', hours: [7] },
+    ] });
+    config.recentlyClosed = [closed];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.reopenRecentlyClosed('closed');
+    expect(store.getActiveInstance()?.schedulePolicies).toEqual([
+      policy, { id: expect.any(String), name: 'Legacy', enabled: false, weekdays: [], times: [] },
+    ]);
+  });
+
+  it('ignores a malformed schedule list before retiring a spot-only flow', () => {
+    const config = makeConfig();
+    Object.assign(config.instances[0], { tasks: [spot, close], schedulePolicies: {} });
+    expect(useAppStore.getState().importConfig(config)).toEqual([config.instances[0].name]);
+    expect(useAppStore.getState().instances[0].schedulePolicies).toBeUndefined();
+  });
+
   it('persists a safe one-time migration of scheduled spot-only flows', async () => {
     setTauriEnv(true);
     useAppStore.setState({ projectInterface: {
@@ -507,6 +592,37 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(mixed.schedulePolicies).toEqual([policy]);
   });
 
+  it.each([
+    { savedSpot: false, spotOn: true, workOn: false, keep: false },
+    { savedSpot: true, spotOn: true, workOn: true, keep: true },
+    { savedSpot: true, spotOn: false, workOn: false, keep: true },
+  ])('migrates schedules using the active controller (spot=$spotOn, work=$workOn)', ({ savedSpot, spotOn, workOn, keep }) => {
+    useAppStore.setState({ projectInterface: {
+      ...TEST_INTERFACE,
+      task: [...TEST_INTERFACE.task, { name: 'close_game', entry: 'MaaPetit_CloseGame' }],
+    } });
+    const config = makeConfig();
+    const flow = config.instances[0];
+    flow.tasks = [
+      { ...spot, enabled: savedSpot, enabledByController: { win32_ctrl: spotOn } },
+      { ...flow.tasks[0], enabled: false, enabledByController: { win32_ctrl: workOn } },
+      { ...close, enabledByController: { win32_ctrl: true } },
+    ];
+    flow.schedulePolicies = [policy];
+    config.recentlyClosed = [{ ...flow, id: 'old', controllerName: undefined, closedAt: 1 }];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const reopened = store.reopenRecentlyClosed('old');
+    const tabs = useAppStore.getState().instances;
+    for (const id of [flow.id, reopened]) {
+      const tab = tabs.find((item) => item.id === id)!;
+      expect(tab.schedulePolicies?.[0].enabled).toBe(keep);
+      expect(tab.selectedTasks.map((task) => [task.taskName, task.enabled])).toEqual([
+        ['daily_reward', workOn], ['close_game', keep],
+      ]);
+    }
+  });
+
   it('leaves independent schedules unchanged when spot fishing was already unchecked', () => {
     const config = makeConfig();
     config.instances[0].tasks = [{ ...spot, enabled: false }, close];
@@ -560,6 +676,14 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
       expect(result.schedulePolicies?.[0].enabled).toBe(id ? false : undefined);
     }
     expect(payload.selectedTasks[1].enabled).toBe(true);
+  });
+
+  it('pauses a shared spot queue when its remaining work is disabled on the selected controller', () => {
+    const work = { ...makeConfig().instances[0].tasks[0], enabledByController: { win32_ctrl: false, other: true } };
+    const result = migrateSharedTab({ selectedTasks: [spot, work, close] }, useAppStore.getState());
+    expect(result.payload.selectedTasks.map((t) => t.enabled)).toEqual([false, false]);
+    expect(result.payload.selectedTasks[0].enabledByController).toEqual(work.enabledByController);
+    expect(work.enabled).toBe(true);
   });
 
   it('keeps runnable work in shared tabs and does not touch unrelated imports', () => {
@@ -985,6 +1109,94 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(h.saved).toHaveLength(2);
     expect((h.saved[0].config.settings as Record<string, unknown>).theme).toBe('light');
     expect((h.saved[1].config.settings as Record<string, unknown>).language).toBe('ja-JP');
+  });
+
+  const original = { type: 'qqBot' as const, id: 'qq', appId: '123', appSecret: 'old', userOpenid: 'original' };
+  const paired = { ...original, appSecret: 'fixture', userOpenid: 'new' };
+
+  async function prepareChannel(desktop: boolean) {
+    setTauriEnv(desktop);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    store.addExternalNotificationConfig(original);
+    await flushSaveConfigAsync();
+    return store;
+  }
+
+  it.each([true, false])('keeps the previous recipient until the host accepts the new one (desktop=%s)', async desktop => {
+    const store = await prepareChannel(desktop);
+    const pending = Promise.withResolvers<boolean>();
+    const uploads: unknown[] = [];
+    h.saveImpl = async (_, config) => {
+      uploads.push((config.settings as MxuConfig['settings']).externalNotification?.configs[0]);
+      return uploads.length === 1 ? pending.promise : true;
+    };
+    const save = commitPairedChannel(original, paired, () => true);
+    expect(uploads).toEqual([expect.objectContaining(paired)]);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+    store.setFishingOverlay({ antiCapture: false });
+    const flush = flushSaveConfigAsync();
+    pending.resolve(false);
+    expect(await save).toBe(false);
+    await flush;
+    expect(uploads[1]).toMatchObject(original);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+    expect(await commitPairedChannel(original, paired, () => true)).toBe(true);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(paired);
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it('requires a host receipt even when re-pairing the same recipient', async () => {
+    await prepareChannel(true);
+    h.saveImpl = vi.fn(async () => false);
+    expect(await commitPairedChannel(original, { ...original }, () => true)).toBe(false);
+    expect(h.saveImpl).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(original);
+  });
+
+  it('reloads the winning host snapshot when a stale pairing is rejected', async () => {
+    await prepareChannel(true);
+    const config = makeConfig();
+    config.settings.externalNotification = {
+      ...useAppStore.getState().externalNotification,
+      configs: [{ ...original, userOpenid: 'other' }],
+    };
+    h.loadImpl = async () => ({ config: { ...config }, lockedSecrets: [] });
+    h.saveImpl = async () => ({ ok: false, errorKind: 'staleDegradedView' });
+    expect(await commitPairedChannel(original, paired, () => true)).toBe(false);
+    expect(useAppStore.getState().externalNotification.configs[0]).toMatchObject({ userOpenid: 'other' });
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
+  it('flushes an edit that superseded a pairing commit without overwriting the edit', async () => {
+    const store = await prepareChannel(true);
+    const pending = Promise.withResolvers<boolean>();
+    h.saveImpl = () => pending.promise;
+    const save = commitPairedChannel(original, paired, () => true);
+    const edited = { ...original, enabled: false };
+    store.updateExternalNotificationConfig(original.id, edited);
+    h.saveImpl = null;
+    pending.resolve(true);
+    expect(await save).toBe(false);
+    expect(useAppStore.getState().externalNotification.configs[0]).toBe(edited);
+    expect(h.saved.at(-1)?.config.settings).toMatchObject({ externalNotification: { configs: [edited] } });
+  });
+
+  it('drops a cancelled pairing queued behind another save', async () => {
+    const store = await prepareChannel(false);
+    const pending = Promise.withResolvers<boolean>();
+    h.saveImpl = vi.fn(() => pending.promise);
+    store.updateExternalNotificationConfig(original.id, { ...original, enabled: false });
+    const flush = flushSaveConfigAsync();
+    let active = true;
+    const draft = useAppStore.getState().externalNotification.configs[0];
+    const save = commitPairedChannel(draft, paired, () => active);
+    active = false;
+    pending.resolve(true);
+    await flush;
+    expect(await save).toBe(false);
+    expect(h.saveImpl).toHaveBeenCalledTimes(1);
   });
 
   it('waits for an already in-flight debounced save before flushSaveConfigAsync or credential updates proceed', async () => {

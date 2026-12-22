@@ -33,16 +33,13 @@ from maapetit.agent.recipe_inventory import INVENTORY_TABS
 from maapetit.agent.recipe_vision import SWATCHES, minus_centers, stack_stars
 
 from .cooking_inventory import (
-    LIST_AREA,
+    FREE_LIST,
     MIN_THUMB_DRAG,
     RING_RADIUS,
-    TRACK_BOTTOM,
-    TRACK_TOP,
     TRACK_X,
-    VIEW_BOTTOM,
-    VIEW_TOP,
     CookingInventoryVision,
     DetectionFailed,
+    ListLayout,
     StaleBudget,
     cell_centers,
     identify,
@@ -276,6 +273,11 @@ class IngredientPicker:
         self._scaled: dict[tuple[str, float, float], list[_Template]] = {}
         self.pages = 0  # page turns and seeks so far, for the log
 
+
+    @property
+    def _list(self) -> ListLayout:
+        """Where the list sits now (the inventory vision's ``layout``; free cooking without one)."""
+        return self._inventory.layout if self._inventory is not None else FREE_LIST
     def names(self) -> tuple[str, ...]:
         """Every ingredient there is a picture of, for a slot whose candidates are not known."""
         return tuple(self._icons)
@@ -382,12 +384,13 @@ class IngredientPicker:
         taken from its badge instead (realtest 2026-12-20: 苹果 in a slot that takes it alone).
         A badge over a stack the list edge cuts adds nothing: its count is cut too."""
         panel = observation.panel()
-        every = cell_centers(panel)
+        layout = self._list
+        every = cell_centers(panel, layout)
         rings = [ring for ring in every if not ring[2]]
         for center in self._badged(panel):
             if any(abs(center[0] - x) <= 14 and abs(center[1] - y) <= 14 for _, (x, y), _ in every):
                 continue  # its ring was found, whole or cut
-            if center[1] - RING_RADIUS < VIEW_TOP or center[1] + RING_RADIUS > VIEW_BOTTOM:
+            if center[1] - RING_RADIUS < layout.view[0] or center[1] + RING_RADIUS > layout.view[1]:
                 continue  # the list edge cuts it
             rings.append((_ring_rank(panel, center), center, None))
         found = []
@@ -406,14 +409,14 @@ class IngredientPicker:
 
     def _badged(self, panel: Frame) -> list[tuple[int, int]]:
         """The centres of the stacks in use (under a minus badge), in panel coordinates."""
-        left, top, right, bottom = LIST_AREA
+        left, top, right, bottom = self._list.list_area
         return [(left + 20 + x + BADGE_TO_CELL[0], top + y + BADGE_TO_CELL[1])
                 for x, y in minus_centers(panel[top:bottom, left + 20:right + 1])]
 
     def badges(self, observation: Observation) -> list[tuple[tuple[int, int], tuple[int, int]]]:
         """(minus button, its stack's centre) for every stack in use, in frame coordinates."""
         panel = observation.panel()
-        left, top, right, bottom = LIST_AREA
+        left, top, right, bottom = self._list.list_area
         found = []
         for x, y in minus_centers(panel[top:bottom, left + 20:right + 1]):
             px, py = left + 20 + x, top + y
@@ -525,7 +528,7 @@ class IngredientPicker:
 
     def at_top(self, observation: Observation) -> bool:
         thumb = self.thumb(observation)
-        return thumb is None or thumb[0] <= TRACK_TOP
+        return thumb is None or thumb[0] <= self._list.track[0]
 
     def scroll(self, observation: Observation, *, upward: bool = False) -> Observation | None:
         """One page of the slot list (``CookingInventoryVision.scroll``), tried in
@@ -549,17 +552,18 @@ class IngredientPicker:
             if thumb is None:
                 return observation
             lo, hi = thumb
-            target = top - SEEK_MARGIN - before * thumb_step(hi - lo + 1)
-            target = max(TRACK_TOP, min(target, TRACK_BOTTOM - (hi - lo)))
+            track_top, track_bottom = self._list.track
+            target = top - SEEK_MARGIN - before * thumb_step(hi - lo + 1, self._list)
+            target = max(track_top, min(target, track_bottom - (hi - lo)))
             mid = (lo + hi) // 2
             if target >= lo:
                 if target - lo < MIN_THUMB_DRAG:
                     return observation
                 end = mid + target - lo
-            elif target <= TRACK_TOP:
-                if lo <= TRACK_TOP:
+            elif target <= track_top:
+                if lo <= track_top:
                     return observation
-                end = TRACK_TOP - 5  # past the top, as ``scroll`` goes up: the thumb stops there
+                end = track_top - 5  # past the top, as ``scroll`` goes up: the thumb stops there
             else:
                 end = mid - max(lo - target, MIN_THUMB_DRAG)
             command = self._ops.drag(observation.panel_point(TRACK_X, mid), observation.panel_point(TRACK_X, end),
@@ -575,7 +579,7 @@ class IngredientPicker:
     def _layout(self, observation: Observation) -> tuple[object, ...]:
         """Where the list stands on a picture: its scroll thumb and its rings."""
         panel = observation.panel()
-        return self._inventory.thumb(observation), tuple(center for _, center, _ in cell_centers(panel))
+        return self._inventory.thumb(observation), tuple(center for _, center, _ in cell_centers(panel, self._list))
 
     def settled(self, observation: Observation) -> Observation:
         """The list once it holds still: a picture on which the thumb and the rings stand where the

@@ -47,6 +47,7 @@ subscribeNotifications(useAppStore);
 persistence.subscribe(useAppStore);
 
 export const {
+  commitPairedChannel,
   hasPendingConfigSave,
   flushPendingConfig,
   flushConfig,

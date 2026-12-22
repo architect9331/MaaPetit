@@ -46,7 +46,7 @@ const fish = slotCandidates(soup)[0][0];
 const plan = sanitizePlan({
   entries: [
     { recipe: '时鱼汤', portions: 8, materials: [fish, null] },
-    { recipe: '菌菇汤', portions: 0, target: 'unlock' },
+    { recipe: '菌菇汤', portions: 0 },
     { recipe: '天然沙拉', portions: 3 },
   ],
   reserve: { [fish]: { stars: [1], keep: { 1: 10, 2: 0 } }, 41006: { keep: {} }, 41002: 4 },
@@ -63,7 +63,8 @@ describe('the task options store what the workbench tab sends', () => {
   it('writes the plan and the reserve in the shape of autoCookParams', () => {
     const sent = autoCookParams(plan);
     expect(JSON.parse(planOptionValue(plan.entries))).toEqual(sent.plan);
-    expect(JSON.parse(planOptionValue(plan.entries))[1]).toMatchObject({ recipe: '菌菇汤', target: 'unlock' });
+    // The auto-cook task only cooks: exploring is the auto-explore tab, so no entry carries a target.
+    expect(JSON.parse(planOptionValue(plan.entries))[1]).not.toHaveProperty('target');
     // A row of zeros stays in the editor (so clearing the counts does not drop it); the agent ignores it.
     expect(sent.reserve).toEqual({ [fish]: { stars: [1], keep: { 1: 10 } }, 41002: 4 });
     expect(JSON.parse(reserveOptionValue(plan.reserve))).toEqual({
@@ -134,6 +135,9 @@ describe('task list summary', () => {
   it('names the dishes and the reserve, and leaves an empty reserve out', () => {
     expect(cookingOptionSummary(planInput, planOptionValue(plan.entries), t)).toBe('cookingPlanOption.summaryDishes(count=3)');
     expect(cookingOptionSummary(planInput, '[]', t)).toBe('cookingPlanOption.summaryEmpty');
+    // An old explore-only entry (0 portions) runs no more, as the editor shows: it is not counted.
+    const old = JSON.stringify([{ recipe: '时鱼汤', portions: 0, target: 'unlock' }, { recipe: '菌菇汤', portions: 2, target: 'unlock' }]);
+    expect(cookingOptionSummary(planInput, old, t)).toBe('cookingPlanOption.summaryDishes(count=1)');
     expect(cookingOptionSummary(planInput, 'oops', t)).toBe('taskRuntime.inputFormatError');
     expect(cookingOptionSummary(reserveInput, '[1]', t)).toBe('taskRuntime.inputFormatError');
     expect(cookingOptionSummary(reserveInput, '{"41002": 3, "41006": 0}', t)).toBe('cookingPlanOption.summaryReserve(count=1)');

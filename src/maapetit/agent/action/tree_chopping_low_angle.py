@@ -26,7 +26,7 @@ from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
-from maapetit.agent.food_vision import FoodVision
+from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.navigation.pitch_control import PitchController

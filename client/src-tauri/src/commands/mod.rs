@@ -34,6 +34,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         task_video::task_recordings,
         task_video::task_recording_directory,
         core_bridge::get_fishing_stats,
+        core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
@@ -169,6 +170,9 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::notification_delivery_history,
         core_bridge::qq_bind_start,
         core_bridge::qq_bind_poll,
+        core_bridge::qq_botkey_start,
+        core_bridge::qq_botkey_poll,
+        core_bridge::qq_botkey_cancel,
         // 系统相关命令
         system::set_mouse_hotkeys,
         system::is_elevated,

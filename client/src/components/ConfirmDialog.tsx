@@ -16,6 +16,7 @@ export function ConfirmDialog({
   confirmOnEnter = true,
   secondaryConfirmDisabled,
   secondaryDestructive,
+  layerClassName = 'z-[155]',
   onConfirm,
   onSecondaryConfirm,
   onCancel,
@@ -34,6 +35,8 @@ export function ConfirmDialog({
   confirmOnEnter?: boolean;
   secondaryConfirmDisabled?: boolean;
   secondaryDestructive?: boolean;
+  /** 叠放层级；默认压在工作台弹窗(130)和 DialogFrame(150)之上，从更高的浮层里打开时要更高 */
+  layerClassName?: string;
   onConfirm: () => void;
   onSecondaryConfirm?: () => void;
   onCancel: () => void;
@@ -94,7 +97,7 @@ export function ConfirmDialog({
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[155] flex items-center justify-center p-4"
+        className={clsx('fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] flex items-center justify-center p-4', layerClassName)}
         style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onCancel();

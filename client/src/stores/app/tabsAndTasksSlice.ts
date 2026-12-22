@@ -38,6 +38,7 @@ import {
   isControllerAllowed,
   isTaskBackgroundAllowed,
   isTaskCompatible,
+  mapById,
   mapInstance,
   mapInstanceTasks,
   mapTask,
@@ -74,6 +75,26 @@ function canRemoveInstance(instances: Instance[], id: string): boolean {
 }
 
 export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore['getState']) {
+  function editTaskSelection(
+    instanceId: string,
+    taskId: string | null,
+    update: (task: SelectedTask) => SelectedTask,
+  ) {
+    const state = get();
+    const instance = state.instances.find((i) => i.id === instanceId);
+    if (!instance) return;
+    const tasks = instance.selectedTasks;
+    const selectedTasks = taskId === null ? tasks.map(update) : mapById(tasks, taskId, update);
+    if (selectedTasks.every((task, i) => task === tasks[i])) return;
+
+    // 仅在编辑勾选时补全旧自动流的控制器。宿主未按平台过滤，默认项可能与界面不同。
+    const { controllerName } = getCurrentControllerAndResource(state, instanceId);
+    state.updateInstance(instanceId, {
+      selectedTasks,
+      ...(!instance.controllerName && controllerName && { controllerName }),
+    });
+  }
+
   return {
     // 多开实例
     instances: [],
@@ -454,21 +475,17 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
       })),
 
     toggleTaskEnabled: (instanceId, taskId) =>
-      set((state) => ({
-        instances: mapTask(state.instances, instanceId, taskId, (t) => {
-          if (t.runOnce) {
-            return { ...t, enabled: false, runOnce: false };
-          }
-          return { ...t, enabled: !t.enabled, runOnce: false };
-        }),
+      editTaskSelection(instanceId, taskId, (t) => ({
+        ...t,
+        enabled: !t.runOnce && !t.enabled,
+        runOnce: false,
       })),
 
     setTaskRunOnce: (instanceId, taskId, runOnce) =>
-      set((state) => ({
-        instances: mapTask(state.instances, instanceId, taskId, (t) =>
-          runOnce ? { ...t, enabled: false, runOnce: true } : { ...t, runOnce: false },
-        ),
-      })),
+      editTaskSelection(instanceId, taskId, (t) => {
+        if (runOnce) return { ...t, enabled: false, runOnce: true };
+        return t.runOnce ? { ...t, runOnce: false } : t;
+      }),
 
     clearAllTaskRunOnce: (instanceId) =>
       set((state) => ({
@@ -522,32 +539,21 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
       });
     },
 
-    selectAllTasks: (instanceId, enabled) =>
-      set((state) => {
-        const { controllerName, resourceName } = getCurrentControllerAndResource(state, instanceId);
-        const backgroundMode = isBackgroundModeEnabled(
-          state.globalOptionValues,
-          state.projectInterface,
-        );
-
-        return {
-          instances: mapInstanceTasks(state.instances, instanceId, (tasks) =>
-            tasks.map((t) => {
-              if (!enabled) return { ...t, enabled: false, runOnce: false };
-              // 全选时不兼容（含后台模式下不支持）的任务显式禁用
-              const taskDef = resolveCompatTaskDef(state.projectInterface, t.taskName);
-              if (
-                !isTaskAvailable(taskDef, state.devMode) ||
-                !isTaskCompatible(taskDef, controllerName, resourceName) ||
-                !isTaskBackgroundAllowed(t.taskName, backgroundMode)
-              ) {
-                return { ...t, enabled: false, runOnce: false };
-              }
-              return { ...t, enabled: true, runOnce: false };
-            }),
-          ),
-        };
-      }),
+    selectAllTasks: (instanceId, enabled) => {
+      const state = get();
+      const { controllerName, resourceName } = getCurrentControllerAndResource(state, instanceId);
+      const backgroundMode = isBackgroundModeEnabled(state.globalOptionValues, state.projectInterface);
+      editTaskSelection(instanceId, null, (t) => {
+        if (!enabled) return { ...t, enabled: false, runOnce: false };
+        // 全选时不兼容（含后台模式下不支持）的任务显式禁用
+        const taskDef = resolveCompatTaskDef(state.projectInterface, t.taskName);
+        const available =
+          isTaskAvailable(taskDef, state.devMode) &&
+          isTaskCompatible(taskDef, controllerName, resourceName) &&
+          isTaskBackgroundAllowed(t.taskName, backgroundMode);
+        return { ...t, enabled: available, runOnce: false };
+      });
+    },
 
     collapseAllTasks: (instanceId, expanded) =>
       set((state) => ({

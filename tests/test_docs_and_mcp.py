@@ -454,23 +454,63 @@ class McpReadManualTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": "", "MAAPETIT_DEV_HOME": str(target)}, clear=False):
                 self.assertEqual(app_root(), target)
 
-    def test_legacy_mcp_shim_warns_on_stderr_without_polluting_stdout(self):
+    def test_mcp_help_uses_utf8_and_keeps_the_legacy_warning_on_stderr(self):
+        import os
         import subprocess
         import sys
 
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "ai" / "mcp_server.py"), "--help"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertIn("deprecated", result.stderr.lower())
-        self.assertIn("python -m maapetit.mcp", result.stderr)
-        self.assertNotIn("deprecated", result.stdout.lower())
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                entry = [str(ROOT / "ai" / "mcp_server.py")] if legacy else ["-m", "maapetit.mcp"]
+                result = subprocess.run(
+                    [sys.executable, *entry, "--help"], cwd=ROOT,
+                    env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                    capture_output=True, encoding="utf-8", timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--allow-write", result.stdout)
+                self.assertIn("只读", result.stdout)
+                self.assertNotIn("deprecated", result.stdout.lower())
+                if legacy:
+                    self.assertIn("deprecated", result.stderr.lower())
+                    self.assertIn("python -m maapetit.mcp", result.stderr)
+                else:
+                    self.assertNotIn("deprecated", result.stderr.lower())
 
 
 
 class McpRequestTests(unittest.TestCase):
+    def test_invalid_config_returns_tool_errors_without_saving(self):
+        status = {"method": "tools/call", "params": {"name": "get_setup_status"}}
+        write = {"method": "tools/call", "params": {
+            "name": "set_game_keys", "arguments": {"option": "GameKey_Skip", "value": "space"},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "mxu-MaaPetit.json"
+            backups = Path(tmp) / "ai-backups"
+            with mock.patch.multiple(mcp_server, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True,
+                                     running=lambda: False):
+                for invalid in (
+                    None, [], {"settings": None}, {"instances": None}, {"instances": ["private"]},
+                    {"instances": [{"tasks": None}]}, {"instances": [{"tasks": [None]}]},
+                    {"instances": [{"tasks": [{"taskName": ["private"]}]}]},
+                    {"instances": [{"tasks": [{"taskName": "claim_mail", "optionValues": []}]}]},
+                    {"globalOptionValues": []},
+                ):
+                    with self.subTest(config=invalid):
+                        original = json.dumps(invalid).encode()
+                        config.write_bytes(original)
+                        for request in (status, write):
+                            result = mcp_server.handle(request)
+                            self.assertTrue(result["isError"], result)
+                            self.assertNotIn("private", result["content"][0]["text"])
+                        self.assertEqual(config.read_bytes(), original)
+                        self.assertFalse(backups.exists())
+
+                config.write_text('{"instances": [{"name": "A"}]}', encoding="utf-8")
+                self.assertFalse(mcp_server.handle(status)["isError"])
+                self.assertFalse(mcp_server.handle(write)["isError"])
+
     def test_invalid_requests_do_not_interrupt_the_stdio_session(self):
         import subprocess
         import sys
@@ -690,6 +730,55 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             self.assertEqual(mcp_server.read_json(current), {"revision": "before"})
             self.assertEqual(mcp_server.read_json(path), {"revision": "after"})
             self.assertEqual(set(backups.iterdir()), {current, *history[1:]})
+
+    def test_failed_save_preserves_backup_history_until_a_successful_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            config.write_bytes(b'{"revision": 1}')
+            backups = root / "ai-backups"
+            backups.mkdir()
+            old = backups / "mxu-MaaPetit-20260101-120000-abcdef.json"
+            old.write_bytes(b'{"revision": 0}')
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=backups, MAX_BACKUPS=1):
+                for operation in ("tempfile.mkstemp", "json.dump", "os.replace"):
+                    with self.subTest(operation=operation):
+                        with mock.patch(operation, side_effect=PermissionError("busy")):
+                            with self.assertRaisesRegex(PermissionError, "busy"):
+                                mcp_server.save_config({"revision": 2})
+                        self.assertEqual(config.read_bytes(), b'{"revision": 1}')
+                        self.assertEqual(list(backups.iterdir()), [old])
+                        self.assertEqual(old.read_bytes(), b'{"revision": 0}')
+                        self.assertFalse(list(root.glob(".mxu-ai-*")))
+
+                # Cleanup cannot turn an already committed change into a failed write.
+                with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                    current = root / mcp_server.save_config({"revision": 2})
+                self.assertEqual(mcp_server.read_json(config), {"revision": 2})
+                self.assertEqual(mcp_server.read_json(current), {"revision": 1})
+                self.assertTrue(old.exists())
+                latest = root / mcp_server.save_config({"revision": 3})
+                self.assertEqual(list(backups.iterdir()), [latest])
+                self.assertEqual(mcp_server.read_json(latest), {"revision": 2})
+
+    def test_backup_name_collision_does_not_overwrite_an_existing_snapshot(self):
+        from datetime import datetime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            config.write_bytes(b'{"revision": 0}')
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"), \
+                 mock.patch("maapetit.mcp.config_store.datetime") as clock, \
+                 mock.patch("maapetit.mcp.config_store.uuid4") as uid:
+                clock.now.return_value = datetime(2026, 1, 1, 12)
+                uid.return_value.hex = "abcdef"
+                backup = root / mcp_server.save_config({"revision": 1})
+                with self.assertRaises(FileExistsError):
+                    mcp_server.save_config({"revision": 2})
+                self.assertEqual(mcp_server.read_json(backup), {"revision": 0})
+                self.assertEqual(mcp_server.read_json(config), {"revision": 1})
+                self.assertFalse(list(root.glob(".mxu-ai-*")))
 
     def test_backup_refuses_lossy_rollback_and_keeps_sealed_fields(self):
         with tempfile.TemporaryDirectory() as tmp:

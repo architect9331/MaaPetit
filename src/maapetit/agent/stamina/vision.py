@@ -664,9 +664,9 @@ class FoodVision:
 
     def inspect(self, frame: Frame) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""
-        return self._inspect_with_key(frame)[0]
+        return self._inspect_with_key(frame, adaptive_zero=True)[0]
 
-    def _inspect_with_key(self, frame: Frame) -> tuple[FoodStatus, tuple[int, int] | None]:
+    def _inspect_with_key(self, frame: Frame, *, adaptive_zero: bool = False) -> tuple[FoodStatus, tuple[int, int] | None]:
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
             return FoodStatus(False, False, False), None
 
@@ -674,6 +674,10 @@ class FoodVision:
         key = self._locate_z_keycap(frame, sq)
         zero_score = self._match_hunger_zero(frame, key, sq)
         hunger_zero = zero_score >= self._zero_threshold(sq)
+        # 通常タスクでは Z 枠を確認できた場合だけ、色差で暗い単独の 0 を再判定する。
+        # 常駐補助は従来どおり 2 回の確認を必要とする。
+        if adaptive_zero and not hunger_zero and key is not None:
+            hunger_zero = self._match_hunger_zero(frame, key, sq, adaptive=True) >= ZERO_MASK_CC_THRESHOLD
         toast_score = 0.0 if hunger_zero else self._match_low_stamina_toast(frame, sq)
         empty_score = self._empty_slot_score(frame, key, sq) if key is not None else 0.0
         return FoodStatus(

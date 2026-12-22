@@ -151,8 +151,8 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - `/钓鱼进度` 优先只取 `meta.maa_run_id == activeRunId` 的 running 场次；`/钓鱼小结` 使用同一账本当日（06:00 起）的场次，详略跟随 `detailLevel`。
 - 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
 - 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
-- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用当前实时识别到的账号，仅未识别时回退到统计页显式选择的非默认账号（TaskStatsPage 只在用户显式切换下拉时通过 `fishingAccounts` 写入模块记录和 localStorage，删除 UID 或归空会清理）；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致、或多账号模式下目标不在 `stats.accounts` 时要提示范围已变化。
-- Bot 统计必须调用只读的 `get_fishing_stats_readonly(account_key)`：只读取指定账本，不枚举其他 UID，也不触发历史清理/迁移写入；普通统计页仍用会清理的 `get_fishing_stats`。
+- 统计查询在首次异步调用前固定活动实例、运行号、原生任务 ID、游戏日和详略。桌面命令 `resolve_bot_stats_account` 优先使用经账号存档校验的实时账号。索引指向的存档缺失时可使用有效手选账号，存档格式或归属异常时返回读取错误。两者都不可用时，合并账号、钓鱼和收获目录中的九位 UID 文件名以及旧版账号状态，去重后仅自动使用唯一 UID。仅显式点选写入选择缓存。发现失效选择时清理原值，保留并发产生的新选择。关闭多账号统计时读取默认记录。
+- `get_fishing_stats_readonly` 接收目标账号及本次解析结果，只读取目标钓鱼账本，核对归属、账号来源和模式。查询期间账本被移除或账号范围发生变化时停止查询。首次钓鱼前没有账本的已知 UID 可以返回空记录。Bot 查询全程只读，普通统计页的 `get_fishing_stats` 会执行历史清理和迁移。
 - 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；进度查询按实际运行中的实例取任务 ID，切换前台页签不应改变范围。旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
 
 ### 请求生命周期与去重

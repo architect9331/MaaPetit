@@ -100,7 +100,7 @@ WRITE_TOOLS = {
         {"page": PAGE, "task": TASK, **TASK_SELECTORS, "option": {"type": "string"}, "value": {}, "merge": MERGE},
         ["page", "task", "option", "value"],
     ),
-    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 传 case 名到 value，input/hotkey 传字段对象到 value 或 values。需要先取得用户同意。",
+    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 用 value 传 case 名，input/hotkey 用 value 或 values 其中一项传字段对象。需要先取得用户同意。",
                       {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}, "merge": MERGE}, ["option"]),
 }
 
@@ -173,14 +173,14 @@ def text_result(text, is_error=False):
 
 
 def main():
+    # argparse prints the Chinese --help text during parsing, before the stdio loop.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(description=mcp.__doc__)
     parser.add_argument("--allow-write", action="store_true", help="允许修改配置；默认只读")
     mcp.ALLOW_WRITE = parser.parse_args().allow_write
-    # Keep Chinese text and line endings intact on a Windows console pipe.
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8")
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for line in sys.stdin:
         if not line.strip():
             continue

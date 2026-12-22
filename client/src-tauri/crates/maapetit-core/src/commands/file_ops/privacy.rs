@@ -29,6 +29,7 @@ fn read_json(path: &Path) -> io::Result<Value> {
 }
 
 mod filter;
+mod screenshots;
 use filter::Filter;
 
 pub(super) struct PublicExport {
@@ -36,6 +37,7 @@ pub(super) struct PublicExport {
     filter: Filter,
     excluded: usize,
     failed: usize,
+    screenshots: screenshots::Screenshots,
 }
 
 impl PublicExport {
@@ -58,7 +60,12 @@ impl PublicExport {
             filter,
             excluded: 0,
             failed: 0,
+            screenshots: screenshots::Screenshots::default(),
         })
+    }
+
+    pub(super) fn stage_screenshots(&mut self) -> Vec<ExportEntry> {
+        self.screenshots.stage(&self.temp.0)
     }
 
     pub(super) fn manifest(&self, raw: &str) -> String {
@@ -68,8 +75,8 @@ impl PublicExport {
             .collect::<Vec<_>>()
             .join("\n");
         result.push_str(&format!(
-            "\nExcluded by policy (debug/collection): {}\nInvalid or unreadable: {}\nConfig: allowlisted fields only. Screenshots and dumps excluded.\n",
-            self.excluded, self.failed
+            "\nExcluded by policy (debug/collection): {}\nInvalid or unreadable: {}\nConfig: allowlisted fields only. Dumps excluded.\nScreenshots skipped before budgeting: {}\nIncluded screenshots have UID-region masks. Check for other personal information before sharing.\n",
+            self.excluded, self.failed, self.screenshots.skipped()
         ));
         result
     }
@@ -180,9 +187,11 @@ impl PublicExport {
             } else if src.relative_name.starts_with("on_error/") && has_extension(path, &["json"]) {
                 (format!("on_error/{i}.json"), &mut context)
             } else {
-                // No trusted full-frame marker on legacy screenshots. Never copy
-                // an image based only on its dimensions, extension or directory.
-                self.excluded += 1;
+                if has_extension(path, &["png", "jpg", "jpeg"]) {
+                    self.screenshots.consider(src);
+                } else {
+                    self.excluded += 1;
+                }
                 continue;
             };
             match self.stage(path, name) {
@@ -249,6 +258,7 @@ mod tests {
         fs::write(dir.join("debug/agent/maafw-123456789.log"), "agent OK").unwrap();
         let mut export = PublicExport::new(&dir).unwrap();
         let (logs, context) = export.collect(&dir).unwrap();
+        assert!(export.stage_screenshots().is_empty());
         let mut bytes = Cursor::new(Vec::new());
         let mut zip = BudgetedZip::new(&mut bytes);
         let retry = zip.add_entries(context, 1);

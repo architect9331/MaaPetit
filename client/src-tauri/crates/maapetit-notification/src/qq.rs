@@ -41,6 +41,12 @@ fn next_qq_msg_seq() -> u64 {
     (QQ_MSG_SEQ.fetch_add(1, Ordering::SeqCst) % 0xFFFF_FFFF) + 1
 }
 
+#[derive(Debug)]
+pub(super) struct TokenError {
+    pub(super) rejected: bool,
+    pub(super) message: String,
+}
+
 /// 换取并缓存 access_token（按 expires_in 缓存，提前 60 秒失效）。
 pub(super) async fn qq_access_token(
     client: &reqwest::Client,
@@ -48,7 +54,7 @@ pub(super) async fn qq_access_token(
     app_id: &str,
     app_secret: &str,
     manual: bool,
-) -> Result<Arc<str>, String> {
+) -> Result<Arc<str>, TokenError> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for part in [token_url, app_id, app_secret] {
@@ -72,22 +78,24 @@ pub(super) async fn qq_access_token(
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| {
-            report_reqwest_error(
+        .map_err(|error| TokenError {
+            rejected: matches!(error.status().map(|s| s.as_u16()), Some(400 | 401 | 403)),
+            message: report_reqwest_error(
                 NotificationOperation::QqToken,
                 RequestStage::RequestSend,
                 &error,
                 error.status().map(|status| status.as_u16()),
-            )
+            ),
         })?;
     let status = response.status().as_u16();
-    let value: serde_json::Value = response.json().await.map_err(|error| {
-        report_reqwest_error(
+    let value: serde_json::Value = response.json().await.map_err(|error| TokenError {
+        rejected: false,
+        message: report_reqwest_error(
             NotificationOperation::QqToken,
             RequestStage::ResponseRead,
             &error,
             Some(status),
-        )
+        ),
     })?;
     if let Some(token) = value
         .get("access_token")
@@ -112,7 +120,10 @@ pub(super) async fn qq_access_token(
         }
         return Ok(token);
     }
-    Err("QQ 官方机器人获取 access_token 失败".into())
+    Err(TokenError {
+        rejected: value.get("code").is_some(),
+        message: "QQ 官方机器人获取 access_token 失败".into(),
+    })
 }
 
 pub(super) fn chunk_text(text: &str, limit: usize) -> Vec<String> {
@@ -167,7 +178,9 @@ pub async fn qq_bot_access_token(app_id: &str, app_secret: &str) -> Result<Arc<s
         .user_agent(QQ_USER_AGENT)
         .build()
         .map_err(|_| "无法初始化 QQ 请求客户端".to_string())?;
-    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret, false).await
+    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret, false)
+        .await
+        .map_err(|error| error.message)
 }
 
 /// Split a QQ text reply with the same limits used by automatic notifications.

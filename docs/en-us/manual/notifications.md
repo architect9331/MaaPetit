@@ -10,13 +10,25 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 
 | Channel | Setup and checks |
 | --- | --- |
-| QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
+| QQ Bot | Scan with the receiving QQ account and add the bot as a friend, or pair with BotKey below. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
 | ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
 
 A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}` and `{time}` in string values expand, each exactly once. Keys cannot contain these placeholders. Ordinary keys such as `__MXU_PH_TITLE__` are valid. Quotes, line breaks and placeholder-like text in the message remain intact. Use printable ASCII or tabs for header values. Header names must be unique regardless of case.
+
+## Pair a QQ bot with BotKey
+
+The web client sends the AppSecret to the host. Use a trusted network or pair directly on the desktop when using a public network.
+
+1. On desktop or in an authorized web session, expand **QQ Bot** and choose **Bind with BotKey**. Enter the AppID and AppSecret from the QQ bot console separately, or paste `AppID:AppSecret` into either field.
+2. Select **Start pairing**. When connected, use the receiving QQ account to send the bot a direct message containing only the eight digits shown, including any leading zeros, within five minutes. Keep the card open until the recipient appears.
+3. Select **Send test**. Pairing verifies incoming direct messages. Proactive notifications also require QQ to allow the bot to initiate direct messages. If delivery fails, check delivery history and the bot’s permissions.
+
+The card shows the new recipient once the host confirms the save. If confirmation fails, check connectivity and write access to the configuration directory. Check the current recipient on the desktop before retrying. Cancellation and expiry preserve the previous binding.
+
+If the same bot handles commands, turn off Bot command queries before pairing and restore the switch afterwards as needed. The first enabled QQ bot handles private commands according to the existing switches.
 
 ## System notifications
 
@@ -54,7 +66,7 @@ Keep the desktop client running. Web can show host history and send tests while 
 Open **Settings → Notifications & Connections → Remote Access**. Both permissions default to off. Keep the desktop app running. The standalone `maapetitd` service does not process bot commands.
 
 1. **Check status.** Enable **Bot command queries** and message the bound QQ Bot or WeChat ClawBot privately. Send `/menu` for the command list or `/status` for the current state. The bot ignores ordinary chat. It replies in the app language and accepts command aliases in other supported languages.
-2. **Check fishing statistics.** `/fish` covers the current run of the active auto-flow. `/summary` uses the game day starting at 06:00 server time. Both use the notification detail setting. A query captures the account, running auto-flow and game day when sent. If live detection fails, the bot uses a non-default account explicitly selected on the statistics page. If neither is available, it asks for clarification.
+2. **Check fishing statistics.** `/fish` covers the current run of the active auto-flow. `/summary` uses the game day starting at 06:00 server time. Both use the notification detail setting. A query captures the account, running auto-flow and game day when sent. With multi-account statistics enabled, the bot uses the live account first, then a valid UID you selected on the desktop statistics page. If neither is available, the bot automatically uses the only valid local UID. If there are several, choose an account from the statistics dropdown. You can select the displayed account again to confirm it. If your UID is missing from the list, enable fishing statistics and run a fishing task with that account first. With multi-account statistics disabled, the bot reads the default record.
 3. **Start and stop remotely.** Keep queries enabled and turn on **Allow Bot remote start/stop**. Use `/start` or `/stop` for the current flow. To select another flow, append its number or full name. The bot treats digits as a flow number. If the name matches multiple flows, the bot takes no action. Send `/menu` to check the numbers, then retry with a command such as `/start 2` or `/stop 2`. Remote start uses the same preflight and administrator checks as the desktop **Start** button. After the acknowledgement, wait for the start, failure or timeout message.
 
 Only the first enabled QQ Bot handles commands. If its channel ID is missing or duplicated, or its credentials are incomplete or locked, QQ commands pause. Check the channel and bind it again, or disable it explicitly to select a different account. Other valid channels can still receive automatic notifications.

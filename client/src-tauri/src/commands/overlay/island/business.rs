@@ -115,7 +115,7 @@ pub(in crate::commands::overlay) fn tick(
         OverlayAnchor::DesktopFree {
             work_area,
             game_foreground_rect,
-        } => (work_area, game_foreground_rect),
+        } => (work_area, desktop_avoid(o.preview, game_foreground_rect)),
         OverlayAnchor::GameActive(r) => (r, None),
         other if o.preview => (super::super::anchor_to_debug_rect(other).0, None),
         _ => {
@@ -155,6 +155,13 @@ pub(in crate::commands::overlay) fn tick(
     }
     host.send(app, false, o.is_desktop_mode(), rect);
     Some(o.watch_harvest || (host.last.is_some() && o.harvest.is_none()))
+}
+
+pub(super) fn desktop_avoid(
+    preview: bool,
+    game_foreground_rect: Option<super::super::ScreenRect>,
+) -> Option<super::super::ScreenRect> {
+    (!preview).then_some(game_foreground_rect).flatten()
 }
 
 fn compose(

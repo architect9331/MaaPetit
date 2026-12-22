@@ -32,6 +32,8 @@ All successful `tools/call` responses serialize their payload as pretty-printed 
 
 Every top-level key in `params.arguments` must appear in the tool's `inputSchema.properties`. An unknown key, even with a `null` value, returns `isError: true` before the tool runs. The server leaves the configuration unchanged and creates no backup. For example, use `mode: "append"` to append a preset. The server rejects a misspelled `mod` key. Declared optional arguments still accept `null` to use their defaults.
 
+If the local configuration contains a field of the wrong type, such as `null` for `settings` or an object for a page's `tasks` array, tools that read the file return `isError: true` and identify the affected field. The server leaves the file unchanged and creates no backup. You can still call tools such as `list_tasks` that do not need the file and retry in the same session after correcting it.
+
 ### Read Tools (Always Available)
 
 #### 1. `get_setup_status`
@@ -201,12 +203,14 @@ Updates one option value on a task within a configuration page.
 Updates global game keybind options in `config["globalOptionValues"]`.
 
 - **Arguments**:
-  - `option` (`string`, **required**): must be a key in `interface["global_options"]` starting with `"GameKey"` (currently `"GameKey_Skip"`).
-  - `value` (any) or `values` (`object`): plain value validated by `checked_value()` (`"f"`, `"space"`, or `"mouse_left"` for `GameKey_Skip`).
+  - `option` (`string`, **required**) must be a global option starting with `GameKey`. The current keys are `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, and `GameKey_Interact`.
+  - Provide exactly one of `value` and `values`. A `null` argument counts as omitted. All current keys use `select`, so pass the case name in `value`, for example `{"option":"GameKey_Map","value":"g"}`. For `input` and `hotkey`, pass a field object in either `value` or `values`.
   - `merge` (optional boolean, default `false`) follows the same rules as `set_task_option`. Passing `true` for a `select` option such as `GameKey_Skip` returns an error.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 ## Write Safeguards & Atomic Backups
+
+If a legacy configuration still contains password inputs in ordinary values, MCP stops before writing a backup. Open and save the configuration on the desktop, close the client, then retry.
 
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
@@ -214,7 +218,7 @@ Updates global game keybind options in `config["globalOptionValues"]`.
 2. **Exclusive access**. MCP checks for a desktop client using `tasklist` on Windows, `/proc` on Linux or `ps` on macOS. Before loading the configuration for a change, MCP also tries to hold the current data directory's `config/host.lock` through backup and atomic replacement. If the desktop client, headless service (`maapetitd`) or another writer holds the lock, the write fails immediately. Detection or locking errors also block writes. Read tools remain available. The lock file may remain after exit and does not need to be deleted.
 3. **Initialized config check**: `config/mxu-MaaPetit.json` must already exist from at least one normal app launch so first-run defaults and instance IDs are intact.
 4. **Rolling backup + atomic replace**:
-   - Saves a snapshot of `config/mxu-MaaPetit.json` to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json` after applying the backup privacy checks.
-   - Always keeps the current snapshot. Of the previous `mxu-MaaPetit-*.json` files, it keeps the 19 most recently modified, breaking ties by filename, for a total of at most `MAX_BACKUPS = 20`.
-   - Writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/` and commits via `os.replace(temp, CONFIG)`, cleaning up the temp file on any exception.
+   - After the backup privacy checks, MCP writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/`. It then creates a snapshot of `config/mxu-MaaPetit.json` at `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`. If that name already exists, the save fails.
+   - MCP replaces the configuration with `os.replace(temp, CONFIG)`. If writing or replacing fails, MCP preserves the original configuration and all prior backups and tries to remove only the newly created files.
+   - After a successful replacement, MCP keeps the current snapshot and the 19 most recently modified `mxu-MaaPetit-*.json` backups, breaking ties by filename. If an old backup cannot be removed, the save still succeeds. The count may exceed `MAX_BACKUPS = 20` until MCP retries cleanup on the next successful save.
    - Formats the returned `backup` path relative to `ROOT` when possible, falling back to `DATA_DIR`-relative or full path when `MAAPETIT_DATA_DIR` / macOS `.app` stores data outside `ROOT`.

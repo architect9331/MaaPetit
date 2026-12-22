@@ -90,7 +90,14 @@ impl Popup {
     pub fn show_at(&self, pos: (i32, i32), moved: bool) -> Result<()> {
         // SAFETY: this thread owns the popup, and showing it must not activate it.
         unsafe {
+            // An iconic popup can still have both WS_VISIBLE and WS_EX_TOPMOST.
+            // SW_RESTORE would activate the overlay and interrupt the game.
+            let minimized = IsIconic(self.0).as_bool();
+            if minimized {
+                let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
+            }
             if moved
+                || minimized
                 || !IsWindowVisible(self.0).as_bool()
                 || GetWindowLongW(self.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
             {
@@ -147,6 +154,22 @@ fn restores_topmost_without_moving_or_activating() {
             GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0,
             0
         );
+        assert_eq!(GetForegroundWindow(), foreground);
+    }
+}
+
+#[test]
+#[ignore = "requires an interactive Windows desktop"]
+fn restores_minimized_popup_without_activation() {
+    let popup = Popup::new(20, 20).unwrap();
+    // SAFETY: the minimized window belongs to this test.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        popup.show_at((20, 20), true).unwrap();
+        let _ = ShowWindow(popup.hwnd(), SW_SHOWMINNOACTIVE);
+        assert!(IsIconic(popup.hwnd()).as_bool());
+        popup.show_at((20, 20), false).unwrap();
+        assert!(!IsIconic(popup.hwnd()).as_bool());
         assert_eq!(GetForegroundWindow(), foreground);
     }
 }

@@ -315,9 +315,7 @@ export interface CustomWebhookNotificationConfig {
 }
 
 /**
- * QQ 官方机器人（OpenClaw 扫码绑定的个人机器人）：绑定流程回填 appId / appSecret /
- * userOpenid（扫码用户本人的 openid），任务结束时向该用户私聊主动发送。
- * 仅支持 C2C 私聊；群聊需网关事件发现 group_openid，后续实现。
+ * QQ 官方机器人通过扫码或 BotKey 私聊配对获得同一组 C2C 通知凭据。
  */
 export interface QqBotNotificationConfig {
   id: string;
@@ -328,7 +326,7 @@ export interface QqBotNotificationConfig {
   appId: string;
   /** 机器人 ClientSecret（落盘加密） */
   appSecret: string;
-  /** 扫码绑定用户的 openid，即通知接收人 */
+  /** 与当前机器人对应的私聊接收人 OpenID */
   userOpenid: string;
 }
 
@@ -408,6 +406,9 @@ export type FishingOverlayPosition =
 export type FishingOverlayPlacementMode = 'game' | 'desktop';
 
 /** 钓鱼悬浮窗显示时机 */
+export type IslandScene = 'fish' | 'insect' | 'shore';
+export type IslandSceneMode = 'auto' | IslandScene;
+
 export type FishingOverlayShowMode = 'fishing' | 'always';
 
 /** 钓鱼悬浮窗 UI 样式：原版数据面板 / 灵动岛（极光液态玻璃） */
@@ -447,6 +448,7 @@ export interface FishingOverlaySettings {
   /** UI 样式：原版保留不变，通过下拉框切换灵动岛 */
   uiMode: FishingOverlayUiMode;
   /** 灵动岛磨砂玻璃主题 */
+  islandScene: IslandSceneMode;
   islandTheme: FishingIslandTheme;
   /** 灵动岛收缩/唤醒方式 */
   islandCollapseMode: FishingIslandCollapseMode;
@@ -468,6 +470,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   antiCapture: true,
   opacity: 84,
   uiMode: 'dynamic-island',
+  islandScene: 'auto',
   islandTheme: 'dark',
   islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,

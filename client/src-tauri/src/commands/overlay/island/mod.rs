@@ -23,12 +23,14 @@ pub(super) struct Host {
     popup: Option<Popup>,
     last: Option<(Capsule, (i32, i32))>,
     protected: Option<bool>,
-    suspended: bool,
+    retry_at: Option<std::time::Instant>,
+    retry_count: u32,
     basic: bool,
     rebuild_attempted: bool,
     input: input::Input,
     comparison: comparison::Cache,
     versions: comparison::Versions,
+    z_order: super::z_order::Tracker,
     scale: f64,
 }
 
@@ -50,6 +52,7 @@ impl Host {
         self.input.pending = None;
         self.comparison = Default::default();
         self.versions = Default::default();
+        self.z_order = Default::default();
         self.last = None;
         self.protected = None;
     }
@@ -63,17 +66,35 @@ impl Host {
         }
     }
 
-    pub(super) fn suspend(&mut self) {
-        self.hide();
-        // Suspend after a bounded retry until the overlay is disabled.
-        self.suspended = true;
+    pub(super) fn backoff_seconds(&self) -> u64 {
+        1u64 << self.retry_count.min(5)
     }
-    pub(super) fn available(&self) -> bool {
-        !self.suspended
+
+    pub(super) fn suspend(&mut self) {
+        self.release_surface();
+        // A device reset or capture-affinity failure can outlive two ticks.
+        // Stay hidden between probes, retaining the selected drawer and lock.
+        let seconds = self.backoff_seconds();
+        self.retry_count = self.retry_count.saturating_add(1);
+        self.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    }
+    pub(super) fn cooling_down(&self) -> bool {
+        self.retry_at.is_some()
+    }
+    pub(super) fn available(&mut self) -> bool {
+        if let Some(deadline) = self.retry_at {
+            if std::time::Instant::now() < deadline {
+                return false;
+            }
+            self.retry_at = None;
+            self.rebuild_attempted = false;
+        }
+        true
     }
     pub(super) fn hide(&mut self) {
         self.release_surface();
-        self.suspended = false;
+        self.retry_at = None;
+        self.retry_count = 0;
         self.basic = false;
         self.rebuild_attempted = false;
         self.input = Default::default();
@@ -205,6 +226,7 @@ impl Host {
             };
             if avoid.is_some_and(|game| super::rects_overlap(game, area)) {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                self.z_order = Default::default();
                 self.last = None;
                 self.input.cancel(hwnd);
                 return Ok(());
@@ -227,7 +249,10 @@ impl Host {
                 }
             }
             popup.show_at(pos, self.last.as_ref().is_none_or(|(_, p)| *p != pos))?;
+            self.z_order
+                .update_hwnd("native_island", hwnd.0 as usize, area, true);
             self.rebuild_attempted = false;
+            self.retry_count = 0;
             self.last = Some((frame, pos));
             Ok(())
         }

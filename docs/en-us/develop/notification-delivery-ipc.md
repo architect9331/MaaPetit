@@ -17,6 +17,20 @@ Authorized web clients can read sanitized history with `GET /api/notifications/h
 
 The legacy batch command `send_external_notifications` returns only `id`, `type`, `success` and `error`. The legacy test command `test_external_notification` accepts custom titles and bodies, returns success or an error and rejects `clawbotLive`. Use the fixed v2 sample for WeChat tests.
 
+### QQ BotKey pairing
+
+Web clients use authenticated POST requests under `/api/notifications/qq/botkey/`. Desktop commands and web requests share the same JSON arguments.
+
+| Desktop command | Web suffix | Arguments and result |
+| --- | --- | --- |
+| `qq_botkey_start` | `start` | Pass `credentials` with `appId` and `appSecret`. A `connecting` state includes a random `sessionId` and an eight-digit string `code`. Other states are `invalid`, `conflict` and `busy` |
+| `qq_botkey_poll` | `poll` | Pass `sessionId`. Wait through `connecting`. Display the code on `waiting` with `remainingMs`. A `bound` response includes only the single-use `userOpenid` result. Failures are `auth`, `network`, `conflict` or `expired` |
+| `qq_botkey_cancel` | `cancel` | Pass `sessionId`. Returns `cancelled` idempotently and discards the connection and any unclaimed result |
+
+Connection setup has a 40-second timeout. Codes are valid for five minutes after gateway readiness. Terminal results expire after 30 seconds. Unknown and consumed sessions return `expired`.
+
+Cancellation waits for the temporary connection to close so the same AppID can retry immediately. The web page attempts cancellation on page exit. The host releases the connection when device access expires or polling stops for 90 seconds while waiting for a code.
+
 ### WeChat binding state and permission
 
 The main desktop window reads `wx_snapshot` and subscribes to `wx-session`. It uses `host` and `version` to discard stale events. The snapshot supplies `errorCode` and retains the safe `error` hint for compatibility. Failed `wx_*` commands return `code` and a safe `message`. A busy directory or changed binding requires a fresh read. Unknown state pauses delivery. The UI never displays raw exceptions.

@@ -1327,6 +1327,9 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   min-height: 42px;
   padding-block: 7px;
 }
+#section-notification .mp-card > details + .mp-set-row {
+  border-top: 1px solid var(--color-border);
+}
 .mp-set-row:last-child {
   border-bottom: none;
 }
@@ -1366,6 +1369,16 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   line-height: 1;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.mp-pill-wrap {
+  max-width: 100%;
+  height: auto;
+  min-height: 22px;
+  padding-block: 2px;
+  border-radius: 11px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* Compact pill for dense cards and list rows. */
 .mp-pill-sm {

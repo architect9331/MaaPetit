@@ -10,6 +10,46 @@ from maapetit import mcp as mcp_server
 
 
 class McpPasswordAndBackupPathTests(unittest.TestCase):
+    def test_backup_checks_password_definitions_before_creating_or_rotating_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "config.json"
+            backups = root / "ai-backups"
+            backups.mkdir()
+            history = backups / "mxu-MaaPetit-old.json"
+            history.write_bytes(b"{}")
+            fields = {"star_code": "synthetic", "author_name": "sample"}
+            option = {"type": "input", "values": fields, "encryptedValues": {"star_code": "enc:v2:kept"}}
+            options = {"ShopItemScan_PublishIdentity": option}
+            instance = {"tasks": [{"optionValues": options}]}
+            with mock.patch.multiple(mcp_server, DATA_DIR=root, CONFIG=path, BACKUPS=backups, MAX_BACKUPS=1):
+                for original in (
+                    {"globalOptionValues": options},
+                    {"globalOptionValues": {"StarVisit_Code": {"values": {"star_code": "legacy"}}}},
+                    {"globalOptionValues": {"RemovedOption": option}},
+                    {"instances": [instance]},
+                    {"recentlyClosed": [instance]},
+                ):
+                    with self.subTest(scope=next(iter(original))):
+                        path.write_bytes(json.dumps(original).encode())
+                        before = path.read_bytes()
+                        with self.assertRaisesRegex(mcp_server.ToolError, "桌面端"):
+                            mcp_server.save_config({})
+                        self.assertEqual(path.read_bytes(), before)
+                        self.assertEqual(list(backups.iterdir()), [history])
+                        self.assertEqual(history.read_bytes(), b"{}")
+                opaque = {"settings": {"externalNotification": {"configs": [
+                    {"type": "future", "optionValues": {"StarVisit_Code": {"values": {"star_code": "extension"}}}}
+                ]}}}
+                path.write_bytes(json.dumps(opaque).encode())
+                snapshot = root / mcp_server.save_config(opaque)
+                self.assertEqual(json.loads(snapshot.read_bytes()), opaque)
+                fields["star_code"] = ""
+                safe = {"instances": [instance]}
+                path.write_bytes(json.dumps(safe).encode())
+                backup = root / mcp_server.save_config(safe)
+                self.assertEqual(json.loads(backup.read_bytes()), safe)
+
     def test_get_task_options_redacts_password_fields_and_strips_encrypted_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

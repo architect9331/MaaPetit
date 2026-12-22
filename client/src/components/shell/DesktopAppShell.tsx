@@ -17,6 +17,8 @@ import { ConnectPopover } from './ConnectPopover';
 import { useShell } from './ShellContext';
 import { WorkbenchBackPill } from '@/components/handbook/HandbookUI';
 
+const TileArtPage = lazy(() => import('@/components/TileArtPage'));
+
 const CropWorkbenchModal = lazy(() =>
   import('@/components/CropWorkbenchModal').then((m) => ({ default: m.CropWorkbenchModal })),
 );
@@ -59,7 +61,7 @@ export interface DesktopAppShellProps {
   toaster: ReactNode;
 }
 
-type WorkbenchKey = 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'starsea' | 'album';
+type WorkbenchKey = 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'starsea' | 'album' | 'tileArt';
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
@@ -133,6 +135,7 @@ export function DesktopAppShell({
       creature: currentPage === 'creature',
       starsea: currentPage === 'starsea',
       album: currentPage === 'album',
+      tileArt: currentPage === 'tileArt',
     }),
   );
   const mainRef = useRef<HTMLElement>(null);
@@ -153,7 +156,8 @@ export function DesktopAppShell({
       currentPage === 'neighbor' ||
       currentPage === 'creature' ||
       currentPage === 'starsea' ||
-      currentPage === 'album'
+      currentPage === 'album' ||
+      currentPage === 'tileArt'
     ) {
       setVisitedWorkbenches((prev) =>
         prev[currentPage] ? prev : { ...prev, [currentPage]: true },
@@ -204,6 +208,7 @@ export function DesktopAppShell({
       case 'creature':
       case 'starsea':
       case 'album':
+      case 'tileArt':
         return null;
       case 'assist':
         return isTauri() ? (
@@ -420,6 +425,9 @@ export function DesktopAppShell({
             </Suspense>
             <Suspense fallback={currentPage === 'album' ? loadingFallback : null}>
               {visitedWorkbenches.album && <PhotoAlbumPage open={currentPage === 'album'} />}
+            </Suspense>
+            <Suspense fallback={currentPage === 'tileArt' ? loadingFallback : null}>
+              {visitedWorkbenches.tileArt && <TileArtPage open={currentPage === 'tileArt'} />}
             </Suspense>
           </main>
         </div>

@@ -174,6 +174,11 @@ export function getSelectedFishingAccountKey(): string | null {
   return selectedFishingAccountKey;
 }
 
+/** A pending Bot query must never clear a newer selection. */
+export function clearStaleFishingAccountKey(key: string | null): void {
+  if (key && selectedFishingAccountKey === key) rememberSelectedFishingAccountKey(null);
+}
+
 /**
  * 解析当前已展示账号是否属于可移除的 UID 记录（`CN:<digits>`）。
  * 仅当界面选中键与任一已加载响应的 `selected_key` 一致时返回目标，

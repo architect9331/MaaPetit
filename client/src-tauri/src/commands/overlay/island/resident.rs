@@ -1,5 +1,5 @@
-//! Resident activity selection is driven by live packets. Ledger recovery may
-//! repair the selected session, never open a scene by itself.
+//! The task or explicit settings select the scene. Packets and ledger events
+//! can only refresh that scene within the selected run and instance.
 use super::super::fishing::FishingOverlayOptions;
 use chrono::{DateTime, Utc};
 use maapetit_island::data::game_day;
@@ -31,7 +31,7 @@ pub(crate) fn packet(value: Value) {
     enqueue(Event::Packet(value))
 }
 pub(crate) fn commit(event: &HarvestSessionEvent) {
-    if event.instance_id == EXPLORATION_INSTANCE_ID {
+    if matches!(event.data.scene.as_str(), "fish" | "insect" | "shore") {
         enqueue(Event::Commit(Box::new(event.clone())))
     }
 }
@@ -48,6 +48,8 @@ type Reply = (Target, Result<Option<(String, Value)>, String>);
 #[derive(Default)]
 pub(in crate::commands::overlay) struct Resident {
     account: Option<String>,
+    scene: String,
+    instance: Option<String>,
     run: String,
     day: String,
     at: i64,
@@ -183,7 +185,7 @@ impl Resident {
         let d = &e.data;
         if self.run.is_empty()
             || e.run_id != self.run
-            || e.instance_id != EXPLORATION_INSTANCE_ID
+            || e.instance_id != self.instance.as_deref().unwrap_or(EXPLORATION_INSTANCE_ID)
             || d.day_key != self.day
             || !matches!(d.scene.as_str(), "fish" | "insect" | "shore")
         {
@@ -322,12 +324,40 @@ impl Resident {
             }
         }
     }
+    fn consume(&mut self, event: Event, now: i64) {
+        match event {
+            // UDP is exclusively a resident-assist source, never a workflow source.
+            Event::Packet(v)
+                if self.instance.is_none()
+                    && !self.run.is_empty()
+                    && v["runId"] == self.run
+                    && (self.scene == "auto" || v["scene"] == self.scene || v["scene"] == "idle") =>
+            {
+                self.packet(v, now)
+            }
+            Event::Commit(e)
+                if (self.scene == "auto" || e.data.scene == self.scene)
+                    && e.run_id == self.run
+                    && self
+                        .instance
+                        .as_deref()
+                        .map_or(e.instance_id == EXPLORATION_INSTANCE_ID, |id| e.instance_id == id) =>
+            {
+                self.committed(&e, now)
+            }
+            _ => {}
+        }
+    }
+
     pub fn update<'a>(
         &'a mut self,
         o: &'a FishingOverlayOptions,
         changed: bool,
     ) -> (&'a FishingOverlayOptions, bool) {
-        if !o.watch_harvest || o.preview || o.fishing_active {
+        let requested = o.island_scene.as_deref().unwrap_or("fish");
+        let fixed_harvest = matches!(requested, "insect" | "shore");
+        let listen = o.watch_harvest && !o.fishing_active && !o.preview;
+        if !listen && !fixed_harvest {
             if self.derived.is_some() {
                 *self = Self::default()
             }
@@ -336,25 +366,37 @@ impl Resident {
         let now = Utc::now();
         let day = game_day(now);
         let now = now.timestamp_micros();
-        let run = o.fishing_run_id.as_deref().unwrap_or_default();
-        if self.run != run || self.day != day {
+        let run = if listen {
+            o.fishing_run_id.as_deref().unwrap_or_default()
+        } else {
+            ""
+        };
+        if self.run != run
+            || self.day != day
+            || self.scene != requested
+            || self.instance != o.harvest_instance
+        {
             *self = Self {
                 run: run.into(),
+                scene: requested.into(),
+                instance: o.harvest_instance.clone(),
                 day,
                 at: now - 5_000_000,
                 dirty: true,
                 ..Self::default()
             }
         }
-        let events = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()));
-        for event in events {
-            match event {
-                Event::Packet(v) => self.packet(v, now),
-                Event::Commit(e) => self.committed(&e, now),
+        if listen {
+            let events = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()));
+            for event in events {
+                self.consume(event, now);
             }
+            // A workflow can go minutes between catches. Its owner ends it explicitly.
+            if self.instance.is_none() {
+                self.expire(now);
+            }
+            self.poll(now);
         }
-        self.expire(now);
-        self.poll(now);
         let rebuild = changed || self.dirty;
         if rebuild {
             let mut derived = o.clone();
@@ -364,7 +406,16 @@ impl Resident {
             if !derived.fishing_active {
                 derived.fishing_run_id = None
             }
-            if matches!(v["scene"].as_str(), Some("insect" | "shore")) {
+            let active_harvest = matches!(v["scene"].as_str(), Some("insect" | "shore"));
+            if active_harvest || (fixed_harvest && derived.visible) {
+                // Preview, always-on, and active harvest flows must never fall through to a fishing frame.
+                let empty;
+                let v = if active_harvest {
+                    v
+                } else {
+                    empty = json!({"scene":requested,"caught":false,"waiting":true});
+                    &empty
+                };
                 derived.harvest = Some(v.clone());
                 if let Some(c) = o.native_summary.as_ref() {
                     derived.native_summary = Some(summary(v, c))
@@ -383,7 +434,13 @@ fn summary(v: &Value, c: &Value) -> Value {
         c["names"][raw].as_str().unwrap_or(raw).to_owned()
     };
     let caught = v["caught"] == true;
-    let latest = if caught {
+    let waiting = v["waiting"] == true;
+    let latest = if waiting {
+        c["harvestBase"]["waiting"]
+            .as_str()
+            .unwrap_or("—")
+            .to_owned()
+    } else if caught {
         name(&v["name"])
     } else {
         c["attempt"].as_str().unwrap_or_default().into()
@@ -395,6 +452,9 @@ fn summary(v: &Value, c: &Value) -> Value {
         .map(|x| name(&x[0]))
         .collect();
     let mut base = c["harvestBase"].clone();
+    if waiting {
+        base["attempt"] = json!(latest);
+    }
     base["status"] = json!("");
     base["scene"] = json!(scene);
     base["session"] = json!(format!(
@@ -447,6 +507,157 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn workflow_only_accepts_its_own_scene_run_and_instance() {
+        let mut r = fixture();
+        r.scene = "shore".into();
+        r.instance = Some("flow".into());
+        // UDP packets are resident-only and must be ignored when bound to a workflow instance.
+        r.consume(Event::Packet(packet(NOW, 1)), NOW);
+        assert!(r.current.is_null());
+        let mut foreign_packet = packet(NOW, 1);
+        foreign_packet["runId"] = json!("other");
+        r.consume(Event::Packet(foreign_packet), NOW);
+        let mut e = commit(NOW, 1);
+        r.consume(Event::Commit(Box::new(e.clone())), NOW);
+        assert!(r.current.is_null());
+        e.instance_id = "flow".into();
+        e.run_id = "other".into();
+        r.consume(Event::Commit(Box::new(e.clone())), NOW);
+        assert!(r.current.is_null());
+        e.run_id = "run".into();
+        r.consume(Event::Commit(Box::new(e)), NOW);
+        assert_eq!(r.current["scene"], "shore");
+        assert!(r.target.is_some());
+    }
+
+    #[test]
+    fn auto_mode_switches_on_first_event_and_resets_for_next_scene() {
+        let mut r = Resident::default();
+        let o = FishingOverlayOptions {
+            island_scene: Some("auto".into()),
+            watch_harvest: true,
+            visible: false,
+            fishing_run_id: Some("run-auto".into()),
+            native_summary: Some(json!({"scene":"fish","harvestBase":{"waiting":"waiting"}})),
+            ..Default::default()
+        };
+        let (v, _) = r.update(&o, true);
+        assert!(!v.visible);
+        assert!(v.harvest.is_none());
+        assert!(r.standby());
+
+        let now = Utc::now();
+        let day = game_day(now);
+        let ts = now.timestamp_micros();
+        enqueue(Event::Packet(json!({
+            "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
+            "top":[["海星",1]],"gold":0,"purple":0,"radiant":0,"discoveries":1,
+            "sessionId":"s1","runId":"run-auto","dayKey":day,"revision":1
+        })));
+        let (v, rebuilt) = r.update(&o, false);
+        assert!(rebuilt);
+        assert!(v.visible);
+        assert_eq!(v.harvest.as_ref().unwrap()["scene"], "shore");
+        assert_eq!(v.native_summary.as_ref().unwrap()["scene"], "shore");
+        assert!(!r.standby());
+
+        enqueue(Event::Packet(json!({
+            "scene":"idle","at":ts + 1,"runId":"run-auto","dayKey":day
+        })));
+        let (v, rebuilt) = r.update(&o, false);
+        assert!(rebuilt);
+        assert!(!v.visible);
+        assert!(v.harvest.is_none());
+        assert_eq!(v.native_summary.as_ref().unwrap()["scene"], "fish");
+        assert!(r.standby());
+        assert_eq!(r.scene, "auto");
+
+        enqueue(Event::Packet(json!({
+            "scene":"insect","at":ts + 2,"caught":true,"name":"蝴蝶","catches":2,"species":1,
+            "top":[["蝴蝶",2]],"gold":0,"purple":0,"radiant":0,"discoveries":0,
+            "sessionId":"s2","runId":"run-auto","dayKey":day,"revision":1
+        })));
+        let (v, rebuilt) = r.update(&o, false);
+        assert!(rebuilt);
+        assert!(v.visible);
+        assert_eq!(v.harvest.as_ref().unwrap()["scene"], "insect");
+        assert_eq!(v.native_summary.as_ref().unwrap()["scene"], "insect");
+    }
+
+    #[test]
+    fn fixed_scene_standby_waits_hidden_until_matching_event() {
+        let mut r = Resident::default();
+        let o = FishingOverlayOptions {
+            island_scene: Some("insect".into()),
+            watch_harvest: true,
+            visible: false,
+            fishing_run_id: Some("run-fixed".into()),
+            native_summary: Some(json!({"scene":"fish","harvestBase":{"waiting":"waiting"}})),
+            ..Default::default()
+        };
+        let (v, _) = r.update(&o, true);
+        assert!(!v.visible);
+        assert!(v.harvest.is_none());
+        assert!(r.standby());
+
+        let now = Utc::now();
+        let day = game_day(now);
+        let ts = now.timestamp_micros();
+        enqueue(Event::Packet(json!({
+            "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
+            "top":[["海星",1]],"gold":0,"purple":0,"radiant":0,"discoveries":0,
+            "sessionId":"s-shore","runId":"run-fixed","dayKey":day,"revision":1
+        })));
+        let (v, rebuilt) = r.update(&o, false);
+        assert!(!rebuilt);
+        assert!(!v.visible);
+        assert!(r.standby());
+
+        enqueue(Event::Packet(json!({
+            "scene":"insect","at":ts + 1,"caught":true,"name":"蝴蝶","catches":1,"species":1,
+            "top":[["蝴蝶",1]],"gold":0,"purple":0,"radiant":0,"discoveries":0,
+            "sessionId":"s-insect","runId":"run-fixed","dayKey":day,"revision":1
+        })));
+        let (v, rebuilt) = r.update(&o, false);
+        assert!(rebuilt);
+        assert!(v.visible);
+        assert_eq!(v.native_summary.as_ref().unwrap()["scene"], "insect");
+        assert!(!r.standby());
+    }
+
+    #[test]
+    fn pinned_scene_rejects_other_activity_and_late_commits() {
+        let mut r = fixture();
+        r.scene = "insect".into();
+        r.consume(
+            Event::Packet(json!({"scene":"insect","caught":false,"runId":"run","at":NOW})),
+            NOW,
+        );
+        r.consume(Event::Packet(packet(NOW + 1, 1)), NOW + 1);
+        r.consume(Event::Commit(Box::new(commit(NOW + 2, 1))), NOW + 2);
+        assert_eq!(r.current["scene"], "insect");
+        assert!(r.target.is_none());
+    }
+
+    #[test]
+    fn fixed_scene_preview_and_always_show_waiting_without_fish() {
+        let mut r = Resident::default();
+        for (scene, preview) in [("shore", true), ("insect", false)] {
+            let o = FishingOverlayOptions {
+                island_scene: Some(scene.into()),
+                visible: true,
+                preview,
+                native_summary: Some(json!({"scene":"fish","harvestBase":{"waiting":"waiting"}})),
+                ..Default::default()
+            };
+            let (v, _) = r.update(&o, true);
+            assert_eq!(v.native_summary.as_ref().unwrap()["scene"], scene);
+            assert_eq!(v.harvest.as_ref().unwrap()["waiting"], true);
+            assert!(!v.fishing_active);
+        }
+    }
+
     #[test]
     fn malformed_late_and_foreign_packets_do_not_switch_scene() {
         let mut r = fixture();

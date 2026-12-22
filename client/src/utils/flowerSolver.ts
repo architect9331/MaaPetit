@@ -14,7 +14,7 @@ import {
   type SolveMultiRecipeResult as Layout,
 } from './flowerHybrid';
 import { exactFlowerCandidate } from './flowerExact';
-import { annealFlowerCandidate } from './flowerAnneal';
+import { annealFlowerCandidate, type ConsiderFlowerGrid } from './flowerAnneal';
 
 type Field = Pick<Layout, 'rows' | 'cols' | 'cells' | 'obstacles' | 'boundaryMode'>;
 
@@ -34,6 +34,13 @@ function encode(params: Params, field: Field) {
 }
 
 // 对已经赋色的完整阵型复核，同一有效概率下比较所有目标。
+export function inspectFlowerLayout(params: Params, field: Field) {
+  const { grid, context } = encode(params, field);
+  const expected: number[] = [];
+  const score = fastEvaluateMultiGrid(grid, context, undefined, expected);
+  return { ...inspect(params, field, score), expected };
+}
+
 function inspect(params: Params, field: Field, score?: CandidateScore) {
   const { rows, cols, cells, boundaryMode, obstacles } = field;
   const { targetColors } = getMultiRecipeTopology(params.recipes);
@@ -68,7 +75,31 @@ function betterScore(params: Params, next: CandidateScore, prior: CandidateScore
   return isBetterScore(next, prior, params.strictNoByproduct, params.objective);
 }
 
-function preservesLayout(next: ReturnType<typeof inspect>, prior: ReturnType<typeof inspect>) {
+// 对照分支从退火前的公共起点独立爬坡。中途可能尚未超过完整 DEEP，不能用它截断路径。
+export function polishFlowerLayout(params: Params, start: Layout, stop?: () => boolean): Layout {
+  let best = start;
+  let prior = inspect(params, best);
+  const accept = (cells: Layout['cells'], score?: CandidateScore) => {
+    const next = inspect(params, { ...start, cells }, score);
+    if (!betterScore(params, next.score, prior.score) || !preservesLayout(next, prior)) return false;
+    prior = next;
+    best = { ...start, cells, ...summarizeFlowerLayout(params, cells) };
+    return true;
+  };
+  refinePairs(params, start, (grid, score) => {
+    if (!betterScore(params, score, prior.score)) return false;
+    return accept(Array.from(grid, v => v > 0 ? { family: params.family, color: start.parentColors[v - 1] } : null), score);
+  }, stop);
+  // 大田采样可能跳过孤株。保留能给邻株提供配对的零判定亲本。
+  if (prior.isolated.length && !stop?.()) {
+    const cells = best.cells.slice();
+    for (const i of prior.isolated) cells[i] = null;
+    accept(cells);
+  }
+  return best;
+}
+
+export function preservesLayout(next: ReturnType<typeof inspect>, prior: ReturnType<typeof inspect>) {
   if (prior.side <= MAX_PLACEMENT_SIDE && next.side > MAX_PLACEMENT_SIDE) return false;
   if (next.blocked > prior.blocked || next.isolated.length > prior.isolated.length) return false;
   // 不用总分掩盖混种中个别目标的损失。同档的目标也逐个保护。
@@ -76,9 +107,15 @@ function preservesLayout(next: ReturnType<typeof inspect>, prior: ReturnType<typ
 }
 
 // 同时调整两个相邻格，允许单独改一格不能提升的组合。按全盘评分开销分层取样。
-function refinePairs(params: Params, field: Layout, accept: (grid: Int8Array, score: CandidateScore) => boolean) {
+export function refinePairs(
+  params: Params, field: Layout,
+  accept: ConsiderFlowerGrid,
+  stop?: () => boolean,
+  trackChecks = false,
+) {
   const { rows, cols, parentColors } = field;
   const { context, grid } = encode(params, field);
+  const checks: number[] | undefined = trackChecks && context.targetCount > 1 ? [] : undefined;
   const pairs: [number, number][] = [];
   for (let i = 0; i < grid.length; i++) {
     if (grid[i] < 0) continue;
@@ -92,6 +129,7 @@ function refinePairs(params: Params, field: Layout, accept: (grid: Int8Array, sc
     params.quantityMode === 'fixed_pair' ? field.unusedByColor[c]! : Infinity)];
   let spare = params.quantityMode === 'auto_split' ? field.totalUnused : Infinity;
   for (let step = 0; step < samples; step++) {
+    if ((step & 7) === 0 && stop?.()) return;
     const [i, j] = pairs[Math.floor((step + 0.5) * pairs.length / samples)];
     const origA = grid[i];
     const origB = grid[j];
@@ -107,7 +145,8 @@ function refinePairs(params: Params, field: Layout, accept: (grid: Int8Array, sc
         if (remaining[b] <= Number(a === b) || Number(a > 0) + Number(b > 0) > spare) continue;
         grid[i] = a;
         grid[j] = b;
-        if (accept(grid, fastEvaluateMultiGrid(grid, context))) {
+        const score = fastEvaluateMultiGrid(grid, context, undefined, undefined, checks);
+        if (accept(grid, score, checks)) {
           bestA = a;
           bestB = b;
         }
@@ -121,11 +160,19 @@ function refinePairs(params: Params, field: Layout, accept: (grid: Int8Array, sc
   }
 }
 
+/** 限时搜索只观察原求解路径。保护基线必须完整跑完，未完成的中间结果不可发布。 */
+interface BaselineHooks {
+  stop: () => boolean;
+  onEnumerated: (upper: number) => void;
+  onFork: (beforeAnneal: Layout) => void;
+}
+
 /** 深度求解以同一次请求的快速结果为起点，不依赖历史输入或随机数。 */
 export function solveFlowerPlan(
   input: Params,
   mode: 'quick' | 'deep',
   baseline?: Layout,
+  hooks?: BaselineHooks,
 ): Layout {
   const params = flowerBudget(input);
   if (params.insufficient || !params.recipes.length) return solveMultiRecipeFlowerLayout(params);
@@ -146,40 +193,37 @@ export function solveFlowerPlan(
   const decode = (grid: Int8Array) => Array.from(grid, v =>
     v > 0 ? { family: params.family, color: best.parentColors[v - 1] } : null);
   const refine = () => {
+    if (hooks?.stop()) return;
+    const beforeAnneal = best;
     annealFlowerCandidate(params, best, (grid, score) => {
       inspected ??= inspect(params, best);
       return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);
-    });
-    refinePairs(params, best, (grid, score) => {
-      inspected ??= inspect(params, best);
-      return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);
-    });
-    // 大田采样可能跳过孤株。仅移除八邻域无花的格子，保留能给邻株提供配对的零判定亲本。
-    inspected ??= inspect(params, best);
-    if (inspected.isolated.length) {
-      const cells = best.cells.slice();
-      for (const idx of inspected.isolated) cells[idx] = null;
-      consider({ ...best, cells });
-    }
+    }, hooks?.stop);
+    if (best !== beforeAnneal) hooks?.onFork(beforeAnneal);
+    if (!hooks?.stop()) best = polishFlowerLayout(params, best, hooks?.stop);
   };
 
   if (params.spaceMode === 'custom') {
     const { rows, cols, obstacles, boundaryMode } = best;
     const terrain = { rows, cols, obstacles, boundaryMode };
+    let exhausted = false;
     const exact = exactFlowerCandidate({ ...params, ...terrain }, mode, (grid, score) => {
       inspected ??= inspect(params, best);
       return betterScore(params, score, inspected.score) &&
         preservesLayout(inspect(params, { ...terrain, cells: decode(grid) }, score), inspected);
-    });
+    }, hooks && (upper => {
+      exhausted = true;
+      hooks.onEnumerated(upper);
+    }), hooks?.stop);
     if (exact) consider({ ...terrain, cells: exact });
-    if (mode === 'deep' && !exact) {
+    if (mode === 'deep' && !exact && !exhausted && !hooks?.stop()) {
       // 转置时连同障碍一起变换，结果始终映回原地形。
       const flipped = transpose(obstacles, rows, cols);
       if (rows !== cols || flipped.some((v, i) => v !== obstacles[i])) {
-        const other = solveMultiRecipeFlowerLayout({ ...params, rows: cols, cols: rows, obstacles: flipped }, true);
+        const other = solveMultiRecipeFlowerLayout({ ...params, rows: cols, cols: rows, obstacles: flipped }, true, hooks?.stop);
         consider({ ...terrain, cells: transpose(other.cells, cols, rows) });
       } else if (best.totalUsed > 160) {
-        consider(solveMultiRecipeFlowerLayout(params, true));
+        consider(solveMultiRecipeFlowerLayout(params, true, hooks?.stop));
       }
       refine();
     }
@@ -195,9 +239,11 @@ export function solveFlowerPlan(
   };
   const initial = best;
   if (initial.totalUsed > 160 || initial.totalUnused > 160) {
-    consider(solveMultiRecipeFlowerLayout(params, true));
+    consider(solveMultiRecipeFlowerLayout(params, true, hooks?.stop));
   }
-  consider(solveMultiRecipeFlowerLayout(compact));
+  if (hooks?.stop()) return best;
+  consider(solveMultiRecipeFlowerLayout(compact, false, hooks?.stop));
+  if (hooks?.stop()) return best;
   // 少数亲本不足时，过多的另一色可能挤掉出苗空位。只对中小田额外试一次：
   // 保留原阵用量并加回三分之一余量，最终仍以用户的完整库存复核。
   if (params.quantityMode === 'fixed_pair' && initial.totalUsed <= 160 &&
@@ -207,7 +253,7 @@ export function solveFlowerPlan(
       const used = initial.usedByColor[c]!;
       if (used) colorCounts[c] = used + Math.floor(initial.unusedByColor[c]! / 3);
     }
-    consider(solveMultiRecipeFlowerLayout({ ...compact, colorCounts }));
+    consider(solveMultiRecipeFlowerLayout({ ...compact, colorCounts }, false, hooks?.stop));
   }
   refine();
   return best;

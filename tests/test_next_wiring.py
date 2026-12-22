@@ -298,6 +298,12 @@ class RepeatClickTest(unittest.TestCase):
 class FallbackTest(unittest.TestCase):
     """L2 fallbacks over the real adapter, where a refused input comes back uncertain."""
 
+    def setUp(self):
+        # The foreground retry exists on Windows only (tests/test_next_platforms.py covers the rest).
+        windows = patch.object(runtime_adapter, "WINDOWS", True)
+        windows.start()
+        self.addCleanup(windows.stop)
+
     def test_an_uncertain_drag_of_a_short_list_falls_back_to_the_foreground_wheel(self):
         wheel = []
 

@@ -50,11 +50,15 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
-import { useFlowerSolver } from '@/hooks/useFlowerSolver';
+import { FlowerOptimizationSettings, FlowerOptimizationStatus, useFlowerOptimization } from './FlowerOptimization';
 import { AlbumControls } from './handbook/AlbumControls';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { NeighborGiftSelect } from './handbook/NeighborGiftSelect';
+import { flowerGiftReactions } from '@/utils/handbookNeighborGifts';
+import { neighbors } from '@/utils/handbookNeighbors';
+import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/utils/neighborGifts';
 import {
   ChevronDown,
   AlertTriangle,
@@ -830,6 +834,7 @@ export function FlowerWorkbenchModal({
   });
   const [query, setQuery] = useState('');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
+  const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [layout, setLayout] = useState<HandbookLayout>('grid');
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
@@ -847,6 +852,7 @@ export function FlowerWorkbenchModal({
     if (initialTarget && KNOWN_FLOWER_KEYS.has(flowerKey(initialTarget.family, initialTarget.color))) {
       setQuery('');
       setProgressFilter('all');
+      setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
       openTab('recipes');
@@ -919,11 +925,22 @@ export function FlowerWorkbenchModal({
   const familyRecipes = useMemo(() => getFamilyRecipes(selectedFamily), [selectedFamily]);
   const matchesFamily = (family: FlowerFamilyId, color: FlowerColorId, search = query) =>
     matchesHandbookQuery(search, getFamilyName(family), flowerPinyin[family], getFlowerDisplayName(family, color), getFlowerIconName(family, color));
-  const matchingFamilies = (search: string) =>
-    FLOWER_FAMILIES.filter(({ id }) => getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color, search)));
+  const matchesGift = (family: FlowerFamilyId, color: FlowerColorId, gift = neighborGift) =>
+    matchesGiftFilter(gift, (neighborId) => flowerGiftReactions(family, color, neighborId));
+  const matchingFamilies = (search: string, gift = neighborGift) =>
+    FLOWER_FAMILIES.filter(({ id }) =>
+      getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color, search) && matchesGift(id, color, gift)));
+  const giftCounts = useMemo(
+    () => countGifts(
+      FLOWER_FAMILIES.flatMap(({ id: family }) => getFamilyColorTiers(family).map(({ color }) => ({ family, color }))),
+      neighbors.map(({ id }) => id),
+      ({ family, color }, neighborId) => flowerGiftReactions(family, color, neighborId),
+    ),
+    [],
+  );
   const visibleFamilies = matchingFamilies(query);
   const visibleColors = familyTiers.filter(({ color }) => matchesFamily(selectedFamily, color) &&
-    matchesProgress(progressFilter, owned.has(flowerKey(selectedFamily, color))));
+    matchesGift(selectedFamily, color) && matchesProgress(progressFilter, owned.has(flowerKey(selectedFamily, color))));
   const qualityOf = (color: FlowerColorId, generation: number) =>
     getFlowerDetails(selectedFamily, color)?.quality ?? (generation ? 'blue' : 'common');
 
@@ -1093,10 +1110,11 @@ export function FlowerWorkbenchModal({
   ]);
 
   const insufficient = effectiveQuantityMode === 'auto_split' && effTotalCount < requiredParents;
+  const solver = useFlowerOptimization(solveParams, spaceMode === 'custom' && manualCells !== null, open);
   const {
     layout: solvedLayout, params: displayedParams, computing, optimizing,
-    optimize, cancel, unavailable, outcome,
-  } = useFlowerSolver(solveParams, spaceMode === 'custom' && manualCells !== null);
+    optimize, cancel, unavailable, progress, canContinue,
+  } = solver;
 
   // 画布尺寸、障碍和花位取自同一次求解，避免调整地形时混用新旧网格。
   const {
@@ -1106,16 +1124,6 @@ export function FlowerWorkbenchModal({
   const isManualOverride = canEdit && manualCells !== null && manualCells.length === solvedLayout.cells.length;
   const displayCells = isManualOverride ? manualCells : solvedLayout.cells;
   const tooLargeToEdit = Math.max(displayRows, displayCols) > CUSTOM_GARDEN_MAX_SIZE;
-  const solverStatus = () => {
-    if (insufficient) return t('flowerWorkbench.autoBudgetTooSmall', { count: requiredParents });
-    if (optimizing) return t('flowerWorkbench.optimizingLayout');
-    if (computing) return t('flowerWorkbench.computingLayout');
-    if (unavailable) return t('flowerWorkbench.optimizationUnavailable');
-    if (outcome === 'applied') return t('flowerWorkbench.optimizationApplied');
-    if (outcome === 'kept') return t('flowerWorkbench.optimizationKept');
-    if (outcome === 'timeout') return t('flowerWorkbench.optimizationTimeout');
-    return null;
-  };
 
   const evaluation = useMemo(
     () =>
@@ -1405,9 +1413,9 @@ export function FlowerWorkbenchModal({
           </div>
         </div>
       )}
-      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed) && (
+      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed || solver.saveFailed) && (
         <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed
+          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed || solver.saveFailed
             ? t('flowerWorkbench.planSaveFailed') : t('common.workbenchSaveFailed')}
         </p>
       )}
@@ -1456,6 +1464,18 @@ export function FlowerWorkbenchModal({
                       value: id,
                       label: id === 'all' ? t('handbook.progress') : t(`handbook.labels.${id}`),
                     }))}
+                  />
+                  <NeighborGiftSelect
+                    value={neighborGift}
+                    counts={giftCounts}
+                    onChange={(next) => {
+                      setNeighborGift(next);
+                      // 当前花系里没有对方喜欢的花时，跳到第一个有的花系
+                      const matches = matchingFamilies(query, next);
+                      if (matches.length && !matches.some((family) => family.id === selectedFamily)) {
+                        handleSelectFamily(matches[0].id);
+                      }
+                    }}
                   />
                   <HandbookBatchMarkButton
                     ids={visibleColors.map(({ color }) => flowerKey(selectedFamily, color))}
@@ -2247,7 +2267,7 @@ export function FlowerWorkbenchModal({
                           })}
                         </span>
                       )}
-                      {!isManualOverride && solveParams.recipes.length > 0 && (
+                      {!isManualOverride && solveParams.recipes.length > 0 && (optimizing || !progress?.proof) && (
                         <button
                           type="button"
                           onClick={optimizing ? cancel : optimize}
@@ -2255,16 +2275,14 @@ export function FlowerWorkbenchModal({
                           className="mp-btn mp-btn-sm shrink-0"
                         >
                           {optimizing ? <X className="size-3.5" /> : <Sparkles className="size-3.5 text-accent" />}
-                          {t(optimizing ? 'flowerWorkbench.cancelOptimization' : 'flowerWorkbench.optimizeLayout')}
+                          {t(optimizing ? 'flowerWorkbench.cancelOptimization'
+                            : canContinue ? 'flowerWorkbench.deep.resume' : 'flowerWorkbench.optimizeLayout')}
                         </button>
                       )}
                     </div>
                   </div>
                   {!isManualOverride && solveParams.recipes.length > 0 && (
-                    <p role="status" className={clsx(
-                      'text-xs empty:hidden',
-                      insufficient || outcome === 'timeout' ? 'text-warning' : 'text-text-secondary',
-                    )}>{solverStatus()}</p>
+                    <FlowerOptimizationStatus solver={solver} needed={insufficient ? requiredParents : 0} />
                   )}
 
                   {(() => {
@@ -3301,6 +3319,8 @@ export function FlowerWorkbenchModal({
                           </button>
                         </div>
                       </div>
+
+                      <FlowerOptimizationSettings solver={solver} />
 
                       {!isSelfCross && (
                         <label className="flex items-center gap-2 text-xs font-medium text-text-primary cursor-pointer select-none">

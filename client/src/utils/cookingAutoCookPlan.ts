@@ -15,7 +15,7 @@ import { readPlanOption, readReserveOption } from '@/utils/cookingPlanOption';
 export type AutoCookQuality = 'white' | 'blue' | 'purple' | 'gold';
 /** 指定食材最高用到几星；3 表示不限 */
 export type AutoCookStars = 1 | 2 | 3;
-/** 这道菜的目标：照常做，或先到自由烹饪做一份来解锁（游戏还没学会的菜） */
+/** 这道菜的目标：照常做，或先到自由烹饪做一份来探索（游戏还没学会的菜） */
 export type AutoCookTarget = 'cook' | 'unlock';
 /** 保留数量按星级填：有星级的食材 1～3，没有星级的食材只有一级，用 0（NO_STAR_LEVEL） */
 export type ReserveLevel = 0 | 1 | 2 | 3;
@@ -43,7 +43,7 @@ export interface AutoCookPlanEntry {
   portions: number;
   /** 每个槽位指定的食材（材料 id），null 表示用游戏自动放的 */
   materials: (string | null)[];
-  /** 'unlock' 时先解锁，portions 是解锁后再做的份数（0 表示只解锁）；旧方案没有这一项，按 'cook' */
+  /** 'unlock' 只用在「自动探索」的清单：先探索，0 份；自动做菜只做学会了的菜，都是 'cook' */
   target?: AutoCookTarget;
 }
 
@@ -67,6 +67,8 @@ export interface StockLimits {
 }
 
 export const AUTO_COOK_PLAN_KEY = 'maapetit-cooking-autocook-plan-v1';
+/** 工作台「自动探索」页签的方案（只放先探索的菜，0 份），和「自动做菜」分开保存 */
+export const AUTO_EXPLORE_PLAN_KEY = 'maapetit-cooking-explore-plan-v1';
 export const AUTO_COOK_QUALITIES: readonly AutoCookQuality[] = ['white', 'blue', 'purple', 'gold'];
 export const AUTO_COOK_STARS: readonly AutoCookStars[] = [1, 2, 3];
 export const AUTO_COOK_MAX_DISHES = 30;
@@ -74,8 +76,11 @@ export const AUTO_COOK_MAX_PORTIONS = 999;
 export const AUTO_COOK_MAX_RESERVE = 999;
 /** 没有星级的材料（库存记录里只有一个数）在保留数量里用的星级键 */
 export const NO_STAR_LEVEL = 0;
-/** 菜谱列表里有分页签的分类；自由烹饪、奇迹盛宴等菜不在列表里，智能体找不到 */
-export const AUTO_COOK_CATEGORIES: readonly DishCategoryId[] = ['simple', 'signature', 'banquet', 'secret'];
+/**
+ * 自动做菜能做的分类：菜谱列表四个页签的菜在灶台做；自由烹饪专属的菜（什锦类）智能体在自由烹饪里一次做一份。
+ * 奇迹盛宴、神秘料理不在列表里，也不能在自由烹饪里做。
+ */
+export const AUTO_COOK_CATEGORIES: readonly DishCategoryId[] = ['simple', 'signature', 'banquet', 'secret', 'free'];
 /** 一轮最多做的份数（烹饪界面份数条的上限） */
 export const PORTIONS_PER_ROUND = 5;
 
@@ -86,6 +91,9 @@ export const DEFAULT_AUTO_COOK_PLAN: AutoCookPlan = {
   reserve: {},
   stopWhenFull: false,
 };
+
+/** 「自动探索」页签的默认：探索每道菜只做一份，食材品质默认放宽到金色及以下 */
+export const DEFAULT_EXPLORE_PLAN: AutoCookPlan = { ...DEFAULT_AUTO_COOK_PLAN, maxQuality: 'gold' };
 
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
 const QUALITY_RANK: Record<AutoCookQuality, number> = { white: 0, blue: 1, purple: 2, gold: 3 };
@@ -194,6 +202,13 @@ export function plannable(recipe: CuisineRecipe): boolean {
   return AUTO_COOK_CATEGORIES.includes(recipe.category);
 }
 
+/** 「自动探索」的分类和自动做菜一样：自由烹饪专属的菜不在菜谱列表里，智能体直接到自由烹饪试做 */
+export const EXPLORE_CATEGORIES: readonly DishCategoryId[] = AUTO_COOK_CATEGORIES;
+
+export function explorePlannable(recipe: CuisineRecipe): boolean {
+  return EXPLORE_CATEGORIES.includes(recipe.category);
+}
+
 export function clampPortions(value: unknown): number {
   const portions = Math.trunc(Number(value));
   return Number.isFinite(portions) ? Math.min(AUTO_COOK_MAX_PORTIONS, Math.max(0, portions)) : PORTIONS_PER_ROUND;
@@ -202,6 +217,12 @@ export function clampPortions(value: unknown): number {
 /** 份数分成几轮（每轮最多 5 份）；0 份（做到用完）返回 null */
 export function roundsFor(portions: number): number | null {
   return portions > 0 ? Math.ceil(portions / PORTIONS_PER_ROUND) : null;
+}
+
+/** 这道菜的份数分成几轮：自由烹饪专属的菜没有数量条，一次做一份 */
+export function recipeRounds(recipe: CuisineRecipe, portions: number): number | null {
+  if (recipe.category !== 'free') return roundsFor(portions);
+  return portions > 0 ? portions : null;
 }
 
 /** 某道菜每个槽位可选的食材（材料 id），来自图鉴的槽位资料 */
@@ -275,8 +296,12 @@ function sanitizeMaterials(recipe: CuisineRecipe, value: unknown): (string | nul
 }
 
 /** 校验从本机读回或外部传入的方案：去掉不认识或找不到的菜、重复的菜和越界的轮数 */
-export function sanitizePlan(value: unknown): AutoCookPlan {
-  if (!value || typeof value !== 'object') return { ...DEFAULT_AUTO_COOK_PLAN, entries: [] };
+export function sanitizePlan(
+  value: unknown,
+  accept: (recipe: CuisineRecipe) => boolean = plannable,
+  defaults: AutoCookPlan = DEFAULT_AUTO_COOK_PLAN,
+): AutoCookPlan {
+  if (!value || typeof value !== 'object') return { ...defaults, entries: [] };
   const raw = value as Partial<Record<keyof AutoCookPlan, unknown>>;
   const entries: AutoCookPlanEntry[] = [];
   for (const item of Array.isArray(raw.entries) ? raw.entries : []) {
@@ -284,7 +309,7 @@ export function sanitizePlan(value: unknown): AutoCookPlan {
     const fields = item as { recipe?: unknown; portions?: unknown; rounds?: unknown; materials?: unknown; target?: unknown };
     if (typeof fields.recipe !== 'string') continue;
     const found = recipeById.get(fields.recipe);
-    if (!found || !plannable(found) || entries.some((entry) => entry.recipe === fields.recipe)) continue;
+    if (!found || !accept(found) || entries.some((entry) => entry.recipe === fields.recipe)) continue;
     // 早期开发版按轮保存，换算成份数（每轮 5 份）
     const portions = fields.portions !== undefined ? fields.portions : Number(fields.rounds ?? 1) * PORTIONS_PER_ROUND;
     entries.push({
@@ -297,31 +322,35 @@ export function sanitizePlan(value: unknown): AutoCookPlan {
   }
   const maxQuality = AUTO_COOK_QUALITIES.includes(raw.maxQuality as AutoCookQuality)
     ? (raw.maxQuality as AutoCookQuality)
-    : DEFAULT_AUTO_COOK_PLAN.maxQuality;
+    : defaults.maxQuality;
   const maxStars = AUTO_COOK_STARS.includes(raw.maxStars as AutoCookStars)
     ? (raw.maxStars as AutoCookStars)
-    : DEFAULT_AUTO_COOK_PLAN.maxStars;
+    : defaults.maxStars;
   return { entries, maxQuality, maxStars, reserve: sanitizeReserve(raw.reserve), stopWhenFull: raw.stopWhenFull === true };
 }
 
-export function loadAutoCookPlan(): AutoCookPlan {
+export function loadAutoCookPlan(
+  key: string = AUTO_COOK_PLAN_KEY,
+  accept: (recipe: CuisineRecipe) => boolean = plannable,
+  defaults: AutoCookPlan = DEFAULT_AUTO_COOK_PLAN,
+): AutoCookPlan {
   try {
-    const text = localStorage.getItem(AUTO_COOK_PLAN_KEY);
-    return sanitizePlan(text ? JSON.parse(text) : null);
+    const text = localStorage.getItem(key);
+    return sanitizePlan(text ? JSON.parse(text) : null, accept, defaults);
   } catch {
-    return sanitizePlan(null);
+    return sanitizePlan(null, accept, defaults);
   }
 }
 
-export function saveAutoCookPlan(plan: AutoCookPlan): void {
+export function saveAutoCookPlan(plan: AutoCookPlan, key: string = AUTO_COOK_PLAN_KEY): void {
   try {
-    localStorage.setItem(AUTO_COOK_PLAN_KEY, JSON.stringify(plan));
+    localStorage.setItem(key, JSON.stringify(plan));
   } catch {
     // 本机存储不可用时只在这次打开期间保留
   }
 }
 
-/** 交给智能体的清单条目；先解锁的菜带上 target: 'unlock'，没有这一项时照常做 */
+/** 交给智能体的清单条目；先探索的菜带上 target: 'unlock'，没有这一项时照常做 */
 export type AutoCookPlanParam = Pick<AutoCookPlanEntry, 'recipe' | 'portions' | 'materials'> & { target?: 'unlock' };
 
 export function planParam(entries: readonly AutoCookPlanEntry[]): AutoCookPlanParam[] {
@@ -346,8 +375,13 @@ export function reserveParam(reserve: Readonly<Record<string, ReserveValue>>): R
 }
 
 /** 交给智能体的参数（custom_action_param 整体替换，所以每项都要给） */
-export function autoCookParams(plan: AutoCookPlan): Record<string, unknown> {
+/**
+ * 交给智能体的参数。explore：从「自动探索」页签发起，清单里 target 为 'unlock' 的菜才按探索做；
+ * 别处发起时（自动做菜页签、自动流任务选项），智能体把这样的条目当旧版「只解锁」：0 份的去掉，有份数的照常做。
+ */
+export function autoCookParams(plan: AutoCookPlan, explore = false): Record<string, unknown> {
   return {
+    ...(explore ? { explore: true } : {}),
     plan: planParam(plan.entries),
     max_portions: 0,
     max_quality: plan.maxQuality,
@@ -410,25 +444,90 @@ export function estimateServings(
   return servings;
 }
 
-/** 自由烹饪的托盘最多放几份食材；格数更多的菜智能体不会去解锁（要在菜谱列表里点「探索菜肴」手动解锁） */
-export const FREE_COOK_SLOT_LIMIT = 3;
+/** 托盘最多放几份食材：自由烹饪和「探索菜肴」页一样是 4 份（菜谱的格数上限） */
+export const SLOT_LIMIT = 4;
 
-/** 智能体能不能用自由烹饪解锁这道菜：最多 3 格 */
+/** 智能体能不能探索这道菜：菜谱列表里的菜在它的「探索菜肴」页做，自由烹饪专属的菜在自由烹饪做，都最多 4 格 */
 export function unlockable(recipe: CuisineRecipe): boolean {
-  return recipe.ingredients.length <= FREE_COOK_SLOT_LIMIT;
+  return recipe.ingredients.length <= SLOT_LIMIT;
 }
 
 /**
- * 加进方案时默认先解锁的菜：记录为未解锁，或记录为待掌握（还没做过，游戏里显示「探索菜肴」）。
- * 待确认的菜照常做；做不了时智能体会跳过并说明。给了 recipe 时，自由烹饪放不下的四格菜不算
- * （智能体会跳过它的解锁，默认标上只会白跑一趟）。
+ * 还没学会的菜：记录为未解锁，或记录为待掌握（还没做过，游戏里显示「探索菜肴」）。自动做菜不收这些菜，
+ * 要先在「自动探索」探索；待确认的菜照常做，做不了时智能体会跳过并说明。给了 recipe 时，智能体探索不了的菜不算
+ * （自由烹饪专属菜超过三格；菜谱列表里的四格菜在它的「探索菜肴」页做，算在内）。
+ * 自由烹饪专属菜没有解锁状态，只看图鉴收集（collected）：明确没收集才算没学会；没同步过万象收藏（null）时
+ * 照常做，结算画面为准。
  */
-export function needsUnlock(info: RecipeStatusInfo | undefined, recipe?: CuisineRecipe): boolean {
+export function needsUnlock(info: RecipeStatusInfo | undefined, recipe?: CuisineRecipe, collected?: boolean | null): boolean {
   if (recipe && !unlockable(recipe)) return false;
+  if (recipe?.category === 'free') return collected === false;
   return info?.status === 'locked' || (info?.status === 'unlocked' && info.proficiency === 0);
 }
 
-/** 先解锁的菜默认只解锁（0 份），其余默认一轮 5 份 */
+/**
+ * 「自动探索」页签的方案：每道菜都是只探索（target 'unlock'，0 份），智能体探索不了的菜去掉，
+ * 不用「今日熟练度已满」。
+ */
+export function asExplorePlan(plan: AutoCookPlan): AutoCookPlan {
+  const entries = plan.entries
+    .filter((entry) => {
+      const recipe = recipeById.get(entry.recipe);
+      return recipe !== undefined && unlockable(recipe);
+    })
+    .map((entry) => ({ ...entry, portions: 0, target: 'unlock' as const }));
+  return { ...plan, entries, stopWhenFull: false };
+}
+
+/**
+ * 「自动做菜」的方案：只做学会了的菜，每道都是 'cook'。旧方案里标了先探索、份数 0（只探索）的菜直接去掉：
+ * 照常读会变成「做到食材用完」；标了先探索又有份数的，按照常做那么多份。
+ */
+export function asCookPlan(plan: AutoCookPlan): AutoCookPlan {
+  const entries = plan.entries
+    .filter((entry) => !(entry.target === 'unlock' && entry.portions === 0))
+    .map((entry) => ({ ...entry, target: 'cook' as const }));
+  return { ...plan, entries };
+}
+
+/** 一次加进多道菜（菜谱页筛出的可探索的菜），已在清单里的跳过，加满为止 */
+export function addPlanEntries(
+  entries: readonly AutoCookPlanEntry[],
+  recipes: readonly string[],
+  target: AutoCookTarget = 'cook',
+): AutoCookPlanEntry[] {
+  return recipes.reduce<AutoCookPlanEntry[]>((next, recipe) => addPlanEntry(next, recipe, undefined, target), [...entries]);
+}
+
+/**
+ * 能加进「自动探索」的菜：在菜谱列表的分页签里、还没学会、自由烹饪放得下；
+ * 或者是自由烹饪专属的菜，图鉴里还没收集（``collected``）
+ */
+export function explorable(info: RecipeStatusInfo | undefined, recipe: CuisineRecipe, collected: boolean | null = false): boolean {
+  // 自由烹饪专属菜只认图鉴收集：没同步过万象收藏（null）时不知道收没收集，不探索，免得每次都重做一次
+  if (recipe.category === 'free') return unlockable(recipe) && collected === false;
+  return plannable(recipe) && needsUnlock(info, recipe);
+}
+
+/**
+ * 探索清单里还要留着的菜：记录明确是已学会的（自由烹饪专属菜是图鉴已收集）去掉，
+ * 状态待确认的留着，所以记录还没读出来时不会误删。
+ */
+export function stillToExplore(
+  entries: readonly AutoCookPlanEntry[],
+  statusById: ReadonlyMap<string, RecipeStatusInfo>,
+  collected: ReadonlySet<string> = new Set(),
+): AutoCookPlanEntry[] {
+  return entries.filter((entry) => {
+    const recipe = recipeById.get(entry.recipe);
+    if (!recipe) return false;
+    if (recipe.category === 'free') return !collected.has(recipe.id);
+    const info = statusById.get(recipe.id);
+    return !(info?.status === 'unlocked' && !needsUnlock(info));
+  });
+}
+
+/** 先探索的菜默认只探索（0 份），其余默认一轮 5 份 */
 export function defaultPortions(target: AutoCookTarget): number {
   return target === 'unlock' ? 0 : PORTIONS_PER_ROUND;
 }
@@ -486,10 +585,6 @@ export function setPlanMaterial(
   });
 }
 
-export function setPlanTarget(entries: readonly AutoCookPlanEntry[], recipe: string, target: AutoCookTarget): AutoCookPlanEntry[] {
-  return updateEntry(entries, recipe, (entry) => ({ ...entry, target }));
-}
-
 /** 这一项按星级的形式：旧格式的一个数换成空的按星级（不猜怎么拆分合计数） */
 function entryOf(value: ReserveValue | undefined): ReserveEntry {
   return value === undefined || isLegacyReserve(value) ? { keep: {} } : value;
@@ -543,7 +638,7 @@ export function setReserveStars(
 /** 选项里的菜谱清单；不是 JSON 或形状不对时返回 null */
 export function planFromOption(value: string): AutoCookPlanEntry[] | null {
   const raw = readPlanOption(value);
-  return raw && sanitizePlan({ entries: raw }).entries;
+  return raw && asCookPlan(sanitizePlan({ entries: raw })).entries;
 }
 
 /** 选项里的保留数量；不是 JSON 或形状不对时返回 null */
@@ -553,7 +648,7 @@ export function reserveFromOption(value: string): Record<string, ReserveValue> |
 }
 
 export function planOptionValue(entries: readonly AutoCookPlanEntry[]): string {
-  return JSON.stringify(planParam(sanitizePlan({ entries }).entries));
+  return JSON.stringify(planParam(asCookPlan(sanitizePlan({ entries })).entries));
 }
 
 /** 和 autoCookParams 的 reserve 一样，只是留着 0 和不起作用的项：编辑时把个数清空，这一行不会消失 */

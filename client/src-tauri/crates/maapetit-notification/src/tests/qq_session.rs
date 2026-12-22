@@ -377,7 +377,9 @@ fn qq_rotation_and_manual_checks_are_isolated() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/token", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for (secret, status) in [("old", 200), ("wrong", 403), ("old", 403), ("new", 200)] {
+        for (secret, status) in [
+            ("old", 200), ("wrong", 403), ("old", 403), ("offline", 503), ("pair", 200), ("new", 200),
+        ] {
             let mut stream = accept_with_timeout(listener.try_clone().unwrap()).unwrap();
             let request = String::from_utf8(read_full_http_request(&mut stream)).unwrap();
             assert!(request.contains(&format!(r#""clientSecret":"{secret}""#)));
@@ -391,8 +393,13 @@ fn qq_rotation_and_manual_checks_are_isolated() {
         let old = get("old", false).await.unwrap();
         for (secret, manual) in [("wrong", false), ("old", true)] {
             let error = get(secret, manual).await.unwrap_err();
-            assert!(!error.contains(secret) && !error.contains("same-token"));
+            assert!(error.rejected);
+            assert!(!error.message.contains(secret) && !error.message.contains("same-token"));
         }
+        assert!(!get("offline", true).await.unwrap_err().rejected);
+        let paired = get("pair", true).await.unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&old, &paired));
+        assert!(std::sync::Arc::ptr_eq(&old, &get("old", false).await.unwrap()));
         let new = get("new", false).await.unwrap();
         qq_bot_invalidate_token(&old);
         assert!(std::sync::Arc::ptr_eq(&new, &get("new", false).await.unwrap()));

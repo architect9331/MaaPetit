@@ -82,7 +82,7 @@ export function useIslandResources(enabled: boolean, theme: string, appTheme: st
       locked: false, show_dot: false, danger: false, version: '', delta: '', progress: 0, detail: '',
       labels: ['', '', '', ''], values: ['', '', '', ''] };
     const attempt = t('harvestIsland.attempt');
-    const harvestBase = { ...base, status: '', attempt, accent: 0,
+    const harvestBase = { ...base, status: '', attempt, waiting: t('settings.islandWaiting'), accent: 0,
       metricLabels: [t('harvestIsland.session'), t('harvestIsland.species'),
         t('stats.harvest.rarity.purple'), t('stats.harvest.rarity.gold'), t('stats.harvest.rarity.radiant')] };
     const settings = loadFishingProfitSettings();

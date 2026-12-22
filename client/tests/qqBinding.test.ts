@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQqBinding } from '@/components/settings/notification/qqBinding';
+import { createBotKeyBinding } from '@/components/settings/notification/qqBotKey/useQqBotKeyBinding';
+import { combinedCredentials, credentials } from '@/components/settings/notification/qqBotKey/credentials';
 
 const mock = vi.hoisted(() => ({
-  desktop: false, invoke: vi.fn(), post: vi.fn(), update: vi.fn(),
+  desktop: false, invoke: vi.fn(), post: vi.fn(), update: vi.fn(), save: vi.fn(),
   listeners: new Set<() => void>(),
   configs: [] as { id: string }[], locked: false,
 }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => mock.desktop }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke }));
-vi.mock('@/utils/backendApi', () => ({ apiPost: mock.post }));
+vi.mock('@/utils/backendApi', () => ({ apiPost: mock.post, getApiBase: () => '/api' }));
 vi.mock('@/services/wsService', () => ({}));
 vi.mock('@/utils/backendEvent', () => ({}));
 vi.mock('@/stores/appStore', () => ({
+  commitPairedChannel: mock.save,
   useAppStore: {
     getState: () => ({
       externalNotification: { configs: mock.configs },
@@ -30,6 +33,148 @@ const a = draft('a'), b = draft('b');
 const qr = { sessionId: 'one', qrImage: 'qr', qrUrl: 'url' };
 const bound = { state: 'bound', appId: 'app', appSecret: 'fake', userOpenid: 'recipient' };
 const tick = () => vi.advanceTimersByTimeAsync(2500);
+
+const input = { appId: '123', appSecret: 'new-secret' };
+const paired = { state: 'bound', userOpenid: 'recipient' };
+const connecting = { state: 'connecting', sessionId: 'ticket', code: '01234567' };
+
+it('normalizes both forms of BotKey and rejects malformed pairs', () => {
+  expect(combinedCredentials(' 123 : new-secret ')).toEqual(input);
+  expect(credentials(' 123 ', ' new-secret ')).toEqual(input);
+  for (const invalid of ['123', ':key', 'a:key', '123: ', '123:a b', '123:a:b']) {
+    expect(combinedCredentials(invalid)).toBeUndefined();
+  }
+});
+
+describe.each(['desktop', 'web'])('%s BotKey binding', transport => {
+  const desktop = transport === 'desktop';
+  const request = desktop ? mock.invoke : mock.post;
+  const endpoint = (name: string) => (desktop ? 'qq_botkey_' : '/notifications/qq/botkey/') + name;
+  const show = vi.fn();
+  const binding = createBotKeyBinding(show);
+  const card = { ...a, enabled: false, format: 'markdown' as const, appSecret: 'old', userOpenid: 'original' };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.resetAllMocks();
+    mock.desktop = desktop;
+    mock.configs = [card];
+    mock.locked = false;
+    mock.save.mockResolvedValue(true);
+  });
+  afterEach(async () => {
+    binding.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.unstubAllGlobals();
+    expect(mock.listeners.size).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it('reveals the code only when ready and commits the matching channel once', async () => {
+    request.mockResolvedValueOnce(connecting).mockResolvedValueOnce({ state: 'connecting' })
+      .mockResolvedValueOnce({ state: 'waiting', remainingMs: 299600 }).mockResolvedValueOnce(paired);
+    await binding.start(card, input);
+    expect(request).toHaveBeenCalledWith(endpoint('start'), { credentials: input });
+    expect(show).toHaveBeenLastCalledWith({ state: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(show).toHaveBeenLastCalledWith({ state: 'waiting', seconds: 300, code: connecting.code });
+    expect(mock.save).not.toHaveBeenCalled();
+    await tick();
+    expect(request).toHaveBeenLastCalledWith(endpoint('poll'), { sessionId: 'ticket' });
+    expect(mock.save).toHaveBeenCalledExactlyOnceWith(card, { ...card, ...input, userOpenid: 'recipient' }, expect.any(Function));
+    expect(show).toHaveBeenLastCalledWith({ state: 'bound' });
+    expect(JSON.stringify(show.mock.calls)).not.toContain(input.appSecret);
+  });
+
+  it.each([true, false])('waits for the host commit result (saved=%s)', async saved => {
+    const pending = Promise.withResolvers<boolean>();
+    mock.save.mockReturnValueOnce(pending.promise);
+    request.mockResolvedValueOnce(connecting).mockResolvedValueOnce(paired);
+    const run = binding.start(card, input);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(show).toHaveBeenLastCalledWith({ state: 'saving' });
+    expect(mock.update).not.toHaveBeenCalled();
+    pending.resolve(saved);
+    await run;
+    expect(show).toHaveBeenLastCalledWith({ state: saved ? 'bound' : 'saveFailed' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancels on pagehide and uses a session-only beacon on Web', async () => {
+    const sendBeacon = vi.fn((_url: string, _body: Blob) => true);
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('navigator', { sendBeacon });
+    const pending = Promise.withResolvers<typeof paired>();
+    request.mockResolvedValueOnce(connecting).mockReturnValueOnce(pending.promise);
+    const run = binding.start(card, input);
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event('pagehide'));
+    pending.resolve(paired);
+    await run;
+    if (desktop) {
+      expect(sendBeacon).not.toHaveBeenCalled();
+      expect(request).toHaveBeenLastCalledWith(endpoint('cancel'), { sessionId: 'ticket' });
+    } else {
+      expect(sendBeacon).toHaveBeenCalledExactlyOnceWith('/api' + endpoint('cancel'), expect.any(Blob));
+      expect(await sendBeacon.mock.calls[0][1].text()).toBe('{"sessionId":"ticket"}');
+    }
+    expect(show).toHaveBeenLastCalledWith({ state: 'cancelled' });
+    expect(mock.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['delete', 'replace', 'duplicate', 'lock', 'cancel'])('discards in-flight replies after %s', async action => {
+    const pending = Promise.withResolvers<typeof paired>();
+    request.mockResolvedValueOnce(connecting).mockReturnValueOnce(pending.promise).mockResolvedValue({ state: 'cancelled' });
+    const run = binding.start(card, input);
+    await vi.advanceTimersByTimeAsync(0);
+    if (action === 'delete') mock.configs = [];
+    if (action === 'replace') mock.configs = [{ ...card }];
+    if (action === 'duplicate') mock.configs = [card, card];
+    if (action === 'lock') mock.locked = true;
+    if (action === 'cancel') binding.stop();
+    mock.listeners.forEach(fn => fn());
+    pending.resolve(paired);
+    await run;
+    expect(request).toHaveBeenLastCalledWith(endpoint('cancel'), { sessionId: 'ticket' });
+    expect(mock.save).not.toHaveBeenCalled();
+  });
+
+  it('waits for a late start and cancellation before retrying on a remounted card', async () => {
+    const pending = Promise.withResolvers<typeof connecting>();
+    const cancelled = Promise.withResolvers<void>();
+    request.mockReturnValueOnce(pending.promise).mockReturnValueOnce(cancelled.promise).mockResolvedValueOnce({ state: 'conflict' });
+    const run = binding.start(card, input);
+    binding.stop();
+    const retry = createBotKeyBinding(show).start(card, input);
+    expect(request).toHaveBeenCalledTimes(1);
+    pending.resolve(connecting);
+    await run;
+    expect(request).toHaveBeenLastCalledWith(endpoint('cancel'), { sessionId: 'ticket' });
+    cancelled.resolve();
+    await retry;
+    expect(request).toHaveBeenLastCalledWith(endpoint('start'), { credentials: input });
+    expect(show).toHaveBeenLastCalledWith({ state: 'conflict' });
+    expect(mock.save).not.toHaveBeenCalled();
+  });
+
+  it('cancels a stalled poll and rejects the late result', async () => {
+    const pending = Promise.withResolvers<typeof paired>();
+    request.mockResolvedValueOnce(connecting).mockReturnValueOnce(pending.promise).mockResolvedValue({});
+    const run = binding.start(card, input);
+    await vi.advanceTimersByTimeAsync(45000);
+    expect(show).toHaveBeenLastCalledWith({ state: 'network' });
+    expect(request).toHaveBeenLastCalledWith(endpoint('cancel'), { sessionId: 'ticket' });
+    pending.resolve(paired);
+    await run;
+    expect(mock.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['auth', 'expired', 'network'])('retains the previous binding on %s', async state => {
+    request.mockResolvedValueOnce(connecting).mockResolvedValue({ state, message: input.appSecret });
+    await binding.start(card, input);
+    expect(mock.save).not.toHaveBeenCalled();
+    expect(show).toHaveBeenLastCalledWith({ state });
+  });
+});
 
 it('exposes the HTTP status separately from a failed Web response body', async () => {
   const { apiPost } = await vi.importActual<typeof import('@/utils/backendApi')>('@/utils/backendApi');

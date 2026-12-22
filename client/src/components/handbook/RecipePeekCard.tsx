@@ -4,7 +4,7 @@
  * 友邻手册里看到「最喜爱 / 喜欢」的料理时，用户真正想知道的往往是「这菜怎么做」。
  * 直接跳到烹饪工作台会销毁友邻手册这个 modal，回来后还要重新找人和滚动（#357），
  * 所以这里做一张原地弹出的小卡：食材槽 / 厨具 / 体力 / Buff 一次看全，
- * 真要深究再通过底部按钮进入烹饪工作台。
+ * 底部可以直接「+自动做菜」，真要深究再进入烹饪工作台；关闭用右上角的 ×。
  */
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +21,8 @@ import {
   type IngredientSlot,
 } from '@/utils/cuisineRecipes';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
+import { PlanButton } from '../CookingAutoCookPanel';
+import { plannable } from '@/utils/cookingAutoCookPlan';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
 interface Props {
@@ -124,18 +126,18 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
             </div>
           )}
 
-          {onOpenWorkbench && (
-            <div className="flex justify-end gap-2 border-t border-border/60 pt-3">
-              <button type="button" onClick={onClose} className="mp-btn mp-btn-sm mp-btn-ghost">
-                {t('handbook.close')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenWorkbench(recipe.id)}
-                className="mp-btn mp-btn-sm"
-              >
-                {t('handbook.recipePeekOpen')}
-              </button>
+          {(onOpenWorkbench || plannable(recipe)) && (
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3" data-recipe-peek-actions>
+              <PlanButton recipe={recipe} />
+              {onOpenWorkbench && (
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkbench(recipe.id)}
+                  className="mp-btn mp-btn-sm ml-auto"
+                >
+                  {t('handbook.recipePeekOpen')}
+                </button>
+              )}
             </div>
           )}
         </div>

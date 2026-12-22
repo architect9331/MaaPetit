@@ -31,6 +31,9 @@ import {
   type CreatureMatchMode,
   type CreatureSortMode,
 } from '@/utils/handbookCreatures';
+import { creatureGiftReactions, usesWikiCreatures } from '@/utils/handbookNeighborGifts';
+import { neighbors } from '@/utils/handbookNeighbors';
+import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/utils/neighborGifts';
 import { getIsletCreatureIds, isletById, islets, isletsForCreature } from '@/utils/handbookStarsea';
 import {
   buildPlanFromFilters,
@@ -40,6 +43,7 @@ import {
 import { DialogFrame } from './ui/DialogFrame';
 import { CreaturePlannerPanel } from './handbook/CreaturePlannerPanel';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { NeighborGiftSelect } from './handbook/NeighborGiftSelect';
 import {
   HandbookChoice,
   HandbookHero,
@@ -161,6 +165,7 @@ export function CreatureWorkbenchModal({
   const inAlbum = layout === 'album';
   const [page, setPage] = useState(0);
   const [selectedIsletId, setSelectedIsletId] = useState<string>('any');
+  const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [plannerArea, setPlannerArea] = useState<CreatureAreaFilter>('all');
   const [targetIds, setTargetIds] = useState<string[]>([]);
   const [pinnedPlans, setPinnedPlans] = useState<FarmingPlan[]>([]);
@@ -218,6 +223,28 @@ export function CreatureWorkbenchModal({
     return islet ? new Set(getIsletCreatureIds(islet)) : undefined;
   }, [filters.area, selectedIsletId]);
 
+  const giftCounts = useMemo(
+    () => countGifts(creatures, neighbors.map((neighbor) => neighbor.id), creatureGiftReactions),
+    [],
+  );
+  // 友邻喜好只筛图鉴，不进 filters：规划页按 filters 算刷新池，和送给谁无关
+  const giftIds = useMemo(
+    () =>
+      neighborGift.neighbor
+        ? new Set(
+            creatures
+              .filter((item) => matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)))
+              .map((item) => item.id),
+          )
+        : undefined,
+    [neighborGift],
+  );
+  const allowedIds = useMemo(
+    () =>
+      isletAllowedIds && giftIds ? new Set([...isletAllowedIds].filter((entry) => giftIds.has(entry))) : isletAllowedIds ?? giftIds,
+    [isletAllowedIds, giftIds],
+  );
+
   const sortedIslets = useMemo(
     () =>
       [...islets].sort((a, b) =>
@@ -227,8 +254,8 @@ export function CreatureWorkbenchModal({
   );
 
   const visible = useMemo(
-    () => filterCreatures(filters, owned, isletAllowedIds),
-    [filters, owned, isletAllowedIds],
+    () => filterCreatures(filters, owned, allowedIds),
+    [filters, owned, allowedIds],
   );
   const poolSummary = useMemo(() => summarizeCreaturePool(visible, owned), [visible, owned]);
 
@@ -243,10 +270,10 @@ export function CreatureWorkbenchModal({
             starseaScope: area === 'starsea' ? filters.starseaScope : 'any',
           },
           owned,
-          area === 'starsea' ? isletAllowedIds : undefined,
+          area === 'starsea' ? allowedIds : giftIds,
         ).length,
       })),
-    [filters, owned, isletAllowedIds],
+    [filters, owned, allowedIds, giftIds],
   );
 
   const currentScenarioPlan = useMemo(
@@ -274,6 +301,7 @@ export function CreatureWorkbenchModal({
     (filters.habitat ?? 'any') !== 'any' ||
     (filters.starseaScope ?? 'any') !== 'any' ||
     selectedIsletId !== 'any' ||
+    neighborGift.neighbor !== null ||
     (filters.matchMode ?? 'pool') !== 'pool' ||
     (!inAlbum && (filters.sortBy ?? 'default') !== 'default');
 
@@ -310,6 +338,7 @@ export function CreatureWorkbenchModal({
   function resetAllFilters() {
     setFilters(createDefaultCreatureFilters('all'));
     setSelectedIsletId('any');
+    setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
     setPage(0);
   }
 
@@ -727,6 +756,16 @@ export function CreatureWorkbenchModal({
                     />
                   ))}
 
+                  <NeighborGiftSelect
+                    value={neighborGift}
+                    counts={giftCounts}
+                    triggerClassName={SELECT_CLASS}
+                    onChange={(next) => {
+                      setNeighborGift(next);
+                      setPage(0);
+                    }}
+                  />
+
                   <SelectDropdown
                     ariaLabel={t('handbook.matchMode')}
                     value={filters.matchMode ?? 'pool'}
@@ -800,6 +839,9 @@ export function CreatureWorkbenchModal({
               </div>
 
               <CollectIconHint>{t('handbook.collectIconHint', { state: label('owned') })}</CollectIconHint>
+              {neighborGift.neighbor && usesWikiCreatures(neighborGift.neighbor) && (
+                <p className="text-caption text-text-muted" data-neighbor-beetles>{t('handbook.neighborBeetles')}</p>
+              )}
 
               {visible.length ? (
                 inAlbum ? (

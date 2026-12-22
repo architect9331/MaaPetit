@@ -7,7 +7,8 @@ re-exported from ``maapetit.agent.next.l1``; ``tests/test_next_layers.py`` check
 other production module imports it.
 
 Inputs borrowed from stable-edition action modules (the exception list):
-``recipe_explore.native_inventory_input`` for ``native_click`` and ``native_wheel``.
+``recipe_explore.native_inventory_input`` for ``native_click`` and ``native_wheel``. They exist on
+Windows only; elsewhere both report ``NOT_SENT`` and the caller goes on with its next way.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+import sys
 from typing import Any
 
 import cv2
@@ -26,6 +28,7 @@ from maapetit.agent.task_control import TaskStopped, active_session
 from .ops import NOT_SENT, REPEAT_INTERVAL, STALE, Command, Observation, Sent, TextHit
 
 STOPPED = "任务已停止"
+WINDOWS = sys.platform == "win32"
 
 
 def runtime_ops(context: Any) -> "RuntimeOps":
@@ -140,20 +143,26 @@ class RuntimeOps:
     def press(self, key: int, *, post_delay: float = 0.08) -> Command:
         return self._send(lambda: self._rt.press_key(key, post_delay=post_delay))
 
-    def native_click(self, x: int, y: int, *, basis: Observation | None = None) -> Command:
-        # Foreground Win32 click with a borrowed cursor; the stable edition's retry path.
+    def _native(self, x: int, y: int, *, wheel: int = 0, basis: Observation | None = None) -> Command:
+        """Foreground Win32 click or wheel with a borrowed cursor; the stable edition's retry path.
+
+        The Linux and macOS controllers already send everything to the foreground, so there is no
+        second path to retry with: not sent (a stop and a stale ``basis`` still come first)."""
+        if not WINDOWS and not self.stopped and (basis is None or self.is_current(basis)):
+            return NOT_SENT
         from maapetit.agent.action.recipe_explore import native_inventory_input
 
-        return self._send(lambda: native_inventory_input(self._rt, x, y), basis=basis)
+        return self._send(lambda: native_inventory_input(self._rt, x, y, wheel=wheel), basis=basis)
+
+    def native_click(self, x: int, y: int, *, basis: Observation | None = None) -> Command:
+        return self._native(x, y, basis=basis)
 
     def wheel(self, x: int, y: int, *, dy: int, ticks: int, basis: Observation | None = None) -> Command:
         return self._send(lambda: self._rt.scroll(x, y, dy=dy, steps=ticks, step_interval=0.04, post_delay=0.23),
                           basis=basis)
 
     def native_wheel(self, x: int, y: int, *, delta: int, basis: Observation | None = None) -> Command:
-        from maapetit.agent.action.recipe_explore import native_inventory_input
-
-        return self._send(lambda: native_inventory_input(self._rt, x, y, wheel=delta), basis=basis)
+        return self._native(x, y, wheel=delta, basis=basis)
 
     def drag(self, start: tuple[int, int], end: tuple[int, int], *, duration_ms: int,
              end_hold_ms: int = 0, post_delay: float = 0.22, basis: Observation | None = None) -> Command:

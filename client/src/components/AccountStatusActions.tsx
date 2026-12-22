@@ -76,6 +76,11 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
   const [now, setNow] = useState(() => Date.now());
   const [assistModalOpen, setAssistModalOpen] = useState(false);
+  const openAssist = (event: MouseEvent<HTMLButtonElement>) => {
+    // Pointer activation does not always focus the button the modal should return to.
+    event.currentTarget.focus({ preventScroll: true });
+    setAssistModalOpen(true);
+  };
   const [workbenchStack, dispatchWorkbenchStack] = useReducer(
     workbenchDialogStackReducer<{ key: number; workbench: Workbench }>,
     [],
@@ -246,7 +251,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             </button>
             <button
               type="button"
-              onClick={() => setAssistModalOpen(true)}
+              onClick={openAssist}
               className={clsx(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
                 assistModalOpen
@@ -254,6 +259,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
               data-mp-tooltip="" aria-label={t('residentAssist.configTooltip')}
+              aria-haspopup="dialog"
               aria-expanded={assistModalOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -427,7 +433,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           {/* 全宽已选功能标签 + 底部通栏管理入口 */}
           <button
             type="button"
-            onClick={() => setAssistModalOpen(true)}
+            onClick={openAssist}
             className="block w-full border-t border-border/60 text-left transition-colors hover:bg-bg-hover/45 group"
             aria-haspopup="dialog"
             aria-expanded={assistModalOpen}

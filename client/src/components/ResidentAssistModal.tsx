@@ -1,7 +1,7 @@
 import { SegmentedButton } from './ui/Segmented';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { animateDialog } from '../utils/dialogMotion';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useModalFocusTrap } from './ui/Modal';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -147,21 +147,13 @@ export function ResidentAssistModal({
     observer.observe(card);
     return () => observer.disconnect();
   }, [open, orderEnabled, language, isPage]);
-  useLayoutEffect(() => {
-    if (open && !isPage && panelRef.current) return animateDialog(panelRef.current);
-  }, [open, isPage]);
-
-  useEffect(() => {
-    if (!open || isPage) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isPage, onClose]);
+  useModalFocusTrap({
+    active: open && !isPage,
+    containerRef: panelRef,
+    initialFocusRef: panelRef,
+    nativeDialogRef: orderDialog,
+    onEscape: onClose,
+  });
 
   const selectedCount = useMemo(
     () => ASSIST_ITEMS.filter((item) => !!explorationSettings[item.key]).length,
@@ -606,8 +598,10 @@ export function ResidentAssistModal({
                             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
                             onClick={(event) => {
                               event.stopPropagation();
-                              if (compactOrders) orderDialog.current?.showModal();
-                              else toggleMute();
+                              if (compactOrders) {
+                                event.currentTarget.focus({ preventScroll: true });
+                                orderDialog.current?.showModal();
+                              } else toggleMute();
                             }}
                           >
                             {compactOrders ? <Settings className="size-4" /> : starMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
@@ -631,7 +625,9 @@ export function ResidentAssistModal({
                           compactOrders ? (
                             <dialog ref={orderDialog} aria-label={itemLabel}
                               className="m-auto w-96 max-w-[94vw] cursor-default rounded-xl border border-border bg-bg-primary p-4 text-text-primary shadow-xl backdrop:bg-black/30"
-                              onKeyDown={event => event.stopPropagation()}
+                              onKeyDown={event => {
+                                if (isPage || event.key !== 'Tab') event.stopPropagation();
+                              }}
                               onClick={event => {
                                 event.stopPropagation();
                                 if (event.target === event.currentTarget) event.currentTarget.close();
@@ -711,12 +707,17 @@ export function ResidentAssistModal({
     <div
       className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target !== event.currentTarget) return;
+        // Keep the browser's default mousedown from blurring the restored trigger.
+        event.preventDefault();
+        onClose();
       }}
     >
       <div
         role="dialog"
         ref={panelRef}
+        tabIndex={-1}
+        data-mp-expand=""
         aria-modal="true"
         aria-label={t('residentAssist.modalTitle')}
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"

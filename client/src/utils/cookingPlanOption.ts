@@ -5,7 +5,8 @@
  * 选项值是 JSON 文本，形状和工作台「自动做菜」页签交给智能体的 `plan`、`reserve` 参数相同
  * （见 cookingAutoCookPlan.ts 的 autoCookParams），智能体用同一套解析：
  * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，
- *   portions 为 0 表示做到食材用完，target 只在先解锁时出现；
+ *   portions 为 0 表示做到食材用完，target 只在「自动探索」页签发起时出现（另带 explore: true）。
+ *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
  * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
  *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「食材星级范围」），keep 是每个星级至少留几个
  *   （0～999，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
@@ -118,7 +119,8 @@ export function cookingOptionSummary(input: Pick<InputItem, 'input_type'>, value
   if (kind === 'plan') {
     const plan = readPlanOption(value);
     if (!plan) return t('taskRuntime.inputFormatError');
-    const count = new Set(plan.map((entry) => entry.recipe)).size;
+    // 旧版「只解锁」的条目（只探索、0 份）智能体在任务选项里不再执行，编辑器里也不显示，这里不算
+    const count = new Set(plan.filter((entry) => !(entry.target === 'unlock' && entry.portions === 0)).map((entry) => entry.recipe)).size;
     return count ? t('cookingPlanOption.summaryDishes', { count }) : t('cookingPlanOption.summaryEmpty');
   }
   if (kind === 'reserve') {

@@ -72,3 +72,6 @@ impl AppConfigState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod credential_boundaries;

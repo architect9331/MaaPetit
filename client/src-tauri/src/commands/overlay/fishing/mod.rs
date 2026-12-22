@@ -53,6 +53,10 @@ pub struct FishingOverlayOptions {
     #[serde(default)]
     pub watch_harvest: bool,
     #[serde(default)]
+    pub island_scene: Option<String>,
+    #[serde(default)]
+    pub harvest_instance: Option<String>,
+    #[serde(default)]
     pub harvest: Option<serde_json::Value>,
     #[serde(default, skip_serializing)]
     pub native_summary: Option<serde_json::Value>,
@@ -145,6 +149,8 @@ impl Default for FishingOverlayOptions {
             fishing_active: false,
             fishing_run_id: None,
             watch_harvest: false,
+            island_scene: None,
+            harvest_instance: None,
             harvest: None,
             native_summary: None,
             preview: false,

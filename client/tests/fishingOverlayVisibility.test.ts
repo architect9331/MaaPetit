@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  islandTask,
   isFishingOverlayActive,
+  resolveOverlaySyncState,
   shouldShowFishingOverlay,
 } from '@/hooks/useFishingOverlaySync';
 import type { Instance, ProjectInterface, SelectedTask } from '@/types/interface';
@@ -439,6 +441,169 @@ describe('fishing overlay sync queue and config ordering', () => {
       expect(cancelAttempts).toBe(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('native scene ownership', () => {
+  const state = {
+    instances: [
+      { ...makeInstance('a', true, [makeTask('s', 'beachcombing')]), activeRunId: 'shore-run' },
+      { ...makeInstance('b', true, [makeTask('f', 'fishing_coastal')]), activeRunId: 'fish-run' },
+    ],
+    instanceTaskRunStatus: { a: { s: 'running' }, b: { f: 'running' } } as const,
+    projectInterface: PROJECT_INTERFACE,
+  };
+  it('selects only a running step and binds its run and instance', () => {
+    expect(islandTask(state, 'auto')).toEqual({ scene: 'shore', run: 'shore-run', instance: 'a' });
+    expect(islandTask(state, 'fish')?.run).toBe('fish-run');
+    expect(islandTask(state, 'insect')).toBeNull();
+    expect(islandTask({ ...state, instanceTaskRunStatus: { a: { s: 'pending' } } }, 'auto')).toBeNull();
+    expect(islandTask({ ...state, activeInstanceId: 'b' }, 'auto')?.scene).toBe('fish');
+  });
+  it('does not switch when a different running task is renamed', () => {
+    const instances = [makeInstance('a', true, [makeTask('s', 'auto_cook', true, '钓鱼')])];
+    expect(islandTask({ ...state, instances }, 'auto')).toBeNull();
+  });
+
+  it('keeps a non-selected running instance from driving the island', () => {
+    expect(islandTask({ ...state, activeInstanceId: 'missing' }, 'auto')).toBeNull();
+  });
+
+  it('sends resolved shore scene immediately in auto mode for beachcombing', () => {
+    const resolved = resolveOverlaySyncState({
+      enabled: true,
+      trackActive: true,
+      uiMode: 'dynamic-island',
+      islandSceneMode: 'auto',
+      showMode: 'fishing',
+      preview: false,
+      activeTaskState: { ...state, activeInstanceId: 'a' },
+      residentRun: 'resident-run',
+    });
+    expect(resolved.islandScene).toBe('shore');
+    expect(resolved.fishingActive).toBe(false);
+    expect(resolved.harvestInstance).toBe('a');
+    expect(resolved.watchHarvest).toBe(true);
+    expect(resolved.fishingRunId).toBe('shore-run');
+    expect(resolved.visible).toBe(true);
+    expect(resolved.loadResources).toBe(true);
+  });
+
+  it('does not treat MaaPetit_DailyRoutine as a resident harvest source', () => {
+    const dailyInterface: Pick<ProjectInterface, 'task'> = {
+      task: [
+        ...PROJECT_INTERFACE.task,
+        { name: 'daily_routine', label: '日常一条龙', entry: 'MaaPetit_DailyRoutine' },
+      ],
+    };
+    const dailyState = {
+      instances: [{ ...makeInstance('d', true, [makeTask('t', 'daily_routine')]), activeRunId: 'daily-run' }],
+      activeInstanceId: 'd',
+      instanceTaskRunStatus: { d: { t: 'running' } } as const,
+      projectInterface: dailyInterface,
+    };
+    const resolved = resolveOverlaySyncState({
+      enabled: true,
+      trackActive: true,
+      uiMode: 'dynamic-island',
+      islandSceneMode: 'auto',
+      showMode: 'fishing',
+      preview: false,
+      activeTaskState: dailyState,
+      residentRun: null,
+    });
+    expect(resolved.task).toBeNull();
+    expect(resolved.watchHarvest).toBe(false);
+    expect(resolved.harvestInstance).toBeNull();
+    expect(resolved.fishingRunId).toBeNull();
+    expect(resolved.visible).toBe(false);
+    expect(resolved.loadResources).toBe(false);
+  });
+
+  it('does not fall back fishingRunId to residentRun when not watching harvest', () => {
+    const classic = resolveOverlaySyncState({
+      enabled: true,
+      trackActive: true,
+      uiMode: 'classic',
+      islandSceneMode: 'auto',
+      showMode: 'always',
+      preview: false,
+      activeTaskState: { instances: [], projectInterface: PROJECT_INTERFACE },
+      residentRun: 'exploration-run',
+    });
+    expect(classic.watchHarvest).toBe(false);
+    expect(classic.fishingRunId).toBeNull();
+
+    for (const islandSceneMode of ['auto', 'fish'] as const) {
+      const always = resolveOverlaySyncState({
+        enabled: true,
+        trackActive: true,
+        uiMode: 'dynamic-island',
+        islandSceneMode,
+        showMode: 'always',
+        preview: false,
+        activeTaskState: { instances: [], projectInterface: PROJECT_INTERFACE },
+        residentRun: 'exploration-run',
+      });
+      expect(always.watchHarvest).toBe(false);
+      expect(always.fishingRunId).toBeNull();
+      expect(always.visible).toBe(true);
+      expect(always.loadResources).toBe(true);
+    }
+  });
+
+  it('keeps fixed scenes aligned across visible, resource loading, and resident standby', () => {
+    const idleState = { instances: [], projectInterface: PROJECT_INTERFACE };
+    // Activity-only without running task or resident: hidden and no resource spin.
+    const idleFixed = resolveOverlaySyncState({
+      enabled: true,
+      trackActive: true,
+      uiMode: 'dynamic-island',
+      islandSceneMode: 'shore',
+      showMode: 'fishing',
+      preview: false,
+      activeTaskState: idleState,
+      residentRun: null,
+    });
+    expect(idleFixed.visible).toBe(false);
+    expect(idleFixed.watchHarvest).toBe(false);
+    expect(idleFixed.loadResources).toBe(false);
+
+    // Activity-only with resident running: standby (visible=false, watchHarvest=true, loadResources=true).
+    const residentStandby = resolveOverlaySyncState({
+      enabled: true,
+      trackActive: true,
+      uiMode: 'dynamic-island',
+      islandSceneMode: 'insect',
+      showMode: 'fishing',
+      preview: false,
+      activeTaskState: idleState,
+      residentRun: 'exp-run',
+    });
+    expect(residentStandby.visible).toBe(false);
+    expect(residentStandby.watchHarvest).toBe(true);
+    expect(residentStandby.fishingRunId).toBe('exp-run');
+    expect(residentStandby.loadResources).toBe(true);
+
+    // Always-on or preview with fixed scene: visible=true and loadResources=true.
+    for (const [showMode, preview] of [
+      ['always', false],
+      ['fishing', true],
+    ] as const) {
+      const shown = resolveOverlaySyncState({
+        enabled: true,
+        trackActive: true,
+        uiMode: 'dynamic-island',
+        islandSceneMode: 'insect',
+        showMode,
+        preview,
+        activeTaskState: idleState,
+        residentRun: null,
+      });
+      expect(shown.islandScene).toBe('insect');
+      expect(shown.visible).toBe(true);
+      expect(shown.loadResources).toBe(true);
     }
   });
 });
