@@ -11,7 +11,7 @@ from maapetit.agent.coastal_vision import CastReticle
 from maapetit.agent.daily.exploration import DialogueHit
 from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.fishing_vision import BiteHit
-from maapetit.agent.food_vision import FoodStatus
+from maapetit.agent.stamina.vision import FoodStatus
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import ControllerProtocol
 from maapetit.agent.protocols import (
@@ -376,7 +376,7 @@ if TYPE_CHECKING:
     from maapetit.agent.daily.exploration import DialogueDetector
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.fishing_vision import FishingVision
-    from maapetit.agent.food_vision import FoodVision
+    from maapetit.agent.stamina.vision import FoodVision
     from maapetit.agent.navigation.controller import ForegroundInput
 
     def _assert_concrete_conformance(

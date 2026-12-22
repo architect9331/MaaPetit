@@ -1,30 +1,45 @@
-import type { ChannelDeliveryResult } from '@/notifications/delivery';
+import { channelKey, deliveryStatuses, type ChannelDeliveryResult, type DeliveryTarget } from './delivery';
 
-export type LegacyChannelResult = Pick<ChannelDeliveryResult, 'id' | 'type' | 'success'> & { error?: string | null };
+export type ChannelReply = ChannelDeliveryResult
+  | (Pick<ChannelDeliveryResult, 'id' | 'type' | 'success'> & { error?: string | null });
 
-export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyChannelResult): ChannelDeliveryResult {
-  if ('status' in result) {
-    // The v2 status wins over an inconsistent legacy flag. Never forward
-    // untrusted host error strings into a card or local history.
-    const normalized = { ...result, success: result.status === 'accepted' };
-    if ('error' in normalized) normalized.error = null;
-    return normalized;
-  }
+// Only the requested identity owns the reply. A missing or mismatched response
+// cannot prove that a send did not happen, even if it reports success for another ID.
+export function receiptFor(target: DeliveryTarget, result: ChannelReply | null): ChannelDeliveryResult {
+  if (!result || target.id !== result.id || target.type !== result.type) return unknownReceipt(target);
+  if ('status' in result) return fromEvidence(result);
+  return result.success === true ? unsegmentedReceipt(result, 'accepted') : unknownReceipt(result);
+}
+
+// A v2 status wins over an inconsistent legacy flag. Select only receipt fields
+// so draft configuration and arbitrary IPC errors cannot enter local history.
+function fromEvidence(result: ChannelDeliveryResult): ChannelDeliveryResult {
+  if (!deliveryStatuses.includes(result.status)) return unknownReceipt(result);
+  const { id, type, status, phase, acceptedSegments, totalSegments, currentSegment, safeErrorCode } = result;
   return {
-    ...result,
-    error: null,
-    status: result.success ? 'accepted' : 'unknown',
-    phase: result.success ? 'finished' : null,
-    acceptedSegments: 0,
-    totalSegments: null,
-    currentSegment: { index: null, state: result.success ? 'accepted' : 'unknown' },
+    id, type, status, success: status === 'accepted', error: null,
+    phase, acceptedSegments, totalSegments, safeErrorCode,
+    currentSegment: currentSegment && { index: currentSegment.index, state: currentSegment.state },
+  };
+}
+
+// A legacy acknowledgement and a lost reply carry no per-segment evidence.
+// Project only the identity, even if the caller supplied the entire channel.
+function unsegmentedReceipt({ id, type }: DeliveryTarget, status: 'accepted' | 'unknown'): ChannelDeliveryResult {
+  return {
+    id, type, status, success: status === 'accepted', error: null,
+    phase: status === 'accepted' ? 'finished' : null,
+    acceptedSegments: 0, totalSegments: null,
+    currentSegment: { index: null, state: status },
     safeErrorCode: null,
   };
 }
 
-type Target = Pick<ChannelDeliveryResult, 'id' | 'type'>;
+function unknownReceipt(target: DeliveryTarget): ChannelDeliveryResult {
+  return unsegmentedReceipt(target, 'unknown');
+}
 
-function notAttempted({ id, type }: Target): ChannelDeliveryResult {
+function notAttempted({ id, type }: DeliveryTarget): ChannelDeliveryResult {
   return {
     id, type, success: false, status: 'not_attempted', error: null,
     phase: 'validation', acceptedSegments: 0, totalSegments: null,
@@ -38,15 +53,37 @@ function outcome(receipts: ChannelDeliveryResult[]) {
     ? 'unconfirmed' as const : 'notAccepted' as const;
 }
 
-export function settleSubscription(recipients: readonly Target[], results: readonly ChannelDeliveryResult[] | null) {
-  const receipts = recipients.map(({ id, type }): ChannelDeliveryResult => {
-    const matches = (candidate: Target) => candidate.id === id && candidate.type === type;
-    const replies = results?.filter(matches);
-    // Lost IPC or ambiguous identity cannot prove that a send was skipped.
-    if (!replies || replies.length > 1 || recipients.filter(matches).length > 1) {
-      return normalizeDeliveryResult({ id, type, success: false });
+function matchReplies(recipients: readonly DeliveryTarget[], results: readonly ChannelReply[] | null) {
+  // An unseen original is not attempted only when the host returned a complete,
+  // well-formed list. Duplicates are ambiguous even when their statuses agree.
+  const replies = new Map<string, ChannelReply | null | undefined>();
+  const keys = recipients.map(channelKey);
+  for (const key of keys) replies.set(key, replies.has(key) ? null : undefined);
+  let incomplete = !Array.isArray(results);
+  if (Array.isArray(results)) {
+    for (const reply of results) {
+      const key = typeof reply?.id === 'string' && typeof reply.type === 'string' && channelKey(reply);
+      if (!key || !replies.has(key)) {
+        incomplete = true;
+        continue;
+      }
+      if (replies.get(key) !== undefined) {
+        // A duplicate can occupy a missing target's slot in the batch.
+        incomplete = true;
+        replies.set(key, null);
+        continue;
+      }
+      replies.set(key, reply);
     }
-    return replies[0] ?? notAttempted({ id, type });
+  }
+  return recipients.map((target, index) => {
+    const reply = replies.get(keys[index]);
+    if (reply === undefined && !incomplete) return notAttempted(target);
+    return receiptFor(target, reply ?? null);
   });
+}
+
+export function settleSubscription(recipients: readonly DeliveryTarget[], results: readonly ChannelReply[] | null) {
+  const receipts = matchReplies(recipients, results);
   return { receipts, outcome: outcome(receipts) };
 }

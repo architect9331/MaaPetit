@@ -2652,6 +2652,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png 0.18.0",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3066,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-account"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "chrono",
  "log",
@@ -3079,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-aggregator"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "axum",
  "chrono",
@@ -3095,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-app"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "axum",
  "chrono",
@@ -3119,7 +3121,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-assets"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "image",
  "sha2",
@@ -3127,28 +3129,31 @@ dependencies = [
 
 [[package]]
 name = "maapetit-config"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "indexmap 2.13.0",
  "log",
  "maapetit-credentials",
  "maapetit-storage",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
 name = "maapetit-core"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
  "flate2",
+ "image",
  "libc",
  "log",
  "maapetit-config",
@@ -3171,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-credentials"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "security-framework 3.5.1",
  "windows 0.61.3",
@@ -3180,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-daemon"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "chrono",
  "clap",
@@ -3201,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-hdr"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "libloading 0.8.9",
  "log",
@@ -3212,8 +3217,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-island"
+version = "2.7.1-maapetit.35"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "maapetit-maa"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3244,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-notification"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3265,7 +3280,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-platform"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "log",
  "winsafe",
@@ -3273,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-routes"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "maapetit-storage",
  "serde_json",
@@ -3281,14 +3296,14 @@ dependencies = [
 
 [[package]]
 name = "maapetit-storage"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "maapetit-telemetry"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "image",
  "log",
@@ -3296,12 +3311,14 @@ dependencies = [
  "maapetit-storage",
  "machine-uid",
  "reqwest 0.12.28",
+ "reqwest 0.13.4",
  "semver",
  "sentry",
  "serde",
  "serde_json",
  "sha2",
  "sysinfo",
+ "tempfile",
  "tokio",
  "winsafe",
  "zip",
@@ -3309,7 +3326,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-update"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "bytes",
  "flate2",
@@ -3333,7 +3350,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-web"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3528,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "mxu"
-version = "2.7.1-maapetit.34"
+version = "2.7.1-maapetit.35"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3542,6 +3559,7 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",
  "maapetit-platform",
@@ -8427,6 +8445,21 @@ checksum = "91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

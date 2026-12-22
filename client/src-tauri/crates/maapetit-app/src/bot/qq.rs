@@ -13,9 +13,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::auth;
 use super::channel::{
-    self, commands_enabled, send_qq_reply, target_still_valid, QqReply, ReplyTarget, Target,
+    self, commands_enabled, send_qq_reply, QqReply, ReplyTarget, Target,
 };
 use super::command::{self, CommandAction};
 use super::seen;
@@ -60,7 +59,7 @@ async fn run_reply_worker(
     mut rx: mpsc::Receiver<QqReplyJob>,
     config: Arc<AppConfigState>,
     target: Target,
-    mut token: String,
+    mut token: std::sync::Arc<str>,
 ) {
     let mut seq = 0u64;
     while let Some(job) = rx.recv().await {
@@ -70,7 +69,7 @@ async fn run_reply_worker(
             keyboard,
             label,
         } = job;
-        let check = || target_still_valid(&config, &target) && commands_enabled(&config);
+        let check = || matches!(channel::current_qq(&config, &target), Ok(Some(_)));
         match send_qq_reply(QqReply {
             token: &mut token,
             target: &target,
@@ -97,7 +96,7 @@ pub async fn run(
     on_stats: StatNotifier,
 ) {
     let mut last_key: Option<Target> = None;
-    let mut missing_noted = false;
+    let mut last_problem = None;
     let mut disabled_noted = false;
     loop {
         if !commands_enabled(&config) {
@@ -106,20 +105,23 @@ pub async fn run(
                 note("QQ command gateway paused (Bot command query switch is off)");
             }
             last_key = None;
-            missing_noted = false;
+            last_problem = None;
             tokio::time::sleep(CONFIG_CHECK_INTERVAL).await;
             continue;
         }
         disabled_noted = false;
         let target = match channel::first_qq_target(&config) {
-            Some(target) => {
-                missing_noted = false;
+            Ok(target) => {
+                last_problem = None;
                 target
             }
-            None => {
-                if !missing_noted {
-                    missing_noted = true;
-                    note("未找到已启用的 QQ 机器人渠道（需要在设置→通知里绑定）");
+            Err(problem) => {
+                if !commands_enabled(&config) {
+                    continue;
+                }
+                if last_problem != Some(problem) {
+                    last_problem = Some(problem);
+                    note(problem);
                 }
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 continue;
@@ -150,8 +152,10 @@ async fn run_gateway(
     on_start: &StartNotifier,
     on_stats: &StatNotifier,
 ) -> Result<(), String> {
+    let _connection = crate::qq_botkey::GatewayLease::acquire(&target.app_id)
+        .ok_or("QQ 网关正在配对，稍后重试")?;
     let token = channel::token_for(target).await?;
-    let gateway = qq_command_api::qq_gateway_url(&target.app_id, &token).await?;
+    let gateway = qq_command_api::qq_gateway_url(&token).await?;
 
     let mut request = gateway
         .as_str()
@@ -162,17 +166,28 @@ async fn run_gateway(
         HeaderValue::from_str(&format!("QQBot {token}"))
             .map_err(|_| "无效的 QQ Authorization 头".to_string())?,
     );
-    let (ws, _) = tokio_tungstenite::connect_async(request)
-        .await
-        .map_err(|_| "连接 QQ 网关失败".to_string())?;
+    let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
+    config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let connect = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(request));
+    tokio::pin!(connect);
+    let (ws, _) = loop {
+        tokio::select! {
+            result = &mut connect => break result
+                .map_err(|_| "连接 QQ 网关超时")?
+                .map_err(|_| "连接 QQ 网关失败")?,
+            _ = config_tick.tick() => {
+                if channel::current_qq(config, target)?.is_none() {
+                    return Ok(());
+                }
+            }
+        }
+    };
     let (mut write, mut read) = ws.split();
     note("connected");
 
     let mut heartbeat_interval = Duration::from_secs(30);
     let heartbeat = tokio::time::sleep(heartbeat_interval);
     tokio::pin!(heartbeat);
-    let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
-    config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_seq: Option<i64> = None;
     let (reply_tx, reply_rx) = mpsc::channel(QQ_REPLY_QUEUE_CAPACITY);
     let _worker = ReplyWorkerGuard(tokio::spawn(run_reply_worker(
@@ -197,6 +212,9 @@ async fn run_gateway(
                                 }
                                 let interval = heartbeat_interval;
                                 heartbeat.as_mut().reset(tokio::time::Instant::now() + interval);
+                                if channel::current_qq(config, target)?.is_none() {
+                                    return Ok(());
+                                }
                                 let identify = json!({
                                     "op": 2,
                                     "d": {
@@ -217,9 +235,9 @@ async fn run_gateway(
                                     continue;
                                 }
                                 // 换绑/删除渠道后旧连接在心跳前也可能收到消息，先确认身份仍有效
-                                if !target_still_valid(config, target) {
-                                    return Err("QQ 机器人绑定已变更，重连".into());
-                                }
+                                let Some(authorized) = channel::current_qq(config, target)? else {
+                                    return Ok(());
+                                };
                                 let event = &payload["d"];
                                 let content = event["content"].as_str().unwrap_or("");
                                 let author = event["author"]["user_openid"].as_str()
@@ -239,11 +257,9 @@ async fn run_gateway(
                                     continue;
                                 }
                                 note(&format!("received command: {}", command::command_kind(content)));
-                                if !commands_enabled(config) {
-                                    note("Bot command switch disabled; disconnecting QQ gateway");
-                                    return Ok(());
-                                }
-                                match command::plan(content, config, maa_state) {
+                                let reply_target = ReplyTarget::from_qq(&authorized, msg_id);
+                                let authorize = || channel::control_permission(config, &reply_target);
+                                match command::plan(content, config, maa_state, authorize) {
                                     CommandAction::Reply { text, keyboard } => {
                                         let keyboard = keyboard.then(|| command::keyboard(config));
                                         enqueue_reply(&reply_tx, QqReplyJob {
@@ -254,11 +270,10 @@ async fn run_gateway(
                                         });
                                     }
                                     CommandAction::Start { id, name } => {
-                                        let auth_epoch = auth::current_epoch(config);
                                         let reply = start::queue_start(
                                             Arc::clone(config),
                                             Arc::clone(maa_state),
-                                            ReplyTarget::from_qq(target, msg_id, auth_epoch),
+                                            reply_target,
                                             &id,
                                             &name,
                                             on_start,
@@ -271,11 +286,10 @@ async fn run_gateway(
                                         });
                                     }
                                     CommandAction::Stats(kind) => {
-                                        let auth_epoch = auth::current_epoch(config);
                                         stats::request_stats(
                                             Arc::clone(config),
                                             kind.as_str(),
-                                            ReplyTarget::from_qq(target, msg_id, auth_epoch),
+                                            reply_target,
                                             on_stats,
                                         ).await;
                                     }
@@ -290,7 +304,7 @@ async fn run_gateway(
                             }
                             Some(7) => return Err("QQ 网关要求重连".into()),
                             Some(9) => {
-                                qq_command_api::qq_invalidate_token(&target.app_id, &token);
+                                qq_command_api::qq_invalidate_token(&token);
                                 return Err("QQ 网关会话无效".into());
                             }
                             _ => {}
@@ -304,27 +318,17 @@ async fn run_gateway(
                 }
             }
             _ = config_tick.tick() => {
-                if !commands_enabled(config) {
-                    note("Bot command switch disabled; disconnecting QQ gateway");
+                if channel::current_qq(config, target)?.is_none() {
                     return Ok(());
-                }
-                if channel::first_qq_target(config).as_ref() != Some(target) {
-                    return Err("QQ 机器人配置已变更，重连".into());
                 }
             }
             _ = &mut heartbeat => {
-                if !commands_enabled(config) {
-                    note("Bot command switch disabled; disconnecting QQ gateway");
+                if channel::current_qq(config, target)?.is_none() {
                     return Ok(());
                 }
                 let heartbeat_payload = json!({"op": 1, "d": last_seq});
                 if write.send(Message::Text(heartbeat_payload.to_string())).await.is_err() {
                     return Err("QQ 网关心跳失败".into());
-                }
-                // 配置变了（换机器人 / 改开关）就重连
-                let changed = channel::first_qq_target(config).as_ref() != Some(target);
-                if changed {
-                    return Err("QQ 机器人配置已变更，重连".into());
                 }
                 let interval = heartbeat_interval;
                 heartbeat.as_mut().reset(tokio::time::Instant::now() + interval);

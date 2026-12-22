@@ -1,4 +1,5 @@
 import { uiLanguage } from '@/i18n';
+import { runSession } from './harvestSnapshot';
 import {
   calcCatchesPerHour,
   calculateCatchRatePct,
@@ -341,7 +342,7 @@ export function findLatestSession(
   for (const [day, doc] of Object.entries(daysMap)) {
     for (const session of doc.sessions ?? []) {
       const ts =
-        Date.parse(session.updated_at || session.ended_at || session.started_at || '') ||
+        Date.parse(session.started_at || session.updated_at || session.ended_at || '') ||
         Date.parse(`${day}T00:00:00`) ||
         0;
       if (session.status === 'running') {
@@ -564,6 +565,7 @@ export function buildFishRanking(
 
 export function buildFishingScopeSnapshot(params: {
   scope: FishingTimeScope;
+  runId?: string;
   daysMap: Record<string, FishingDayDoc>;
   totals?: FishingStatsResponse['stats']['totals'];
   todayKey: string;
@@ -574,7 +576,8 @@ export function buildFishingScopeSnapshot(params: {
 }): FishingScopeSnapshot {
   const { scope, daysMap, totals, todayKey, monthKey, knownRarity, fishFilter, profitSettings } = params;
   const allDayKeys = Object.keys(daysMap).sort();
-  const latest = findLatestSession(daysMap);
+  const owned = params.runId && runSession(daysMap[todayKey]?.sessions, params.runId);
+  const latest = params.runId ? (owned ? { session: owned, day: todayKey } : null) : findLatestSession(daysMap);
   const isFiltered = fishFilter !== 'all';
 
   let dayKeys: string[] = [];

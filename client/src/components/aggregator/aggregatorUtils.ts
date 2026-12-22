@@ -1,3 +1,4 @@
+import { fillShopCatalogTags } from './shopCatalogFallback';
 import {
   CROP_PRICE_RANGES,
   aggregatorWindowKey,
@@ -131,6 +132,8 @@ const VIEW_MODE_STORAGE_KEY = 'maapetit.aggregator.viewMode';
 /** Only local translations reach the UI; upstream messages may contain internal data. */
 export function getAggregatorErrorKey(error: unknown): string {
   const keys: Record<string, string> = {
+    PUBLICATION_ACCEPTED: 'aggregator.publicationAccepted',
+    PUBLICATION_STORE: 'aggregator.publicationUnavailable',
     INVALID_REQUEST: 'aggregator.errors.invalidRequest',
     MUTATION_REJECTED: 'aggregator.errors.rejected',
     RATE_LIMITED: 'aggregator.errors.rateLimited',
@@ -431,7 +434,10 @@ export function buildAggregatorPageView(
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
   const rawItems = response?.data.items ?? [];
-  const baseItems = filterClientItems(channel, rawItems, {
+  // The CN shop supplies shopFilters even when no tag is selected. Enrich before
+  // keyword matching so cards, facets, filtered totals and pagination agree.
+  const viewItems = channel === 'shop' && options.shopFilters ? rawItems.map(fillShopCatalogTags) : rawItems;
+  const baseItems = filterClientItems(channel, viewItems, {
     search: options.search,
     hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,

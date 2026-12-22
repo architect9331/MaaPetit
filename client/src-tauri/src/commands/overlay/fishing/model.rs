@@ -1,6 +1,6 @@
 //! Only this module owns the state lock. Native calls and event delivery run outside it.
 use super::super::{
-    build_layout_event, compute_anchor_position, rects_overlap, sanitize_scale, OrbAlign,
+    build_layout_event, compute_anchor_position, rects_overlap, sanitize_scale,
     OverlayAnchor, OverlayGeometryState, OverlayLayoutEvent, OverlaySizeLimits, ScreenRect,
 };
 use super::super::{compute_custom_drag_offset, Measurement, ResolvedOverlayGeometry};
@@ -69,6 +69,7 @@ struct OverlayState {
     options: FishingOverlayOptions,
     geometry: OverlayGeometryState,
     drag_session: Option<ActiveDragSession>,
+    drag_seq: u64,
     shutdown: bool,
     lifecycle_gen: u64,
     last_sync_session: u64,
@@ -119,6 +120,7 @@ impl Default for OverlayState {
                 default_header_height(),
             ),
             drag_session: None,
+            drag_seq: 0,
             shutdown: false,
             lifecycle_gen: 0,
             last_sync_session: 0,
@@ -312,7 +314,7 @@ fn decide_drag_finish(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compute_fishing_anchor_position(
+pub(in crate::commands::overlay) fn compute_fishing_anchor_position(
     anchor: ScreenRect,
     width_px: i32,
     height_px: i32,
@@ -426,6 +428,12 @@ impl CoordinatorGuard {
     ) -> Plan<'static> {
         let (lock, _) = state_pair();
         let mut st = lock_unpoisoned(lock);
+        // Recheck under the same lock as planning. A config change between
+        // the native tick and this plan must never create an island WebView.
+        #[cfg(windows)]
+        if let Some(action) = st.native_island_step(window_exists) {
+            return Plan { state: lock, action };
+        }
         Plan {
             state: lock,
             action: st.plan_reconcile_step(
@@ -466,9 +474,7 @@ pub(super) struct Poll {
     pub can_poll_cursor: bool,
     pub dragging: bool,
     pub locked: bool,
-    pub is_dynamic_island: bool,
     pub island_telemetry_active: bool,
-    pub island_orb_hit: Option<(i32, i32, OrbAlign)>,
     pub header_px: i32,
     pub cursor_dirty: bool,
     pub wait_duration: Duration,
@@ -498,6 +504,21 @@ impl OverlayState {
             self.coordinator_owner_id = Some(id);
             Some(id)
         }
+    }
+
+    #[cfg(windows)]
+    fn native_island_step(&mut self, window_exists: bool) -> Option<ReconcileAction> {
+        if self.shutdown || !self.options.enabled || self.options.ui_mode != "dynamic-island" {
+            return None;
+        }
+        // Consume the wakeup even when no snapshot is visible. Otherwise
+        // harvest standby will spin without ever waiting for the next change.
+        self.wakeup_requested = false;
+        if !window_exists {
+            self.destroying_since = None;
+            self.window_is_hidden = true;
+        }
+        Some(if window_exists { Destroy } else { NoAction })
     }
 
     fn harvest_standby(&self, window_exists: bool) -> bool {
@@ -554,35 +575,11 @@ impl OverlayState {
         // Resident catches must be able to wake a hidden island without creating a WebView.
         let island_telemetry_active = is_dynamic_island
             && (visible_now || (self.options.enabled && self.options.watch_harvest));
-        let island_orb_hit = if is_dynamic_island
-            && self.geometry.has_measured_size
-            && self.geometry.resolved.css_width <= 170.0
-            && self.geometry.resolved.css_height <= 50.0
-        {
-            let align = if self.options.preview && self.preview_custom_pos.is_some() {
-                OrbAlign::Center
-            } else {
-                match self.options.position.as_str() {
-                    "top-left" | "bottom-left" => OrbAlign::Left,
-                    "top-right" | "bottom-right" => OrbAlign::Right,
-                    _ => OrbAlign::Center,
-                }
-            };
-            let orb_px = (48.0 * self.geometry.resolved.fit_scale * self.geometry.resolved.pixel_ratio)
-                .ceil()
-                .max(1.0) as i32;
-            Some((orb_px, self.geometry.width_px(), align))
-        } else {
-            None
-        };
-
         Poll {
             can_poll_cursor: visible_now,
             dragging: self.drag_session.is_some(),
             locked: self.options.click_through_locked,
-            is_dynamic_island,
             island_telemetry_active,
-            island_orb_hit,
             header_px: self.geometry.header_height_px(),
             cursor_dirty: dirty_cursor,
             wait_duration: wait,
@@ -677,6 +674,7 @@ impl OverlayState {
             return false;
         }
         if let Some(kind) = classify_drag_start(&self.options, anchor_state) {
+            self.drag_seq = self.drag_seq.wrapping_add(1);
             self.drag_session = Some(ActiveDragSession {
                 kind,
                 generation: self.lifecycle_gen,
@@ -689,17 +687,28 @@ impl OverlayState {
             false
         }
     }
-    fn cancel_drag(&mut self) {
+    fn drag_id(&self) -> Option<u64> {
+        self.drag_session.map(|_| self.drag_seq)
+    }
+    fn cancel_drag(&mut self, id: u64) {
+        if self.drag_id() != Some(id) {
+            return;
+        }
         self.drag_session = None;
         self.cursor_sync_dirty = true;
         self.wakeup_requested = true;
     }
     fn finish_drag(
         &mut self,
+        id: u64,
         anchor_state: OverlayAnchor,
         scale: f64,
         (origin_x, origin_y): (i32, i32),
     ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
+        // Waiting for the native move loop can outlive a drag on the same window.
+        if self.drag_id() != Some(id) {
+            return (None, None);
+        }
         let anchor = anchor_state.rect();
 
         let session = self.drag_session.take();
@@ -1266,6 +1275,89 @@ pub(super) fn sync(options: FishingOverlayOptions) -> Option<bool> {
     cvar.notify_one();
     Some(need)
 }
+#[cfg(windows)]
+#[derive(Default)]
+pub(in crate::commands::overlay) struct NativeRequest {
+    pub(in crate::commands::overlay) changed: bool,
+    cached: Option<(u64, FishingOverlayOptions)>,
+}
+
+#[cfg(windows)]
+pub(in crate::commands::overlay) fn wake_harvest() {
+    let (lock,cv)=state_pair();
+    let _guard=lock_unpoisoned(lock);
+    cv.notify_one();
+}
+
+#[cfg(windows)]
+impl NativeRequest {
+    pub(super) fn wait_for_harvest(&self) {
+        let (lock,cv)=state_pair();
+        let state=lock_unpoisoned(lock);
+        // The producer releases the queue before locking state. Rechecking
+        // both under this lock closes the drain-to-wait race.
+        if !state.shutdown && self.cached.as_ref().is_some_and(|(rev,_)|*rev==state.options_revision)
+            && !state.options.visible && state.options.watch_harvest
+            && !super::super::island::resident::Resident::queued() {
+            drop(cv.wait(state).unwrap_or_else(|e|e.into_inner()));
+        }
+    }
+
+    pub(in crate::commands::overlay) fn current(&mut self) -> Option<(&FishingOverlayOptions, bool)> {
+        self.read(&lock_unpoisoned(&state_pair().0))?;
+        Some((&self.cached.as_ref()?.1, self.changed))
+    }
+
+    fn read(&mut self, st: &OverlayState) -> Option<&FishingOverlayOptions> {
+        let o = &st.options;
+        if st.shutdown || !o.enabled || (!o.visible && !o.watch_harvest) || o.ui_mode != "dynamic-island" {
+            self.cached = None;
+            return None;
+        }
+        // Drag and measurement can change geometry between configuration revisions.
+        self.changed = false;
+        if self.cached.as_ref().is_none_or(|(rev, old)| {
+            *rev != st.options_revision || old.position != o.position
+                || old.custom_x != o.custom_x || old.custom_y != o.custom_y
+                || old.desktop_custom_x != o.desktop_custom_x
+                || old.desktop_custom_y != o.desktop_custom_y
+                || old.header_height != o.header_height
+        }) {
+            self.changed = true;
+            self.cached = Some((st.options_revision, o.clone()));
+        }
+        self.cached.as_ref().map(|(_, options)| options)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn native_request_tracks_drag_revision_and_shutdown() {
+    let mut st = OverlayState::default();
+    st.options.enabled = true;
+    st.options.visible = true;
+    st.options.ui_mode = "dynamic-island".into();
+    st.options.preview = true;
+    st.wakeup_requested = true;
+    assert!(matches!(st.native_island_step(true), Some(Destroy)));
+    st.options.visible = false;
+    st.options.watch_harvest = true;
+    st.wakeup_requested = true;
+    assert!(matches!(st.native_island_step(false), Some(NoAction)));
+    assert!(st.harvest_standby(false));
+    st.options.visible = true;
+    let mut cache = NativeRequest::default();
+    assert!(cache.read(&st).is_some());
+    st.options.desktop_custom_x = Some(-500.);
+    assert_eq!(cache.read(&st).unwrap().desktop_custom_x, Some(-500.));
+    st.options_revision += 1;
+    st.options.native_summary = Some(serde_json::json!({"scene":"shore"}));
+    assert_eq!(cache.read(&st).unwrap().native_summary, st.options.native_summary);
+    st.shutdown = true;
+    assert!(cache.read(&st).is_none());
+    assert!(cache.cached.is_none());
+}
+
 pub(super) fn snapshot() -> FishingOverlayOptions {
     let (lock, _) = state_pair();
     let st = lock_unpoisoned(lock);
@@ -1283,15 +1375,19 @@ pub(super) fn measure(measurement: Measurement) -> (ResolvedOverlayGeometry, boo
 pub(super) fn begin_drag(anchor_state: OverlayAnchor) -> bool {
     update(|st| st.begin_drag(anchor_state))
 }
-pub(super) fn cancel_drag() {
-    update(|st| st.cancel_drag())
+pub(super) fn drag_id() -> Option<u64> {
+    lock_unpoisoned(&state_pair().0).drag_id()
+}
+pub(super) fn cancel_drag(id: u64) {
+    update(|st| st.cancel_drag(id))
 }
 pub(super) fn finish_drag(
+    id: u64,
     anchor_state: OverlayAnchor,
     scale: f64,
     (origin_x, origin_y): (i32, i32),
 ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
-    update(|st| st.finish_drag(anchor_state, scale, (origin_x, origin_y)))
+    update(|st| st.finish_drag(id, anchor_state, scale, (origin_x, origin_y)))
 }
 pub(super) fn may_focus_game() -> bool {
     lock_unpoisoned(&state_pair().0).may_focus_game()
@@ -1379,13 +1475,15 @@ impl Plan<'_> {
     /// Commit native success before broadcasting. A callback may invalidate the window during either emit.
     pub(super) fn complete(
         self,
+        visibility_changed: impl FnOnce(bool),
         send_layout: impl FnOnce(&OverlayLayoutEvent) -> bool,
         send_config: impl FnOnce(&FishingOverlayOptions) -> bool,
     ) {
         let lock = self.state;
-        let (generation, layout, config) = {
+        let (generation, layout, config, visibility) = {
             let mut state = lock_unpoisoned(lock);
-            match self.action {
+            let was_hidden = state.window_is_hidden;
+            let (generation, layout, config) = match self.action {
                 Hide {
                     generation,
                     due_to_game_state,
@@ -1416,8 +1514,14 @@ impl Plan<'_> {
                     ),
                 ),
                 _ => return,
-            }
+            };
+            let changed = (was_hidden != state.window_is_hidden).then_some(!state.window_is_hidden);
+            (generation, layout, config, changed)
         };
+        // Do not trace a layout/config retry as a second native show or hide.
+        if let Some(visible) = visibility {
+            visibility_changed(visible);
+        }
         if let Some(event) = layout {
             if send_layout(&event) {
                 let mut state = lock_unpoisoned(lock);

@@ -24,11 +24,15 @@
 | Mode | Command | Exposed Tools | Config Mutation |
 | --- | --- | --- | --- |
 | Read-only (default) | `./python/python.exe -m maapetit.mcp` (`./python/bin/python3` on Linux) | 5 read tools (`READ_TOOLS`) | Blocked (`WRITE_TOOLS` omitted from `tools/list` and rejected by `writable_config()`) |
-| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Allowed only when the client (`MaaPetit.exe` on Windows, `MaaPetit`/`mxu` on Linux) is not running and `config/mxu-MaaPetit.json` already exists |
+| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` (`./python/bin/python3` on Linux) | 5 read tools + 7 write tools (12 total) | Requires an existing `config/mxu-MaaPetit.json`, a closed desktop client and exclusive access to the data directory's writer lock |
 
 ## Tool Reference (All 12 Tools)
 
 All successful `tools/call` responses serialize their payload as pretty-printed UTF-8 JSON inside `content[0].text` with `isError: false`. Domain validation failures (`ToolError`), missing required keys (`KeyError`), or file errors (`OSError`, `ValueError`) return human-readable explanation text in `content[0].text` with `isError: true`.
+
+Every top-level key in `params.arguments` must appear in the tool's `inputSchema.properties`. An unknown key, even with a `null` value, returns `isError: true` before the tool runs. The server leaves the configuration unchanged and creates no backup. For example, use `mode: "append"` to append a preset. The server rejects a misspelled `mod` key. Declared optional arguments still accept `null` to use their defaults.
+
+If the local configuration contains a field of the wrong type, such as `null` for `settings` or an object for a page's `tasks` array, tools that read the file return `isError: true` and identify the affected field. The server leaves the file unchanged and creates no backup. You can still call tools such as `list_tasks` that do not need the file and retry in the same session after correcting it.
 
 ### Read Tools (Always Available)
 
@@ -39,12 +43,13 @@ Call first before inspecting or modifying tasks.
 - **Arguments**: `{}` (no properties)
 - **Returns**:
   - `version` (`string`): project version from `interface.json`.
-  - `app_running` (`boolean`): `true` if the client (`MaaPetit.exe` on Windows or `MaaPetit`/`mxu` on Linux) is running, or if detection fails / platform is unsupported.
+  - `app_running` (`boolean`) is `true` if the desktop client is running, the current configuration's writer lock is busy, or detection fails. A status check neither creates a lock file nor reserves a later write.
   - `config_exists` (`boolean`): whether `config/mxu-MaaPetit.json` exists.
   - `write_enabled` (`boolean`): whether `--allow-write` was passed on startup.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
   - `first_run_notice_confirmed` (`boolean`): `bool(config["settings"]["setupVersion"])`.
-  - `pages` (`array`): `[{"name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}]`.
+  - `pages` (`array`) lists each page in configuration order as `{"id": "<instance ID>", "name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}`. When pages share a name, confirm the intended page and pass its `id` as `page`. Tools reject reads and writes if a value matches more than one page by name or ID.
+    - `enabled` reflects the page's selected controller. A missing or empty controller name selects the first controller in the manifest. A boolean in `enabledByController` for that controller takes precedence over the task's `enabled` flag. The same rule applies to task summaries returned by `remove_task`, `reorder_tasks` and `apply_preset`.
   - `requirements` (`string[]`): four pre-flight checks to confirm with the user (`16:9` windowed display, matching Administrator elevation, game keybinds in settings, and unlocked in-game menus).
 
 #### 2. `list_tasks`
@@ -75,9 +80,13 @@ Lists all user-visible task presets declared in `interface.json` (including impo
 
 Returns the recursive option tree (including child options nested under `cases[].option`) for one visible task, plus current saved values when `page` is supplied.
 
+If a task name matches several entries on a page, `get_task_options`, `set_task_enabled` and `set_task_option` report the matching IDs and positions. Confirm which copy to use, keep `page` and `task`, and pass `task_id` or `index`. Count from zero in the visible queue returned by `get_setup_status`. Hidden tasks do not count. All supplied selectors must match the same task. A failed match leaves the configuration and backups untouched.
+
 - **Arguments**:
   - `task` (`string`, **required**): task name from `list_tasks`.
-  - `page` (`string`, optional): config page `name` or `id` from `get_setup_status`.
+  - `page` (`string`) accepts a page name or ID. It is required only when using `task_id` or `index`.
+  - `task_id` (`string`, optional) identifies the saved task by ID.
+  - `index` (`integer`, optional) selects its zero-based position in the visible queue.
 - **Returns**:
   - `options` (`array`): each item includes `key`, `type` (`select`, `switch`, `checkbox`, `input`, or `hotkey`), `label`, `description`, plus `cases` and `default` (for `select`/`checkbox`), `default` (for `switch`), or `fields` (`name`, `label`, `default`, `format`, and `"password": true` for secret inputs).
   - `current` (`object`, present when `page` is passed): saved `optionValues` entries for this task on that page, with `encryptedValues` stripped, configured secret fields masked as `"[REDACTED]"` in `values`, and a `configuredSecrets` boolean map attached.
@@ -107,6 +116,7 @@ Enables or disables an existing task entry on a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): `taskName` already present on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `enabled` (`boolean`, **required**): `true` or `false` (non-booleans raise `ToolError`).
 - **Returns**: `{"task": "<task>", "enabled": true|false, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
@@ -176,12 +186,16 @@ Updates one option value on a task within a configuration page.
 - **Arguments**:
   - `page` (`string`, **required**): page `name` or `id`.
   - `task` (`string`, **required**): task name on `page`.
+  - `task_id` (`string`) or `index` (zero-based `integer`) selects a visible task. Include at least one for duplicate names. All selectors must agree.
   - `option` (`string`, **required**): option key belonging to `task` (including nested `cases[].option` keys).
   - `value` (`boolean | string | string[] | object`, **required**): plain JSON value converted by `checked_value()`:
     - `switch`: `true` or `false` -> stored as `{"type": "switch", "value": bool}`.
     - `select`: valid `case["name"]` string -> stored as `{"type": "select", "caseName": str}`.
     - `checkbox`: array of valid `case["name"]` strings -> stored as `{"type": "checkbox", "caseNames": [...]}`.
-    - `input` / `hotkey`: `{field_name: string}` object verified against each field's `verify` regex and merged over field defaults -> stored as `{"type": "input"|"hotkey", "values": {...}}`. Secret fields marked `"password": true` cannot be written or cleared via MCP (the tool returns an error directing the user to set them in the desktop client); updating sibling non-secret fields automatically preserves existing `encryptedValues` on disk and returns a redacted `stored` view.
+    - `input` / `hotkey` takes a `{field_name: string}` object. The server checks field names and `verify` patterns. Omitted non-secret fields revert to their defaults. Only the desktop client can set or clear fields marked `"password": true`. Both write modes preserve `encryptedValues` on disk and redact secrets in `stored`.
+  - `merge` (optional boolean, default `false`) can be `true` only for `input` and `hotkey`. First check that `tools/list` includes `merge` in this tool's `inputSchema.properties`. Older servers may ignore the argument.
+    - Supply at least one field. Omitted fields keep their saved strings for the same option type and otherwise use their defaults. An explicit empty string clears a field if validation and the group's `min_filled` rule allow it. Correct any invalid non-empty saved values in the same call.
+    - To change the catch target in `CoastalFishing_CustomStopLimits` and keep the saved time limit, pass `"value": {"target_catches": "50"}, "merge": true`.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 #### 12. `set_game_keys`
@@ -189,19 +203,22 @@ Updates one option value on a task within a configuration page.
 Updates global game keybind options in `config["globalOptionValues"]`.
 
 - **Arguments**:
-  - `option` (`string`, **required**): must be a key in `interface["global_options"]` starting with `"GameKey"` (currently `"GameKey_Skip"`).
-  - `value` (any) or `values` (`object`): plain value validated by `checked_value()` (`"f"`, `"space"`, or `"mouse_left"` for `GameKey_Skip`).
+  - `option` (`string`, **required**) must be a global option starting with `GameKey`. The current keys are `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, and `GameKey_Interact`.
+  - Provide exactly one of `value` and `values`. A `null` argument counts as omitted. All current keys use `select`, so pass the case name in `value`, for example `{"option":"GameKey_Map","value":"g"}`. For `input` and `hotkey`, pass a field object in either `value` or `values`.
+  - `merge` (optional boolean, default `false`) follows the same rules as `set_task_option`. Passing `true` for a `select` option such as `GameKey_Skip` returns an error.
 - **Returns**: `{"option": "<option>", "stored": {...}, "backup": "config/ai-backups/mxu-MaaPetit-...json"}`
 
 ## Write Safeguards & Atomic Backups
 
+If a legacy configuration still contains password inputs in ordinary values, MCP stops before writing a backup. Open and save the configuration on the desktop, close the client, then retry.
+
 `writable_config()` and `save_config()` enforce four sequential guards on every write call:
 
 1. **Permission gate**: `ALLOW_WRITE` must be `True` (`--allow-write` CLI flag). Otherwise the tool aborts and instructs the user to enable write access under `Settings -> AI Assistant`.
-2. **Process lock check**: `running()` executes `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` (requiring exit code 0) on Windows and inspects `/proc` for `MaaPetit` / `mxu` on Linux. Because the desktop client holds configuration in memory and flushes on exit, any running client instance (or any unsupported platform / detection error where state cannot be proven stopped) blocks writes immediately.
+2. **Exclusive access**. MCP checks for a desktop client using `tasklist` on Windows, `/proc` on Linux or `ps` on macOS. Before loading the configuration for a change, MCP also tries to hold the current data directory's `config/host.lock` through backup and atomic replacement. If the desktop client, headless service (`maapetitd`) or another writer holds the lock, the write fails immediately. Detection or locking errors also block writes. Read tools remain available. The lock file may remain after exit and does not need to be deleted.
 3. **Initialized config check**: `config/mxu-MaaPetit.json` must already exist from at least one normal app launch so first-run defaults and instance IDs are intact.
 4. **Rolling backup + atomic replace**:
-   - Copies the exact bytes of `config/mxu-MaaPetit.json` to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`.
-   - Prunes older `mxu-MaaPetit-*.json` files in `config/ai-backups/` so at most `MAX_BACKUPS = 20` snapshots are retained.
-   - Writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/` and commits via `os.replace(temp, CONFIG)`, cleaning up the temp file on any exception.
+   - After the backup privacy checks, MCP writes the updated JSON (`indent=2`, `ensure_ascii=False`, UTF-8) to a temporary `.mxu-ai-*.json` file in `config/`. It then creates a snapshot of `config/mxu-MaaPetit.json` at `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-<6-hex>.json`. If that name already exists, the save fails.
+   - MCP replaces the configuration with `os.replace(temp, CONFIG)`. If writing or replacing fails, MCP preserves the original configuration and all prior backups and tries to remove only the newly created files.
+   - After a successful replacement, MCP keeps the current snapshot and the 19 most recently modified `mxu-MaaPetit-*.json` backups, breaking ties by filename. If an old backup cannot be removed, the save still succeeds. The count may exceed `MAX_BACKUPS = 20` until MCP retries cleanup on the next successful save.
    - Formats the returned `backup` path relative to `ROOT` when possible, falling back to `DATA_DIR`-relative or full path when `MAAPETIT_DATA_DIR` / macOS `.app` stores data outside `ROOT`.

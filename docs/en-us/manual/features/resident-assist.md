@@ -18,14 +18,14 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 | **Auto-Pickup** | Exploration & Interaction | Disabled | Presses the Interact key on enabled `[F]` prompts for drops, weeds, shells, dew, flowers, or mature crops without talking to Neighbors or triggering furniture |
 | **Auto-Jump** | Exploration & Interaction | Disabled | Presses `Space` when the yellow jump indicator appears on the right near low obstacles or bushes |
 | **Auto-Sprint** | Exploration & Interaction | Disabled | While you hold a movement key with the game in the foreground, presses Shift when the bottom-right running icon shows the normal state |
-| **Auto-Eat Food** | Exploration & Interaction | Disabled | Presses `Z` when bottom-right stamina reaches `0` (or the no-stamina tool toast appears) and quick-slot food is equipped. Skips when blocked or during a fish bite. If yellow grass or blurred edges obscure the digit, the helper checks two frames to confirm a standalone zero. If the game rejects the key with the Chinese UI-unavailable message, the helper retries once when controls are available |
+| **Auto-Eat Food** | Exploration & Interaction | Disabled | Presses `Z` when bottom-right Strength reaches `0` (or the no-Strength tool toast appears) and quick-slot food is equipped. Skips when blocked or during a fish bite. If yellow grass or blurred edges obscure the digit, the helper checks two frames to confirm a standalone zero. If the game rejects the key with the Chinese UI-unavailable message, the helper retries once when controls are available |
 | **Auto-Reel Fishing** | Gathering & Activities | Disabled | Watches for the bite icon after you cast manually, holds Left Mouse Button to reel with high-duty red-line anti-snap control, logs catches (including Radiant fish) to the Fishing Report, and releases once landed |
 | **Auto-Clamming** | Gathering & Activities | Disabled | Left-clicks automatically when holding Clamming Tongs and the yellow capture icon pops up |
 | **Auto-Bug Catching** | Gathering & Activities | Disabled | Left-clicks automatically when holding a Bug Net and the yellow butterfly capture icon pops up |
 | **Auto-Rhythm Challenge** | Gathering & Activities | Disabled | Recognizes host moves during the Galactic Bazaar *Alai Stage Rhythm Challenge* and replays `A` / `W` / `D` on beat (including rapid bursts and same-key repeats). **Audio recognition** is on by default and listens to the game sound, so keep the game unmuted; you can switch to visual recognition (see below) |
 | **Cooking Assist** | Gathering & Activities | Disabled | Activates only after starting cooking at a stove: presses `Esc` in stage 1 to skip the cutscene, rapidly clears stage 2 dish/mastery screens (including Great Success and Failed), and clicks a safe bottom blank area with cursor restoration on stage 3 *Item Obtained* so `Esc` never exits the stove menu |
-| **Footprints Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Loomi Footprints manually, flips through and claims completed *Permanent* milestones and *Daily* lap rewards, then leaves the page open |
-| **Encyclopedia Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Encyclopedia manually, switches tabs marked with orange gift badges and claims completed rewards and milestones, then leaves the page open |
+| **Footprints Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Loomix Footprints manually, flips through and claims completed *Permanent* milestones and *Daily* lap rewards, then leaves the page open |
+| **Auto-Claim Omnidex Rewards** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Omnidex manually, switches tabs marked with orange gift badges and claims completed rewards and milestones, then leaves the page open |
 
 ## Auto-Dialogue Choice Protection
 
@@ -54,7 +54,7 @@ Open **Settings → Runtime & Hotkeys -> Auto-Pickup Filter** to control exactly
 
 ## Safe Auto-Eat Pre-Check
 
-When **Auto-Eat Food** triggers at `0` stamina, MaaPetit first checks that no map, dialogue bubble, or modal popup is covering the HUD and never interrupts an active fishing bite or reeling cycle. If an overlay is open, it skips pressing `Z` without entering a long cooldown and retries cleanly once you return to the main screen.
+When **Auto-Eat Food** triggers at `0` Strength, MaaPetit first checks that no map, dialogue bubble, or modal popup is covering the HUD and never interrupts an active fishing bite or reeling cycle. If an overlay is open, it skips pressing `Z` without entering a long cooldown and retries cleanly once you return to the main screen.
 
 ## Rhythm Challenge Audio Recognition
 
@@ -62,5 +62,5 @@ When **Auto-Eat Food** triggers at `0` stamina, MaaPetit first checks that no ma
 
 - **Keep the game audible**: Audio recognition needs the game's sound effects. Do not mute the game. When the default playback device is recorded, also do not mute that device or route the game to another output device.
 - **Start Resident Assist before the song**: Before each song, a song card ("本场曲目") shows in the middle of the screen. Once Resident Assist reads it, the whole song aligns to that song's charts only, so the opening rounds follow the chart too. When Resident Assist starts mid-song or misses the card, all charts are considered, and the first round or two may be skipped or less accurate.
-- **Switch to visual recognition**: Turn off **Audio recognition** on the **Auto-Rhythm Challenge** card in **Resident Assist Manager**, or under **Settings → Runtime & Hotkeys → Auto-Rhythm Challenge**. Visual recognition compares host poses frame by frame, suppresses idle-sway false positives and works while muted, but it may be less accurate.
+- **Switch to visual recognition**: Turn off **Audio recognition** on the **Auto-Rhythm Challenge** card in **Resident Assist Manager**, or under **Settings → Runtime & Hotkeys → Auto-Rhythm Challenge**. Visual recognition compares host poses frame by frame, suppresses idle-sway false positives and works while muted; it also reads the song card and aligns to the charts, but its key timing depends on screen capture, so it may be slightly less accurate than audio recognition.
 - **Automatic fallback**: If audio capture cannot start (for example, no playback device is available), or records no game sound before the challenge (for example, the game is muted), that Rhythm Challenge runs on visual recognition and the log explains why.

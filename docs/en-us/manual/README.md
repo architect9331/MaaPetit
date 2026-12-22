@@ -12,7 +12,7 @@ MaaPetit is a desktop automation and planning assistant for the *Petit Planet* P
 Use the left navigation rail to switch pages. In the workflow view, select a tab or use `+` to create a blank workflow or start from a preset.
 
 - **Task queue**. Drag a handle to reorder tasks or expand a task to edit options. Use the bottom toolbar to select all, expand all, add or schedule tasks. Press `F10` to start and `F11` to stop by default.
-- **Quick Assist**. The dashboard shows the game date and countdowns to the daily reset at `06:00` and Glenn's Market price changes at `12:00` and `20:00` in server time. Toggle Resident Assist with `F9`. Enable [global hotkeys](settings.md) first for in-game use.
+- **Quick Assist**. The dashboard shows the game date and countdowns to the daily reset at `06:00` and Today's Greenmarket price changes at `12:00` and `20:00` in server time. Toggle Resident Assist with `F9`. Enable [global hotkeys](settings.md) first for in-game use.
 - **Sidebar**. Open the crop, flower breeding and recipe workbenches, statistics or settings.
 - **Connection and logs**. Bind the game window and check recognition resources in connection settings. Follow progress and errors in the live log.
 - **Tabs**. Focus a tab and use Left or Right to switch workflows, Home or End to jump to either end, and F2 to rename.
@@ -28,8 +28,9 @@ Read the first two pages once during initial setup, then jump straight to the fe
 | [Quick Start & Install](quick-start.md) | System requirements, full zip extraction, Visual C++ runtime setup, and first-launch steps |
 | [Connection, Display & HDR](connection.md) | Window attachment, 16:9 and 16:10 display profiles, Windows HDR FP16 tone mapping, focus-lost rules, and elevation |
 | [Features & Task Queue](features/README.md) | Built-in presets, single-task controls, special actions, auto launch/close, scheduled runs, and webhooks |
-| [Daily Claims & Auto-Navigation](features/daily.md) | Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar daily social, gift codes, and 3D navigation |
+| [Daily Claims & Auto-Navigation](features/daily.md) | Mailbox, Event Center, Loomix Footprints, Omnidex, Galactic Bazaar daily social, gift codes, and 3D navigation |
 | [Auto-Fishing](features/fishing.md) | Coastal patrol, pond routes, and Bazaar bridge fishing modes, golden-rim filtering, radiant catches, and auto-eat |
+| [Coastal Patrol Auto-Beachcombing](features/beachcombing.md) | Choose a patrol direction, catch shrimp, crabs, sea urchins, shells and lobsters, and check catches and stop reasons |
 | [Auto-Cooking](features/cooking.md) | Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling |
 | [Auto Tree Chopping](features/tree-chopping.md) | Chops trees along a white-line route; route layout and options |
 | [Resident Assist (11 Items)](features/resident-assist.md) | Background helpers for manual play, global hotkeys, Neighbor menu protection, and 3-toggle pickup filters |

@@ -43,6 +43,8 @@ class _FakeReader:
 class _FakeCapture:
     """The public surface of ``GameAudioCapture`` the runtime uses, fed by the test."""
 
+    source = "process"
+
     def __init__(self) -> None:
         self.cond = threading.Condition()
         self.blocks: list[AudioBlock] = []
@@ -470,6 +472,60 @@ class TestRuntimeLostAudio(unittest.TestCase):
             time.sleep(0.05)
             rt.end_session()
         self.assertEqual(detector.fed, [(now - 4.0, False), (now - 0.5, False)])
+
+
+class TestRuntimeDiagnostics(unittest.TestCase):
+    """The anonymous numbers of a session's failure report (``rhythm_report``)."""
+
+    def test_they_say_why_a_session_did_not_start(self) -> None:
+        rt, capture = _started_runtime()
+        now = time.perf_counter()
+        for i in range(150):                       # a muted game: 3 s of exact zeros
+            capture.push(now - 3.0 + i * BLOCK_SEC)
+        self.assertFalse(rt.begin_session(5.0))
+        stats = rt.diagnostics()
+        self.assertEqual((stats["error"], stats["source"], stats["charts"]), ("silent", "process", True))
+        capture.running = False                    # then the device is removed
+        self.assertFalse(rt.begin_session(5.0))
+        self.assertEqual(rt.diagnostics()["error"], "capture")
+
+    def test_they_name_no_error_while_all_is_well(self) -> None:
+        rt, _capture = _started_runtime()
+        rt.tracker = None
+        stats = rt.diagnostics()
+        self.assertEqual(stats, {"charts": False, "source": "process", "error": None, "lost_blocks": 0})
+
+    def test_they_time_the_feed_and_count_the_lost_blocks(self) -> None:
+        rt = rar.RhythmAudioRuntime(capture=_FakeCapture())  # type: ignore[arg-type]
+        rt.detector = _RecordingDetector()  # type: ignore[assignment]
+        rt._fed_since = 5.0                 # the session began at 5.0: the 4.0 block is pre-roll
+        # perf_counter before and after each block: fed 10, 10 and 5 ms long, the session's
+        # blocks 30 and 20 ms after their audio ended.
+        stamps = iter([5.49, 5.50, 5.04, 5.05, 5.055, 5.06])
+        with mock.patch.object(rar.time, "perf_counter", side_effect=lambda: next(stamps)):
+            for index, (t, position) in enumerate(((4.0, 0), (5.0, 50 * HOP), (5.02, 51 * HOP))):
+                data = np.ones(HOP)
+                data.setflags(write=False)
+                rt._feed(AudioBlock(index, t, position, data, index > 0))
+        stats = rt.diagnostics()
+        self.assertEqual(stats["lost_blocks"], 49)
+        self.assertEqual((stats["feed_ms_p50"], stats["feed_ms_p99"], stats["feed_ms_max"]), (10.0, 10.0, 10.0))
+        self.assertEqual((stats["lag_ms_p99"], stats["lag_ms_max"]), (30.0, 30.0))
+
+    def test_a_new_session_starts_them_afresh(self) -> None:
+        rt, _capture = _started_runtime()
+        with rt._stats_lock:
+            rt._feed_ms.append(3.0)
+            rt._lag_ms.append(40.0)
+            rt._lost_blocks = 7
+        try:
+            self.assertTrue(rt.begin_session())
+        finally:
+            rt.end_session()
+        stats = rt.diagnostics()
+        self.assertEqual(stats["lost_blocks"], 0)
+        self.assertNotIn("feed_ms_p50", stats)
+        self.assertNotIn("lag_ms_max", stats)
 
 
 class TestRuntimeRoundNotes(unittest.TestCase):
@@ -1247,14 +1303,18 @@ class TestRuntimeCountIn(unittest.TestCase):
         and run the phase clock past the whoosh wait; ``beeps`` are the count-in
         candidates heard."""
         rt, capture = _started_runtime()
-        for i in range(int(5.0 / BLOCK_SEC)):       # capture history from 4 s before LISTEN
-            capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC)
+        # Use audible history on the song's clock, independent of machine uptime.
+        samples = np.full(HOP, 0.01)
+        for i in range(int(5.0 / BLOCK_SEC)):
+            capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC, samples=samples)
         spy = _CountInSpy(beeps)
         initial_ts = self.LISTEN + 0.03 if banner is None else banner
         try:
-            with mock.patch.object(rar, "beat_from_countdown", return_value=None), \
+            with mock.patch.object(rar, "time") as clock, \
+                    mock.patch.object(rar, "beat_from_countdown", return_value=None), \
                     mock.patch.object(rar, "_join", spy.join), \
                     mock.patch.object(rar, "countdown_beeps", spy.countdown_beeps):
+                clock.perf_counter.return_value = self.LISTEN + 1.0
                 self.assertTrue(rt.begin_session(initial_ts, "LISTEN", card))
                 if whooshes is not None:
                     rt.detector.whooshes = whooshes

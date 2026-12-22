@@ -94,8 +94,8 @@ def build_metric_jacobian_grid(
 ) -> Frame:
     """返回 `(grid_h, grid_w, 2, 2)` 的 `J`：图面像素步长 = `J @ [d_east, d_north]`。
 
-    - 每个栅格中心按 pano 像素 `((col+0.5)*res, (row+0.5)*res)`（`origin_px=(0,0)` 口径，与
-      `TraversableGrid.cell_to_px` 一致）归属**最近瓦片中心**的主导瓦片，取其线性部 `A_i`，
+    - 每个栅格中心按 pano 像素 `((col+0.5)*res, (row+0.5)*res)`（`origin_px=(0,0)` 口径）
+      归属**最近瓦片中心**的主导瓦片，取其线性部 `A_i`，
       左乘根瓦片逆旋转 `R(-θ_root)` 去掉拼接整体旋转（规范自由度）；
     - 无任何瓦片覆盖处保留单位阵（仍叠加 `y_speed_scale`）；
     - 最后右乘 `diag(1.0, y_speed_scale)`，故「单瓦片 + 无旋转」输入的结果恒为 `diag(1, y_speed_scale)`。

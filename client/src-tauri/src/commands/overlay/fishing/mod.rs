@@ -14,7 +14,7 @@
 //!    「原生操作 → 提交快照与单调序号 → 广播事件 → 确认已广播」四段式提交，保证退出零死锁、
 //!    同代次更新不丢失、冷启动先订阅后拉快照永不漏终态。
 
-mod model;
+pub(super) mod model;
 pub(in crate::commands) mod window;
 
 use serde::{Deserialize, Serialize};
@@ -49,9 +49,17 @@ pub struct FishingOverlayOptions {
     #[serde(default)]
     pub fishing_active: bool,
     #[serde(default)]
+    pub fishing_run_id: Option<String>,
+    #[serde(default)]
     pub watch_harvest: bool,
     #[serde(default)]
+    pub island_scene: Option<String>,
+    #[serde(default)]
+    pub harvest_instance: Option<String>,
+    #[serde(default)]
     pub harvest: Option<serde_json::Value>,
+    #[serde(default, skip_serializing)]
+    pub native_summary: Option<serde_json::Value>,
     #[serde(default)]
     pub preview: bool,
     #[serde(default)]
@@ -139,8 +147,12 @@ impl Default for FishingOverlayOptions {
             opacity: default_opacity(),
             header_height: default_header_height(),
             fishing_active: false,
+            fishing_run_id: None,
             watch_harvest: false,
+            island_scene: None,
+            harvest_instance: None,
             harvest: None,
+            native_summary: None,
             preview: false,
             preview_reset_nonce: None,
             language: None,

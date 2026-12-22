@@ -4,18 +4,19 @@ use super::super::{
     resolve_overlay_anchor, sanitize_scale,
     win32_overlay::{configure_overlay_window, focus_game_window, hide_window, show_no_activate},
     window_origin_px,
-    HitArea::{Header, Island, IslandOrb},
+    HitArea::Header,
     Measurement, OverlayAnchor, OverlaySizeResult,
 };
 use super::{
     model::{
         begin_drag, cancel_drag, claim_coordinator, create_failed, created, desktop_anchor_request,
-        destroyed, finish_drag, may_focus_game, measure, shutdown, snapshot, sync,
+        destroyed, drag_id, finish_drag, may_focus_game, measure, shutdown, snapshot, sync,
         Effect::{Create, Destroy, Hide, Idle, Place},
         Plan, Poll, DEFAULT_HEIGHT_LOGICAL, DEFAULT_WIDTH_LOGICAL,
     },
     FishingOverlayDragResult, FishingOverlayOptions,
 };
+use maapetit_maa::island_trace::{self as trace, Source, Stage};
 #[cfg(windows)]
 use maapetit_storage::get_app_data_dir;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -26,7 +27,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent::Destroyed,
 };
 
-pub const OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
+pub const OVERLAY_WINDOW_LABEL: &str = super::super::FISHING_OVERLAY_WINDOW_LABEL;
 const OVERLAY_LAYOUT_EVENT: &str = "fishing-overlay-layout";
 static NEXT_SYNC_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -70,6 +71,9 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
         }
     }
 
+    if maapetit_maa::island_trace::enabled() {
+        builder = builder.initialization_script(crate::island_trace::INIT);
+    }
     let window = match builder.build() {
         Ok(w) => w,
         Err(err) => {
@@ -82,6 +86,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
         }
     };
 
+    crate::island_trace::track(&window, maapetit_maa::island_trace::Source::Island);
     let Some(id) = created() else {
         let _ = window.destroy();
         return;
@@ -93,6 +98,10 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
     });
 
     let _ = window.set_ignore_cursor_events(true);
+}
+
+fn trace_visibility(visible: bool) {
+    trace::mark(Source::Island, if visible { Stage::Show } else { Stage::Hide }, None, 0, 0);
 }
 
 fn apply_plan(mut plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut Option<bool>) {
@@ -130,6 +139,7 @@ fn apply_plan(mut plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut 
                         return;
                     }
                     plan.complete(
+                        trace_visibility,
                         |_| false,
                         |config| window.emit("fishing-overlay-config", config).is_ok(),
                     );
@@ -157,6 +167,7 @@ fn apply_plan(mut plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut 
         _ => return,
     }
     plan.complete(
+        trace_visibility,
         |event| window.emit(OVERLAY_LAYOUT_EVENT, event).is_ok(),
         |config| window.emit("fishing-overlay-config", config).is_ok(),
     );
@@ -177,9 +188,35 @@ fn ensure_coordinator_running(app: &AppHandle) {
             #[cfg(windows)]
             let mut z_order = super::super::z_order::Tracker::default();
 
+            #[cfg(windows)]
+            let mut host = super::super::island::Host::default();
+            #[cfg(windows)]
+            let mut request = super::model::NativeRequest::default();
+            #[cfg(windows)]
+            let mut feed = super::super::island::feed::Feed::default();
+            #[cfg(windows)]
+            let mut resident = super::super::island::resident::Resident::default();
             loop {
                 let existing = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
                 let window_exists = existing.is_some();
+
+                #[cfg(windows)]
+                if !window_exists {
+                    if let Some(telemetry) = super::super::island::business::tick(&mut host, &app_handle, &mut request, &mut feed, &mut resident) {
+                        if telemetry != last_island_telemetry {
+                            super::super::debug::set_fishing_island_telemetry_consumer(&app_handle, telemetry);
+                            last_island_telemetry = telemetry;
+                        }
+                        if resident.standby() {
+                            request.wait_for_harvest();
+                            continue;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            if feed.pending() && !host.cooling_down() { 10 } else { 55 },
+                        ));
+                        continue;
+                    }
+                }
 
                 let reconciled = guard.should_poll(window_exists, tick);
                 if reconciled {
@@ -229,9 +266,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
                     can_poll_cursor,
                     dragging,
                     locked,
-                    is_dynamic_island,
                     island_telemetry_active,
-                    island_orb_hit,
                     header_px,
                     cursor_dirty,
                     wait_duration,
@@ -265,14 +300,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
 
                 if can_poll_cursor {
                     if let Some(window) = live_window.as_ref() {
-                        let area = if let Some((orb_px, content_w_px, align)) = island_orb_hit {
-                            IslandOrb(orb_px, content_w_px, align)
-                        } else if is_dynamic_island {
-                            Island
-                        } else {
-                            Header
-                        };
-                        area.update(window, dragging, locked, header_px, &mut last_ignore);
+                        Header.update(window, dragging, locked, header_px, &mut last_ignore);
                     }
                 }
 
@@ -374,16 +402,25 @@ pub async fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
 pub async fn fishing_overlay_finish_drag(
     app: AppHandle,
 ) -> Result<Option<FishingOverlayDragResult>, String> {
-    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        cancel_drag();
+    let Some(id) = drag_id() else {
         return Ok(None);
     };
+    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+        cancel_drag(id);
+        return Ok(None);
+    };
+
+    #[cfg(windows)]
+    if !super::super::wait_for_drag_end(&window, || drag_id() == Some(id)).await {
+        cancel_drag(id);
+        return Ok(None);
+    }
 
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
     let (origin_x, origin_y) = match window_origin_px(&window) {
         Ok(pos) => pos,
         Err(err) => {
-            cancel_drag();
+            cancel_drag(id);
             return Err(err);
         }
     };
@@ -398,7 +435,7 @@ pub async fn fishing_overlay_finish_drag(
         .unwrap_or((origin_x, origin_y));
     let anchor_state = resolve_anchor_for_fishing(Some(&window), Some(drop_center));
 
-    let (persist_result, layout_event) = finish_drag(anchor_state, scale, (origin_x, origin_y));
+    let (persist_result, layout_event) = finish_drag(id, anchor_state, scale, (origin_x, origin_y));
     if let Some(event) = layout_event {
         let _ = window.emit(OVERLAY_LAYOUT_EVENT, &event);
     }

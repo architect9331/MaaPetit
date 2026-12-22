@@ -1059,6 +1059,19 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.at_dead_end)
 
 
+class _TimedPatrolWorld(_VirtualTileWorld):
+    """Advance cancellation cooldowns with the simulated route, independent of frame processing time."""
+
+    elapsed_s = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.elapsed_s += seconds
+
+    def wait(self, seconds: float, restore: bool = False) -> None:
+        super().wait(seconds, restore=restore)
+        self.elapsed_s += seconds
+
+
 def _run_world(
     world: _VirtualTileWorld,
     *,
@@ -1080,6 +1093,8 @@ def _run_world(
         tracker = FishingSessionTracker("inland_lake", record_harvest=True, root=Path(tmpdir), min_flush_interval_s=999.0)
         stack = contextlib.ExitStack()
         with stack:
+            if isinstance(world, _TimedPatrolWorld):
+                stack.enter_context(patch.object(ilf.task_time, "monotonic", lambda: world.elapsed_s))
             stack.enter_context(patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam))
             stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.relative_camera", side_effect=_rot_cam))
             stack.enter_context(patch("maapetit.agent.action.inland_lake_fishing.ensure_fishing_rod_equipped", return_value=True))
@@ -1104,11 +1119,11 @@ def _run_world(
 
 def _fish_on_short_route(
     params: dict[str, object],
-    *outcomes: CastCaught,
+    *outcomes: CastCaught | CastMiss,
     controller=None,
     stop_runtime_on_reel: bool = False,
 ):
-    """Run a straight patrol with one visible school until the scripted catches run out."""
+    """Run a straight patrol with one visible school until the scripted outcomes run out."""
     world = _VirtualTileWorld(
         {(0, y): "path" for y in range(0, -5, -1)},
         start_xy=(0.0, 0.0),
@@ -1157,8 +1172,14 @@ def _fish_on_short_route(
     )
     if not stop_runtime_on_reel and not any(c.stopped for c in pending):
         assert result.succeeded
-        assert result.catches == len(pending)
+        assert result.casts == len(pending)
+        assert result.catches == sum(isinstance(outcome, CastCaught) for outcome in pending)
     return world.logs, aim_calls, reel_calls
+
+
+def test_line_snapped_cast_is_counted_as_after_bite_miss_not_catch():
+    _, _, [reel] = _fish_on_short_route({}, CastMiss(after_bite=True, cause="line_snapped"))
+    assert reel["require_catch_evidence"]
 
 
 @pytest.mark.parametrize(("strategy", "direct", "label"), [
@@ -1658,7 +1679,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         for strategy in ("center_recheck", "flick_cast"):
             for second_result in ("hit_cast", "cancelled"):
                 with self.subTest(strategy=strategy, second_result=second_result):
-                    world = _VirtualTileWorld(
+                    world = _TimedPatrolWorld(
                         {(0, y): "path" for y in range(0, -8, -1)}, start_xy=(0.0, -1.0),
                         axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
                     )
@@ -1899,7 +1920,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
     def test_cancelled_false_positive_is_skipped_and_walk_continues_to_end(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
+        world = _TimedPatrolWorld(
             cells,
             start_xy=(0.0, 0.0),
             axe_equipped=True,
@@ -5956,7 +5977,14 @@ class InlandPipelineTests(unittest.TestCase):
         # 6. Post-catch footprints capture guard, gold_target propagation, water source-frame pairing, strict recast.
         f_alt = np.full((720, 1280, 3), 40, dtype=np.uint8)
         stats_fp = SimpleNamespace(account_key="acct1", try_detect_account=lambda *_a, **_kw: None, record_catch=lambda *_a, **_kw: None, sync=lambda *_a, **_kw: None, flush=lambda *_a, **_kw: None)
-        for ready, sched, due, cd, exp_cap in ((False, False, False, 0.0, 0), (True, True, False, 0.0, 0), (True, False, False, 999.0, 0), (True, False, False, 0.0, 1)):
+        for ready, sched, periodic, due, cd, exp_cap in (
+            (False, False, False, False, 0.0, 0),
+            (True, True, False, False, 0.0, 0),
+            (True, False, True, False, 0.0, 0),
+            (True, False, True, True, 0.0, 1),
+            (True, False, False, False, 999.0, 0),
+            (True, False, False, False, 0.0, 1),
+        ):
             fp_caps, fp_claims, seen_gold, seen_seed = [0], [0], [], []
             with (
                 patch.object(ilf.task_time, "monotonic", return_value=10.0),
@@ -5971,11 +5999,29 @@ class InlandPipelineTests(unittest.TestCase):
                     Counter(), ilf._SessionCounters(), [], target=target, target_frame=f0, detect_fish=lambda _f: [],
                     target_quality="all", verify_fish_before_release=True, predictive_lead=False, direct_first_move=True,
                     bite_timeout=20.0, reel_timeout=12.0, auto_eat=True, record_harvest=False,
-                    footprints_vision=SimpleNamespace(ready=ready), footprints_state=SimpleNamespace(is_scheduled_mode=sched, cooldown_until=cd),  # type: ignore[arg-type]
+                    footprints_vision=SimpleNamespace(ready=ready), footprints_state=SimpleNamespace(is_scheduled_mode=sched, is_periodic_mode=periodic, cooldown_until=cd),  # type: ignore[arg-type]
                     target_water_mask=water, target_water_frame=f_alt,
                     make_locked_aim_detector=lambda sf, sw: (seen_seed.append((sf, sw)), (lambda _img: []))[1],
                 )
             self.assertEqual((fp_caps[0], fp_claims[0], seen_gold, seen_seed[0][0] is f_alt and seen_seed[0][1] is water), (exp_cap, exp_cap, [True], True))
+        # Pond startup log formats periodic 60m and 30m labels cleanly.
+        from maapetit.agent.claim_assist import HudFootprintsClaimState
+        for interval, expected_label in ((60, "每小时整点周期领足迹"), (30, "每半小时周期领足迹")):
+            fp_state = HudFootprintsClaimState.from_params(
+                {"auto_claim_footprints_mode": "periodic", "auto_claim_footprints_interval_minutes": interval}
+            )
+            log_line = ilf._format_inland_startup_log(
+                ilf.FishingStopPolicy(mode="inland_lake"),
+                cast_strategy_label="预判快瞄",
+                target_quality="all",
+                route_end_mode="turnaround",
+                enable_sprint=True,
+                footprints_vision=SimpleNamespace(ready=True),  # type: ignore[arg-type]
+                footprints_state=fp_state,
+                seg_label="v7",
+                light_desc="白天",
+            )
+            self.assertIn(expected_label, log_line)
 
         # Escape recast excludes same-spot (<30px), uses strict detector, and forwards at_shore/bank_aware.
         same_spot = FishShadow(588.0, 400.0, 400, 75.0, (568, 385, 40, 30), 80.0, False, "ai_fish")

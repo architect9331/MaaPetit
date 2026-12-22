@@ -1,0 +1,267 @@
+{
+  "title": "title \"one\" → {time}\r\n🐟",
+  "content": "body\\{title} {content} {time}\t🦀",
+  "time": "2026-12-21 10:00:00",
+  "cases": [
+    {
+      "name": "default",
+      "body": "{\"title\":\"{title}\",\"content\":\"{content}\"}",
+      "expected": {
+        "title": "title \"one\" → {time}\r\n🐟",
+        "content": "body\\{title} {content} {time}\t🦀"
+      }
+    },
+    {
+      "name": "literal sentinel keys",
+      "body": "{\"__MXU_PH_TITLE__\":\"{content}\",\"__MXU_PH_CONTENT__\":\"{time}\",\"__MXU_PH_TIME__\":\"{title}\"}",
+      "expected": {
+        "__MXU_PH_TITLE__": "body\\{title} {content} {time}\t🦀",
+        "__MXU_PH_CONTENT__": "2026-12-21 10:00:00",
+        "__MXU_PH_TIME__": "title \"one\" → {time}\r\n🐟"
+      }
+    },
+    {
+      "name": "nested array",
+      "body": "{\"outer\":[null,{\"key\\\"quoted\":\"{title}{content}\"},1,[\"prefix: {time}\"]]}",
+      "expected": {
+        "outer": [
+          null,
+          {
+            "key\"quoted": "title \"one\" → {time}\r\n🐟body\\{title} {content} {time}\t🦀"
+          },
+          1,
+          [
+            "prefix: 2026-12-21 10:00:00"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "escaped quotes",
+      "body": "{\"a\\\\b\":\"quote \\\": {content} \\\\{title}\\\\\", \"x\": \"literal {other}\"}",
+      "expected": {
+        "a\\b": "quote \": body\\{title} {content} {time}\t🦀 \\title \"one\" → {time}\r\n🐟\\",
+        "x": "literal {other}"
+      }
+    },
+    {
+      "name": "root string",
+      "body": "\"{content}\"",
+      "expected": "body\\{title} {content} {time}\t🦀"
+    },
+    {
+      "name": "escaped literal value",
+      "body": "{\"a\":\"\\u007btitle\\u007d\"}",
+      "expected": {
+        "a": "{title}"
+      }
+    },
+    {
+      "name": "quoted JSON as data",
+      "body": "{\"text\":\"{\\\"{title}\\\":\\\"{content}\\\"}\"}",
+      "expected": {
+        "text": "{\"title \"one\" → {time}\r\n🐟\":\"body\\{title} {content} {time}\t🦀\"}"
+      }
+    },
+    {
+      "name": "case sensitive tokens",
+      "body": "{\"{TITLE}\":\"{not_a_token}\"}",
+      "expected": {
+        "{TITLE}": "{not_a_token}"
+      }
+    },
+    {
+      "name": "valid headers",
+      "body": "{}",
+      "headers": "X-App: token:123\r\nX-Two: one\ttwo\n",
+      "url": " http://127.0.0.1:8242/path ",
+      "expected": {}
+    },
+    {
+      "name": "explicit content type",
+      "body": "{}",
+      "headers": "content-type: application/json",
+      "expected": {}
+    },
+    {
+      "name": "literal key",
+      "issue": "badBody",
+      "body": "{\"{title}\":\"private-detail\"}"
+    },
+    {
+      "name": "prefixed key",
+      "issue": "badBody",
+      "body": "[{\"prefix{content}\":\"private-detail\"}]"
+    },
+    {
+      "name": "encoded key",
+      "issue": "badBody",
+      "body": "{\"\\u007btime\\u007d\":\"private-detail\"}"
+    },
+    {
+      "name": "escaped nested key",
+      "issue": "badBody",
+      "body": "{\"outer\":[{\"a\\\"{title}\"   : \"private-detail\"}]}"
+    },
+    {
+      "name": "overwritten parent",
+      "issue": "badBody",
+      "body": "{\"outer\":{\"{time}\":\"private-detail\"},\"outer\":1}"
+    },
+    {
+      "name": "bare numeric slot",
+      "issue": "badBody",
+      "body": "{\"count\":{title}}"
+    },
+    {
+      "name": "outside",
+      "issue": "badBody",
+      "body": "[{content}]"
+    },
+    {
+      "name": "invalid JSON",
+      "issue": "badBody",
+      "body": "{\"broken\":\"private-detail\",}"
+    },
+    {
+      "name": "invalid escape",
+      "issue": "badBody",
+      "body": "{\"value\":\"\\{title}\"}"
+    },
+    {
+      "name": "empty",
+      "issue": "badBody",
+      "body": ""
+    },
+    {
+      "name": "comment",
+      "issue": "badBody",
+      "body": "{\"private-detail\":1/*private-detail*/}"
+    },
+    {
+      "name": "unpaired surrogate",
+      "issue": "badBody",
+      "body": "{\"value\":\"\\ud800\"}"
+    },
+    {
+      "name": "overflow number",
+      "issue": "badBody",
+      "body": "[1e400]"
+    },
+    {
+      "name": "case variant duplicate",
+      "issue": "badHeaders",
+      "headers": "X-T: private-detail\nx-t: another"
+    },
+    {
+      "name": "no colon",
+      "issue": "badHeaders",
+      "headers": "private-detail"
+    },
+    {
+      "name": "invalid name",
+      "issue": "badHeaders",
+      "headers": "Bad Name: private-detail"
+    },
+    {
+      "name": "control byte",
+      "issue": "badHeaders",
+      "headers": "X-Example: secret\u0000private-detail"
+    },
+    {
+      "name": "non ascii",
+      "issue": "badHeaders",
+      "headers": "X-Example: 中文"
+    },
+    {
+      "name": "reserved authority",
+      "issue": "badHeaders",
+      "headers": "hOsT: private-detail"
+    },
+    {
+      "name": "reserved length",
+      "issue": "badHeaders",
+      "headers": "Content-Length: 1"
+    },
+    {
+      "name": "reserved encoding",
+      "issue": "badHeaders",
+      "headers": "Transfer-Encoding: chunked"
+    },
+    {
+      "name": "blank name",
+      "issue": "badHeaders",
+      "headers": ": private-detail"
+    },
+    {
+      "name": "wrong scheme",
+      "issue": "badUrl",
+      "url": "file:///private-detail"
+    },
+    {
+      "name": "missing host",
+      "issue": "badUrl",
+      "url": "https://"
+    },
+    {
+      "name": "invalid port",
+      "issue": "badUrl",
+      "url": "https://example.invalid:98765/private-detail"
+    },
+    {
+      "name": "bad syntax",
+      "issue": "badUrl",
+      "url": "https:example.invalid"
+    },
+    {
+      "name": "whitespace in host",
+      "issue": "badUrl",
+      "url": "http://not valid.example/"
+    },
+    {
+      "name": "newline in host",
+      "issue": "badUrl",
+      "url": "https://exam\nple.invalid/private-detail"
+    },
+    {
+      "name": "number with leading zero",
+      "issue": "badBody",
+      "body": "[01]"
+    },
+    {
+      "name": "trailing input",
+      "issue": "badBody",
+      "body": "{}{}"
+    },
+    {
+      "name": "bom",
+      "issue": "badBody",
+      "body": "﻿{}"
+    },
+    {
+      "name": "raw control",
+      "issue": "badBody",
+      "body": "{\"a\":\"a\u0001b\"}"
+    },
+    {
+      "name": "non-string key",
+      "issue": "badBody",
+      "body": "{a:\"b\"}"
+    },
+    {
+      "name": "line comment",
+      "issue": "badBody",
+      "body": "//x\n{}"
+    },
+    {
+      "name": "whitespace",
+      "issue": "badBody",
+      "body": " "
+    },
+    {
+      "name": "invalid unicode escape",
+      "issue": "badBody",
+      "body": "{\"a\":\"\\u00z0\"}"
+    }
+  ]
+}

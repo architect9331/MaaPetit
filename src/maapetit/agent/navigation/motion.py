@@ -39,46 +39,6 @@ def is_sprinting(frame: Frame | None, *, horizontal_scale: float = 1.0) -> bool:
     return float(np.mean(glow)) >= 0.08
 
 
-def should_patrol_sprint(
-    *,
-    walking: bool,
-    err_x: float | None,
-    ocean_ratio: float,
-    has_fish_candidate: bool = False,
-    fish_confirm_streak: int = 0,
-    pier_seen_streak: int = 0,
-    want_pier_bypass: bool = False,
-    fast_wall_streak: int = 0,
-    near_coast_end: bool = False,
-    near_pier: bool = False,
-    now: float = 0.0,
-    sprint_unlock_at: float = 0.0,
-    stall_ticks: int = 0,
-    glide_action: str = "normal",
-    currently_sprinting: bool = False,
-) -> bool:
-    """判定海岸巡逻当前帧是否应开启无体力消耗疾跑（含 135/155px 转向滞回）。"""
-    if (
-        (not walking)
-        or has_fish_candidate
-        or fish_confirm_streak > 0
-        or pier_seen_streak > 0
-        or want_pier_bypass
-        or fast_wall_streak > 0
-        or near_coast_end
-        or near_pier
-        or now < sprint_unlock_at
-        or stall_ticks > 0
-        or glide_action == "glide"
-        or float(ocean_ratio) < 0.14
-    ):
-        return False
-    if err_x is None:
-        return True
-    err_limit = 155.0 if currently_sprinting else 135.0
-    return abs(float(err_x)) <= err_limit
-
-
 class SprintController:
     """基于右下角金色光晕的状态化冲刺控制器（含最小切换冷却防抖）。
 
@@ -204,39 +164,6 @@ class SprintController:
         """重置冷却计时与未确认冲刺切换计数。"""
         self.last_toggle_at = float(last_toggle_at)
         self._unconfirmed_on_toggles = 0
-
-
-def ensure_patrol_sprint(
-    runtime: Any,
-    adapter: Any,
-    frame: Frame | None,
-    *,
-    now: float,
-    last_toggle_at: float,
-    want_sprint: bool,
-    min_interval_s: float = DEFAULT_SPRINT_INTERVAL_S,
-    hold_s: float = 0.04,
-    is_sprinting_fn: Callable[[Any], bool] | None = None,
-    sleep_fn: Callable[[float], None] | None = None,
-) -> float:
-    """按右下角金色冲刺光晕自动切换奔跑/步行（优先键盘绑定或 `VK_LSHIFT`，含节流）。"""
-    ctrl = SprintController(
-        min_interval_s=min_interval_s,
-        hold_s=hold_s,
-        last_toggle_at=last_toggle_at,
-        use_adapter_wait=False,
-        is_sprinting_fn=is_sprinting_fn,
-        sleep_fn=sleep_fn,
-    )
-    return ctrl.sync(
-        adapter,
-        frame,
-        want=want_sprint,
-        now=now,
-        runtime=runtime,
-        last_toggle_at=last_toggle_at,
-        prefer_binding=True,
-    )
 
 
 def tap_jump_key(

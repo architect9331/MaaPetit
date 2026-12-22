@@ -1,16 +1,18 @@
 //! Channel bindings, validation and reply delivery shared by Bot commands.
 
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, Snapshot};
 use maapetit_notification::qq_command_api::{self, QqSendFailure};
 use maapetit_notification::NotificationConfig;
 use maapetit_notification::{qq_bot_markdown_chunks, qq_bot_text_chunks};
 use serde_json::Value;
 
-use super::auth;
+use super::auth::{Denial, Grant, Purpose};
 use super::note;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Target {
+    id: String,
+    grant: Grant,
     pub app_id: String,
     pub app_secret: String,
     pub openid: String,
@@ -21,86 +23,51 @@ pub struct Target {
 #[derive(Clone)]
 pub enum ReplyTarget {
     Qq {
-        app_id: String,
-        app_secret: String,
-        openid: String,
-        markdown: bool,
-        /// Original inbound message id, used for a passive reply when still valid.
+        target: Target,
         msg_id: String,
-        /// Authorization epoch captured when the request was accepted. The
-        /// epoch advances on switch off→on or QQ/WeChat binding changes.
-        auth_epoch: u64,
     },
     Weixin {
         binding_id: String,
         context_token: String,
-        auth_epoch: u64,
+        grant: Grant,
     },
 }
 
 impl ReplyTarget {
-    pub fn from_qq(target: &Target, msg_id: &str, auth_epoch: u64) -> Self {
+    pub fn from_qq(target: &Target, msg_id: &str) -> Self {
         Self::Qq {
-            app_id: target.app_id.clone(),
-            app_secret: target.app_secret.clone(),
-            openid: target.openid.clone(),
-            markdown: target.markdown,
+            target: target.clone(),
             msg_id: msg_id.to_string(),
-            auth_epoch,
-        }
-    }
-
-    pub fn auth_epoch(&self) -> u64 {
-        match self {
-            Self::Qq { auth_epoch, .. } | Self::Weixin { auth_epoch, .. } => *auth_epoch,
         }
     }
 }
 
-/// Collect enabled QQ Bot channels that have complete credentials.
-pub fn qq_targets(config: &AppConfigState) -> Vec<Target> {
-    let snapshot = config.snapshot();
-    let value = &snapshot.value;
-    let project = config.loaded_project_name().unwrap_or_default().to_string();
-    let mut targets = Vec::new();
-    let Some(list) = value["settings"]["externalNotification"]["configs"].as_array() else {
-        return targets;
-    };
-    for item in list {
-        if item["enabled"] == false || item["type"] != "qqBot" {
-            continue;
-        }
-        let Ok(opened) = maapetit_config::notification(&project, item) else {
-            continue;
-        };
-        let Ok(channel) = serde_json::from_value::<NotificationConfig>(opened) else {
-            continue;
-        };
-        let (Some(app_id), Some(app_secret), Some(openid)) =
-            (channel.app_id, channel.app_secret, channel.user_openid)
-        else {
-            continue;
-        };
-        if app_id.trim().is_empty() || app_secret.trim().is_empty() || openid.trim().is_empty() {
-            continue;
-        }
-        targets.push(Target {
-            app_id,
-            app_secret,
-            openid,
-            markdown: channel.format.as_deref() == Some("markdown"),
-        });
+fn resolve_qq(snapshot: &Snapshot, project: &str) -> Result<Target, &'static str> {
+    const INCOMPLETE: &str = "首个启用的 QQ 机器人配置不完整，请检查应用凭据和私聊收件人";
+    let raw = snapshot
+        .notification_channels()
+        .qq_command()
+        .ok_or("未找到具有唯一渠道 ID 的首选 QQ 机器人，请检查是否启用、ID 是否缺失或重复")?;
+    let opened = maapetit_config::notification(project, raw)
+        .map_err(|_| "无法读取首个启用的 QQ 机器人凭据，请检查凭据库")?;
+    let channel: NotificationConfig = serde_json::from_value(opened).map_err(|_| INCOMPLETE)?;
+    if !channel.has_qq_credentials() {
+        return Err(INCOMPLETE);
     }
-    targets
+    Ok(Target {
+        id: channel.id,
+        app_id: channel.app_id.ok_or(INCOMPLETE)?,
+        app_secret: channel.app_secret.ok_or(INCOMPLETE)?,
+        openid: channel.user_openid.ok_or(INCOMPLETE)?,
+        markdown: channel.format.as_deref() == Some("markdown"),
+        grant: Grant::qq(snapshot),
+    })
 }
 
 /// Which query switch value wins when both the new and legacy keys exist.
 /// Missing values default to disabled (explicit opt-in).
 pub fn commands_enabled_value(delivery: &Value) -> bool {
-    delivery["botCommands"]
-        .as_bool()
-        .or_else(|| delivery["qqCommands"].as_bool())
-        .unwrap_or(false)
+    maapetit_config::bot_commands_enabled(delivery)
 }
 
 /// Whether remote start/stop control is explicitly enabled.
@@ -121,88 +88,99 @@ pub fn control_enabled(config: &AppConfigState) -> bool {
     control_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
 }
 
-/// Resolve the only QQ channel allowed to execute Bot commands.
-pub fn first_qq_target(config: &AppConfigState) -> Option<Target> {
-    qq_targets(config).into_iter().next()
-}
-
-fn target_matches_first<'a>(mut targets: impl Iterator<Item = &'a Target>, target: &Target) -> bool {
-    targets.next().is_some_and(|current| {
-        current.app_id == target.app_id
-            && current.app_secret == target.app_secret
-            && current.openid == target.openid
-    })
-}
-
-/// Does this QQ target still match the first enabled channel in the latest config?
-/// A reorder must invalidate the previous connection immediately, not only at
-/// the next heartbeat.
-pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
-    let targets = qq_targets(config);
-    target_matches_first(targets.iter(), target)
-}
-
-/// Validate a reply address against the latest config, revision and query switch.
-pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
-    let epoch = auth::current_epoch(config);
-    if target.auth_epoch() != epoch {
-        return Err("Bot 指令授权已变更".into());
-    }
+/// Select the owner before opening its credentials. Check again after an OS
+/// store lookup, which may have blocked while another configuration was saved.
+pub(super) fn first_qq_target(config: &AppConfigState) -> Result<Target, &'static str> {
     let snapshot = config.snapshot();
     if !commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"]) {
-        return Err("Bot 指令查询已关闭".into());
+        return Err(Denial::QueryDisabled.reason());
     }
-    target_binding_valid(config, target)
+    let target = resolve_qq(&snapshot, config.loaded_project_name().unwrap_or_default())?;
+    if !target.grant.retained(Grant::qq(&config.snapshot()), Purpose::Query) {
+        return Err(Denial::GrantChanged.reason());
+    }
+    Ok(target)
 }
 
-/// Validate a remote-control reply address against query + start/stop switches.
+impl Target {
+    fn matches(&self, now: &Self, purpose: Purpose) -> bool {
+        self.grant.retained(now.grant, purpose)
+            && self.id == now.id
+            && self.app_id == now.app_id
+            && self.app_secret == now.app_secret
+            && self.openid == now.openid
+    }
+}
+
+/// Reuse the connection only for its owner. Capture the control grant anew for
+/// each incoming message so a later opt-in cannot authorize an older command.
+/// A disabled query switch is a clean pause, including during a keychain read.
+pub(super) fn current_qq(
+    config: &AppConfigState,
+    target: &Target,
+) -> Result<Option<Target>, &'static str> {
+    match first_qq_target(config) {
+        Ok(current) if target.matches(&current, Purpose::Query) => Ok(Some(current)),
+        _ if !commands_enabled(config) => Ok(None),
+        _ => Err("QQ 机器人配置或绑定已变更，重连"),
+    }
+}
+
+pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
+    validate(config, target, Purpose::Query)
+}
+
 pub fn target_valid_for_control(
     config: &AppConfigState,
     target: &ReplyTarget,
 ) -> Result<(), String> {
-    let epoch = auth::current_epoch(config);
-    if target.auth_epoch() != epoch {
-        return Err("Bot 指令授权已变更".into());
-    }
-    let snapshot = config.snapshot();
-    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
-    if !commands_enabled_value(delivery) {
-        return Err("Bot 指令查询已关闭".into());
-    }
-    if !control_enabled_value(delivery) {
-        return Err("Bot 远程启停控制已关闭".into());
-    }
-    target_binding_valid(config, target)
+    control_permission(config, target).map_err(|denial| denial.reason().into())
 }
 
-fn target_binding_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
+pub(super) fn control_permission(config: &AppConfigState, target: &ReplyTarget) -> Result<(), Denial> {
+    authorize(config, target, Purpose::Control, maapetit_notification::weixin::binding_valid)
+}
+
+fn validate(config: &AppConfigState, target: &ReplyTarget, purpose: Purpose) -> Result<(), String> {
+    authorize(config, target, purpose, maapetit_notification::weixin::binding_valid)
+        .map_err(|denial| denial.reason().into())
+}
+
+pub(super) fn authorize(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    purpose: Purpose,
+    binding_valid: impl FnOnce(&str) -> bool,
+) -> Result<(), Denial> {
+    let snapshot = config.snapshot();
+    let retained = |current: &Snapshot| match target {
+        ReplyTarget::Qq { target, .. } => target.grant.retained(Grant::qq(current), purpose),
+        ReplyTarget::Weixin { grant, .. } => grant.retained(Grant::weixin(current), purpose),
+    };
+    if !retained(&snapshot) {
+        return Err(Denial::GrantChanged);
+    }
+    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
+    if purpose != Purpose::ClaimedReceipt && !commands_enabled_value(delivery) {
+        return Err(Denial::QueryDisabled);
+    }
+    if purpose == Purpose::Control && !control_enabled_value(delivery) {
+        return Err(Denial::ControlDisabled);
+    }
     match target {
-        ReplyTarget::Qq {
-            app_id,
-            app_secret,
-            openid,
-            ..
-        } => {
-            let current = Target {
-                app_id: app_id.clone(),
-                app_secret: app_secret.clone(),
-                openid: openid.clone(),
-                markdown: false,
-            };
-            if target_still_valid(config, &current) {
-                Ok(())
-            } else {
-                Err("QQ 机器人绑定已变更".into())
+        ReplyTarget::Qq { target, .. } => {
+            let current = resolve_qq(&snapshot, config.loaded_project_name().unwrap_or_default());
+            if !current.is_ok_and(|now| target.matches(&now, purpose)) {
+                return Err(Denial::QqChanged);
             }
         }
         ReplyTarget::Weixin { binding_id, .. } => {
-            if maapetit_notification::weixin::binding_valid(binding_id) {
-                Ok(())
-            } else {
-                Err("微信绑定已变更".into())
+            if !binding_valid(binding_id) {
+                return Err(Denial::WeixinChanged);
             }
         }
     }
+    retained(&config.snapshot()).then_some(()).ok_or(Denial::GrantChanged)
 }
 
 fn next_active_seq() -> u64 {
@@ -233,7 +211,7 @@ fn should_refresh(failure: &QqSendFailure, refreshed: bool) -> bool {
 }
 
 struct QqChunkRequest<'a> {
-    token: &'a mut String,
+    token: &'a mut std::sync::Arc<str>,
     target: &'a Target,
     msg_id: Option<&'a str>,
     seq: &'a mut u64,
@@ -318,7 +296,7 @@ async fn send_qq_chunks(request: QqChunkRequest<'_>) -> Result<(), QqSendFailure
 }
 
 pub struct QqReply<'a> {
-    pub token: &'a mut String,
+    pub token: &'a mut std::sync::Arc<str>,
     pub target: &'a Target,
     pub msg_id: &'a str,
     pub seq: &'a mut u64,
@@ -430,7 +408,7 @@ pub async fn send_qq_reply(request: QqReply<'_>) -> Result<(), QqSendFailure> {
 }
 
 async fn send_plain(
-    token: &mut String,
+    token: &mut std::sync::Arc<str>,
     target: &Target,
     msg_id: Option<&str>,
     seq: &mut u64,
@@ -458,25 +436,12 @@ async fn deliver_target_message(
     check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), String> {
     match target {
-        ReplyTarget::Qq {
-            app_id,
-            app_secret,
-            openid,
-            markdown: markdown_enabled,
-            msg_id,
-            ..
-        } => {
-            let target = Target {
-                app_id: app_id.clone(),
-                app_secret: app_secret.clone(),
-                openid: openid.clone(),
-                markdown: *markdown_enabled,
-            };
-            let mut token = qq_command_api::qq_access_token(app_id, app_secret).await?;
+        ReplyTarget::Qq { target, msg_id } => {
+            let mut token = token_for(target).await?;
             let mut seq = next_active_seq();
             send_qq_reply(QqReply {
                 token: &mut token,
-                target: &target,
+                target,
                 msg_id,
                 seq: &mut seq,
                 text,
@@ -538,13 +503,13 @@ pub async fn send_claimed_target_message(
     text: &str,
     markdown: Option<&str>,
 ) -> Result<(), String> {
-    target_binding_valid(config, target)?;
-    let check = || target_binding_valid(config, target).is_ok();
+    validate(config, target, Purpose::ClaimedReceipt)?;
+    let check = || validate(config, target, Purpose::ClaimedReceipt).is_ok();
     deliver_target_message(target, text, markdown, &check).await
 }
 
 /// Get an access token through the shared cache; kept here for the QQ loop.
-pub async fn token_for(target: &Target) -> Result<String, String> {
+pub async fn token_for(target: &Target) -> Result<std::sync::Arc<str>, String> {
     qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await
 }
 
@@ -573,14 +538,13 @@ mod tests {
 
     #[test]
     fn config_change_and_switch_off_on_invalidate_pending_targets() {
-        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-bot-epoch-{}", uuid::Uuid::new_v4()));
         let (store, revision) = config_with_switch(&dir, true);
-        let epoch = auth::current_epoch(&store);
+        let epoch = Grant::weixin(&store.snapshot());
         let old = ReplyTarget::Weixin {
             binding_id: "b".into(),
             context_token: "c".into(),
-            auth_epoch: epoch,
+            grant: epoch,
         };
         // Off then back on between two observations: the old epoch must not
         // become valid again even though no read sampled the intermediate state.
@@ -590,14 +554,14 @@ mod tests {
         let _ = store
             .save_config(_revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":true},"configs":[]}}}))
             .unwrap();
-        let current_epoch = auth::current_epoch(&store);
+        let current_epoch = Grant::weixin(&store.snapshot());
         let error = target_valid(&store, &old).unwrap_err();
         assert!(error.contains("授权已变更"), "{error}");
 
         let current = ReplyTarget::Weixin {
             binding_id: "b".into(),
             context_token: "c".into(),
-            auth_epoch: current_epoch,
+            grant: current_epoch,
         };
         let error = target_valid(&store, &current).unwrap_err();
         assert!(error.contains("绑定"), "{error}");
@@ -606,14 +570,13 @@ mod tests {
 
     #[test]
     fn control_switch_off_blocks_remote_control_while_keeping_queries() {
-        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-bot-control-{}", uuid::Uuid::new_v4()));
         let (store, _revision) = config_with_switch(&dir, true);
-        let epoch = auth::current_epoch(&store);
+        let epoch = Grant::weixin(&store.snapshot());
         let target = ReplyTarget::Weixin {
             binding_id: "b".into(),
             context_token: "c".into(),
-            auth_epoch: epoch,
+            grant: epoch,
         };
         // Query check passes switch gate (fails only on missing live WeChat binding).
         let query_error = target_valid(&store, &target).unwrap_err();
@@ -628,14 +591,13 @@ mod tests {
 
     #[test]
     fn switch_off_message_wins_for_current_epoch() {
-        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-bot-switch-{}", uuid::Uuid::new_v4()));
         let (store, _revision) = config_with_switch(&dir, false);
-        let epoch = auth::current_epoch(&store);
+        let epoch = Grant::weixin(&store.snapshot());
         let target = ReplyTarget::Weixin {
             binding_id: "b".into(),
             context_token: "c".into(),
-            auth_epoch: epoch,
+            grant: epoch,
         };
         let error = target_valid(&store, &target).unwrap_err();
         assert!(error.contains("已关闭"), "{error}");
@@ -643,23 +605,102 @@ mod tests {
     }
 
     #[test]
+    fn pausing_queries_is_a_clean_disconnect_while_a_missing_owner_requires_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, revision) = config_with_switch(dir.path(), false);
+        let target = resolve_qq(&snapshot(vec![qq("owner", "local-fixture")]), "").unwrap();
+        assert!(matches!(current_qq(&store, &target), Ok(None)));
+        let mut config = (*store.snapshot().value).clone();
+        config["settings"]["externalNotification"]["delivery"]["botCommands"] = json!(true);
+        store.save_config(revision, config).unwrap();
+        assert!(current_qq(&store, &target).is_err());
+    }
+
+    #[test]
     fn reordering_qq_channels_invalidates_the_previous_connection() {
-        let a = Target {
-            app_id: "a".into(),
-            app_secret: "s".into(),
-            openid: "u-a".into(),
-            markdown: false,
+        let a = qq("first", "same");
+        let b = qq("second", "same");
+        let first = resolve_qq(&snapshot(vec![a.clone(), b.clone()]), "").unwrap();
+        let moved = resolve_qq(&snapshot(vec![b, a]), "").unwrap();
+        assert!(!first.matches(&moved, Purpose::Query));
+        let changed = resolve_qq(&snapshot(vec![qq("first", "rotated")]), "").unwrap();
+        assert!(!first.matches(&changed, Purpose::Control));
+    }
+
+    fn qq(id: &str, secret: &str) -> Value {
+        json!({"type":"qqBot","id":id,"appId":"a","appSecret":secret,"userOpenid":"u"})
+    }
+
+    fn snapshot(configs: Vec<Value>) -> Snapshot {
+        Snapshot::from(json!({"settings":{"externalNotification":{"configs":configs}}}))
+    }
+
+    #[test]
+    fn invalid_owner_and_unreadable_credentials_have_safe_diagnostics() {
+        for (owner, expected) in [
+            (qq("", "private-fixture"), "唯一渠道 ID"),
+            (qq("repeated", "private-fixture"), "唯一渠道 ID"),
+            (qq("test-id", "enc:v1:private-fixture"), "凭据库"),
+            (qq("test-id", " "), "配置不完整"),
+        ] {
+            let state = snapshot(vec![owner, qq("repeated", "backup-secret")]);
+            let message = resolve_qq(&state, "").err().unwrap();
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("private-fixture"));
+            assert!(!message.contains("backup-secret"));
+            assert!(!message.contains("test-id"));
+        }
+    }
+
+    #[test]
+    fn no_fallback_to_another_account_on_an_invalid_primary_binding() {
+        for owner in [
+            qq("primary", " "),
+            qq("primary", "enc:v1:bad"),
+            qq("", "valid"),
+            qq("secondary", "valid"),
+            json!({"type":"qqBot","appId":"a","appSecret":"s","userOpenid":"u"}),
+        ] {
+            let state = snapshot(vec![owner, qq("secondary", "valid")]);
+            assert!(resolve_qq(&state, "").is_err());
+        }
+        let state = snapshot(vec![
+            qq("primary", "valid"),
+            json!({"type":"customWebhook","id":"primary","enabled":false}),
+            qq("secondary", "valid"),
+        ]);
+        assert!(resolve_qq(&state, "").is_err());
+    }
+
+    #[test]
+    fn query_and_control_grants_are_checked_independently_of_push() {
+        let dir = std::env::temp_dir().join(format!("maapetit-bot-scope-{}", uuid::Uuid::new_v4()));
+        let (store, mut revision) = config_with_switch(&dir, true);
+        let mut save = |commands: bool, control: bool, automatic: bool| {
+            revision = store.save_config(revision, json!({
+                "version":"1.0","instances":[],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":automatic,"botCommands":commands,"botControl":control},
+                    "configs":[]
+                }}
+            })).unwrap();
+            Grant::qq(&store.snapshot())
         };
-        let b = Target {
-            app_id: "b".into(),
-            app_secret: "s".into(),
-            openid: "u-b".into(),
-            markdown: false,
-        };
-        let first = [a.clone(), b.clone()];
-        assert!(target_matches_first(first.iter(), &a));
-        let reordered = [b, a.clone()];
-        assert!(!target_matches_first(reordered.iter(), &a));
+        let initial = save(true, true, false);
+        let push_on = save(true, true, true);
+        assert!(initial.retained(push_on, Purpose::Control));
+        let readonly = save(true, false, true);
+        assert!(initial.retained(readonly, Purpose::Query));
+        assert!(!initial.retained(readonly, Purpose::Control));
+        let restored = save(true, true, true);
+        assert!(!initial.retained(restored, Purpose::Control));
+        let stopped = save(false, true, true);
+        assert!(!initial.retained(stopped, Purpose::Query));
+        assert!(initial.retained(stopped, Purpose::ClaimedReceipt));
+        assert!(!commands_enabled(&store));
+        assert!(!control_enabled(&store));
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

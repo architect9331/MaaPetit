@@ -5,6 +5,7 @@ use crate::{weixin, DeliveryCode, DeliveryPhase};
 
 pub(crate) async fn deliver(
     id: &str,
+    permit: Option<weixin::Permit>,
     title: &str,
     content: &str,
     manual: bool,
@@ -12,18 +13,21 @@ pub(crate) async fn deliver(
     progress: &Progress,
 ) -> Result<(), Failure> {
     if weixin::too_long(title.chars().chain(['\n']).chain(content.chars())) {
-        return Err((DeliveryCode::WeixinTooLong, weixin::TOO_LONG.into()));
+        return Err((
+            DeliveryCode::WeixinTooLong,
+            weixin::Fault::TooLong.to_string(),
+        ));
     }
     let text = format!("{title}\n{content}");
     let prepared = before_deadline(
         request_deadline(deadline),
-        weixin::prepare(id.to_owned(), text, manual),
+        weixin::prepare(id.to_owned(), permit, text, manual),
     )
     .await?;
     let (request, consent) = prepared.map_err(|error| match error {
-        weixin::CONSENT_EXPIRED => interrupted(),
-        weixin::CHANGED => (DeliveryCode::WeixinChanged, error.into()),
-        _ => (DeliveryCode::InvalidConfig, error.into()),
+        weixin::Fault::ConsentExpired => interrupted(),
+        weixin::Fault::Changed => (DeliveryCode::WeixinChanged, error.to_string()),
+        _ => (DeliveryCode::InvalidConfig, error.to_string()),
     })?;
     let end = request_deadline(deadline);
     progress
@@ -34,10 +38,10 @@ pub(crate) async fn deliver(
     let outcome = submit(
         progress,
         end,
-        || consent.is_none_or(|grant| grant.strong_count() > 0),
+        || consent.current(),
         || {
             submitted = true;
-            weixin::send(id, request)
+            weixin::send(id, request, Some(&consent))
         },
     )
     .await
@@ -50,7 +54,10 @@ pub(crate) async fn deliver(
     })?;
     use weixin::SendOutcome::*;
     Err(match outcome {
-        Revoked => (DeliveryCode::WeixinRevoked, weixin::REVOKED.into()),
+        Revoked => (
+            DeliveryCode::WeixinRevoked,
+            weixin::Fault::Revoked.to_string(),
+        ),
         Candidate => (
             DeliveryCode::WeixinCandidate,
             "请在微信确认是否收到。".into(),

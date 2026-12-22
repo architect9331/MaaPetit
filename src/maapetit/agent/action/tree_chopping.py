@@ -30,7 +30,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_events import report_tree_count, tree_task
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent import diagnostics
-from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
+from maapetit.agent.daily.exploration import PICKUP_LABEL_PICK, DialogueDetector, Exploration, PickupDetector, PickupHit
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.ui_overlays import (
     CENTER_TOAST_ROI,
@@ -815,6 +815,22 @@ def _execute_chop_and_pickup(
     )
 
 
+def pickup_on_walk_frame(
+    runtime: Runtime, adapter: ForegroundInput, detector: PickupDetector | None, frame: Frame,
+) -> None:
+    """Use the assist's hold mode once per completed walk step. Never take over movement or retry a step."""
+    if detector is None or not detector.ready or runtime.stopped:
+        return
+    generation = adapter.generation
+    hit = detector.probe(frame, runtime, allow_key_fallback=True)
+    if not isinstance(hit, PickupHit) or hit.label != PICKUP_LABEL_PICK:
+        return
+    if runtime.stopped or not adapter.foreground() or adapter.generation != generation:
+        return
+    _hold_binding_timed(adapter, "interact", Exploration.PICKUP_HOLD_SECONDS)
+    runtime.log("随手拾取：赶路时识别到「拾取」，已长按交互键。", detail=True)
+
+
 def _pickup_after_chop(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -827,33 +843,51 @@ def _pickup_after_chop(
     on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
     """A disabled pickup still needs the post-swing vitality check and blind route frame."""
-    if pickup_hold_s is not None:
-        runtime.sleep(wait_s)
-    if runtime.stopped:
-        return ("stopped", eaten_total, tree_dir)
-    if pickup_hold_s is not None:
-        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s))
-        runtime.sleep(0.14)
+    if pickup_hold_s is not None and (pickup_detector is None or not pickup_detector.ready):
+        runtime.log("跳过砍后拾取，拾取检测器不可用。", detail=True)
+        pickup_hold_s = None
 
-    post_frame = runtime.capture()
-    if _has_vitality_exhausted_toast(runtime, post_frame):
-        return ("vitality_exhausted", eaten_total, tree_dir)
-
-    if (
-        pickup_hold_s is not None
-        and post_frame is not None
-        and pickup_detector is not None
-        and pickup_detector.ready
-        and pickup_detector.detect(post_frame, runtime=runtime) is not None
-    ):
-        _hold_binding_timed(adapter, "interact", 0.50)
-        runtime.sleep(0.12)
+    delay = wait_s if pickup_hold_s is not None else 0.0
+    # Allow late drops in faster modes. Keep the configured blind wait plus one retry.
+    remaining = max(0.12, 0.72 - delay)
+    deadline = time.monotonic() + delay + remaining
+    holds = 0
+    last_frame = None
+    while True:
+        if delay > 0:
+            runtime.sleep(delay)
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
         post_frame = runtime.capture()
+        if post_frame is not None:
+            last_frame = post_frame
         if _has_vitality_exhausted_toast(runtime, post_frame):
             return ("vitality_exhausted", eaten_total, tree_dir)
+        if pickup_hold_s is None or holds == 2 or pickup_detector is None:
+            break
 
-    if on_pickup_frame is not None and post_frame is not None:
-        on_pickup_frame(post_frame)
+        hit = pickup_detector.probe(post_frame, runtime, allow_key_fallback=True) if post_frame is not None else None
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
+        action = "补捡" if holds else "拾取"
+        if hit == "other":
+            runtime.log(f"跳过砍后{action}，当前交互目标不是拾取。", detail=True)
+            break
+        if hit is None:
+            remaining = min(remaining, deadline - time.monotonic())
+            if holds or remaining <= 0.001:
+                runtime.log(f"跳过砍后{action}，未识别到有效交互提示。", detail=True)
+                break
+            delay = min(0.12, remaining)
+            remaining -= delay
+            continue
+        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s) if not holds else 0.50)
+        runtime.log(f"砍后{action}已长按交互键。", detail=True)
+        delay = 0.14 if not holds else 0.12
+        holds += 1
+
+    if on_pickup_frame is not None and last_frame is not None:
+        on_pickup_frame(last_frame)
     return ("ok", eaten_total, tree_dir)
 
 
@@ -1600,6 +1634,7 @@ def _run_tree_chopping_route(
     chop_interval_s: float = DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
     pickup_hold_s: float | None = DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     walk_step_s: float = DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     align_camera: bool = True,
@@ -1815,6 +1850,9 @@ def _run_tree_chopping_route(
                 return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
             if frame is None:
                 continue
+
+            if pickup_on_move and chain_before and not eaten_now:
+                pickup_on_walk_frame(runtime, adapter, p_detector, frame)
 
             # Stalled walk step -> no real forward progress happened.
             if prev_walk_frame is not None:
@@ -2389,6 +2427,11 @@ class TreeChoppingAction(CustomAction):
         if not isinstance(auto_pickup, bool):
             runtime.log("请核对自动拾取设置。")
             return False
+        pickup_on_move = params.get("pickup_on_move", False)
+        if not isinstance(pickup_on_move, bool):
+            runtime.log("请核对随手拾取设置。")
+            return False
+        pickup_on_move = auto_pickup and pickup_on_move
         pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S))) if auto_pickup else None
         if route_style == ROUTE_STYLE_LOW_ANGLE_BACKWARD:
             from .tree_chopping_low_angle import (
@@ -2423,6 +2466,7 @@ class TreeChoppingAction(CustomAction):
                 pitch_u=pitch_u,
                 chop_hold_s=chop_hold_s,
                 pickup_hold_s=pickup_hold_s,
+                pickup_on_move=pickup_on_move,
                 walk_step_s=walk_step_s,
                 auto_eat=auto_eat,
                 max_trees=max_trees,
@@ -2507,6 +2551,7 @@ class TreeChoppingAction(CustomAction):
             chop_interval_s=chop_interval_s,
             chop_hold_s=chop_hold_s,
             pickup_hold_s=pickup_hold_s,
+            pickup_on_move=pickup_on_move,
             walk_step_s=walk_step_s,
             auto_eat=auto_eat,
             align_camera=align_camera,

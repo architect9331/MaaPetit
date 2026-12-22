@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
 import { Check } from 'lucide-react';
 import { InteractionCard } from './InteractionCard';
+import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -24,6 +25,7 @@ import { SelectDropdown } from '../../ui/SelectDropdown';
 import { Segmented } from '../../ui/Segmented';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
+import { SwitchButton } from '@/components/FormControls';
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -49,6 +51,8 @@ export function AppearanceSection({
     setLanguage,
     backgroundImage,
     setBackgroundImage,
+    winterSnowEnabled,
+    setWinterSnowEnabled,
   } = useAppStore(
     useShallow((state) => ({
       theme: state.theme,
@@ -61,10 +65,13 @@ export function AppearanceSection({
       setLanguage: state.setLanguage,
       backgroundImage: state.backgroundImage,
       setBackgroundImage: state.setBackgroundImage,
+      winterSnowEnabled: state.winterSnowEnabled,
+      setWinterSnowEnabled: state.setWinterSnowEnabled,
     })),
   );
 
   // 获取强调色列表（包含自定义强调色）
+  const inSeason = useWinterSnowSeason();
   const accentColors = useMemo(
     () => getAccentInfoList(language, customAccents),
     [language, customAccents],
@@ -254,6 +261,15 @@ export function AppearanceSection({
           setBackgroundImage(undefined);
         }}
       />}
+      <div hidden={!inSeason || !show('settings.winterSnow')} className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">{t('settings.winterSnow')}</div>
+            <div className="text-xs text-text-muted">{t('settings.winterSnowHint')}</div>
+          </div>
+          <SwitchButton value={winterSnowEnabled} onChange={setWinterSnowEnabled} ariaLabel={t('settings.winterSnow')} />
+        </div>
+      </div>
       <InteractionCard />
     </section>
   );

@@ -71,11 +71,14 @@ export const PAGE_VIEWS = [
   'settings',
   'statistics',
   'aggregator',
+  'tileArt',
   'crop',
   'flower',
   'cooking',
   'neighbor',
   'creature',
+  'furniture',
+  'clothing',
   'starsea',
   'assist',
   'minigames',
@@ -202,6 +205,7 @@ export interface AppState {
   language: Language;
   backgroundImage?: string;
   backgroundOpacity: number;
+  winterSnowEnabled: boolean;
   backgroundBlur: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
@@ -220,11 +224,11 @@ export interface AppState {
   logRetentionConfigured: boolean;
   lastLogCleanupAt: number;
   lastCacheCleanupAt: number;
-  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 false；调试 / 开发版本强制关闭 */
   helpImproveSoftware: boolean;
-  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 false；调试 / 开发版本强制关闭 */
   helpImproveUsageTelemetry: boolean;
-  /** 是否开启视觉场景采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启视觉场景采样上报（帮助改进软件），默认 false；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples: boolean;
   customAccents: CustomAccent[];
   setTheme: (theme: Theme) => void;
@@ -232,6 +236,7 @@ export interface AppState {
   setLanguage: (lang: Language) => void;
   setBackgroundImage: (path?: string) => void;
   setBackgroundEffects: (opacity: number, blur: number) => void;
+  setWinterSnowEnabled: (enabled: boolean) => void;
   setConfirmBeforeDelete: (enabled: boolean) => void;
   setMaxLogsPerInstance: (value: number) => void;
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;
@@ -532,7 +537,8 @@ export interface AppState {
   explorationEnabled: boolean;
   setExplorationEnabledPreference: (enabled: boolean) => void;
   explorationSettings: import('@/types/exploration').ExplorationSettings;
-  setExplorationFeature: (key: keyof import('@/types/exploration').ExplorationSettings, enabled: boolean) => void;
+  setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature | 'starOrderMuted', enabled: boolean) => void;
+  setStarOrderOptions: (value: import('@/types/exploration').StarOrderOptions) => void;
   setTcpCompatMode: (enabled: boolean) => void;
 
   /** Web 服务器是否启用（默认 true，重启生效） */
@@ -605,6 +611,13 @@ export interface AppState {
   // 首次设置与运行前检查
   setupVersion: number;
   setSetupVersion: (version: number) => void;
+  consentRecord: import('@/types/config').ConsentRecord | undefined;
+  setConsentRecord: (record: import('@/types/config').ConsentRecord) => void;
+  acknowledgedAnnouncements: Record<string, import('@/types/announcement').AnnouncementAckRecord>;
+  acknowledgeAnnouncement: (
+    id: string,
+    record: import('@/types/announcement').AnnouncementAckRecord,
+  ) => void;
   preflightAcks: string[];
   acknowledgePreflight: (id: string) => void;
 

@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
+import { SnowfallOverlay } from '@/components/SnowfallOverlay';
+import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { ConnectionLostOverlay } from '@/components/app/ConnectionLostOverlay';
 import { WebUIBetaBanner } from '@/components/app/WebUIBetaBanner';
 import { TitleBar } from '@/components/TitleBar';
@@ -15,6 +17,8 @@ import { DesktopSidebar } from './DesktopSidebar';
 import { ConnectPopover } from './ConnectPopover';
 import { useShell } from './ShellContext';
 import { WorkbenchBackPill } from '@/components/handbook/HandbookUI';
+
+const TileArtPage = lazy(() => import('@/components/TileArtPage'));
 
 const CropWorkbenchModal = lazy(() =>
   import('@/components/CropWorkbenchModal').then((m) => ({ default: m.CropWorkbenchModal })),
@@ -33,6 +37,16 @@ const NeighborWorkbenchModal = lazy(() =>
 const CreatureWorkbenchModal = lazy(() =>
   import('@/components/CreatureWorkbenchModal').then((m) => ({
     default: m.CreatureWorkbenchModal,
+  })),
+);
+const FurnitureWorkbenchModal = lazy(() =>
+  import('@/components/FurnitureWorkbenchModal').then((m) => ({
+    default: m.FurnitureWorkbenchModal,
+  })),
+);
+const ClothingWorkbenchModal = lazy(() =>
+  import('@/components/ClothingWorkbenchModal').then((m) => ({
+    default: m.ClothingWorkbenchModal,
   })),
 );
 const StarseaWorkbenchModal = lazy(() =>
@@ -58,7 +72,8 @@ export interface DesktopAppShellProps {
   toaster: ReactNode;
 }
 
-type WorkbenchKey = 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'starsea' | 'album';
+type WorkbenchKey =
+  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt';
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
@@ -74,6 +89,9 @@ export function DesktopAppShell({
   const { t } = useTranslation();
   const currentPage = useAppStore((s) => s.currentPage);
   const interfaceMotionEnabled = useAppStore((s) => s.interfaceMotionEnabled);
+  const winterSnowEnabled = useAppStore((s) => s.winterSnowEnabled);
+  const inSeason = useWinterSnowSeason();
+  const snow = inSeason && winterSnowEnabled;
   const setCurrentPage = useAppStore((s) => s.setCurrentPage);
   const rawDialogueHotkey = useAppStore((s) => s.hotkeys?.toggleDialogue || 'F9');
 
@@ -88,6 +106,7 @@ export function DesktopAppShell({
     flowerJumpSeq,
     openFlowerPage,
     clearFlowerJumpTarget,
+    openAggregatorSearch,
     cookingJumpRecipeId,
     cookingJumpSeq,
     openCookingPage,
@@ -126,8 +145,11 @@ export function DesktopAppShell({
       cooking: currentPage === 'cooking',
       neighbor: currentPage === 'neighbor',
       creature: currentPage === 'creature',
+      furniture: currentPage === 'furniture',
+      clothing: currentPage === 'clothing',
       starsea: currentPage === 'starsea',
       album: currentPage === 'album',
+      tileArt: currentPage === 'tileArt',
     }),
   );
   const mainRef = useRef<HTMLElement>(null);
@@ -147,8 +169,11 @@ export function DesktopAppShell({
       currentPage === 'cooking' ||
       currentPage === 'neighbor' ||
       currentPage === 'creature' ||
+      currentPage === 'furniture' ||
+      currentPage === 'clothing' ||
       currentPage === 'starsea' ||
-      currentPage === 'album'
+      currentPage === 'album' ||
+      currentPage === 'tileArt'
     ) {
       setVisitedWorkbenches((prev) =>
         prev[currentPage] ? prev : { ...prev, [currentPage]: true },
@@ -197,8 +222,11 @@ export function DesktopAppShell({
       case 'cooking':
       case 'neighbor':
       case 'creature':
+      case 'furniture':
+      case 'clothing':
       case 'starsea':
       case 'album':
+      case 'tileArt':
         return null;
       case 'minigames':
         return isTauri() && detectPlatform() === 'windows' ? <MiniGamesPage /> : mainWorkspace;
@@ -229,11 +257,13 @@ export function DesktopAppShell({
 
   return (
     <div
+      data-winter-sky={snow && !backgroundImageDataUrl ? true : undefined}
       data-window-platform={isTauri() ? detectPlatform() : undefined}
-      className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
+      className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl || snow ? 'has-background-image' : ''}`}
     >
       <div className={`${currentPage === 'aggregator' ? 'min-w-0' : 'min-w-[375px] md:min-w-0'} w-full flex-1 min-h-0 flex flex-col relative`}>
         <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} onError={onBackgroundError}>
+          {snow && <SnowfallOverlay animate={interfaceMotionEnabled} wallpaper={!!backgroundImageDataUrl} />}
 
         <ConnectionLostOverlay />
 
@@ -306,6 +336,7 @@ export function DesktopAppShell({
                   onClose={returnToMain}
                   initialTarget={flowerJumpTarget}
                   jumpSeq={flowerJumpSeq}
+                  onSearchAggregator={openAggregatorSearch}
                   onJumpToNeighbor={(id) =>
                     openNeighborPage(id, {
                       fromPage: 'flower',
@@ -381,6 +412,34 @@ export function DesktopAppShell({
                 />
               )}
             </Suspense>
+            <Suspense fallback={currentPage === 'furniture' ? loadingFallback : null}>
+              {visitedWorkbenches.furniture && (
+                <FurnitureWorkbenchModal
+                  open={currentPage === 'furniture'}
+                  variant="page"
+                  backBanner={currentPage === 'furniture' ? backBanner : null}
+                  onClose={returnToMain}
+                  onSearchAggregator={openAggregatorSearch}
+                  onJumpToNeighbor={(id) =>
+                    openNeighborPage(id, { fromPage: 'furniture', label: t('handbook.living.furniture', '家具') })
+                  }
+                />
+              )}
+            </Suspense>
+            <Suspense fallback={currentPage === 'clothing' ? loadingFallback : null}>
+              {visitedWorkbenches.clothing && (
+                <ClothingWorkbenchModal
+                  open={currentPage === 'clothing'}
+                  variant="page"
+                  backBanner={currentPage === 'clothing' ? backBanner : null}
+                  onClose={returnToMain}
+                  onSearchAggregator={openAggregatorSearch}
+                  onJumpToNeighbor={(id) =>
+                    openNeighborPage(id, { fromPage: 'clothing', label: t('handbook.living.clothing', '服饰') })
+                  }
+                />
+              )}
+            </Suspense>
             <Suspense fallback={currentPage === 'starsea' ? loadingFallback : null}>
               {visitedWorkbenches.starsea && (
                 <StarseaWorkbenchModal
@@ -414,6 +473,9 @@ export function DesktopAppShell({
             </Suspense>
             <Suspense fallback={currentPage === 'album' ? loadingFallback : null}>
               {visitedWorkbenches.album && <PhotoAlbumPage open={currentPage === 'album'} />}
+            </Suspense>
+            <Suspense fallback={currentPage === 'tileArt' ? loadingFallback : null}>
+              {visitedWorkbenches.tileArt && <TileArtPage open={currentPage === 'tileArt'} />}
             </Suspense>
           </main>
         </div>

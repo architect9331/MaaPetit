@@ -1,18 +1,25 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod channel_fields;
+mod channel_index;
+pub use channel_index::{ChannelGrant, NotificationChannels};
 mod error;
+mod future_channels;
 mod keychain;
 mod redact;
+mod renamed_tasks;
 pub use error::CommitError;
+mod progress;
+pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};
 mod notification_revisions;
-pub use notification_revisions::{
-    channels as notification_channels, preference as notification_preference, progress_options,
-};
+pub use notification_revisions::{bot_commands_enabled, preference as notification_preference};
 mod config_secrets;
 mod credential;
+pub use config_secrets::publication::PublicationFile;
 
 pub use app_config::{
-    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, Project, Snapshot,
+    AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, NotificationHost, Project,
+    Snapshot, WebhookApprovals, WebhookSpec,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
@@ -26,7 +33,7 @@ pub use config_secrets::{
 pub use web::ConfigChange;
 
 pub use app_config::{parse_jsonc, read_interface_project_name};
-pub use credential::clear_os_credentials;
+pub use credential::{clear_os_credentials,preview_os_credentials};
 
 impl AppConfigState {
     /// A desktop form can omit a locked field. Check the saved task before running it.
@@ -67,3 +74,6 @@ impl AppConfigState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod credential_boundaries;

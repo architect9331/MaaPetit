@@ -38,6 +38,7 @@ import {
   isControllerAllowed,
   isTaskBackgroundAllowed,
   isTaskCompatible,
+  mapById,
   mapInstance,
   mapInstanceTasks,
   mapTask,
@@ -69,7 +70,31 @@ function updateSelectedName(
 // 最近关闭列表最大条目数
 const MAX_RECENTLY_CLOSED = 30;
 
+function canRemoveInstance(instances: Instance[], id: string): boolean {
+  return instances.length > 1 && instances.some((item) => item.id === id && !item.isRunning);
+}
+
 export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore['getState']) {
+  function editTaskSelection(
+    instanceId: string,
+    taskId: string | null,
+    update: (task: SelectedTask) => SelectedTask,
+  ) {
+    const state = get();
+    const instance = state.instances.find((i) => i.id === instanceId);
+    if (!instance) return;
+    const tasks = instance.selectedTasks;
+    const selectedTasks = taskId === null ? tasks.map(update) : mapById(tasks, taskId, update);
+    if (selectedTasks.every((task, i) => task === tasks[i])) return;
+
+    // 仅在编辑勾选时补全旧自动流的控制器。宿主未按平台过滤，默认项可能与界面不同。
+    const { controllerName } = getCurrentControllerAndResource(state, instanceId);
+    state.updateInstance(instanceId, {
+      selectedTasks,
+      ...(!instance.controllerName && controllerName && { controllerName }),
+    });
+  }
+
   return {
     // 多开实例
     instances: [],
@@ -157,6 +182,8 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
     },
 
     removeInstance: (id) => {
+      // 关闭动画期间可能收到定时启动或其他客户端的配置变更。
+      if (!canRemoveInstance(get().instances, id)) return;
       get().clearControllerRuntimeState(id);
 
       set((state) => {
@@ -448,21 +475,17 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
       })),
 
     toggleTaskEnabled: (instanceId, taskId) =>
-      set((state) => ({
-        instances: mapTask(state.instances, instanceId, taskId, (t) => {
-          if (t.runOnce) {
-            return { ...t, enabled: false, runOnce: false };
-          }
-          return { ...t, enabled: !t.enabled, runOnce: false };
-        }),
+      editTaskSelection(instanceId, taskId, (t) => ({
+        ...t,
+        enabled: !t.runOnce && !t.enabled,
+        runOnce: false,
       })),
 
     setTaskRunOnce: (instanceId, taskId, runOnce) =>
-      set((state) => ({
-        instances: mapTask(state.instances, instanceId, taskId, (t) =>
-          runOnce ? { ...t, enabled: false, runOnce: true } : { ...t, runOnce: false },
-        ),
-      })),
+      editTaskSelection(instanceId, taskId, (t) => {
+        if (runOnce) return { ...t, enabled: false, runOnce: true };
+        return t.runOnce ? { ...t, runOnce: false } : t;
+      }),
 
     clearAllTaskRunOnce: (instanceId) =>
       set((state) => ({
@@ -516,32 +539,21 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
       });
     },
 
-    selectAllTasks: (instanceId, enabled) =>
-      set((state) => {
-        const { controllerName, resourceName } = getCurrentControllerAndResource(state, instanceId);
-        const backgroundMode = isBackgroundModeEnabled(
-          state.globalOptionValues,
-          state.projectInterface,
-        );
-
-        return {
-          instances: mapInstanceTasks(state.instances, instanceId, (tasks) =>
-            tasks.map((t) => {
-              if (!enabled) return { ...t, enabled: false, runOnce: false };
-              // 全选时不兼容（含后台模式下不支持）的任务显式禁用
-              const taskDef = resolveCompatTaskDef(state.projectInterface, t.taskName);
-              if (
-                !isTaskAvailable(taskDef, state.devMode) ||
-                !isTaskCompatible(taskDef, controllerName, resourceName) ||
-                !isTaskBackgroundAllowed(t.taskName, backgroundMode)
-              ) {
-                return { ...t, enabled: false, runOnce: false };
-              }
-              return { ...t, enabled: true, runOnce: false };
-            }),
-          ),
-        };
-      }),
+    selectAllTasks: (instanceId, enabled) => {
+      const state = get();
+      const { controllerName, resourceName } = getCurrentControllerAndResource(state, instanceId);
+      const backgroundMode = isBackgroundModeEnabled(state.globalOptionValues, state.projectInterface);
+      editTaskSelection(instanceId, null, (t) => {
+        if (!enabled) return { ...t, enabled: false, runOnce: false };
+        // 全选时不兼容（含后台模式下不支持）的任务显式禁用
+        const taskDef = resolveCompatTaskDef(state.projectInterface, t.taskName);
+        const available =
+          isTaskAvailable(taskDef, state.devMode) &&
+          isTaskCompatible(taskDef, controllerName, resourceName) &&
+          isTaskBackgroundAllowed(t.taskName, backgroundMode);
+        return { ...t, enabled: available, runOnce: false };
+      });
+    },
 
     collapseAllTasks: (instanceId, expanded) =>
       set((state) => ({
@@ -669,10 +681,21 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
         selectedTasks: sanitizedSource.selectedTasks.map((t) => ({
           ...t,
           id: generateId(),
+          runOnce: false,
           enabledByController: t.enabledByController ? { ...t.enabledByController } : undefined,
           optionValues: { ...t.optionValues },
         })),
         isRunning: false,
+        activeRunId: undefined,
+        activeRunStartedAt: undefined,
+        runFrameSize: undefined,
+        schedulePolicies: sanitizedSource.schedulePolicies?.map((policy) => ({
+          ...policy,
+          id: generateId(),
+          enabled: false,
+          weekdays: [...policy.weekdays],
+          times: [...policy.times],
+        })),
         preActions: sanitizedSource.preActions?.map((a) => ({ ...a, id: generateId() })),
       };
 
@@ -742,8 +765,11 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
         animatingTabIds: state.animatingTabIds.filter((id) => id !== tabId),
       })),
     startTabCloseAnimation: (tabId) => {
-      const state = get();
-      if (state.instances.length <= 1) return; // 最后一个标签不能关闭
+      // 确认框里的目标可能已经过期，批量关闭时只计入未在关闭的标签。
+      const { instances, closingTabIds } = get();
+      const closing = new Set(closingTabIds);
+      const open = instances.filter((item) => !closing.has(item.id));
+      if (!canRemoveInstance(open, tabId)) return;
 
       // 添加到关闭动画列表
       set((s) => ({
@@ -885,7 +911,10 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
           customName: t.customName,
           enabled: t.enabled,
           enabledByController: t.enabledByController ? { ...t.enabledByController } : undefined,
-          optionValues: restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
+          // 内置任务的选项由 MXU 单独定义，按项目选项清理会把它们全部丢弃。
+          optionValues: getMxuSpecialTask(t.taskName)
+            ? { ...t.optionValues }
+            : restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
           expanded: t.expanded ?? false,
           collapsedOptions: t.collapsedOptions ? { ...t.collapsedOptions } : undefined,
         })),

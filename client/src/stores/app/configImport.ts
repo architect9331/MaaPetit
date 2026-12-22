@@ -10,6 +10,7 @@ import {
 import type { MirrorChyanSettings, MxuConfig, SavedInstance } from '@/types/config';
 import {
   DEFAULT_MAX_LOGS_PER_INSTANCE,
+  hasValidConsentRecord,
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
@@ -35,7 +36,7 @@ import {
   loadWebUILayout,
 } from '@/services/appearanceStorage';
 import { isTauri } from '@/utils/paths';
-import { generateId, initializeAllOptionValues } from '../helpers';
+import { createDefaultOptionValue, generateId, initializeAllOptionValues } from '../helpers';
 import { resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import type { AppState, ImportConfigOptions } from '../types';
 import type { AppStore } from './storeTypes';
@@ -51,6 +52,15 @@ import {
   normalizeWindowPinSettings,
 } from './overlayAndWindowSlice';
 import { syncPresetInstanceNames } from './interfaceI18n';
+
+// 内置任务使用独立选项表。缺失的开关须与预检和执行时采用的默认值一致。
+function restoreMxuSwitches(taskName: string, saved: Record<string, OptionValue>) {
+  const values = { ...saved };
+  for (const [key, def] of Object.entries(MXU_SPECIAL_TASKS[taskName]?.optionDefs ?? {})) {
+    if (def.type === 'switch') values[key] ??= createDefaultOptionValue(def);
+  }
+  return values;
+}
 
 /** Fishing options moved from the removed task to global options; an earlier choice carries over. */
 function legacyFishingOptions(instances: { tasks: { taskName: string; optionValues?: Record<string, OptionValue> }[] }[]) {
@@ -79,20 +89,7 @@ export function prepareConfigImport(
     .flatMap((instance) => instance.tasks).find((task) => task.taskName === 'exploration');
   const explorationSettings = normalizeExplorationSettings(config.settings.exploration, oldExploration?.optionValues);
 
-  // 折叠与运行期瞬态本地优先：其他客户端修改配置触发 importConfig 时沿用内存中的值，
-  // 只有冷启动（内存为空）才回落到配置里持久化的值，避免别的端把当前正在看的面板收起来。
-  // 运行状态则纯属本地，不随配置同步。
-  const prevRunningByInstance = new Map(currentState.instances.map(item => [item.id, item]));
-  const prevExpandedByTask = new Map<string, boolean>();
-  const prevCollapsedByTask = new Map<string, Record<string, boolean> | undefined>();
-  const prevRunOnceByTask = new Map<string, boolean>();
-  for (const inst of currentState.instances) {
-    for (const t of inst.selectedTasks) {
-      prevExpandedByTask.set(t.id, t.expanded);
-      prevCollapsedByTask.set(t.id, t.collapsedOptions);
-      if (t.runOnce) prevRunOnceByTask.set(t.id, true);
-    }
-  }
+  const previousInstances = new Map(currentState.instances.map(item => [item.id, item]));
 
   // 获取保存时的任务快照，用于判断哪些是真正新增的任务
   const snapshotTaskNames = new Set(config.interfaceTaskSnapshot || []);
@@ -136,10 +133,11 @@ export function prepareConfigImport(
     ? initializeAllOptionValues(pi.global_option, pi.option, { ...restoredGlobals })
     : restoredGlobals;
   function migrateFlow<T extends SavedInstance>(flow: T): T {
-    const migrated = migrateSpotFlow(flow, {
+    const normalized = { ...flow, schedulePolicies: normalizeSchedulePolicies(flow) };
+    const migrated = migrateSpotFlow(normalized, {
       projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
     });
-    if (migrated !== flow && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
+    if (migrated !== normalized && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
     return migrated;
   }
 
@@ -149,10 +147,30 @@ export function prepareConfigImport(
     inst.tasks.every((task) => task.taskName === 'exploration' || !task.enabled) &&
     !inst.schedulePolicies?.length && !inst.preActions?.length && !inst.preAction
   )).map(migrateFlow).map((inst) => {
+    // Match the host's saved selection before an automatic save caches it again.
+    const controller = inst.controllerName
+      ? pi?.controller.find((c) => c.name === inst.controllerName)
+      : pi?.controller[0];
     const normalizedTasks = inst.tasks.map((t) => {
       const taskName = normalizeLegacyTaskName(t.taskName);
-      return taskName === t.taskName ? t : { ...t, taskName };
+      const override = controller && t.enabledByController?.[controller.name];
+      const enabled = typeof override === 'boolean' ? override : t.enabled;
+      return taskName === t.taskName && enabled === t.enabled ? t : { ...t, taskName, enabled };
     });
+
+    // 任务 ID 只在当前自动流内唯一。复用 ID 换成其他任务时，也不能继承旧任务的单次运行或面板状态。
+    const previous = previousInstances.get(inst.id);
+    const taskNames = new Map(normalizedTasks.map((t) => [t.id, t.taskName]));
+    const prevExpandedByTask = new Map<string, boolean>();
+    const prevCollapsedByTask = new Map<string, Record<string, boolean> | undefined>();
+    const prevRunOnceByTask = new Map<string, boolean>();
+    for (const t of previous?.selectedTasks ?? []) {
+      if (taskNames.get(t.id) !== normalizeLegacyTaskName(t.taskName)) continue;
+      prevExpandedByTask.set(t.id, t.expanded);
+      prevCollapsedByTask.set(t.id, t.collapsedOptions);
+      if (t.runOnce) prevRunOnceByTask.set(t.id, true);
+    }
+
     // 记录被过滤掉的无效任务
     const invalidTasks = normalizedTasks.filter(
       (t) => t.taskName !== 'exploration' && !validTaskNames.has(t.taskName),
@@ -169,8 +187,6 @@ export function prepareConfigImport(
     const savedTasks: SelectedTask[] = normalizedTasks
       .filter((t) => validTaskNames.has(t.taskName))
       .map((t) => {
-        // MXU 特殊任务使用独立的选项系统，直接保留其
-        // optionValues
         if (isMxuSpecialTask(t.taskName)) {
           return {
             id: t.id,
@@ -178,7 +194,7 @@ export function prepareConfigImport(
             customName: t.customName,
             enabled: t.enabled,
             enabledByController: t.enabledByController,
-            optionValues: t.optionValues,
+            optionValues: restoreMxuSwitches(t.taskName, t.optionValues),
             expanded: prevExpandedByTask.get(t.id) ?? t.expanded ?? false,
             collapsedOptions: prevCollapsedByTask.get(t.id) ?? t.collapsedOptions,
             ...(preserveLocal && prevRunOnceByTask.get(t.id) ? { runOnce: true } : {}),
@@ -266,11 +282,11 @@ export function prepareConfigImport(
       resourceName: inst.resourceName,
       savedDevice: inst.savedDevice,
       selectedTasks: savedTasks,
-      isRunning: prevRunningByInstance.get(inst.id)?.isRunning ?? false,
-      activeRunId: prevRunningByInstance.get(inst.id)?.activeRunId,
-      activeRunStartedAt: prevRunningByInstance.get(inst.id)?.activeRunStartedAt,
-      runFrameSize: prevRunningByInstance.get(inst.id)?.runFrameSize,
-      schedulePolicies: normalizeSchedulePolicies(inst),
+      isRunning: previous?.isRunning ?? false,
+      activeRunId: previous?.activeRunId,
+      activeRunStartedAt: previous?.activeRunStartedAt,
+      runFrameSize: previous?.runFrameSize,
+      schedulePolicies: inst.schedulePolicies,
       preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
     };
   });
@@ -335,6 +351,8 @@ export function prepareConfigImport(
     : config.settings.backgroundImage;
   const effectiveBgOpacity =
     localAppearance?.backgroundOpacity ?? config.settings.backgroundOpacity ?? 50;
+  const effectiveWinterSnow =
+    (isWebUI ? localAppearance : config.settings)?.winterSnowEnabled ?? true;
   const effectiveBgBlur = clampBackgroundBlur(
     localAppearance?.backgroundBlur ?? config.settings.backgroundBlur,
   );
@@ -381,6 +399,7 @@ export function prepareConfigImport(
     language: effectiveLanguage,
     backgroundImage: effectiveBgImage,
     backgroundOpacity: effectiveBgOpacity,
+    winterSnowEnabled: effectiveWinterSnow,
     backgroundBlur: effectiveBgBlur,
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
@@ -394,19 +413,23 @@ export function prepareConfigImport(
     ),
     lastLogCleanupAt: config.settings.lastLogCleanupAt ?? 0,
     lastCacheCleanupAt: config.settings.lastCacheCleanupAt ?? 0,
-    // 默认开启；调试 / 开发版本强制关闭
-    helpImproveSoftware: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveSoftware ?? true),
-    // 首次从旧版升级时，匿名功能统计默认继承原 helpImproveCoastalSamples 偏好
-    helpImproveUsageTelemetry: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveUsageTelemetry ??
-        config.settings.helpImproveCoastalSamples ??
-        true),
-    helpImproveCoastalSamples: isTelemetryBlockedByBuild(get().projectInterface)
-      ? false
-      : (config.settings.helpImproveCoastalSamples ?? true),
+    // 遥测默认关闭；未完成有效协议确认（含旧版升级）或调试 / 开发版本强制关闭，绝不继承旧版默认 true
+    ...(() => {
+      const telemetryBlocked =
+        isTelemetryBlockedByBuild(get().projectInterface) ||
+        !hasValidConsentRecord(config.settings.consentRecord);
+      return {
+        helpImproveSoftware: telemetryBlocked
+          ? false
+          : config.settings.helpImproveSoftware === true,
+        helpImproveUsageTelemetry: telemetryBlocked
+          ? false
+          : config.settings.helpImproveUsageTelemetry === true,
+        helpImproveCoastalSamples: telemetryBlocked
+          ? false
+          : config.settings.helpImproveCoastalSamples === true,
+      };
+    })(),
     customAccents: effectiveCustomAccents,
     selectedController,
     selectedResource,
@@ -465,6 +488,8 @@ export function prepareConfigImport(
         }),
     onboardingCompleted: config.settings.onboardingCompleted ?? false,
     setupVersion: config.settings.setupVersion ?? 0,
+    consentRecord: config.settings.consentRecord,
+    acknowledgedAnnouncements: config.settings.acknowledgedAnnouncements ?? {},
     preflightAcks: config.settings.preflightAcks ?? [],
     externalNotification: loadExternalNotificationSettings(
       config.settings,
@@ -482,7 +507,7 @@ export function prepareConfigImport(
       tasks: rc.tasks.map((t) => {
         const taskName = normalizeLegacyTaskName(t.taskName);
         return isMxuSpecialTask(taskName)
-          ? { ...t, taskName }
+          ? { ...t, taskName, optionValues: restoreMxuSwitches(taskName, t.optionValues) }
           : {
               ...t,
               taskName,

@@ -61,12 +61,108 @@ class TestDmlGating(unittest.TestCase):
             self.assertIs(coastal_ai.get_fish_detector(), cpu)
             self.assertEqual(load.call_count, 2)
 
-    def test_device_candidates_default_zero_first(self):
+    def test_pnp_identity_matches_host_and_never_persists_a_luid(self):
+        desc = SimpleNamespace(AdapterLuid=123, VendorId=0x10de, DeviceId=0x1234, SubSysId=5)
+        with patch.object(ctypes, "windll", create=True) as dll:
+            query = dll.user32.DisplayConfigGetDeviceInfo
+            query.return_value = 1
+            self.assertIsNone(ort_ctypes._adapter_id(desc))
+            query.return_value = 0
+            self.assertIsNone(ort_ctypes._adapter_id(desc))
+
+            def resolve(packet):
+                packet._obj.path = "PCI#TEST"
+                return 0
+
+            query.side_effect = resolve
+            self.assertEqual(ort_ctypes._adapter_id(desc),
+                             "aff85b8472b8a0acf8e4e5571f5d4890091a73f30e8e34f23ce033fe7d946690")
+
+    def test_failed_pnp_query_keeps_adapter_for_auto_selection_only(self):
+        with patch.object(ctypes, "windll", create=True) as dll, patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}):
+            dll.user32.DisplayConfigGetDeviceInfo.side_effect = OSError("PCI#PRIVATE")
+            with self.assertLogs(ort_ctypes._LOG, level="DEBUG") as logs:
+                identity = ort_ctypes._adapter_id(SimpleNamespace(AdapterLuid=123))
+            self.assertIsNone(identity)
+            self.assertNotIn("PCI#PRIVATE", " ".join(logs.output))
+            adapters = [ort_ctypes._Adapter(2, "GPU", identity)]
+            self.assertEqual(ort_ctypes._dml_device_candidates(adapters), [2])
+            self.assertEqual(ort_ctypes._matching_indices(adapters, "selected"), [])
+
+    def test_indirect_display_uses_display_driver_and_closes_handle(self):
+        luid = (1 << 32) + 42
+        driver = "GameViewer Virtual Display Adapter"
+        with patch.object(ctypes, "windll", create=True) as dll:
+            gdi = dll.gdi32
+
+            def open_adapter(packet):
+                self.assertEqual(packet._obj.luid[:], [42, 1])
+                packet._obj.handle = 17
+                return status
+
+            def query(packet):
+                request = packet._obj
+                self.assertEqual(request.handle, 17)
+                if request.type == 15:
+                    self.assertEqual(request.size, ctypes.sizeof(ctypes.c_uint32))
+                    ctypes.c_uint32.from_address(request.data).value = flags
+                    return status
+                self.assertEqual(request.type, 65)
+                self.assertEqual(request.size, 4096 * ctypes.sizeof(ctypes.c_wchar))
+                if isinstance(name_status, Exception):
+                    raise name_status
+                (ctypes.c_wchar * 4096).from_address(request.data).value = driver
+                return name_status
+
+            gdi.D3DKMTOpenAdapterFromLuid.side_effect = open_adapter
+            gdi.D3DKMTQueryAdapterInfo.side_effect = query
+            for flags, status, name_status, expected in [
+                (0x342, 0, 0, driver),
+                (0x342, 1, 1, driver),  # NT_SUCCESS includes informational statuses.
+                (0x343, 0, 0, None),
+                (0x231b, 0, 0, None),
+                (0, 0, 0, None),
+                (0x342, 0, -1, ""),
+                (0x342, 0, OSError("unavailable"), ""),
+                (0x342, 0, ctypes.ArgumentError(), ""),
+            ]:
+                with self.subTest(flags=flags, status=status, name_status=name_status):
+                    gdi.D3DKMTCloseAdapter.reset_mock()
+                    self.assertEqual(ort_ctypes._indirect_display_driver(luid), expected)
+                    gdi.D3DKMTCloseAdapter.assert_called_once()
+                    self.assertEqual(gdi.D3DKMTCloseAdapter.call_args.args[0]._obj.value, 17)
+
+    def test_display_probe_failure_preserves_dxgi_fallback(self):
+        with patch.object(ctypes, "windll", create=True) as dll:
+            gdi = dll.gdi32
+            gdi.D3DKMTOpenAdapterFromLuid.return_value = -1
+            self.assertIsNone(ort_ctypes._indirect_display_driver(42))
+            gdi.D3DKMTCloseAdapter.assert_not_called()
+
+            gdi.D3DKMTOpenAdapterFromLuid.return_value = 0
+            for failure in (-1, OSError(), ctypes.ArgumentError()):
+                with self.subTest(failure=failure):
+                    gdi.D3DKMTCloseAdapter.reset_mock()
+                    gdi.D3DKMTQueryAdapterInfo.side_effect = [failure]
+                    self.assertIsNone(ort_ctypes._indirect_display_driver(42))
+                    gdi.D3DKMTCloseAdapter.assert_called_once()
+
+    def test_multiple_indirect_displays_keep_dxgi_indices_and_explicit_selections(self):
+        intel = "Intel(R) UHD Graphics"
+        adapters = [
+            ort_ctypes._Adapter(0, intel, "remote", indirect_display=True),
+            ort_ctypes._Adapter(1, intel, "physical"),
+            ort_ctypes._Adapter(3, intel, "second-remote", indirect_display=True),
+            ort_ctypes._Adapter(4, intel, "second-physical"),
+            ort_ctypes._Adapter(5, "Unknown", None),
+        ]
         with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}):
-            os.environ.pop("MAAPETIT_DML_DEVICE", None)
-            cands = ort_ctypes._dml_device_candidates()
-        self.assertEqual(cands[0], 0)
-        self.assertEqual(len(cands), len(set(cands)))
+            self.assertEqual(ort_ctypes._dml_device_candidates(adapters), [1, 4, 5, 0, 3])
+            self.assertEqual(ort_ctypes._dml_device_candidates(adapters[:1]), [0])
+            self.assertEqual(ort_ctypes._dml_device_candidates([]), [0, 1, 2, 3])
+        with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": "3"}):
+            self.assertEqual(ort_ctypes._dml_device_candidates(adapters), [3, 1, 4, 5, 0])
+            self.assertEqual(ort_ctypes._matching_indices(adapters, "remote"), [0])
 
     def test_device_candidates_respects_env(self):
         with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": "2"}):
@@ -76,7 +172,7 @@ class TestDmlGating(unittest.TestCase):
     def test_device_candidates_excludes_software_fallback_when_dxgi_succeeds(self):
         with (
             patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}),
-            patch.object(ort_ctypes, "_dxgi_hardware_adapters", return_value=[0]),
+            patch.object(ort_ctypes, "_dxgi_hardware_adapters", return_value=[ort_ctypes._Adapter(0, "GPU", "a")]),
         ):
             os.environ.pop("MAAPETIT_DML_DEVICE", None)
             self.assertEqual(ort_ctypes._dml_device_candidates(), [0])
@@ -90,7 +186,7 @@ class TestDmlGating(unittest.TestCase):
         fake_rt.check_status.side_effect = ort_ctypes.OrtCtypesError("DXGI_ERROR_DEVICE_REMOVED")
         with (
             patch.object(ort_ctypes, "_DML_FATAL", {"reason": None}),
-            patch.object(ort_ctypes.os, "name", "nt"),
+            patch.object(ort_ctypes, "os", SimpleNamespace(name="nt")),
         ):
             ok = ort_ctypes._append_dml(fake_rt, ctypes.c_void_p(1), 0)
             self.assertFalse(ok)
@@ -120,6 +216,9 @@ class TestDmlRuntimeFallback(unittest.TestCase):
         self.enterContext(patch.object(ort_ctypes, "_ACTIVE_BACKENDS", WeakKeyDictionary()))
         self.enterContext(patch.object(ort_ctypes, "_DML_FATAL", {"reason": None}))
         self.enterContext(patch.object(ort_ctypes, "_dml_enabled", return_value=True))
+        self.adapters = self.enterContext(patch.object(ort_ctypes, "_dxgi_hardware_adapters", return_value=[
+            ort_ctypes._Adapter(0, "Twin", "other"), ort_ctypes._Adapter(2, "Twin", "selected"),
+        ]))
         self.enterContext(patch.object(ort_ctypes, "_dml_device_candidates", return_value=[0]))
         self.append_dml = self.enterContext(patch.object(ort_ctypes, "_append_dml", return_value=True))
         self.enterContext(patch.object(ort_ctypes.OrtCtypesSession, "_query_io_name", return_value=b"io"))
@@ -129,6 +228,139 @@ class TestDmlRuntimeFallback(unittest.TestCase):
         session = ort_ctypes.OrtCtypesSession(self.rt, b"model", intra_op_threads=3, **kwargs)
         self.addCleanup(session.close)
         return session
+
+    def manual_task(self):
+        from maapetit.agent import task_control
+
+        params = {"enabled": True, "device": "selected"}
+        context = SimpleNamespace(get_node_data=lambda _: {"action": {"param": {"custom_action_param": params}}})
+        task = task_control.ForegroundSession(context)
+        self.enterContext(patch.object(task_control, "active_session", return_value=task))
+        return task
+
+    def test_manual_tracks_identity_not_name_index_or_env_and_logs_device(self):
+        self.manual_task()
+        with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": "0"}), self.assertLogs(ort_ctypes._LOG) as logs:
+            session = self.session(model_id="fish")
+        self.assertEqual(session.backend_device, "dml:2")
+        self.assertIn("fish · 手动指定 · 当前设备：DirectML GPU 2 - Twin", " ".join(logs.output))
+        self.assertEqual(self.append_dml.call_args.args[-1], 2)
+        self.adapters.return_value = [ort_ctypes._Adapter(1, "Twin", "selected")]
+        self.assertEqual(self.session().backend_device, "dml:1")
+
+    def test_manual_indirect_display_is_identified_in_logs_even_without_driver_name(self):
+        self.manual_task()
+        intel = "Intel(R) UHD Graphics"
+        self.adapters.return_value = [
+            ort_ctypes._Adapter(1, intel, "physical"),
+            ort_ctypes._Adapter(3, intel, "selected", indirect_display=True),
+        ]
+        with self.assertLogs(ort_ctypes._LOG) as logs:
+            self.assertEqual(self.session().backend_device, "dml:3")
+        self.assertIn(f"DirectML GPU 3 - 虚拟/间接显示 · {intel}", " ".join(logs.output))
+
+    def test_missing_or_ambiguous_manual_device_never_probes_another_gpu(self):
+        for devices in ([], [ort_ctypes._Adapter(2, "Twin", "other")],
+                        [ort_ctypes._Adapter(i, "Twin", "selected") for i in (0, 1)]):
+            with self.subTest(devices=devices):
+                self.manual_task()
+                self.adapters.return_value = devices
+                self.assertEqual(self.session().backend_device, "cpu")
+                self.assertEqual(self.session().backend_device, "cpu")
+                self.append_dml.assert_not_called()
+        self.assertEqual(self.adapters.call_count, 3)
+
+    def test_manual_initialization_failure_is_suppressed_only_for_this_task(self):
+        from maapetit.agent import coastal_ai
+
+        self.manual_task()
+        self.append_dml.side_effect = [False, True]
+        cache = {}
+        first = coastal_ai._get_model(cache, self.session)
+        self.assertEqual(first.backend_device, "cpu")
+        self.assertIs(coastal_ai._get_model(cache, self.session), first)
+        self.assertEqual(self.session().backend_device, "cpu")
+        self.append_dml.assert_called_once()
+        self.manual_task()
+        self.assertEqual(coastal_ai._get_model(cache, self.session).backend_device, "dml:2")
+        self.assertEqual(len(cache), 1)
+        self.assertEqual(ort_ctypes.current_ort_provider(), "dml")
+
+    def test_manual_avoids_reprobe_even_if_cpu_session_also_fails(self):
+        self.manual_task()
+        self.append_dml.return_value = False
+        with patch.object(self.rt, "CreateSessionFromArray", side_effect=ort_ctypes.OrtCtypesError("CPU failed")):
+            with self.assertRaisesRegex(ort_ctypes.OrtCtypesError, "CPU failed"):
+                self.session()
+        self.assertEqual(self.session().backend_device, "cpu")
+        self.adapters.assert_called_once()
+        self.append_dml.assert_called_once()
+
+    def test_auto_does_not_log_stale_adapter_name_after_reorder(self):
+        self.adapters.side_effect = [self.adapters.return_value, [ort_ctypes._Adapter(0, "New", "new")]]
+        with self.assertLogs(ort_ctypes._LOG) as logs:
+            self.assertEqual(self.session().backend_device, "dml:0")
+        self.assertIn("无法确认 GPU 0", " ".join(logs.output))
+        self.assertNotIn("Twin", " ".join(logs.output))
+
+    def test_coreml_log_is_independent_of_dml_and_deduplicated(self):
+        with patch.object(ort_ctypes, "_dml_enabled", return_value=False), self.assertLogs(ort_ctypes._LOG, "INFO") as logs:
+            for _ in range(2):
+                self.assertEqual(self.session(use_coreml=True).backend_device, "coreml")
+        self.assertEqual(" ".join(logs.output).count("CoreML 推理已启用"), 1)
+        self.adapters.assert_not_called()
+
+    def test_manual_skips_dxgi_after_process_fatal_and_keeps_ort_cpu(self):
+        self.manual_task()
+        ort_ctypes._DML_FATAL["reason"] = "symbol"
+        with self.assertLogs(ort_ctypes._LOG) as logs:
+            for model in ("fish", "ocr/rec"):
+                session = self.session(model_id=model)
+                self.assertEqual(session.execution_provider, "CPUExecutionProvider")
+                self.assertTrue(session.ready)
+        self.assertIn("ocr/rec · 手动指定 · 当前设备：CPU", " ".join(logs.output))
+        self.adapters.assert_not_called()
+        self.append_dml.assert_not_called()
+
+    def test_manual_rejects_reordered_adapter_during_provider_binding(self):
+        self.manual_task()
+        self.adapters.side_effect = [self.adapters.return_value, [ort_ctypes._Adapter(2, "Twin", "other")]]
+        session = self.session()
+        self.assertEqual(session.backend_device, "cpu")
+        self.append_dml.assert_called_once()
+        self.rt.CreateSessionFromArray.assert_called_once()  # only CPU, no GPU warmup
+        self.assertEqual(self.session().backend_device, "cpu")
+        self.assertEqual(self.adapters.call_count, 2)
+
+    def test_manual_suppresses_followup_probes_after_warmup_or_runtime_error(self):
+        error = ort_ctypes.OrtCtypesError("DmlFusedNode_0_0 unsupported attribute")
+        for warmup in (True, False):
+            self.manual_task()
+            self.append_dml.reset_mock()
+            if warmup:
+                with patch.object(ort_ctypes.OrtCtypesSession, "_run_impl", side_effect=error):
+                    session = self.session(warmup_shape=(1, 3, 4, 4))
+            else:
+                session = self.session()
+                session._run_impl = Mock(side_effect=[error, 1])
+                self.assertEqual(session.run([1], record=False), 1)
+            self.assertFalse(ort_ctypes._dml_is_fatal())
+            self.assertEqual(session.backend_device, "cpu")
+            self.assertEqual(self.session().backend_device, "cpu")
+            self.append_dml.assert_called_once()
+
+    def test_cv_fallback_logs_actual_use_once_and_does_not_leak_to_other_actions(self):
+        from maapetit.agent.coastal_ai import _Cv2ModelNet
+
+        self.manual_task()
+        model = _Cv2ModelNet("fish", Mock())
+        with ort_ctypes.ort_provider_scope(), self.assertLogs(ort_ctypes._LOG) as logs:
+            model.run([1])
+            model.run([2])
+            self.assertEqual(ort_ctypes.current_ort_provider(), "dml_fallback_cpu")
+        self.assertEqual(" ".join(logs.output).count("OpenCV DNN / CPU"), 1)
+        with ort_ctypes.ort_provider_scope():
+            self.assertEqual(ort_ctypes.current_ort_provider(), "dml_requested")
 
     def test_late_failure_retries_same_frame_and_stays_on_cpu(self):
         session = self.session()

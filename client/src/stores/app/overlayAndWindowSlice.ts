@@ -102,6 +102,8 @@ export function normalizeFishingOverlaySettings(
     antiCapture: raw.antiCapture !== false,
     opacity,
     uiMode,
+    islandScene: raw.islandScene === 'fish' || raw.islandScene === 'insect' || raw.islandScene === 'shore'
+      ? raw.islandScene : 'auto',
     islandTheme,
     islandCollapseMode,
     islandAutoCollapseSec,

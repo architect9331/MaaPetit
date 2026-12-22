@@ -16,21 +16,22 @@
 pub mod desktop;
 mod executor;
 mod qq;
+mod qq_binding;
+mod qq_protocol;
 mod serverchan_max;
 mod submission;
+mod telegram;
 mod webhook;
 pub use qq::{
     qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
 };
-use qq::QqReceipt;
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
 
 pub mod weixin;
 pub mod qq_command_api;
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,7 @@ enum NotificationOperation {
     QqSend,
     CustomWebhook,
     ServerChanMax,
+    Telegram,
 }
 
 impl NotificationOperation {
@@ -66,6 +68,7 @@ impl NotificationOperation {
             Self::QqToken => "qq_token",
             Self::QqSend => "qq_send",
             Self::CustomWebhook => "custom_webhook",
+            Self::Telegram => "telegram",
             Self::ServerChanMax => "serverchan_max",
         }
     }
@@ -256,8 +259,10 @@ fn report_reqwest_error_throttled(
 }
 
 /// 前端外部通知配置（与 TS `ExternalNotificationConfig` 联合类型对应，扁平结构 + type 判别）
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct NotificationConfig {
+    #[serde(skip)]
+    weixin: Option<weixin::Permit>,
     #[serde(skip)]
     desktop: Option<desktop::Permit>,
     pub id: String,
@@ -280,6 +285,12 @@ pub struct NotificationConfig {
     // serverChanMax（SendKey 落盘加密）
     #[serde(rename = "sendKey")]
     pub send_key: Option<String>,
+    #[serde(default, rename = "botToken")]
+    pub bot_token: String,
+    #[serde(default, rename = "chatId")]
+    pub chat_id: String,
+    #[serde(default, rename = "messageThreadId")]
+    pub message_thread_id: String,
 }
 
 /// 单个渠道的发送结果
@@ -326,17 +337,28 @@ pub fn report_markdown(title: &str, body: &str) -> String {
 }
 
 impl NotificationConfig {
+    /// Credential completeness only. The caller separately checks consent for
+    /// the intended operation (automatic delivery or incoming commands).
+    pub fn has_qq_credentials(&self) -> bool {
+        self.kind == "qqBot"
+            && [&self.app_id, &self.app_secret, &self.user_openid]
+                .into_iter()
+                .all(|field| field.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
+    fn telegram(&self) -> Result<telegram::Telegram, submission::Failure> {
+        telegram::Telegram::parse(&self.bot_token, &self.chat_id, &self.message_thread_id)
+    }
+
     pub fn valid_automatic_destination(&self) -> bool {
-        let present = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
         match self.kind.as_str() {
             "customWebhook" => webhook::valid_destination(
                 self.url.as_deref().unwrap_or_default(),
                 self.headers.as_deref().unwrap_or_default(),
                 self.body.as_deref().unwrap_or_default(),
             ),
-            "qqBot" => present(self.app_id.as_deref())
-                && present(self.app_secret.as_deref())
-                && present(self.user_openid.as_deref()),
+            "qqBot" => self.has_qq_credentials(),
+            "telegram" => self.telegram().is_ok(),
             "serverChanMax" => {
                 serverchan_max::server_chan_max_uid(self.send_key.as_deref().unwrap_or("")).is_ok()
             }
@@ -367,13 +389,11 @@ const QQ_USER_AGENT: &str = "MaaPetit QQ Official Bot";
 struct QqBindSession {
     task_id: String,
     aes_key: [u8; 32],
-    created_at: Instant,
+    created_at: tokio::time::Instant,
     /// 绑定轮询失败日志限频状态：随会话创建，随会话删除/替换释放。
     poll_error_log: Arc<Mutex<PollErrorLogThrottle>>,
 }
 
-static QQ_BIND_SESSIONS: LazyLock<Mutex<HashMap<String, QqBindSession>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
     ["code", "retcode", "errcode", "errno"]
         .iter()
@@ -385,18 +405,14 @@ fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
         })
 }
 
-fn qq_business_message(value: &serde_json::Value) -> String {
-    for name in ["message", "msg", "errmsg", "error_description"] {
-        if let Some(text) = value.get(name).and_then(|v| v.as_str()) {
-            if !text.trim().is_empty() {
-                return text.trim().to_string();
-            }
-        }
+// Portal messages may echo session or credential data. Keep the code and local guidance.
+fn qq_binding_error(action: &str, code: i64) -> String {
+    match code {
+        401 | 403 => format!("QQ 拒绝了绑定请求（错误码 {code}），请重新扫码"),
+        _ => format!("{action}失败（错误码 {code}），请稍后重试"),
     }
-    "未知错误".to_string()
 }
 
-/// 调用 q.qq.com lite 接口；错误只提取业务码与描述，不回显完整响应（轮询响应含加密凭据）。
 async fn qq_portal_request(
     operation: NotificationOperation,
     path: &str,
@@ -420,6 +436,9 @@ async fn qq_portal_request(
             None => report_reqwest_error(operation, RequestStage::RequestSend, &error, None),
         })?;
     let status = response.status();
+    if operation == NotificationOperation::QqBindPoll && matches!(status.as_u16(), 401 | 403) {
+        return Ok(serde_json::json!({ "code": status.as_u16() }));
+    }
     let text = response.text().await.map_err(|error| {
         let http_status = Some(status.as_u16());
         match poll_log_throttle.as_deref() {
@@ -438,10 +457,7 @@ async fn qq_portal_request(
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| status_error(status))?;
     if !status.is_success() {
         return Err(match qq_business_code(&value) {
-            Some(code) => format!(
-                "QQ 服务请求失败（错误码 {code}）：{}",
-                qq_business_message(&value)
-            ),
+            Some(code) => qq_binding_error("QQ 服务请求", code),
             None => status_error(status),
         });
     }
@@ -508,16 +524,17 @@ fn qq_poll_result(state: &str, message: Option<String>) -> QqBindPollResult {
     }
 }
 
-fn remove_qq_bind_session(session_id: &str) {
-    if let Ok(mut sessions) = QQ_BIND_SESSIONS.lock() {
-        sessions.remove(session_id);
-    }
-}
-
 /// 创建 QQ 扫码绑定任务，返回会话 id 与二维码页面地址（前端渲染二维码并轮询 qq_bind_poll）。
 pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
+    let mut id_bytes = [0u8; 16];
+    getrandom::getrandom(&mut id_bytes).map_err(|_| "无法生成绑定会话".to_string())?;
+    let session_id = id_bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    qq_binding::reserve(session_id.clone())?;
     let mut aes_key = [0u8; 32];
     getrandom::getrandom(&mut aes_key).map_err(|_| "无法生成绑定密钥".to_string())?;
     let value = qq_portal_request(
@@ -528,10 +545,7 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
     )
     .await?;
     if let Some(code) = qq_business_code(&value).filter(|code| *code != 0) {
-        return Err(format!(
-            "QQ 二维码创建失败（错误码 {code}）：{}",
-            qq_business_message(&value)
-        ));
+        return Err(qq_binding_error("QQ 二维码创建", code));
     }
     let task_id = value
         .get("data")
@@ -541,12 +555,6 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
         .ok_or_else(|| "QQ 二维码响应缺少绑定任务".to_string())?
         .to_string();
 
-    let mut id_bytes = [0u8; 16];
-    getrandom::getrandom(&mut id_bytes).map_err(|_| "无法生成绑定会话".to_string())?;
-    let session_id = id_bytes
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
     let qr_url = format!(
         "https://q.qq.com/qqbot/openclaw/connect.html?task_id={}&_wv=2",
         urlencoding::encode(&task_id)
@@ -564,22 +572,15 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
             )
         })
         .unwrap_or_default();
-    // 单用户桌面端同一时刻只应有一个绑定流程：新建会话即作废全部旧会话，
-    // 避免用户关掉设置页 / 反复点绑定后过期会话在内存中累积，也避免旧二维码被继续轮询。
-    let mut sessions = QQ_BIND_SESSIONS
-        .lock()
-        .map_err(|_| "绑定会话锁定失败".to_string())?;
-    sessions.clear();
-    sessions.insert(
-        session_id.clone(),
+    qq_binding::install(
+        &session_id,
         QqBindSession {
             task_id,
             aes_key,
-            created_at: Instant::now(),
+            created_at: tokio::time::Instant::now(),
             poll_error_log: Arc::new(Mutex::new(PollErrorLogThrottle::default())),
         },
-    );
-    drop(sessions);
+    )?;
     Ok(QqBindStartResult {
         session_id,
         qr_url,
@@ -590,55 +591,25 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
 /// 轮询扫码绑定结果。临时网络错误返回 waiting 让前端继续轮询；
 /// state 为 bound 时一次性回传 appId / appSecret / userOpenid，由前端写入渠道配置。
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
-    let (task_id, aes_key, poll_error_log) = {
-        let mut sessions = QQ_BIND_SESSIONS
-            .lock()
-            .map_err(|_| "绑定会话锁定失败".to_string())?;
-        match sessions.get(&session_id) {
-            None => {
-                return Ok(qq_poll_result(
-                    "error",
-                    Some("二维码登录会话不存在，请重新生成".to_string()),
-                ));
-            }
-            Some(session) if session.created_at.elapsed() > QQ_BIND_TTL => {
-                sessions.remove(&session_id);
-                return Ok(qq_poll_result(
-                    "expired",
-                    Some("二维码已过期，请重新生成".to_string()),
-                ));
-            }
-            Some(session) => (
-                session.task_id.clone(),
-                session.aes_key,
-                Arc::clone(&session.poll_error_log),
-            ),
-        }
+    let Some((task_id, poll_error_log)) = qq_binding::poll(&session_id)? else {
+        return Ok(qq_poll_result("expired", None));
     };
-
-    let value = match qq_portal_request(
+    let response = qq_portal_request(
         NotificationOperation::QqBindPoll,
         "/lite/poll_bind_result",
         serde_json::json!({ "task_id": task_id }),
-        Some(Arc::clone(&poll_error_log)),
+        Some(poll_error_log),
     )
-    .await
-    {
-        Ok(value) => {
-            // 本会话已恢复：下一次失败重新计数，避免限频把恢复后的首条错误吞掉。
-            reset_poll_error_log_throttle(&poll_error_log);
-            value
-        }
-        Err(error) => return Ok(qq_poll_result("waiting", Some(error))),
-    };
+    .await;
+    qq_binding::complete(&session_id, response)
+}
+
+fn parse_bound(value: serde_json::Value, aes_key: [u8; 32]) -> QqBindPollResult {
     if let Some(code) = qq_business_code(&value).filter(|code| *code != 0) {
-        return Ok(qq_poll_result(
+        return qq_poll_result(
             "error",
-            Some(format!(
-                "查询 QQ 登录状态失败（错误码 {code}）：{}",
-                qq_business_message(&value)
-            )),
-        ));
+            Some(qq_binding_error("查询 QQ 登录状态", code)),
+        );
     }
     let empty = serde_json::json!({});
     let data = value.get("data").unwrap_or(&empty);
@@ -660,38 +631,25 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
                 field("bot_encrypt_secret"),
                 field("user_openid"),
             ) else {
-                remove_qq_bind_session(&session_id);
-                return Ok(qq_poll_result(
+                return qq_poll_result(
                     "error",
                     Some("登录确认响应缺少 QQ 机器人凭据，请重新扫码".to_string()),
-                ));
+                );
             };
             match decrypt_qq_client_secret(&encrypted_secret, &aes_key) {
-                Ok(app_secret) => {
-                    remove_qq_bind_session(&session_id);
-                    Ok(QqBindPollResult {
-                        state: "bound".to_string(),
-                        message: None,
-                        app_id: Some(app_id),
-                        app_secret: Some(app_secret),
-                        user_openid: Some(user_openid),
-                    })
-                }
-                Err(error) => {
-                    remove_qq_bind_session(&session_id);
-                    Ok(qq_poll_result("error", Some(error)))
-                }
+                Ok(app_secret) => QqBindPollResult {
+                    state: "bound".to_string(),
+                    message: None,
+                    app_id: Some(app_id),
+                    app_secret: Some(app_secret),
+                    user_openid: Some(user_openid),
+                },
+                Err(error) => qq_poll_result("error", Some(error)),
             }
         }
-        Some(1) => Ok(qq_poll_result("scanned", None)),
-        Some(3) => {
-            remove_qq_bind_session(&session_id);
-            Ok(qq_poll_result(
-                "expired",
-                Some("二维码已过期，请重新生成".to_string()),
-            ))
-        }
-        _ => Ok(qq_poll_result("waiting", None)),
+        Some(1) => qq_poll_result("scanned", None),
+        Some(3) => qq_poll_result("expired", Some("二维码已过期，请重新生成".to_string())),
+        _ => qq_poll_result("waiting", None),
     }
 }
 
@@ -737,6 +695,7 @@ struct CurrentSegment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DeliveryCode {
+    PrivateWebhookDenied,
     InvalidConfig,
     InvalidUrl,
     ClientInit,
@@ -744,6 +703,9 @@ enum DeliveryCode {
     Deadline,
     RequestFailed,
     WebhookHttpError,
+    TelegramRejected,
+    TelegramRateLimited,
+    TelegramUnconfirmed,
     ServerChanMaxRejected,
     ServerChanMaxRateLimited,
     ServerChanMaxUnavailable,
@@ -828,15 +790,6 @@ impl ChannelDeliveryResult {
     pub fn accepted(&self) -> bool {
         self.legacy.success
     }
-
-    pub fn kind(&self) -> &str {
-        &self.legacy.kind
-    }
-
-    pub fn with_recipient_id(mut self, id: impl FnOnce(&str) -> String) -> Self {
-        self.legacy.id = id(&self.legacy.id);
-        self
-    }
 }
 
 /// Automatic deliveries must carry the host's per-target permission.
@@ -878,9 +831,10 @@ async fn deliver_test(
     config: NotificationConfig,
     title: String,
     content: String,
+    guard: Option<maapetit_config::NotificationGuard>,
 ) -> ChannelDeliveryResult {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
-    deliver_batch([(config, None)], title, content, true, deadline)
+    deliver_batch([(config, guard)], title, content, true, deadline)
         .await
         .pop()
         .expect("one configured channel")
@@ -890,13 +844,26 @@ pub async fn test_external_notification_v2(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> ChannelDeliveryResult {
+    test_on_host(None, config, locale).await
+}
+
+pub async fn test_on_host(
+    host: Option<&maapetit_config::AppConfigState>,
+    config: NotificationConfig,
+    locale: Option<String>,
+) -> ChannelDeliveryResult {
     if config.kind == "clawbotOffline" {
         return offline_clawbot_test(&config);
     }
     let mut config = config;
     let (title, content) =
         test_message(&mut config, locale.as_deref(), chrono::Local::now().date_naive());
-    deliver_test(config, title, content).await
+    // Only a fixed sample may use a matching local grant. No saved fields
+    // are substituted for the caller's draft.
+    let guard = host
+        .filter(|_| config.kind == "customWebhook")
+        .map(|state| state.notification_guard(|_| true));
+    deliver_test(config, title, content, guard).await
 }
 
 // A closed set of synthetic outcomes. Never build a client or resolve a recipient.
@@ -976,12 +943,14 @@ pub async fn test_external_notification(
     title: String,
     content: String,
 ) -> Result<(), String> {
-    // The legacy test command accepts arbitrary text. Only V2 generates the
-    // fixed sample that a disabled Weixin channel may send.
+    // Only V2 generates the fixed sample for these channels.
+    if config.kind == "telegram" {
+        return Err("请使用 Telegram 渠道的发送测试按钮。".into());
+    }
     if config.kind == "clawbotLive" {
         return Err("请使用微信渠道的发送测试按钮。".into());
     }
-    deliver_test(config, title, content)
+    deliver_test(config, title, content, None)
         .await
         .legacy
         .error

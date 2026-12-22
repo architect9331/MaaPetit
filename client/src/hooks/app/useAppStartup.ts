@@ -11,10 +11,10 @@ import {
   setLastSeenAppVersion,
   resolveUpdateCompletion,
   getPendingUpdateInfo,
-  clearPendingUpdateInfo,
   isDebugVersion,
 } from '@/services/updateService';
-import { tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { setAutoTaskLaunchPending, tryAutoInstallUpdate } from '@/services/silentUpdater';
+import { taskStartService, type DesktopStartupQueue } from '@/services/taskStartService';
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { invoke } from '@tauri-apps/api/core';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
@@ -36,7 +36,12 @@ import {
 import { isTauri, isValidWindowSize, setWindowSize, setWindowPosition, showWindow } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
 import { loadLastPage } from '@/utils/pageMemory';
-import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
+import {
+  defaultConfig,
+  defaultWindowSize,
+  hasValidConsentRecord,
+  isValidMxuConfig,
+} from '@/types/config';
 import type { AppBindings } from './useAppBindings';
 import { SETUP_VERSION } from './useAppBindings';
 
@@ -134,30 +139,38 @@ export function useAppStartup(
 
       pendingLockedBannerRef.current = loaded.lockedSecrets.length;
 
-      // 应用配置（含空实例但存在锁定项/外部通知/全局选项的场景）
+      // 应用配置（含空实例但存在锁定项/外部通知/全局选项/已完成引导或协议确认记录的场景）
+      const delivery = config.settings.externalNotification?.delivery;
       const shouldImport =
         config.instances.length > 0 ||
         (config.recentlyClosed?.length ?? 0) > 0 ||
         loaded.lockedSecrets.length > 0 ||
+        (config.settings.setupVersion ?? 0) > 0 ||
+        config.settings.onboardingCompleted === true ||
+        Boolean(config.settings.consentRecord) ||
+        Object.keys(config.settings.acknowledgedAnnouncements ?? {}).length > 0 ||
         // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
-        config.settings.externalNotification?.delivery?.enable === true ||
+        delivery?.enable === true ||
+        (delivery?.botCommands ?? delivery?.qqCommands) === true ||
         config.settings.exploration?.AssistStarOrder === true ||
         config.settings.exploration?.starOrderMuted === true ||
+        !!config.settings.exploration?.starOrderOptions ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
-      // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启
+      // 未落盘有效协议同意记录前强制传入 enabled: false，阻断首启抢跑上报；同时缓存 DSN 供用户后续显式开启。
       const sentryCfg = result.interface.telemetry?.sentry;
       if (sentryCfg?.dsn && !isTelemetryBlockedByBuild(result.interface)) {
         const mxuVersion = typeof __MXU_VERSION__ !== 'undefined' ? __MXU_VERSION__ : '0.0.0';
         const appName = result.interface.name;
         const appVersion = result.interface.version ?? '0.0.0';
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
+        const hasConsent = hasValidConsentRecord(config.settings.consentRecord);
         void initTelemetry({
           dsn: sentryCfg.dsn,
-          enabled: config.settings.helpImproveSoftware ?? true,
+          enabled: hasConsent && config.settings.helpImproveSoftware === true,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,
@@ -484,13 +497,11 @@ export function useAppStartup(
         }
       }, 0);
 
-      // The native host owns launch and scheduling. Reloads only restore selection.
-      if (isTauri()) {
-        const target = await invoke<string | null>('get_start_instance');
+      // Selection survives a reload. Only the host can hand off a launch.
+      const target = isTauri() ? await invoke<string | null>('get_start_instance') : null;
+      if (target) {
         const store = useAppStore.getState();
-        if (target && store.instances.some(item => item.id === target)) {
-          store.setActiveInstance(target);
-        }
+        if (store.instances.some(item => item.id === target)) store.setActiveInstance(target);
       }
 
       // Interactive startup alone consumes update notes. Unattended startup preserves them.
@@ -511,7 +522,6 @@ export function useAppStartup(
         if (complete) {
           setJustUpdatedInfo(complete);
           setShowInstallConfirmModal(true);
-          clearPendingUpdateInfo();
         } else if (currentVersionNow && !isDebugVersion(currentVersionNow)) {
           setLastSeenAppVersion(currentVersionNow);
         }
@@ -519,16 +529,14 @@ export function useAppStartup(
 
       // 检查是否有待安装的更新（上次下载完成但未安装）
       // 调试版本跳过待安装更新检测
-      let pendingUpdatePath: string | null = null;
       let hasPendingUpdate = false;
       if (!isDebugVersion(result.interface.version)) {
-        const pendingUpdate = await getPendingUpdateInfo(result.interface.version);
-        if (pendingUpdate) {
-          pendingUpdatePath = pendingUpdate.downloadSavePath ?? null;
+        const { channel } = useAppStore.getState().mirrorChyanSettings;
+        const pendingUpdate = await getPendingUpdateInfo(result.interface.version, channel);
+        const current = useAppStore.getState();
+        if (pendingUpdate && current.mirrorChyanSettings.channel === channel
+          && current.downloadStatus === 'idle' && current.installStatus === 'idle') {
           hasPendingUpdate = true;
-          if (isTauri()) {
-            void cleanupOrphanCache(pendingUpdatePath);
-          }
           log.info('检测到待安装更新:', pendingUpdate.versionName);
           // 恢复更新状态
           setUpdateInfo({
@@ -548,7 +556,8 @@ export function useAppStartup(
       }
 
       if (isTauri()) {
-        void cleanupOrphanCache(pendingUpdatePath);
+        const { downloadStatus, downloadSavePath } = useAppStore.getState();
+        void cleanupOrphanCache(downloadStatus === 'completed' ? downloadSavePath : null);
       }
 
       // 启动时若已有下载好的待安装包，先自动安装并重启到新版本再执行任务；失败或外部安装程序时再继续启动任务。
@@ -559,6 +568,26 @@ export function useAppStartup(
         }
       }
 
+      if (target) {
+        try {
+          const queue = await invoke<DesktopStartupQueue | null>('claim_desktop_startup');
+          if (queue) {
+            let started = false;
+            try {
+              const outcome = await taskStartService.startDesktopStartup(
+                useAppStore.getState().instances, queue, setAutoTaskLaunchPending,
+              );
+              started = outcome.status === 'started';
+              if (outcome.status === 'failed') log.warn('桌面端自动执行失败:', outcome.reason);
+            } finally {
+              // The host ignores cancellation after maa_begin_manual takes ownership.
+              if (!started) await invoke('cancel_desktop_startup', { instanceId: queue.instanceId });
+            }
+          }
+        } catch (err) {
+          log.error('桌面端自动执行异常:', err);
+        }
+      }
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);
@@ -588,6 +617,7 @@ export function useAppStartup(
           language: localAppearance.language,
           backgroundImage: localAppearance.backgroundImage,
           backgroundOpacity: localAppearance.backgroundOpacity,
+          winterSnowEnabled: localAppearance.winterSnowEnabled ?? true,
           backgroundBlur: localAppearance.backgroundBlur,
           customAccents: localAppearance.customAccents || [],
         });

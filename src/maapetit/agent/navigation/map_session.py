@@ -42,10 +42,6 @@ MAP_TRACK_BTN_FALLBACK = (1135, 527)
 MAP_CLOSE_PT = (1222, 40)
 VK_M = ord("M")
 
-MAP_TRACK_START_LABELS = ("寻找房屋", "寻找友邻", "寻找设施", "寻找", "追踪")
-MAP_TRACK_ACTIVE_LABELS = ("取消寻找", "取消追踪")
-MAP_TRACK_CONFIRM_ROI = (400, 360, 480, 200)
-MAP_TRACK_CONFIRM_LABELS = ("确认", "确定", "替换")
 MAP_CATEGORY_TAB_ALIASES: dict[str, tuple[str, ...]] = {
     "友邻": ("友邻", "Neighbors"),
     "设施": ("设施", "Facilities"),
@@ -497,86 +493,6 @@ def close_map_safe(
             return True
         click_hud(runtime, MAP_CLOSE_PT[0], MAP_CLOSE_PT[1], post_delay=c_delay)
     return not bool(open_chk(runtime, runtime.capture()))
-
-
-def ensure_map_closed_if_overlay(
-    runtime: Any,
-    frame: Frame,
-    *,
-    log_message: str | None = None,
-    require_overlay_before_click: bool = False,
-    vk_m_delay: float = 0.38,
-    click_delay: float = 0.32,
-    is_map_open_fn: Callable[[Any, Any], bool] | None = None,
-    overlay_fn: Callable[[Any], bool] | None = None,
-) -> bool:
-    """若当前帧经「底栏像素 + OCR」双确认滞留在大地图，则优先按 `VK_M` 关图并返回 True。"""
-    ov_chk = _default_overlay_fn if overlay_fn is None else overlay_fn
-    open_chk = is_map_open if is_map_open_fn is None else is_map_open_fn
-    if not (ov_chk(frame) and open_chk(runtime, frame)):
-        return False
-    if log_message:
-        runtime.log(log_message, detail=True)
-    # 优先按 VK_M 关图；仅当 OCR 明确确认仍在地图界面时才点 MAP_CLOSE_PT，防误点 E 背包。
-    runtime.press_key(VK_M, post_delay=vk_m_delay)
-    if not runtime.stopped:
-        after_m = runtime.capture()
-        still_open = (
-            (ov_chk(after_m) and open_chk(runtime, after_m))
-            if require_overlay_before_click
-            else open_chk(runtime, after_m)
-        )
-        if still_open:
-            click_hud(runtime, MAP_CLOSE_PT[0], MAP_CLOSE_PT[1], post_delay=click_delay)
-    return True
-
-
-def read_selected_slot_name(runtime: Any, frame: Frame, fallback: str) -> str:
-    """读取右侧详情卡片中被选中槽位的名称（跳过亲密度/等级/按钮标签）。"""
-    hits = runtime.ocr(roi=MAP_SELECTED_NAME_ROI, frame=frame)
-    for hit in hits:
-        txt = "".join(str(getattr(hit, "text", "")).split())
-        norm_txt = normalize_zh_ocr(txt)
-        if txt and not any(k in norm_txt for k in _SLOT_NAME_SKIP_KEYWORDS):
-            return txt
-    return fallback
-
-
-def click_track_and_close(
-    runtime: Any,
-    category: str,
-    *,
-    close_fn: Callable[[Any], bool] | None = None,
-    is_map_open_fn: Callable[[Any, Any], bool] | None = None,
-    log_prefix: str = "【河流巡逻钓鱼】",
-    start_labels: tuple[str, ...] = MAP_TRACK_START_LABELS,
-    active_labels: tuple[str, ...] = MAP_TRACK_ACTIVE_LABELS,
-    confirm_roi: tuple[int, int, int, int] = MAP_TRACK_CONFIRM_ROI,
-    confirm_labels: tuple[str, ...] = MAP_TRACK_CONFIRM_LABELS,
-) -> bool:
-    """点击大地图当前槽位的追踪按钮（处理二次替换确认框）并安全关闭地图。
-
-    与 `start_map_tracking` 不同，这里**刻意禁止**匹配裸「取消」与点击空白 fallback 坐标，
-    防止自家房屋等无追踪按钮槽位保留旧海边追踪横幅把寻河拉回大海。
-    """
-    closer = (
-        (lambda rt: close_map_safe(rt, prefer_vk_m=False, click_delay=0.55, is_map_open_fn=is_map_open_fn))
-        if close_fn is None
-        else close_fn
-    )
-    btn_f = runtime.capture()
-    if runtime.find_text(active_labels, roi=MAP_TRACK_BTN_ROI, frame=btn_f) is not None:
-        return bool(closer(runtime))
-    labels = tuple(dict.fromkeys((f"寻找{category}", *start_labels)))
-    if runtime.click_text(labels, roi=MAP_TRACK_BTN_ROI, post_delay=0.85, frame=btn_f) is None:
-        runtime.log(f"{log_prefix}大地图当前槽位未检测到追踪按钮，取消盲点并关闭地图。", detail=True)
-        closer(runtime)
-        return False
-    if not runtime.stopped:
-        # 兜底处理替换旧追踪目标时可能弹出的中央二次确认框（无弹窗时零操作）。
-        conf_f = runtime.capture()
-        runtime.click_text(confirm_labels, roi=confirm_roi, post_delay=0.5, frame=conf_f)
-    return bool(closer(runtime))
 
 
 def _safe_sleep(runtime: Any, seconds: float) -> None:

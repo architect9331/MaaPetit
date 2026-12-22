@@ -1,4 +1,4 @@
-"""Offline unit tests for resident assist performance optimizations & Footprints/Encyclopedia auto-claim."""
+"""Offline unit tests for resident assist performance optimizations & Footprints/Omnidex auto-claim."""
 from __future__ import annotations
 
 from functools import partial
@@ -185,7 +185,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertTrue(len(fp_badges) >= 1)
         self.assertTrue(self.vision.has_footprints_cue(fp_frame, badges=fp_badges))
 
-        # Paste gift badge near Encyclopedia "植物" (584, 238) top-right corner.
+        # Paste gift badge near Omnidex "植物" (584, 238) top-right corner.
         enc_frame = blank.copy()
         ex, ey = 615, 200
         enc_frame[ey : ey + th, ex : ex + tw] = tpl
@@ -2296,7 +2296,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         if not detector.ready or detector._quote_template is None:
             self.skipTest("dialogue templates missing")
 
-        # Simulate Glen's shop: dark shaded wall behind top two pills (both ±10 dark background
+        # Simulate Glenn's Goods: dark shaded wall behind top two pills (both ±10 dark background
         # AND a narrow 6px vertical iso-contour ribbon within ±4 of [42, 46, 53] bridging pills 1-2).
         frame = np.full((720, 1280, 3), (48, 56, 63), dtype=np.uint8)
         frame[200:405, 898:904] = (43, 47, 54)  # thin vertical wall shadow ribbon crossing pill 1 & 2
@@ -2328,7 +2328,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertLess(hit.choice_boxes[0][1], hit.choice_boxes[1][1])
         self.assertLess(hit.choice_boxes[1][1], hit.choice_boxes[2][1])
 
-        # Default NPC/shop menu blacklist must protect Glen's shop options.
+        # Default NPC/shop menu blacklist must protect Glenn's Goods options.
         for label in ("我想买点什么。", "我要卖东西。", "下次再来……"):
             self.assertIsNotNone(
                 match_dialogue_choice_blacklist([label], DEFAULT_DIALOGUE_CHOICE_BLACKLIST),
@@ -2920,6 +2920,66 @@ class _HudFootprintsCase(unittest.TestCase):
         frame[y0 : y0 + th, x0 : x0 + tw] = tpl
         return frame
 
+    def _make_stub_runtime(
+        self,
+        *,
+        hud_clean: np.ndarray,
+        fp_screen: np.ndarray,
+        use_bg: bool = False,
+        can_open: bool = True,
+        can_close: bool = True,
+    ):
+        class _StubRuntime:
+            def __init__(self) -> None:
+                self.stopped = False
+                self.in_fp = False
+                self.keys: list[int] = []
+                self.clicks: list[tuple[int, int]] = []
+                self.logs: list[str] = []
+
+            def _use_background_input(self) -> bool:
+                return use_bg
+
+            def capture(self):
+                return fp_screen if self.in_fp else hud_clean
+
+            def sleep(self, seconds):
+                pass
+
+            def press_key(self, vk, post_delay=0.0):
+                self.keys.append(vk)
+                if vk == ord("L") and can_open:
+                    self.in_fp = True
+                elif vk == 27 and can_close:
+                    self.in_fp = False
+                return True
+
+            def click(self, x, y, post_delay=0.0):
+                self.clicks.append((x, y))
+                if not self.in_fp and can_open and x >= 880 and y <= 100:
+                    self.in_fp = True
+                elif self.in_fp and can_close and x >= 1150 and y <= 100:
+                    self.in_fp = False
+                return True
+
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
+                if frame is fp_screen:
+                    if any("足迹手册" in k for k in kws):
+                        return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
+                    return None
+                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
+                    return SimpleNamespace(text="络米足迹", box=(1060, 46, 68, 22))
+                return None
+
+            def wait_for_text(self, keywords, roi=None, timeout=2.0):
+                return self.find_text(keywords, roi=roi, frame=self.capture())
+
+            def log(self, msg: str, detail: bool = False):
+                self.logs.append(msg)
+
+        return _StubRuntime()
+
 
 class TestHudFootprintsAutoClaim(_HudFootprintsCase):
     def test_hud_badge_zero_ocr_when_absent_and_rejects_non_footprints(self) -> None:
@@ -3161,66 +3221,6 @@ def test_parse_footprints_claim_time(raw, expected):
 
 
 class TestHudFootprintsScheduledClaim(_HudFootprintsCase):
-    def _make_stub_runtime(
-        self,
-        *,
-        hud_clean: np.ndarray,
-        fp_screen: np.ndarray,
-        use_bg: bool = False,
-        can_open: bool = True,
-        can_close: bool = True,
-    ):
-        class _StubRuntime:
-            def __init__(self) -> None:
-                self.stopped = False
-                self.in_fp = False
-                self.keys: list[int] = []
-                self.clicks: list[tuple[int, int]] = []
-                self.logs: list[str] = []
-
-            def _use_background_input(self) -> bool:
-                return use_bg
-
-            def capture(self):
-                return fp_screen if self.in_fp else hud_clean
-
-            def sleep(self, seconds):
-                pass
-
-            def press_key(self, vk, post_delay=0.0):
-                self.keys.append(vk)
-                if vk == ord("L") and can_open:
-                    self.in_fp = True
-                elif vk == 27 and can_close:
-                    self.in_fp = False
-                return True
-
-            def click(self, x, y, post_delay=0.0):
-                self.clicks.append((x, y))
-                if not self.in_fp and can_open and x >= 880 and y <= 100:
-                    self.in_fp = True
-                elif self.in_fp and can_close and x >= 1150 and y <= 100:
-                    self.in_fp = False
-                return True
-
-            def find_text(self, keywords, roi=None, frame=None, exact=False):
-                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
-                if frame is fp_screen:
-                    if any("足迹手册" in k for k in kws):
-                        return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
-                    return None
-                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
-                    return SimpleNamespace(text="络米足迹", box=(1060, 46, 68, 22))
-                return None
-
-            def wait_for_text(self, keywords, roi=None, timeout=2.0):
-                return self.find_text(keywords, roi=roi, frame=self.capture())
-
-            def log(self, msg: str, detail: bool = False):
-                self.logs.append(msg)
-
-        return _StubRuntime()
-
     def test_parse_mode_and_time_with_invalid_fallback(self) -> None:
         from maapetit.agent.claim_assist import (
             DEFAULT_FOOTPRINTS_CLAIM_TIME,
@@ -3666,6 +3666,1396 @@ class TestHudFootprintsScheduledClaim(_HudFootprintsCase):
                 mcp_server.checked_value(
                     "CoastalFishing_AutoClaimFootprintsTime", time_def, {"time": bad_time}
                 )
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (None, 60),
+    ("", 60),
+    (60, 60),
+    (30, 30),
+    (60.0, 60),
+    (30.0, 30),
+    ("60", 60),
+    ("30", 30),
+    ("60m", 60),
+    ("30m", 30),
+    ("hourly", 60),
+    ("half_hourly", 30),
+    (" HALF_HOURLY ", 30),
+    (45, 60),
+    (15, 60),
+    ("invalid", 60),
+    (True, 60),
+    (False, 60),
+])
+def test_normalize_footprints_periodic_interval(raw, expected):
+    from maapetit.agent.claim_assist import normalize_footprints_periodic_interval
+
+    assert normalize_footprints_periodic_interval(raw) == expected
+
+
+@pytest.mark.parametrize("started, interval, expected_next", [
+    # 20:17 startup: aligns forward to 21:00 (60m) or 20:30 (30m), never past 20:00.
+    ((2026, 12, 20, 20, 17, 0), 60, (2026, 12, 20, 21, 0, 0)),
+    ((2026, 12, 20, 20, 17, 0), 30, (2026, 12, 20, 20, 30, 0)),
+    # Exact boundary second :00 matches current boundary; :01 advances to next boundary.
+    ((2026, 12, 20, 21, 0, 0), 60, (2026, 12, 20, 21, 0, 0)),
+    ((2026, 12, 20, 21, 0, 1), 60, (2026, 12, 20, 22, 0, 0)),
+    ((2026, 12, 20, 20, 30, 0), 30, (2026, 12, 20, 20, 30, 0)),
+    ((2026, 12, 20, 20, 30, 1), 30, (2026, 12, 20, 21, 0, 0)),
+    # Midnight rollover inside the same game day.
+    ((2026, 12, 20, 23, 45, 0), 60, (2026, 12, 21, 0, 0, 0)),
+    ((2026, 12, 20, 23, 45, 0), 30, (2026, 12, 21, 0, 0, 0)),
+    # 05:35 startup hits the 05:50 pre-reset final catch-up slot in both 60m and 30m modes.
+    ((2026, 12, 21, 5, 35, 0), 60, (2026, 12, 21, 5, 50, 0)),
+    ((2026, 12, 21, 5, 35, 0), 30, (2026, 12, 21, 5, 50, 0)),
+    ((2026, 12, 21, 5, 50, 0), 60, (2026, 12, 21, 5, 50, 0)),
+    ((2026, 12, 21, 5, 50, 1), 30, (2026, 12, 21, 6, 0, 0)),
+    ((2026, 12, 21, 6, 0, 0), 60, (2026, 12, 21, 6, 0, 0)),
+])
+def test_periodic_footprints_first_due_alignment(started, interval, expected_next):
+    from datetime import datetime
+    from maapetit.agent.claim_assist import periodic_next_slot_after
+    from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+    cur = datetime(*started, tzinfo=SERVER_TIMEZONE)
+    expected = datetime(*expected_next, tzinfo=SERVER_TIMEZONE)
+    assert periodic_next_slot_after(cur, interval, inclusive=True) == expected
+
+
+class TestHudFootprintsPeriodicClaim(_HudFootprintsCase):
+    def test_periodic_mode_params_and_backward_compatibility(self) -> None:
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            FOOTPRINTS_CLAIM_MODE_REALTIME,
+            FOOTPRINTS_CLAIM_MODE_SCHEDULED,
+            HudFootprintsClaimState,
+            normalize_footprints_claim_mode,
+        )
+
+        self.assertEqual(normalize_footprints_claim_mode("periodic"), FOOTPRINTS_CLAIM_MODE_PERIODIC)
+        self.assertEqual(normalize_footprints_claim_mode(" PERIODIC "), FOOTPRINTS_CLAIM_MODE_PERIODIC)
+        self.assertEqual(normalize_footprints_claim_mode("scheduled"), FOOTPRINTS_CLAIM_MODE_SCHEDULED)
+        self.assertEqual(normalize_footprints_claim_mode(None), FOOTPRINTS_CLAIM_MODE_REALTIME)
+
+        default_periodic = HudFootprintsClaimState.from_params({"auto_claim_footprints_mode": "periodic"})
+        self.assertTrue(default_periodic.is_periodic_mode)
+        self.assertFalse(default_periodic.is_scheduled_mode)
+        self.assertEqual(default_periodic.normalized_periodic_interval_minutes, 60)
+
+        half_hour_state = HudFootprintsClaimState.from_params(
+            {
+                "auto_claim_footprints_mode": "periodic",
+                "auto_claim_footprints_interval_minutes": 30,
+            }
+        )
+        self.assertTrue(half_hour_state.is_periodic_mode)
+        self.assertEqual(half_hour_state.normalized_periodic_interval_minutes, 30)
+
+        legacy = HudFootprintsClaimState.from_params({"auto_claim_footprints": True})
+        self.assertEqual(legacy.mode, FOOTPRINTS_CLAIM_MODE_REALTIME)
+        self.assertFalse(legacy.is_periodic_mode)
+        self.assertFalse(legacy.is_scheduled_mode)
+
+    def test_periodic_2017_startup_alignment_and_missed_multi_slot_coalescing(self) -> None:
+        from datetime import datetime, timezone
+        import tempfile
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            HudFootprintsClaimState,
+            is_scheduled_footprints_claim_due,
+            maybe_claim_hud_footprints,
+        )
+        from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Hourly (60m): start at 20:17 -> 20:00 must NOT trigger; first due is 21:00.
+            rt_60 = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            cur_60 = datetime(2026, 12, 20, 20, 17, 0, tzinfo=SERVER_TIMEZONE)
+            state_60 = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=60)
+            timing_60 = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_60,
+                account_key="CN:1001",
+                state_root=root,
+            )
+
+            self.assertFalse(is_scheduled_footprints_claim_due(state_60, **timing_60))
+            res_start = maybe_claim_hud_footprints(rt_60, hud_badged, self.vision, state_60, **timing_60)
+            self.assertFalse(res_start.triggered)
+            self.assertEqual(res_start.reason, "not_due")
+            self.assertEqual(rt_60.keys, [])
+
+            cur_60 = datetime(2026, 12, 20, 20, 59, 59, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state_60, **timing_60))
+
+            # Miss BOTH 21:00 and 22:00 while busy; first idle window at 22:08 claims ONCE and advances to 22:00.
+            cur_60 = datetime(2026, 12, 20, 22, 8, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state_60, **timing_60))
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(2, 1)) as claim_mock:
+                res_coalesced = maybe_claim_hud_footprints(rt_60, hud_badged, self.vision, state_60, **timing_60)
+            self.assertTrue(res_coalesced.triggered)
+            self.assertEqual(res_coalesced.reason, "claimed")
+            self.assertEqual(res_coalesced.total_claimed, 3)
+            self.assertEqual(claim_mock.call_count, 1)
+
+            # Still in 22:00 slot (22:09, 22:59) -> must NOT claim a second time for missed 21:00.
+            cur_60 = datetime(2026, 12, 20, 22, 9, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state_60, **timing_60))
+            res_again = maybe_claim_hud_footprints(rt_60, hud_badged, self.vision, state_60, **timing_60)
+            self.assertFalse(res_again.triggered)
+            self.assertEqual(res_again.reason, "already_claimed_slot")
+
+            # Next due boundary is 23:00 (verified with UTC input: 15:00Z == 23:00+08:00).
+            cur_60 = datetime(2026, 12, 20, 15, 0, 0, tzinfo=timezone.utc)
+            self.assertTrue(is_scheduled_footprints_claim_due(state_60, **timing_60))
+
+            # 2. Half-hourly (30m): start at 20:17 -> first due is 20:30, then 21:00.
+            rt_30 = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            cur_30 = datetime(2026, 12, 20, 20, 17, 0, tzinfo=SERVER_TIMEZONE)
+            state_30 = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=30)
+            timing_30 = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_30,
+                account_key="CN:2002",
+                state_root=root,
+            )
+
+            self.assertFalse(is_scheduled_footprints_claim_due(state_30, **timing_30))
+            cur_30 = datetime(2026, 12, 20, 20, 29, 59, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state_30, **timing_30))
+
+            cur_30 = datetime(2026, 12, 20, 20, 30, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state_30, **timing_30))
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 0)):
+                res_2030 = maybe_claim_hud_footprints(rt_30, hud_badged, self.vision, state_30, **timing_30)
+            self.assertTrue(res_2030.triggered)
+            self.assertEqual(res_2030.reason, "claimed")
+
+            cur_30 = datetime(2026, 12, 20, 20, 45, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state_30, **timing_30))
+
+            cur_30 = datetime(2026, 12, 20, 21, 0, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state_30, **timing_30))
+
+    def test_periodic_no_badge_skips_opening_and_template_none_degrades_gracefully(self) -> None:
+        from datetime import datetime
+        import tempfile
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            HudFootprintsClaimState,
+            is_periodic_footprints_slot_handled,
+            is_scheduled_footprints_claim_due,
+            maybe_claim_hud_footprints,
+        )
+        from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rt = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            cur_dt = datetime(2026, 12, 20, 20, 17, 0, tzinfo=SERVER_TIMEZONE)
+            state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=60)
+            timing = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_dt,
+                account_key="CN:3001",
+                state_root=root,
+            )
+
+            # Anchor at 20:17, advance to 21:00 with NO gift badge -> does NOT open Footprints, marks slot handled.
+            self.assertFalse(is_scheduled_footprints_claim_due(state, **timing))
+            cur_dt = datetime(2026, 12, 20, 21, 0, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state, **timing))
+            res_no_badge = maybe_claim_hud_footprints(rt, hud_clean, self.vision, state, **timing)
+            self.assertFalse(res_no_badge.triggered)
+            self.assertEqual(res_no_badge.reason, "no_badge")
+            self.assertTrue(res_no_badge.returned_to_hud)
+            self.assertEqual(rt.keys, [])
+            self.assertEqual(rt.clicks, [])
+            self.assertTrue(
+                is_periodic_footprints_slot_handled(
+                    slot_key="2026-12-20T21:00",
+                    day_key="2026-12-20",
+                    account_key="CN:3001",
+                    root=root,
+                )
+            )
+
+            # Even if a badge appears mid-period at 21:05, wait until next boundary (22:00).
+            cur_dt = datetime(2026, 12, 20, 21, 5, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state, **timing))
+            res_mid = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, **timing)
+            self.assertFalse(res_mid.triggered)
+            self.assertEqual(res_mid.reason, "already_claimed_slot")
+            self.assertEqual(rt.keys, [])
+
+            # At 22:00 with gift badge -> opens Footprints, claims, closes cleanly.
+            cur_dt = datetime(2026, 12, 20, 22, 0, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state, **timing))
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 1)):
+                res_2200 = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, **timing)
+            self.assertTrue(res_2200.triggered)
+            self.assertEqual(res_2200.reason, "claimed")
+            self.assertEqual(res_2200.total_claimed, 2)
+            self.assertEqual(rt.keys, [ord("L"), 27])
+
+            # Degraded fallback: if vision.badge_template is None (template unavailable), opens directly when due.
+            rt_deg = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            cur_dt = datetime(2026, 12, 20, 23, 0, 0, tzinfo=SERVER_TIMEZONE)
+            degraded_vision = SimpleNamespace(ready=True, badge_template=None)
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 1)):
+                res_deg = maybe_claim_hud_footprints(rt_deg, hud_clean, degraded_vision, state, **timing)  # type: ignore[arg-type]
+            self.assertTrue(res_deg.triggered)
+            self.assertEqual(res_deg.reason, "claimed")
+            self.assertEqual(rt_deg.keys, [ord("L"), 27])
+
+    def test_periodic_persists_per_account_dedups_restart_and_isolates_scheduled(self) -> None:
+        from datetime import datetime
+        import tempfile
+        from maapetit.agent.account_state import load_account_state, save_account_state
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            FOOTPRINTS_CLAIM_MODE_SCHEDULED,
+            FOOTPRINTS_PERIODIC_STATE_KEY,
+            FOOTPRINTS_SCHEDULED_STATE_KEY,
+            HudFootprintsClaimState,
+            is_scheduled_footprints_claim_due,
+            maybe_claim_hud_footprints,
+        )
+        from maapetit.agent.daily.clock import MAX_RETAINED_DAYS, SERVER_TIMEZONE
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+        rt = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+        cur_dt = datetime(2026, 12, 20, 21, 0, 0, tzinfo=SERVER_TIMEZONE)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stale_days = {f"2026-11-{d:02d}": {"status": "done", "last_slot_key": f"2026-11-{d:02d}T21:00"} for d in range(1, 17)}
+            save_account_state(
+                {
+                    "current_uid": "CN:1001",
+                    "accounts": {
+                        "CN:1001": {
+                            FOOTPRINTS_SCHEDULED_STATE_KEY: {"2026-12-20": {"status": "done"}},
+                            FOOTPRINTS_PERIODIC_STATE_KEY: stale_days,
+                        }
+                    },
+                },
+                root,
+            )
+
+            # Exact boundary 21:00:00 triggers for CN:1001 despite scheduled key already present.
+            state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=60)
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 0)):
+                res = maybe_claim_hud_footprints(
+                    rt, hud_badged, self.vision, state,
+                    now_fn=lambda: 100.0,
+                    server_now_fn=lambda: cur_dt,
+                    account_key="CN:1001",
+                    state_root=root,
+                )
+            self.assertTrue(res.triggered)
+            self.assertEqual(res.reason, "claimed")
+
+            # Restarted task on the same account & same 21:00 slot -> deduplicated via account_state.json.
+            restarted = HudFootprintsClaimState(
+                mode=FOOTPRINTS_CLAIM_MODE_PERIODIC,
+                periodic_interval_minutes=60,
+                periodic_started_at=datetime(2026, 12, 20, 20, 17, 0, tzinfo=SERVER_TIMEZONE),
+            )
+            cur_dt = datetime(2026, 12, 20, 21, 5, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(
+                is_scheduled_footprints_claim_due(
+                    restarted,
+                    now_fn=lambda: 100.0,
+                    server_now_fn=lambda: cur_dt,
+                    account_key="CN:1001",
+                    state_root=root,
+                )
+            )
+            res_dup = maybe_claim_hud_footprints(
+                rt, hud_badged, self.vision, restarted,
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_dt,
+                account_key="CN:1001",
+                state_root=root,
+            )
+            self.assertFalse(res_dup.triggered)
+            self.assertEqual(res_dup.reason, "already_claimed_slot")
+
+            # Different account (CN:2002) at same 21:00 slot is isolated and claims normally.
+            acct_b = HudFootprintsClaimState(
+                mode=FOOTPRINTS_CLAIM_MODE_PERIODIC,
+                periodic_interval_minutes=60,
+                periodic_started_at=datetime(2026, 12, 20, 20, 17, 0, tzinfo=SERVER_TIMEZONE),
+            )
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 1)):
+                res_b = maybe_claim_hud_footprints(
+                    rt, hud_badged, self.vision, acct_b,
+                    now_fn=lambda: 100.0,
+                    server_now_fn=lambda: cur_dt,
+                    account_key="CN:2002",
+                    state_root=root,
+                )
+            self.assertTrue(res_b.triggered)
+            self.assertEqual(res_b.reason, "claimed")
+
+            # Scheduled state stays intact and periodic records prune to MAX_RETAINED_DAYS.
+            saved = load_account_state(root)
+            bucket = saved["accounts"]["CN:1001"]
+            self.assertEqual(bucket[FOOTPRINTS_SCHEDULED_STATE_KEY], {"2026-12-20": {"status": "done"}})
+            periodic_records = bucket[FOOTPRINTS_PERIODIC_STATE_KEY]
+            self.assertEqual(len(periodic_records), MAX_RETAINED_DAYS)
+            self.assertEqual(periodic_records["2026-12-20"]["last_slot_key"], "2026-12-20T21:00")
+            self.assertNotIn("2026-11-01", periodic_records)
+
+            # Scheduled mode still respects its own persisted record without interference.
+            sched_state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_SCHEDULED, scheduled_time="20:00")
+            self.assertFalse(
+                is_scheduled_footprints_claim_due(
+                    sched_state,
+                    now_fn=lambda: 100.0,
+                    server_now_fn=lambda: cur_dt,
+                    account_key="CN:1001",
+                    state_root=root,
+                )
+            )
+
+    def test_periodic_0550_pre_reset_catchup_and_0600_new_game_day(self) -> None:
+        from datetime import datetime
+        import tempfile
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            HudFootprintsClaimState,
+            is_scheduled_footprints_claim_due,
+            maybe_claim_hud_footprints,
+        )
+        from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Half-hourly session active since 05:10 -> claims 05:30, then STILL triggers 05:50 catch-up,
+            #    then rolls cleanly into the new game day at 06:00.
+            rt = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            cur_dt = datetime(2026, 12, 21, 5, 10, 0, tzinfo=SERVER_TIMEZONE)
+            state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=30)
+            timing = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_dt,
+                account_key="CN:4001",
+                state_root=root,
+            )
+
+            self.assertFalse(is_scheduled_footprints_claim_due(state, **timing))
+
+            cur_dt = datetime(2026, 12, 21, 5, 30, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state, **timing))
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 0)):
+                res_0530 = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, **timing)
+            self.assertTrue(res_0530.triggered)
+            self.assertEqual(res_0530.reason, "claimed")
+
+            cur_dt = datetime(2026, 12, 21, 5, 49, 59, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state, **timing))
+
+            # At 05:50, pre-reset final catch-up triggers even though 05:30 already ran!
+            cur_dt = datetime(2026, 12, 21, 5, 50, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state, **timing))
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 2)):
+                res_0550 = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, **timing)
+            self.assertTrue(res_0550.triggered)
+            self.assertEqual(res_0550.reason, "claimed")
+            self.assertEqual(res_0550.claimed_daily, 2)
+
+            # 05:55 -> already done for 05:50.
+            cur_dt = datetime(2026, 12, 21, 5, 55, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertFalse(is_scheduled_footprints_claim_due(state, **timing))
+
+            # 06:00 -> daily reset advances game day; 06:00 slot becomes due cleanly.
+            cur_dt = datetime(2026, 12, 21, 6, 0, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(state, **timing))
+            res_0600 = maybe_claim_hud_footprints(rt, hud_clean, self.vision, state, **timing)
+            self.assertFalse(res_0600.triggered)
+            self.assertEqual(res_0600.reason, "no_badge")
+
+            # 2. Task started at 05:35 -> first due boundary is 05:50 (not 06:00).
+            cur_0535 = datetime(2026, 12, 21, 5, 35, 0, tzinfo=SERVER_TIMEZONE)
+            late_state = HudFootprintsClaimState(mode=FOOTPRINTS_CLAIM_MODE_PERIODIC, periodic_interval_minutes=60)
+            late_timing = dict(
+                now_fn=lambda: 100.0,
+                server_now_fn=lambda: cur_0535,
+                account_key="CN:4002",
+                state_root=root,
+            )
+            self.assertFalse(is_scheduled_footprints_claim_due(late_state, **late_timing))
+            cur_0535 = datetime(2026, 12, 21, 5, 50, 0, tzinfo=SERVER_TIMEZONE)
+            self.assertTrue(is_scheduled_footprints_claim_due(late_state, **late_timing))
+
+    def test_periodic_failures_retry_with_cooldown_and_reset_on_next_slot(self) -> None:
+        from datetime import datetime
+        import tempfile
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_CLAIM_MODE_PERIODIC,
+            HudFootprintsClaimState,
+            is_periodic_footprints_slot_handled,
+            maybe_claim_hud_footprints,
+        )
+        from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+        cur_dt = [datetime(2026, 12, 20, 21, 0, 0, tzinfo=SERVER_TIMEZONE)]
+        mono = [100.0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rt_fail = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen, can_open=False)
+            state = HudFootprintsClaimState(
+                mode=FOOTPRINTS_CLAIM_MODE_PERIODIC,
+                periodic_interval_minutes=60,
+                scheduled_max_retries=2,
+                scheduled_retry_cooldown_s=60.0,
+            )
+            for now, triggered, reason in (
+                (100.0, True, "open_failed"),
+                (120.0, False, "retry_cooldown"),
+                (170.0, True, "open_failed"),
+                (300.0, False, "retry_exhausted"),
+            ):
+                with self.subTest(now=now, reason=reason):
+                    mono[0] = now
+                    res = maybe_claim_hud_footprints(
+                        rt_fail, hud_badged, self.vision, state,
+                        now_fn=lambda: mono[0],
+                        server_now_fn=lambda: cur_dt[0],
+                        account_key="CN:5001",
+                        state_root=root,
+                    )
+                    self.assertEqual(res.triggered, triggered)
+                    self.assertEqual(res.reason, reason)
+                    self.assertFalse(
+                        is_periodic_footprints_slot_handled(
+                            slot_key="2026-12-20T21:00",
+                            day_key="2026-12-20",
+                            account_key="CN:5001",
+                            root=root,
+                        )
+                    )
+
+            # Next periodic boundary (22:00) resets retry counter and succeeds cleanly.
+            cur_dt[0] = datetime(2026, 12, 20, 22, 0, 0, tzinfo=SERVER_TIMEZONE)
+            mono[0] = 310.0
+            rt_ok = self._make_stub_runtime(hud_clean=hud_clean, fp_screen=fp_screen)
+            with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(1, 1)):
+                res_next = maybe_claim_hud_footprints(
+                    rt_ok, hud_badged, self.vision, state,
+                    now_fn=lambda: mono[0],
+                    server_now_fn=lambda: cur_dt[0],
+                    account_key="CN:5001",
+                    state_root=root,
+                )
+            self.assertTrue(res_next.triggered)
+            self.assertEqual(res_next.reason, "claimed")
+            self.assertTrue(
+                is_periodic_footprints_slot_handled(
+                    slot_key="2026-12-20T22:00",
+                    day_key="2026-12-20",
+                    account_key="CN:5001",
+                    root=root,
+                )
+            )
+
+    def test_periodic_claim_options_schema_pipeline_mcp_and_i18n_parity(self) -> None:
+        from maapetit import mcp as mcp_server
+
+        cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        pipeline = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        locales = {
+            code: json.loads((ROOT / "resource" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
+            for code in ("zh_cn", "zh_tw", "en_us", "ja_jp", "ko_kr", "vi_vn")
+        }
+        opts = cfg["option"]
+
+        for prefix, entry in (
+            ("CoastalFishing", "MaaPetit_CoastalFishing"),
+            ("InlandLakeFishing", "MaaPetit_InlandLakeFishing"),
+        ):
+            self.assertEqual(
+                pipeline[entry]["custom_action_param"]["auto_claim_footprints_interval_minutes"],
+                60,
+            )
+            mode_opt = opts[f"{prefix}_AutoClaimFootprintsMode"]
+            self.assertEqual(mode_opt["default_case"], "realtime")
+            periodic_case = next(c for c in mode_opt["cases"] if c["name"] == "periodic")
+            self.assertEqual(periodic_case["option"], [f"{prefix}_AutoClaimFootprintsInterval"])
+            self.assertEqual(
+                periodic_case["pipeline_override"][entry]["custom_action_param"],
+                {"auto_claim_footprints_mode": "periodic"},
+            )
+
+            interval_opt = opts[f"{prefix}_AutoClaimFootprintsInterval"]
+            self.assertEqual(interval_opt["type"], "select")
+            self.assertEqual(interval_opt["default_case"], "hourly")
+            cases = {c["name"]: c for c in interval_opt["cases"]}
+            self.assertEqual(
+                cases["hourly"]["pipeline_override"][entry]["custom_action_param"],
+                {"auto_claim_footprints_interval_minutes": 60},
+            )
+            self.assertEqual(
+                cases["half_hourly"]["pipeline_override"][entry]["custom_action_param"],
+                {"auto_claim_footprints_interval_minutes": 30},
+            )
+
+            for raw_key in (
+                periodic_case["label"],
+                interval_opt["label"],
+                interval_opt["description"],
+                *(c["label"] for c in interval_opt["cases"]),
+            ):
+                self.assertTrue(raw_key.startswith("$"))
+                i18n_key = raw_key[1:]
+                for code, table in locales.items():
+                    self.assertTrue(table.get(i18n_key), f"Missing {code} i18n key: {i18n_key}")
+
+        interface = mcp_server.load_interface()
+        for prefix in ("CoastalFishing", "InlandLakeFishing"):
+            mode_def = interface["options"][f"{prefix}_AutoClaimFootprintsMode"]
+            interval_def = interface["options"][f"{prefix}_AutoClaimFootprintsInterval"]
+            self.assertEqual(
+                mcp_server.checked_value(f"{prefix}_AutoClaimFootprintsMode", mode_def, "periodic"),
+                {"type": "select", "caseName": "periodic"},
+            )
+            self.assertEqual(
+                mcp_server.checked_value(f"{prefix}_AutoClaimFootprintsInterval", interval_def, "hourly"),
+                {"type": "select", "caseName": "hourly"},
+            )
+            self.assertEqual(
+                mcp_server.checked_value(f"{prefix}_AutoClaimFootprintsInterval", interval_def, "half_hourly"),
+                {"type": "select", "caseName": "half_hourly"},
+            )
+            with self.assertRaises(mcp_server.ToolError):
+                mcp_server.checked_value(f"{prefix}_AutoClaimFootprintsInterval", interval_def, "15m")
+
+
+class AssistFishingNewCatchTests(unittest.TestCase):
+    def _run_one_bite(self, outcome: str, catch_info: object) -> dict[str, object]:
+        import maapetit.agent.daily.exploration as exp_mod
+        import maapetit.agent.fishing_vision as fv_mod
+        import maapetit.agent.resident_harvest as rh_mod
+        from maapetit.agent.game_keys import Binding
+
+        clock = [0.0]
+
+        class _FakeClock:
+            @staticmethod
+            def monotonic() -> float:
+                return clock[0]
+
+            perf_counter = monotonic
+
+            @staticmethod
+            def sleep(sec: float) -> None:
+                clock[0] += max(0.0, float(sec))
+
+        exp = object.__new__(exp_mod.Exploration)
+        exp.context = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False),
+            get_node_data=lambda _name: None,
+        )
+        exp.controller = SimpleNamespace()
+        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
+        exp._input = SimpleNamespace(
+            capture_requires_foreground=False,
+            window_alive=lambda: True,
+            minimized=lambda: False,
+            foreground=lambda: True,
+            capturable=lambda: True,
+            release=lambda: None,
+        )
+        exp._detector = SimpleNamespace(ready=False, detect=lambda *_a, **_kw: None)
+        exp._pickup = SimpleNamespace(ready=False)
+        fake_fishing_vision = SimpleNamespace(
+            ready=True,
+            bite_ready=True,
+            tool_tab_ready=False,
+            is_tool_visible=lambda _frame: False,
+            detect_assist_bite=lambda _frame, tab_visible=None: SimpleNamespace(kind="bite"),
+        )
+        exp._fishing_vision = fake_fishing_vision
+        exp._food_vision = None
+        exp._tongs_vision = None
+        exp._bug_vision = None
+        exp._rhythm_vision = None
+        exp._cooking_vision = None
+        exp._collection_vision = None
+        exp._tool_tab_tpl = None
+        exp._last_frame_size_error = None
+        exp.frame_viewport = None
+        exp._viewport_generation = None
+        exp.log = lambda *_a, **_kw: None
+        exp._foreground_input = lambda: exp._input
+        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Fishing"
+        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
+
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        def _capture_assist():
+            clock[0] += 0.1
+            return dummy_frame
+
+        exp._capture_assist = _capture_assist
+
+        def _fake_auto_reel(_adapter, _vision):
+            exp.context.tasker.stopping = True
+            return SimpleNamespace(
+                outcome=outcome,
+                used_background=False,
+                catch_toast_frames=(),
+                dialogue_frame=dummy_frame,
+                red_events=0,
+            )
+
+        exp._run_auto_reel = _fake_auto_reel
+
+        recorded: dict[str, object] = {}
+
+        def _fake_record(self, _rt, **kwargs):
+            recorded.update(kwargs)
+
+        with (
+            patch.object(exp_mod, "wall_time", _FakeClock),
+            patch.object(exp_mod, "active_session", lambda: None),
+            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
+            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("purple", None)),
+            patch.object(fv_mod, "recognize_catch_info", return_value=catch_info),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch", _fake_record),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+        ):
+            exp.run_assist()
+        return recorded
+
+    def test_radiant_existing_species_is_not_counted_as_new_catch(self) -> None:
+        from maapetit.agent.fishing_vision import CatchOcrResult
+
+        recorded_radiant = self._run_one_bite(
+            "new_catch",
+            CatchOcrResult(name="红鲑", is_radiant=True, has_new_cue=False),
+        )
+        self.assertEqual(recorded_radiant["caught_name"], "红鲑")
+        self.assertTrue(recorded_radiant["is_radiant"])
+        self.assertFalse(recorded_radiant["is_new"])
+
+        recorded_non_radiant = self._run_one_bite(
+            "new_catch",
+            CatchOcrResult(name="红鲑", is_radiant=False, has_new_cue=False),
+        )
+        self.assertFalse(recorded_non_radiant["is_radiant"])
+        self.assertTrue(recorded_non_radiant["is_new"])
+
+        recorded_first_radiant = self._run_one_bite(
+            "new_catch",
+            CatchOcrResult(name="红鲑", is_radiant=True, has_new_cue=True),
+        )
+        self.assertTrue(recorded_first_radiant["is_radiant"])
+        self.assertTrue(recorded_first_radiant["is_new"])
+
+
+class AssistFishingFrameInvalidationTests(unittest.TestCase):
+    """Regression coverage for stale-frame invalidation after blocking fishing reels."""
+
+    def _make_assist_env(
+        self,
+        *,
+        enabled_nodes: set[str],
+        start_time: float = 10.0,
+    ):
+        import maapetit.agent.daily.exploration as exp_mod
+        from maapetit.agent.game_keys import Binding
+        from maapetit.agent.game_view import DisplayProfile
+
+        clock = [start_time]
+        key_clicks: list[tuple[int, float]] = []
+        mouse_clicks: list[tuple[int, float]] = []
+
+        class _FakeClock:
+            @staticmethod
+            def monotonic() -> float:
+                return clock[0]
+
+            perf_counter = monotonic
+
+            @staticmethod
+            def sleep(sec: float) -> None:
+                clock[0] += max(0.0, float(sec))
+
+        class _FakeJob:
+            succeeded = True
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def post_click_key(self, code: int):
+                key_clicks.append((code, round(clock[0], 4)))
+                return _FakeJob()
+
+            def post_click(self, _x: int, _y: int):
+                return _FakeJob()
+
+        exp = object.__new__(exp_mod.Exploration)
+        exp.context = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False),
+            get_node_data=lambda _name: None,
+        )
+        exp.controller = _FakeController()
+        exp.display_profile = DisplayProfile.WINDOWED
+        exp.game_keys = SimpleNamespace(
+            get=lambda name: Binding(
+                "key",
+                {"interact": ord("F"), "skip": ord("F"), "jump": 32, "forward": ord("W")}.get(name, 32),
+            )
+        )
+        exp._input = SimpleNamespace(
+            capture_requires_foreground=False,
+            window_alive=lambda: True,
+            minimized=lambda: False,
+            foreground=lambda: True,
+            capturable=lambda: True,
+            click_mouse=lambda code, seconds=0.05: (
+                mouse_clicks.append((code, round(clock[0], 4))) or True
+            ),
+            release=lambda: None,
+        )
+        exp._detector = SimpleNamespace(
+            ready=False,
+            detect=lambda *_a, **_kw: None,
+            has_overworld_interact_f=lambda _f: False,
+            has_bubble_body=lambda _f: False,
+        )
+        exp._pickup = SimpleNamespace(
+            ready=True,
+            exact_labels=("拾取",),
+            blacklist=(),
+            extra_whitelist=(),
+            configure_filter=lambda **_kw: None,
+            detect=lambda _frame, runtime=None: None,
+        )
+        exp._fishing_vision = None
+        exp._food_vision = None
+        exp._tongs_vision = None
+        exp._bug_vision = None
+        exp._rhythm_vision = None
+        exp._cooking_vision = None
+        exp._crafting_vision = None
+        exp._collection_vision = None
+        exp._tool_tab_tpl = None
+        exp._scaled_tool_tab_tpl = {}
+        exp._last_frame_size_error = None
+        exp.frame_viewport = None
+        exp._viewport_generation = None
+        exp._coastal_reticle_checked = False
+        exp._coastal_reticle_vision = None
+        exp.log = lambda *_a, **_kw: None
+        exp._foreground_input = lambda: exp._input
+        exp._feature_enabled = lambda node, default=True: node in enabled_nodes
+        exp._pickup_mode = lambda: "tap"
+        exp._pickup_filter_config = lambda: (("拾取",), (), ())
+        exp._choice_mode = lambda: "first"
+        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
+        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
+        return exp, clock, _FakeClock, key_clicks, mouse_clicks
+
+    def test_fishing_acted_invalidates_stale_frame_and_runs_downstream_on_next_fresh_frame(self) -> None:
+        import maapetit.agent.crafting_vision as cv_mod
+        import maapetit.agent.daily.exploration as exp_mod
+        import maapetit.agent.fishing_vision as fv_mod
+        import maapetit.agent.jump_vision as jv_mod
+        import maapetit.agent.resident_harvest as rh_mod
+        import maapetit.agent.tongs_vision as tv_mod
+
+        for reel_outcome in ("caught", "timeout"):
+            with self.subTest(outcome=reel_outcome):
+                enabled = {
+                    "MaaPetit_Assist_Fishing",
+                    "MaaPetit_Assist_HarvestStats",
+                    "MaaPetit_Assist_Pickup",
+                    "MaaPetit_Assist_AutoJump",
+                    "MaaPetit_Assist_AutoCatch",
+                    "MaaPetit_Assist_AutoBug",
+                    "MaaPetit_Assist_Crafting",
+                }
+                exp, clock, fake_clock, key_clicks, mouse_clicks = self._make_assist_env(
+                    enabled_nodes=enabled,
+                    start_time=10.0,
+                )
+
+                stale_frame = np.full((720, 1280, 3), 11, dtype=np.uint8)
+                fresh_frame = np.full((720, 1280, 3), 22, dtype=np.uint8)
+                capture_times: list[float] = []
+                downstream_frames: dict[str, list[tuple[np.ndarray, float]]] = {
+                    "harvest_toast": [],
+                    "pickup": [],
+                    "auto_jump": [],
+                    "auto_catch": [],
+                    "auto_bug": [],
+                    "crafting": [],
+                }
+                reset_dialogue_sig_calls = [0]
+                reels_run = [0]
+
+                def _capture_assist():
+                    capture_times.append(round(clock[0], 4))
+                    if len(capture_times) == 1:
+                        return stale_frame
+                    if clock[0] >= 28.4:
+                        exp.context.tasker.stopping = True
+                    return fresh_frame
+
+                exp._capture_assist = _capture_assist
+
+                def _fake_auto_reel(_adapter, _vision):
+                    reels_run[0] += 1
+                    clock[0] += 18.0  # Simulate an 18-second reel blocking the tick.
+                    return SimpleNamespace(
+                        outcome=reel_outcome,
+                        used_background=False,
+                        catch_toast_frames=(),
+                        dialogue_frame=None,
+                        red_events=1,
+                    )
+
+                exp._run_auto_reel = _fake_auto_reel
+                exp._pickup.detect = lambda frame, runtime=None: (
+                    downstream_frames["pickup"].append((frame, round(clock[0], 4)))
+                    or SimpleNamespace(label="拾取", kind="template")
+                )
+
+                fake_fishing_vision = SimpleNamespace(
+                    ready=True,
+                    bite_ready=True,
+                    tool_tab_ready=True,
+                    is_tool_visible=lambda _frame: False,
+                    detect_assist_bite=lambda frame, tab_visible=None: (
+                        SimpleNamespace(kind="bite") if frame is stale_frame else None
+                    ),
+                )
+                fake_tongs_vision = SimpleNamespace(
+                    ready=True,
+                    detect=lambda frame, candidates=None: (
+                        downstream_frames["auto_catch"].append((frame, round(clock[0], 4))) or None
+                    ),
+                )
+                fake_bug_vision = SimpleNamespace(
+                    ready=True,
+                    detect=lambda frame, candidates=None: (
+                        downstream_frames["auto_bug"].append((frame, round(clock[0], 4)))
+                        or SimpleNamespace(icon_score=0.95)
+                    ),
+                )
+                fake_crafting_vision = SimpleNamespace(ready=True)
+                fake_craft_ctrl = SimpleNamespace(
+                    active=False,
+                    is_menu_armed=lambda _now: False,
+                    step=lambda frame, now, **_kw: (
+                        downstream_frames["crafting"].append((frame, round(now, 4)))
+                        or SimpleNamespace(action="none", kind="idle", click_point=None, cooldown=0.4, primary_score=0.0, secondary_score=0.0)
+                    ),
+                    on_acted=lambda *_a, **_kw: None,
+                    reset=lambda: None,
+                )
+
+                def _fake_observe_toast(self_coord, _rt, frame, now):
+                    downstream_frames["harvest_toast"].append((frame, round(now, 4)))
+                    return False
+
+                def _fake_reset_dialogue_sig(self_coord):
+                    reset_dialogue_sig_calls[0] += 1
+
+                def _fake_has_jump_prompt(frame, **_kw):
+                    downstream_frames["auto_jump"].append((frame, round(clock[0], 4)))
+                    return True
+
+                with (
+                    patch.object(exp_mod, "wall_time", fake_clock),
+                    patch.object(exp_mod, "active_session", lambda: None),
+                    patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
+                    patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
+                    patch.object(
+                        fv_mod,
+                        "recognize_catch_info",
+                        return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
+                    ),
+                    patch.object(tv_mod, "TongsVision", lambda **_kw: fake_tongs_vision),
+                    patch.object(tv_mod, "BugNetVision", lambda **_kw: fake_bug_vision),
+                    patch.object(tv_mod, "extract_yellow_catch_candidates", lambda _f: [(100, 100, 20, 20)]),
+                    patch.object(jv_mod, "has_jump_prompt", side_effect=_fake_has_jump_prompt),
+                    patch.object(cv_mod, "CraftingVision", lambda **_kw: fake_crafting_vision),
+                    patch.object(cv_mod, "CraftingSkipController", lambda *_a, **_kw: fake_craft_ctrl),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_uncaught_reel"),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", _fake_observe_toast),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "reset_dialogue_sig", _fake_reset_dialogue_sig),
+                    patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+                ):
+                    exp.run_assist()
+
+                self.assertEqual(reels_run[0], 1)
+                self.assertGreaterEqual(len(capture_times), 2)
+                self.assertGreaterEqual(reset_dialogue_sig_calls[0], 1)
+                # Zero downstream modules may ever see the pre-fishing stale_frame.
+                for mod_name, seen in downstream_frames.items():
+                    self.assertTrue(seen, f"{mod_name} should run on subsequent fresh frames")
+                    self.assertFalse(
+                        any(f is stale_frame for f, _ts in seen),
+                        f"{mod_name} ran on stale pre-fishing frame: {seen}",
+                    )
+                    self.assertTrue(
+                        all(f is fresh_frame and ts > 28.0 for f, ts in seen),
+                        f"{mod_name} must only run on post-fishing fresh frame: {seen}",
+                    )
+                # Input actions (F pickup, Space jump, LMB bug catch) only fire after fresh post-fishing capture.
+                self.assertTrue(any(code == ord("F") and ts > 28.0 for code, ts in key_clicks), key_clicks)
+                self.assertTrue(any(code == 32 and ts > 28.0 for code, ts in key_clicks), key_clicks)
+                self.assertTrue(any(code == 0 and ts > 28.0 for code, ts in mouse_clicks), mouse_clicks)
+                self.assertFalse(any(ts <= 28.0 for _code, ts in key_clicks), key_clicks)
+                self.assertFalse(any(ts <= 28.0 for _code, ts in mouse_clicks), mouse_clicks)
+
+    def test_fishing_not_acted_allows_same_tick_downstream_modules_on_current_frame(self) -> None:
+        import maapetit.agent.crafting_vision as cv_mod
+        import maapetit.agent.daily.exploration as exp_mod
+        import maapetit.agent.fishing_vision as fv_mod
+        import maapetit.agent.jump_vision as jv_mod
+        import maapetit.agent.resident_harvest as rh_mod
+        import maapetit.agent.tongs_vision as tv_mod
+
+        enabled = {
+            "MaaPetit_Assist_Fishing",
+            "MaaPetit_Assist_HarvestStats",
+            "MaaPetit_Assist_Pickup",
+            "MaaPetit_Assist_AutoJump",
+            "MaaPetit_Assist_AutoBug",
+            "MaaPetit_Assist_Crafting",
+        }
+        exp, clock, fake_clock, key_clicks, mouse_clicks = self._make_assist_env(
+            enabled_nodes=enabled,
+            start_time=10.0,
+        )
+
+        current_frame = np.full((720, 1280, 3), 33, dtype=np.uint8)
+        captures = [0]
+        bite_checks = [0]
+        reel_calls = [0]
+        seen_by_module: dict[str, list[np.ndarray]] = {
+            "harvest_toast": [],
+            "pickup": [],
+            "auto_jump": [],
+            "auto_bug": [],
+            "crafting": [],
+        }
+
+        def _capture_assist():
+            captures[0] += 1
+            return current_frame
+
+        exp._capture_assist = _capture_assist
+        exp._assist_pause = lambda _sec: False  # Exit cleanly right after the single tick.
+        exp._run_auto_reel = lambda *_a, **_kw: reel_calls.__setitem__(0, reel_calls[0] + 1)
+        exp._pickup.detect = lambda frame, runtime=None: (
+            seen_by_module["pickup"].append(frame) or SimpleNamespace(label="拾取", kind="template")
+        )
+
+        fake_fishing_vision = SimpleNamespace(
+            ready=True,
+            bite_ready=True,
+            tool_tab_ready=True,
+            is_tool_visible=lambda _frame: True,
+            detect_assist_bite=lambda _frame, tab_visible=None: (
+                bite_checks.__setitem__(0, bite_checks[0] + 1) or None
+            ),
+        )
+        fake_bug_vision = SimpleNamespace(
+            ready=True,
+            detect=lambda frame, candidates=None: (
+                seen_by_module["auto_bug"].append(frame) or SimpleNamespace(icon_score=0.92)
+            ),
+        )
+        fake_craft_ctrl = SimpleNamespace(
+            active=False,
+            is_menu_armed=lambda _now: False,
+            step=lambda frame, _now, **_kw: (
+                seen_by_module["crafting"].append(frame)
+                or SimpleNamespace(action="none", kind="idle", click_point=None, cooldown=0.4, primary_score=0.0, secondary_score=0.0)
+            ),
+            on_acted=lambda *_a, **_kw: None,
+            reset=lambda: None,
+        )
+
+        with (
+            patch.object(exp_mod, "wall_time", fake_clock),
+            patch.object(exp_mod, "active_session", lambda: None),
+            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
+            patch.object(tv_mod, "BugNetVision", lambda **_kw: fake_bug_vision),
+            patch.object(tv_mod, "extract_yellow_catch_candidates", lambda _f: [(100, 100, 20, 20)]),
+            patch.object(
+                jv_mod,
+                "has_jump_prompt",
+                side_effect=lambda frame, **_kw: seen_by_module["auto_jump"].append(frame) or True,
+            ),
+            patch.object(cv_mod, "CraftingVision", lambda **_kw: SimpleNamespace(ready=True)),
+            patch.object(cv_mod, "CraftingSkipController", lambda *_a, **_kw: fake_craft_ctrl),
+            patch.object(
+                rh_mod.ResidentHarvestCoordinator,
+                "observe_toast",
+                lambda _self, _rt, frame, _now: seen_by_module["harvest_toast"].append(frame) or False,
+            ),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+        ):
+            exp.run_assist()
+
+        self.assertEqual(captures[0], 1)
+        self.assertEqual(bite_checks[0], 1)
+        self.assertEqual(reel_calls[0], 0)
+        for mod_name, frames in seen_by_module.items():
+            self.assertEqual(len(frames), 1, f"{mod_name} should run once in the same tick")
+            self.assertIs(frames[0], current_frame)
+        self.assertEqual([code for code, _ts in key_clicks], [ord("F"), 32])
+        self.assertEqual([code for code, _ts in mouse_clicks], [0])
+
+    def test_fishing_acted_advances_overdue_schedules_and_clears_jump_missing_streak(self) -> None:
+        import maapetit.agent.daily.exploration as exp_mod
+        import maapetit.agent.fishing_vision as fv_mod
+        import maapetit.agent.jump_vision as jv_mod
+        import maapetit.agent.resident_harvest as rh_mod
+
+        enabled = {
+            "MaaPetit_Assist_Fishing",
+            "MaaPetit_Assist_AutoJump",
+            "MaaPetit_Assist_Pickup",
+            "MaaPetit_Assist_HarvestStats",
+            "MaaPetit_Assist_Dialogue",
+        }
+        exp, clock, fake_clock, key_clicks, _mouse_clicks = self._make_assist_env(
+            enabled_nodes=enabled,
+            start_time=10.0,
+        )
+        exp._detector = SimpleNamespace(
+            ready=True,
+            detect=lambda *_a, **_kw: None,
+            has_overworld_interact_f=lambda _f: False,
+            has_bubble_body=lambda _f: False,
+        )
+
+        # Track the exact PeriodicSchedule instance so we can inspect deadlines right after fishing.
+        schedules: list[PeriodicSchedule] = []
+        real_schedule_cls = exp_mod.PeriodicSchedule
+
+        def _capture_schedule(*args, **kwargs):
+            sched = real_schedule_cls(*args, **kwargs)
+            schedules.append(sched)
+            return sched
+
+        frame = np.full((720, 1280, 3), 40, dtype=np.uint8)
+        capture_times: list[float] = []
+        prompt_calls = [0]
+        reels_run = [0]
+
+        def _capture_assist():
+            t = round(clock[0], 4)
+            capture_times.append(t)
+            if clock[0] >= 32.0:
+                exp.context.tasker.stopping = True
+            return frame
+
+        exp._capture_assist = _capture_assist
+
+        def _fake_auto_reel(_adapter, _vision):
+            reels_run[0] += 1
+            # Block for 20s so pickup (0.20s), dialogue (0.20s), harvest_stats (0.25s)
+            # — even though not all of them were due on this tick — all become overdue.
+            clock[0] += 20.0
+            return SimpleNamespace(
+                outcome="caught",
+                used_background=False,
+                catch_toast_frames=(),
+                dialogue_frame=None,
+                red_events=0,
+            )
+
+        exp._run_auto_reel = _fake_auto_reel
+
+        # Auto-jump sequence:
+        # 1 (t=10.0): True -> press #1 (latches; next_check=10.55)
+        # 2 (t=10.55): False -> miss #1 (pre-fishing)
+        # [at t=10.60 fishing acts & blocks 20.0s -> t=30.60, resets miss streak & advances schedules]
+        # 3 (t=30.70): False -> miss #1 (post-fishing; MUST NOT combine with #2)
+        # 4 (t=30.80): True -> must stay latched (still 1 press!)
+        # 5, 6 (t=30.90, 31.00): False, False -> 2 consecutive misses -> unlock
+        # 7+ (t>=31.10): True -> press #2!
+        def _has_jump_prompt(_frame, **_kw) -> bool:
+            prompt_calls[0] += 1
+            return prompt_calls[0] not in (2, 3, 5, 6)
+
+        fake_fishing_vision = SimpleNamespace(
+            ready=True,
+            bite_ready=True,
+            tool_tab_ready=True,
+            is_tool_visible=lambda _frame: False,
+            detect_assist_bite=lambda _frame, tab_visible=None: (
+                SimpleNamespace(kind="bite")
+                if reels_run[0] == 0 and clock[0] >= 10.60 - 1e-6
+                else None
+            ),
+        )
+
+        # Also snapshot next_check immediately inside the first _assist_pause after fishing finishes.
+        real_pause = exp._assist_pause
+        paused_after_fishing: list[tuple[float, dict[str, float]]] = []
+
+        def _tracking_pause(seconds: float) -> bool:
+            if reels_run[0] == 1 and not paused_after_fishing:
+                paused_after_fishing.append((round(clock[0], 4), dict(schedules[0].next_check)))
+            return real_pause(seconds)
+
+        exp._assist_pause = _tracking_pause
+
+        with (
+            patch.object(exp_mod, "wall_time", fake_clock),
+            patch.object(exp_mod, "active_session", lambda: None),
+            patch.object(exp_mod, "PeriodicSchedule", side_effect=_capture_schedule),
+            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fishing_vision),
+            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
+            patch.object(
+                fv_mod,
+                "recognize_catch_info",
+                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
+            ),
+            patch.object(jv_mod, "has_jump_prompt", side_effect=_has_jump_prompt),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", return_value=False),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+        ):
+            exp.run_assist()
+
+        self.assertEqual(reels_run[0], 1)
+        # Immediately after fishing ended at t=30.60, EVERY scheduled deadline must be > 30.60
+        # so the loop pauses to the next harmonic tick instead of firing overdue modules immediately.
+        self.assertTrue(paused_after_fishing, "loop should pause cleanly to next harmonic tick after fishing")
+        finish_t, snap = paused_after_fishing[0]
+        self.assertAlmostEqual(finish_t, 30.6, places=3)
+        self.assertAlmostEqual(snap["fishing"], 31.4, places=3)
+        for name, deadline in snap.items():
+            self.assertGreater(deadline, finish_t, f"overdue deadline left for {name}: {snap}")
+        # Next capture after fishing occurs at the next harmonic grid tick (30.70), never at 30.60.
+        post_captures = [t for t in capture_times if t >= finish_t]
+        self.assertTrue(post_captures)
+        self.assertAlmostEqual(post_captures[0], 30.7, places=3)
+        # Auto-jump missing streak was cleared by fishing: press #1 + press #2 only after 2 post-fishing misses.
+        jump_presses = [ts for code, ts in key_clicks if code == 32]
+        self.assertGreaterEqual(prompt_calls[0], 7)
+        self.assertEqual(len(jump_presses), 2, f"expected exactly 2 jump presses, got {jump_presses}")
+        self.assertGreaterEqual(jump_presses[1], 31.1 - 1e-3)
+
+    def test_fishing_acted_clears_dialogue_exit_latch_and_passive_harvest_sig(self) -> None:
+        import maapetit.agent.daily.exploration as exp_mod
+        from maapetit.agent.daily.exploration import DialogueHit
+        import maapetit.agent.fishing_vision as fv_mod
+        import maapetit.agent.resident_harvest as rh_mod
+
+        # Case 1: dialogue_on=True -> pre-fishing dialogue_exit_latched must be cleared by fishing
+        # so a post-fishing catch dialogue in typing state advances immediately on the next fresh frame.
+        exp, clock, fake_clock, key_clicks, _mouse_clicks = self._make_assist_env(
+            enabled_nodes={"MaaPetit_Assist_Fishing", "MaaPetit_Assist_Dialogue"},
+            start_time=10.0,
+        )
+        d1_frame = _make_dialogue_text_frame(1)
+        d2_frame = _make_dialogue_text_frame(2)
+        reels_run = [0]
+        phase = ["pre_latch"]
+
+        exp._detector = SimpleNamespace(
+            ready=True,
+            detect=lambda frame, include_waiting=True: (
+                DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+                if phase[0] == "post_typing"
+                else None
+            ),
+            has_overworld_interact_f=lambda _f: phase[0] == "pre_latch",
+            has_bubble_body=lambda _f: phase[0] == "pre_latch",
+        )
+
+        def _capture_case1():
+            if phase[0] == "pre_latch":
+                return d1_frame
+            if clock[0] >= 25.5:
+                exp.context.tasker.stopping = True
+            return d2_frame
+
+        exp._capture_assist = _capture_case1
+
+        def _reel_case1(_adapter, _vision):
+            reels_run[0] += 1
+            clock[0] += 15.0
+            phase[0] = "post_typing"
+            return SimpleNamespace(
+                outcome="new_catch",
+                used_background=False,
+                catch_toast_frames=(),
+                dialogue_frame=None,
+                red_events=0,
+            )
+
+        exp._run_auto_reel = _reel_case1
+        fake_fv_1 = SimpleNamespace(
+            ready=True,
+            bite_ready=True,
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: False,
+            detect_assist_bite=lambda _f, tab_visible=None: (
+                SimpleNamespace(kind="bite") if reels_run[0] == 0 else None
+            ),
+        )
+
+        with (
+            patch.object(exp_mod, "wall_time", fake_clock),
+            patch.object(exp_mod, "active_session", lambda: None),
+            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fv_1),
+            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("purple", None)),
+            patch.object(
+                fv_mod,
+                "recognize_catch_info",
+                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=True),
+            ),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+        ):
+            exp.run_assist()
+
+        self.assertEqual(reels_run[0], 1)
+        dialogue_advances = [ts for code, ts in key_clicks if code == ord("F")]
+        self.assertTrue(
+            any(ts > 25.0 for ts in dialogue_advances),
+            f"post-fishing typing dialogue should advance after exit latch is cleared: {dialogue_advances}",
+        )
+
+        # Case 2: dialogue_on=False + harvest_stats_on=True -> pre-fishing passive teardrop signature
+        # must be cleared by fishing so the post-fishing fresh teardrop frame is observed cleanly.
+        exp2, clock2, fake_clock2, _keys2, _mouse2 = self._make_assist_env(
+            enabled_nodes={"MaaPetit_Assist_Fishing", "MaaPetit_Assist_HarvestStats"},
+            start_time=10.0,
+        )
+        same_text_frame = _make_dialogue_text_frame(3)
+        reels_run2 = [0]
+        observed_dialogue_times: list[float] = []
+        reset_sig_calls = [0]
+
+        exp2._detector = SimpleNamespace(
+            ready=True,
+            detect=lambda _f, include_waiting=False: DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99),
+        )
+
+        def _capture_case2():
+            if clock2[0] >= 25.6:
+                exp2.context.tasker.stopping = True
+            return same_text_frame
+
+        exp2._capture_assist = _capture_case2
+
+        def _reel_case2(_adapter, _vision):
+            reels_run2[0] += 1
+            clock2[0] += 15.0
+            return SimpleNamespace(
+                outcome="caught",
+                used_background=False,
+                catch_toast_frames=(),
+                dialogue_frame=None,
+                red_events=0,
+            )
+
+        exp2._run_auto_reel = _reel_case2
+        fake_fv_2 = SimpleNamespace(
+            ready=True,
+            bite_ready=True,
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: False,
+            # Tick 1 (t=10.0): no bite -> harvest_stats records harvest_last_passive_sig for same_text_frame.
+            # Tick 2 (t=10.1): bite -> fishing acts & clears harvest_last_passive_sig + reset_dialogue_sig().
+            # Post-fishing tick: harvest_stats observes same_text_frame again as a fresh dialogue!
+            detect_assist_bite=lambda _f, tab_visible=None: (
+                SimpleNamespace(kind="bite")
+                if reels_run2[0] == 0 and clock2[0] >= 10.1 - 1e-6
+                else None
+            ),
+        )
+
+        with (
+            patch.object(exp_mod, "wall_time", fake_clock2),
+            patch.object(exp_mod, "active_session", lambda: None),
+            patch.object(fv_mod, "FishingVision", lambda **_kw: fake_fv_2),
+            patch.object(fv_mod, "inspect_catch_toast_rarity", return_value=("normal", None)),
+            patch.object(
+                fv_mod,
+                "recognize_catch_info",
+                return_value=SimpleNamespace(name="红鲑", is_radiant=False, has_new_cue=False),
+            ),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_reel"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "record_assist_fishing_catch"),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "observe_toast", return_value=False),
+            patch.object(
+                rh_mod.ResidentHarvestCoordinator,
+                "observe_dialogue",
+                lambda _self, _rt, _frame, now, **_kw: observed_dialogue_times.append(round(now, 4)),
+            ),
+            patch.object(
+                rh_mod.ResidentHarvestCoordinator,
+                "reset_dialogue_sig",
+                lambda _self: reset_sig_calls.__setitem__(0, reset_sig_calls[0] + 1),
+            ),
+            patch.object(rh_mod.ResidentHarvestCoordinator, "finish_all"),
+        ):
+            exp2.run_assist()
+
+        self.assertEqual(reels_run2[0], 1)
+        self.assertGreaterEqual(reset_sig_calls[0], 1)
+        self.assertEqual(len(observed_dialogue_times), 2, observed_dialogue_times)
+        self.assertAlmostEqual(observed_dialogue_times[0], 10.0, places=3)
+        self.assertGreater(observed_dialogue_times[1], 25.1)
 
 
 if __name__ == "__main__":

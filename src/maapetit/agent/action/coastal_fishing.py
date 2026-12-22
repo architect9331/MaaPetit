@@ -50,7 +50,7 @@ from maapetit.agent.claim_assist import (
     warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.client_events import emit_radiant_catch
+from maapetit.agent.client_events import CatchTiming, emit_radiant_catch
 from maapetit.agent.coastal_ai import PierAbsent, PierDetected, PierObstacle, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
@@ -96,7 +96,7 @@ from maapetit.agent.coastal_vision import (
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import debug_hud, video_annotations
+from maapetit.agent import debug_hud, star_orders, video_annotations
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -157,7 +157,6 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
-from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
 from maapetit.agent.protocols import (
     DialogueDetectorProtocol,
     FishingVisionProtocol,
@@ -249,6 +248,7 @@ class CoastalFishingAction(CustomAction):
         self._last_pier_bypass_mode: str = "2d_fallback"
         self._last_smooth_turn_net_yaw_dx: int = 0
 
+    @star_orders.patrol
     def run(self, context, argv):
         runtime = Runtime(context)
         fishing_vision = FishingVision(
@@ -275,6 +275,8 @@ class CoastalFishingAction(CustomAction):
             pier_bypass_mode = "contour_2d"
         always_sprint = bool(params.get("always_sprint", False))
         patrol_only = pier_shuttle_test or bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
+        if patrol_only:
+            star_orders.skip_patrol_test()
         shuttle_post_pass_s = max(0.8, min(12.0, float(params.get("shuttle_post_pass_s", 2.5))))
         if pier_shuttle_test:
             sampler = _NoopSampleCollector()
@@ -362,11 +364,12 @@ class CoastalFishingAction(CustomAction):
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
             if footprints_vision is not None and footprints_vision.ready:
-                fp_note = (
-                    f" + 每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
-                    if footprints_state.is_scheduled_mode
-                    else " + 自动领足迹"
-                )
+                if footprints_state.is_scheduled_mode:
+                    fp_note = f" + 每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
+                elif footprints_state.is_periodic_mode:
+                    fp_note = f" + {footprints_state.periodic_interval_label_zh}周期领足迹"
+                else:
+                    fp_note = " + 自动领足迹"
             else:
                 fp_note = ""
             sprint_note = " + 全程 Shift 加速" if always_sprint else ""
@@ -779,9 +782,10 @@ class CoastalFishingAction(CustomAction):
                 f"；收竿到下一竿 avg={post_catch_avg:.1f}s n={post_catch_wait_count}"
             )
 
-        def _save_cast_progress(tracker: FishingSessionTracker) -> None:
+        def _save_cast_progress(tracker: FishingSessionTracker, timing: CatchTiming | None = None) -> None:
             tracker.try_detect_account(runtime, frame=last_patrol_frame)
             tracker.sync(
+                timing=timing,
                 casts=casts,
                 catches=catches,
                 gold_catches=gold_catches,
@@ -1240,6 +1244,21 @@ class CoastalFishingAction(CustomAction):
                         last_pitch_keep_at = last_loop_at
                         stall_grace_until = last_loop_at + 2.5
                         continue
+
+                if (not patrol_only and not contour_pier_active and not pier_seen_ticks
+                        and star_orders.pending() and is_idle_hud(fishing_vision, frame)):
+                    _sync_sprint(frame, now, want=False)
+                    _stop_walking()
+                    adapter.release()
+                    if star_orders.check(runtime, lambda img: is_idle_hud(fishing_vision, img), _footprints_account_key()):
+                        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        last_loop_at = task_time.monotonic()
+                        last_pitch_keep_at = last_loop_at
+                        stall_grace_until = last_loop_at + 2.5
+                    continue
 
                 # 5. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
                 if now - last_pitch_keep_at >= 6.0:
@@ -1769,7 +1788,9 @@ class CoastalFishingAction(CustomAction):
                                         empty_casts += 1
                                     skip_fish_until = task_time.monotonic() + 1.8
 
-                                _save_cast_progress(stats_tracker)
+                                _save_cast_progress(
+                                    stats_tracker, loop_outcome.timing if isinstance(loop_outcome, CastCaught) else None,
+                                )
                                 if isinstance(loop_outcome, CastCaught) and (loop_outcome.stopped or runtime.stopped):
                                     stop_reason = "手动停止"
                                     return False

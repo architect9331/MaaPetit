@@ -35,7 +35,7 @@ The Route Strategy option in the task settings defaults to Official white-line r
 | --- | --- | --- |
 | **White-line road** | Build → Road "Tilled Soil Road", plus Build → Print "Green Field" | Pave a 1-tile-wide Tilled Soil Road first, then print Green Field on every tile so the white line runs unbroken down the middle. |
 | **Pond / Inland lake** | Home dug pond or inland lake shore | Both flat ponds and **1-tile sunken ponds** are supported. Keep single-bank ponds about 3–5 tiles wide; for wider ponds, loop the road around the pond. |
-| **On the character** | Fishing rod, portable food | The rod is equipped through the `Tab` tool wheel automatically; keep food in the quick bar so it is eaten via `Z` at 0 stamina. |
+| **On the character** | Fishing rod, portable food | The rod is equipped through the `Tab` tool wheel automatically; keep food in the quick bar so it is eaten via `Z` at 0 Strength. |
 
 ## Best-Practice Example
 
@@ -147,7 +147,7 @@ When fishing from only one bank, fish more than ~5 tiles out may exceed cast ran
 
 While running, the task equips the rod, tilts into top-down view, patrols along the white line, approaches the shore whenever a fish appears, casts and reels in, and records catches under the dedicated **Pond Fishing** statistics category.
 
-The task stops when reaching the target catch count or custom stop limit, when the no-catch timer expires, when an open line reaches its end in "Stop at dead end" mode, when the backpack is full, stamina food runs out, multiplayer vitality is exhausted, or when you click **Stop Tasks** (or press `F11`).
+The task stops when reaching the target catch count or custom stop limit, when the no-catch timer expires, when an open line reaches its end in "Stop at dead end" mode, when the backpack is full, Strength food runs out, multiplayer vitality is exhausted, or when you click **Stop Tasks** (or press `F11`).
 
 ## Options
 
@@ -164,11 +164,11 @@ The task stops when reaching the target catch count or custom stop limit, when t
 | **Route Dead-End Behavior** | `Turn 180° and patrol back and forth (Recommended)` | Controls what happens at the end of an open line (180° turnaround or stop cleanly). Closed loops naturally follow corners forever and ignore this setting. |
 | **Auto-Sprint on Patrol** | `On` | When enabled, automatically presses `Shift` to sprint on straight white-line stretches and slows down for corners, dead ends, or fish shadows; turn off to walk normally throughout the patrol. |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Enter the sunrise/sunset from Weather Clock → Daylight (server time UTC+8). Keep default if unchanged; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
-| **Auto-Eat Food at 0 Stamina** | `On (Recommended)` | Presses `Z` to eat quick-bar food at 0 stamina; stops safely when no food remains. |
+| **Auto-Eat Food at 0 Strength** | `On (Recommended)` | Presses `Z` to eat quick-bar food at 0 Strength; stops safely when no food remains. |
 | **Log Caught Fish Names** | `On (Recommended)` | Recognizes caught species names and rarity and writes them to the dedicated Pond Fishing report. |
 | **Auto-save Radiant Catch Screenshots** | `Off` | Saves one PNG per detected Radiant catch (independent of species-name logging), with a customizable folder and bottom-right UID masking (on by default). You can also enable **Settings → Notifications → Fishing → Special catch alerts** to push an instant Radiant catch alert; see the [Fishing guide](fishing.md#radiant-catches--fishing-report). |
-| **Auto-Claim Loomi Footprints** | `Off` | Periodically claims ready Loomi Footprints rewards during the run. |
-| **Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout)** | `Off` | Windows only: listens for the fish's hook-knock sound. Prefers capturing only the game process audio (Windows 10 build 20348+ / Windows 11), and falls back to system loopback when that is unavailable; in system-loopback mode, music, video or voice chat on the default playback device may interfere. After mouse release it waits 0.9s for the bobber to land, then if no knock is heard for the configured wait time (8 seconds by default; 4–20 seconds via "Knock-Sound Wait Time" below the switch) the cast is treated as out of bite range and is retracted and re-cast immediately instead of waiting for the bite timeout; reeling is still driven by the visual bite-icon detector. Falls back to vision-only detection when the audio capture is unavailable. |
+| **Auto-Claim Loomix Footprints** | `Off` | When enabled, supports Real-time, Daily Scheduled, or Periodic (hourly / half-hourly with a `05:50` pre-reset catch-up) batch claiming of Loomix Footprints rewards during idle windows. |
+| **Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout)** | `On` | Windows only: listens for the fish's hook-knock sound. Prefers capturing only the game process audio (Windows 10 build 20348+ / Windows 11), and falls back to system loopback when that is unavailable; in system-loopback mode, music, video or voice chat on the default playback device may interfere. After mouse release it waits 0.9s for the bobber to land, then if no knock is heard for the configured wait time (8 seconds by default; 4–20 seconds via "Knock-Sound Wait Time" below the switch) the cast is treated as out of bite range and is retracted and re-cast immediately instead of waiting for the bite timeout; reeling is still driven by the visual bite-icon detector. Falls back to vision-only detection when the audio capture is unavailable. |
 | **Knock-Sound Wait Time** | `8 seconds` | Only used while Hook-Knock Sound Detection is on. Enter 4–20 seconds. After mouse release and the 0.9s landing window, the cast is retracted and re-cast if no knock is heard for this many seconds; a knock resets the timer. |
 
 ### How Hook-Knock Sound Detection Works

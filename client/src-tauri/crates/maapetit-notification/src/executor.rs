@@ -4,6 +4,7 @@ use super::submission::{before_deadline, Deadline, DeliveryProgress, Failure, Pr
 use super::{
     qq::{send_qq_bot, Qq, QQ_SERVICE},
     serverchan_max::{send_server_chan_max, ServerChanMax},
+    telegram::Telegram,
     webhook::{send_webhook, Webhook},
     weixin, ChannelDeliveryResult, DeliveryCode, NotificationConfig, QQ_SEND_DEADLINE_SECS,
 };
@@ -13,6 +14,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 impl From<NotificationConfig> for Webhook {
     fn from(c: NotificationConfig) -> Self {
         Self {
+            id: c.id,
             url: c.url.unwrap_or_default(),
             headers: c.headers.unwrap_or_default(),
             body: c.body.unwrap_or_default(),
@@ -45,7 +47,8 @@ enum Target {
     Qq(Qq),
     Desktop(super::desktop::Permit),
     ServerChanMax(ServerChanMax),
-    Weixin(String),
+    Telegram(Telegram),
+    Weixin(String, Option<weixin::Permit>),
 }
 
 impl Target {
@@ -56,6 +59,9 @@ impl Target {
             config.body.as_deref(),
             config.app_secret.as_deref(),
             config.send_key.as_deref(),
+            Some(config.bot_token.as_str()),
+            Some(config.chat_id.as_str()),
+            Some(config.message_thread_id.as_str()),
         ]
         .into_iter()
         .flatten()
@@ -73,8 +79,9 @@ impl Target {
                 .desktop
                 .map(Self::Desktop)
                 .ok_or((DeliveryCode::InvalidConfig, "Missing desktop permit".into())),
+            "telegram" => config.telegram().map(Self::Telegram),
             "serverChanMax" => Ok(Self::ServerChanMax(config.into())),
-            "clawbotLive" => Ok(Self::Weixin(config.id)),
+            "clawbotLive" => Ok(Self::Weixin(config.id, config.weixin)),
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
         }
     }
@@ -95,16 +102,17 @@ impl Target {
             Self::Qq(qq) => {
                 let end =
                     deadline.min(Deadline::now() + Duration::from_secs(QQ_SEND_DEADLINE_SECS));
-                send_qq_bot(&qq, title, content, end, progress, QQ_SERVICE).await
+                send_qq_bot(&qq, title, content, end, progress, *manual, QQ_SERVICE).await
             }
             Self::Desktop(permit) => {
                 super::desktop::send(permit, title, content, *manual, deadline, progress).await
             }
+            Self::Telegram(bot) => bot.send(title, content, deadline, progress).await,
             Self::ServerChanMax(scm) => {
                 send_server_chan_max(&scm, title, content, deadline, progress).await
             }
-            Self::Weixin(id) => {
-                weixin::deliver(&id, title, content, *manual, deadline, progress).await
+            Self::Weixin(id, permit) => {
+                weixin::deliver(&id, permit, title, content, *manual, deadline, progress).await
             }
         }
     }
@@ -132,7 +140,12 @@ pub(super) async fn deliver_batch(
         let message = Arc::clone(&message);
         let id = config.id.clone();
         let kind = config.kind.clone();
-        let target = Target::prepare(config);
+        // Direct IPC batches carry caller-supplied text and no host grant.
+        let target = if kind == "telegram" && !manual && guard.is_none() {
+            Err(super::submission::interrupted())
+        } else {
+            Target::prepare(config)
+        };
         Job {
             id,
             kind,

@@ -20,6 +20,7 @@ from maapetit.agent.message_log import write_message
 from maapetit.agent.diagnostics import FailureEvidence
 from maapetit.agent.log_rotation import maybe_rotate_agent_log
 from maapetit.agent.performance import count
+from maapetit.agent.ort_ctypes import ManualDevice
 
 _MOUSE_MOTION_SPEEDS = {"instant", "brisk", "natural", "relaxed"}
 _DEFAULT_MOUSE_MOTION_SPEED = "instant"
@@ -169,7 +170,8 @@ class ForegroundSession:
         self.context = context
         self.display_profile = display_profile(context)
         self.mouse_motion_speed = self._resolve_mouse_motion_speed()
-        self.directml_enabled = self._resolve_directml_enabled()
+        self.directml_enabled, self.directml_device = self._resolve_directml()
+        self.directml_logged: set[tuple[str, str]] = set()
         self._controller = None
         self._adapter: _WindowAdapter | ForegroundInput | None = None
         self._inputs: WeakSet[_Releasable] = WeakSet()
@@ -418,11 +420,13 @@ class ForegroundSession:
     def background_mode(self):
         return self._focus_lost_mode() == "background"
 
-    def _resolve_directml_enabled(self) -> bool:
+    def _resolve_directml(self) -> tuple[bool, ManualDevice | None]:
         try:
-            return node_action_params(self.context, "MaaPetit_DirectMLAcceleration").get("enabled") is True
+            params = node_action_params(self.context, "MaaPetit_DirectMLAcceleration")
+            device = params.get("device", "auto")
+            return params.get("enabled") is True, None if device == "auto" else ManualDevice(str(device))
         except Exception:
-            return False
+            return False, None
 
     def _resolve_mouse_motion_speed(self):
         """`MouseMotionSpeed` global-option value, cached once (like `display_profile`) so

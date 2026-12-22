@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigEvent } from '@/types/configEvent';
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -109,6 +110,44 @@ describe('wsService (Issue #208)', () => {
     // Delayed close from stale first socket must not tear down second socket
     first.emit('close', { code: 1006 });
     expect(wsService.isConnected()).toBe(true);
+  });
+
+  it('preserves config revisions and nullable writer IDs across a new subscription', async () => {
+    const service = await import('@/services/wsService');
+    const received: ConfigEvent[] = [];
+    const off = service.onConfigChanged(event => received.push(event));
+    const emit = (socket: MockWebSocket, payload: ConfigEvent) =>
+      socket.emit('message', { data: JSON.stringify({ type: 'config-changed', payload }) });
+    const own = { revision: 4, change: 'writer:1' };
+    const external = { revision: 5, change: null };
+    service.connect();
+    const first = MockWebSocket.instances[0];
+    first.emit('open');
+    emit(first, own);
+    service.disconnect();
+    service.connect();
+    const current = MockWebSocket.instances[1];
+    current.emit('open');
+    emit(first, external);
+    emit(current, external);
+    off();
+    emit(current, { revision: 6, change: 'writer:2' });
+    expect(received).toEqual([own, external]);
+  });
+
+  it('returns to authentication when a dropped connection loses its session', async () => {
+    const service = await import('@/services/wsService');
+    const heartbeat = Promise.resolve(new Response(null, { status: 401 }));
+    const fetch = vi.fn(() => heartbeat);
+    vi.stubGlobal('fetch', fetch);
+    service.connect();
+    const socket = MockWebSocket.instances[0];
+    socket.emit('open');
+    socket.emit('close', { code: 1006 });
+    expect(fetch).toHaveBeenCalledWith('/api/heartbeat', { cache: 'no-store' });
+    await heartbeat;
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+    expect(service.isConnected()).toBe(false);
   });
 
   it('separates committed snapshots from legacy journal and radiant notifications', async () => {

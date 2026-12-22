@@ -20,7 +20,7 @@ use maapetit_maa::{
     MaaState, TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
 };
 use maapetit_notification::{
-    ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
+    weixin, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
     QqBindStartResult,
 };
 use maapetit_telemetry::{ControllerInfo, TelemetryInitConfig};
@@ -35,8 +35,7 @@ pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    state
-        .fetch(request)
+    maapetit_web::publication::fetch(&state, "desktop", request)
         .await
         .map_err(|error| serde_json::json!({"error": error}).to_string())
 }
@@ -46,7 +45,12 @@ pub async fn aggregator_mutate(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    state.mutate(request).await
+    maapetit_web::publication::mutate(&state, "desktop", request, || true).await
+}
+
+#[tauri::command]
+pub fn aggregator_prepare(legacy: maapetit_web::publication::Snapshot) -> Result<maapetit_web::publication::Snapshot, AggregatorError> {
+    maapetit_web::publication::prepare("desktop",legacy)
 }
 
 /// JSON representation of an icon for the desktop IPC transport.
@@ -158,13 +162,45 @@ pub async fn update_cuisine_record(
 }
 
 #[tauri::command]
+pub async fn get_ingredient_groups() -> Result<Value, String> {
+    maapetit_account::get_ingredient_groups().await
+}
+
+#[tauri::command]
+pub async fn update_ingredient_groups(
+    events: State<'_, Arc<EventBus>>,
+    groups: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::update_ingredient_groups(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        groups,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     maapetit_account::get_fishing_stats(account_key).await
 }
 
 #[tauri::command]
-pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
-    maapetit_account::get_fishing_stats_readonly(account_key).await
+pub async fn resolve_bot_stats_account(
+    selected_account_key: Option<String>,
+) -> Result<maapetit_account::BotStatsAccount, String> {
+    maapetit_account::resolve_bot_stats_account(selected_account_key).await
+}
+
+#[tauri::command]
+pub async fn get_fishing_stats_readonly(
+    account_key: String,
+    bot_account: Option<maapetit_account::BotStatsAccount>,
+) -> Result<Value, String> {
+    match bot_account {
+        Some(account) => maapetit_account::get_bot_fishing_stats_readonly(account_key, account).await,
+        None => maapetit_account::get_fishing_stats_readonly(account_key).await,
+    }
 }
 
 #[tauri::command]
@@ -567,7 +603,30 @@ pub async fn maa_begin_manual(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    window: tauri::WebviewWindow,
+    desktop_startup: Option<bool>,
 ) -> Result<String, String> {
+    if desktop_startup == Some(true) {
+        let startup = window.state::<super::system::DesktopStartup>();
+        let expected = startup
+            .take_claimed(window.label(), &instance_id)
+            .ok_or("自动执行请求已过期")?;
+        if maapetit_app::prepare::desktop_startup_queue(&project, &project.snapshot(), &instance_id)
+            != Some(expected)
+        {
+            super::system::startup_finished(window.app_handle());
+            return Err("自动执行前配置已变化".into());
+        }
+        let app = window.app_handle().clone();
+        return maapetit_app::begin_desktop_startup(
+            &project,
+            events.inner().clone(),
+            &state,
+            instance_id,
+            move || super::system::startup_finished(&app),
+        )
+        .await;
+    }
     maapetit_app::begin_manual(&project, events.inner().clone(), &state, instance_id).await
 }
 
@@ -958,29 +1017,48 @@ pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String>
     maapetit_maa::end_update_install(&state)
 }
 
-#[tauri::command]
-pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
-    maapetit_update::extract_zip(zip_path, dest_dir)
+/// 将更新安装期的磁盘 I/O（解压、文件替换、目录清理等）卸载到阻塞线程池，避免阻塞桌面主线程。
+async fn run_blocking_update<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("更新任务执行失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
-    maapetit_update::check_changes_json(extract_dir)
+pub async fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::extract_zip(zip_path, dest_dir)).await
 }
 
 #[tauri::command]
-pub fn move_file_to_old(file_path: String) -> Result<(), String> {
-    maapetit_update::move_file_to_old(file_path)
+pub async fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
+    run_blocking_update(move || maapetit_update::check_changes_json(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn apply_incremental_update(
+pub async fn move_file_to_old(file_path: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::move_file_to_old(file_path)).await
+}
+
+#[tauri::command]
+pub async fn apply_incremental_update(
     extract_dir: String,
     target_dir: String,
     deleted_files: Vec<String>,
     deleted_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
-    maapetit_update::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
+    run_blocking_update(move || {
+        maapetit_update::apply_incremental_update(
+            extract_dir,
+            target_dir,
+            deleted_files,
+            deleted_dirs,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -993,27 +1071,31 @@ pub async fn apply_project_patch(
 }
 
 #[tauri::command]
-pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
-    maapetit_update::apply_full_update(extract_dir, target_dir)
+pub async fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::apply_full_update(extract_dir, target_dir)).await
 }
 
 #[tauri::command]
-pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_extract_dir(extract_dir)
+pub async fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_extract_dir(extract_dir)).await
 }
 
 #[tauri::command]
-pub fn fallback_update(
+pub async fn fallback_update(
     extract_dir: String,
     target_dir: String,
     new_version: String,
 ) -> Result<String, String> {
-    maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    run_blocking_update(move || {
+        maapetit_update::fallback_update(extract_dir, target_dir, new_version)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
-    maapetit_update::cleanup_update_artifacts(target_dir, cache_dir)
+pub async fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
+    run_blocking_update(move || maapetit_update::cleanup_update_artifacts(target_dir, cache_dir))
+        .await
 }
 
 // ============================================================================
@@ -1026,10 +1108,12 @@ pub async fn get_github_release_by_version(
     owner: String,
     repo: String,
     target_version: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_release_by_version(
         &state,
         owner,
@@ -1047,10 +1131,12 @@ pub async fn get_github_releases(
     state: State<'_, Arc<AppConfigState>>,
     owner: String,
     repo: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_releases(
         &state,
         owner,
@@ -1065,6 +1151,7 @@ pub async fn get_github_releases(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn download_file(
+    state: State<'_, Arc<AppConfigState>>,
     app: tauri::AppHandle,
     url: String,
     save_path: String,
@@ -1074,6 +1161,7 @@ pub async fn download_file(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<DownloadResult, String> {
+    let proxy_url = state.desktop_update_proxy(proxy_url, maapetit_update::is_official_asset(&url))?;
     maapetit_update::download_file(
         move |progress| {
             use tauri::Emitter;
@@ -1101,13 +1189,13 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // Notifications
 // ============================================================================
 
-fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
+fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), weixin::Fault> {
     require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
 }
 
-fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
+fn require_weixin_access(label: &str, live: bool) -> Result<(), weixin::Fault> {
     if label != "main" || !live {
-        return Err("仅桌面主窗口可使用微信直连");
+        return Err(weixin::Fault::DesktopOnly);
     }
     Ok(())
 }
@@ -1120,7 +1208,7 @@ fn check_notification_window(
         return Err("Desktop command required");
     }
     if configs.iter().any(|c| c.kind == "clawbotLive") {
-        check_weixin(window)?;
+        check_weixin(window).map_err(weixin::Fault::hint)?;
     }
     Ok(())
 }
@@ -1136,9 +1224,9 @@ fn weixin_requires_main_window_and_rejects_lab() {
 pub async fn wx_start(
     window: tauri::WebviewWindow,
     replace_id: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::start(replace_id).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::start(replace_id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1146,41 +1234,41 @@ pub async fn wx_poll(
     window: tauri::WebviewWindow,
     id: String,
     pin: Option<String>,
-) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::poll(id, pin).await
+) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::poll(id, pin).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::confirm(id).await
+pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::confirm(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::clear(id).await
+pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::clear(id).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, Value> {
     use tauri::{Emitter, Manager};
-    check_weixin(&window)?;
-    maapetit_notification::weixin::observe(|| {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::observe(|| {
         let handle = window.app_handle().clone();
         let label = window.label().to_owned();
         move |value| {
             let _ = handle.emit_to(label.as_str(), "wx-session", value);
         }
     });
-    maapetit_notification::weixin::snapshot()
+    weixin::snapshot().map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::restore().await
+pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::restore().await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
@@ -1188,15 +1276,28 @@ pub async fn wx_set_automatic(
     window: tauri::WebviewWindow,
     id: String,
     enabled: bool,
-) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::set_automatic(id, enabled).await
+) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::set_automatic(id, enabled).await.map_err(weixin::Fault::wire)
 }
 
 #[tauri::command]
-pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
-    check_weixin(&window)?;
-    maapetit_notification::weixin::unlink().await
+pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
+    check_weixin(&window).map_err(weixin::Fault::wire)?;
+    weixin::unlink().await.map_err(weixin::Fault::wire)
+}
+
+#[tauri::command]
+pub fn private_webhook_access(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    spec: maapetit_config::WebhookSpec,
+    allow: Option<bool>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    state.private_webhook_access(&spec, allow)
 }
 
 #[tauri::command]
@@ -1298,6 +1399,24 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
     maapetit_notification::qq_bind_poll(session_id).await
 }
 
+#[tauri::command]
+pub async fn qq_botkey_start(
+    state: State<'_, Arc<AppConfigState>>,
+    credentials: maapetit_app::qq_botkey::Credentials,
+) -> Result<maapetit_app::qq_botkey::Start, String> {
+    Ok(maapetit_app::qq_botkey::start(state.inner().clone(), credentials))
+}
+
+#[tauri::command]
+pub fn qq_botkey_poll(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::poll(&session_id)
+}
+
+#[tauri::command]
+pub async fn qq_botkey_cancel(session_id: String) -> maapetit_app::qq_botkey::Status {
+    maapetit_app::qq_botkey::cancel(&session_id).await
+}
+
 // ============================================================================
 // App Config & Telemetry
 // ============================================================================
@@ -1318,6 +1437,7 @@ pub fn save_config(
     degraded: Option<bool>,
 ) -> Result<maapetit_config::CommitReceipt, maapetit_config::CommitError> {
     let next = state.save_desktop(revision, config, degraded.unwrap_or(false))?;
+    maapetit_telemetry::reconcile_from_config(&state);
     maapetit_maa::emit_config_changed(&events, next.revision, change);
     Ok(next)
 }
@@ -1337,6 +1457,13 @@ pub async fn telemetry_init(config: TelemetryInitConfig) {
 #[tauri::command]
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
     maapetit_telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
+}
+
+#[tauri::command]
+pub fn get_telemetry_identifiers(
+    state: State<'_, Arc<AppConfigState>>,
+) -> maapetit_telemetry::TelemetryIdentifiers {
+    maapetit_telemetry::get_telemetry_identifiers(state.data())
 }
 
 /// Copy a desktop file into the managed background store.
@@ -1397,7 +1524,8 @@ pub fn config_import(
     events: State<'_, Arc<EventBus>>,
     payload: maapetit_config::ConfigChange,
 ) -> Result<u64, maapetit_config::CommitError> {
-    let revision = state.apply_web(payload)?.revision;
+    let revision = state.import_web(payload)?.revision;
+    maapetit_telemetry::reconcile_from_config(&state);
     maapetit_maa::emit_config_changed(&events, revision, None);
     Ok(revision)
 }
@@ -1500,8 +1628,11 @@ pub async fn begin_subscription_notification(
         return Ok(None);
     }
     let config = Arc::clone(state.inner());
-    tokio::task::spawn_blocking(move || {
-        maapetit_app::begin_subscription_notification(&config, kind)
+    let star = (kind == maapetit_app::SubscriptionKind::StarOrder)
+        .then(super::overlay::star_order::claim);
+    tokio::task::spawn_blocking(move || match star {
+        Some(grant) => maapetit_app::begin_star_order(&config, grant?),
+        None => maapetit_app::begin_subscription_notification(&config, kind),
     })
     .await
     .map_err(|_| "Subscription preparation failed")

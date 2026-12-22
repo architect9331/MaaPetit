@@ -13,9 +13,11 @@ Layers, each talking only to the one directly below it:
   commands (click, wheel, drag, wait) that report not sent / sent / uncertain. The adapter
   over ``Runtime`` (``l1.runtime_adapter``) is constructed only by ``wiring``.
 
-The existing code is the "stable edition". New code may call its pure functions
-(recognition, data) and ``Runtime``; existing code never imports this package,
-except ``maapetit.agent.main`` importing the wiring entries.
+The existing code is the "stable edition". New code may call shared recognition
+(``cooking_vision``), data and ``Runtime``, but not the stable cooking tasks and the
+modules only they use, so those can be deleted as they are; it has its own copies of
+what it needs from them. Existing code never imports this package, except
+``maapetit.agent.main`` importing the wiring entries.
 Side services (game catalog, account records, logging, configuration) are
 shared by both editions and never import a behaviour layer.
 

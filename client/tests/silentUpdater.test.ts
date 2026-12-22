@@ -17,9 +17,11 @@ const fixture = vi.hoisted(() => ({
   clear: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  info: vi.fn(),
   suspend: vi.fn(),
   resume: vi.fn(),
   download: vi.fn(),
+  cancel: vi.fn(),
   check: vi.fn(),
   platformCanInstall: true,
   FallbackUpdateError: class extends Error {
@@ -53,7 +55,7 @@ vi.mock('@/services/explorationService', () => ({
   suspendExplorationForUpdate: fixture.suspend,
   resumeExplorationAfterUpdate: fixture.resume,
 }));
-vi.mock('sonner', () => ({ toast: { warning: fixture.warning, error: fixture.error, info: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { warning: fixture.warning, error: fixture.error, info: fixture.info } }));
 vi.mock('@/utils/logger', () => ({
   loggers: { app: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
 }));
@@ -66,10 +68,11 @@ vi.mock('@/services/updateService', async importOriginal => {
     restartApp: fixture.restart,
     saveUpdateCompleteInfo: fixture.save,
     clearPendingUpdateInfo: fixture.clear,
+    cancelDownload: fixture.cancel,
     downloadUpdate: fixture.download,
     getUpdateSavePath: async () => 'cache/update.zip',
     savePendingUpdateInfo: vi.fn(),
-    isExecutableInstaller: () => fixture.external,
+    isExecutableInstaller: (filePath: string) => fixture.external || actual.isExecutableInstaller(filePath),
     isDebugVersion: () => false,
     isActionableGitHubError: actual.isActionableGitHubError,
     MIRRORCHYAN_ERROR_CODES: actual.MIRRORCHYAN_ERROR_CODES,
@@ -88,6 +91,9 @@ import {
   applyUpdateAndRestart,
   checkForSilentUpdate,
   checkForUpdateNow,
+  retryUpdateDownload,
+  switchUpdateChannel,
+  retryUpdateWithCdk,
   hasActionableUpdateAttention,
   scheduleAutoUpdateChecks,
   setAutoTaskLaunchPending,
@@ -139,6 +145,7 @@ beforeEach(() => {
     instances: [],
     projectInterface: { name: 'MaaPetit', version: '0.2.1' },
     mirrorChyanSettings: { autoUpdate: true, channel: 'stable' },
+    setMirrorChyanChannel: (channel: string) => { fixture.state.mirrorChyanSettings = { channel }; },
     proxySettings: {},
     updateInfo: {
       hasUpdate: true,
@@ -154,9 +161,13 @@ beforeEach(() => {
     setUpdateInfo: (value: unknown) => { fixture.state.updateInfo = value; },
     setShowUpdateDialog: vi.fn(),
     setDownloadError: vi.fn(),
-    setDownloadSavePath: vi.fn(),
+    setDownloadSavePath: vi.fn((value: string | null) => {
+      fixture.state = { ...fixture.state, downloadSavePath: value };
+    }),
     setDownloadProgress: vi.fn(),
-    resetDownloadState: vi.fn(),
+    resetDownloadState: vi.fn(() => {
+      fixture.state = { ...fixture.state, downloadStatus: 'idle', downloadSavePath: null };
+    }),
     setSettingsTargetSection: vi.fn(),
     setCurrentPage: vi.fn(),
   };
@@ -418,6 +429,93 @@ describe('mandatory auto-update and idle install controller', () => {
 
     await expect(applyUpdateAndRestart()).resolves.toBe(true);
 
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      requireVersionCheck: true,
+    }));
+    expect(fixture.info).toHaveBeenCalledWith(i18n.t('mirrorChyan.installerOpened'));
+    expect(fixture.state.resetDownloadState).toHaveBeenCalledOnce();
+    expect(fixture.state.installStatus).toBe('idle');
+    expect(fixture.resume).toHaveBeenCalledOnce();
+    expect(fixture.restart).not.toHaveBeenCalled();
+  });
+
+  it('treats an incremental archive falling back to an exe via store update as an external installer', async () => {
+    fixture.busy = true;
+    fixture.state.downloadSavePath = 'cache/MaaPetit-v0.2.2-from-v0.2.1.patch.zip';
+    fixture.state.updateInfo = {
+      ...fixture.state.updateInfo,
+      updateType: 'incremental',
+    };
+    fixture.install.mockImplementationOnce(async () => {
+      // Simulate real Zustand immutable update from updateService fallback
+      fixture.state.setDownloadSavePath('cache/MaaPetit-v0.2.2-win-x86_64-setup.exe');
+      return true;
+    });
+
+    await expect(applyUpdateAndRestart()).resolves.toBe(true);
+
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      previousVersion: '0.2.1',
+      newVersion: '0.2.2',
+      requireVersionCheck: true,
+    }));
+    expect(fixture.info).toHaveBeenCalledWith(i18n.t('mirrorChyan.installerOpened'));
+    expect(fixture.state.resetDownloadState).toHaveBeenCalledOnce();
+    expect(fixture.state.downloadStatus).toBe('idle');
+    expect(fixture.state.downloadSavePath).toBeNull();
+    expect(fixture.state.installStatus).toBe('idle');
+    expect(fixture.resume).toHaveBeenCalledOnce();
+    expect(fixture.restart).not.toHaveBeenCalled();
+  });
+
+  it('treats an incremental archive falling back to an exe via onInstalledPath as an external installer', async () => {
+    fixture.busy = true;
+    fixture.state.downloadSavePath = 'cache/MaaPetit-v0.2.2-from-v0.2.1.patch.zip';
+    fixture.install.mockImplementationOnce(async (opts: { onInstalledPath?: (p: string) => void }) => {
+      opts.onInstalledPath?.('cache/MaaPetit-v0.2.2-win-x86_64-setup.exe');
+      return true;
+    });
+
+    await expect(applyUpdateAndRestart()).resolves.toBe(true);
+
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      requireVersionCheck: true,
+    }));
+    expect(fixture.info).toHaveBeenCalledWith(i18n.t('mirrorChyan.installerOpened'));
+    expect(fixture.state.resetDownloadState).toHaveBeenCalledOnce();
+    expect(fixture.state.installStatus).toBe('idle');
+    expect(fixture.resume).toHaveBeenCalledOnce();
+    expect(fixture.restart).not.toHaveBeenCalled();
+  });
+
+  it('keeps archive install restarting with requireVersionCheck=false when no exe fallback occurs', async () => {
+    fixture.state.downloadSavePath = 'cache/MaaPetit-v0.2.2-win-x86_64.zip';
+    fixture.install.mockImplementationOnce(async (opts: { onInstalledPath?: (p: string) => void }) => {
+      opts.onInstalledPath?.('cache/MaaPetit-v0.2.2-win-x86_64.zip');
+      return true;
+    });
+
+    await expect(applyUpdateAndRestart()).resolves.toBe(true);
+
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      requireVersionCheck: false,
+    }));
+    expect(fixture.info).not.toHaveBeenCalled();
+    expect(fixture.restart).toHaveBeenCalledWith({ afterUpdate: true });
+  });
+
+  it('treats direct exe install as an external installer without restarting', async () => {
+    fixture.busy = true;
+    fixture.state.downloadSavePath = 'cache/MaaPetit-v0.2.2-win-x86_64-setup.exe';
+
+    await expect(applyUpdateAndRestart()).resolves.toBe(true);
+
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      requireVersionCheck: true,
+    }));
+    expect(fixture.info).toHaveBeenCalledWith(i18n.t('mirrorChyan.installerOpened'));
+    expect(fixture.state.resetDownloadState).toHaveBeenCalledOnce();
+    expect(fixture.state.installStatus).toBe('idle');
     expect(fixture.resume).toHaveBeenCalledOnce();
     expect(fixture.restart).not.toHaveBeenCalled();
   });
@@ -565,6 +663,70 @@ describe('indicator states and exclusive placement', () => {
 });
 
 describe('persistent installation recovery state', () => {
+  it.each(['idle', 'installing', 'failed'])('does not request a URL for a restored package (%s)', status => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.language = 'zh-CN';
+    fixture.state.interfaceTranslations = { 'zh-CN': {} };
+    fixture.state.updateInfo = { hasUpdate: true, versionName: '0.2.2', releaseNote: '' };
+    fixture.state.installStatus = status;
+    if (status === 'failed') {
+      fixture.state.installError = 'Cannot replace files';
+      fixture.state.installFallbackDir = 'cache/old/0.2.2';
+    }
+
+    const settings = renderToStaticMarkup(createElement(UpdateSection));
+    const panel = renderToStaticMarkup(createElement(UpdatePanel, {
+      anchorRef: { current: null }, onClose: vi.fn(),
+    }));
+    for (const html of [settings, panel]) {
+      expect(html).not.toContain(i18n.t('mirrorChyan.noDownloadUrl'));
+      expect(html).not.toContain(i18n.t('silentUpdate.attention'));
+      if (status === 'failed') {
+        expect(html).toContain(fixture.state.installFallbackDir);
+        expect(html).toContain(i18n.t('silentUpdate.redownload'));
+      }
+    }
+    expect(settings.includes(i18n.t('mirrorChyan.installNow'))).toBe(status === 'idle');
+    expect(settings.includes(i18n.t('mirrorChyan.downloadComplete'))).toBe(status === 'idle');
+  });
+
+  it('refreshes a missing URL once and preserves the fallback until the download starts', async () => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.updateInfo.downloadUrl = undefined;
+    const dir = 'cache/old/0.2.2';
+    fixture.install.mockRejectedValueOnce(new fixture.FallbackUpdateError('Cannot replace files', dir));
+    await applyUpdateAndRestart();
+
+    fixture.check.mockResolvedValueOnce(null);
+    await retryUpdateDownload();
+    expect(fixture.download).not.toHaveBeenCalled();
+    expect(fixture.state.installFallbackDir).toBe(dir);
+    expect(fixture.state.installError).toBe('Cannot replace files');
+
+    fixture.state.instances = [{ isRunning: true }];
+    const url = 'https://example.invalid/new.zip';
+    const query = Promise.withResolvers<UpdateInfo>();
+    fixture.check.mockReturnValueOnce(query.promise);
+    fixture.download.mockResolvedValueOnce({ success: true, actualSavePath: 'cache/new.zip' });
+    const retry = retryUpdateDownload();
+    await retryUpdateDownload();
+    const panel = renderToStaticMarkup(createElement(UpdatePanel, {
+      anchorRef: { current: null }, onClose: vi.fn(),
+    }));
+    expect(panel).toContain('aria-busy="true"');
+    expect(panel).toContain(dir);
+    query.resolve({ hasUpdate: true, versionName: '0.2.3', releaseNote: '', downloadUrl: url });
+    await retry;
+    expect(fixture.check).toHaveBeenCalledTimes(2);
+    expect(fixture.check).toHaveBeenLastCalledWith(expect.objectContaining({ channel: 'stable' }));
+    expect(fixture.download).toHaveBeenCalledOnce();
+    expect(fixture.download).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(fixture.state.installFallbackDir).toBeNull();
+    expect(fixture.state.downloadStatus).toBe('completed');
+  });
+
   it('stores a fallback directory and clears it when another download starts', async () => {
     const fallbackDir = 'C:/MaaPetit/v0.2.2';
     fixture.install.mockRejectedValueOnce(new fixture.FallbackUpdateError(
@@ -578,9 +740,10 @@ describe('persistent installation recovery state', () => {
     expect(fixture.state.installError).toBe(`Fallback files are in ${fallbackDir}`);
     expect(fixture.state.installFallbackDir).toBe(fallbackDir);
 
-    fixture.state.downloadStatus = 'idle';
     fixture.download.mockResolvedValueOnce({ success: true, actualSavePath: 'cache/new.zip' });
-    await startUpdateDownload();
+    await retryUpdateDownload();
+    expect(fixture.check).not.toHaveBeenCalled();
+    expect(fixture.download).toHaveBeenCalledOnce();
     expect(fixture.state.installFallbackDir).toBeNull();
   });
 
@@ -748,6 +911,102 @@ describe('persistent installation recovery state', () => {
     expect(settings).toContain(i18n.t('mirrorChyan.channelStable'));
     expect(settings).toContain(i18n.t('mirrorChyan.channelBeta'));
     expect(settings).not.toContain(`aria-label="${i18n.t('silentUpdate.autoUpdate')}"`);
+  });
+});
+
+describe('update channel changes', () => {
+  const available = {
+    hasUpdate: true,
+    versionName: '0.3.0-beta.3',
+    downloadUrl: 'https://example.invalid/beta.zip',
+    releaseNote: '',
+  };
+  beforeEach(() => {
+    vi.stubEnv('DEV', false);
+    fixture.state.projectInterface.mirrorchyan_rid = 'fixture-project';
+    fixture.state.downloadStatus = 'idle';
+    fixture.state.updateInfo = null;
+    fixture.check.mockReset();
+  });
+
+  it('checks the new channel immediately and ignores a late result from the previous channel', async () => {
+    fixture.state.mirrorChyanSettings.channel = 'beta';
+    const beta = Promise.withResolvers<UpdateInfo>();
+    const stable = { hasUpdate: false, versionName: '0.2.1', releaseNote: '' };
+    fixture.check.mockImplementation(({ channel }) => channel === 'beta' ? beta.promise : stable);
+
+    const previous = checkForSilentUpdate(true);
+    await switchUpdateChannel('stable');
+    beta.resolve(available);
+    await previous;
+
+    expect(fixture.state.updateInfo).toEqual(stable);
+    expect(fixture.download).not.toHaveBeenCalled();
+  });
+
+  it('does not revive an older check on switching back or dismiss the current loading state', async () => {
+    const first = Promise.withResolvers<UpdateInfo>();
+    const latest = Promise.withResolvers<UpdateInfo>();
+    const failed = vi.fn();
+    fixture.check.mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(null)
+      .mockReturnValueOnce(latest.promise);
+
+    const initial = checkForUpdateNow(failed);
+    await switchUpdateChannel('beta');
+    const current = switchUpdateChannel('stable');
+    first.reject(new Error('stale failure'));
+    await initial;
+    expect(failed).not.toHaveBeenCalled();
+    expect(fixture.state.updateCheckLoading).toBe(true);
+    latest.resolve({ hasUpdate: false, versionName: '0.2.1', releaseNote: '' });
+    await current;
+    expect(fixture.state.updateCheckLoading).toBe(false);
+    expect(fixture.state.updateInfo.versionName).toBe('0.2.1');
+  });
+
+  it('coalesces switches during cancellation and checks only the last channel', async () => {
+    fixture.state.downloadStatus = 'downloading';
+    const cancelled = Promise.withResolvers<boolean>();
+    fixture.cancel.mockReturnValueOnce(cancelled.promise);
+    fixture.check.mockResolvedValueOnce({ hasUpdate: false, versionName: '0.2.1', releaseNote: '' });
+    const first = switchUpdateChannel('beta');
+    const last = switchUpdateChannel('stable');
+    expect(fixture.check).not.toHaveBeenCalled();
+    cancelled.resolve(true);
+    await Promise.all([first, last]);
+    expect(fixture.check).toHaveBeenCalledOnce();
+    expect(fixture.check).toHaveBeenCalledWith(expect.objectContaining({ channel: 'stable' }));
+    expect(fixture.state.downloadStatus).toBe('idle');
+  });
+
+  it('keeps a pending CDK lookup from starting an old download after a channel change', async () => {
+    fixture.state.downloadStatus = 'failed';
+    const cdk = Promise.withResolvers<UpdateInfo>();
+    fixture.check.mockReturnValueOnce(cdk.promise).mockResolvedValueOnce(null);
+    const retry = retryUpdateWithCdk();
+    await switchUpdateChannel('beta');
+    cdk.resolve(available);
+    await retry;
+    expect(fixture.state.updateInfo).toBeNull();
+    expect(fixture.download).not.toHaveBeenCalled();
+  });
+
+  it('still reports a current manual failure', async () => {
+    const failed = vi.fn();
+    fixture.check.mockResolvedValueOnce(null);
+    await checkForUpdateNow(failed);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the existing package and channel during installation', async () => {
+    fixture.state.updateInfo = available;
+    fixture.state.installStatus = 'installing';
+    fixture.state.mirrorChyanSettings.channel = 'beta';
+    await switchUpdateChannel('stable');
+    expect(fixture.state.mirrorChyanSettings.channel).toBe('beta');
+    expect(fixture.state.updateInfo).toBe(available);
+    expect(fixture.clear).not.toHaveBeenCalled();
   });
 });
 

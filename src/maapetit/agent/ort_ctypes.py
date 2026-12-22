@@ -18,6 +18,8 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 import ctypes
+from dataclasses import dataclass
+import hashlib
 import importlib.util
 import logging
 import os
@@ -439,28 +441,37 @@ class OrtCtypesSession:
         self.backend_device = "closed"
         # 候选顺序：macOS CoreML（如启用）→ Windows DirectML（按设备号逐个探测）→ CPU（最后兜底）
         coreml_requested = bool(use_coreml and runtime.AppendExecutionProvider_CoreML is not None)
-        dml_requested = _dml_enabled()
-        dml_devices = _dml_device_candidates() if (dml_requested and not _dml_is_fatal()) else []
-        self._create_session(model_bytes, dml_devices, use_coreml=coreml_requested)
-        with _DML_LOCK:
-            log_key = (dml_requested, self.backend_device)
-            _first_log = log_key not in _BACKEND_LOGGED
-            _BACKEND_LOGGED.add(log_key)
-            _ACTIVE_BACKENDS[self] = log_key
-        if _first_log:
-            if self.backend_device.startswith("dml"):
-                _LOG.warning("DirectML 推理已启用（%s，ORT %s）", self.backend_device, self._rt.version)
-            elif self.backend_device == "coreml":
-                _LOG.info("CoreML 推理已启用（ORT %s）", self._rt.version)
-            elif dml_requested:
-                # 仅当用户显式开启 DirectML 却失败时才告警，默认 CPU 配置保持安静
-                _LOG.warning(
-                    "DirectML 不可用（候选设备 %s），自动回退 CPU 推理（ORT %s）",
-                    dml_devices or "无",
-                    self._rt.version,
-                )
+        self._dml_requested = _dml_enabled()
+        self._selection = dml_cache_key(self._dml_requested)
+        adapters: list[_Adapter] = []
+        dml_devices: list[int] = []
+        if self._dml_requested and not _dml_is_fatal():
+            if isinstance(self._selection, ManualDevice):
+                if not self._selection.failed:
+                    adapters = _dxgi_hardware_adapters()
+                    dml_devices = _matching_indices(adapters, self._selection.id)
+                    if not dml_devices:
+                        _LOG.warning("DirectML 指定设备不存在或无法唯一识别，回退 CPU")
             else:
-                _LOG.debug("DirectML 未启用（默认配置），使用 CPU 推理")
+                adapters = _dxgi_hardware_adapters()
+                dml_devices = _dml_device_candidates(adapters)
+        self._create_session(model_bytes, dml_devices, use_coreml=coreml_requested)
+        self._device_label = self.backend_device
+        if self.backend_device.startswith("dml:"):
+            index = int(self.backend_device.split(":")[1])
+            adapter = next((a for a in adapters if a.index == index), None)
+            if not isinstance(self._selection, ManualDevice) and adapter is not None:
+                if adapter not in _dxgi_hardware_adapters():
+                    _LOG.warning("DirectML 绑定期间设备列表已变化，无法确认 GPU %d 的名称", index)
+                    adapter = None
+            self._device_label = f"DirectML GPU {index}"
+            if adapter is not None:
+                prefix = "虚拟/间接显示 · " if adapter.indirect_display else ""
+                self._device_label += f" - {prefix}{adapter.name}"
+        elif self.backend_device == "cpu" and dml_devices:
+            _LOG.warning("DirectML 初始化失败（%s，候选 GPU %s），回退 CPU", model_id, dml_devices)
+        with _DML_LOCK:
+            _ACTIVE_BACKENDS[self] = (self._dml_requested, self.backend_device)
 
         try:
             in_cnt = ctypes.c_size_t(0)
@@ -491,6 +502,21 @@ class OrtCtypesSession:
                     _LOG.warning("DirectML 首次推理失败，释放会话并回退 CPU: %s", exc)
                     self._fallback_to_cpu(exc)
 
+        self._log_backend()
+
+    def _log_backend(self) -> None:
+        if self.backend_device == "coreml":
+            with _DML_LOCK:
+                key = ("coreml", self._rt.version)
+                if key not in _BACKEND_LOGGED:
+                    _BACKEND_LOGGED.add(key)
+                    _LOG.info("CoreML 推理已启用（ORT %s）", self._rt.version)
+            return
+        if not self._dml_requested:
+            return
+        device = "CPU" if self.backend_device == "cpu" else self._device_label
+        _log_device(self.model_id, self._selection, f"{device}（ORT {self._rt.version}）")
+
     def _create_session(self, model_bytes: bytes, dml_devices: list[int], *, use_coreml: bool = False) -> None:
         runtime = self._rt
         attempts: list[int | str | None] = []
@@ -501,6 +527,9 @@ class OrtCtypesSession:
         buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
         last_error: Exception | None = None
         for dev in attempts:
+            if dev is None and isinstance(self._selection, ManualDevice):
+                # Do this before CPU initialization: ORT itself may fail and hand off to OpenCV.
+                self._selection.failed = True
             sess_ptr = ctypes.c_void_p(0)
             opts = ctypes.c_void_p(0)
             try:
@@ -522,6 +551,12 @@ class OrtCtypesSession:
                 elif isinstance(dev, int):
                     if _dml_is_fatal() or not _append_dml(runtime, opts, int(dev)):
                         continue
+                    # ORT resolves the ordinal using its own factory. Revalidate after binding,
+                    # before creating a GPU session or running even a warmup frame.
+                    if isinstance(self._selection, ManualDevice):
+                        if _matching_indices(_dxgi_hardware_adapters(), self._selection.id) != [dev]:
+                            _LOG.warning("DirectML GPU %d 绑定期间设备列表已变化，放弃该设备并回退 CPU", dev)
+                            continue
                     # ORT 官方要求：启用 DirectML EP 时必须禁用内存复用，否则部分显卡会显存异常/D3D12 崩溃
                     try:
                         runtime.check_status(runtime.DisableMemPattern(opts))
@@ -538,8 +573,10 @@ class OrtCtypesSession:
                         )
                     )
                 except Exception as exc:
-                    if isinstance(dev, int) and _is_dml_fatal_error(exc):
-                        _mark_dml_fatal(exc)
+                    if isinstance(dev, int):
+                        _LOG.warning("DirectML GPU %d 创建 %s 会话失败: %s", dev, self.model_id, exc)
+                        if _is_dml_fatal_error(exc):
+                            _mark_dml_fatal(exc)
                     last_error = exc
                     continue
                 if not sess_ptr.value:
@@ -563,6 +600,8 @@ class OrtCtypesSession:
         raise OrtCtypesError(f"ONNX session creation failed (DML devices: {dml_devices}, CPU unavailable){detail}")
 
     def _fallback_to_cpu(self, exc: Exception | None = None) -> None:
+        if isinstance(self._selection, ManualDevice):
+            self._selection.failed = True
         if exc is not None and _is_dml_fatal_error(exc):
             _mark_dml_fatal(exc)
         # I/O names are owned Python bytes and remain valid for the same model.
@@ -573,6 +612,7 @@ class OrtCtypesSession:
         with _DML_LOCK:
             _ACTIVE_BACKENDS[self] = (True, self.backend_device)
         self._cold.reset()
+        self._log_backend()
 
     def _query_io_name(self, *, is_input: bool, index: int) -> bytes:
         name_ptr = ctypes.c_void_p(0)
@@ -598,6 +638,7 @@ class OrtCtypesSession:
             used = _ACTION_SESSIONS.get()
             if used is not None and self not in used:
                 used.add(self)
+                self._log_backend()
             try:
                 return self._run_once(blob, record=record)
             except OrtCtypesError as exc:
@@ -794,6 +835,8 @@ def create_ort_session(
     """Create an `OrtCtypesSession` from in-memory ONNX bytes, returning `None` on any failure."""
     rt = get_ort_runtime(dll_path=dll_path)
     if rt is None:
+        if _dml_enabled():
+            _LOG.warning("[推理加速] %s：ONNX Runtime 不可用，无法启用 DirectML", model_id)
         return None
     effective_threads = intra_op_threads if intra_op_threads > 0 else _default_intra_op_threads()
     want_coreml = _default_use_coreml() if use_coreml is None else bool(use_coreml)
@@ -809,27 +852,33 @@ def create_ort_session(
             model_id=model_id,
         )
     except Exception as exc:
-        _LOG.debug("Failed to create ONNX Runtime session (falling back to cv2.dnn): %s", exc)
+        if _dml_enabled():
+            _LOG.warning("[推理加速] %s：ONNX Runtime 初始化失败：%s", model_id, exc)
+        else:
+            _LOG.debug("Failed to create ONNX Runtime session: %s", exc)
         return None
 
 
 # --- [gpu patch] DirectML GPU 推理（可选，默认关闭） ---
 # Session finalization may unregister a backend during a registry allocation.
 _DML_LOCK = threading.RLock()
-_BACKEND_LOGGED: set[tuple[bool, str]] = set()
+_BACKEND_LOGGED: set[tuple[str, str]] = set()
 # Log deduplication is historical. Provider diagnostics must follow live sessions.
 _ACTIVE_BACKENDS: WeakKeyDictionary[OrtCtypesSession, tuple[bool, str]] = WeakKeyDictionary()
 _DML_FATAL: dict[str, str | None] = {"reason": None}
 _ACTION_SESSIONS: ContextVar[WeakSet[OrtCtypesSession] | None] = ContextVar("ort_action_sessions", default=None)
+_ACTION_CV_FALLBACK: ContextVar[bool] = ContextVar("ort_cv_fallback", default=False)
 
 
 @contextmanager
 def ort_provider_scope() -> Generator[None]:
     """Keep idle cached models out of the current action's provider summary."""
     token = _ACTION_SESSIONS.set(WeakSet())
+    cv_token = _ACTION_CV_FALLBACK.set(False)
     try:
         yield
     finally:
+        _ACTION_CV_FALLBACK.reset(cv_token)
         _ACTION_SESSIONS.reset(token)
 
 
@@ -842,6 +891,49 @@ def _dml_enabled() -> bool:
 
     session = active_session()
     return session is not None and session.directml_enabled
+
+
+@dataclass(eq=False)
+class ManualDevice:
+    """Task-owned identity token, shared by its models without retaining the task context."""
+    id: str
+    failed: bool = False
+
+
+type DmlCacheKey = bool | ManualDevice
+
+
+def dml_cache_key(enabled: bool) -> DmlCacheKey:
+    """Preserve CPU/auto caches; a manual model belongs only to its task."""
+    if not enabled:
+        return False
+    from maapetit.agent.task_control import active_session
+
+    task = active_session()
+    return task.directml_device if task and task.directml_device is not None else True
+
+
+def _log_device(model_id: str, selection: DmlCacheKey, device: str) -> None:
+    from maapetit.agent.task_control import active_session
+
+    task = active_session()
+    key = (model_id, device)
+    with _DML_LOCK:
+        logged = task.directml_logged if task is not None else _BACKEND_LOGGED
+        if key in logged:
+            return
+        logged.add(key)
+    strategy = "手动指定" if isinstance(selection, ManualDevice) else "自动选择"
+    _LOG.warning("[推理加速] %s · %s · 当前设备：%s", model_id, strategy, device)
+
+
+def record_cv_fallback(model_id: str) -> None:
+    """Report only actual OpenCV use, including models reused from another action."""
+    if not _dml_enabled():
+        return
+    if _ACTION_SESSIONS.get() is not None:
+        _ACTION_CV_FALLBACK.set(True)
+    _log_device(model_id, dml_cache_key(True), "OpenCV DNN / CPU（未使用 ORT 会话）")
 
 
 def _dml_is_fatal() -> bool:
@@ -864,7 +956,8 @@ def current_ort_provider() -> str:
     requested = _dml_enabled()
     with _DML_LOCK:
         if used is None:
-            active = [entry for entry in _ACTIVE_BACKENDS.values() if entry[0] == requested]
+            selection = dml_cache_key(requested)
+            active = [entry for session, entry in _ACTIVE_BACKENDS.items() if session._selection == selection]
         else:
             active = [_ACTIVE_BACKENDS[session] for session in used if session in _ACTIVE_BACKENDS]
         dml_fatal = bool(_DML_FATAL["reason"])
@@ -872,7 +965,7 @@ def current_ort_provider() -> str:
         return "dml"
     if any(dev == "coreml" for _, dev in active):
         return "coreml"
-    if (True, "cpu") in active:
+    if (True, "cpu") in active or _ACTION_CV_FALLBACK.get():
         return "dml_fallback_cpu"
     if (False, "cpu") in active:
         return "cpu"
@@ -881,7 +974,87 @@ def current_ort_provider() -> str:
     return "cpu_default"
 
 
-def _dxgi_hardware_adapters() -> list[int]:
+@dataclass(frozen=True)
+class _Adapter:
+    index: int
+    name: str
+    id: str | None
+    indirect_display: bool = False
+
+
+def _matching_indices(adapters: list[_Adapter], identity: str) -> list[int]:
+    matches = [a.index for a in adapters if a.id == identity]
+    return matches if len(matches) == 1 else []
+
+
+def _adapter_id(desc) -> str | None:
+    """Same PnP fingerprint as maapetit-core/directml.rs. Never persist a boot-local LUID."""
+    class AdapterName(ctypes.Structure):
+        _fields_ = [
+            ("type", ctypes.c_uint32), ("size", ctypes.c_uint32),
+            ("luid", ctypes.c_uint32 * 2), ("id", ctypes.c_uint32),
+            ("path", ctypes.c_wchar * 128),
+        ]
+
+    try:
+        info = AdapterName(type=4, size=ctypes.sizeof(AdapterName))  # GET_ADAPTER_NAME
+        info.luid[:] = desc.AdapterLuid & 0xffffffff, desc.AdapterLuid >> 32
+        if ctypes.windll.user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) != 0 or not info.path:
+            return None
+        prefix = f"{desc.VendorId:08x}:{desc.DeviceId:08x}:{desc.SubSysId:08x}:"
+        return hashlib.sha256(prefix.encode() + info.path.encode().lower()).hexdigest()
+    except Exception as exc:
+        # Keep the adapter available for automatic selection without logging its PnP path.
+        _LOG.debug("读取 DirectML 适配器指纹失败: %s", type(exc).__name__)
+        return None
+
+
+def _indirect_display_driver(luid: int) -> str | None:
+    """Match directml.rs. An empty string means a confirmed display with no driver name."""
+    class OpenAdapter(ctypes.Structure):
+        _fields_ = [("luid", ctypes.c_uint32 * 2), ("handle", ctypes.c_uint32)]
+
+    class QueryAdapterInfo(ctypes.Structure):
+        _fields_ = [
+            ("handle", ctypes.c_uint32), ("type", ctypes.c_uint32),
+            ("data", ctypes.c_void_p), ("size", ctypes.c_uint32),
+        ]
+
+    # D3DKMT_ADAPTERTYPE bitfields. Query the display side, since DXGI can
+    # repeat the backing GPU's description for several indirect displays.
+    render_supported = 1 << 0
+    indirect_display_device = 1 << 6
+    adapter_type = 15  # KMTQAITYPE_ADAPTERTYPE
+    driver_description = 65  # KMTQAITYPE_DRIVER_DESCRIPTION
+    adapter = OpenAdapter()
+    adapter.luid[:] = luid & 0xffffffff, luid >> 32
+    driver: str | None = None
+    try:
+        gdi = ctypes.windll.gdi32
+        # These calls return signed NTSTATUS. Match windows-rs NTSTATUS::is_ok.
+        if gdi.D3DKMTOpenAdapterFromLuid(ctypes.byref(adapter)) < 0:
+            return None
+        try:
+            flags = ctypes.c_uint32()
+            query = QueryAdapterInfo(adapter.handle, adapter_type, ctypes.addressof(flags), ctypes.sizeof(flags))
+            if gdi.D3DKMTQueryAdapterInfo(ctypes.byref(query)) < 0:
+                return None
+            if not flags.value & indirect_display_device or flags.value & render_supported:
+                return None
+            # The optional name lookup must not undo the confirmed classification.
+            driver = ""
+            name = ctypes.create_unicode_buffer(4096)  # D3DKMT_DRIVER_DESCRIPTION (WDDM 2.6+)
+            query = QueryAdapterInfo(adapter.handle, driver_description, ctypes.addressof(name), ctypes.sizeof(name))
+            if gdi.D3DKMTQueryAdapterInfo(ctypes.byref(query)) >= 0:
+                driver = str(name.value)
+        finally:
+            gdi.D3DKMTCloseAdapter(ctypes.byref(ctypes.c_uint32(adapter.handle)))
+    except (AttributeError, ctypes.ArgumentError, OSError, ValueError) as exc:
+        _LOG.debug("读取 DirectML 显示设备信息失败: %s", type(exc).__name__)
+    return driver
+
+
+def _dxgi_hardware_adapters() -> list[_Adapter]:
     """用 DXGI 枚举真实硬件适配器序号（排除 WARP / Basic Render Driver 软件适配器）。"""
     if os.name != "nt":
         return []
@@ -923,9 +1096,9 @@ def _dxgi_hardware_adapters() -> list[int]:
                            ctypes.POINTER(ctypes.c_void_p))
         enum_adapters1 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.UINT,
                                             ctypes.POINTER(ctypes.c_void_p))(vtbl[12])
-        out: list[int] = []
+        out: list[_Adapter] = []
         idx = 0
-        while idx < 8:
+        while True:
             adapter = ctypes.c_void_p(0)
             if enum_adapters1(factory, idx, ctypes.byref(adapter)) != 0 or not adapter:
                 break
@@ -940,7 +1113,8 @@ def _dxgi_hardware_adapters() -> list[int]:
                 if get_desc1(adapter, ctypes.byref(desc)) == 0:
                     is_software = (int(desc.Flags) & 0x2) != 0 or "Basic Render" in desc.Description
                     if not is_software:
-                        out.append(idx)
+                        driver = _indirect_display_driver(desc.AdapterLuid)
+                        out.append(_Adapter(idx, driver or desc.Description, _adapter_id(desc), driver is not None))
             except Exception:
                 pass
             finally:
@@ -964,8 +1138,8 @@ def _dxgi_hardware_adapters() -> list[int]:
                 pass
 
 
-def _dml_device_candidates() -> list[int]:
-    """设备优先级：显式指定的 → DXGI 枚举到的硬件设备（默认 0 号优先）；仅当枚举为空时回退 0..3。"""
+def _dml_device_candidates(adapters: list[_Adapter] | None = None) -> list[int]:
+    """环境变量优先，确认无渲染能力的间接显示设备最后尝试。组内保留 DXGI 顺序和编号。"""
     raw = os.environ.get("MAAPETIT_DML_DEVICE", "").strip()
     out: list[int] = []
     try:
@@ -973,7 +1147,9 @@ def _dml_device_candidates() -> list[int]:
             out.append(int(raw))
     except ValueError:
         pass
-    hw = _dxgi_hardware_adapters()
+    if adapters is None:
+        adapters = _dxgi_hardware_adapters()
+    hw = [adapter.index for adapter in sorted(adapters, key=lambda a: a.indirect_display)]
     for d in (hw if hw else (0, 1, 2, 3)):
         if d not in out:
             out.append(d)
@@ -1007,5 +1183,5 @@ def _append_dml(runtime, opts, device_id: int) -> bool:
     except Exception as exc:
         if _is_dml_fatal_error(exc):
             _mark_dml_fatal(exc)
-        _LOG.info("DirectML 设备 %d 不可用: %s", int(device_id), exc)
+        _LOG.warning("DirectML 设备 %d 不可用: %s", int(device_id), exc)
         return False

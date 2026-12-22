@@ -11,12 +11,18 @@ struct View {
     host: String,
     version: u64,
     binding: Value,
-    error: Option<&'static str>,
+    error: Option<super::Fault>,
 }
 
 impl View {
     fn wire(&self) -> Value {
-        json!({"host":self.host,"version":self.version,"binding":self.binding,"error":self.error})
+        json!({
+            "host": self.host,
+            "version": self.version,
+            "binding": self.binding,
+            "errorCode": self.error,
+            "error": self.error.map(super::Fault::hint)
+        })
     }
 }
 
@@ -25,7 +31,7 @@ pub fn observe<F: Fn(Value) + Send + Sync + 'static>(make_listener: impl FnOnce(
 }
 
 fn access(f: impl FnOnce(&mut View)) -> Result<Value> {
-    let mut view = VIEW.lock().map_err(|_| super::CHANGED)?;
+    let mut view = VIEW.lock().map_err(|_| super::Fault::Changed)?;
     if view.is_none() {
         *view = Some(View {
             host: random()?,
@@ -34,7 +40,7 @@ fn access(f: impl FnOnce(&mut View)) -> Result<Value> {
             error: None,
         });
     }
-    let state = view.as_mut().ok_or(super::CHANGED)?;
+    let state = view.as_mut().ok_or(super::Fault::Changed)?;
     f(state);
     Ok(state.wire())
 }
@@ -43,7 +49,7 @@ pub fn snapshot() -> Result<Value> {
     access(|_| {})
 }
 
-pub(super) fn record(active: Option<&ActiveBinding>, error: Option<&'static str>) -> Option<Value> {
+pub(super) fn record(active: Option<&ActiveBinding>, error: Option<super::Fault>) -> Option<Value> {
     access(|view| {
         view.version += 1;
         view.binding = active.map_or(
@@ -67,7 +73,9 @@ mod tests {
 
     #[test]
     fn reads_do_not_advance_or_recover_a_paused_session() {
-        let paused = record(None, Some(super::super::REVOKED)).unwrap();
+        let paused = record(None, Some(super::super::Fault::Revoked)).unwrap();
+        assert_eq!(paused["errorCode"], "revoked");
+        assert_eq!(paused["error"], super::super::Fault::Revoked.hint());
         assert_eq!(snapshot().unwrap(), paused);
         let cleared = record(None, None).unwrap();
         assert_eq!(paused["host"], cleared["host"]);

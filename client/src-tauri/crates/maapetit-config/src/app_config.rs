@@ -3,6 +3,9 @@
 //! 为 HTTP 服务器提供 interface.json 和配置文件的内存缓存，
 //! 与现有 MaaState 并列，由 `app.manage()` 注入。
 
+mod webhook_access;
+pub use webhook_access::{WebhookApprovals, WebhookSpec};
+
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -42,6 +45,9 @@ use ConfigRecoveryKind::{Reset, Restored};
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
     pub revision: u64,
+    /// Persisted positions in editor order. Omitted for a contiguous list.
+    #[serde(rename = "notificationChannelSlots", skip_serializing_if = "Option::is_none")]
+    notification_channel_slots: Option<Vec<usize>>,
     #[serde(flatten)]
     pub(crate) status: SecretLockStatus,
 }
@@ -69,9 +75,29 @@ pub struct Snapshot {
     /// Immutable contents shared with readers.
     pub value: Arc<Value>,
     notification: crate::notification_revisions::NotificationRevisions,
+    webhooks: Option<WebhookApprovals>,
+}
+
+impl From<Value> for Snapshot {
+    fn from(value: Value) -> Self {
+        Self {
+            revision: 0,
+            notification: crate::notification_revisions::NotificationRevisions::initial(&value),
+            webhooks: Default::default(),
+            value: Arc::new(value),
+        }
+    }
 }
 
 impl Snapshot {
+    pub fn webhook_approvals(&self) -> WebhookApprovals {
+        self.webhooks.clone().unwrap_or_default()
+    }
+
+    pub fn notification_channels(&self) -> crate::NotificationChannels<'_> {
+        self.notification.channels(&self.value)
+    }
+
     pub fn no_catch_revision(&self, instance: &str, task: &str) -> u64 {
         self.notification.no_catch(instance, task)
     }
@@ -80,12 +106,20 @@ impl Snapshot {
         self.notification.progress_interval(instance, task)
     }
 
-    pub fn notification_channel_revision(&self, key: &str) -> u64 {
-        self.notification.channel(key)
-    }
-
     pub fn notification_switch_revision(&self, key: &str) -> u64 {
         self.notification.switch(key)
+    }
+
+    pub fn qq_binding_revision(&self) -> u64 {
+        self.notification.primary_qq()
+    }
+
+    pub fn bot_query_revision(&self) -> u64 {
+        self.notification.query()
+    }
+
+    pub fn bot_control_revision(&self) -> u64 {
+        self.notification.control()
     }
 
     pub fn bot_authorization_revision(&self) -> u64 {
@@ -125,10 +159,38 @@ pub struct ConfigRecoveryNotice {
     pub backup_time: Option<String>,
 }
 
+/// Process-local identity of a single open configuration, independent of the
+/// data directory and revision. A weak reference cannot prolong the host lifetime.
+#[derive(Clone)]
+pub struct NotificationHost(std::sync::Weak<Mutex<Snapshot>>);
+
+impl NotificationHost {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl PartialEq for NotificationHost {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for NotificationHost {}
+
+impl std::hash::Hash for NotificationHost {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The allocation is reserved while any weak key exists.
+        std::ptr::hash(self.0.as_ptr(), state);
+    }
+}
+
 /// Read-only permission for one prepared recipient. Holding a queued operation
 /// must not keep its host (or its configuration) alive.
 pub struct NotificationGuard {
-    state: std::sync::Weak<Mutex<Snapshot>>,
+    host: NotificationHost,
+    approvals: WebhookApprovals,
+    webhook: Option<webhook_access::Permit>,
     allowed: Box<dyn Fn(&Snapshot) -> bool + Send + Sync>,
 }
 
@@ -140,7 +202,7 @@ impl NotificationGuard {
         within_deadline: impl Fn() -> bool,
         mark: impl FnOnce() -> T,
     ) -> Option<T> {
-        let state = self.state.upgrade()?;
+        let state = self.host.0.upgrade()?;
         // Retry a concurrent save against the latest snapshot. An unrelated
         // edit (including a rename) must not invalidate the original recipient.
         while within_deadline() {
@@ -149,6 +211,9 @@ impl NotificationGuard {
                 return None;
             }
             let current = state.lock().ok()?;
+            if self.webhook.as_ref().is_some_and(|permit| !permit.current(&current)) {
+                return None;
+            }
             if current.revision == snapshot.revision {
                 return within_deadline().then(mark);
             }
@@ -305,6 +370,7 @@ impl AppConfigState {
         };
         state.load_interface(base);
         state.load_config(data);
+        state.load_webhook_access();
         state
     }
 
@@ -349,11 +415,43 @@ impl AppConfigState {
         &self.data
     }
 
-    /// Return editable values only to the local desktop. Never publish this copy.
-    pub fn desktop_config(&self) -> Result<Value, String> {
+    /// Reject stale authenticated form values after another client changes or clears the proxy.
+    pub fn desktop_update_proxy(
+        &self,
+        supplied: Option<String>,
+        official_asset: bool,
+    ) -> Result<Option<String>, String> {
+        let saved = self.update_proxy()?;
+        let supplied = supplied
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        // Some download routes (e.g. MirrorChyan CDN) intentionally omit the
+        // proxy. Resolve first so an unavailable key cannot look like this opt-out.
+        if supplied.is_some() && supplied != saved {
+            return Err("代理配置已更改，请保存并重新加载后再试".into());
+        }
+        Ok(if official_asset { saved } else { supplied })
+    }
+
+    /// A locked proxy must stop the update before direct or system fallback.
+    pub fn update_proxy(&self) -> Result<Option<String>, String> {
+        self.ensure_available()?;
+        super::config_secrets::proxy::resolve(
+            self.project_name.as_deref().unwrap_or_default(),
+            &self.snapshot().value,
+        )
+    }
+
+    fn ensure_available(&self) -> Result<(), String> {
         if self.blocked {
             return Err(INVALID.into());
         }
+        Ok(())
+    }
+
+    /// Return editable values only to the local desktop. Never publish this copy.
+    pub fn desktop_config(&self) -> Result<Value, String> {
+        self.ensure_available()?;
         let snapshot = self.snapshot();
         let opened = open_lenient(
             self.project_name.as_deref().unwrap_or_default(),
@@ -400,6 +498,7 @@ impl AppConfigState {
                         match parse_json(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
                                 let original = config.clone();
+                                crate::renamed_tasks::migrate(&mut config);
                                 if let Err(error) = self.seal_loaded(&mut config) {
                                     log::error!("Configuration unavailable: {error}");
                                     self.blocked = true;
@@ -410,15 +509,13 @@ impl AppConfigState {
                                         .map_err(|e| e.to_string())
                                         .and_then(|text| atomic_write_config(&config_path, &text))
                                     {
-                                        log::error!("Cannot persist credential migration: {error}");
+                                        log::error!("Cannot persist configuration migration: {error}");
                                         self.blocked = true;
                                     }
                                 }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
-                                self.config
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .value = Arc::new(config);
+                                *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+                                    Snapshot::from(config);
                                 return;
                             }
                             Ok(_) => {
@@ -440,10 +537,8 @@ impl AppConfigState {
             if let Some(recovered) =
                 self.try_recover_config(data_dir, &config_filename, &config_path)
             {
-                self.config
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .value = Arc::new(recovered);
+                *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Snapshot::from(recovered);
                 return;
             }
         } else {
@@ -454,10 +549,8 @@ impl AppConfigState {
         }
 
         // 默认配置（第一次使用时）
-        self.config
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .value = Arc::new(default_config());
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
+            Snapshot::from(default_config());
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -515,6 +608,7 @@ impl AppConfigState {
                 }
             };
 
+            crate::renamed_tasks::migrate(&mut parsed);
             if let Err(error) = self.seal_loaded(&mut parsed) {
                 log::error!("Backup credentials unavailable: {error}");
                 self.blocked = true;
@@ -697,17 +791,21 @@ impl AppConfigState {
 
         let content = to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
 
-        atomic_write_config(&config_path, &content)?;
-
-        *current = Snapshot {
+        let mut updated = Snapshot {
             revision: next,
+            webhooks: Default::default(),
             notification: current
                 .notification
                 .advance(&current.value, &config, project, next),
             value: Arc::new(config),
         };
+        self.prune_webhook_access(&mut current, &updated)?;
+        updated.webhooks = current.webhooks.clone();
+        atomic_write_config(&config_path, &content)?;
+        *current = updated;
         Ok(CommitReceipt {
             revision: next,
+            notification_channel_slots: crate::future_channels::visible_slots(&current.value),
             status,
         })
     }
@@ -744,19 +842,34 @@ impl AppConfigState {
         if found.path.canonicalize()? != expected || !found.path.is_file() {
             return Err(PermissionDenied.into());
         }
-        let config: Value = parse_json_bytes(&read(expected)?)?;
+        let mut config: Value = parse_json_bytes(&read(expected)?)?;
         if !is_valid_mxu_config(&config) {
             return Err(InvalidData.into());
         }
+        crate::renamed_tasks::migrate(&mut config);
         Ok(config)
+    }
+
+    pub fn notification_host(&self) -> NotificationHost {
+        NotificationHost(Arc::downgrade(&self.config))
     }
 
     pub fn notification_guard(
         &self,
         allowed: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
     ) -> NotificationGuard {
+        self.notification_guard_with_approvals(self.snapshot().webhook_approvals(), allowed)
+    }
+
+    pub fn notification_guard_with_approvals(
+        &self,
+        approvals: WebhookApprovals,
+        allowed: impl Fn(&Snapshot) -> bool + Send + Sync + 'static,
+    ) -> NotificationGuard {
         NotificationGuard {
-            state: Arc::downgrade(&self.config),
+            host: self.notification_host(),
+            approvals,
+            webhook: None,
             allowed: Box::new(allowed),
         }
     }
@@ -1216,12 +1329,9 @@ mod transaction_tests {
 
     #[test]
     fn sealed_snapshot_survives_reopen_and_rejects_corrupt_envelopes() {
-        let root = temp_dir().join(format!(
-            "mp-sealed-{}-{}",
-            process_id(),
-            Local::now().timestamp_micros()
-        ));
-        let state = AppConfigState::acquire(&root, &root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::acquire(root, root).unwrap();
         let mut config = default_config();
         config["settings"]["externalNotification"] = serde_json::json!({"configs":[{"id":"demo","type":"customWebhook","url":"private-sample"}]});
         state.commit(0, config).unwrap();
@@ -1230,8 +1340,13 @@ mod transaction_tests {
         assert!(sealed.value.to_string().contains("enc:v2:"));
         assert!(!state.web_config().to_string().contains("enc:v2:"));
         drop(state);
-        let state = AppConfigState::acquire(&root, &root).unwrap();
-        assert_eq!(state.snapshot().value, sealed.value);
+        let state = AppConfigState::acquire(root, root).unwrap();
+        let reopened = state.snapshot();
+        assert_eq!(reopened.value, sealed.value);
+        let channels = reopened.notification_channels();
+        let (grant, raw) = channels.grants().next().unwrap();
+        assert_eq!(grant.receipt_id(), "demo");
+        assert_eq!(channels.resolve(&grant), Some(raw));
         assert_eq!(
             state.desktop_config().unwrap()["config"]["settings"]["externalNotification"]
                 ["configs"][0]["url"],
@@ -1240,13 +1355,15 @@ mod transaction_tests {
         let mut tampered = (*sealed.value).clone();
         tampered["settings"]["externalNotification"]["configs"][0]["id"] = "other".into();
         assert!(state.commit(0, tampered.clone()).is_err());
-        assert_eq!(state.snapshot().revision, 0);
+        let unchanged = state.snapshot();
+        assert_eq!(unchanged.revision, 0);
+        assert_eq!(unchanged.notification_channels().resolve(&grant), Some(raw));
         drop(state);
         let path = root.join("config").join(make_config_filename(None));
         use serde_json::to_vec;
         let bytes = to_vec(&tampered).unwrap();
         write(&path, &bytes).unwrap();
-        let blocked = AppConfigState::acquire(&root, &root).unwrap();
+        let blocked = AppConfigState::acquire(root, root).unwrap();
         let view = blocked.desktop_config().unwrap();
         assert_eq!(view["lockedSecrets"].as_array().unwrap().len(), 1);
         assert!(!view.to_string().contains("enc:v2:"));
@@ -1264,22 +1381,130 @@ mod transaction_tests {
         assert!(blocked.backup_names().len() > backups);
         assert!(!blocked.snapshot().value.to_string().contains("enc:v2:"));
         drop(blocked);
-        remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn proxy_routes_preserve_opt_out_and_reject_stale_or_locked_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::acquire(root, root).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut plain_config = default_config();
+        plain_config["settings"]["proxy"] = serde_json::json!({"url": serde_json::Value::Null});
+        state.commit(0, plain_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut blank_config = default_config();
+        blank_config["settings"]["proxy"] = serde_json::json!({"url": "   "});
+        state.commit(1, blank_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap(), None);
+
+        let mut unauth_config = default_config();
+        let plain_url = "http://localhost:8080";
+        unauth_config["settings"]["proxy"] = serde_json::json!({"url": plain_url});
+        state.commit(2, unauth_config).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(plain_url));
+        assert_eq!(state.desktop_update_proxy(None, false).unwrap(), None);
+        assert_eq!(
+            state.desktop_update_proxy(None, true).unwrap().as_deref(),
+            Some(plain_url)
+        );
+
+        let mut config = default_config();
+        let url = "http://user:dummy@localhost:8080";
+        config["settings"]["proxy"] = serde_json::json!({"url": format!("  {url}  ")});
+        state.commit(3, config).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(url));
+        assert_eq!(state.desktop_update_proxy(None, false).unwrap(), None);
+        assert_eq!(
+            state
+                .desktop_update_proxy(Some(format!(" {url} ")), false)
+                .unwrap()
+                .as_deref(),
+            Some(url)
+        );
+        assert!(state
+            .desktop_update_proxy(Some("http://elsewhere:80".into()), false)
+            .is_err());
+        assert_eq!(
+            state.desktop_update_proxy(None, true).unwrap().as_deref(),
+            Some(url)
+        );
+        let updated_url = "http://user:dummy@another:9000";
+        let mut edit = state.desktop_config().unwrap()["config"].take();
+        edit["settings"]["proxy"]["url"] = updated_url.into();
+        state.save_desktop(4, edit, false).unwrap();
+        assert_eq!(state.update_proxy().unwrap().as_deref(), Some(updated_url));
+        let mut stored = (*state.snapshot().value).clone();
+        assert!(!stored.to_string().contains("dummy"));
+        assert!(!state.web_config().to_string().contains("enc:v2:"));
+        state.commit(5, default_config()).unwrap();
+        assert!(state
+            .desktop_update_proxy(Some(updated_url.into()), false)
+            .is_err());
+        drop(state);
+
+        stored["settings"]["proxy"]["url"] = serde_json::json!("enc:v2:damaged");
+        let path = root.join("config").join(make_config_filename(None));
+        stored["settings"]["externalNotification"] = serde_json::json!({"configs":[
+            {"type":"qqBot","id":"qq","appSecret":"enc:v2:unavailable"}
+        ]});
+        let mut legacy = stored.clone();
+        legacy["settings"]["proxy"]["url"] = url.into();
+        write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mixed = AppConfigState::acquire(root, root).unwrap();
+        assert!(mixed.update_proxy().is_err());
+        drop(mixed);
+        write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let locked = AppConfigState::acquire(root, root).unwrap();
+        assert!(locked.update_proxy().is_err());
+        assert!(locked.desktop_update_proxy(None, false).is_err());
+        assert!(locked.desktop_update_proxy(None, true).is_err());
+        assert!(locked
+            .desktop_update_proxy(Some(url.into()), false)
+            .is_err());
+        let mut locked_edit = locked.desktop_config().unwrap()["config"].take();
+        locked_edit["settings"]["proxy"]["url"] = "http://user:other@another:9000".into();
+        assert!(matches!(
+            locked.save_desktop(0, locked_edit, true),
+            Err(CommitError::Invalid(_))
+        ));
+        drop(locked);
+
+        write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "version": "1.0",
+                "settings": {
+                    "externalNotification": {
+                        "configs": [{"type": "customWebhook", "id": "bad", "url": "enc:v1:!!!"}]
+                    }
+                },
+                "instances": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let blocked = AppConfigState::acquire(root, root).unwrap();
+        assert!(blocked.blocked);
+        assert!(blocked.update_proxy().is_err());
+        assert!(blocked.desktop_update_proxy(None, false).is_err());
     }
 
     #[test]
     fn concurrent_edits_commit_only_one_generation() {
-        let root = temp_dir().join(format!(
-            "maapetit-config-{}-{}",
-            process_id(),
-            Local::now().timestamp_micros()
-        ));
-        let state = AppConfigState::open(&root, &root);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let state = AppConfigState::open(root, root);
         use std::thread::scope;
         scope(|scope| {
             let edit = |v| {
                 let mut config = default_config();
                 config["marker"] = serde_json::json!(v);
+                config["settings"]["externalNotification"] = serde_json::json!({
+                    "configs":[{"type":"qqBot","id":format!("channel-{v}")}]
+                });
                 state.save_config(0, config)
             };
             let a = scope.spawn(move || edit(1));
@@ -1288,11 +1513,17 @@ mod transaction_tests {
         });
         let current = state.snapshot();
         assert_eq!(current.revision, 1);
-        assert_eq!(
-            current.value,
-            AppConfigState::open(&root, &root).snapshot().value
-        );
-        remove_dir_all(root).unwrap();
+        let reopened = AppConfigState::open(root, root).snapshot();
+        assert_eq!(current.value, reopened.value);
+        let winner = format!("channel-{}", current.value["marker"]);
+        for snapshot in [&current, &reopened] {
+            let channels = snapshot.notification_channels();
+            let mut grants = channels.grants();
+            let (grant, raw) = grants.next().unwrap();
+            assert_eq!(grant.receipt_id(), winner);
+            assert_eq!(channels.qq_command(), Some(raw));
+            assert!(grants.next().is_none());
+        }
     }
 }
 

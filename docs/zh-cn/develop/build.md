@@ -69,6 +69,8 @@ Arch：
 sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base-devel
 ```
 
+制作 Linux 便携包需要 GNU `binutils` 提供的 `strip`。`scripts/package_linux.py package` 会在生成完整性清单前，用 `strip --strip-debug` 移除打包目录中 `MaaPetit` 和 `maapetitd` 的调试信息。Cargo 原始产物保留调试信息，可用于排查问题。
+
 运行期依赖与工具：
 
 - **Linux 控制器系统库**：PipeWire（`libpipewire-0.3`）、`libei`（Gamescope 输入）与 `dbus`（`xdg-desktop-portal` ScreenCast）；若使用 `Portal + UInput` 模式，当前用户还需具备 `/dev/uinput` 读写权限。

@@ -12,6 +12,7 @@ import {
 import { HarvestCalendarCard } from './HarvestCalendarCard';
 import { HarvestProfitCard } from './HarvestProfitCard';
 import { HarvestSessionList } from './HarvestSessionList';
+import { BeachcombingSummary } from './BeachcombingSummary';
 import { Segmented } from './ui/Segmented';
 import { raritySortRank } from '@/utils/fishRarity';
 import {
@@ -327,6 +328,9 @@ export function HarvestReportPanel({
 
   return (
     <div className="w-full flex flex-col gap-4 shrink-0">
+      {kind === 'shore' && (
+        <BeachcombingSummary sessions={sessions} now={Date.now()} day={selectedDay} />
+      )}
       {/* 4 张当日核心 KPI 卡 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="mp-card p-3 sm:p-4 flex flex-col gap-1.5">

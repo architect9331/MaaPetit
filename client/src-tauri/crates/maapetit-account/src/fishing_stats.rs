@@ -1,15 +1,17 @@
 //! Local 06:00-game-day fishing statistics reader and management commands.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value};
 
-use super::account_state::valid_account_key;
-use maapetit_storage::{get_app_data_dir, read_json, read_json_with, write_atomic};
+use super::account_rules::multi_account_stats_enabled_in;
+use super::bot_stats::BotStatsAccount;
+use super::ledger::{account_summary, stats_response, Ledger::Fishing};
+use super::sessions::normalize_stale_running_sessions;
+use maapetit_storage::{get_app_data_dir, read_json, read_json_with};
 
 const POLLUTED_NEW_CATCHES_MIGRATION_ID: &str = "cleanup_v026_beta1_new_catches";
 // v0.2.6-beta.1 was tagged at 2026-12-10T15:46:00Z and fixed in v0.2.6-beta.2 at
@@ -18,57 +20,6 @@ const POLLUTED_NEW_CATCHES_MIGRATION_ID: &str = "cleanup_v026_beta1_new_catches"
 const POLLUTED_NEW_CATCHES_WINDOW_START_EPOCH: i64 = 1_796_914_800; // 2026-12-10T15:00:00Z
 const POLLUTED_NEW_CATCHES_WINDOW_END_EPOCH: i64 = 1_797_091_200; // 2026-12-12T16:00:00Z
 const POLLUTED_NEW_CATCHES_HIGH_COUNT_THRESHOLD: u64 = 10;
-
-pub(crate) fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String> {
-    if key == "default" {
-        return Ok(root.join("config/fishing_stats/default.json"));
-    }
-    if valid_account_key(key) {
-        return Ok(root
-            .join("config/fishing_stats/CN")
-            .join(format!("{}.json", &key[3..])));
-    }
-    Err("无效的钓鱼统计账号标识。".into())
-}
-
-// Desktop and daemon hold the exclusive configuration lease for their data
-// directory. A run missing from this host's registry no longer owns a live
-// session, including after a host crash and restart.
-static ACTIVE_RUNS: LazyLock<Mutex<BTreeSet<String>>> =
-    LazyLock::new(|| Mutex::new(BTreeSet::new()));
-
-pub struct FishingRun(String);
-
-/// Keep sessions for this host run live until its native group settles.
-pub fn track_fishing_run(run: &str) -> FishingRun {
-    ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .insert(run.to_owned());
-    FishingRun(run.to_owned())
-}
-
-impl Drop for FishingRun {
-    fn drop(&mut self) {
-        ACTIVE_RUNS
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .remove(&self.0);
-    }
-}
-
-pub(crate) fn fishing_run_active(run: &str) -> bool {
-    ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .contains(run)
-}
-
-fn session_run(entry: &Value) -> Option<&str> {
-    entry["meta"]["maa_run_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-}
 
 fn empty_stats(key: &str) -> Value {
     json!({
@@ -102,103 +53,12 @@ fn empty_stats(key: &str) -> Value {
     })
 }
 
-fn parse_iso_millis(value: Option<&Value>) -> Option<i64> {
-    let text = value?.as_str()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
-        return Some(dt.timestamp_millis());
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f") {
-        return Some(naive.and_utc().timestamp_millis());
-    }
-    None
-}
-
-/// Prefer the start timestamp, falling back to later lifecycle events.
-fn session_timestamp(entry: &Value) -> Option<i64> {
-    ["started_at", "updated_at", "ended_at"]
-        .into_iter()
-        .find_map(|field| parse_iso_millis(entry.get(field)))
-}
-
-/// Normalize owned sessions using the host lifecycle, and retain the newest
-/// session for compatibility with unowned legacy and resident ledger entries.
-pub(crate) fn normalize_stale_running_sessions(doc: &mut Value) {
-    let Some(days) = doc.get_mut("days").and_then(Value::as_object_mut) else {
-        return;
-    };
-
-    // Break timestamp ties by day and position. Only copy the winning key.
-    let newest = days
-        .iter()
-        .filter_map(|(day, doc)| Some((day, doc.get("sessions")?.as_array()?)))
-        .flat_map(|(day, sessions)| {
-            sessions
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.is_object())
-                .map(move |(idx, entry)| (session_timestamp(entry), day, idx))
-        })
-        .max();
-    let newest = newest.map(|(_, day, idx)| (day.clone(), idx));
-    let active = ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .clone();
-
-    for (day_key, day_doc) in days.iter_mut() {
-        let Some(sessions) = day_doc.get_mut("sessions").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        for (idx, entry) in sessions.iter_mut().enumerate() {
-            let live = match session_run(entry) {
-                Some(run) => active.contains(run),
-                None => newest
-                    .as_ref()
-                    .is_some_and(|(day, pos)| day == day_key && *pos == idx),
-            };
-            if live {
-                continue;
-            }
-            let Some(obj) = entry.as_object_mut() else {
-                continue;
-            };
-            if obj.get("status").and_then(Value::as_str) != Some("running") {
-                continue;
-            }
-            obj.insert(
-                "status".to_string(),
-                Value::String("interrupted".to_string()),
-            );
-            let has_ended = obj
-                .get("ended_at")
-                .and_then(Value::as_str)
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            if !has_ended {
-                let fallback = ["updated_at", "started_at"].iter().find_map(|field| {
-                    obj.get(*field)
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                });
-                if let Some(ts) = fallback {
-                    obj.insert("ended_at".to_string(), Value::String(ts));
-                }
-            }
-        }
-    }
-}
-
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
     Ok(normalize_ledger(read_json(path)?.unwrap_or_default(), key))
 }
 
 fn normalize_ledger(mut doc: Value, key: &str) -> Value {
-    if doc["schema_version"] != 1 || !doc["days"].is_object() {
+    if !Fishing.supports(&doc, key) {
         return empty_stats(key);
     }
     normalize_stale_running_sessions(&mut doc);
@@ -481,31 +341,13 @@ where
         return Ok(doc);
     }
 
-    let dir = root.join("config/fishing_stats");
-    if let Err(err) = std::fs::create_dir_all(&dir) {
-        log::warn!(
-            "[fishing_stats] failed to ensure stats dir {}: {err}",
-            dir.display()
-        );
-        return Ok(doc);
-    }
-    let lock = match std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-    {
+    let _lock = match Fishing.lock(root) {
         Ok(lock) => lock,
         Err(err) => {
-            log::warn!("[fishing_stats] failed to open store.lock for cleanup: {err}");
+            log::warn!("[fishing_stats] cannot lock store for cleanup: {err}");
             return Ok(doc);
         }
     };
-    if let Err(err) = lock.lock() {
-        log::warn!("[fishing_stats] failed to acquire store.lock for cleanup: {err}");
-        return Ok(doc);
-    }
 
     let raw_bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -527,7 +369,7 @@ where
             return Ok(doc);
         }
     };
-    if locked_doc["schema_version"] != 1 || !locked_doc["days"].is_object() {
+    if !Fishing.supports(&locked_doc, key) {
         return Ok(empty_stats(key));
     }
 
@@ -580,7 +422,12 @@ fn read_stats_file_with_cleanup(root: &Path, path: &Path, key: &str) -> Result<V
 #[derive(serde::Deserialize)]
 struct LedgerSummary {
     schema_version: u64,
+    #[serde(default)]
     migrations: Vec<String>,
+    #[serde(default)]
+    account_key: Value,
+    #[serde(default)]
+    scope: Value,
     #[serde(default)]
     updated_at: Value,
     days: BTreeMap<String, serde::de::IgnoredAny>,
@@ -608,7 +455,7 @@ fn ledger_summary(doc: &Value) -> (usize, Value) {
 /// Other accounts only contribute their day count and last update. Legacy ledgers
 /// still need the same migration and backup checks as the selected account.
 fn read_account_summary(root: &Path, path: &Path, key: &str) -> Result<(usize, Value), String> {
-    enum Ledger {
+    enum Decoded {
         Summary(usize, Value),
         Full(Value),
     }
@@ -616,15 +463,21 @@ fn read_account_summary(root: &Path, path: &Path, key: &str) -> Result<(usize, V
     let ledger = read_json_with(path, |text| {
         // A substring alone cannot prove migration. Check the actual marker array.
         if let Some(header) = migrated_summary(text) {
-            return Ok(Ledger::Summary(header.days.len(), header.updated_at));
+            return Ok(
+                if Fishing.matches(key, &header.account_key, &header.scope) {
+                    Decoded::Summary(header.days.len(), header.updated_at)
+                } else {
+                    Decoded::Summary(0, Value::Null)
+                },
+            );
         }
         // Decode from the same bytes even if the agent replaces the file meanwhile.
-        serde_json::from_str(text).map(Ledger::Full)
+        serde_json::from_str(text).map(Decoded::Full)
     })?;
     match ledger {
         None => Ok((0, Value::Null)),
-        Some(Ledger::Summary(count, stamp)) => Ok((count, stamp)),
-        Some(Ledger::Full(doc)) => {
+        Some(Decoded::Summary(count, stamp)) => Ok((count, stamp)),
+        Some(Decoded::Full(doc)) => {
             let doc = normalize_ledger(doc, key);
             let doc = cleanup_stats_file_using(root, path, key, doc, write_atomic_with_retry)?;
             Ok(ledger_summary(&doc))
@@ -632,102 +485,22 @@ fn read_account_summary(root: &Path, path: &Path, key: &str) -> Result<(usize, V
     }
 }
 
-pub(crate) fn collect_stats_keys(root: &Path) -> Vec<String> {
-    let mut keys = BTreeSet::new();
-    let cn_dir = root.join("config/fishing_stats/CN");
-    if let Ok(entries) = std::fs::read_dir(cn_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
-            }
-            if let Some(uid) = path.file_stem().and_then(|v| v.to_str()) {
-                let key = format!("CN:{uid}");
-                if valid_account_key(&key) {
-                    keys.insert(key);
-                }
-            }
-        }
-    }
-    let mut list: Vec<String> = keys.into_iter().collect();
-    if list.is_empty() || root.join("config/fishing_stats/default.json").is_file() {
-        list.push("default".to_string());
-    }
-    list
-}
-
-fn resolve_key(
-    account_key: Option<String>,
-    multi_account_enabled: bool,
-    first_key: impl FnOnce() -> Option<String>,
-) -> String {
-    let requested = account_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty() && (*k == "default" || valid_account_key(k)))
-        .map(str::to_string);
-    requested.unwrap_or_else(|| {
-        if !multi_account_enabled {
-            return "default".to_string();
-        }
-        first_key().unwrap_or_else(|| "default".to_string())
-    })
-}
-
 pub(crate) fn build_fishing_stats_response_in_root(
     root: &Path,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(root);
-    let mut keys = collect_stats_keys(root);
-    // Resolve from the same directory snapshot used to build the account list.
-    let selected_key = resolve_key(account_key, multi_account_enabled, || keys.first().cloned());
-    if (!multi_account_enabled || selected_key == "default") && !keys.iter().any(|k| k == "default")
-    {
-        keys.push("default".to_string());
-    }
-
-    let mut accounts = Vec::with_capacity(keys.len());
-    let mut selected_stats: Option<Value> = None;
-    for key in &keys {
-        let path = stats_file_path(root, key)?;
-        let (days_count, updated_at) = if key == &selected_key {
-            let doc = read_stats_file_with_cleanup(root, &path, key)?;
-            let summary = ledger_summary(&doc);
-            selected_stats = Some(doc);
-            summary
-        } else {
-            read_account_summary(root, &path, key)?
-        };
-        let label = key
-            .strip_prefix("CN:")
-            .map(|uid| format!("UID {uid}"))
-            .unwrap_or_else(|| "默认记录".to_string());
-        accounts.push(json!({
-            "key": key,
-            "uid": key.strip_prefix("CN:"),
-            "label": label,
-            "days_count": days_count,
-            "updated_at": updated_at,
-        }));
-    }
-
-    let selected_stats = match selected_stats {
-        Some(doc) => doc,
-        None => {
-            let selected_path = stats_file_path(root, &selected_key)?;
-            read_stats_file_with_cleanup(root, &selected_path, &selected_key)?
-        }
-    };
-
-    // json! serializes interpolated Values by reference, rebuilding the entire ledger.
-    let mut response = json!({
-        "selected_key": selected_key,
-        "multi_account_enabled": multi_account_enabled,
-    });
-    response["accounts"] = Value::Array(accounts);
-    response["stats"] = selected_stats;
-    Ok(response)
+    Fishing.response(
+        root,
+        account_key,
+        |path, key| read_stats_file_with_cleanup(root, path, key),
+        |path, key, loaded| {
+            let (days, updated) = match loaded {
+                Some(doc) => ledger_summary(doc),
+                None => read_account_summary(root, path, key)?,
+            };
+            Ok(account_summary(key, days, &updated))
+        },
+    )
 }
 
 pub fn build_fishing_stats_response(account_key: Option<String>) -> Result<Value, String> {
@@ -735,50 +508,82 @@ pub fn build_fishing_stats_response(account_key: Option<String>) -> Result<Value
     build_fishing_stats_response_in_root(&root, account_key)
 }
 
-/// Read one explicitly selected ledger without enumerating other accounts or
-/// running cleanup/migration writes. Used by the Bot query path.
+/// Read one explicitly selected ledger without cleanup or migration writes.
 fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Result<Value, String> {
+    read_scoped_stats(root, account_key, None)
+}
+
+pub(super) fn read_scoped_stats(
+    root: &Path,
+    account_key: &str,
+    bot_account: Option<&BotStatsAccount>,
+) -> Result<Value, String> {
     let key = account_key.trim();
-    if key.is_empty() || !(key == "default" || valid_account_key(key)) {
-        return Err("无效的钓鱼统计账号标识。".into());
+    let path = Fishing.path(root, key)?;
+    let raw = read_json(&path)?;
+    if bot_account.is_some() && raw.as_ref().is_some_and(|doc| !Fishing.supports(doc, key)) {
+        return Err("钓鱼账本账号或格式不匹配。".into());
     }
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(root);
-    let path = stats_file_path(root, key)?;
-    let doc = read_stats_file(&path, key)?;
-    let days_count = doc["days"].as_object().map(|d| d.len()).unwrap_or(0);
-    let label = key
-        .strip_prefix("CN:")
-        .map(|uid| format!("UID {uid}"))
-        .unwrap_or_else(|| "默认记录".to_string());
+    let loaded = raw.is_some();
+    let doc = normalize_ledger(raw.unwrap_or_default(), key);
     // A removed UID has no file and is no longer the active game account; omit
     // it so the caller can report a changed scope. The active account may lag
     // behind its first ledger write and still legitimately return empty stats.
-    let active_key = read_json(&root.join("config/accounts/index.json"))
-        .ok()
-        .flatten()
-        .and_then(|index| {
-            index["active_game_account"]
-                .as_str()
-                .map(str::to_string)
-        });
-    let visible = key == "default" || path.is_file() || active_key.as_deref() == Some(key);
+    let visible = if let Some(account) = bot_account {
+        account.still_current(root, key, loaded)?
+    } else {
+        key == "default"
+            || path.is_file()
+            || read_json(&root.join("config/accounts/index.json"))
+                .ok()
+                .flatten()
+                .is_some_and(|index| index["active_game_account"] == key)
+    };
     let accounts = if visible {
-        vec![json!({
-            "key": key,
-            "uid": key.strip_prefix("CN:"),
-            "label": label,
-            "days_count": days_count,
-            "updated_at": doc["updated_at"],
-        })]
+        let (days, updated) = ledger_summary(&doc);
+        vec![account_summary(key, days, &updated)]
     } else {
         Vec::new()
     };
-    Ok(json!({
-        "selected_key": key,
-        "multi_account_enabled": multi_account_enabled,
-        "accounts": accounts,
-        "stats": doc,
-    }))
+    Ok(stats_response(
+        key,
+        multi_account_stats_enabled_in(root),
+        accounts,
+        if visible { doc } else { empty_stats(key) },
+    ))
+}
+
+/// Newest first. Unlike the statistics page, island refreshes must never run
+/// cleanup, even when inspecting an old ledger just to sort its account.
+pub fn island_fishing_keys() -> Result<Vec<String>, String> {
+    island_fishing_keys_in(&get_app_data_dir()?)
+}
+
+fn island_fishing_keys_in(root: &Path) -> Result<Vec<String>, String> {
+    if !multi_account_stats_enabled_in(root) {
+        return Ok(vec!["default".into()]);
+    }
+    let mut entries = Vec::new();
+    for key in Fishing.keys(root) {
+        let path = Fishing.path(root, &key)?;
+        let stamp = match read_json_with(&path, |text| serde_json::from_str::<LedgerSummary>(text))
+        {
+            Ok(Some(header))
+                if header.schema_version == 1
+                    && Fishing.matches(&key, &header.account_key, &header.scope) =>
+            {
+                header
+                    .updated_at
+                    .as_str()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            }
+            Ok(None) if key == "default" => None,
+            _ => continue,
+        };
+        entries.push((std::cmp::Reverse(stamp), key == "default", key));
+    }
+    entries.sort();
+    Ok(entries.into_iter().map(|(_, _, key)| key).collect())
 }
 
 pub fn build_fishing_stats_readonly(account_key: &str) -> Result<Value, String> {
@@ -792,28 +597,20 @@ pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, St
         .map_err(|error| error.to_string())?
 }
 
-pub fn clear_fishing_stats_file(account_key: Option<String>) -> Result<Value, String> {
-    let root = get_app_data_dir()?;
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(&root);
-    let selected_key = resolve_key(account_key, multi_account_enabled, || {
-        collect_stats_keys(&root).into_iter().next()
-    });
-    let dir = root.join("config/fishing_stats");
-    std::fs::create_dir_all(&dir).map_err(|_| "无法创建钓鱼统计目录。")?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-        .map_err(|_| "无法打开钓鱼统计锁文件。")?;
-    lock.lock().map_err(|_| "无法锁定钓鱼统计文件。")?;
+pub async fn get_bot_fishing_stats_readonly(
+    account_key: String,
+    account: BotStatsAccount,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        read_scoped_stats(&get_app_data_dir()?, &account_key, Some(&account))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 
-    let path = stats_file_path(&root, &selected_key)?;
-    let blank = empty_stats(&selected_key);
-    let bytes = serde_json::to_vec_pretty(&blank).map_err(|_| "钓鱼统计编码失败。")?;
-    write_atomic(&path, bytes).map_err(|_| "无法重置钓鱼统计文件。")?;
-    build_fishing_stats_response(Some(selected_key))
+fn clear_fishing_stats_file_in(root: &Path, account_key: Option<String>) -> Result<Value, String> {
+    let selected = Fishing.clear(root, account_key, |key, _| empty_stats(key))?;
+    build_fishing_stats_response_in_root(root, Some(selected))
 }
 
 /// 获取本地钓鱼统计数据的核心实现（不依赖 Tauri）。
@@ -828,9 +625,11 @@ pub async fn clear_fishing_stats(
     on_change: impl FnOnce(),
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    let result = tokio::task::spawn_blocking(move || clear_fishing_stats_file(account_key))
-        .await
-        .map_err(|error| error.to_string())??;
+    let result = tokio::task::spawn_blocking(move || {
+        clear_fishing_stats_file_in(&get_app_data_dir()?, account_key)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     on_change();
     Ok(result)
 }
@@ -838,7 +637,8 @@ pub async fn clear_fishing_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::make_temp_root;
+    use crate::sessions::track_fishing_run;
 
     #[test]
     fn newer_host_session_supersedes_unowned_assist() {
@@ -987,17 +787,36 @@ mod tests {
         assert!(sessions[1]["ended_at"].is_null());
     }
 
-    fn make_temp_root(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "maapetit_fishing_stats_{tag}_{}_{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    #[test]
+    fn island_sort_and_read_never_migrate_a_legacy_ledger() {
+        let root = make_temp_root("island-readonly");
+        assert_eq!(island_fishing_keys_in(&root).unwrap(), ["default"]);
+        let path = Fishing.path(&root, "default").unwrap();
+        std::fs::create_dir_all(Fishing.dir(&root).join("CN")).unwrap();
+        let original = r#"{"schema_version":1,"updated_at":"2026-12-20T14:00:00+08:00","days":{}}"#;
+        std::fs::write(&path, original).unwrap();
+        for (key, owner, hour) in [
+            ("CN:11", "CN:11", 12),
+            ("CN:22", "CN:22", 16),
+            ("CN:33", "CN:11", 18),
+        ] {
+            let doc = json!({"schema_version":1, "account_key":owner,
+                "updated_at": format!("2026-12-20T{hour}:00:00+08:00"), "days":{}});
+            std::fs::write(Fishing.path(&root, key).unwrap(), doc.to_string()).unwrap();
+        }
+        assert_eq!(
+            island_fishing_keys_in(&root).unwrap(),
+            ["CN:22", "default", "CN:11"]
+        );
+        build_fishing_stats_readonly_in_root(&root, "default").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::write(
+            root.join("config/mxu-MaaPetit.json"),
+            r#"{"settings":{"multiAccountStats":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(island_fishing_keys_in(&root).unwrap(), ["default"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn count_backups(dir: &Path, prefix: &str) -> usize {
@@ -1477,22 +1296,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_and_single_account_selections_do_not_need_a_directory_lookup() {
-        assert_eq!(
-            resolve_key(Some(" CN:42 ".into()), true, || panic!("unexpected lookup")),
-            "CN:42"
-        );
-        assert_eq!(
-            resolve_key(None, false, || panic!("unexpected lookup")),
-            "default"
-        );
-        assert_eq!(
-            resolve_key(Some("invalid".into()), true, || Some("CN:7".into())),
-            "CN:7"
-        );
-    }
-
-    #[test]
     fn multi_account_response_keeps_the_requested_ledger_and_all_account_summaries() {
         let root = make_temp_root("multi_account_response");
         let dir = root.join("config/fishing_stats/CN");
@@ -1549,6 +1352,31 @@ mod tests {
     }
 
     #[test]
+    fn a_misfiled_ledger_is_not_reported_or_migrated_under_another_uid() {
+        let root = make_temp_root("misfiled");
+        let dir = Fishing.dir(&root).join("CN");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("1.json");
+        let mut doc = empty_stats("CN:2");
+        doc["days"]["today"] =
+            json!({"sessions":[{"catches":12,"new_catches":12,"fish":{"test":12}}]});
+        doc["updated_at"] = json!("foreign");
+        for migrations in [doc["migrations"].clone(), json!([])] {
+            doc["migrations"] = migrations;
+            let original = doc.to_string();
+            std::fs::write(&path, &original).unwrap();
+            let res = build_fishing_stats_response_in_root(&root, Some("default".into())).unwrap();
+            assert_eq!(res["accounts"][0]["days_count"], 0);
+            assert!(res["accounts"][0]["updated_at"].is_null());
+            let bot = build_fishing_stats_readonly_in_root(&root, "CN:1").unwrap();
+            assert_eq!(bot["stats"], empty_stats("CN:1"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            assert_eq!(count_backups(&dir, "1.new-catches-backup-"), 0);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn summary_preserves_invalid_schema_and_json_handling() {
         let root = make_temp_root("invalid_summary");
         let path = root.join("1.json");
@@ -1585,8 +1413,11 @@ mod tests {
         });
         assert!(migrated_summary(&doc.to_string()).is_none());
         std::fs::write(&path, doc.to_string()).unwrap();
-        for _ in 0..2 {
-            let res = build_fishing_stats_response_in_root(&root, Some("default".into())).unwrap();
+        // Refresh after clearing must release store.lock before migrating another UID.
+        for res in [
+            clear_fishing_stats_file_in(&root, Some("default".into())).unwrap(),
+            build_fishing_stats_response_in_root(&root, Some("default".into())).unwrap(),
+        ] {
             assert_eq!(res["accounts"][0]["days_count"], 1);
             assert_eq!(res["stats"]["account_key"], "default");
         }

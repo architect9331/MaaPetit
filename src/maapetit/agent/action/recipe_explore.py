@@ -533,6 +533,11 @@ def catalog_thumb(frame, scales=(1., 1.)):
     left = strip[:, 4:7].mean(axis=1) - strip[:, :2].mean(axis=1)
     right = strip[:, 10:12].mean(axis=1) - strip[:, 14:].mean(axis=1)
     bright = (left > 3) & (right > 3) & (left + right > 36)
+    # A background edge can hide one side of the translucent thumb. Bridge only
+    # short, enclosed gaps where the combined contrast still shows the thumb.
+    enclosed = cv2.morphologyEx(bright.astype(np.uint8)[:, None], cv2.MORPH_CLOSE,
+                                np.ones((21, 1), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=(0,))
+    bright |= (enclosed[:, 0] != 0) & (left + right > 36)
     mask = cv2.morphologyEx(bright.astype(np.uint8)[:, None], cv2.MORPH_CLOSE,
                             np.ones((12, 1), np.uint8))
     rows = np.flatnonzero(mask)
@@ -1356,7 +1361,7 @@ class _ExploreSession:
             if len(vision.inspect_slots(frame).slots) != i:
                 return self.stop("食材槽数量与本次选择不符。", halt=True)
             ingredient = recipe["ingredients"][i]
-            tabs = inventory_tabs(ingredient["accepts"])
+            tabs = inventory_tabs(ingredient["accepts"], tool)
             ordinary_fish = tabs == (3,) and ingredient["quality"] == "normal"
             unknown_fish = {key for key in self.unconfirmed_fish if key[1] in group} if plan else set()
             if plan:
@@ -1585,7 +1590,7 @@ class _ExploreSession:
             if dish not in self.recipes:
                 continue
             for slot, group in zip(self.recipes[dish]["ingredients"], groups):
-                tabs = inventory_tabs(slot["accepts"])
+                tabs = inventory_tabs(slot["accepts"], self.recipes[dish]["appliance"])
                 if len(tabs) == 1:
                     for item in group:
                         self.item_tabs[item] = tabs

@@ -3,6 +3,22 @@ use maapetit_account::{FishingMetric as Metric, FishingReportStats, FishingStop}
 use maapetit_maa::{BuiltinTask, RunTrigger as Trigger};
 use maapetit_notification::markdown_escape as esc;
 
+// The host report renderer currently has Chinese and English templates.
+pub(crate) fn report_locale(preference: Option<&str>, system: impl FnOnce() -> Option<String>) -> &'static str {
+    let detected;
+    let locale = match preference.map(str::trim) {
+        None | Some("" | "system") => {
+            detected = system();
+            detected.as_deref().unwrap_or("en")
+        }
+        Some(explicit) => explicit,
+    };
+    match locale.split(['-', '_']).next() {
+        Some(code) if code.eq_ignore_ascii_case("zh") => "zh-CN",
+        _ => "en-US",
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ReportJob(usize, Option<BuiltinTask>);
 
@@ -140,7 +156,7 @@ impl RunReport {
         lines: &mut ReportLines,
     ) -> String {
         let text = Text {
-            zh: matches!(language, None | Some("system" | "zh-CN" | "zh-TW")),
+            zh: report_locale(language, sys_locale::get_locale) == "zh-CN",
         };
         let start = DateTime::from_timestamp_millis(self.start)
             .map(|time| time.with_timezone(zone).naive_local());
@@ -510,11 +526,10 @@ impl Text {
     fn efficiency(self, stats: &FishingReportStats) -> Option<String> {
         let (_, catches) = stats.counts();
         let (duration_secs, recorded) = stats.metric(Metric::Duration)?;
-        if catches == 0 || recorded != stats.sessions() || duration_secs < 30 {
+        if recorded != stats.sessions() {
             return None;
         }
-        let tenths =
-            ((catches as u128 * 36_000) + (duration_secs as u128 / 2)) / duration_secs as u128;
+        let tenths = hourly_tenths(catches, duration_secs);
         if tenths == 0 {
             return None;
         }
@@ -676,8 +691,16 @@ impl Text {
         self.recognition(stats, &mut details);
         if let Some(reason) = stats.stop().filter(|_| !progress) {
             let reason = match reason {
+                FishingStop::CatchLimit { count } if self.zh => format!("已钓够 {count} 条"),
+                FishingStop::CatchLimit { count } => format!("Catch target reached ({count})"),
                 FishingStop::Manual => self.get("手动停止", "Manually stopped").into(),
                 FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted").into(),
+                FishingStop::FoodDepleted => {
+                    self.get("快捷栏已无食物", "Out of food in the quick bar").into()
+                }
+                FishingStop::FoodUnassigned => {
+                    self.get("快捷栏未配置食物", "No food assigned to the quick bar").into()
+                }
                 FishingStop::CoopEnergy => {
                     self.get("联机生机值已耗尽", "Co-op energy depleted").into()
                 }
@@ -774,11 +797,61 @@ impl Text {
     }
 }
 
+fn hourly_tenths(catches: u64, seconds: u64) -> u128 {
+    if seconds < 30 {
+        return 0;
+    }
+    (u128::from(catches) * 36_000 + u128::from(seconds / 2)) / u128::from(seconds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Utc;
     use serde_json::{json, Value};
+
+    #[test]
+    fn hourly_rates_match_client() {
+        let cases: Vec<(u64, Option<u64>, u64)> = serde_json::from_str(include_str!(
+            "../../../../tests/fishingRates.json"
+        ))
+        .unwrap();
+        for (count, seconds, expected) in cases {
+            assert_eq!(
+                hourly_tenths(count, seconds.unwrap_or_default()),
+                u128::from(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn hourly_rate_handles_the_largest_ledger_count_without_wrapping() {
+        assert_eq!(hourly_tenths(u64::MAX, 30), u128::from(u64::MAX) * 1200);
+        assert_eq!(hourly_tenths(1, u64::MAX), 0);
+    }
+
+    #[test]
+    fn report_preference_precedes_system_and_falls_back_to_english() {
+        for pref in [None, Some("system"), Some("")] {
+            assert_eq!(report_locale(pref, || Some("zh_Hant_TW".into())), "zh-CN");
+            assert_eq!(report_locale(pref, || Some("en-GB".into())), "en-US");
+            assert_eq!(report_locale(pref, || None), "en-US");
+        }
+        for (pref, expected) in [("zh-TW", "zh-CN"), ("en-US", "en-US"), ("xx", "en-US")] {
+            assert_eq!(report_locale(Some(pref), || unreachable!()), expected);
+        }
+    }
+
+    #[test]
+    fn absent_statistics_use_the_same_fallback_as_the_preview() {
+        let report = example_report(false);
+        for (preference, template) in [("zh-TW", "zh-CN"), ("ja-JP", "en-US"), ("xx", "en-US")] {
+            assert_eq!(
+                report.render_delivery(&Utc, Some(preference), true, true, None, true),
+                report.render_delivery(&Utc, Some(template), true, false, None, true),
+            );
+        }
+    }
 
     fn example_report(progress: bool) -> RunReport {
         let start = Utc
@@ -913,6 +986,50 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(Value::Object(examples), expected);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_settled_code_reaches_detailed_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("store.lock"), "").unwrap();
+        let report = RunReport::new(ReportOutcome::Completed, Trigger::Manual, 0, 180_000);
+        for (code, zh, en) in [
+            ("catch_limit", "已钓够 3 条", "Catch target reached (3)"),
+            ("food_depleted", "快捷栏已无食物", "Out of food in the quick bar"),
+            ("food_unassigned", "快捷栏未配置食物", "No food assigned to the quick bar"),
+            ("unknown", "停止原因", "Stop reason"),
+        ] {
+            let row = |id, end, label| json!({
+                "session_id": id, "mode": "coastal", "status": "completed",
+                "casts": 3, "catches": 3, "ended_at": end, "stop_reason": label,
+                "meta": {"maa_run_id": "target", "maa_task_id": 31}
+            });
+            let first = row("a", "2026-12-16T10:40:33Z", "体力耗尽");
+            let mut last = row("b", "2026-12-16T10:43:30Z", "local private diagnostic");
+            last["reason_code"] = json!(code);
+            if matches!(code, "catch_limit" | "unknown") {
+                last["reason_value"] = json!(3);
+            }
+            std::fs::write(
+                ledger.join("default.json"),
+                json!({"schema_version":1,"days":{"today":{"sessions":[last, first]}}}).to_string(),
+            )
+            .unwrap();
+            let stats = maapetit_account::fishing_report_stats(dir.path(), "target", &[31], None)
+                .await
+                .unwrap();
+            for (lang, expected) in [("zh-CN", zh), ("en-US", en)] {
+                let (_, plain, markdown) =
+                    report.render_delivery(&Utc, Some(lang), true, true, Some(&stats), true);
+                for text in [plain, markdown.unwrap()] {
+                    assert_eq!(text.contains(expected), code != "unknown", "{text}");
+                    assert!(!text.contains("local private") && !text.contains("体力耗尽"));
+                    assert!(!text.contains("Stamina depleted"));
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -1053,6 +1170,69 @@ mod tests {
                 let (_, body) =
                     report.render(&Utc, Some(language), detailed, include, Some(&stats));
                 assert!(!body.lines().any(|line| line == reason));
+            }
+        }
+    }
+
+    #[test]
+    fn scheduled_failure_never_promotes_unknown_labels_or_changes_plain_for_qq() {
+        let start = Utc
+            .with_ymd_and_hms(2026, 12, 31, 23, 59, 0)
+            .unwrap()
+            .timestamp_millis();
+        let unknown = BuiltinTask::named(
+            "claim_mail\ntoken=secret123456 https://example.invalid C:\\Private",
+        );
+        assert!(unknown.is_none());
+        let report = RunReport::new(
+            ReportOutcome::Failed,
+            Trigger::Schedule,
+            start,
+            start + 120_000,
+        )
+        .with_jobs(1, vec![], vec![ReportJob::new(1, unknown)]);
+        for (language, expected) in [
+            ("zh-CN", "【任务失败】定时 · 12-31"),
+            ("en-US", "Failed · Scheduled · 12-31"),
+        ] {
+            let render = |qq| report.render_delivery(&Utc, Some(language), true, true, None, qq);
+            let (title, plain, extra) = render(false);
+            assert!(extra.is_none());
+            assert_eq!(title, expected);
+            let (heading, body, markdown) = render(true);
+            assert_eq!((&heading, &body), (&title, &plain));
+            let markdown = markdown.unwrap();
+            assert!(markdown.starts_with("### "));
+            assert!(!plain.contains("**"));
+            for text in [&plain, &markdown] {
+                assert!(text.contains("01-01"));
+                assert!(text.contains("#1"));
+                for secret in ["claim_mail", "secret123456", "example.invalid", "Private"] {
+                    assert!(!text.contains(secret));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn failure_and_success_lists_have_independent_limits_in_both_formats() {
+        let jobs = |positions: std::ops::RangeInclusive<usize>| {
+            positions.map(|i| ReportJob::new(i, None)).collect()
+        };
+        let report = RunReport::new(ReportOutcome::Failed, Trigger::Manual, 0, 1000).with_jobs(
+            18,
+            jobs(7..=18),
+            jobs(1..=6),
+        );
+        for detailed in [true, false] {
+            let (_, plain, markdown) =
+                report.render_delivery(&Utc, Some("zh-CN"), detailed, false, None, true);
+            for text in [plain, markdown.unwrap()] {
+                let (failed, passed) = text.split_once("#7").unwrap();
+                assert!(failed.contains("#5（另 1 项）"));
+                assert!(!text.contains("#6"));
+                assert!(passed.contains("#16（另 2 项）"));
+                assert!(!text.contains("#17"));
             }
         }
     }

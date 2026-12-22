@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -48,6 +48,112 @@ from maapetit.agent.tree_chopping_vision import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _stamp_interact(frame: np.ndarray, *, pickup: bool) -> None:
+    for x, name in ((830, "interact_f"), (875, "pickup_text")):
+        if not pickup and name == "pickup_text":
+            continue
+        path = ROOT / "resource" / "image" / "exploration" / f"{name}.png"
+        tpl = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        y = 445 - tpl.shape[0] // 2
+        frame[y:y + tpl.shape[0], x:x + tpl.shape[1]] = tpl
+
+
+def test_tree_pickup_requires_current_prompt_before_each_interaction() -> None:
+    neighbour = np.zeros((720, 1280, 3), dtype=np.uint8)
+    _stamp_interact(neighbour, pickup=False)
+    wood = neighbour.copy()
+    _stamp_interact(wood, pickup=True)
+    for frames, expected in (
+        ([neighbour], []),
+        ([None] * 6, []),
+        ([None] * 4 + [wood, neighbour], [1.0]),
+        ([wood, neighbour], [1.0]),
+        ([None, wood, neighbour], [1.0]),
+        ([wood, wood, neighbour], [1.0, 0.5]),
+    ):
+        runtime = Mock(stopped=False)
+        runtime.capture.side_effect = frames
+        runtime.find_text.return_value = None
+        runtime.ocr.return_value = [SimpleNamespace(text="对话", box=(875, 430, 60, 30))]
+        observed = []
+        with patch.object(tc, "_hold_binding_timed") as hold:
+            result = tc._pickup_after_chop(runtime, Mock(), tc.PickupDetector(), 1.0, 2, "east",
+                                           on_pickup_frame=observed.append)
+        assert result == ("ok", 2, "east")
+        assert [call.args[1:] for call in hold.call_args_list] == [("interact", d) for d in expected]
+        assert observed == ([] if frames[-1] is None else [neighbour])
+
+
+def test_remapped_pickup_only_reads_selected_row() -> None:
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for cy in (445, 501):
+        frame[cy-24:cy+24, 875:1075] = (43, 46, 54)
+    runtime = Mock(stopped=False)
+    runtime.find_text.return_value = None
+    runtime.game_keys.get.return_value = Binding("key", ord("E"))
+    detector = tc.PickupDetector()
+    assert detector.probe(frame, runtime, allow_key_fallback=True) is None
+    runtime.ocr.assert_not_called()
+    frame[435:455, 845:868] = (57, 72, 81)
+    cv2.putText(frame, "E", (850, 451), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (220, 232, 240), 2)
+    for label, presses in (("缇卡", 0), ("拾取雪球", 0), ("拾取", 1)):
+        runtime.capture.side_effect = [frame, None]
+        runtime.ocr.return_value = [
+            SimpleNamespace(text=label, box=(900, 430, 60, 30)),
+            SimpleNamespace(text="拾取", box=(900, 486, 60, 30)),
+        ]
+        with patch.object(tc, "_hold_binding_timed") as hold:
+            tc._pickup_after_chop(runtime, Mock(), detector, 1.0, 0, "east")
+        assert hold.call_count == presses
+        if presses:
+            assert hold.call_args.args[1] == "interact"
+        else:
+            assert "当前交互目标" in runtime.log.call_args.args[0]
+        assert runtime.log.call_args.kwargs["detail"]
+
+
+def test_pickup_timeout_preserves_frame_for_distance_only() -> None:
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for wait in (0.22, 0.25, 1.0):
+        runtime = Mock(stopped=False)
+        runtime.find_text.return_value = None
+        runtime.capture.side_effect = [frame] + [None] * 6
+        observed = []
+        with patch.object(tc, "_hold_binding_timed") as hold, patch.object(tc.time, "monotonic", return_value=0):
+            tc._pickup_after_chop(runtime, Mock(), tc.PickupDetector(), 1.0, 0, "east",
+                                  wait_s=wait, on_pickup_frame=observed.append)
+        hold.assert_not_called()
+        assert observed == [frame]
+        assert round(sum(c.args[0] for c in runtime.sleep.call_args_list), 3) == max(0.72, wait + 0.12)
+        assert "未识别" in runtime.log.call_args.args[0]
+
+
+def test_missing_pickup_detector_skips_wait_but_checks_vitality() -> None:
+    for detector in (None, Mock(ready=False)):
+        runtime = Mock(stopped=False)
+        runtime.find_text.return_value = None
+        with patch.object(tc, "_hold_binding_timed") as hold:
+            tc._pickup_after_chop(runtime, Mock(), detector, 1.0, 0, "east")
+        runtime.sleep.assert_not_called()
+        runtime.find_text.assert_called_once()
+        hold.assert_not_called()
+        assert "检测器不可用" in runtime.log.call_args.args[0]
+
+
+def test_pickup_templates_follow_vertical_scale_changes() -> None:
+    detector = tc.PickupDetector()
+    for scale in (1.0, 0.9, 1.0):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for x, name in ((830, "interact_f"), (875, "pickup_text")):
+            path = ROOT / "resource" / "image" / "exploration" / f"{name}.png"
+            tpl = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+            tpl = cv2.resize(tpl, None, fx=1, fy=scale, interpolation=cv2.INTER_AREA)
+            y = round(720 - 275 * scale) - tpl.shape[0] // 2
+            frame[y:y + tpl.shape[0], x:x + tpl.shape[1]] = tpl
+        hit = detector.detect(frame, Mock(capture_vertical_scale=scale))
+        assert hit is not None and hit.kind == "template"
 
 
 def _stamp_axe_hud(frame: np.ndarray) -> None:
@@ -108,6 +214,7 @@ class _VirtualTileWorld:
     """2D continuous top-down world simulator for closed-loop `run_tree_chopping_loop` tests."""
 
     pressed = ForegroundInput.pressed
+    generation = 0
 
     def __init__(
         self,
@@ -204,6 +311,7 @@ class _VirtualTileWorld:
         self.held: set[int] = set()
         self.logs: list[str] = []
         self.swings = 0
+        self.wood_available = False
         self.interact_holds: list[float] = []
         self.key_holds: list[tuple[int, float]] = []
         self.camera_moves: list[tuple[int, int]] = []
@@ -360,6 +468,7 @@ class _VirtualTileWorld:
             elif code == ord("D"):
                 dxs = eff * speed * self.lateral_gain
             elif code == ord("F"):
+                self.wood_available = False
                 self.interact_holds.append(dur)
                 if self.yaw_kick_after_pickups is not None and len(self.interact_holds) == self.yaw_kick_after_pickups[0]:
                     self.camera_yaw_deg += float(self.yaw_kick_after_pickups[1])
@@ -428,6 +537,7 @@ class _VirtualTileWorld:
         del seconds
         if button == 0:
             self.swings += 1
+            self.wood_available = True
             lunge = _LUNGE_DIR.get(self._facing) if self._facing is not None else None
             if self.swing_lunge_cells > 0.0 and lunge is not None:
                 self._move(lunge[0] * self.swing_lunge_cells, lunge[1] * self.swing_lunge_cells)
@@ -532,6 +642,8 @@ class _VirtualTileWorld:
 
         if self.axe_equipped:
             _stamp_axe_hud(frame)
+        if self.wood_available:
+            _stamp_interact(frame, pickup=True)
         return frame
 
 
@@ -1995,6 +2107,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(captured["route_style"], "line")
         self.assertIsNone(captured["tile_preset"])
         self.assertEqual(captured["pickup_hold_s"], 1.0)
+        self.assertIs(captured["pickup_on_move"], False)
         # The pipeline leaves the step budget per tree to the code's default.
         self.assertNotIn("max_steps_without_tree", common["MaaPetit_TreeChopping"]["custom_action_param"])
         self.assertEqual(captured["max_steps_without_tree"], tc.DEFAULT_MAX_STEPS_WITHOUT_TREE)
@@ -2007,9 +2120,17 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 patch("maapetit.agent.action.tree_chopping_low_angle.run_low_angle_backward_route", side_effect=_fake_loop),
             ):
                 captured.clear()
-                fake_argv.custom_action_param = json.dumps({"route_style": route, "auto_pickup": False})
+                fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_on_move": True})
+                self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
+                self.assertIs(captured["pickup_on_move"], True)
+                fake_argv.custom_action_param = json.dumps(
+                    {"route_style": route, "auto_pickup": False, "pickup_on_move": True}
+                )
                 self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
                 self.assertIsNone(captured["pickup_hold_s"])
+                self.assertIs(captured["pickup_on_move"], False)
+                fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_on_move": "false"})
+                self.assertFalse(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
 
 
 
@@ -2031,6 +2152,10 @@ class _StopDuringHoldAdapter:
     """Mimics `ForegroundInput`: once stopped, `check()` (and so `_down`/`_up`) raises."""
 
     pressed = ForegroundInput.pressed
+    generation = 0
+
+    def foreground(self) -> bool:
+        return not self.stopped
 
     def __init__(self, bindings: _FakeBindings, *, stop_during_wait: bool) -> None:
         self.bindings = bindings
@@ -2076,6 +2201,38 @@ class _StopDuringHoldAdapter:
 class TreeChoppingSafetyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.vision = TreeChoppingVision()
+
+    def test_travel_pickup_only_holds_for_plain_pickup_and_respects_the_binding(self) -> None:
+        runtime = Mock(stopped=False)
+        adapter = _StopDuringHoldAdapter(_FakeBindings(interact=Binding("mouse", 3)), stop_during_wait=False)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _stamp_interact(frame, pickup=False)
+        detector = tc.PickupDetector()
+        for label in ("拾取雪球", "采摘", "打开", "拾取铃铛", "对话", "拾取"):
+            runtime.ocr.return_value = [SimpleNamespace(text=label, box=(875, 430, 60, 30))]
+            tc.pickup_on_walk_frame(runtime, adapter, detector, frame)
+            self.assertEqual(adapter.waits, [tc.Exploration.PICKUP_HOLD_SECONDS] if label == "拾取" else [])
+        self.assertEqual(adapter.released, [("mouse", 3)])
+        runtime.capture.assert_not_called()
+        runtime.sleep.assert_not_called()
+
+    def test_travel_pickup_rejects_stale_prompt_and_releases_on_stop(self) -> None:
+        runtime = Mock(stopped=False)
+        adapter = _StopDuringHoldAdapter(_FakeBindings(), stop_during_wait=True)
+        detector = Mock(ready=True)
+
+        def pause(*args, **kwargs):
+            adapter.generation += 1
+            return tc.PickupHit("template", "拾取")
+
+        detector.probe.side_effect = pause
+        tc.pickup_on_walk_frame(runtime, adapter, detector, Mock())
+        self.assertEqual(adapter.waits, [])
+        detector.probe.side_effect = None
+        detector.probe.return_value = tc.PickupHit("template", "拾取")
+        with self.assertRaises(TaskStopped):
+            tc.pickup_on_walk_frame(runtime, adapter, detector, Mock())
+        self.assertEqual(adapter.released, [("key", ord("F"))])
 
     def test_trace_frames_are_saved_only_in_developer_mode(self) -> None:
         frame = np.full((720, 1280, 3), 90, dtype=np.uint8)
