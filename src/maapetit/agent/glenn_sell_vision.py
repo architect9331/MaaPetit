@@ -406,6 +406,23 @@ def _locate_yellow_qty_bubble_roi(frame: Frame) -> tuple[int, int, int, int] | N
     return _locate_yellow_qty_bubble_box(frame)
 
 
+def quantity_digits(frame: Frame) -> Frame | None:
+    box = _locate_yellow_qty_bubble_box(frame)
+    if not box:
+        return None
+    x, y, w, h = box
+    return badge_digits(frame[y + 3 : y + h - 3, x + 3 : x + w - 3])
+
+
+def badge_digits(inner: Frame) -> Frame:
+    """Separate light lettering from the gold slider and amount badges."""
+    hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
+    white_digit_mask = (hsv[:, :, 2] > 210) & (hsv[:, :, 1] < 80)
+    canvas = np.full((inner.shape[0], inner.shape[1], 3), 255, dtype=np.uint8)
+    canvas[white_digit_mask] = 0
+    return canvas
+
+
 def _render_qty_bubble_for_only_rec(
     frame: Frame,
     bubble_box: tuple[int, int, int, int],
@@ -417,10 +434,7 @@ def _render_qty_bubble_for_only_rec(
     ax, ay, bw, bh = bubble_box
     inset = 3 if bw > 10 and bh > 10 else 0
     inner = _crop(frame, (ax + inset, ay + inset, max(4, bw - 2 * inset), max(4, bh - 2 * inset)))
-    hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
-    white_digit_mask = (hsv[:, :, 2] > 210) & (hsv[:, :, 1] < 80)
-    canvas = np.full((inner.shape[0], inner.shape[1], 3), 255, dtype=np.uint8)
-    canvas[white_digit_mask] = 0
+    canvas = badge_digits(inner)
     return cv2.copyMakeBorder(
         canvas,
         top=6,

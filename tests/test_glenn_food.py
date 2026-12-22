@@ -780,3 +780,17 @@ def test_downward_scroll_accepts_a_clipped_first_row():
     ):
         frame, at_end = food.scroll_grid(rt, np.array([0.0]), -5)
     assert frame is settled and not at_end
+
+
+@pytest.mark.parametrize("text,score", [("2.120", 0.89), ("2120", 1.0), ("102.120", 1.0), ("2.1.20", 1.0)])
+def test_unreliable_badge_pair_falls_back_to_independent_reads(text, score):
+    from maapetit.agent import glenn_food as food
+
+    crop = np.full((28, 20, 3), 255, np.uint8)
+    with (
+        patch.object(food, "badge_pair", return_value=[crop, crop]),
+        patch.object(food, "recognize_line", return_value=[(text, score)]),
+        patch.object(food, "read_selected_quantity", return_value=3),
+        patch.object(food, "amount", return_value=125),
+    ):
+        assert food.stack_numbers(Mock(), Mock(), Mock()) == (3, 125)

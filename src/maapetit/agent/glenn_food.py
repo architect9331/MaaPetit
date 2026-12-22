@@ -17,10 +17,12 @@ from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
     GridSlot,
+    badge_digits,
     compute_grid_fingerprint,
     detect_grid_slots,
     grid_frames_similar,
     is_glenn_sell_screen,
+    quantity_digits,
     read_number,
     read_selected_quantity,
     recognize_line,
@@ -92,17 +94,23 @@ def read_price(rt: ImageOCR, patch: Frame) -> int:
     return value
 
 
+def read_numbers(rt: ImageOCR, patches: list[Frame], dot: Frame) -> list[int] | None:
+    # OCR often merges repeated single digits across whitespace. Draw one
+    # explicit boundary per pair and reject any missing or extra separators.
+    line = np.hstack([piece for patch in patches for piece in (patch, dot)][:-1])
+    for text, score in recognize_line(rt.context, line):
+        parts = [part.strip() for part in text.split(".")]
+        if score >= 0.98 and len(parts) == len(patches) and all(re.fullmatch(r"[1-9][0-9]*", p) for p in parts):
+            return [int(p) for p in parts]
+    return None
+
+
 def read_price_row(rt: ImageOCR, patches: list[Frame]) -> list[int]:
     if len(patches) > 1:
-        # OCR often merges repeated single digits across whitespace. Draw one
-        # explicit boundary per pair and reject any missing or extra separators.
         dot = np.full_like(patches[0][:, :12], patches[0][0, 0])
         cv2.putText(dot, ".", (0, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (60, 65, 71), 1, cv2.LINE_AA)
-        line = np.hstack([piece for patch in patches for piece in (patch, dot)][:-1])
-        for text, score in recognize_line(rt.context, line):
-            parts = [part.strip() for part in text.split(".")]
-            if score >= 0.98 and len(parts) == len(patches) and all(re.fullmatch(r"[1-9][0-9]*", p) for p in parts):
-                return [int(p) for p in parts]
+        if prices := read_numbers(rt, patches, dot):
+            return prices
     return [read_price(rt, patch) for patch in patches]
 
 
@@ -504,7 +512,7 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
     raise Unreadable("背包滚动次数超限")
 
 
-def amount(rt: ImageOCR, frame: Frame) -> int:
+def amount_badges(frame: Frame) -> Iterator[tuple[int, int, int, int]]:
     # Price badge moves with the slider when selecting part of a stack.
     gold = cv2.inRange(
         cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
@@ -513,11 +521,45 @@ def amount(rt: ImageOCR, frame: Frame) -> int:
     )
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(gold)[2]:
         if w >= 44 and 22 <= h <= 39:
-            roi = (int(x) + 625, int(y) + 389, int(w) - 24, int(h))
-            value, _ = read_number(rt.context, frame, roi=roi, min_score=0.8)
-            if value:
-                return value
+            yield int(x) + 625, int(y) + 389, int(w) - 24, int(h)
+
+
+def amount(rt: ImageOCR, frame: Frame) -> int:
+    for roi in amount_badges(frame):
+        value, _ = read_number(rt.context, frame, roi=roi, min_score=0.8)
+        if value:
+            return value
     raise Unreadable("未读到售价")
+
+
+def badge_pair(frame: Frame) -> list[Frame] | None:
+    # Both badges have the same font and contrast. Keep the native scale.
+    quantity = quantity_digits(frame)
+    badges = list(amount_badges(frame))
+    if quantity is None or len(badges) != 1:
+        return None
+    x, y, w, h = badges[0]
+    total = badge_digits(frame[y + 3 : y + h - 3, x : x + w - 3])
+    patches = []
+    for crop in (quantity, total):
+        height, width = crop.shape[:2]
+        if height > 28:
+            return None
+        top = (28 - height) // 2
+        patch = np.full((28, width + 2, 3), 255, np.uint8)
+        patch[top : top + height, 1:-1] = crop
+        patches.append(patch)
+    return patches
+
+
+def stack_numbers(rt: ImageOCR, frame: Frame, slot: GridSlot) -> tuple[int | None, int]:
+    if patches := badge_pair(frame):
+        dot = np.full((28, 10, 3), 255, np.uint8)
+        cv2.putText(dot, ".", (1, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 2, cv2.LINE_AA)
+        numbers = read_numbers(rt, patches, dot)
+        if numbers and numbers[0] <= 99:
+            return numbers[0], numbers[1]
+    return read_selected_quantity(rt, frame, slot), amount(rt, frame)
 
 
 @dataclass(frozen=True)
@@ -766,10 +808,9 @@ def _read_details(frame: Frame, slot: GridSlot, names: dict[str, str]) -> tuple[
     if label is None:
         return None
     name, stamina = label
-    count = read_selected_quantity(rt, frame, slot)
+    count, total = stack_numbers(rt, frame, slot)
     if not count or count > 99 or not stamina:
         raise Unreadable(f"{name} 数量或体力异常")
-    total = amount(rt, frame)
     return name, stamina, count, total
 
 
