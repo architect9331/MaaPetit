@@ -55,7 +55,10 @@ def require_frame(rt: ShopView, ready: Callable[[Frame], bool], message: str) ->
 
 
 def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
-    require(rt.runtime.scroll_in_place(*rt.point(x, y), dy=120 * ticks, steps=1), "滚动失败")
+    require(rt.move(x, y), "无法定位滚动区域")
+    # Let Unity see the new pointer position before sending the wheel event.
+    rt.capture()
+    require(rt.runtime.scroll_hovered(*rt.point(x, y), dy=120 * ticks), "滚动失败")
     return rt.capture()
 
 
@@ -107,7 +110,11 @@ def price_coins(frame: Frame) -> list[tuple[int, int]]:
     )
 
 
-def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
+def picker_aligned(coins: list[tuple[int, int]]) -> bool:
+    return len(coins) == 14 and 293 <= coins[0][0] <= 294 and coins[-1][0] - coins[0][0] >= 106
+
+
+def next_picker_page(rt: ShopView, previous_y: tuple[int, int], remaining: int) -> Frame:
     # A wheel step is 70 px, a row is ~106 px. Even identical pages
     # shift by 2-3 px. At the end Unity clamps the last row to y=435.
     def arrived(img: Frame) -> bool:
@@ -116,7 +123,12 @@ def next_picker_page(rt: ShopView, previous_y: int, remaining: int) -> Frame:
         coins = price_coins(img)
         if remaining <= 14:
             return len(coins) >= remaining and 433 <= coins[-1][0] <= 437
-        return len(coins) == 14 and 1 <= coins[0][0] - previous_y <= 4
+        if len(coins) != 14:
+            return False
+        # Rounding can shift a single row by one pixel on the same page.
+        top = coins[0][0] - previous_y[0]
+        bottom = coins[-1][0] - previous_y[1]
+        return 1 <= top <= 4 and 1 <= bottom <= 4 and top + bottom >= 3
 
     return require_frame(rt, arrived, "逐份列表未能确认翻页")
 
@@ -213,7 +225,8 @@ def servings(
             break
         if not advance:
             wheel(rt, 641, 329, -3)
-        frame = next_picker_page(rt, min(c.y for c in rows[0]), count - len(prices))
+        bounds = min(c.y for c in rows[0]), max(c.y for c in rows[-1])
+        frame = next_picker_page(rt, bounds, count - len(prices))
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
 
@@ -238,20 +251,34 @@ def filter_food(rt: ShopView) -> None:
     frame = rt.capture()
     require(is_glenn_sell_screen(rt, frame), "请在格连商店出售界面开始")
     require(empty_selection(rt, frame), "请先清空待售列表")
-    require(safe_click(rt, 1220, 215, post_delay=0.15), "切换消耗品失败")
+
+    def consumables(img: Frame) -> bool:
+        # The selected category has a dark circular background behind the icon.
+        y = img.shape[0] // 2 - 145
+        return float((img[y - 22 : y + 22, 1196:1244, 1] < 100).mean()) > 0.35
+
+    def menu_open(img: Frame) -> bool:
+        return float((img[364:643, 853:1033, 1] < 100).mean()) > 0.5
+
+    if not consumables(frame):
+        require(safe_click(rt, 1220, 215, post_delay=0), "切换消耗品失败")
+        require_frame(rt, consumables, "未进入消耗品")
     rt.panel = "filter"
-    require(safe_click(rt, 948, 680, post_delay=0.15), "打开筛选失败")
-    wheel(rt, 945, 520, -5)
-    rt.sleep(0.38)
-    frame = rt.capture()
-    hits = rt.ocr(frame=frame, roi=(840, 350, 214, 308))
-    food = next((h for h in hits if normalize(h.text) in {"food", "食物", "食品", "料理", "美食"}), None)
-    require(food is not None and 530 <= food.box[1] <= 560, "未找到食物筛选")
-    if food:
-        require(safe_click(rt, 948, food.box[1] + food.box[3] // 2, post_delay=0.2), "筛选失败")
+    require(safe_click(rt, 948, 680, post_delay=0), "打开筛选失败")
+    require_frame(rt, menu_open, "未打开筛选")
+    frame = wheel(rt, 945, 520, -5)
+    deadline = task_time.monotonic() + 1.5
+    while True:
+        hits = rt.ocr(frame=frame, roi=(840, 350, 214, 308))
+        food = next((h for h in hits if normalize(h.text) in {"food", "食物", "食品", "料理", "美食"}), None)
+        if food and 530 <= food.box[1] <= 560:
+            break
+        require(task_time.monotonic() < deadline and menu_open(frame), "未找到食物筛选")
+        frame = rt.capture()
+    require(safe_click(rt, 948, food.box[1] + food.box[3] // 2, post_delay=0), "筛选失败")
+    require_frame(rt, lambda img: not menu_open(img), "筛选未关闭")
     rt.panel = "shop"
     # Choosing the active filter again preserves the previous scroll offset.
-    rt.sleep(0.25)
     for _ in range(20):
         before = rt.capture()
         frame = scroll_grid(rt, before, 10)
@@ -488,9 +515,11 @@ def pick_servings(
         coins = price_coins(img)
         if reduced_to_one and count > 14:
             return bool(coins)
-        # The non-scrollable layout centers its first row seven pixels lower.
-        first_y = 301 if count <= 14 else 294
-        return len(coins) >= min(count, 14) and abs(coins[0][0] - first_y) <= 1
+        if count > 14:
+            # While the picker scales in, both rows can be visible but the
+            # wheel still goes to the opening animation. Wait for full pitch.
+            return picker_aligned(coins)
+        return len(coins) >= count and abs(coins[0][0] - 301) <= 1
 
     closing = False
 
@@ -563,7 +592,9 @@ def inspect(
             name = names.get(normalize(label))
             if not name:
                 # Short Chinese titles can merge with the divider in the larger crop.
-                title = rt.ocr(frame=frame[190:247, 590:868].copy(), roi=(0, 0, 278, 57))
+                # The first title can still be sliding when the panel becomes legible.
+                source = rt.capture() if opening else frame
+                title = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
                 name = names.get(normalize("".join(hit.text for hit in title)))
                 if not name:
                     return None

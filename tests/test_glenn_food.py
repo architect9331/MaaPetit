@@ -133,7 +133,7 @@ def test_picker_uses_row_motion_even_when_prices_are_identical(remaining, before
             side_effect=lambda y: [(y, 350)] * 7 + [(y + 105, 350)] * 7,
         ),
     ):
-        assert food.next_picker_page(view, before, remaining) == after
+        assert food.next_picker_page(view, (before, before + 105), remaining) == after
 
 
 def test_stationary_inventory_with_duplicate_boundary_icons_is_not_a_new_page():
@@ -329,3 +329,22 @@ def test_overlapping_final_page_only_recognizes_the_new_row():
     ):
         assert food.price_rows(Mock(), image, 1) == [[Cell(357, 435, 29)]]
         read.assert_called_once()
+
+
+def test_picker_ignores_one_pixel_jitter_until_both_rows_advance():
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(stopped=False)
+    view.capture.side_effect = [(296, 402), (298, 404)]
+    with (
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", side_effect=lambda ys: [(y, 350) for y in ys for _ in range(7)]),
+    ):
+        assert food.next_picker_page(view, (295, 402), 60) == (298, 404)
+
+
+def test_picker_needs_full_row_spacing_before_the_first_wheel():
+    from maapetit.agent.glenn_food import picker_aligned
+
+    assert not picker_aligned([(295, 350)] * 7 + [(399, 350)] * 7)
+    assert picker_aligned([(293, 350)] * 7 + [(399, 350)] * 7)
