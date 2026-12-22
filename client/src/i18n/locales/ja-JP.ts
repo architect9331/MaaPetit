@@ -795,6 +795,10 @@ export default {
     tomorrow: '明日',
   },
   common: {
+    gameLanguageRequired: "简体中文が必要",
+    gameLanguageChineseText: "中国語を認識",
+    gameLanguageChineseTextHint: "ゲーム内の中国語テキストを認識します。他のゲーム内言語では未テストです。",
+    albumGameLanguageInstructions: "ゲーム内言語を簡体字中国語（简体中文）に切り替え、コレクションのトップ画面を開いて既定のグループのままにしてください。",
     retry: "再試行",
     more: "その他",
     backToTasks: "タスク一覧に戻る",

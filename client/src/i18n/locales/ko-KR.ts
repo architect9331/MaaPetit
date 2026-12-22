@@ -795,6 +795,10 @@ export default {
     tomorrow: '내일',
   },
   common: {
+    gameLanguageRequired: "간체 필수",
+    gameLanguageChineseText: "중국어 인식",
+    gameLanguageChineseTextHint: "게임 내 중국어 문자를 인식합니다. 다른 게임 언어는 테스트하지 않았습니다.",
+    albumGameLanguageInstructions: "게임 언어를 중국어 간체(简体中文)로 바꾸고 컬렉션 첫 화면을 연 뒤 기본 그룹을 유지하세요.",
     retry: "다시 시도",
     more: "더보기",
     backToTasks: "작업 목록으로 돌아가기",

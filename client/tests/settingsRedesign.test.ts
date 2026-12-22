@@ -153,6 +153,8 @@ vi.mock('@/components/settings/game/HotkeySection', () => ({ HotkeySection: () =
 
 it('keeps dialogue and pickup options in Runtime & Hotkeys', () => {
   const html = renderToStaticMarkup(createElement(RuntimeHotkeysSection));
+  expect(html.match(/data-game-language="required"/g)).toHaveLength(1);
+  expect(html.match(/data-game-language="chinese-text"/g)).toHaveLength(4);
   for (const key of [...dialogue.global_option, ...pickup.global_option]) {
     expect(html).toContain(key);
   }

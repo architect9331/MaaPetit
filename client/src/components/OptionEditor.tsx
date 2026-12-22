@@ -1,3 +1,4 @@
+import { GameLanguageNotice } from '@/components/ui/GameLanguageNotice';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import {
@@ -1149,7 +1150,9 @@ export function OptionEditor({
               : resolveI18nText(caseItem.label, langKey) || caseItem.name;
             return {
               value: caseItem.name,
-              label,
+              label: optionKey === 'TreeChopping_Route' && caseItem.name === 'orchard_select'
+                ? label + ' ? ' + t('common.gameLanguageRequired')
+                : label,
               icon: caseItem.icon,
             };
           })}
@@ -1162,6 +1165,9 @@ export function OptionEditor({
           }}
         />
       </div>
+      {optionKey === 'TreeChopping_Route' && selectedCaseName === 'orchard_select' && (
+        <GameLanguageNotice evidence="required" />
+      )}
       {selectedCaseNote && (
         <p role="note" data-option-case-note={selectedCaseName} data-caution={selectedCase?.caution ? 'yes' : undefined}
           className={selectedCase?.caution

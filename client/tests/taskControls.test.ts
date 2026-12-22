@@ -2,11 +2,14 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AddTaskPanel } from '@/components/AddTaskPanel';
+import { FlowerPlacementPanel } from '@/components/FlowerPlacementPanel';
 import { TaskItem } from '@/components/TaskItem';
 import { useAppStore } from '@/stores/appStore';
 import { TextInput } from '@/components/FormControls';
 import { MaskedOptionInput, OptionEditor } from '@/components/OptionEditor';
 import { maskUid, maskUidInText } from '@/utils/uid';
+import treeChopping from '../../tasks/TreeChopping.json';
 import runtime from '../../options/Runtime.json';
 import { createDefaultOptionValue } from '@/stores/helpers';
 import type { OptionDefinition, ProjectInterface } from '@/types/interface';
@@ -171,4 +174,71 @@ describe('MaskedOptionInput & sensitive TextInput', () => {
     const disabledMatches = markup.match(/disabled=""/g) ?? [];
     expect(disabledMatches).toHaveLength(2);
   });
+});
+
+
+const chineseRecognitionTasks = [
+  'claim_mail', 'claim_events', 'claim_footprints', 'claim_encyclopedia', 'claim_bazaar_daily',
+  'redeem_codes', 'open_meteors', 'npc_chat', 'auto_navigate', 'auto_recovery',
+  'cooking_recipe_scan_next', 'cooking_inventory_scan_next',
+];
+
+it.each([true, false])('uses the task ID for language labels in the queue (desktop=%s)', desktopMode => {
+  for (const taskName of [...chineseRecognitionTasks, 'start_game', 'star_visit', 'tree_chopping']) {
+    const task = { id: 'language', taskName, customName: 'Renamed task', enabled: true, optionValues: {} };
+    useAppStore.setState({
+      projectInterface: {
+        interface_version: 2, name: 'Test', controller: [], resource: [],
+        task: [{ name: taskName, entry: taskName }],
+      },
+      instances: [{ id: 'flow', name: 'Flow', selectedTasks: [task] }],
+    });
+    const html = renderToStaticMarkup(createElement(TaskItem, { task, instanceId: 'flow', desktopMode }));
+    expect(html).toContain('Renamed task');
+    expect(html.includes('data-game-language="chinese-text"'), taskName).toBe(chineseRecognitionTasks.includes(taskName));
+    expect(html).not.toContain('data-game-language="required"');
+  }
+});
+
+it('requires Simplified Chinese for the map-selection route only', () => {
+  const project = {
+    ...treeChopping, interface_version: 2, name: 'Test', controller: [], resource: [],
+  } as ProjectInterface;
+  for (const { name } of treeChopping.option.TreeChopping_Route.cases) {
+    useAppStore.setState({
+      projectInterface: project,
+      globalOptionValues: { TreeChopping_Route: { type: 'select', caseName: name } },
+    });
+    const html = renderToStaticMarkup(createElement(OptionEditor, { optionKey: 'TreeChopping_Route', globalScope: true }));
+    expect(html.includes('data-game-language="required"'), name).toBe(name === 'orchard_select');
+  }
+});
+
+
+it.each([true, false])('marks confirmed tasks in the picker (desktop=%s)', desktopMode => {
+  useAppStore.setState({
+    projectInterface: {
+      interface_version: 2, name: 'Test', controller: [], resource: [],
+      task: [
+        { name: 'claim_encyclopedia', label: 'Claim rewards', entry: 'claim_encyclopedia' },
+        { name: 'start_game', label: 'Start game', entry: 'start_game' },
+      ],
+    },
+    instances: [{ id: 'flow', name: 'Flow', selectedTasks: [] }],
+    activeInstanceId: 'flow',
+  });
+  const html = renderToStaticMarkup(createElement(AddTaskPanel, { desktopMode }));
+  expect(html).toContain('Claim rewards');
+  expect(html).toContain('Start game');
+  expect(html.match(/data-game-language="chinese-text"/g)).toHaveLength(1);
+  expect(html).not.toContain('data-game-language="required"');
+});
+
+it('shows the language requirement before starting flower placement', () => {
+  const html = renderToStaticMarkup(createElement(FlowerPlacementPanel, {
+    rows: 1, cols: 1, cells: [null], obstacles: [false], computing: false, reserve: 0,
+  }));
+  const id = html.match(/id="([^"]+)" data-game-language="required"/)?.[1];
+  expect(id).toBeTruthy();
+  expect(html).toContain('aria-describedby="' + id + '"');
 });

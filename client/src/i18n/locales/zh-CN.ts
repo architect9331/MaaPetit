@@ -795,6 +795,10 @@ export default {
     tomorrow: '明天',
   },
   common: {
+    gameLanguageRequired: "游戏需简体",
+    gameLanguageChineseText: "识别中文",
+    gameLanguageChineseTextHint: "该功能识别游戏内的中文文字，其他游戏语言尚未测试。",
+    albumGameLanguageInstructions: "将游戏语言切换为简体中文，打开万象收藏首页并保持默认分组。",
     retry: "重试",
     more: "更多",
     backToTasks: "返回任务列表",
