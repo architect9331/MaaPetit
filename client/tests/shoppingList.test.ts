@@ -32,6 +32,21 @@ describe('community shopping list', () => {
     expect(loadShoppingList()).toEqual([]);
   });
 
+  it('recovers standalone reminders alongside full favorites without resetting quantities', () => {
+    const full = Array.from({ length: MAX_SHOPPING_ITEMS }, (_, i) => ({ itemName: String(i), quantity: 3 }));
+    saveShoppingList(full);
+    values.set('maapetit.aggregator.itemSubscriptions', JSON.stringify([
+      { id: 'a', itemName: '０', remindAt: 1 },
+      { id: 'b', itemName: '桌子', remindAt: 2, sentAt: 3 },
+      { id: 'c', itemName: '椅子', remindAt: 4 },
+    ]));
+    const list = loadShoppingList();
+    expect(list).toEqual([...full, { itemName: '桌子', quantity: 1 }, { itemName: '椅子', quantity: 1 }]);
+    saveShoppingList(list);
+    values.delete('maapetit.aggregator.itemSubscriptions');
+    expect(loadShoppingList()).toEqual(list);
+  });
+
   it('places new items first and recognizes truncated names by Unicode code point', () => {
     const itemName = 'x'.repeat(63) + '😀tail';
     const list = setShoppingQuantity([{ itemName: 'other', quantity: 1 }], { itemName }, 1);

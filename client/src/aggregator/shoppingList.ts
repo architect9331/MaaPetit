@@ -1,3 +1,5 @@
+import { loadAggregatorItemSubscriptions, MAX_ITEM_SUBSCRIPTIONS } from './aggregatorItemSubscriptions';
+
 export interface ShoppingItem {
   itemName: string;
   quantity: number;
@@ -45,18 +47,22 @@ function sanitizeList(value: unknown): ShoppingItem[] {
     if (!item) continue;
     const key = normalizeShoppingName(item.itemName);
     if (!unique.has(key)) unique.set(key, item);
-    if (unique.size >= MAX_SHOPPING_ITEMS) break;
+    // Existing reminders must remain manageable even with a full legacy favorites list.
+    if (unique.size >= MAX_SHOPPING_ITEMS + MAX_ITEM_SUBSCRIPTIONS) break;
   }
   return [...unique.values()];
 }
 
 export function loadShoppingList(): ShoppingItem[] {
+  let saved: ShoppingItem[] = [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? sanitizeList(JSON.parse(raw)) : [];
+    if (raw) saved = sanitizeList(JSON.parse(raw));
   } catch {
-    return [];
+    // Reminders are stored separately and can still be recovered.
   }
+  const reminders = loadAggregatorItemSubscriptions();
+  return reminders.length ? sanitizeList([...saved, ...reminders]) : saved;
 }
 
 export function saveShoppingList(items: ShoppingItem[]): void {

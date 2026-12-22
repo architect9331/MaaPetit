@@ -181,6 +181,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
   it('shows pending counts on cart items and limits the separate panel to the selected product', () => {
     const render = (panelOpen: boolean) => renderToStaticMarkup(createElement(ShoppingList, {
+      shopWindow: 0,
       selected: panelOpen ? '蓝莓' : null, closePanel: vi.fn(), notificationConfigured: true, onOpenNotificationSettings: vi.fn(),
       items: [{ itemName: '蓝莓', quantity: 4 }],
       nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(),

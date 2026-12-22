@@ -48,13 +48,14 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
 }
 
 export function ShoppingList({
-  items, nameOf, onQuantity, source, renderCode, onReminder, reminders, selected, closePanel,
+  items, nameOf, onQuantity, source, shopWindow, renderCode, onReminder, reminders, selected, closePanel,
   onSaveReminders, notificationConfigured, onOpenNotificationSettings,
 }: {
   items: ShoppingItem[];
   nameOf: (name: string) => string;
   onQuantity: (item: ShoppingItem, quantity: number) => void;
   source: AggregatorSource;
+  shopWindow: number;
   renderCode: CodeRenderer;
   onReminder?: (key: string) => void;
   notificationConfigured: boolean | null;
@@ -119,7 +120,7 @@ export function ShoppingList({
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1 ms-auto">
-              <SellerButton key={source} itemName={name} source={source}
+              <SellerButton key={`${source}:${shopWindow}`} itemName={name} source={source}
                 renderCode={renderCode} />
               <div className="flex w-[94px] justify-center">
                 <QuantityControl item={item} onChange={value => onQuantity(item, value)} />

@@ -987,7 +987,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     <div ref={panelRef} id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className={activePanel === 'shoppingList'
       ? '@container flex min-h-0 flex-1 flex-col' : '@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3'}>
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
-        <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
+        <ShoppingList shopWindow={aggregatorWindowStartMs('shop_items', feed.now, aggregatorSource)}
+          items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource}
           renderCode={codeControl} reminders={isDesktopRuntime ? subscriptions : []}
           selected={isDesktopRuntime ? reminderProduct : null} closePanel={() => setReminderProduct(null)}
