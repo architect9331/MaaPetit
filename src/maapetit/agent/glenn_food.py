@@ -198,18 +198,23 @@ def checked(frame: Frame, cell: Cell) -> bool:
 def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
     if not cells:
         return
+    frame = rt.capture()
     for _ in range(3):
-        frame = rt.capture()
         require(picker_open(frame), "逐份选择已关闭")
-        pending = [cell for cell, wanted in cells if checked(frame, cell) != wanted]
-        if not pending:
-            return
-        for cell in pending:
-            # Moving to the next cell before Unity saw the button-up drags the list.
+        for cell, wanted in cells:
+            if checked(frame, cell) == wanted:
+                continue
+            # Moving to the next cell before Unity sees button-up drags the list.
+            # Advance on the checkmark itself, not a fixed click/settling delay.
             require(rt.move(cell.x, cell.y - 49), "定位料理失败")
-            rt.sleep(0.03)
-            require(safe_click(rt, cell.x, cell.y - 49, post_delay=0.03), "调整勾选失败")
-        if wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), 0.18) is not None:
+            require(safe_click(rt, cell.x, cell.y - 49, post_delay=0), "调整勾选失败")
+            changed = wait_frame(rt, lambda img: checked(img, cell) == wanted, 0.18)
+            if changed is None:
+                frame = rt.capture()
+                break
+            require(picker_open(changed), "逐份选择已关闭")
+            frame = changed
+        if all(checked(frame, c) == wanted for c, wanted in cells):
             return
     raise Unreadable("个别份数未按方案勾选")
 
@@ -593,12 +598,11 @@ def pick_servings(
     if reduced_to_one:
         require(
             rt.runtime.swipe(
-                *rt.point(812, 477), *rt.point(626, 471), duration_ms=140, end_hold_ms=60, post_delay=0.1
+                *rt.point(812, 477), *rt.point(626, 471), duration_ms=90, end_hold_ms=30, post_delay=0
             ),
             "调整数量失败",
         )
-        reduced = rt.capture()
-        require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
+        require_frame(rt, lambda img: operation.worker.submit(_one_selected, img, slot).result(), "未能缩减至一份")
     require(safe_click(rt, 829, 531, post_delay=0), "打开逐份选择失败")
     rt.panel = "picker"
 
@@ -635,19 +639,20 @@ def pick_servings(
 
     closing = False
 
-    def wait_closed() -> None:
+    def wait_closed() -> Frame:
         rt.panel = "shop"
-        require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
+        closed = require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "逐份选择未关闭")
         rt.picker_closed = True
+        return closed
 
     def cancel() -> None:
         nonlocal closing
         require(safe_click(rt, 521, 544, post_delay=0), "关闭逐份选择失败")
         closing = True
-        wait_closed()
+        closed = wait_closed()
         if cursor and cursor.upcoming:
             # The inventory re-enables input while the last prices are still being read.
-            cursor.released = rt.capture()
+            cursor.released = closed
             wait_for_hover(rt, cursor.released, cursor.upcoming)
 
     confirm = False
@@ -775,6 +780,10 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
     return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
         "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可", "暂不收购"))
     )
+
+
+def _one_selected(frame: Frame, slot: GridSlot) -> bool:
+    return read_selected_quantity(worker_ocr(), frame, slot) == 1
 
 
 def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> bool:

@@ -662,3 +662,28 @@ def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
     ):
         action._scan(view, {}, {}, {}, Mock())
     assert inspect.call_count == 2
+
+
+def test_checkbox_moves_to_next_cell_only_after_visual_feedback():
+    from maapetit.agent.glenn_food import match_checks
+
+    left, right = Cell(365, 294, 53), Cell(456, 294, 31)
+    frames = [set(), set(), {left}, {left}, {left, right}]
+    view = Mock()
+    seen = []
+
+    def capture():
+        frame = frames.pop(0)
+        seen.append(frame)
+        return frame
+
+    view.capture.side_effect = capture
+    clicks = []
+    with (
+        patch("maapetit.agent.glenn_food.picker_open", return_value=True),
+        patch("maapetit.agent.glenn_food.checked", side_effect=lambda frame, cell: cell in frame),
+        patch("maapetit.agent.glenn_food.safe_click", side_effect=lambda *_args, **_kw: clicks.append(seen[-1]) or True),
+    ):
+        match_checks(view, [(left, True), (right, True)])
+    assert clicks == [set(), {left}]
+    assert not frames
