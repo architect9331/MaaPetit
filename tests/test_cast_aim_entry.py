@@ -1605,6 +1605,147 @@ class IndependentCastAimEntryTests(TestCase):
         default = inspect.signature(entry_mod.aim_and_cast_reticle_v2).parameters["timeout_s"].default
         self.assertEqual(default, 10.0)
 
+    def test_reticle_reveal_uses_live_gain_and_stays_bounded_per_cast(self) -> None:
+        sleeps: list[float] = []
+        runtime = SimpleNamespace(controller=object(), sleep=lambda seconds: sleeps.append(float(seconds)))
+        moves: list[tuple[int, int]] = []
+        reveal = entry_mod._ReticleReveal()
+        base = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for index in range(4):
+            frame = base.copy()
+            frame[0, 0, 0] = index + 1
+            moved = reveal.advance(
+                frame,
+                runtime,  # type: ignore[arg-type]
+                gain_y=7.2727,
+                move_fn=lambda _controller, dx, dy, **kwargs: (
+                    moves.append((dx, dy)) or dy < 0 and kwargs == {"humanize": False}
+                ),
+            )
+            if index < 3:
+                self.assertTrue(moved)
+            else:
+                self.assertFalse(moved)
+                self.assertEqual(reveal.last_status, "exhausted")
+        # 35/50/70 screen px through the live vertical gain, split into legal
+        # <=260-count inputs; the whole three-push sequence is bounded per cast.
+        self.assertEqual(moves, [(0, -255), (0, -182), (0, -182), (0, -254), (0, -255)])
+        self.assertEqual(sleeps, [0.012, 0.012])
+        self.assertEqual(reveal.steps, 3)
+
+        default_gain_moves: list[tuple[int, int]] = []
+        default_reveal = entry_mod._ReticleReveal()
+        for index in range(3):
+            frame = base.copy()
+            frame[0, 0, 1] = index + 1
+            self.assertTrue(
+                default_reveal.advance(
+                    frame,
+                    runtime,  # type: ignore[arg-type]
+                    gain_y=3.2,
+                    move_fn=lambda _controller, dx, dy, **_kwargs: (
+                        default_gain_moves.append((dx, dy)) or True
+                    ),
+                )
+            )
+        self.assertEqual(default_gain_moves, [(0, -112), (0, -160), (0, -224)])
+
+    def test_reticle_reveal_skips_a_frozen_frame_without_consuming_a_step(self) -> None:
+        runtime = SimpleNamespace(controller=object())
+        moves: list[int] = []
+        reveal = entry_mod._ReticleReveal()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        move = lambda _controller, _dx, dy, **_kwargs: (moves.append(dy) or True)
+        self.assertTrue(reveal.advance(frame.copy(), runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertFalse(reveal.advance(frame.copy(), runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertEqual(reveal.last_status, "frame_unchanged")
+        self.assertEqual(reveal.steps, 1)
+        changed = frame.copy()
+        changed[0, 0, 0] = 9
+        self.assertTrue(reveal.advance(changed, runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertEqual(moves, [-112, -160])
+        self.assertEqual(reveal.steps, 2)
+
+    def test_reticle_reveal_reports_failed_input_and_consumes_one_step(self) -> None:
+        runtime = SimpleNamespace(controller=object())
+        moves: list[int] = []
+        reveal = entry_mod._ReticleReveal()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        moved = reveal.advance(
+            frame,
+            runtime,  # type: ignore[arg-type]
+            gain_y=3.2,
+            move_fn=lambda _controller, _dx, dy, **_kwargs: (moves.append(dy) or False),
+        )
+        self.assertFalse(moved)
+        self.assertEqual(reveal.last_status, "move_failed sent=112 chunk=1/1")
+        self.assertEqual(reveal.steps, 1)
+        self.assertEqual(moves, [-112])
+
+    def test_missing_reticle_handler_delivers_calibrated_reveal_and_logs_failures(self) -> None:
+        logs: list[str] = []
+        sleeps: list[float] = []
+        runtime = SimpleNamespace(
+            controller=object(),
+            log=lambda message, **_kwargs: logs.append(str(message)),
+            find_text=lambda *_args, **_kwargs: None,
+            sleep=lambda seconds: sleeps.append(float(seconds)),
+        )
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        reveal = entry_mod._ReticleReveal()
+        with patch(
+            "maapetit.agent.navigation.controller.relative_camera",
+            return_value=False,
+        ) as move:
+            outcome = entry_mod._handle_missing_reticle(
+                runtime,  # type: ignore[arg-type]
+                frame,
+                phase=cv_mod._AwaitingTarget(),
+                missing_ret_streak=1,
+                settling=False,
+                unhide_upward_on_miss=True,
+                reveal=reveal,
+                gain_y=3.2,
+                now_t=1.0,
+                aim_started_at=0.0,
+                timeout_s=10.0,
+            )
+        self.assertEqual(outcome.streak, 2)
+        self.assertIsNone(outcome.exit_state)
+        move.assert_called_once_with(runtime.controller, 0, -112, humanize=False)
+        self.assertTrue(any("疑似被岸边草地遮挡" in message for message in logs))
+        self.assertTrue(any("上移落点输入未送达" in message for message in logs))
+        self.assertEqual(sleeps, [0.07])
+        # A failed delivery is not retried with a larger blind stack.
+        self.assertEqual(reveal.steps, 1)
+
+        sleeps.clear()
+        frozen_reveal = entry_mod._ReticleReveal()
+        frozen_reveal.steps = 1
+        frozen_reveal.previous_frame = frame.copy()
+        with patch(
+            "maapetit.agent.navigation.controller.relative_camera",
+            return_value=True,
+        ) as move:
+            outcome = entry_mod._handle_missing_reticle(
+                runtime,  # type: ignore[arg-type]
+                frame.copy(),
+                phase=cv_mod._AwaitingTarget(),
+                missing_ret_streak=2,
+                settling=False,
+                unhide_upward_on_miss=True,
+                reveal=frozen_reveal,
+                gain_y=3.2,
+                now_t=1.1,
+                aim_started_at=0.0,
+                timeout_s=10.0,
+            )
+        self.assertEqual(outcome.streak, 3)
+        move.assert_not_called()
+        self.assertEqual(frozen_reveal.steps, 1)
+        self.assertTrue(any("画面与上移前一致" in message for message in logs))
+        self.assertEqual(sleeps, [0.07])
+
     def test_diag_log_is_public_and_removed_pending_state_is_absent(self) -> None:
         self.assertFalse(hasattr(cv_mod, "_GainObservationResult"))
         logs: list[tuple[str, bool]] = []

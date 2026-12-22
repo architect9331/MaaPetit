@@ -153,6 +153,11 @@ _CAST_CLAMPED_MIN_SAMPLES = 3
 _AIM_AUDIT_STATE_HEARTBEAT_S = 1.0
 _AIM_AUDIT_CAST_SEQ = 0
 
+# Inland missing-reticle recovery: up to three bounded upward camera pushes,
+# expressed as on-screen reticle travel and converted through the live
+# vertical gain. Mirrors the legacy calibrated reveal instead of raw counts.
+_RETICLE_REVEAL_DISTANCES_PX = (35.0, 50.0, 70.0)
+
 
 def _aim_audit_is_stopped(exc: BaseException) -> bool:
     # TaskStopped is a NavigationError import that is intentionally kept out of
@@ -1209,6 +1214,51 @@ class _CastAimReticleServo:
         return direction_cos >= _NUDGE_MIN_DIRECTION_COS
 
 
+@dataclass
+class _ReticleReveal:
+    """Bounded, gain-calibrated upward nudges for a reticle hidden by terrain.
+
+    A step is skipped without being consumed while the captured frame is
+    byte-identical to the one before the last push: that means the engine is
+    frozen on a stale frame, so stacking more input would only overshoot once
+    rendering resumes. The budget is per aim cast, matching the legacy reveal.
+    """
+
+    steps: int = 0
+    previous_frame: Frame | None = None
+    last_status: str = "idle"
+
+    def advance(
+        self,
+        frame: Frame,
+        runtime: RuntimeProtocol,
+        *,
+        gain_y: float,
+        move_fn: Callable[..., bool],
+    ) -> bool:
+        if self.steps >= len(_RETICLE_REVEAL_DISTANCES_PX):
+            self.last_status = "exhausted"
+            return False
+        if self.previous_frame is not None and np.array_equal(self.previous_frame, frame):
+            self.last_status = "frame_unchanged"
+            return False
+        distance_px = _RETICLE_REVEAL_DISTANCES_PX[self.steps]
+        total_dy = max(1, int(round(distance_px * max(gain_y, 0.0))))
+        self.steps += 1
+        self.previous_frame = np.array(frame, copy=True)
+        chunks = _split_reticle_move(0, -total_dy, max_dx_chunk=None)
+        self.last_status = f"sent={total_dy}"
+        for index, (chunk_x, chunk_y) in enumerate(chunks):
+            if not move_fn(runtime.controller, chunk_x, chunk_y, humanize=False):
+                self.last_status = (
+                    f"move_failed sent={total_dy} chunk={index + 1}/{len(chunks)}"
+                )
+                return False
+            if index + 1 < len(chunks):
+                runtime.sleep(_CAST_CHUNK_GAP_S)
+        return True
+
+
 @dataclass(frozen=True)
 class _MissingReticleOutcome:
     streak: int
@@ -1223,6 +1273,8 @@ def _handle_missing_reticle(
     missing_ret_streak: int,
     settling: bool,
     unhide_upward_on_miss: bool,
+    reveal: _ReticleReveal,
+    gain_y: float,
     now_t: float,
     aim_started_at: float,
     timeout_s: float,
@@ -1253,12 +1305,26 @@ def _handle_missing_reticle(
             return _MissingReticleOutcome(missing_ret_streak, _ExitStaminaExhausted(frame=frame))
     # On sunken inland ponds, the initial reticle can spawn tucked beneath the overhanging
     # grass cliff lip at the bottom edge of the pond; nudging the reticle upward reveals it.
-    if unhide_upward_on_miss and not settling and missing_ret_streak in (2, 3, 4):
+    # Use the live vertical gain and a per-cast budget of three pushes; an unchanged frame
+    # means rendering is frozen, so keep the remaining budget for a later frame.
+    if (
+        unhide_upward_on_miss
+        and not settling
+        and missing_ret_streak >= 2
+        and missing_ret_streak < max_missing
+    ):
         if missing_ret_streak == 2:
             runtime.log("未识别到抛竿落点，疑似被岸边草地遮挡，尝试上移落点显露。", detail=True)
-        relative_camera(runtime.controller, 0, -240, humanize=False)
-        runtime.sleep(0.09)
-        return _MissingReticleOutcome(missing_ret_streak, None)
+        if reveal.advance(frame, runtime, gain_y=gain_y, move_fn=relative_camera):
+            runtime.sleep(0.09)
+            return _MissingReticleOutcome(missing_ret_streak, None)
+        if reveal.last_status == "frame_unchanged" and missing_ret_streak in (2, 3):
+            runtime.log("画面与上移前一致，暂缓上移并等待新帧。", detail=True)
+        elif reveal.last_status.startswith("move_failed") and missing_ret_streak in (2, 3):
+            runtime.log(
+                f"上移落点输入未送达（{reveal.last_status}），继续观察指示器。",
+                detail=True,
+            )
     if missing_ret_streak >= max_missing:
         runtime.log("按住抛竿后未识别到抛竿落点指示器，取消本次瞄准。", detail=True)
         return _MissingReticleOutcome(
@@ -3021,6 +3087,7 @@ def _aim_and_cast_reticle_v2_core(
     )
     cached_ocean: Frame | None = None
     missing_ret_streak = 0
+    reticle_reveal = _ReticleReveal()
     center_nudges_done = 0
     last_route_audit: object = None
     # Fixed feed-forward lead is a second-verification tool: the first aim and
@@ -3234,6 +3301,8 @@ def _aim_and_cast_reticle_v2_core(
                     missing_ret_streak=missing_ret_streak,
                     settling=settling,
                     unhide_upward_on_miss=unhide_upward_on_miss,
+                    reveal=reticle_reveal,
+                    gain_y=servo.gain_y,
                     now_t=now_t,
                     aim_started_at=aim_started_at,
                     timeout_s=timeout_s,
