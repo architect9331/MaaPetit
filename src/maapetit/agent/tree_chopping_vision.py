@@ -368,16 +368,6 @@ TILE_PRESETS: dict[str, TilePreset] = {
 }
 
 
-def register_tile_style(style: SingleTileStyle) -> None:
-    """Register or override an individual floor-tile style."""
-    TILE_STYLES[style.name] = style
-
-
-def register_tile_preset(preset: TilePreset) -> None:
-    """Register or override a named `TilePreset` at runtime."""
-    TILE_PRESETS[preset.name] = preset
-
-
 def parse_custom_hsv_ranges(spec: str | None) -> tuple[TileColorRange, ...]:
     """Parse user custom HSV text like `'38-108, 14-68, 135-226'` (supports `;` for multi-range)."""
     text = str(spec or "").strip()
