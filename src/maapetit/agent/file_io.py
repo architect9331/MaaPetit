@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import time
 
+# Resolved once so tests can simulate Windows without patching os.name globally.
 _WINDOWS = os.name == "nt"
 
 
@@ -45,7 +46,7 @@ def write_json(path, data):
                 temporary.replace(path)
                 break
             except PermissionError as error:
-                if (os.name != "nt" or getattr(error, "winerror", None) not in {5, 32, 33}
+                if (not _WINDOWS or getattr(error, "winerror", None) not in {5, 32, 33}
                         or attempt == 4):
                     raise
                 time.sleep(.05 * (2 ** attempt))
@@ -55,17 +56,19 @@ def write_json(path, data):
 
 @contextmanager
 def process_file_lock(
-    path: Path,
+    path: Path | str,
     *,
     marker: bool = True,
     on_windows_error: Callable[[], Exception] | None = None,
 ) -> Generator[None, None, None]:
     """Hold an exclusive cross-process lock at path, creating its parent directory.
 
-    marker=True writes one byte before locking so Windows whole-file locks cover byte 0;
-    marker=False leaves the file untouched for peers that require an empty lock file.
+    marker=True writes the historical one-byte marker used by account_state and
+    stats_ledger; marker=False leaves the file empty for peers such as the Rust
+    cuisine store. Windows can lock byte 0 beyond the end of either file.
     on_windows_error may translate a Windows lock-acquisition failure into a domain exception.
     """
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         if marker:

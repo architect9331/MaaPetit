@@ -29,7 +29,6 @@ from maapetit.agent.cuisine_record import (
 )
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.next.l1 import STALE, Command, Observation, Sent, TextHit
-from tests._fake_msvcrt import FakeMsvcrt
 from maapetit.agent.next.l1.overlay import MAX_PICTURES, _thumbnails, guarded
 from maapetit.agent.next.l2 import Cell, CookingInventoryVision, DetectionFailed, PageCells, RankMatcher
 from maapetit.agent.next.l2.cooking_inventory import (
@@ -61,6 +60,7 @@ from maapetit.agent.next.l4.cooking_inventory_scan import (
     write_refusal,
 )
 from maapetit.agent.task_control import TaskStopped
+from tests._fake_msvcrt import FakeMsvcrt
 
 ROOT = Path(__file__).resolve().parents[1]
 MATERIALS = MaterialIndex([
@@ -440,6 +440,7 @@ class StoreLockTest(unittest.TestCase):
         with self.assertRaises(CuisineRecordError) as raised:
             self.write(fake)
         self.assertIn("10 秒", str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, OSError)
         self.assertEqual([call[0] for call in fake.calls], [FakeMsvcrt.LK_LOCK])  # nothing to unlock
         self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 

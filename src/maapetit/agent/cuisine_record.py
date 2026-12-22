@@ -275,10 +275,11 @@ def carried_counts(previous: object, items: Mapping[str, list[int]]) -> tuple[di
 def _store_lock(root: Path | None) -> Generator[None, None, None]:
     """Hold config/cuisine/store.lock the way cuisine.rs does, for one read and write.
 
-    On Windows the Rust side locks the whole empty file, so nothing may touch its bytes
-    before the lock is ours: this locks byte 0 at once and never writes to it. LK_LOCK
-    retries for about 10 seconds; if the client holds the file longer, nothing is written
-    and CuisineRecordError says why.
+    On Windows the Rust side's File::lock holds a mandatory exclusive lock on the whole
+    file, so nothing may touch its bytes before the lock is ours: this locks byte 0 at
+    once, Windows locks past the end of a file, and never writes to it. LK_LOCK retries
+    for about 10 seconds; if the client holds the file longer, nothing is written and
+    CuisineRecordError says why.
     """
     with process_file_lock(
         cuisine_dir(root) / "store.lock",
