@@ -18,11 +18,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, HandHeart, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
-import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, formatCountdownHMS, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
@@ -116,13 +116,20 @@ function MarketSkeleton({ view, shop, crops, writable, count }: {
   </div>;
 }
 
-function ShopCountdown({ resetAt }: { resetAt: number }) {
+function ResetCountdown({ resetAt, hint }: { resetAt: number; hint: string }) {
+  const { t, i18n } = useTranslation();
   const [now, setNow] = useState(Date.now);
+  const remaining = resetAt - now;
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return formatCountdownHMS(resetAt - now);
+    if (remaining <= 0) return;
+    const step = remaining > 60_000 ? 60_000 : 1000;
+    const timer = window.setTimeout(() => setNow(Date.now()), remaining % step + 1);
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  const duration = useMemo(() => resetDuration(remaining, i18n.language), [remaining, i18n.language]);
+  return <span className="hidden xl:inline-flex items-center gap-1 text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={hint}>
+    <Clock size={14} aria-hidden />{t('aggregator.resetRemaining', { duration })}
+  </span>;
 }
 
 export function AggregatorRoute() {
@@ -970,7 +977,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           {clearFiltersButton}
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-auto">
-          {nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {channel === 'shop' ? <ShopCountdown resetAt={nextReset} /> : formatCountdownHMS(nextReset - feed.now)}</span>}
+          {nextReset && <ResetCountdown key={nextReset} resetAt={nextReset}
+            hint={t(channel === 'shop' ? 'aggregator.shopReset' : 'aggregator.vegetableReset')} />}
           {viewModeControl}
           <Button
             variant="quiet"

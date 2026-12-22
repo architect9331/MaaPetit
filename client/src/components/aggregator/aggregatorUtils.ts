@@ -175,18 +175,15 @@ export function nextChannelResetMs(channel: AggregatorChannel, now = Date.now())
   return null;
 }
 
-/** Format remaining milliseconds as compact HH:MM:SS (or MM:SS when < 1 hour). */
-export function formatCountdownHMS(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const hours = Math.floor(totalSec / 3600);
-  const minutes = Math.floor((totalSec % 3600) / 60);
-  const seconds = totalSec % 60;
-  const mm = String(minutes).padStart(2, '0');
-  const ss = String(seconds).padStart(2, '0');
-  if (hours > 0) {
-    return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
-  }
-  return `${mm}:${ss}`;
+export function resetDuration(ms: number, language: string): string {
+  const unit = (value: number, name: string) => new Intl.NumberFormat(language, {
+    style: 'unit', unit: name, unitDisplay: 'narrow',
+  }).format(value);
+  if (ms < 60_000) return unit(Math.max(0, Math.ceil(ms / 1000)), 'second');
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return unit(minutes, 'minute');
+  const hours = unit(Math.floor(minutes / 60), 'hour');
+  return minutes % 60 ? hours + ' ' + unit(minutes % 60, 'minute') : hours;
 }
 
 export function detectWindowRollover(

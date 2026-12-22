@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, formatCountdownHMS, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
+import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, resetDuration, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
 import { responseBelongsToWindow } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import en from '../src/i18n/locales/en-US';
@@ -54,7 +54,10 @@ describe('channel and reset view model', () => {
     expect(nextChannelResetMs('vegetable_price', now)).toBe(Date.parse('2026-12-08T20:00:00+08:00'));
     expect(nextChannelResetMs('shop', now)).toBe(Date.parse('2026-12-09T06:00:00+08:00'));
     expect(nextChannelResetMs('wanted', now)).toBeNull();
-    expect(formatCountdownHMS(3_661_000)).toBe('01:01:01'); expect(formatCountdownHMS(-1)).toBe('00:00');
+    expect(resetDuration(3_661_000, 'en-US')).toBe('1h 1m');
+    expect(resetDuration(60_000, 'en-US')).toBe('1m');
+    expect(resetDuration(59_100, 'en-US')).toBe('60s');
+    expect(resetDuration(-1, 'en-US')).toBe('0s');
   });
   it('rejects stale-window responses and filters timestamp/identity items before display', () => {
     const response = { endpoint: 'vegetable_prices', windowKey: aggregatorWindowKey('vegetable_prices', now - 1) } as AggregatorFetchResponse;
