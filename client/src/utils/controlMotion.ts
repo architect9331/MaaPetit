@@ -22,8 +22,8 @@ function handleActivation(event: MouseEvent) {
   activation = el;
   window.setTimeout(() => { if (activation === el) activation = null; }, 0);
   // `data-mp-no-press` opts a control out of the ripple and scale feedback: it either drives
-  // its own motion (the nav rail seam handle rides a 240ms width transition) or the ripple's
-  // fixed-positioned snapshot would be left behind once the trigger moves.
+  // its own motion (e.g. the sidebar collapse toggle rides a 240ms width transition) or the
+  // ripple's fixed-positioned snapshot would be left behind once the trigger moves.
   if (!el.matches('button') || el.closest('[data-mp-no-press]') ||
     el.matches('[role=switch],[role=checkbox],[data-selection-key]')) return;
   const rect = el.getBoundingClientRect();
