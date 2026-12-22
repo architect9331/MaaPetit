@@ -2018,3 +2018,16 @@ fn queued_mutate_authorized_aborts_after_revocation_without_upstream_call() {
         assert_eq!(m.calls.load(Ordering::Relaxed), 0);
     });
 }
+
+#[tokio::test]
+async fn disconnected_market_does_not_expose_request_parameters() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    let failure = reqwest::Client::builder().no_proxy().build().unwrap()
+        .get(format!("http://{address}/?search=private"))
+        .send().await.unwrap_err();
+    let error = AggregatorError::transport(failure);
+    assert_eq!(error.code, "UPSTREAM_UNAVAILABLE");
+    assert_eq!(error.message, "NETWORK_REFUSED");
+}

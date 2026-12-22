@@ -250,6 +250,40 @@ impl AggregatorError {
             status: 400,
         }
     }
+    // Never expose URLs, request parameters or arbitrary upstream text in the client.
+    fn transport(error: reqwest::Error) -> Self {
+        use std::error::Error;
+
+        let mut reason = if error.is_timeout() {
+            "NETWORK_TIMEOUT"
+        } else if error.is_connect() {
+            "NETWORK_CONNECT"
+        } else {
+            "NETWORK_INTERRUPTED"
+        };
+        let mut cause = error.source();
+        while let Some(err) = cause {
+            let detail = err.to_string().to_ascii_lowercase();
+            if detail.contains("dns") || detail.contains("lookup address") {
+                reason = "NETWORK_DNS";
+                break;
+            }
+            if detail.contains("certificate") || detail.contains("tls handshake") {
+                reason = "NETWORK_TLS";
+                break;
+            }
+            if let Some(io) = err.downcast_ref::<std::io::Error>() {
+                match io.kind() {
+                    std::io::ErrorKind::ConnectionRefused => reason = "NETWORK_REFUSED",
+                    std::io::ErrorKind::TimedOut => reason = "NETWORK_TIMEOUT",
+                    _ => {}
+                }
+            }
+            cause = err.source();
+        }
+        Self { message: reason.into(), ..Self::upstream(503, 0) }
+    }
+
     fn upstream(status: u16, retry: i64) -> Self {
         Self {
             code: if status == 429 {
@@ -1965,7 +1999,7 @@ impl AggregatorState {
                 .header(reqwest::header::ACCEPT_ENCODING, "gzip")
                 .send()
                 .await
-                .map_err(|_| AggregatorError::upstream(503, 0))?;
+                .map_err(AggregatorError::transport)?;
             let status = resp.status().as_u16();
             let now = self.now();
             if !resp.status().is_success() {
@@ -2163,7 +2197,7 @@ impl AggregatorState {
         let resp = req
             .send()
             .await
-            .map_err(|_| AggregatorError::upstream(503, 0))?;
+            .map_err(AggregatorError::transport)?;
         let status = resp.status().as_u16();
         let now = self.now();
         let etag = resp
@@ -2238,7 +2272,7 @@ async fn read_bounded_body(response: reqwest::Response) -> Result<Vec<u8>, Aggre
 async fn read_limited_body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, AggregatorError> {
     let gzip = response.headers().get(reqwest::header::CONTENT_ENCODING).and_then(|s| s.to_str().ok()).is_some_and(|s| s.eq_ignore_ascii_case("gzip"));
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| AggregatorError::upstream(503, 0))? {
+    while let Some(chunk) = response.chunk().await.map_err(AggregatorError::transport)? {
         if body.len() + chunk.len() > max { return Err(AggregatorError::upstream(502, 0)); }
         body.extend_from_slice(&chunk);
     }
