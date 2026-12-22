@@ -77,3 +77,18 @@ impl AppConfigState {
 
 #[cfg(test)]
 mod credential_boundaries;
+
+/// Resolve older profiles that only stored the community provider.
+pub fn game_server(config: &serde_json::Value) -> &str {
+    let settings = &config["settings"];
+    match settings["gameServer"].as_str() {
+        Some(server @ ("cn" | "asia" | "us" | "eu" | "cht")) => server,
+        _ => match settings["aggregatorSource"].as_str() {
+            Some("gameta_asia") => "asia",
+            Some("gameta_us") => "us",
+            Some("gameta_eu") => "eu",
+            Some("gameta_cht") => "cht",
+            _ => "cn",
+        },
+    }
+}

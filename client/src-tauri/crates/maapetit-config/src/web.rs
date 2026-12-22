@@ -376,9 +376,7 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
-        if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
-            view["settings"]["gameServer"] = json!(server);
-        }
+        view["settings"]["gameServer"] = json!(crate::game_server(data));
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -607,6 +605,9 @@ impl ConfigChange {
             match server.as_str() {
                 Some("cn" | "asia" | "us" | "eu" | "cht") => {
                     config["settings"]["gameServer"] = server.clone();
+                    if let Some(settings) = config["settings"].as_object_mut() {
+                        settings.remove("aggregatorSource");
+                    }
                 }
                 _ => return Err(Invalid("未知游戏区服")),
             }
@@ -1048,6 +1049,14 @@ mod tests {
             Err(Invalid(_))
         ));
         assert_eq!(saved["form"]["encryptedValues"]["pwd"], "sealed");
+    }
+
+    #[test]
+    fn legacy_market_selection_is_visible_as_a_game_server() {
+        let mut config = json!({"settings":{"aggregatorSource":"gameta_us"}});
+        assert_eq!(crate::game_server(&config), "us");
+        config["settings"]["gameServer"] = json!("cn");
+        assert_eq!(crate::game_server(&config), "cn");
     }
 
     #[test]

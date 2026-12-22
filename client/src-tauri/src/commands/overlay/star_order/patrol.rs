@@ -110,7 +110,7 @@ pub(super) fn basic() -> Outcome {
     if maapetit_storage::get_app_data_dir().is_ok_and(|root| {
         let dir = root.join("config");
         let config = maapetit_storage::read_json(&dir.join("mxu-MaaPetit.json")).ok().flatten();
-        let server = config.as_ref().and_then(|v| v["settings"]["gameServer"].as_str());
+        let server = config.as_ref().map(maapetit_config::game_server);
         let day = maapetit_island::data::game_day(chrono::Utc::now(), server);
         exhausted(&dir, &day)
     }) {
