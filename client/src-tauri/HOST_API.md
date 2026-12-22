@@ -41,7 +41,8 @@
 
 ### 聚合数据
 
-- IPC　`aggregator_fetch`、`aggregator_mutate`、`aggregator_get_icon`、`aggregator_cache_status`、`aggregator_clear_cache`
+- IPC　`aggregator_fetch`、`aggregator_mutate`、`aggregator_cache_status`、`aggregator_clear_cache`
+- 桌面端图标使用 `mp-icon` 协议，由宿主按图标清单返回图片，无需启用 Web 服务。
 - HTTP　`POST /aggregator/fetch`、`GET /aggregator/icon`、`POST /aggregator/mutate`、`GET /aggregator/status`、`POST /aggregator/cache/clear`
 
 ### 账号与统计

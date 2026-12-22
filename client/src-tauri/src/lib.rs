@@ -1,4 +1,5 @@
 mod commands;
+mod item_icon;
 mod island_trace;
 mod debug_export;
 #[cfg(windows)]
@@ -228,6 +229,7 @@ pub fn run() {
 
     // 自动迁移旧版注册表自启动到任务计划程序
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("mp-icon", item_icon::serve)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
