@@ -21,8 +21,16 @@ describe('shop disposal', () => {
     expect(plan.stamina).toBe(210);
     expect(plan.sell[15]).toBeUndefined();
   });
+  it('falls back to the automatic plan for invalid manual quantities', () => {
+    for (const mode of ['reserve', 'ratio'] as const) {
+      const policy = { mode, value: 2 };
+      const auto = planDishes([stew], policy, new Set(), new Map());
+      expect(planDishes([stew], policy, new Set(), new Map([['14/53', NaN]]))).toEqual(auto);
+    }
+  });
   it('rejects stale or malformed snapshots', () => {
     const scan = { scan: 'old', time: new Date().toISOString(), dishes: [stew], skipped: 0 };
+    expect(parseDishScan(JSON.stringify({ ...scan, uid: 'private' }), 'old')).toEqual(scan);
     expect(() => parseDishScan(JSON.stringify(scan), 'new')).toThrow();
     expect(() => parseDishScan(JSON.stringify({ ...scan, dishes: [stew, stew] }), 'old')).toThrow();
   });

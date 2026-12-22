@@ -29,7 +29,8 @@ export function parseDishScan(raw: string, token: string): DishScan {
     }
     slots.add(row.slot);
   }
-  return data;
+  const { scan, time, skipped, dishes } = data;
+  return { scan, time, skipped, dishes };
 }
 
 export type Policy = { mode: 'ratio' | 'reserve'; value: number };
@@ -56,13 +57,13 @@ export function planDishes(dishes: DishStack[], policy: Policy, protectedSlots: 
   for (const group of groups) {
     const { dish, key, indices } = group;
     const manual = protectedSlots.has(dish.slot) ? 0 : overrides.get(key);
-    if (manual === undefined) continue;
+    if (manual === undefined || !Number.isFinite(manual)) continue;
     group.sell = Math.max(0, Math.min(indices.length, Math.floor(manual)));
     stamina += (indices.length - group.sell) * dish.stamina;
   }
   for (const group of groups) {
     const { dish, indices, key, ratio, price } = group;
-    if (!protectedSlots.has(dish.slot) && !overrides.has(key)) {
+    if (!protectedSlots.has(dish.slot) && !Number.isFinite(overrides.get(key))) {
       const keep = policy.mode === 'ratio'
         ? (ratio >= policy.value ? indices.length : 0)
         : Math.min(indices.length, Math.max(0, Math.ceil((policy.value - stamina) / dish.stamina)));

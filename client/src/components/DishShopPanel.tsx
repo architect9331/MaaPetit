@@ -49,6 +49,7 @@ function range(low: number, high: number, digits = 0) {
 }
 
 function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; scan: React.ReactNode }) {
+  const [emptyKey, setEmptyKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const { t } = useTranslation();
   const { draft: { mode, values, buff, perfect, edits }, editPlan } = useCuisineScan();
@@ -172,10 +173,12 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
                       <td className="r">{level.ratio.toFixed(3)}</td>
                       <td className="r">{level.indices.length}</td>
                       <td className="r">
-                        <input type="number" min="0" max={level.indices.length} step="1" value={level.sell}
+                        <input type="number" min="0" max={level.indices.length} step="1"
+                          value={emptyKey === level.key ? '' : level.sell} onBlur={() => setEmptyKey(null)}
                           disabled={locked || disabled} aria-label={[name, level.price, t('dishShop.sale')].join(' ')}
                           className="mp-input mp-control-sm w-20 text-right"
                           onChange={e => {
+                            setEmptyKey(e.target.value === '' ? level.key : null);
                             const next = new Map(edits);
                             if (e.target.value === '') next.delete(level.key);
                             else next.set(level.key, Number(e.target.value));
