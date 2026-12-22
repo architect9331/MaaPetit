@@ -239,6 +239,44 @@ class TestCookingVision(unittest.TestCase):
             self.assertTrue(1165 <= hit.click_point[0] <= 1235)
             self.assertTrue(28 <= hit.click_point[1] <= 55)
 
+    def test_wide_esc_matches_real_japanese_skip_prompt(self) -> None:
+        # Only the top-right HUD crop; no player information or full game frame.
+        crop_path = ROOT / "tests" / "fixtures" / "cooking_skip_wide_ja.png"
+        crop = cv2.imdecode(np.fromfile(str(crop_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(crop.shape, (75, 195, 3))
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[10:85, 1080:1275] = crop
+        vision = CookingVision()
+        hit = vision.detect_skip(frame)
+        self.assertIsNotNone(hit)
+        # The original template by itself does not match this real keycap.
+        vision._wide_esc = None
+        self.assertIsNone(vision.detect_skip(frame))
+
+    def test_wide_esc_skip_requires_aligned_icon_and_menu_gate(self) -> None:
+        wide = cv2.imdecode(
+            np.fromfile(str(self.tpl_dir / "cook_skip_esc_wide.png"), dtype=np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        self.assertIsNotNone(wide)
+        for bg_bgr in ((250, 250, 250), (15, 20, 28), (45, 130, 65)):
+            with self.subTest(background=bg_bgr):
+                frame = np.full((720, 1280, 3), bg_bgr, dtype=np.uint8)
+                _paste_rgba(frame, wide, 1115, 30)
+                self.assertIsNone(self.vision.detect_skip(frame))
+                misaligned = frame.copy()
+                _paste_rgba(misaligned, self.ico_rgba, 1230, 50)
+                self.assertIsNone(self.vision.detect_skip(misaligned))
+                _paste_rgba(frame, self.ico_rgba, 1230, 30)
+                hit = self.vision.detect_skip(frame)
+                self.assertIsNotNone(hit)
+                ctrl = CookingSkipController(self.vision)
+                self.assertEqual(ctrl.step(frame, 1.0).action, "none")
+                ctrl.arm_from_cook_menu(1.0)
+                self.assertEqual(ctrl.step(frame, 2.0).action, "esc")
+                ctrl.reset()
+                self.assertEqual(ctrl.step(frame, 3.0, tab_visible=True).action, "none")
+
     def test_skip_rejects_misaligned_or_single_element(self) -> None:
         # Esc badge alone without ⏭ icon must not trigger.
         frame = np.full((720, 1280, 3), (180, 130, 90), dtype=np.uint8)
