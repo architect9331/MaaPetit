@@ -25,7 +25,9 @@ import math
 import os
 from pathlib import Path
 import statistics
+import sys
 import tempfile
+import traceback
 from typing import Any, Literal, assert_never
 import time as wall_time
 
@@ -511,6 +513,35 @@ def _setup_knock_gate(
         if monitor is not None:
             monitor.stop()
         return None, None
+
+
+def _inland_session_ending(
+    *,
+    runtime_stopped: bool,
+    bank_failed: bool,
+    telemetry_stop_reason: str,
+    stop_reason: str,
+    exception: BaseException | None,
+) -> tuple[str, str, str]:
+    """Classify a session ending from the finally block, including a live exception.
+
+    A TaskStopped unwinding through the finally block is a user stop; any other
+    exception means the session is being aborted and must not be reported as a
+    normal completion. Returns ``(summary_label, audit_ending, stop_reason)``.
+    """
+    if exception is not None and not isinstance(exception, TaskStopped):
+        reason = stop_reason or f"程序异常：{type(exception).__name__}: {exception}"
+        return "因程序异常中断", "exception", reason
+    if exception is not None or runtime_stopped:
+        return "已停止", "stopped", stop_reason or telemetry_stop_reason or "stopped"
+    ending = "已停止" if bank_failed else "已完成"
+    if telemetry_stop_reason and telemetry_stop_reason not in (
+        "completed", "max_steps_reached", "route_end", "user_goal",
+    ):
+        code = "failed"
+    else:
+        code = "completed"
+    return ending, code, stop_reason or telemetry_stop_reason or code
 
 
 def run_inland_lake_fishing(
@@ -1002,6 +1033,477 @@ def _track_pond_scans(
     return scan, scan_water
 
 
+def _run_inland_patrol_loop(
+    *,
+    _footprints_account_key, active_line_model, adapter,
+    adaptive_predict, adaptive_tracker, align_camera,
+    approach_shore, auto_eat, bank: InnerBankRoute | None,
+    bite_timeout, c_vision, cast_strategy,
+    counters, detect_escape_fish, detect_fish,
+    detect_patrol_fish, detect_weak_fish, detector,
+    enable_sprint, f_vision, fast_bite_enabled,
+    fd_vision, footprints_state, footprints_vision,
+    harvest_counts, independent_tracker, knock_gate,
+    mask_screenshot_uid, max_grid_steps, motion_lead,
+    net_guard, patrol,
+    plan_frame: Callable[[Frame, InlandSegResult | None], LineContour2DPlan],
+    popup_state, record_harvest, reel_timeout,
+    route_end_mode, route_label, runtime,
+    sampler, screenshot_dir, seg_backend,
+    segment_frame: Callable[[Frame], InlandSegResult | None],
+    segment_water_only: Callable[[Frame], InlandSegResult | None],
+    stop_ctrl,
+    target_quality, tracker, use_pond_aim_scan,
+    water_dir, water_edge_patrol,
+) -> InlandLakeFishingResult | None:
+    skip_zones: list[SkipZone] = []
+    skip_fish_until: float = 0.0
+    retried_line_loss = False
+    while not runtime.stopped:
+        if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
+            counters.stop_reason = "达到最大步数上限"
+            runtime.log(f"已达到最大步数保护上限（{max_grid_steps} 步），鱼塘自动钓鱼完成。")
+            return InlandLakeFishingResult(
+                True, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "max_steps_reached"
+            )
+
+        reached_reason = stop_ctrl.check(counters.catches)
+        if reached_reason is None and stop_ctrl.timed_stop() is not None:
+            reached_reason = _timed_stop_label(stop_ctrl)
+        if reached_reason is not None:
+            counters.stop_reason = reached_reason
+            runtime.log(f"已满足停止条件（{reached_reason}），鱼塘自动钓鱼安全收尾。")
+            break
+
+        patrol.refresh_lighting()
+        frame = runtime.capture()
+        if frame is None:
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "empty_frame"
+            )
+        patrol_frame_at = task_time.monotonic()
+        frame_before_guard = frame
+
+        with timed("guard"):
+            guard_status, frame = _guard_patrol_frame(
+                runtime,
+                adapter,
+                patrol,
+                frame,
+                f_vision=f_vision,
+                fd_vision=fd_vision,
+                detector=detector,
+                net_guard=net_guard,
+                counters=counters,
+                skip_zones=skip_zones,
+                auto_eat=auto_eat,
+                popup_state=popup_state,
+                cast_strategy_key=cast_strategy.key,
+            )
+        if frame is not frame_before_guard:
+            patrol_frame_at = task_time.monotonic()
+        if guard_status == "continue":
+            continue
+        if guard_status == "stop":
+            break
+        if guard_status in ("stopped", "rod_equip_failed", "network_disconnected", "overlay_blocked"):
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, guard_status
+            )
+
+        now_t = task_time.monotonic()
+        if (
+            footprints_vision is not None
+            and footprints_vision.ready
+            and is_scheduled_footprints_claim_due(
+                footprints_state,
+                now_fn=lambda: now_t,
+                account_key=_footprints_account_key(),
+            )
+        ):
+            patrol.stop_walk(adapter)
+            patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+            fp_res = maybe_claim_hud_footprints(
+                runtime,
+                frame,
+                footprints_vision,
+                footprints_state,
+                adapter=adapter,
+                now_fn=task_time.monotonic,
+                account_key=_footprints_account_key(),
+            )
+            if runtime.stopped:
+                counters.stop_reason = "手动停止"
+                return InlandLakeFishingResult(
+                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
+                )
+            if fp_res.triggered:
+                patrol.restore_pitch_quick(runtime, adapter)
+                continue
+
+        if star_orders.pending() and is_idle_hud(f_vision, frame):
+            patrol.stop_walk(adapter)
+            patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+            adapter.release()
+            if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
+                patrol.restore_pitch_quick(runtime, adapter)
+                skip_zones.clear()
+            continue
+
+        if not runtime.stopped:
+            stop_ctrl.patrol()
+        with timed("patrol_scan"):
+            seg_res = segment_frame(frame)
+            water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
+            # Resolve a side path before choosing a fish. The detector always
+            # receives the original water mask, never the bridged steering mask.
+            bank_plan: LineContour2DPlan | None = bank.plan(water_mask) if bank is not None else None
+        if bank is not None and bank.rejoin_dx:
+            if not patrol.rejoin_bank(runtime, adapter, frame, now_t):
+                if runtime.stopped:
+                    break
+                counters.stop_reason = "未能返回内岸"
+                counters.telemetry_stop_reason = "bank_rejoin_failed"
+                runtime.log("多次尝试后仍在塘间小路上，请检查返回内岸的路线是否被挡住。")
+                return InlandLakeFishingResult(False, counters.catches, counters.casts, counters.eats,
+                                               patrol.grid_steps, "bank_rejoin_failed")
+            skip_zones.clear()
+            continue
+        can_scan_fish = now_t >= skip_fish_until and (bank_plan is None or bank_plan.found)
+        with timed("patrol_scan"):
+            detected = detect_patrol_fish(frame, water_mask) if can_scan_fish else []
+            if not can_scan_fish:
+                castable = []
+            elif bank is not None:
+                castable = eligible_shadows(detected, target_quality, skip_zones, now_t)
+            else:
+                castable = filter_castable_inland_fishes(
+                    detected,
+                    target_quality=target_quality,
+                    skip_zones=skip_zones,
+                    now=now_t,
+                    direct_cast=cast_strategy.key == "predictive_flick",
+                    water_mask=water_mask,
+                    bank_aware=cast_strategy.key == "adaptive_flick",
+                )
+
+        retry = counters.range_retry
+        switching_from_retry_target: FishShadow | None = None
+        if isinstance(retry, RouteRecast):
+            if retry.expired(patrol.walk_seconds, now_t):
+                runtime.log(f"沿{route_label}未能靠近原鱼影，结束本次越界追踪。", detail=True)
+                skip_zones.append((retry.target.cx, retry.target.cy, now_t + SKIP_ZONE_OUT_OF_RANGE_TTL_S))
+                counters.range_retry = None
+                castable = []
+            else:
+                prev_retry_target = retry.target
+                closer = retry.observe(castable, patrol.walk_seconds)
+                if closer is not None:
+                    castable = [closer]
+                else:
+                    observed_retry_target = retry.target
+                    other_ready = [
+                        f
+                        for f in castable
+                        if f is not observed_retry_target
+                        and is_ready_to_cast_inland(
+                            f, water_mask=water_mask, bank_aware=cast_strategy.key == "adaptive_flick",
+                        )
+                        and math.hypot(f.cx - prev_retry_target.cx, f.cy - prev_retry_target.cy)
+                        > SKIP_ZONE_RADIUS_PX
+                        and math.hypot(f.cx - observed_retry_target.cx, f.cy - observed_retry_target.cy)
+                        > SKIP_ZONE_RADIUS_PX
+                    ]
+                    if other_ready:
+                        switching_from_retry_target = observed_retry_target
+                        castable = other_ready
+                    else:
+                        castable = []
+        approaching_fish = counters.range_retry is not None
+        bank_ready: list[FishShadow] = []
+        if bank is not None and can_scan_fish and water_mask is not None:
+            careful = bank.anticipate(detected, now_t)
+            if careful:
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+            adjust = bank.advance_once
+            bank.advance_once = False
+            approaching_fish = approaching_fish or careful or adjust
+            if not adjust:
+                bank_ready = bank_targets(castable, water_mask, side=bank.side, quality=target_quality)
+                back = (recent_sighting(bank, water_mask, now_t, bank_ready)
+                        if counters.range_retry is None and not runtime.stopped else None)
+                if back is not None:
+                    patrol.stop_walk(adapter)
+                    patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                    duration = min(0.55, back.length / 270 + 0.04)
+                    runtime.log(f"后方有鱼影，沿内岸回看 {duration:.2f} 秒后重新识别。", detail=True)
+                    bank.last_reverse = now_t
+                    video_annotations.publish("path", back.path)
+                    patrol.walk_bank(adapter, back.keys, duration)
+                    skip_zones[:] = shift_skip_zones(
+                        skip_zones, shift_dx=-back.dx, shift_dy=-back.dy, now=task_time.monotonic(),
+                    )
+                    continue
+        plan: LineContour2DPlan | None = None
+        if detected and not castable:
+            video_annotations.publish_fish(detected, eligible=())
+        if castable:
+            if bank is not None:
+                ready_fishes = bank_ready
+            else:
+                ready_fishes, plan = _select_ready_inland_fishes(
+                    castable,
+                    frame=frame,
+                    seg_res=seg_res,
+                    water_mask=water_mask,
+                    approach_shore=approach_shore,
+                    bank_aware=cast_strategy.key == "adaptive_flick",
+                    direct_cast=cast_strategy.key == "predictive_flick",
+                    allow_corner_rescue=not patrol.legacy_white_line,
+                    plan_frame=plan_frame,
+                    view_scale=capture_view_scale(runtime),
+                )
+            video_annotations.publish_fish(
+                detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
+            )
+            if ready_fishes:
+                best_fish = ready_fishes[0]
+                braking = bank is not None and patrol.walking
+                if bank is not None:
+                    bank.sightings.clear()
+                    bank.sightings.observe(detected, best_fish, task_time.monotonic(), target_quality)
+                video_annotations.publish("path", ())
+                was_walking = patrol.walking
+                patrol.stop_walk(adapter)
+                stopped_walk_at = task_time.monotonic()
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                # The patrol frame was captured while still moving. Measure the bank
+                # on the settled confirmation frame and share that mask with detection.
+                # _confirm_inland_fish segments that frame once, then invokes the detector,
+                # so the mask is captured in the segment call instead of segmented again.
+                confirmed_water: Frame | None = None
+                confirmed_water_ready = False
+
+                def segment_confirmed(img: Frame) -> InlandSegResult | None:
+                    nonlocal confirmed_water, confirmed_water_ready
+                    seg = segment_water_only(img)
+                    confirmed_water = seg.water_mask if seg is not None and seg.water_px >= 2000 else None
+                    confirmed_water_ready = True
+                    return seg
+
+                if bank is not None:
+                    locked = confirm_ring_school(
+                        runtime, lambda keys, duration: patrol.walk_bank(adapter, keys, duration),
+                        bank, ready_fishes, moving=braking, initial_frame=frame, segment=segment_water_only,
+                        detect=detect_patrol_fish, quality=target_quality, skip_zones=skip_zones,
+                    )
+                    if locked is None:
+                        skip_fish_until = (0.0 if bank.sightings.pending is not None
+                                           else task_time.monotonic() + 0.25)
+                        continue
+                    confirmed = locked[0], locked[1]
+                    confirmed_water = locked[2]
+                    confirmed_water_ready = True
+                else:
+                    confirm_with_water = approach_shore or use_pond_aim_scan
+                    with timed("confirm"):
+                        confirmed = _confirm_inland_fish(
+                            runtime,
+                            best_fish,
+                            detect_fish,
+                            target_quality=target_quality,
+                            skip_zones=skip_zones,
+                            require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
+                            direct_cast=cast_strategy.key == "predictive_flick",
+                            frame_at=patrol_frame_at,
+                            was_walking=was_walking,
+                            stopped_at=stopped_walk_at,
+                            segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
+                            detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
+                            bank_aware=cast_strategy.key == "adaptive_flick",
+                        )
+                if runtime.stopped:
+                    counters.stop_reason = "手动停止"
+                    return InlandLakeFishingResult(
+                        False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
+                    )
+                if confirmed is not None:
+                    if switching_from_retry_target is not None:
+                        runtime.log("越界追踪期间沿途发现其他可钓鱼影，改钓新目标。", detail=True)
+                        skip_zones.append(
+                            (
+                                switching_from_retry_target.cx,
+                                switching_from_retry_target.cy,
+                                task_time.monotonic() + SKIP_ZONE_OUT_OF_RANGE_TTL_S,
+                            )
+                        )
+                        counters.range_retry = None
+                    elif counters.range_retry is not None:
+                        runtime.log(f"沿{route_label}已靠近原鱼影，复核通过，补抛一次。", detail=True)
+                    locked_aim_factory = (
+                        (
+                            lambda seed_f=None, seed_wm=None: _make_locked_aim_fish_detector(
+                                segment_water_only,
+                                seed_frame=seed_f,
+                                seed_water_mask=seed_wm,
+                                include_lead_water=cast_strategy.key == "predictive_flick",
+                            )
+                        )
+                        if (cast_strategy.key != "adaptive_flick" and use_pond_aim_scan)
+                        else None
+                    )
+                    prev_cancels_for_vitality = counters.aim_cancels
+                    prev_misses_for_vitality = counters.misses
+                    school_status, new_skip_until = _run_confirmed_school_session(
+                        runtime,
+                        adapter,
+                        patrol,
+                        initial_target=confirmed[0],
+                        initial_frame=confirmed[1],
+                        water_mask=confirmed_water,
+                        initial_water_mask_ready=confirmed_water_ready,
+                        approach_shore=(approach_shore and not water_edge_patrol),
+                        water_bank_side=(int(water_dir.get("side", 0)) if water_edge_patrol else 0),
+                        segment_frame=segment_water_only,
+                        plan_frame=lambda img: plan_frame(img, None),
+                        plan_frame_with_seg=plan_frame,
+                        aim_scan_factory=(
+                            (lambda: _make_pond_aim_scan(segment_water_only, detect_patrol_fish, motion_lead=motion_lead))
+                            if cast_strategy.key == "adaptive_flick" and use_pond_aim_scan else None
+                        ),
+                        make_locked_aim_detector=locked_aim_factory,
+                        detect_fish=detect_fish,
+                        detect_fish_with_water=detect_escape_fish,
+                        detect_patrol_fish_with_water=detect_patrol_fish,
+                        detect_weak_fish=detect_weak_fish,
+                        c_vision=c_vision,
+                        f_vision=f_vision,
+                        detector=detector,
+                        fd_vision=fd_vision,
+                        adaptive_tracker=adaptive_tracker,
+                        stop_ctrl=stop_ctrl,
+                        net_guard=net_guard,
+                        tracker=tracker,
+                        harvest_counts=harvest_counts,
+                        counters=counters,
+                        skip_zones=skip_zones,
+                        target_quality=target_quality,
+                        verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                        predictive_lead=cast_strategy.predictive_lead,
+                        motion_lead=motion_lead,
+                        direct_first_move=cast_strategy.direct_first_move,
+                        fast_bite=fast_bite_enabled,
+                        bite_timeout=bite_timeout,
+                        reel_timeout=reel_timeout,
+                        auto_eat=auto_eat,
+                        record_harvest=record_harvest,
+                        screenshot_dir=screenshot_dir,
+                        mask_screenshot_uid=mask_screenshot_uid,
+                        footprints_vision=footprints_vision,
+                        footprints_state=footprints_state,
+                        sampler=sampler,
+                        cast_strategy_key=cast_strategy.key,
+                        knock_gate=knock_gate,
+                        independent_tracker=independent_tracker,
+                        adaptive_predict=adaptive_predict,
+                    )
+                    if (
+                        counters.aim_cancels > prev_cancels_for_vitality
+                        or counters.misses > prev_misses_for_vitality
+                    ):
+                        popup_state.next_vitality_check_at = 0.0
+                    if new_skip_until > skip_fish_until:
+                        skip_fish_until = new_skip_until
+                    if school_status == "stop":
+                        break
+                    if school_status in ("stopped", "network_disconnected", "rod_equip_failed"):
+                        counters.telemetry_stop_reason = school_status
+                        return InlandLakeFishingResult(
+                            False,
+                            counters.catches,
+                            counters.casts,
+                            counters.eats,
+                            patrol.grid_steps,
+                            school_status,
+                        )
+                    continue
+            else:
+                approaching_fish = True
+
+        if plan is None:
+            with timed("patrol_scan"):
+                plan = bank_plan if bank_plan is not None else plan_frame(frame, seg_res)
+        _update_inland_patrol_hud(plan, patrol, counters)
+
+        with timed("patrol"):
+            step_status, fwd_px = patrol.step(
+                runtime,
+                adapter,
+                frame,
+                plan,
+                now=now_t,
+                align_camera=align_camera,
+                loop_at_end=(route_end_mode == "turnaround"),
+                has_fish_candidate=approaching_fish or bool(castable),
+                enable_sprint=enable_sprint and counters.range_retry is None,
+            )
+        if step_status == "moved":
+            if plan.found:
+                retried_line_loss = False
+            skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
+        elif step_status == "turned_around":
+            skip_zones.clear()
+            skip_fish_until = 0.0
+        elif step_status == "corner_needs_camera":
+            counters.stop_reason = "需要自动转镜头"
+            counters.telemetry_stop_reason = "corner_needs_camera"
+            runtime.log(f"{route_label}在此转弯或到达终点，但未开启自动转镜头，鱼塘自动钓鱼停止。")
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "corner_needs_camera"
+            )
+        elif step_status == "line_lost":
+            if not retried_line_loss and _clear_line_loss_popup(runtime, f_vision):
+                retried_line_loss = True
+                _reset_patrol_after_overlay(patrol, popup_state)
+                patrol.reset_line_search()
+                patrol.restore_pitch_quick(runtime, adapter)
+                runtime.log(f"{route_label}丢失前检测到弹窗，已关闭并重新寻找{route_label}。", detail=True)
+                continue
+            if runtime.stopped:
+                break
+            if bank is not None:
+                counters.stop_reason = "丢失内岸"
+                counters.telemetry_stop_reason = "bank_lost"
+                runtime.log("无法确认内岸位置，鱼塘自动钓鱼停止。请检查脚边的水面是否被遮挡。")
+                return InlandLakeFishingResult(False, counters.catches, counters.casts, counters.eats,
+                                               patrol.grid_steps, "bank_lost")
+            counters.stop_reason = "丢失白线"
+            counters.telemetry_stop_reason = "line_lost"
+            sampler.submit(
+                frame,
+                "inland_line_lost",
+                meta={
+                    "frame_kind": "patrol",
+                    "grid_steps": patrol.grid_steps,
+                    "line_model": active_line_model,
+                    "seg_backend": seg_backend,
+                },
+                priority=True,
+            )
+            runtime.log(
+                f"看不到脚下的白线，鱼塘自动钓鱼停止（共钓获 {counters.catches} 条）。"
+                "请检查白线是否连续、有没有被物件挡住。"
+            )
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "line_lost"
+            )
+        elif step_status == "route_end":
+            counters.stop_reason = "到达路线终点"
+            counters.telemetry_stop_reason = "route_end"
+            break
+    return None
+
+
 @star_orders.patrol
 def _run_inland_session(
     runtime: Runtime,
@@ -1088,8 +1590,6 @@ def _run_inland_session(
     fast_bite_enabled = params.get("fast_bite") is True
     counters = _SessionCounters(bite_stats=BiteSessionStats(fast=fast_bite_enabled))
     harvest_counts: Counter[str] = Counter()
-    skip_zones: list[SkipZone] = []
-    skip_fish_until: float = 0.0
     tracker = (
         FishingSessionTracker(
             "inland_lake",
@@ -1135,7 +1635,6 @@ def _run_inland_session(
         return None
 
     popup_state = _PatrolPopupState()
-    retried_line_loss = False
     budget: TimeBudget | None = None
     knock_gate: KnockGate | None = None
     knock_monitor: KnockMonitor | None = None
@@ -1227,448 +1726,60 @@ def _run_inland_session(
             )
         )
 
-        while not runtime.stopped:
-            if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
-                counters.stop_reason = "达到最大步数上限"
-                runtime.log(f"已达到最大步数保护上限（{max_grid_steps} 步），鱼塘自动钓鱼完成。")
-                return InlandLakeFishingResult(
-                    True, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "max_steps_reached"
-                )
-
-            reached_reason = stop_ctrl.check(counters.catches)
-            if reached_reason is None and stop_ctrl.timed_stop() is not None:
-                reached_reason = _timed_stop_label(stop_ctrl)
-            if reached_reason is not None:
-                counters.stop_reason = reached_reason
-                runtime.log(f"已满足停止条件（{reached_reason}），鱼塘自动钓鱼安全收尾。")
-                break
-
-            patrol.refresh_lighting()
-            frame = runtime.capture()
-            if frame is None:
-                return InlandLakeFishingResult(
-                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "empty_frame"
-                )
-            patrol_frame_at = task_time.monotonic()
-            frame_before_guard = frame
-
-            with timed("guard"):
-                guard_status, frame = _guard_patrol_frame(
-                    runtime,
-                    adapter,
-                    patrol,
-                    frame,
-                    f_vision=f_vision,
-                    fd_vision=fd_vision,
-                    detector=detector,
-                    net_guard=net_guard,
-                    counters=counters,
-                    skip_zones=skip_zones,
-                    auto_eat=auto_eat,
-                    popup_state=popup_state,
-                    cast_strategy_key=cast_strategy.key,
-                )
-            if frame is not frame_before_guard:
-                patrol_frame_at = task_time.monotonic()
-            if guard_status == "continue":
-                continue
-            if guard_status == "stop":
-                break
-            if guard_status in ("stopped", "rod_equip_failed", "network_disconnected", "overlay_blocked"):
-                return InlandLakeFishingResult(
-                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, guard_status
-                )
-
-            now_t = task_time.monotonic()
-            if (
-                footprints_vision is not None
-                and footprints_vision.ready
-                and is_scheduled_footprints_claim_due(
-                    footprints_state,
-                    now_fn=lambda: now_t,
-                    account_key=_footprints_account_key(),
-                )
-            ):
-                patrol.stop_walk(adapter)
-                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                fp_res = maybe_claim_hud_footprints(
-                    runtime,
-                    frame,
-                    footprints_vision,
-                    footprints_state,
-                    adapter=adapter,
-                    now_fn=task_time.monotonic,
-                    account_key=_footprints_account_key(),
-                )
-                if runtime.stopped:
-                    counters.stop_reason = "手动停止"
-                    return InlandLakeFishingResult(
-                        False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
-                    )
-                if fp_res.triggered:
-                    patrol.restore_pitch_quick(runtime, adapter)
-                    continue
-
-            if star_orders.pending() and is_idle_hud(f_vision, frame):
-                patrol.stop_walk(adapter)
-                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                adapter.release()
-                if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
-                    patrol.restore_pitch_quick(runtime, adapter)
-                    skip_zones.clear()
-                continue
-
-            if not runtime.stopped:
-                stop_ctrl.patrol()
-            with timed("patrol_scan"):
-                seg_res = segment_frame(frame)
-                water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
-                # Resolve a side path before choosing a fish. The detector always
-                # receives the original water mask, never the bridged steering mask.
-                bank_plan = bank.plan(water_mask) if bank is not None else None
-            if bank is not None and bank.rejoin_dx:
-                if not patrol.rejoin_bank(runtime, adapter, frame, now_t):
-                    if runtime.stopped:
-                        break
-                    counters.stop_reason = "未能返回内岸"
-                    counters.telemetry_stop_reason = "bank_rejoin_failed"
-                    runtime.log("多次尝试后仍在塘间小路上，请检查返回内岸的路线是否被挡住。")
-                    return InlandLakeFishingResult(False, counters.catches, counters.casts, counters.eats,
-                                                   patrol.grid_steps, "bank_rejoin_failed")
-                skip_zones.clear()
-                continue
-            can_scan_fish = now_t >= skip_fish_until and (bank_plan is None or bank_plan.found)
-            with timed("patrol_scan"):
-                detected = detect_patrol_fish(frame, water_mask) if can_scan_fish else []
-                if not can_scan_fish:
-                    castable = []
-                elif bank is not None:
-                    castable = eligible_shadows(detected, target_quality, skip_zones, now_t)
-                else:
-                    castable = filter_castable_inland_fishes(
-                        detected,
-                        target_quality=target_quality,
-                        skip_zones=skip_zones,
-                        now=now_t,
-                        direct_cast=cast_strategy.key == "predictive_flick",
-                        water_mask=water_mask,
-                        bank_aware=cast_strategy.key == "adaptive_flick",
-                    )
-
-            retry = counters.range_retry
-            switching_from_retry_target: FishShadow | None = None
-            if isinstance(retry, RouteRecast):
-                if retry.expired(patrol.walk_seconds, now_t):
-                    runtime.log(f"沿{route_label}未能靠近原鱼影，结束本次越界追踪。", detail=True)
-                    skip_zones.append((retry.target.cx, retry.target.cy, now_t + SKIP_ZONE_OUT_OF_RANGE_TTL_S))
-                    counters.range_retry = None
-                    castable = []
-                else:
-                    prev_retry_target = retry.target
-                    closer = retry.observe(castable, patrol.walk_seconds)
-                    if closer is not None:
-                        castable = [closer]
-                    else:
-                        observed_retry_target = retry.target
-                        other_ready = [
-                            f
-                            for f in castable
-                            if f is not observed_retry_target
-                            and is_ready_to_cast_inland(
-                                f, water_mask=water_mask, bank_aware=cast_strategy.key == "adaptive_flick",
-                            )
-                            and math.hypot(f.cx - prev_retry_target.cx, f.cy - prev_retry_target.cy)
-                            > SKIP_ZONE_RADIUS_PX
-                            and math.hypot(f.cx - observed_retry_target.cx, f.cy - observed_retry_target.cy)
-                            > SKIP_ZONE_RADIUS_PX
-                        ]
-                        if other_ready:
-                            switching_from_retry_target = observed_retry_target
-                            castable = other_ready
-                        else:
-                            castable = []
-            approaching_fish = counters.range_retry is not None
-            bank_ready: list[FishShadow] = []
-            if bank is not None and can_scan_fish and water_mask is not None:
-                careful = bank.anticipate(detected, now_t)
-                if careful:
-                    patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                adjust = bank.advance_once
-                bank.advance_once = False
-                approaching_fish = approaching_fish or careful or adjust
-                if not adjust:
-                    bank_ready = bank_targets(castable, water_mask, side=bank.side, quality=target_quality)
-                    back = (recent_sighting(bank, water_mask, now_t, bank_ready)
-                            if counters.range_retry is None and not runtime.stopped else None)
-                    if back is not None:
-                        patrol.stop_walk(adapter)
-                        patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                        duration = min(0.55, back.length / 270 + 0.04)
-                        runtime.log(f"后方有鱼影，沿内岸回看 {duration:.2f} 秒后重新识别。", detail=True)
-                        bank.last_reverse = now_t
-                        video_annotations.publish("path", back.path)
-                        patrol.walk_bank(adapter, back.keys, duration)
-                        skip_zones[:] = shift_skip_zones(
-                            skip_zones, shift_dx=-back.dx, shift_dy=-back.dy, now=task_time.monotonic(),
-                        )
-                        continue
-            plan: LineContour2DPlan | None = None
-            if detected and not castable:
-                video_annotations.publish_fish(detected, eligible=())
-            if castable:
-                if bank is not None:
-                    ready_fishes = bank_ready
-                else:
-                    ready_fishes, plan = _select_ready_inland_fishes(
-                        castable,
-                        frame=frame,
-                        seg_res=seg_res,
-                        water_mask=water_mask,
-                        approach_shore=approach_shore,
-                        bank_aware=cast_strategy.key == "adaptive_flick",
-                        direct_cast=cast_strategy.key == "predictive_flick",
-                        allow_corner_rescue=not patrol.legacy_white_line,
-                        plan_frame=plan_frame,
-                        view_scale=capture_view_scale(runtime),
-                    )
-                video_annotations.publish_fish(
-                    detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
-                )
-                if ready_fishes:
-                    best_fish = ready_fishes[0]
-                    braking = bank is not None and patrol.walking
-                    if bank is not None:
-                        bank.sightings.clear()
-                        bank.sightings.observe(detected, best_fish, task_time.monotonic(), target_quality)
-                    video_annotations.publish("path", ())
-                    was_walking = patrol.walking
-                    patrol.stop_walk(adapter)
-                    stopped_walk_at = task_time.monotonic()
-                    patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                    # The patrol frame was captured while still moving. Measure the bank
-                    # on the settled confirmation frame and share that mask with detection.
-                    # _confirm_inland_fish segments that frame once, then invokes the detector,
-                    # so the mask is captured in the segment call instead of segmented again.
-                    confirmed_water: Frame | None = None
-                    confirmed_water_ready = False
-
-                    def segment_confirmed(img: Frame) -> InlandSegResult | None:
-                        nonlocal confirmed_water, confirmed_water_ready
-                        seg = segment_water_only(img)
-                        confirmed_water = seg.water_mask if seg is not None and seg.water_px >= 2000 else None
-                        confirmed_water_ready = True
-                        return seg
-
-                    if bank is not None:
-                        locked = confirm_ring_school(
-                            runtime, lambda keys, duration: patrol.walk_bank(adapter, keys, duration),
-                            bank, ready_fishes, moving=braking, initial_frame=frame, segment=segment_water_only,
-                            detect=detect_patrol_fish, quality=target_quality, skip_zones=skip_zones,
-                        )
-                        if locked is None:
-                            skip_fish_until = (0.0 if bank.sightings.pending is not None
-                                               else task_time.monotonic() + 0.25)
-                            continue
-                        confirmed = locked[0], locked[1]
-                        confirmed_water = locked[2]
-                        confirmed_water_ready = True
-                    else:
-                        confirm_with_water = approach_shore or use_pond_aim_scan
-                        with timed("confirm"):
-                            confirmed = _confirm_inland_fish(
-                                runtime,
-                                best_fish,
-                                detect_fish,
-                                target_quality=target_quality,
-                                skip_zones=skip_zones,
-                                require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
-                                direct_cast=cast_strategy.key == "predictive_flick",
-                                frame_at=patrol_frame_at,
-                                was_walking=was_walking,
-                                stopped_at=stopped_walk_at,
-                                segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
-                                detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
-                                bank_aware=cast_strategy.key == "adaptive_flick",
-                            )
-                    if runtime.stopped:
-                        counters.stop_reason = "手动停止"
-                        return InlandLakeFishingResult(
-                            False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
-                        )
-                    if confirmed is not None:
-                        if switching_from_retry_target is not None:
-                            runtime.log("越界追踪期间沿途发现其他可钓鱼影，改钓新目标。", detail=True)
-                            skip_zones.append(
-                                (
-                                    switching_from_retry_target.cx,
-                                    switching_from_retry_target.cy,
-                                    task_time.monotonic() + SKIP_ZONE_OUT_OF_RANGE_TTL_S,
-                                )
-                            )
-                            counters.range_retry = None
-                        elif counters.range_retry is not None:
-                            runtime.log(f"沿{route_label}已靠近原鱼影，复核通过，补抛一次。", detail=True)
-                        locked_aim_factory = (
-                            (
-                                lambda seed_f=None, seed_wm=None: _make_locked_aim_fish_detector(
-                                    segment_water_only,
-                                    seed_frame=seed_f,
-                                    seed_water_mask=seed_wm,
-                                    include_lead_water=cast_strategy.key == "predictive_flick",
-                                )
-                            )
-                            if (cast_strategy.key != "adaptive_flick" and use_pond_aim_scan)
-                            else None
-                        )
-                        prev_cancels_for_vitality = counters.aim_cancels
-                        prev_misses_for_vitality = counters.misses
-                        school_status, new_skip_until = _run_confirmed_school_session(
-                            runtime,
-                            adapter,
-                            patrol,
-                            initial_target=confirmed[0],
-                            initial_frame=confirmed[1],
-                            water_mask=confirmed_water,
-                            initial_water_mask_ready=confirmed_water_ready,
-                            approach_shore=(approach_shore and not water_edge_patrol),
-                            water_bank_side=(int(water_dir.get("side", 0)) if water_edge_patrol else 0),
-                            segment_frame=segment_water_only,
-                            plan_frame=lambda img: plan_frame(img, None),
-                            plan_frame_with_seg=plan_frame,
-                            aim_scan_factory=(
-                                (lambda: _make_pond_aim_scan(segment_water_only, detect_patrol_fish, motion_lead=motion_lead))
-                                if cast_strategy.key == "adaptive_flick" and use_pond_aim_scan else None
-                            ),
-                            make_locked_aim_detector=locked_aim_factory,
-                            detect_fish=detect_fish,
-                            detect_fish_with_water=detect_escape_fish,
-                            detect_patrol_fish_with_water=detect_patrol_fish,
-                            detect_weak_fish=detect_weak_fish,
-                            c_vision=c_vision,
-                            f_vision=f_vision,
-                            detector=detector,
-                            fd_vision=fd_vision,
-                            adaptive_tracker=adaptive_tracker,
-                            stop_ctrl=stop_ctrl,
-                            net_guard=net_guard,
-                            tracker=tracker,
-                            harvest_counts=harvest_counts,
-                            counters=counters,
-                            skip_zones=skip_zones,
-                            target_quality=target_quality,
-                            verify_fish_before_release=cast_strategy.verify_fish_before_release,
-                            predictive_lead=cast_strategy.predictive_lead,
-                            motion_lead=motion_lead,
-                            direct_first_move=cast_strategy.direct_first_move,
-                            fast_bite=fast_bite_enabled,
-                            bite_timeout=bite_timeout,
-                            reel_timeout=reel_timeout,
-                            auto_eat=auto_eat,
-                            record_harvest=record_harvest,
-                            screenshot_dir=screenshot_dir,
-                            mask_screenshot_uid=mask_screenshot_uid,
-                            footprints_vision=footprints_vision,
-                            footprints_state=footprints_state,
-                            sampler=sampler,
-                            cast_strategy_key=cast_strategy.key,
-                            knock_gate=knock_gate,
-                            independent_tracker=independent_tracker,
-                            adaptive_predict=adaptive_predict,
-                        )
-                        if (
-                            counters.aim_cancels > prev_cancels_for_vitality
-                            or counters.misses > prev_misses_for_vitality
-                        ):
-                            popup_state.next_vitality_check_at = 0.0
-                        if new_skip_until > skip_fish_until:
-                            skip_fish_until = new_skip_until
-                        if school_status == "stop":
-                            break
-                        if school_status in ("stopped", "network_disconnected", "rod_equip_failed"):
-                            counters.telemetry_stop_reason = school_status
-                            return InlandLakeFishingResult(
-                                False,
-                                counters.catches,
-                                counters.casts,
-                                counters.eats,
-                                patrol.grid_steps,
-                                school_status,
-                            )
-                        continue
-                else:
-                    approaching_fish = True
-
-            if plan is None:
-                with timed("patrol_scan"):
-                    plan = bank_plan if bank_plan is not None else plan_frame(frame, seg_res)
-            _update_inland_patrol_hud(plan, patrol, counters)
-
-            with timed("patrol"):
-                step_status, fwd_px = patrol.step(
-                    runtime,
-                    adapter,
-                    frame,
-                    plan,
-                    now=now_t,
-                    align_camera=align_camera,
-                    loop_at_end=(route_end_mode == "turnaround"),
-                    has_fish_candidate=approaching_fish or bool(castable),
-                    enable_sprint=enable_sprint and counters.range_retry is None,
-                )
-            if step_status == "moved":
-                if plan.found:
-                    retried_line_loss = False
-                skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
-            elif step_status == "turned_around":
-                skip_zones.clear()
-                skip_fish_until = 0.0
-            elif step_status == "corner_needs_camera":
-                counters.stop_reason = "需要自动转镜头"
-                counters.telemetry_stop_reason = "corner_needs_camera"
-                runtime.log(f"{route_label}在此转弯或到达终点，但未开启自动转镜头，鱼塘自动钓鱼停止。")
-                return InlandLakeFishingResult(
-                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "corner_needs_camera"
-                )
-            elif step_status == "line_lost":
-                if not retried_line_loss and _clear_line_loss_popup(runtime, f_vision):
-                    retried_line_loss = True
-                    _reset_patrol_after_overlay(patrol, popup_state)
-                    patrol.reset_line_search()
-                    patrol.restore_pitch_quick(runtime, adapter)
-                    runtime.log(f"{route_label}丢失前检测到弹窗，已关闭并重新寻找{route_label}。", detail=True)
-                    continue
-                if runtime.stopped:
-                    break
-                if bank is not None:
-                    counters.stop_reason = "丢失内岸"
-                    counters.telemetry_stop_reason = "bank_lost"
-                    runtime.log("无法确认内岸位置，鱼塘自动钓鱼停止。请检查脚边的水面是否被遮挡。")
-                    return InlandLakeFishingResult(False, counters.catches, counters.casts, counters.eats,
-                                                   patrol.grid_steps, "bank_lost")
-                counters.stop_reason = "丢失白线"
-                counters.telemetry_stop_reason = "line_lost"
-                sampler.submit(
-                    frame,
-                    "inland_line_lost",
-                    meta={
-                        "frame_kind": "patrol",
-                        "grid_steps": patrol.grid_steps,
-                        "line_model": active_line_model,
-                        "seg_backend": seg_backend,
-                    },
-                    priority=True,
-                )
-                runtime.log(
-                    f"看不到脚下的白线，鱼塘自动钓鱼停止（共钓获 {counters.catches} 条）。"
-                    "请检查白线是否连续、有没有被物件挡住。"
-                )
-                return InlandLakeFishingResult(
-                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "line_lost"
-                )
-            elif step_status == "route_end":
-                counters.stop_reason = "到达路线终点"
-                counters.telemetry_stop_reason = "route_end"
-                break
+        patrol_result = _run_inland_patrol_loop(
+            _footprints_account_key=_footprints_account_key,
+            active_line_model=active_line_model,
+            adapter=adapter,
+            adaptive_predict=adaptive_predict,
+            adaptive_tracker=adaptive_tracker,
+            align_camera=align_camera,
+            approach_shore=approach_shore,
+            auto_eat=auto_eat,
+            bank=bank,
+            bite_timeout=bite_timeout,
+            c_vision=c_vision,
+            cast_strategy=cast_strategy,
+            counters=counters,
+            detect_escape_fish=detect_escape_fish,
+            detect_fish=detect_fish,
+            detect_patrol_fish=detect_patrol_fish,
+            detect_weak_fish=detect_weak_fish,
+            detector=detector,
+            enable_sprint=enable_sprint,
+            f_vision=f_vision,
+            fast_bite_enabled=fast_bite_enabled,
+            fd_vision=fd_vision,
+            footprints_state=footprints_state,
+            footprints_vision=footprints_vision,
+            harvest_counts=harvest_counts,
+            independent_tracker=independent_tracker,
+            knock_gate=knock_gate,
+            mask_screenshot_uid=mask_screenshot_uid,
+            max_grid_steps=max_grid_steps,
+            motion_lead=motion_lead,
+            net_guard=net_guard,
+            patrol=patrol,
+            plan_frame=plan_frame,
+            popup_state=popup_state,
+            record_harvest=record_harvest,
+            reel_timeout=reel_timeout,
+            route_end_mode=route_end_mode,
+            route_label=route_label,
+            runtime=runtime,
+            sampler=sampler,
+            screenshot_dir=screenshot_dir,
+            seg_backend=seg_backend,
+            segment_frame=segment_frame,
+            segment_water_only=segment_water_only,
+            stop_ctrl=stop_ctrl,
+            target_quality=target_quality,
+            tracker=tracker,
+            use_pond_aim_scan=use_pond_aim_scan,
+            water_dir=water_dir,
+            water_edge_patrol=water_edge_patrol,
+        )
+        if patrol_result is not None:
+            return patrol_result
 
         if runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -1704,6 +1815,25 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
+        active_exception = sys.exc_info()[1]
+        if active_exception is not None and not isinstance(active_exception, TaskStopped):
+            # The session summary below still runs while the exception unwinds;
+            # mark this session as crashed and keep the full stack for diagnosis
+            # instead of reporting a normal “completed” ending.
+            runtime.log(
+                f"鱼塘自动钓鱼发生未处理异常，正在中止本局（{type(active_exception).__name__}: "
+                f"{active_exception}）。完整堆栈：\n{traceback.format_exc()}",
+                detail=True,
+            )
+            counters.stop_reason = f"程序异常：{type(active_exception).__name__}: {active_exception}"
+        summary_ending, _summary_code, _summary_stop_reason = _inland_session_ending(
+            runtime_stopped=runtime.stopped,
+            bank_failed=counters.bank_failed,
+            telemetry_stop_reason=counters.telemetry_stop_reason,
+            stop_reason=counters.stop_reason,
+            exception=active_exception,
+        )
+        summary_text = _summary(summary_ending)
         if knock_monitor is not None:
             knock_monitor.stop()
         if budget is not None:
@@ -1731,9 +1861,9 @@ def _run_inland_session(
             water_plan_state=water_plan_state,
         )
         if runtime.stopped or counters.bank_failed:
-            runtime.log(_summary("已停止"), after_stop=True)
+            runtime.log(summary_text, after_stop=True)
         else:
-            runtime.log(_summary("已完成"))
+            runtime.log(summary_text)
 
 
 @agent_action("maapetit.inland_lake_fishing")

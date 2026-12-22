@@ -27,6 +27,10 @@ ESCAPE_STALE_RADIUS_PX: float = 75.0
 ESCAPE_APPROACHING_MAX_RADIUS_PX: float = 165.0
 ESCAPE_APPROACHING_MIN_STEP_PX: float = 12.0
 ESCAPE_MISS_STREAK: int = 3
+# A fish that stopped just outside the bobber radius is not necessarily leaving: a full bite can take ~5-7 s
+# (observed check logs). Hold the retreat decision for six more checks (~2.1 s) while the nearest fish stays
+# inside the approach radius without receding by ESCAPE_APPROACHING_MIN_STEP_PX.
+ESCAPE_NEAR_STILL_EXTRA_MISSES: int = 6
 ESCAPE_EMPTY_MISS_STREAK: int = 5
 ESCAPE_POST_RIPPLE_CHECK_AFTER_S: float = 12.5
 ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S: float = 0.65

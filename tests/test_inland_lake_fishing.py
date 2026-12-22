@@ -3607,6 +3607,53 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
                 self.assertGreaterEqual(walk.patrol._corner_tap_px_per_s, ilf.CORNER_TAP_PX_PER_S)
 
+    def test_escape_checker_waits_for_near_still_fish_before_retracting(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        drop_xy = (850, 400)
+
+        def _tick(step: int) -> np.ndarray:
+            out = frame.copy()
+            out[220:230, 220:230] = step % 250
+            return out
+
+        def _fish(dist: float) -> list[FishShadow]:
+            return [
+                FishShadow(
+                    cx=850.0 + dist,
+                    cy=400.0,
+                    area_px=900,
+                    peak_contrast=75.0,
+                    box=(850, 375, 80, 50),
+                    dist_to_player=300.0,
+                    is_gold=False,
+                    source="ai_fish",
+                )
+            ]
+
+        # Just outside the 105px radius and not approaching. Before the near-still grace
+        # this retracted after 4 misses (~4s); it must now wait through 9 misses.
+        chk, _ = ilf._make_inland_escape_checker(lambda _f: _fish(110.0), drop_xy)
+        for step in range(1, 10):
+            self.assertFalse(chk(_tick(step), 102.7 + 0.4 * (step - 1), 100.0))
+        self.assertTrue(chk(_tick(10), 105.96, 100.0))
+
+        # Receding by the approaching step (110 -> 125) clears the grace: back to 4 misses.
+        receding = iter([_fish(110.0), _fish(125.0), _fish(125.0), _fish(125.0)])
+        chk_receding, _ = ilf._make_inland_escape_checker(lambda _f: next(receding), drop_xy)
+        self.assertFalse(chk_receding(_tick(1), 102.7, 100.0))
+        self.assertFalse(chk_receding(_tick(2), 103.1, 100.0))
+        self.assertFalse(chk_receding(_tick(3), 103.5, 100.0))
+        self.assertTrue(chk_receding(_tick(4), 103.56, 100.0))
+
+        # Beyond the 165px approach radius a stationary fish gets no extra grace either.
+        far = iter([_fish(170.0)] * 4)
+        chk_far, _ = ilf._make_inland_escape_checker(lambda _f: next(far), drop_xy)
+        self.assertFalse(chk_far(_tick(1), 102.7, 100.0))
+        self.assertFalse(chk_far(_tick(2), 103.1, 100.0))
+        self.assertFalse(chk_far(_tick(3), 103.5, 100.0))
+        self.assertTrue(chk_far(_tick(4), 103.56, 100.0))
+
+
 
 class _PopupVisionStub:
     """Configurable HUD vision stub supporting opaque and blurred-rod-occluded modal frames."""

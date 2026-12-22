@@ -573,6 +573,14 @@ class FishingSharedTests(unittest.TestCase):
         self.assertEqual(res_unconfirmed.cause, "line_snapped")
         self.assertTrue(any("断线跑鱼" in m for m in rt.logs))
 
+        res_snapped_red = fs.settle_catch_outcome(
+            rt, vision, detector, reel_outcome="line_snapped", cast_idx=4, red_pauses=3,
+            record_harvest=True,
+            incomplete_reel_log_fmt="不应使用通用收线未完成日志",
+        )
+        self.assertEqual(res_snapped_red, fs.CastMiss(after_bite=True, cause="line_snapped"))
+        self.assertTrue(any("按断线跑鱼处理（红线控线 3 次）" in m for m in rt.logs))
+
         seen_recognize_name: list[bool] = []
 
         def _fake_finish_dialogue(*_a, recognize_name=False, **_kw):

@@ -1299,6 +1299,63 @@ class MappingDiagnosticTests(TestCase):
         self.assertEqual(hold.call_args_list[0].args[1], True)
         self.assertEqual(hold.call_args_list[-1].args[1], False)
 
+    def test_late_startup_anchor_is_confirmed_without_camera_search(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+        moves: list[tuple[int, int]] = []
+        logs: list[str] = []
+        detect_calls = {"n": 0}
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            moves.append((dx, dy))
+            x = max(400.0, min(880.0, x + dx / 3.2))
+            y = max(150.0, min(500.0, y + dy / 3.2))
+            return True
+
+        def detect(*_args, **_kwargs):
+            detect_calls["n"] += 1
+            if detect_calls["n"] < 18:
+                return None
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda message, *a, **kw: logs.append(str(message)),
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                auto_range=True,
+                step_px=80,
+            )
+        self.assertFalse(result.cancelled, (result.reason, logs))
+        self.assertEqual(result.reason, "")
+        self.assertIsNotNone(result.range_anchor)
+        assert result.range_anchor is not None
+        self.assertAlmostEqual(result.range_anchor[0], 640.0, delta=2.5)
+        self.assertAlmostEqual(result.range_anchor[1], 300.0, delta=2.5)
+        right = [endpoint for endpoint in result.range_endpoints if endpoint[0] == "right"]
+        self.assertEqual(len(right), 1, result.range_endpoints)
+        self.assertAlmostEqual(right[0][1], 880.0, delta=3.0)
+        self.assertAlmostEqual(right[0][2], 300.0, delta=3.0)
+        self.assertTrue(moves)
+        self.assertIn((300, 0), moves)
+        self.assertFalse(any("放弃该锚点并重新搜索" in line for line in logs), logs)
+        self.assertFalse(any("初始准星仍未找到" in line for line in logs), logs)
+        self.assertFalse(any("尝试向海面方向搜索" in line for line in logs), logs)
+
 
 class BobberReticleMotionTests(TestCase):
     def test_independent_detector_and_motion_tracker(self) -> None:
@@ -1753,73 +1810,6 @@ class IndependentCastAimEntryTests(TestCase):
                 adaptive_predict=True,
             )
         return result, confirm_calls, refresh_calls, steering_calls, logs
-
-    def test_speed_mutation_during_probe_rolls_back_lead_and_suppresses_release(self) -> None:
-        tracker = cv_mod.CoastalAdaptiveTracker()
-        confirm_count = [0]
-        steering_count = [0]
-        leads: list[tuple[float, float]] = []
-
-        def confirm_effect(call, phase, ret, kwargs):
-            confirm_count[0] = call
-            if call == 1:
-                cleared = replace(phase.target, vx=0.0, vy=0.0, vel_samples=0)
-                return cv_mod._RecheckContinue(
-                    phase=cv_mod._ApproachTarget(target=cleared),
-                    ret=ret,
-                    now_t=float(kwargs["now_t"]),
-                    sleep_s=None,
-                    center_nudge_used=False,
-                )
-            return cv_mod._ExitHitLocked(
-                ret=ret,
-                aim_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-                target=phase.target,
-            )
-
-        def steering_effect(phase, ret, kwargs):
-            steering_count[0] += 1
-            leads.append(kwargs["adaptive_lead"])
-            if steering_count[0] == 1:
-                self.assertTrue(tracker.lead_probe_in_progress)
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
-            if steering_count[0] == 2:
-                self.assertTrue(tracker.lead_probe_in_progress)
-                self.assertGreater(leads[-1][0], 0.0)
-                tracker.note_adaptive_speed(90.0, task_time.monotonic())
-                self.assertTrue(tracker.speed_mutation_detected)
-                self.assertFalse(tracker.cast_learning_clean)
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
-            if steering_count[0] == 3:
-                # The next frame must have rolled the probe back before its
-                # release decision and must no longer steer with the old lead.
-                self.assertFalse(tracker.lead_probe_in_progress)
-                self.assertTrue(tracker.lead_probe_completed)
-                self.assertEqual(confirm_count[0], 1)
-                self.assertEqual(leads[-1], (0.0, 0.0))
-                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
-            self.fail("unexpected extra steering frame")
-
-        result, confirm, refresh, steering, logs = self._run_adaptive_probe(
-            tracker=tracker,
-            confirm_effect=confirm_effect,
-            steering_effect=steering_effect,
-            refresh_speeds=[60.0],
-            vx=60.0,
-        )
-        self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(steering_count[0], 3)
-        self.assertEqual(len(confirm), 2)
-        self.assertEqual(len(refresh), 2)
-        self.assertEqual(len(steering), 3)
-        self.assertTrue(tracker.speed_mutation_detected)
-        self.assertFalse(tracker.cast_learning_clean)
-        self.assertEqual(tracker.cast_learning_reason, "鱼影速度突变")
-        self.assertTrue(tracker.lead_probe_completed)
-        self.assertFalse(tracker.lead_probe_in_progress)
-        self.assertFalse(tracker.moving_speed_range.lead_max_known)
-        self.assertTrue(any("先回退提前量" in message for message in logs))
-
     def test_handle_verified_hit_skips_center_nudge_for_direct_and_predict(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         fish = cv_mod.FishShadow(500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish")
@@ -1840,7 +1830,7 @@ class IndependentCastAimEntryTests(TestCase):
             tracker = cv_mod.CoastalAdaptiveTracker()
             tracker.moving_speed_range = speed_range
             self.assertEqual(
-                speed_range.adaptive_band(speed, 0.0, lead_enabled=True),
+                speed_range.band(speed, 0.0, lead_enabled=True),
                 expected_band,
             )
             logs: list[str] = []
@@ -1865,7 +1855,6 @@ class IndependentCastAimEntryTests(TestCase):
                     center_nudges_done=0,
                     speed_range=speed_range,
                     adaptive_enabled=True,
-                    adaptive_lead_ready=False,
                     speed_wait_logged=False,
                     quality_policy="all",
                     track_coastal_target=True,
@@ -1929,7 +1918,6 @@ class IndependentCastAimEntryTests(TestCase):
                     center_nudges_done=0,
                     speed_range=speed_range,
                     adaptive_enabled=True,
-                    adaptive_lead_ready=False,
                     speed_wait_logged=False,
                     quality_policy="all",
                     track_coastal_target=True,
@@ -2306,6 +2294,8 @@ class IndependentCastAimEntryTests(TestCase):
             )
 
         def execute_cancel_effect(exit_state, **kwargs):
+            self.assertTrue(kwargs.get("scaled_cancel_pull"))
+            self.assertTrue(kwargs.get("fast_red_release"))
             return cv_mod._ReleaseCancelled(
                 reason=str(getattr(exit_state, "reason", "timeout")),
                 on_red=True,
@@ -2448,28 +2438,146 @@ class IndependentCastAimEntryTests(TestCase):
         ]
         self.assertEqual(len(direct_calls), 1, (calibrate_calls, logs))
         self.assertFalse(direct_calls[0][2], (calibrate_calls, logs))
+    def test_reticle_reveal_uses_live_gain_and_stays_bounded_per_cast(self) -> None:
+        sleeps: list[float] = []
+        runtime = SimpleNamespace(controller=object(), sleep=lambda seconds: sleeps.append(float(seconds)))
+        moves: list[tuple[int, int]] = []
+        reveal = entry_mod._ReticleReveal()
+        base = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for index in range(4):
+            frame = base.copy()
+            frame[0, 0, 0] = index + 1
+            moved = reveal.advance(
+                frame,
+                runtime,  # type: ignore[arg-type]
+                gain_y=7.2727,
+                move_fn=lambda _controller, dx, dy, **kwargs: (
+                    moves.append((dx, dy)) or dy < 0 and kwargs == {"humanize": False}
+                ),
+            )
+            if index < 3:
+                self.assertTrue(moved)
+            else:
+                self.assertFalse(moved)
+                self.assertEqual(reveal.last_status, "exhausted")
+        # 35/50/70 screen px through the live vertical gain, split into legal
+        # <=260-count inputs; the whole three-push sequence is bounded per cast.
+        self.assertEqual(moves, [(0, -255), (0, -182), (0, -182), (0, -254), (0, -255)])
+        self.assertEqual(sleeps, [0.012, 0.012])
+        self.assertEqual(reveal.steps, 3)
 
-    def test_observe_release_target_skips_missing_capture_frame(self) -> None:
-        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
-        clock = [0.0]
-        scan_calls: list[object] = []
-        runtime = SimpleNamespace(
-            stopped=False,
-            capture=lambda: None,
-            sleep=lambda seconds: clock.__setitem__(0, clock[0] + float(seconds)),
-            log=lambda *a, **kw: None,
-        )
-        tracker = cv_mod.CoastalAdaptiveTracker()
-        self.assertTrue(tracker.cast_learning_clean)
-        result = entry_mod._observe_release_target(
+        default_gain_moves: list[tuple[int, int]] = []
+        default_reveal = entry_mod._ReticleReveal()
+        for index in range(3):
+            frame = base.copy()
+            frame[0, 0, 1] = index + 1
+            self.assertTrue(
+                default_reveal.advance(
+                    frame,
+                    runtime,  # type: ignore[arg-type]
+                    gain_y=3.2,
+                    move_fn=lambda _controller, dx, dy, **_kwargs: (
+                        default_gain_moves.append((dx, dy)) or True
+                    ),
+                )
+            )
+        self.assertEqual(default_gain_moves, [(0, -112), (0, -160), (0, -224)])
+
+
+    def test_reticle_reveal_skips_a_frozen_frame_without_consuming_a_step(self) -> None:
+        runtime = SimpleNamespace(controller=object())
+        moves: list[int] = []
+        reveal = entry_mod._ReticleReveal()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        move = lambda _controller, _dx, dy, **_kwargs: (moves.append(dy) or True)
+        self.assertTrue(reveal.advance(frame.copy(), runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertFalse(reveal.advance(frame.copy(), runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertEqual(reveal.last_status, "frame_unchanged")
+        self.assertEqual(reveal.steps, 1)
+        changed = frame.copy()
+        changed[0, 0, 0] = 9
+        self.assertTrue(reveal.advance(changed, runtime, gain_y=3.2, move_fn=move))  # type: ignore[arg-type]
+        self.assertEqual(moves, [-112, -160])
+        self.assertEqual(reveal.steps, 2)
+
+
+    def test_reticle_reveal_reports_failed_input_and_consumes_one_step(self) -> None:
+        runtime = SimpleNamespace(controller=object())
+        moves: list[int] = []
+        reveal = entry_mod._ReticleReveal()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        moved = reveal.advance(
+            frame,
             runtime,  # type: ignore[arg-type]
-            active_tracker=tracker,
-            scan_fish=lambda frame, *args, **kwargs: scan_calls.append(frame) or [],
-            obs_target=cv_mod._TrackedFish.from_initial(fish, 0.0),
-            track_coastal_target=True,
-            quality_policy="all",
-            monotonic_fn=lambda: clock[0],
+            gain_y=3.2,
+            move_fn=lambda _controller, _dx, dy, **_kwargs: (moves.append(dy) or False),
         )
-        self.assertIsNone(result)
-        self.assertEqual(scan_calls, [])
-        self.assertFalse(tracker.cast_learning_clean)
+        self.assertFalse(moved)
+        self.assertEqual(reveal.last_status, "move_failed sent=112 chunk=1/1")
+        self.assertEqual(reveal.steps, 1)
+        self.assertEqual(moves, [-112])
+
+
+    def test_missing_reticle_handler_delivers_calibrated_reveal_and_logs_failures(self) -> None:
+        logs: list[str] = []
+        sleeps: list[float] = []
+        runtime = SimpleNamespace(
+            controller=object(),
+            log=lambda message, **_kwargs: logs.append(str(message)),
+            find_text=lambda *_args, **_kwargs: None,
+            sleep=lambda seconds: sleeps.append(float(seconds)),
+        )
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        reveal = entry_mod._ReticleReveal()
+        with patch(
+            "maapetit.agent.navigation.controller.relative_camera",
+            return_value=False,
+        ) as move:
+            outcome = entry_mod._handle_missing_reticle(
+                runtime,  # type: ignore[arg-type]
+                frame,
+                phase=cv_mod._AwaitingTarget(),
+                missing_ret_streak=1,
+                settling=False,
+                unhide_upward_on_miss=True,
+                reveal=reveal,
+                gain_y=3.2,
+                now_t=1.0,
+                aim_started_at=0.0,
+                timeout_s=10.0,
+            )
+        self.assertEqual(outcome.streak, 2)
+        self.assertIsNone(outcome.exit_state)
+        move.assert_called_once_with(runtime.controller, 0, -112, humanize=False)
+        self.assertTrue(any("疑似被岸边草地遮挡" in message for message in logs))
+        self.assertTrue(any("上移落点输入未送达" in message for message in logs))
+        self.assertEqual(sleeps, [0.07])
+        # A failed delivery is not retried with a larger blind stack.
+        self.assertEqual(reveal.steps, 1)
+
+        sleeps.clear()
+        frozen_reveal = entry_mod._ReticleReveal()
+        frozen_reveal.steps = 1
+        frozen_reveal.previous_frame = frame.copy()
+        with patch(
+            "maapetit.agent.navigation.controller.relative_camera",
+            return_value=True,
+        ) as move:
+            outcome = entry_mod._handle_missing_reticle(
+                runtime,  # type: ignore[arg-type]
+                frame.copy(),
+                phase=cv_mod._AwaitingTarget(),
+                missing_ret_streak=2,
+                settling=False,
+                unhide_upward_on_miss=True,
+                reveal=frozen_reveal,
+                gain_y=3.2,
+                now_t=1.1,
+                aim_started_at=0.0,
+                timeout_s=10.0,
+            )
+        self.assertEqual(outcome.streak, 3)
+        move.assert_not_called()
+        self.assertEqual(frozen_reveal.steps, 1)
+        self.assertTrue(any("画面与上移前一致" in message for message in logs))
+        self.assertEqual(sleeps, [0.07])
