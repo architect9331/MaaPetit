@@ -189,7 +189,7 @@ def run_blind_tree_route(
                 walk_ms = step.ms
                 runtime.sleep(0.25)
                 if layout.pickup_on_move and pickup is not None and not runtime.stopped:
-                    frame = runtime.capture(stop_on_bad_frame=False)
+                    frame = runtime.capture()
                     if frame is not None:
                         tc.pickup_on_walk_frame(runtime, adapter, pickup, frame)
                 continue
