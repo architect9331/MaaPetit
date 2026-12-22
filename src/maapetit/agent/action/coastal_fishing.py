@@ -50,13 +50,12 @@ from maapetit.agent.claim_assist import (
     warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.client_events import CatchTiming, emit_radiant_catch
+from maapetit.agent.client_events import CatchTiming
 from maapetit.agent.coastal_ai import PierAbsent, PierDetected, PierObstacle, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
     PierPose,
     PierVoAnchor,
-    get_coastal_pier_localizer,
     is_pose_on_pier_deck,
     pier_world_delta_to_keys,
     pier_yaw_align_dx,
@@ -126,7 +125,6 @@ from maapetit.agent.fishing_shared import (
     check_network_guard,
     ensure_stamina,
     fishing_summary_ending,
-    finish_cast_and_reel,
     pitch_to_top_down,
     try_fallback_eat,
 )
@@ -147,7 +145,6 @@ from maapetit.agent.fishing_vision import (
     format_harvest_summary,
     is_cast_line_active,
     is_idle_hud,
-    is_map_overlay_frame,
     radiant_screenshot_dir,
     recover_unknown_fishing_overlay,
     retract_cast_and_wait,

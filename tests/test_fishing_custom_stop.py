@@ -16,6 +16,7 @@ from maapetit.agent import fishing_vision as fv_mod
 from maapetit import mcp as mcp_server
 from maapetit.agent import task_control
 from maapetit.agent.action import auto_recovery, coastal_fishing as cf_mod
+from maapetit.agent.action.coastal_patrol import scan as scan_mod
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation import controller as nav_ctrl
 
@@ -428,7 +429,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 patch.object(auto_recovery, "return_to_own_planet") as home,
                 patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", return_value=(None, False, None)),
                 patch.object(cf_mod.CoastalFishingAction, "_walk_guarded", return_value="stalled"),
-                patch.object(cf_mod, "return_to_coast_via_map", return_value=(None, False, None)),
+                patch.object(scan_mod, "return_to_coast_via_map", return_value=(None, False, None)),
             ):
                 result, runtime, _, stats = self._run_coastal(
                     {"auto_recover": True, "use_star_code": True, "star_code": "ABCD1234",
@@ -627,6 +628,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", return_value=(None, False, None)),
                 patch.object(cf_mod.CoastalFishingAction, "_walk_guarded", return_value="stalled"),
                 patch.object(cf_mod, "return_to_coast_via_map", return_value=(None, False, None)) as map_return,
+                patch.object(scan_mod, "return_to_coast_via_map", map_return),
             ):
                 result, runtime, _, stats = self._run_coastal(
                     {"auto_recover": True, "no_catch_stop_minutes": minutes},
