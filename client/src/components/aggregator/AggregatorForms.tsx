@@ -566,7 +566,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
 
   return <AggregatorDialog
     width={channel === 'featured_flower' && flowerProfiles.length <= 1 ? 480 : 600}
-    title={<span className="flex items-center gap-2"><ChannelIcon size={19} className="text-accent" />{t(`aggregator.publishTitles.${channel}`)}</span>}
+    title={<span className="flex items-center gap-2"><ChannelIcon size={19} className="text-accent" />{t(`aggregator.publishTitles.${channel}`, { shop: t('aggregator.channels.shop') })}</span>}
     headerMeta={<HelpTip alwaysVisible content={help.join('\n')} />}
     busy={busy} onClose={onClose} closeOnBackdrop={!hasUnsavedDraft}
     onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
