@@ -153,20 +153,30 @@ def _check_backup_inputs(config):
             if definitions is None:
                 definitions = mcp.load_interface()["options"]
             names = mcp._password_field_names(definitions.get(key))
+            encrypted = saved.get("encryptedValues")
+            if isinstance(encrypted, dict):
+                names.update(encrypted)
             inputs = saved["values"]
             if names and (not isinstance(inputs, dict) or any(inputs.get(name) not in ("", None) for name in names)):
-                raise ToolError("旧配置含未迁移的密码输入，请先在桌面端保存配置并关闭软件，再重试。")
+                raise ToolError("旧配置含未迁移的密码输入，请先在桌面端检查并迁移。已移除的选项需使用匹配的版本处理。")
 
 
-def _option_groups(value):
-    if isinstance(value, list):
-        for item in value:
-            yield from _option_groups(item)
-    elif isinstance(value, dict):
-        for key, child in value.items():
-            if key in {"optionValues", "globalOptionValues"} and isinstance(child, dict):
-                yield child
-            yield from _option_groups(child)
+def _option_groups(config):
+    # Match the host's migration scope. Future channel data is opaque.
+    if not isinstance(config, dict):
+        return
+    if isinstance(config.get("globalOptionValues"), dict):
+        yield config["globalOptionValues"]
+    for container in ("instances", "recentlyClosed"):
+        instances = config.get(container)
+        if not isinstance(instances, list):
+            continue
+        for instance in instances:
+            tasks = instance.get("tasks") if isinstance(instance, dict) else None
+            if isinstance(tasks, list):
+                for task in tasks:
+                    if isinstance(task, dict) and isinstance(task.get("optionValues"), dict):
+                        yield task["optionValues"]
 
 
 def _prepare_backup(value, parent=""):
