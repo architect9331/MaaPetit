@@ -16,6 +16,7 @@ from maapetit.agent.navigation.line_route import (
     pitch_to_top_down,
 )
 from maapetit.agent.registration import agent_action
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.start_game import focus_window
 from maapetit.paths import app_root
 
@@ -103,6 +104,30 @@ class Patrol(ABC):
         self.leg = 0
 
     def event(self, text, snapshot=None):
+        # Keep recovery checkpoints and summaries even with detailed tracing off.
+        if (
+            not self.params.get("six_debug")
+            and snapshot != "failed"
+            and text.partition(" ")[0]
+            not in {
+                "start",
+                "six_version",
+                "water_model",
+                "ready",
+                "next",
+                "arrived",
+                "pose_restored",
+                "efficiency",
+                "recovery",
+                "recovery_confirm",
+                "cal_start",
+                "cal_saved",
+                "cal_arrived",
+                "cal_transfer",
+                "movement_release",
+            }
+        ):
+            return
         with (self.folder / "route.log").open("a", encoding="utf8") as f:
             print(
                 f"{datetime.now().isoformat(timespec='milliseconds')} {self.leg} {text}",
@@ -250,7 +275,10 @@ class PondRouteAction(CustomAction):
         )
         subdir = "six_calibration" if calibrating else "six_runs"
         folder = (
-            app_root() / "logs" / subdir / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            data_directory(app_root())
+            / "logs"
+            / subdir
+            / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         )
         folder.mkdir(parents=True, exist_ok=True)
         rt = SixRuntime(context)

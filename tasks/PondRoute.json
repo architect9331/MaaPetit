@@ -19,8 +19,7 @@
         "SixFishing_TravelFood",
         "SixFishing_Strategy",
         "SixFishing_FastBite",
-        "SixFishing_Debug",
-        "SixFishing_Pool3Left"
+        "SixFishing_Debug"
       ]
     },
     {
@@ -263,42 +262,23 @@
         }
       ]
     },
-    "SixFishing_Pool3Left": {
-      "type": "switch",
-      "label": "$option.SixFishing_Pool3Left.label",
-      "description": "$option.SixFishing_Pool3Left.description",
-      "default_case": "Yes",
-      "cases": [
-        {
-          "name": "Yes",
-          "label": "$option.SixFishing_Pool3Left.case.Yes.label",
-          "pipeline_override": {
-            "MaaPetit_SixFishing": {
-              "custom_action_param": {
-                "pool3_left": true
-              }
-            }
-          }
-        },
-        {
-          "name": "No",
-          "label": "$option.SixFishing_Pool3Left.case.No.label",
-          "pipeline_override": {
-            "MaaPetit_SixFishing": {
-              "custom_action_param": {
-                "pool3_left": false
-              }
-            }
-          }
-        }
-      ]
-    },
     "SixCalibration_Mode": {
       "type": "select",
       "label": "$option.SixCalibration_Mode.label",
       "description": "$option.SixCalibration_Mode.description",
-      "default_case": "both",
+      "default_case": "auto_all",
       "cases": [
+        {
+          "name": "auto_all",
+          "label": "$option.SixCalibration_Mode.case.auto_all.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "auto_all"
+              }
+            }
+          }
+        },
         {
           "name": "both",
           "label": "$option.SixCalibration_Mode.case.both.label",

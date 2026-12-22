@@ -14,7 +14,13 @@ import numpy as np
 from maapetit.agent import fishing_vision as fv
 from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_pair import pair_grid as grid_yaw
-from maapetit.agent.action.pond_route import BASE_PPD, Lost, polar, shift, unwrap
+from maapetit.agent.action.pond_route import (
+    BASE_PPD,
+    Lost,
+    polar,
+    shift,
+    unwrap,
+)
 from maapetit.agent.coastal.reticle_detector import detect_runtime_reticle
 from maapetit.agent.flick_calibration import (
     FlickCalibration,
@@ -22,9 +28,17 @@ from maapetit.agent.flick_calibration import (
     Sample,
     plan_z,
 )
+from maapetit.agent.navigation.line_route import ensure_walk_mode
 
 RATE = 0.10
 SEED_KEY = ("pond", 1280, 720)
+CHECK_PX = 18
+SOFT_CHECK_PX = 21
+MAX_PROBES = 16
+
+
+class SampleUnavailable(Lost):
+    """A bounded fresh attempt is possible after confirming the same bank again."""
 
 
 class LightSample(Sample):
@@ -415,9 +429,9 @@ def calibration_failure(samples, checks, missing_bg, rejected, rebased):
         return f"有效抛竿样本不足 {samples}/4，位移无效 {rejected} 次，重新定位 {rebased} 次，未保存"
     if not checks:
         return f"已有 {samples} 个拟合样本，未取得有效复核结果，背景匹配失败 {missing_bg} 次，未保存"
-    if any(err > 18 for err in checks):
-        return f"抛竿有效复核未连续两次达标，最大误差 {max(checks):.1f} 像素，限制 18 像素，未保存"
-    return f"通过 {len(checks)} 次单次复核，但未连续通过两次，背景匹配失败 {missing_bg} 次，未保存"
+    if any(err > CHECK_PX for err in checks):
+        return f"未取得两次合格复核，最大误差 {max(checks):.1f} 像素，需一次不超过 {CHECK_PX}、另一次不超过 {SOFT_CHECK_PX} 像素，未保存"
+    return f"有效复核 {len(checks)} 次，未连续通过两次有效复核，背景匹配失败 {missing_bg} 次，未保存"
 
 
 def feature_shift(before, after, reticle):
@@ -530,6 +544,10 @@ def divider_x(frame, water=None, *, previous=None, info=None):
 
 def usable_pools(mode, station):
     visible = ("3", "2") if station.double else ("1",)
+    if mode == "auto_all":
+        if station.name != "a1":
+            raise Lost("一键校准请从 a1 双池钓位开始，正对双池分界")
+        return ("3", "2", "1")
     if mode == "camera":
         return ()
     if mode in ("both", "aim"):
@@ -856,6 +874,8 @@ class Calibrator:
                 self.rt.sleep(0.02)
 
     def save_ring_evidence(self, *, divider_only=False):
+        if not self.p.params.get("six_debug"):
+            return
         # Capture before release. The standard failure frame is taken after
         # retracting the line, when the ring has disappeared.
         from maapetit.agent.diagnostics import diagnostic_image
@@ -934,7 +954,7 @@ class Calibrator:
         divider_failures = outside = 0
         self.red_only = False
         counts = {"red": 0, "white": 0, "missing": 0, "idle": 0}
-        limit = 20 if initial else 14
+        limit = 24 if initial else 18
         for i in range(limit):
             img = self.frame(wait)
             wait = 0.085
@@ -981,7 +1001,7 @@ class Calibrator:
             )
             prev = (img, kind, xy)
             if kind == "white":
-                if ret is None or jitter > 5:
+                if ret is None or jitter > 7:
                     continue
                 self.red_only = (
                     attempts == 1
@@ -1022,7 +1042,7 @@ class Calibrator:
                 self.p.event(
                     f"cal_guide_limit total={self.guides} since_sample={self.guides_since_sample}"
                 )
-                raise Lost("落点连续纠偏后仍不稳定，已停止本池试抛")
+                raise SampleUnavailable("落点连续纠偏后仍不稳定，已停止本池试抛")
             if self.guide(img, ret if kind in ("red", "white") else None, attempts):
                 self.interrupted = True
                 attempts += 1
@@ -1031,22 +1051,24 @@ class Calibrator:
                 wait = 0.23
         self.p.event(f"cal_ring_failed counts={counts} guides={self.guides}")
         if divider_failures and divider_failures >= outside:
-            raise Lost(
+            raise SampleUnavailable(
                 "白圈已稳定，但未能确认双池分界"
                 if self.double
                 else "白圈已稳定，但水面不明确"
             )
         if outside:
-            raise Lost(f"白圈已稳定，但未能移入 {self.number} 号池")
+            raise SampleUnavailable(f"白圈已稳定，但未能移入 {self.number} 号池")
         if counts["red"] >= 2:
-            raise Lost("发现红色禁抛圈，未能转移到稳定水面，本次未保存")
+            raise SampleUnavailable("发现红色禁抛圈，未能转移到稳定水面，本次未保存")
         if counts["white"] and self.number is not None:
-            raise Lost(f"未确认 {self.number} 号池内的稳定白圈，请检查分界和朝向")
+            raise SampleUnavailable(
+                f"未确认 {self.number} 号池内的稳定白圈，请检查分界和朝向"
+            )
         if counts["white"]:
-            raise Lost("水上落点未能连续两帧稳定，未保存")
+            raise SampleUnavailable("水上落点未能连续两帧稳定，未保存")
         if counts["idle"] >= limit // 2:
             raise Lost("游戏未稳定进入瞄准状态，请检查鱼竿与体力")
-        raise Lost("未检测到落点指示圈，未保存")
+        raise SampleUnavailable("未检测到落点指示圈，未保存")
 
     def settle(self):
         f = self.frame(1.12)
@@ -1088,17 +1110,18 @@ class Calibrator:
         previous_check = None
         validation_errors = []
         missing_bg = rejected = rebased = 0
+        fit_ready = False
         weak = False
         self.guard()
         if not fv.set_left_hold(self.a, True):
             raise Lost("未能开始试抛")
         try:
             frame, ring = self.ring(initial=True)
-            for i in range(12):
+            for i in range(MAX_PROBES):
                 _, water = self.locate_pool(frame)
                 target = choose_target(water, ring, i, weak=weak, number=number)
                 if target is None:
-                    raise Lost("落点附近没有足够的可用水面")
+                    raise SampleUnavailable("落点附近没有足够的可用水面")
                 sent = response(trial, ring, target, v, scales)
                 if abs(sent[0]) > 1700 or abs(sent[1]) > 1800:
                     # A high input multiplier can put a distant test beyond
@@ -1112,7 +1135,7 @@ class Calibrator:
                         number=number,
                     )
                     if target is None:
-                        raise Lost("当前池内缺少安全的短距离落点")
+                        raise SampleUnavailable("当前池内缺少安全的短距离落点")
                     sent = response(trial, ring, target, v, scales)
                 self.p.event(
                     f"cal_probe pool={number} step={i + 1} start={(ring.cx, ring.cy)} target={target} sent={sent[:2]} scales={scales}"
@@ -1161,24 +1184,36 @@ class Calibrator:
                     # alignment rejection, unlike the last ring of each color.
                     self.ring_images["pair_before"] = frame.copy()
                     self.ring_images["pair_after"] = new.copy()
+                    # One missing registration has no measured error. Preserve a
+                    # frozen check across it, never across an invalid response.
+                    if (
+                        delta is not None
+                        or previous_check is None
+                        or previous_check[0] != i - 1
+                    ):
+                        previous_check = None
                     self.p.event(
-                        f"cal_pair step={i + 1} reason={'background' if delta is None else 'response'}"
+                        f"cal_pair step={i + 1} reason={'background' if delta is None else 'response'} "
+                        f"kept_check={int(previous_check is not None)}"
                     )
-                    previous_check = None
                     frame, ring = new, current
                     continue
                 frame, ring = new, current
                 self.guides_since_sample = 0
                 x, y, error = obs
-                if len(xs) >= 4:
+                if fit_ready:
                     validation_errors.append(error)
                     self.p.event(
-                        f"cal_validate step={i + 1} error={error:.2f} limit=18"
+                        f"cal_validate step={i + 1} error={error:.2f} limit={SOFT_CHECK_PX} strict={CHECK_PX}"
                     )
-                    if error <= 18:
+                    if error <= SOFT_CHECK_PX:
                         if previous_check is not None:
                             prior, old_scales, old_error = previous_check
-                            if old_scales == scales and i - prior in (1, 2):
+                            if (
+                                old_scales == scales
+                                and i - prior in (1, 2)
+                                and min(old_error, error) <= CHECK_PX
+                            ):
                                 self.guard()
                                 self.p.event(
                                     f"cal_pass pool={number} steps={prior + 1},{i + 1} scales={scales}"
@@ -1194,14 +1229,15 @@ class Calibrator:
                 ys.append(y)
                 sx = robust_scale(xs, min(3, len(xs)))
                 sy = robust_scale(ys, min(3, len(ys)))
+                fit_ready = len(xs) >= 4 and sx is not None and sy is not None
                 if sx is not None and sy is not None and len(xs) >= 2:
                     scales = (sx, sy)
-                elif len(xs) >= 4:
-                    raise Lost("抛竿响应不稳定，未保存")
+                elif len(xs) >= 6:
+                    raise SampleUnavailable("抛竿响应不稳定，未保存")
             self.p.event(
                 f"cal_summary samples={len(xs)} validation={len(validation_errors)} bg_failed={missing_bg} rejected={rejected} rebased={rebased}"
             )
-            raise Lost(
+            raise SampleUnavailable(
                 calibration_failure(
                     len(xs), validation_errors, missing_bg, rejected, rebased
                 )
@@ -1220,8 +1256,97 @@ class Calibrator:
         save_profile(self.key, data)
         self.p.event(f"cal_saved part={part} data={data}")
 
+    def travel_view(self, frame):
+        self.guard()
+        if (
+            self.a.buttons
+            or frame.shape[:2] != (720, 1280)
+            or lake.has_fishing_blocking_popup_cue(frame)
+            or not fv.is_idle_hud(self.fv, frame)
+            or not self.fv.is_fishing_rod_equipped(frame)
+        ):
+            raise Lost("校准换位时未确认空闲鱼竿和游戏界面，已暂停移动")
+
+    def go_to_a2(self):
+        """Use the patrol's calibrated right turn and two-frame arrival detection once."""
+        p = self.p
+        if p.leg != 0 or p.station != self.stations[0] or self.a.held or self.a.buttons:
+            raise Lost("一键校准换位前状态异常")
+        self.rt.log("正在从 a1 右转前往 a2，站稳后校准 A1 池。")
+        self.travel_view(self.frame())
+        ensure_walk_mode(self.rt, self.a, self.frame())
+        if self.bank() != self.stations[0]:
+            raise Lost("未确认 a1 双池钓位，停止换位")
+        p.event("cal_transfer from=a1 to=a2")
+        p.calibration_guard = self.travel_view
+        try:
+            self.frame()
+            p.start_running()
+            p.advance()
+        finally:
+            try:
+                p.movement_keys.close()
+            finally:
+                self.a.release()
+            p.hold_generation = None
+            p.calibration_guard = None
+        self.guard()
+        self.travel_view(self.frame(0.18))
+        if (
+            self.a.held
+            or p.leg != 1
+            or p.station != self.stations[1]
+            or self.bank() != self.stations[1]
+        ):
+            raise Lost("未确认 a2 单池钓位，未开始 A1 校准")
+        p.event("cal_arrived station=a2")
+        return self.stations[1]
+
+    def calibrate_pool(self, station, data, number, *, auto):
+        if number not in usable_pools("aim", station):
+            raise Lost(f"当前钓位不匹配 {number} 号池")
+        self.number = number
+        self.rt.log(f"正在独立校准 {number} 号池，进行多方向、远近落点复核。")
+        for attempt in range(1, 3 if auto else 2):
+            self.guides = 0
+            self.interrupted = False
+            self.ring_images.clear()
+            self.p.event(f"cal_pool_begin pool={number} attempt={attempt}")
+            try:
+                x, y = self.aim(station, data)
+            except SampleUnavailable as exc:
+                self.save_ring_evidence()
+                if not auto:
+                    raise
+                self.guard()
+                if self.a.held or self.a.buttons or self.bank() != station:
+                    raise Lost("试抛后未确认原钓位，停止后续校准") from exc
+                self.p.event(
+                    f"cal_sample_failed pool={number} attempt={attempt} reason={exc}"
+                )
+                if attempt == 1:
+                    self.rt.log(f"{number} 号池样本不足，已确认站位，重新试抛一次。")
+                    continue
+                self.rt.log(f"{number} 号池未通过，保留已有配置。{exc}")
+                return False
+            except Lost:
+                self.save_ring_evidence()
+                raise
+            if self.bank() != station:
+                raise Lost("试抛后未确认原钓位")
+            data["pools"][number] = {
+                "x": float(x),
+                "y": float(y),
+                "id": uuid4().hex[:12],
+            }
+            self.save_verified(data, number)
+            self.save_ring_evidence(divider_only=True)
+            self.rt.log(f"{number} 号池已保存，横向系数 {x:.4f}，纵向系数 {y:.4f}。")
+            return True
+
     def run(self):
-        mode = self.p.params.get("calibration", "both")
+        mode = self.p.params.get("calibration", "auto_all")
+        auto = mode == "auto_all"
         try:
             self.frame()
             self.key = profile_key(self.rt)
@@ -1246,41 +1371,33 @@ class Calibrator:
             station = self.bank()
             numbers = usable_pools(mode, station)
             self.p.event(f"cal_start mode={mode} size={self.key[1:]} pools={numbers}")
-            if mode in ("camera", "both"):
+            if auto and not self.fv.is_fishing_rod_equipped(self.frame()):
+                raise Lost("一键校准开始前请先装备鱼竿")
+            if mode in ("camera", "both", "auto_all"):
                 self.rt.log("正在原地分段往返转镜，左右各测到约 90°。")
                 ppd = self.camera()
                 if self.bank() != station:
                     raise Lost("校准后未回到原钓位")
                 data["ppd"] = float(ppd)
+                self.p.calibrated_ppd = self.p.ppd = float(ppd)
                 self.save_verified(data, "camera")
                 self.rt.log(
                     f"转向已保存，每度 {ppd:.3f}，右转 90° 约 {round(90 * ppd)} 个输入单位。"
                 )
+            failed = []
             for number in numbers:
-                self.number = number
-                self.guides = 0
-                self.interrupted = False
-                self.ring_images.clear()
-                self.rt.log(f"正在独立校准 {number} 号池，进行多方向、远近落点复核。")
-                self.p.event(f"cal_pool_begin pool={number}")
+                if auto and number == "1":
+                    station = self.go_to_a2()
                 try:
-                    x, y = self.aim(station, data)
-                    if self.bank() != station:
-                        raise Lost("试抛后未确认原钓位")
+                    if not self.calibrate_pool(station, data, number, auto=auto):
+                        failed.append(number)
                 except Lost as exc:
-                    self.save_ring_evidence()
                     raise Lost(
                         f"{number} 号池未通过，{exc}。已保存的其他项目不受影响"
                     ) from exc
-                data["pools"][number] = {
-                    "x": float(x),
-                    "y": float(y),
-                    "id": uuid4().hex[:12],
-                }
-                self.save_verified(data, number)
-                self.save_ring_evidence(divider_only=True)
-                self.rt.log(
-                    f"{number} 号池已保存，横向系数 {x:.4f}，纵向系数 {y:.4f}。"
+            if failed:
+                raise Lost(
+                    f"校准部分完成，{'、'.join(failed)} 号池未通过，其余项目已独立保存"
                 )
             self.rt.log("本次六池校准已完成，下次巡回自动使用。")
             return True

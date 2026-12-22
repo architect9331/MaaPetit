@@ -13,8 +13,7 @@
       "travel_food": true,
       "route_only": false,
       "fast_bite": true,
-      "six_debug": false,
-      "pool3_left": true
+      "six_debug": false
     },
     "timeout": 7200000,
     "pre_delay": 0,
@@ -25,10 +24,10 @@
     "action": "Custom",
     "custom_action": "maapetit.pond_route",
     "custom_action_param": {
-      "calibration": "both",
+      "calibration": "auto_all",
       "six_debug": false
     },
-    "timeout": 120000,
+    "timeout": 300000,
     "pre_delay": 0,
     "post_delay": 0
   }

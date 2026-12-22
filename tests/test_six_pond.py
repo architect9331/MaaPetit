@@ -44,7 +44,7 @@ def test_six_tasks_are_opt_in_and_translated():
 def test_separate_cast_models_and_viewport_keys():
     models = [six.seed_model(calibration.SEED_KEY, n) for n in "123"]
     assert all(models) and len({id(m) for m in models}) == 3
-    assert six.SIX_WATER_PATH.is_file()
+
     assert six.seed_model(("pond", 1920, 1200), "1") is None
     assert calibration.profile_key(
         NS(frame_viewport=NS(content_size=(1920, 1200)))
@@ -91,10 +91,11 @@ def test_route_only_walks_one_lap_and_releases_controls(
     tmp_path, monkeypatch, interrupted
 ):
     route = make_route(tmp_path)
+    route.params["six_debug"] = True
     monkeypatch.setattr(
         six,
         "six_water_segmenter",
-        lambda: NS(ready=True, model_path=six.SIX_WATER_PATH),
+        lambda: NS(ready=True),
     )
     monkeypatch.setattr(six, "ensure_walk_mode", Mock())
     for method in ("top", "stand", "start_running", "check_motion", "ready"):
@@ -215,7 +216,7 @@ def test_patrol_fishes_six_ponds_and_stops_at_lap_limit(tmp_path, monkeypatch):
         assert route.leg <= 4
 
     monkeypatch.setattr(route, "advance", advance)
-    fishing = NS(seg=NS(ready=True, model_path=six.SIX_WATER_PATH), visit=visit)
+    fishing = NS(seg=NS(ready=True), visit=visit)
     assert route.run(fishing)
     assert visits == ["A3", "A2", "A1", "B3", "B2", "B1"]
     route.adapter.release.assert_called_once()
@@ -338,7 +339,7 @@ def test_meal_waits_for_alignment_and_resumes_same_leg(tmp_path, monkeypatch):
     monkeypatch.setattr(six, "pair_grid", lambda frame: 10 if now < 0.45 else 0)
     recovery = six.SixRecovery(NS(route=route, fv=Mock()))
     elapsed = recovery.after_food(NS(pending=None))
-    assert elapsed >= 0.6 and route.leg == 1
+    assert 0.5 <= elapsed < 0.7 and route.leg == 1
     route.adapter.release.assert_called_once()
     route.keep_running.assert_called_once()
     route.rt.press_key.assert_not_called()
@@ -369,6 +370,7 @@ def test_pool_two_image_limit_and_uid_mask(tmp_path):
 
     route = make_route(tmp_path)
     frame = route.rt.capture()
+    route.params["six_debug"] = True
     with ThreadPoolExecutor(max_workers=1) as saver:
         route.saver = saver
         for pond in ("A2", "B2"):
@@ -382,3 +384,80 @@ def test_pool_two_image_limit_and_uid_mask(tmp_path):
         images = list(tmp_path.glob(f"pool2_{pond}_*.png"))
         assert len(images) == 8
         assert np.array_equal(cv2.imdecode(np.fromfile(images[0], np.uint8), 1), masked)
+
+
+def test_automatic_calibration_and_legacy_modes():
+    nodes = json.loads((ROOT / "resource/pipeline/pond_route.json").read_bytes())
+    ui = json.loads((ROOT / "tasks/PondRoute.json").read_bytes())
+    node = nodes["MaaPetit_SixCalibration"]
+    assert node["timeout"] == 300000
+    assert (
+        node["custom_action_param"]["calibration"]
+        == ui["option"]["SixCalibration_Mode"]["default_case"]
+        == "auto_all"
+    )
+    assert calibration.usable_pools("auto_all", six.ROUTE[0]) == ("3", "2", "1")
+    assert calibration.usable_pools("both", six.ROUTE[0]) == ("3", "2")
+    assert calibration.usable_pools("pool1", six.ROUTE[1]) == ("1",)
+    with pytest.raises(Lost):
+        calibration.usable_pools("auto_all", six.ROUTE[1])
+    assert "SixFishing_Pool3Left" not in ui["task"][0]["option"]
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_calibration_transfer_releases_keys_and_checks_a2(
+    tmp_path, monkeypatch, interrupted
+):
+    route = make_route(tmp_path)
+    route.adapter.held = set()
+    route.adapter.buttons = set()
+    cal = calibration.Calibrator(
+        route, six.ROUTE, six.seed_model, six.six_water_segmenter
+    )
+    cal.frame = Mock(return_value=route.rt.capture())
+    cal.travel_view = Mock()
+    cal.bank = Mock(side_effect=six.ROUTE[:2])
+    monkeypatch.setattr(calibration, "ensure_walk_mode", Mock())
+    route.start_running = Mock()
+    released = Mock()
+    route.movement_keys.callback(released)
+
+    def advance():
+        assert route.calibration_guard is cal.travel_view
+        if interrupted:
+            raise TaskStopped("stop")
+        route.leg += 1
+
+    route.advance = advance
+    if interrupted:
+        with pytest.raises(TaskStopped):
+            cal.go_to_a2()
+    else:
+        assert cal.go_to_a2() == six.ROUTE[1]
+    released.assert_called_once()
+    route.adapter.release.assert_called_once()
+    assert route.calibration_guard is None and route.hold_generation is None
+
+
+def test_default_route_only_logs_checkpoints_and_failure(tmp_path):
+    route = make_route(tmp_path)
+    route.last = route.rt.capture()
+    route.event("initial", "initial")
+    route.event("ready a1", "ready_a1")
+    route.event("verbose_sample")
+    assert not list(tmp_path.glob("*.png"))
+    route.event("reason", "failed")
+    text = (tmp_path / "route.log").read_text(encoding="utf8")
+    assert "ready a1" in text and "reason" in text and "verbose_sample" not in text
+    masked, _ = diagnostic_image(route.last, full_frame=True)
+    assert np.array_equal(
+        cv2.imdecode(np.fromfile(tmp_path / "failed.png", np.uint8), 1), masked
+    )
+
+
+def test_six_uses_standard_water_model(monkeypatch):
+    model = object()
+    factory = Mock(return_value=model)
+    monkeypatch.setattr(six.lake, "get_inland_segmenter", factory)
+    assert six.six_water_segmenter() is model
+    factory.assert_called_once_with(six.DEFAULT_INLAND_LINE_MODEL)

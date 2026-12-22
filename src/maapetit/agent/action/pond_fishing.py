@@ -11,6 +11,7 @@ from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_aim import aim_options
 from maapetit.agent.action.pond_route import Lost
 from maapetit.agent.action.pond_scan import marginal, shadow
+from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
 
 
 class HookVision(lake.FishingVision):
@@ -114,10 +115,7 @@ class PondFishing(ABC):
             meta=dict(
                 maa_task_id=task_id,
                 patrol_strategy=self.patrol_name,
-                line_model="v8"
-                if getattr(self.seg, "model_path", None)
-                and self.seg.model_path.name == "inland_seg_v8.onnx"
-                else "v7",
+                line_model=DEFAULT_INLAND_LINE_MODEL,
                 cast_strategy=self.strategy.key,
                 target_quality=self.quality,
             ),
