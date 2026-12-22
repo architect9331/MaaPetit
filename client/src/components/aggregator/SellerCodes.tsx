@@ -184,13 +184,15 @@ export function SellerButton({ item, itemName, source, renderCode, renderSeller,
       className="w-[480px] max-w-[calc(100vw-16px)] p-3 text-body flex flex-col gap-2">
       <h3 className="font-semibold truncate shrink-0">{itemName}</h3>
       <div className="overflow-y-auto max-h-[48vh]">
-        {rows.slice(0, visible).map(seller => <div key={getItemStarCode(seller)}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1 min-h-10">
-          {renderSeller ? renderSeller(seller, delta => setSellers(current => ({
-            ...current, rows: current.rows.map(row => getItemStarCode(row) === getItemStarCode(seller)
-              ? { ...row, likes: Math.max(0, getItemLikes(row) + delta) } : row),
-          }))) : renderCode(getItemStarCode(seller))}
-        </div>)}
+        <div className={renderSeller ? undefined : 'flex flex-wrap gap-2 py-1'}>
+          {rows.slice(0, visible).map(seller => <div key={getItemStarCode(seller)}
+            className={renderSeller ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1 min-h-10' : 'flex max-w-full'}>
+            {renderSeller ? renderSeller(seller, delta => setSellers(current => ({
+              ...current, rows: current.rows.map(row => getItemStarCode(row) === getItemStarCode(seller)
+                ? { ...row, likes: Math.max(0, getItemLikes(row) + delta) } : row),
+            }))) : renderCode(getItemStarCode(seller))}
+          </div>)}
+        </div>
         {!rows.length && nextOffset === null && <span>{t('aggregator.noCode')}</span>}
         {error && <div role="alert" className="py-2 text-error">{t(error)}</div>}
         {(rows.length > visible || nextOffset !== null) && <Button className="w-full" variant="quiet" loading={loading} onClick={loadMore}>
