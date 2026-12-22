@@ -81,18 +81,26 @@ fn serve() -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mapping = ImageMapping::open(id, (w * h * 3) as usize)?;
-    let monitor = query_window_hdr_info(hwnd);
-    let raw = match mode {
-        HdrCaptureMode::Auto => !monitor.is_hdr,
-        HdrCaptureMode::Off => true,
-        HdrCaptureMode::Force => false,
+    let size = StreamSize { source, target };
+    let open = |tonemap: bool| {
+        WgcHdrCapturer::open(hwnd, Some(size), !tonemap)
+            .map_err(|e| io::Error::other(format!("{e:?}")))
     };
-    let exposure = compute_exposure_scale(monitor.white_nits, brightness);
-    let mut capture = WgcHdrCapturer::open(hwnd, Some(StreamSize { source, target }), raw)
-        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let mut tonemap = mode.needs_tonemap(query_window_hdr_info(hwnd).is_hdr);
+    let mut capture = open(tonemap)?;
     let mut pixels = Vec::new();
     let mut request = [0; 8];
     while input.read_exact(&mut request).is_ok() {
+        // A display can change color mode or SDR white level without resizing
+        // the window. Only a pixel format change requires a new frame pool.
+        let display = query_window_hdr_info(hwnd);
+        let required = mode.needs_tonemap(display.is_hdr);
+        if required != tonemap {
+            drop(capture);
+            capture = open(required)?;
+            tonemap = required;
+        }
+        let exposure = compute_exposure_scale(display.white_nits, brightness);
         let stamp = capture
             .next_bgr(i64::from_le_bytes(request), exposure, &mut pixels)
             .map_err(|e| io::Error::other(format!("{e:?}")))?;

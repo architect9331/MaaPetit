@@ -254,12 +254,7 @@ impl SplitCaptureState<CaptureState> {
                     info.monitor_handle
                 );
             }
-            let want_hdr = match mode {
-                HdrCaptureMode::Off => false,
-                HdrCaptureMode::Force => true,
-                HdrCaptureMode::Auto => info.is_hdr,
-            };
-            if !want_hdr {
+            if !mode.needs_tonemap(info.is_hdr) {
                 if st.capturer.take().is_some() {
                     log::info!(
                         "HDR WGC: 切回 SDR 透传，已释放 FP16 帧池 (mode={})",

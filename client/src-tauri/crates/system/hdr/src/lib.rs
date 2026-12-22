@@ -86,6 +86,15 @@ impl HdrCaptureMode {
         !matches!(self, Self::Off)
     }
 
+    #[cfg(windows)]
+    fn needs_tonemap(self, display_is_hdr: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Auto => display_is_hdr,
+            Self::Force => true,
+        }
+    }
+
     fn to_u8(self) -> u8 {
         match self {
             Self::Auto => 0,
