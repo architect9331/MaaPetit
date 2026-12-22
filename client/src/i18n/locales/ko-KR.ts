@@ -4851,6 +4851,7 @@ export default {
     },
   },
   album: {
+    openHome: "게임에서 컬렉션 첫 화면을 열고 기본 그룹을 유지하세요.",
     title: '게임 내 도감 컬렉션 동기화',
     trigger: '도감 동기화',
     running: '동기화 중...',

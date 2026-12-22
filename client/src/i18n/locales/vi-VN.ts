@@ -4615,6 +4615,7 @@ export default {
     },
   },
   album: {
+    openHome: "Mở trang chính Bộ Sưu Tập trong game và giữ nhóm mặc định.",
     title: 'Đồng bộ Bộ Sưu Tập từ game',
     trigger: 'Đồng bộ sổ tay',
     running: 'Đang đồng bộ...',

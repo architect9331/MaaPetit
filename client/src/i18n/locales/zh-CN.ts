@@ -4831,6 +4831,7 @@ export default {
     },
   },
   album: {
+    openHome: "请在游戏中打开万象收藏首页，保持默认分组。",
     title: '从游戏同步万象收藏',
     trigger: '同步万象收藏',
     running: '同步中...',

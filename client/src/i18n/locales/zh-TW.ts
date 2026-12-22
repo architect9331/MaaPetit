@@ -4818,6 +4818,7 @@ export default {
     },
   },
   album: {
+    openHome: "請在遊戲中開啟萬象收藏首頁，並保留預設分組。",
     title: '從遊戲同步萬象收藏',
     trigger: '同步萬象收藏',
     running: '同步中...',

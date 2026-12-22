@@ -4896,6 +4896,7 @@ export default {
     },
   },
   album: {
+    openHome: "Open the Omnidex home page in the game and keep the default grouping.",
     title: 'Sync In-Game Collection Album',
     trigger: 'Sync Album',
     running: 'Syncing...',
