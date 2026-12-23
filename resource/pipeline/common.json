@@ -205,6 +205,22 @@
     },
     "timeout": 150000
   },
+  "MaaPetit_NpcVisit": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.npc_visit",
+    "custom_action_param": {
+      "target_mode": "云果",
+      "custom_name": "",
+      "max_rounds": 1,
+      "nav_mode": "auto",
+      "nav_timeout_s": 65.0,
+      "round_timeout_s": 90.0,
+      "reacquire_wait_s": 2.5,
+      "visit_mode": "chat"
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_NpcChat": {
     "recognition": "DirectHit",
     "action": "Custom",
