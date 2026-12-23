@@ -220,3 +220,54 @@ fn respond(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Memory::{CreateFileMappingW, PAGE_READWRITE},
+    };
+
+    #[test]
+    fn shared_image_is_published_only_for_complete_new_frames() -> io::Result<()> {
+        let name = HSTRING::from(format!("Local\\stream-test-{:032x}", GUID::new()?.to_u128()));
+        let file = own(unsafe {
+            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 50, &name)?
+        });
+        let view = View::map(&file, 50)?;
+        // SAFETY: this test owns the mapping. The host runs synchronously.
+        let words = view.0.Value.cast::<i64>();
+        unsafe {
+            words.write(3840 | 2160 << 32);
+            words.add(1).write(3 | 2 << 32);
+            words.add(2).write(7);
+        }
+        let mut pixels = Vec::new();
+        for (reply, len, expected) in [
+            (Reply::Frame(8), 18, 8),
+            (Reply::Frame(7), 18, -1),
+            (Reply::Frame(9), 17, -1),
+            (Reply::Quiet, 0, 0),
+            (Reply::Disconnected, 0, -1),
+        ] {
+            let mut reply = Some(reply);
+            respond(&name, &mut pixels, &mut |size, after, buf| {
+                assert_eq!(size.source, (3840, 2160));
+                assert_eq!(size.target, (3, 2));
+                assert_eq!(after, 7);
+                *buf = vec![expected as u8; len];
+                reply.take().unwrap()
+            })?;
+            unsafe {
+                assert_eq!(words.add(3).read(), expected);
+                assert_eq!(words.add(4).cast::<[u8; 18]>().read(), [8; 18]);
+            }
+        }
+        for target in [0, 8193 | 1 << 32, 1024 | 1024 << 32] {
+            unsafe { words.add(1).write(target) };
+            assert!(respond(&name, &mut pixels, &mut |_, _, _| unreachable!()).is_err());
+        }
+        Ok(())
+    }
+}
