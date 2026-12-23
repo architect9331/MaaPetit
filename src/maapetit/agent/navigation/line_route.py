@@ -39,6 +39,7 @@ from maapetit.agent.tree_chopping.line import (
     game_hour_now,
     line_light,
     observe_line_route,
+    observe_line_route as _default_observe_line_route,
     set_line_light,
 )
 from maapetit.agent.tree_chopping.vision import (
@@ -98,11 +99,16 @@ OFF_ROAD_MAX_RECOVERIES: int = 3
 
 # --- White-line route state-machine constants ---------------------------------
 LINE_YAW_RETRIM_DEG: float = 5.0
+LINE_YAW_FALLBACK_DEG: float = 10.0
 LINE_SKEW_MIN_ROWS: int = 60
+LINE_YAW_RECOVERY_MIN_PX: int = 600
 YAW_BIG_TURN_DEG: float = 15.0
 YAW_BIG_TURN_MAX_PX: int = 780
 LEG_GOES_ON_PX: float = 40.0
 START_RAIL_MAX_PX: float = 70.0
+START_RECENTER_MAX_PX: float = 170.0
+START_BRANCH_MAX_DY_PX: float = 95.0
+START_ORTHO_PROBE_MIN_PX: int = 600
 CORNER_AT_FEET_DY_PX: float = 40.0
 CORNER_ROW_AHEAD_TOL_PX: float = 14.0
 CORNER_ROW_BEHIND_TOL_PX: float = 24.0
@@ -313,7 +319,10 @@ def _min_yaw_dx(ppd: float | None) -> int:
 
 def line_skew(frame: Frame) -> float | None:
     """Camera yaw off the route grid from the fitted leg slope or the any-angle estimator."""
-    view = observe_line_route(frame)
+    if observe_line_route is _default_observe_line_route:
+        view = observe_line_route(frame, include_tiles=False)
+    else:
+        view = observe_line_route(frame)
     if view.skew_deg is not None and view.leg_rows >= LINE_SKEW_MIN_ROWS:
         return float(view.skew_deg)
     return estimate_route_yaw_deg(frame)
@@ -739,7 +748,7 @@ def start_quarter_turns(view: LineRouteView) -> int | None:
     """Camera turn that puts the route's way on from the start tile up the screen; `None` if no line at feet."""
     ox = float(PLAYER_TILE_CENTER_XY[0])
     on_leg = view.rail_x is not None and abs(view.rail_x - ox) <= START_RAIL_MAX_PX
-    if on_leg and view.ahead_px >= LEG_GOES_ON_PX:
+    if on_leg and (view.ahead_px >= LEG_GOES_ON_PX or view.resume_ahead_px is not None):
         return 0
     br = branch_at_feet(view)
     if br is not None:
@@ -883,12 +892,19 @@ class LineRouteNavigator:
         self,
         *,
         observe: Callable[[Frame], LineRouteView] = observe_line_route,
+        observe_line_only: Callable[[Frame], LineRouteView] | None = None,
         camera_move_fn: Callable[..., object] | None = None,
         clock_hour_fn: Callable[[], float] | None = None,
         sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
         sunset_h: float = GAME_DEFAULT_SUNSET_H,
     ) -> None:
         self.observe = observe
+        if observe_line_only is not None:
+            self._observe_line: Callable[[Frame], LineRouteView] = observe_line_only
+        elif observe is _default_observe_line_route:
+            self._observe_line = lambda f: observe_line_route(f, include_tiles=False)
+        else:
+            self._observe_line = observe
         self.camera_move_fn = camera_move_fn
         self.clock_hour_fn: Callable[[], float] = game_hour_now if clock_hour_fn is None else clock_hour_fn
         self.sunrise_h: float = float(sunrise_h)
@@ -997,8 +1013,78 @@ class LineRouteNavigator:
                 yaw_calibration=self.yaw_calibration,
             )
             frame = _capture_or(runtime, frame)
-        view = self.observe(frame)
+        view = self._observe_line(frame)
         k_start = start_quarter_turns(view)
+
+        ox = float(PLAYER_TILE_CENTER_XY[0])
+
+        def _try_recenter_off_line(
+            cur_frame: Frame,
+            cur_view: LineRouteView,
+            *,
+            log_tag: str,
+            log_offset: bool = False,
+        ) -> tuple[Frame, LineRouteView, int | None, bool]:
+            if not (
+                cur_view.rail_x is not None
+                and START_RAIL_MAX_PX < abs(cur_view.rail_x - ox) <= START_RECENTER_MAX_PX
+                and (
+                    cur_view.ahead_px >= LEG_GOES_ON_PX
+                    or cur_view.behind_px >= LEG_GOES_ON_PX
+                    or cur_view.resume_ahead_px is not None
+                )
+            ):
+                return cur_frame, cur_view, start_quarter_turns(cur_view), False
+            if log_offset:
+                runtime.log(f"启动位置偏离白线 {cur_view.rail_x - ox:+.0f}px，先横移回到线上。", detail=True)
+            recenter_on_rail(
+                runtime,
+                adapter,
+                self._observe_line,
+                min_offset_px=START_RAIL_MAX_PX,
+                max_pulses=2,
+                log_tag=log_tag,
+            )
+            next_frame = _capture_or(runtime, cur_frame)
+            next_view = self._observe_line(next_frame)
+            return next_frame, next_view, start_quarter_turns(next_view), True
+
+        # Startup recovery 1: player started ~0.7–1.7 tiles beside a visible white line (e.g. on a chop tile).
+        if k_start is None:
+            frame, view, k_start, _ = _try_recenter_off_line(frame, view, log_tag="启动", log_offset=True)
+
+        # Startup recovery 2: line runs horizontally just off the feet row or is occluded straight ahead.
+        if k_start is None and align_camera:
+            near_br = [b for b in view.branches if abs(b.dy) <= START_BRANCH_MAX_DY_PX]
+            if near_br:
+                chosen = min(near_br, key=lambda b: abs(b.dy))
+                k_start = -1 if chosen.side == "west" else 1
+            elif view.rail_x is None and view.line_px >= START_ORTHO_PROBE_MIN_PX:
+                turn_quarter(
+                    runtime,
+                    adapter,
+                    1,
+                    camera_move_fn=self.camera_move_fn,
+                    yaw_calibration=self.yaw_calibration,
+                )
+                probe_frame = _capture_or(runtime, frame)
+                probe_view = self._observe_line(probe_frame)
+                probe_k = start_quarter_turns(probe_view)
+                if probe_k is None:
+                    probe_frame, probe_view, probe_k, _ = _try_recenter_off_line(
+                        probe_frame, probe_view, log_tag="启动转角后"
+                    )
+                if probe_k is not None:
+                    frame, view, k_start = probe_frame, probe_view, probe_k
+                else:
+                    turn_quarter(
+                        runtime,
+                        adapter,
+                        -1,
+                        camera_move_fn=self.camera_move_fn,
+                        yaw_calibration=self.yaw_calibration,
+                    )
+
         if k_start is None:
             if missing_line_msg:
                 runtime.log(missing_line_msg)
@@ -1016,7 +1102,8 @@ class LineRouteNavigator:
                 yaw_calibration=self.yaw_calibration,
             )
             frame = _capture_or(runtime, frame)
-            view = self.observe(frame)
+            view = self._observe_line(frame)
+            frame, view, _, _ = _try_recenter_off_line(frame, view, log_tag="启动转角后")
             runtime.log(f"已将镜头转{quarter_turn_zh(k_start)}，让白线朝屏幕上方延伸（W 沿路前进）。", detail=True)
         if on_aligned_frame is not None:
             on_aligned_frame(frame)
@@ -1063,6 +1150,31 @@ class LineRouteNavigator:
             if refreshed is not None:
                 frame = refreshed
                 view = self.observe(frame)
+        elif (
+            align_camera
+            and (view.rail_x is None or view.leg_rows < LINE_SKEW_MIN_ROWS)
+            and not view.branches
+            and view.line_px >= LINE_YAW_RECOVERY_MIN_PX
+        ):
+            # When the camera drifts past ~24°, vertical leg fitting either returns `None` or latches onto a
+            # short stub (`leg_rows < LINE_SKEW_MIN_ROWS`) with a bogus ~0° slope. Recover via the modulo-90°
+            # any-angle estimator whenever it sees a genuine > 10° grid tilt.
+            est = estimate_route_yaw_deg(frame)
+            if est is not None and abs(est) > LINE_YAW_FALLBACK_DEG:
+                runtime.log(f"白线大幅偏斜（{est:+.1f}°），按任意角估算回正镜头。", detail=True)
+                align_camera_to_line(
+                    runtime,
+                    adapter,
+                    max_iters=4,
+                    camera_move_fn=self.camera_move_fn,
+                    yaw_calibration=self.yaw_calibration,
+                )
+                self.prev_rail_x = None
+                probe = None
+                refreshed = runtime.capture()
+                if refreshed is not None:
+                    frame = refreshed
+                    view = self.observe(frame)
 
         if probe is not None:
             p_dur, p_view = probe
@@ -1190,7 +1302,7 @@ class LineRouteNavigator:
                 final_rail, moved_side = recenter_on_rail(
                     runtime,
                     adapter,
-                    self.observe,
+                    self._observe_line,
                     min_offset_px=RAIL_OFF_ROAD_PX,
                     log_tag=log_tag,
                 )
@@ -1216,7 +1328,7 @@ class LineRouteNavigator:
             dur = max(0.14, min(0.60, BACKWARD_TURN_S + float(gap) / self.fwd_speed))
             self._walk(runtime, adapter, "backward", dur)
             self.pending_progress_px -= float(gap)
-            past = settled_line_view(runtime, self.observe)
+            past = settled_line_view(runtime, self._observe_line)
         self.lateral_facing = None
         self.end_confirmed = True
         self.end_dy = None
@@ -1268,7 +1380,7 @@ class LineRouteNavigator:
             tap_s = max(0.05, min(0.40, (abs(next_leg_dx) - STAND_LATERAL_GLIDE_PX) / STAND_LATERAL_PX_PER_S))
             hold_binding_timed(adapter, "right" if east else "left", tap_s)
             runtime.sleep(0.10)
-            after = settled_line_view(runtime, self.observe)
+            after = settled_line_view(runtime, self._observe_line)
             shift = -sign * (STAND_LATERAL_GLIDE_PX + STAND_LATERAL_PX_PER_S * tap_s)
             if after is not None and after.rail_x is not None:
                 this_leg = ox + next_leg_dx - sign * float(GRID_STEP_X)
@@ -1305,7 +1417,7 @@ class LineRouteNavigator:
             and branch_at_feet(view, br_here.side) is None
         ):
             post_frame = runtime.capture()
-            if post_frame is not None and _looks_like_corner_180_overshoot(self.observe(post_frame), k):
+            if post_frame is not None and _looks_like_corner_180_overshoot(self._observe_line(post_frame), k):
                 runtime.log(
                     "检测到拐角转向过冲为 180° 调头，自动回转 90° 对齐新路段。",
                     detail=True,
@@ -1421,7 +1533,7 @@ class LineRouteNavigator:
             self.grid_steps += 1
             self._walk(runtime, adapter, "forward", END_PROBE_S)
             self.pending_progress_px += self.fwd_speed * max(0.0, END_PROBE_S - dead_s) + WALK_GLIDE_PX
-            after = settled_line_view(runtime, self.observe)
+            after = settled_line_view(runtime, self._observe_line)
             if after is None:
                 return LineAdvanceOutcome("probed")
             if (
@@ -1451,7 +1563,7 @@ class LineRouteNavigator:
                     yaw_calibration=self.yaw_calibration,
                 )
                 peek_frame = runtime.capture()
-                peek = self.observe(peek_frame) if peek_frame is not None else None
+                peek = self._observe_line(peek_frame) if peek_frame is not None else None
                 if (
                     peek is not None
                     and peek.rail_x is not None

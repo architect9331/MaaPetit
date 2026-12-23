@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import threading
+from typing import Any
 
 import cv2
 import numpy as np
@@ -29,6 +30,28 @@ CHOP_TILE_SEG_MODEL_PATH = RESOURCE / "model" / "tree" / "chop_tile_seg.onnx"
 _CHOP_TILE_INPUT_W = 480
 _CHOP_TILE_INPUT_H = 288
 DEFAULT_CHOP_TILE_THR = 0.50
+DEFAULT_CHOP_TILE_GROW_THR = 0.25
+
+
+def _hysteresis_tile_mask(prob: np.ndarray[Any, Any], seed_thr: float, grow_thr: float) -> Frame:
+    """Keep connected components of `prob >= grow_thr` that contain at least one `prob >= seed_thr` pixel."""
+    h, w = prob.shape[:2]
+    s_thr = float(seed_thr)
+    g_thr = min(s_thr, float(grow_thr))
+    seed = prob >= s_thr
+    if g_thr >= s_thr or not np.any(seed):
+        return seed.astype(np.uint8) * 255
+    low = (prob >= g_thr).astype(np.uint8)
+    n, labels = cv2.connectedComponents(low, connectivity=8)
+    if n <= 1:
+        return np.zeros((h, w), dtype=np.uint8)
+    hit = np.unique(labels[seed])
+    hit = hit[hit > 0]
+    if hit.size == 0:
+        return np.zeros((h, w), dtype=np.uint8)
+    lut = np.zeros(n, dtype=np.uint8)
+    lut[hit] = 255
+    return lut[labels]
 
 
 @dataclass(frozen=True)
@@ -80,6 +103,7 @@ class ChopTileSegmenterAI:
         bgr: Frame,
         *,
         tile_thr: float = DEFAULT_CHOP_TILE_THR,
+        grow_thr: float = DEFAULT_CHOP_TILE_GROW_THR,
         soil_thr: float = 0.45,
         mask_hud_and_player: bool = True,
     ) -> ChopTileSegResult | None:
@@ -107,10 +131,10 @@ class ChopTileSegmenterAI:
         prob_tile = probs[1].astype(np.float32)
         if prob_tile.shape != (h, w):
             prob_tile = cv2.resize(prob_tile, (w, h), interpolation=cv2.INTER_LINEAR)
-        tile_full = (prob_tile >= float(tile_thr)).astype(np.uint8) * 255
         if mask_hud_and_player:
-            tile_full[build_chop_hud_mask(h, w) > 0] = 0
-            tile_full[build_player_sprite_mask(h, w) > 0] = 0
+            prob_tile[build_chop_hud_mask(h, w) > 0] = 0.0
+            prob_tile[build_player_sprite_mask(h, w) > 0] = 0.0
+        tile_full = _hysteresis_tile_mask(prob_tile, tile_thr, grow_thr)
 
         soil_full: Frame | None = None
         soil_px = 0
