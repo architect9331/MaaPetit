@@ -179,7 +179,7 @@ class Runtime:
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
-    visit_request_poll: Callable[..., str] | None = None
+    passive_frame_poll: Callable[[Frame], bool] | None = None
 
     def __init__(self, context, *, allow_background: bool = False):
         self.context = context
@@ -247,6 +247,11 @@ class Runtime:
         if seconds > 0:
             self._sync_session_background()
             task_time.sleep(seconds)
+
+    def poll_passive_frame(self, frame: Frame) -> bool:
+        """Run an action-attached passive frame watcher; True means use a fresh frame."""
+        poll = self.passive_frame_poll
+        return bool(poll(frame)) if poll is not None else False
 
     def log(
         self, text: str, *, detail: bool = False, after_stop: bool = False,

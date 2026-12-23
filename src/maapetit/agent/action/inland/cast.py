@@ -50,7 +50,7 @@ from maapetit.agent.inland_fishing_vision import (
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.time_budget import timed
-from maapetit.agent.visit_request import poll_visit_request
+from maapetit.agent.passive_poll import poll_passive_frame
 from .settings import (
     RECAST_SEARCH_RADIUS_PX,
     RECAST_SAME_SPOT_MIN_DIST_PX,
@@ -497,7 +497,7 @@ def _fish_confirmed_target(
                 if fp_due:
                     cap = runtime.capture()
                     if cap is not None:
-                        poll_visit_request(runtime, cap, allow_click=True)
+                        poll_passive_frame(runtime, cap)
                         action.maybe_claim_hud_footprints(
                             runtime,
                             cap,

@@ -15,7 +15,6 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.game_view import clamp_hs
 from maapetit.agent.flick_calibration import FlickTrial
 from maapetit.agent import debug_hud, video_annotations
-from maapetit.agent.visit_request import poll_visit_request
 from maapetit.agent.time_budget import count_event
 
 from .models import (
@@ -326,8 +325,6 @@ def aim_and_cast_reticle(
             count_event("aim_tick")
             adapter.check()
             frame = runtime.capture()
-            # LMB is held to aim; record a pending visit request without clicking.
-            poll_visit_request(runtime, frame, allow_click=False)
             now_t = task_time.monotonic()
             cam_motion.observe(frame)
             move_bg = cam_motion.move_shift

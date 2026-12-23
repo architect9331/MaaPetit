@@ -14,6 +14,7 @@ from maapetit.agent.action import inland_lake_fishing as ilf
 from maapetit.agent.action.inland import overlays as ov
 from maapetit.agent import fishing_shared as fs
 from maapetit.agent.stamina import StaminaReady
+from maapetit.agent.passive_poll import has_passive_frame_poll, poll_passive_frame
 from maapetit.agent.visit_request import (
     VisitRequest,
     detect_visit_request,
@@ -21,7 +22,7 @@ from maapetit.agent.visit_request import (
     match_visit_whitelist,
     normalize_visit_nickname,
     parse_visit_whitelist,
-    poll_visit_request,
+    read_visit_request_nickname,
 )
 
 
@@ -78,6 +79,33 @@ class VisitRequestDetectionTests(unittest.TestCase):
         cv2.circle(frame, (1204, 160), 18, (60, 196, 120), -1)
         self.assertIsNone(detect_visit_request(frame))
 
+    def test_nickname_box_uses_measured_disk_width_at_16_10(self) -> None:
+        # A 16:10 normalized frame has full-width buttons and compressed height:
+        # the crop must follow the measured button width, not scale by diameter twice.
+        frame = np.full((720, 1280, 3), (90, 140, 80), dtype=np.uint8)
+        cv2.rectangle(frame, (900, 150), (1276, 250), (214, 233, 232), -1)
+        cv2.ellipse(frame, (1120, 200), (34, 27), 0, 0, 360, (184, 175, 163), -1)
+        cv2.ellipse(frame, (1220, 200), (34, 27), 0, 0, 360, (92, 192, 226), -1)
+        request = detect_visit_request(frame)
+        self.assertIsNotNone(request)
+        assert request is not None
+        x, _y, w, _h = request.nickname_box
+        grey_cx = request.decline_point[0]
+        # The measured button width is ~68 px; the old double-scaled formula
+        # would pull the left edge another ~10% to the right.
+        self.assertLessEqual(abs((grey_cx - x) - 3.6 * 68), 5)
+        self.assertGreater(w, 150)
+
+    def test_nickname_box_scales_with_frame_1080p(self) -> None:
+        frame = _request_frame(1920, 1080)
+        request = detect_visit_request(frame)
+        self.assertIsNotNone(request)
+        assert request is not None
+        x, y, w, h = request.nickname_box
+        self.assertGreater(w, 60)
+        self.assertGreater(h, 8)
+        self.assertTrue(0 <= x < 1920 and 0 <= y < 1080)
+
     def test_ultrawide_normalized_capsule_is_still_detected(self) -> None:
         # On ultrawide the normalized frame squeezes the right-anchored capsule horizontally.
         frame = _clean_frame()
@@ -117,6 +145,44 @@ class VisitWhitelistTests(unittest.TestCase):
         self.assertFalse(match_visit_whitelist("", "小明"))
         self.assertFalse(match_visit_whitelist("小明", ""))
         self.assertEqual(normalize_visit_nickname(" TestUser "), "testuser")
+
+
+class VisitNicknameReadTests(unittest.TestCase):
+    def _frame(self) -> np.ndarray:
+        frame = np.full((720, 1280, 3), (90, 140, 80), dtype=np.uint8)
+        frame[168:193, 950:1070] = (255, 255, 255)
+        cv2.putText(frame, "TEST", (960, 190), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        return frame
+
+    def test_reads_nickname_from_crop_and_normalizes(self) -> None:
+        from maapetit.agent import local_ocr
+
+        request = VisitRequest(
+            capsule_box=(873, 147, 404, 106),
+            accept_point=(1237, 200),
+            decline_point=(1163, 200),
+            nickname_box=(950, 168, 120, 25),
+        )
+        with patch.object(local_ocr, "read_line_label", return_value="Test User") as reader:
+            nickname = read_visit_request_nickname(self._frame(), request)
+        self.assertEqual(nickname, "testuser")
+        reader.assert_called_once()
+        crop = reader.call_args.args[0]
+        self.assertEqual(crop.shape[:2], (25, 120))
+
+    def test_unreadable_nickname_returns_empty_string(self) -> None:
+        from maapetit.agent import local_ocr
+
+        request = VisitRequest(
+            capsule_box=(873, 147, 404, 106),
+            accept_point=(1237, 200),
+            decline_point=(1163, 200),
+            nickname_box=(950, 168, 120, 25),
+        )
+        with patch.object(local_ocr, "read_line_label", return_value=""):
+            self.assertEqual(read_visit_request_nickname(self._frame(), request), "")
+        tiny = VisitRequest((0, 0, 1, 1), (0, 0), (0, 0), (0, 0, 1, 1))
+        self.assertEqual(read_visit_request_nickname(self._frame(), tiny), "")
 
 
 class _GuardRuntimeStub:
@@ -308,23 +374,34 @@ class VisitRequestPhaseHookTests(unittest.TestCase):
     """The watcher is attached per pond run and reused from LMB-free capture points."""
 
     def test_no_watcher_is_a_silent_noop(self) -> None:
-        self.assertEqual(poll_visit_request(SimpleNamespace(), _clean_frame()), "none")
-        self.assertEqual(
-            poll_visit_request(SimpleNamespace(visit_request_poll="not callable"), _clean_frame()),
-            "none",
+        self.assertFalse(has_passive_frame_poll(SimpleNamespace()))
+        self.assertFalse(
+            poll_passive_frame(SimpleNamespace(passive_frame_poll="not callable"), _clean_frame()),
         )
 
-    def test_watcher_receives_the_frame_and_allow_click_flag(self) -> None:
-        calls: list[tuple[object, bool]] = []
+    def test_passive_watcher_receives_the_frame_and_reports_handled(self) -> None:
+        calls: list[object] = []
         frame = _clean_frame()
 
-        def watcher(img, *, allow_click=True):
-            calls.append((img, allow_click))
-            return "clicked"
+        def watcher(img):
+            calls.append(img)
+            return True
 
-        runtime = SimpleNamespace(visit_request_poll=watcher)
-        self.assertEqual(poll_visit_request(runtime, frame, allow_click=False), "clicked")
-        self.assertEqual(calls, [(frame, False)])
+        runtime = SimpleNamespace(passive_frame_poll=watcher)
+        self.assertTrue(poll_passive_frame(runtime, frame))
+        self.assertEqual(calls, [frame])
+
+    def test_runtime_poll_passive_frame_defaults_to_false(self) -> None:
+        from maapetit.agent.daily.runtime import Runtime
+
+        runtime = Runtime.__new__(Runtime)
+        runtime.passive_frame_poll = None
+        self.assertFalse(runtime.poll_passive_frame(_clean_frame()))
+
+        calls: list[object] = []
+        runtime.passive_frame_poll = lambda frame: calls.append(frame) or True
+        self.assertTrue(runtime.poll_passive_frame(_clean_frame()))
+        self.assertEqual(len(calls), 1)
 
     def test_request_seen_while_lmb_is_held_clicks_at_the_next_safe_frame(self) -> None:
         runtime = _GuardRuntimeStub(_request_frame())
@@ -340,25 +417,17 @@ class VisitRequestPhaseHookTests(unittest.TestCase):
         ):
             first = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="小明", allow_click=False, now=100.0,
+                auto_accept_visit=True, visit_whitelist="小明", now=100.0,
             )
             second = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="小明", allow_click=False, now=101.2,
+                auto_accept_visit=True, visit_whitelist="小明", now=101.2,
             )
-            self.assertEqual((first, second), ("pending", "pending"))
-            self.assertEqual(runtime.clicks, [])
-            # Reeling ends within the popup's 20-second lifetime; the deferred click
-            # uses the remembered confirmation instead of requiring two new frames.
-            clicked = ov._handle_visit_request(
-                runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="小明", allow_click=True, now=102.4,
-            )
-            self.assertEqual(clicked, "clicked")
+            self.assertEqual((first, second), ("pending", "clicked"))
             self.assertEqual(runtime.clicks, [(1237, 200, True)])
             latched = ov._handle_visit_request(
                 runtime, runtime._frame, state,
-                auto_accept_visit=True, visit_whitelist="小明", allow_click=True, now=103.6,
+                auto_accept_visit=True, visit_whitelist="小明", now=103.6,
             )
             self.assertEqual(latched, "latched")
             self.assertEqual(runtime.clicks, [(1237, 200, True)])
@@ -376,12 +445,12 @@ class VisitRequestPhaseHookTests(unittest.TestCase):
         runtime.log = lambda *a, **kw: runtime.logs.append(a)
         calls: list[bool] = []
 
-        def watcher(img, *, allow_click=True):
-            calls.append(allow_click)
+        def watcher(img):
+            calls.append(True)
             # The first (pre-click) frame must not also be treated as a bite frame.
-            return "clicked" if len(calls) == 1 else "none"
+            return len(calls) == 1
 
-        runtime.visit_request_poll = watcher
+        runtime.passive_frame_poll = watcher
         bite = SimpleNamespace(scale=1.0)
         vision = SimpleNamespace(
             tool_tab_ready=False,

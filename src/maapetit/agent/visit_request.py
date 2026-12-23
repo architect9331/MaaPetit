@@ -3,8 +3,8 @@
 A friend asking to visit the player's planet shows a cream capsule pinned to the
 top-right edge for about 20 seconds. Its two round buttons are the grey X on the
 left and the gold check on the right, and the player's nickname is the top text
-line. Detection is a cheap HSV + connected-component pass that is run from every
-fishing phase with a safe LMB-free capture point (patrol guard, bite wait,
+line. Detection is a cheap HSV + connected-component pass that is run at safe
+capture points outside the continuous aim/reel loops (patrol guard, bite wait,
 retract, catch dialogue, shore approach, ring positioning); the nickname is only
 OCR-read when all visual cues match.
 
@@ -39,8 +39,8 @@ _SEARCH_X0 = 0.58
 _SEARCH_Y0 = 0.08
 _SEARCH_Y1 = 0.45
 
-# The reference (1280x720) approve/decline buttons are ~59 px wide.
-_REFERENCE_DISK_SIZE = 59.0
+# The reference (1280x720) approve/decline buttons are ~59 px wide; the detector
+# measures them on each frame instead of assuming that size.
 # Nickname box relative to the measured button pair (reference measurements).
 _NAME_LEFT_DISK_RADII = 3.6
 _NAME_TOP_DISK_RADII = -0.53
@@ -162,15 +162,15 @@ def detect_visit_request(frame: Frame) -> VisitRequest | None:
                 continue
             if not _cream_backdrop(frame, grey, gold, diameter, gap):
                 continue
-            scale = ((gold.width + grey.width) / 2.0) / _REFERENCE_DISK_SIZE
+            disk_width = (gold.width + grey.width) / 2.0
             center_y = (gold.cy + grey.cy) / 2.0
-            box_left = int(round(grey.cx - _NAME_LEFT_DISK_RADII * diameter * scale))
+            box_left = int(round(grey.cx - _NAME_LEFT_DISK_RADII * disk_width))
             box_right = int(round(grey.cx - grey.width / 2.0 - _NAME_RIGHT_MARGIN_PX))
             box_top = int(round(center_y + _NAME_TOP_DISK_RADII * diameter))
             box_height = int(round(_NAME_HEIGHT_DISK_RADII * diameter))
             if box_right - box_left < 4 or box_height < 4:
                 continue
-            capsule_left = int(round(grey.cx - 3.6 * diameter * scale))
+            capsule_left = int(round(grey.cx - 3.6 * disk_width))
             capsule_top = int(round(center_y - 0.88 * diameter))
             capsule_bottom = int(round(center_y + 0.88 * diameter))
             capsule_left = max(0, min(width - 1, capsule_left))
@@ -235,23 +235,9 @@ def match_visit_whitelist(nickname: str, whitelist: str | Iterable[str]) -> bool
 
 def _read_nickname_line(gray: Frame) -> str:
     """Read one cropped nickname line with the bundled local ONNX recognizer."""
-    from maapetit.agent.star_visit import _read_label
+    from maapetit.agent.local_ocr import read_line_label
 
-    return _read_label(gray)
-
-
-def poll_visit_request(runtime: object, frame: Frame, *, allow_click: bool = True) -> str:
-    """Run the pond visit-request watcher attached to the runtime, if any.
-
-    The pond task attaches a throttled watcher because only it has the whitelist
-    option. Other fishing modes and offline tests have no watcher, so this returns
-    immediately and no capture loop pays for the check.
-    """
-    watcher = getattr(runtime, "visit_request_poll", None)
-    if not callable(watcher):
-        return "none"
-    result = watcher(frame, allow_click=allow_click)
-    return result if isinstance(result, str) else "none"
+    return read_line_label(gray)
 
 
 def read_visit_request_nickname(frame: Frame, request: VisitRequest) -> str:

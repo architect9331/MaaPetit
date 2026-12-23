@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import task_time
-from maapetit.agent.visit_request import poll_visit_request
+from maapetit.agent.passive_poll import poll_passive_frame
 
 from .models import EatDiagnostics, EatFailure, FoodBagGuard, FoodBagBackoff, PreEatTimeout
 from .vision import (
@@ -596,7 +596,7 @@ class _SafeEatSession:
                         return (False, 0, self.latest)
                     self.latest = self.runtime.capture()
                     # Eating pauses the cast cycle; keep watching the visit capsule.
-                    poll_visit_request(self.runtime, self.latest, allow_click=True)
+                    poll_passive_frame(self.runtime, self.latest)
                     continue
             elif not expired:
                 previous = None
@@ -617,7 +617,7 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
-            poll_visit_request(self.runtime, self.latest, allow_click=True)
+            poll_passive_frame(self.runtime, self.latest)
         return _PreEatBlocked(blocked)
 
     def _check_occluding_modal(
@@ -732,8 +732,6 @@ class _SafeEatSession:
 
             curr = self.runtime.capture()
             self.latest = curr
-            # Eating animations take seconds; keep watching the top-right visit capsule.
-            poll_visit_request(self.runtime, curr, allow_click=True)
             z_hud_up = self.food_vision.is_hud_visible(curr)
             hud_up = self._is_gameplay_hud_visible(curr, z_hud_visible=z_hud_up)
             in_bag = not z_hud_up and is_food_bag(curr, horizontal_scale_of(self.runtime))
@@ -753,6 +751,9 @@ class _SafeEatSession:
                 if task_time.monotonic() >= deadline:
                     return (True, (False, 0, self.latest))
                 continue
+            # Eating animations take seconds; keep watching the top-right visit capsule
+            # only when the food bag is not open.
+            poll_passive_frame(self.runtime, curr)
             st = self.food_vision.inspect(curr)
             if self.eat_rejected_fn is not None and self.eat_rejected_fn(curr):
                 self.saw_animation = False

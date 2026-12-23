@@ -90,18 +90,14 @@ def _handle_visit_request(
     *,
     auto_accept_visit: bool,
     visit_whitelist: str,
-    allow_click: bool = True,
     now: float | None = None,
     before_click: Callable[[], None] | None = None,
 ) -> Literal["none", "ignored", "pending", "latched", "clicked", "stopped"]:
     """Detect a top-right planet visit request and approve whitelisted friends.
 
-    Called from every safe capture point in the fishing lifecycle, not only the
-    patrol guard. Detection is throttled to one check per second. The accept click
-    is only attempted when ``allow_click`` is true (the left mouse button is free);
-    a whitelisted request seen while the mouse is busy is remembered, so the next
-    safe frame can approve it while the popup is still visible without waiting for
-    a second sighting. Two fresh matching reads remain required before any click.
+    Only called at safe capture points where the left mouse button is free;
+    the continuous aim/reel loops do not poll. Detection is throttled to one
+    check per second. Two fresh matching reads are required before any click.
     """
     if not auto_accept_visit or not has_visit_whitelist(visit_whitelist):
         return "none"
@@ -139,12 +135,8 @@ def _handle_visit_request(
         state.visit_request_nickname = nickname
         state.visit_request_seen_at = now
         return "pending"
-    # Keep the confirmation fresh while the request stays on screen; a request
-    # first seen during reeling (mouse held) is then clickable at the first safe
-    # capture point without dropping back to a single-frame sighting.
+    # Keep the confirmation fresh while the request stays on screen.
     state.visit_request_seen_at = now
-    if not allow_click:
-        return "pending"
     if (now - state.visit_request_last_click_at) < VISIT_REQUEST_CLICK_COOLDOWN_S:
         return "pending"
     if before_click is not None:

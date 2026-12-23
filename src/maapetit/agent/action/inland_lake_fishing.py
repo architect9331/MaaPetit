@@ -1140,17 +1140,16 @@ def _run_inland_session(
 
     popup_state = _PatrolPopupState()
 
-    def _visit_request_watcher(frame: Frame, *, allow_click: bool = True) -> str:
-        """Throttled visit-request poll reused from every safe fishing capture point."""
+    def _visit_request_poll(frame: Frame) -> bool:
+        """Passive poll attached for this pond run only; True means it clicked."""
         return _handle_visit_request(
             runtime, frame, popup_state,
             auto_accept_visit=auto_accept_visit, visit_whitelist=visit_whitelist,
-            allow_click=allow_click,
-        )
+        ) == "clicked"
 
     # Attach for this action only: other fishing modes and tests have no watcher.
-    runtime.visit_request_poll = (
-        _visit_request_watcher if auto_accept_visit and has_visit_whitelist(visit_whitelist) else None
+    runtime.passive_frame_poll = (
+        _visit_request_poll if auto_accept_visit and has_visit_whitelist(visit_whitelist) else None
     )
     retried_line_loss = False
     budget: TimeBudget | None = None
@@ -1726,8 +1725,8 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
-        if getattr(runtime, "visit_request_poll", None) is _visit_request_watcher:
-            runtime.visit_request_poll = None
+        if getattr(runtime, "passive_frame_poll", None) is _visit_request_poll:
+            runtime.passive_frame_poll = None
         if knock_monitor is not None:
             knock_monitor.stop()
         if budget is not None:
