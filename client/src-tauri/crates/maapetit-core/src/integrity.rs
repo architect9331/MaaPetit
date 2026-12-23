@@ -497,10 +497,6 @@ pub fn current_platform_arch() -> &'static str {
     }
 }
 
-pub fn verify_directory(root: &Path, mode: IntegrityMode) -> IntegrityReport {
-    verify_directory_with_pinned(root, mode, &HashSet::new()).0
-}
-
 fn verify_directory_with_pinned(
     root: &Path,
     mode: IntegrityMode,
