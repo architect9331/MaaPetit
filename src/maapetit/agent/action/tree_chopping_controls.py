@@ -8,7 +8,7 @@ from maapetit.agent.telemetry import record_task_metrics
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.beacon_nav import _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput
-from maapetit.agent.tree_chopping_vision import TreeChoppingVision
+from maapetit.agent.tree_chopping.vision import TreeChoppingVision
 
 
 def hold_binding_timed(adapter: ForegroundInput, binding_name: str, seconds: float) -> None:

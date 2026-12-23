@@ -476,6 +476,25 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(policies).toEqual([policy]);
   });
 
+  it('keeps only valid end times on their matching starts through save and reload', async () => {
+    const config = makeConfig();
+    const range = { ...policy, times: ['00:00', '08:00', '23:00'] };
+    config.instances[0].schedulePolicies = [{ ...range, endTimes: {
+      '00:00': '03:50', '08:00': '08:00', '23:00': '01:00', '06:00': '10:00',
+    } }, { ...policy, id: 'bad', endTimes: { '08:00': '24:00' } }];
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    store.setConfigPersistenceReady(true);
+    store.updateInstance('tab-1', { name: 'Night' });
+    await flushSaveConfigAsync();
+    const saved = h.saved[0].config as unknown as MxuConfig;
+    expect(saved.instances[0].schedulePolicies).toEqual([
+      { ...range, endTimes: { '00:00': '03:50', '23:00': '01:00' } }, { ...policy, id: 'bad' },
+    ]);
+    store.importConfig(saved);
+    expect(useAppStore.getState().instances[0].schedulePolicies).toEqual(saved.instances[0].schedulePolicies);
+  });
+
   it('keeps usable schedules next to malformed rows when reopening a closed flow', () => {
     const config = makeConfig();
     const closed = { ...config.instances[0], id: 'closed', closedAt: 1 };
@@ -801,7 +820,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     const config = makeConfig();
     config.instances[0].schedulePolicies = [
       { id: 'policy-1', name: 'Morning', enabled: true, weekdays: [1, 3, 5], times: ['08:00', '09:30'] },
-      { id: 'policy-2', name: 'Evening', enabled: true, weekdays: [0, 6], times: ['20:00'] },
+      { id: 'policy-2', name: 'Evening', enabled: true, weekdays: [0, 6], times: ['20:00'], endTimes: { '20:00': '01:00' } },
     ];
     store.importConfig(config);
 
@@ -815,6 +834,8 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     const copyIds = new Set(copy.schedulePolicies!.map((p) => p.id));
     expect(copyIds.size).toBe(2);
 
+    expect(copy.schedulePolicies![1].endTimes).toEqual({ '20:00': '01:00' });
+    expect(copy.schedulePolicies![1].endTimes).not.toBe(source.schedulePolicies![1].endTimes);
     copy.schedulePolicies!.forEach((copiedPolicy, index) => {
       const sourcePolicy = source.schedulePolicies![index];
       expect(copiedPolicy).not.toBe(sourcePolicy);
@@ -1109,6 +1130,38 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(h.saved).toHaveLength(2);
     expect((h.saved[0].config.settings as Record<string, unknown>).theme).toBe('light');
     expect((h.saved[1].config.settings as Record<string, unknown>).language).toBe('ja-JP');
+  });
+
+  it.each([true, false])('immediately persists reminder revocations during a slow save (desktop=%s)', async desktop => {
+    setTauriEnv(desktop);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    store.setExplorationFeature('AssistFertilizerReminder', true);
+    expect(h.saved).toHaveLength(1);
+    await flushSaveConfigAsync();
+
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    h.saveImpl = async (dataPath, config, projectName) => {
+      h.saved.push({ dataPath, config, projectName });
+      await gate;
+      return true;
+    };
+    store.setExternalNotificationDelivery({ enable: true });
+    expect(h.saved).toHaveLength(2);
+    store.setExplorationFeature('AssistFertilizerReminder', false);
+    store.setExplorationFeature('AssistFertilizerReminder', true);
+    store.setExternalNotificationDelivery({ enable: false });
+    store.setExternalNotificationDelivery({ enable: true });
+    expect(h.saved).toHaveLength(2);
+    release();
+    await flushSaveConfigAsync();
+    expect(h.saved.map(({ config }) => {
+      const settings = config.settings as MxuConfig['settings'];
+      return [settings.exploration?.AssistFertilizerReminder, settings.externalNotification?.delivery.enable];
+    })).toEqual([[true, false], [true, true], [false, false], [true, true]]);
+    expect(hasPendingConfigSave()).toBe(false);
   });
 
   const original = { type: 'qqBot' as const, id: 'qq', appId: '123', appSecret: 'old', userOpenid: 'original' };

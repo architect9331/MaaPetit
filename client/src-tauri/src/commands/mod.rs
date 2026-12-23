@@ -5,6 +5,7 @@
 
 mod core_bridge;
 mod mac_update;
+mod photo_album;
 mod recording_files;
 pub(crate) mod task_video;
 pub(crate) mod minimap;
@@ -35,6 +36,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,
+        core_bridge::get_fertilizer_timer,
+        core_bridge::clear_fertilizer_timer,
         core_bridge::get_fishing_stats,
         core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
@@ -120,6 +123,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::maa_begin_manual,
         core_bridge::maa_prepare_saved,
         // 文件操作命令
+        photo_album::check_album_destination,
+        photo_album::publish_album_photo,
         core_bridge::read_local_file,
         core_bridge::read_local_file_base64,
         core_bridge::preflight,

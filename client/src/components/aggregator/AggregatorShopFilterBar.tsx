@@ -1,3 +1,5 @@
+import clsx from 'clsx';
+import type { LivingCatalogId } from '@/utils/livingCatalog';
 import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { Button } from '@/components/ui/Button';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
@@ -25,6 +27,9 @@ interface AggregatorShopFilterBarProps {
   onToggleTag: (group: ShopFilterGroupKey, value: string) => void;
   onClearGroup: (group: ShopFilterGroupKey) => void;
   onRemoveChip: (group: ShopFilterGroupKey, value: string) => void;
+  uncollectedOnly?: boolean;
+  unmarkedCatalogs?: readonly LivingCatalogId[];
+  onToggleUncollected?: () => void;
   extraChips: { key: string; label: string; remove: () => void }[];
 }
 
@@ -59,10 +64,16 @@ export function AggregatorShopFilterBar({
   onToggleTag,
   onClearGroup,
   onRemoveChip,
+  uncollectedOnly = false,
+  unmarkedCatalogs = [],
+  onToggleUncollected,
   extraChips,
 }: AggregatorShopFilterBarProps) {
   const { t, i18n } = useTranslation();
   const activeChips = [
+    ...(uncollectedOnly && onToggleUncollected ? [{
+      key: 'uncollected', label: t('aggregator.itemFilter.uncollected'), prefix: '', color: '', remove: onToggleUncollected,
+    }] : []),
     ...extraChips.map(chip => ({ ...chip, prefix: '', color: '' })),
     ...listActiveShopFilterChips(filters).map(({ group, value }) => ({
       key: `${group}:${value}`,
@@ -95,7 +106,7 @@ export function AggregatorShopFilterBar({
   }
 
   const hasAnyContent = facets.categories.length > 0 || detailRows.length > 0 || activeChips.length > 0 || expanded;
-  if (!hasAnyContent) return null;
+  if (!hasAnyContent && !onToggleUncollected) return null;
 
   const isTruncatedScope = aggregated && upstreamTotal > scannedCount && scannedCount > 0;
 
@@ -140,6 +151,18 @@ export function AggregatorShopFilterBar({
             );
           })}
         </div>
+        {onToggleUncollected && (
+          <button
+            type="button"
+            data-testid="shop-filter-uncollected"
+            aria-pressed={uncollectedOnly}
+            data-mp-tooltip={t('aggregator.itemFilter.uncollectedHint')}
+            className={clsx(pillBase, uncollectedOnly ? pillActive : pillIdle)}
+            onClick={onToggleUncollected}
+          >
+            {t('aggregator.itemFilter.uncollected')}
+          </button>
+        )}
         <Button
           data-testid="shop-filter-expand-btn"
           variant="quiet"
@@ -259,6 +282,11 @@ export function AggregatorShopFilterBar({
           </div>
         </div>
       )}
+      {uncollectedOnly && unmarkedCatalogs.map(catalog => (
+        <p key={catalog} role="note" data-shop-unmarked={catalog} className="text-caption text-text-secondary">
+          {t('aggregator.itemFilter.unmarked.' + catalog)}
+        </p>
+      ))}
     </section>
   );
 }

@@ -31,6 +31,7 @@ export interface CropWorkbenchModalProps {
   initialTab?: CropWorkbenchTab;
   initialCropSeedId?: number | null;
   jumpSeq?: number;
+  onOpenAssist?: () => void;
   onJumpToRecipe?: (id: string) => void;
   onJumpToFlower?: (family: FlowerFamilyId, color: FlowerColorId) => void;
 }
@@ -46,6 +47,7 @@ export function CropWorkbenchModal({
   jumpSeq,
   onJumpToFlower,
   onJumpToRecipe,
+  onOpenAssist,
 }: CropWorkbenchModalProps) {
   const { t, cropName } = useCropLabels();
   const isPage = variant === 'page';
@@ -182,7 +184,13 @@ export function CropWorkbenchModal({
           />
         )}
         {active === 'fertilizer' && (
-          <FertilizerPanel inputs={fertilizer} plantingLevel={plantingLevel} onLevelChange={setLevel} />
+          <FertilizerPanel
+            inputs={fertilizer}
+            plantingLevel={plantingLevel}
+            onLevelChange={setLevel}
+            onClose={onClose}
+            onOpenAssist={onOpenAssist}
+          />
         )}
         {active === 'market' && <MarketPanel inputs={market} />}
       </div>

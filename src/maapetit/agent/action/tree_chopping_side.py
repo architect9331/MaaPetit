@@ -28,8 +28,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, assert_never
 
-from maapetit.agent import tree_chopping_line as tl
-from maapetit.agent import tree_chopping_side as sv
+from maapetit.agent.tree_chopping import line as tl
+from maapetit.agent.tree_chopping import side as sv
 from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -47,7 +47,7 @@ from maapetit.agent.network_recovery import (
 )
 from maapetit.agent.stamina import FoodVision
 from maapetit.agent.task_control import task_time
-from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
+from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 from maapetit.agent.ui_overlays import dismiss_blocking_popup
 
 from . import tree_chopping as tc
@@ -203,7 +203,7 @@ def _side_grid_skew(frame: Frame) -> float | None:
 
     Prefers the whole-road any-angle gradient estimator with explicit clock-free `LineLight` presets
     (works at intermediate turn angles where the feet-row horizontal road detector returns `None`,
-    without depending on global `tree_chopping_line._light`), falling back to the feet-row slope.
+    without depending on global `tree_chopping.line._light`), falling back to the feet-row slope.
     """
     est = _estimate_side_route_yaw_deg(frame)
     if est is not None:

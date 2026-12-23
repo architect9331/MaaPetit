@@ -7,7 +7,6 @@ use crate::{
     AppConfigState, CommitError,
     CommitError::{Conflict, Invalid},
 };
-use chrono::NaiveTime;
 use serde::de::IgnoredAny;
 use serde_json::{
     json, Value,
@@ -171,15 +170,26 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
             || !policy["weekdays"]
                 .as_array()
                 .is_some_and(|v| v.iter().all(|n| n.as_u64().is_some_and(|d| d < 7)))
-            || !policy["times"].as_array().is_some_and(|v| {
-                v.iter().all(|t| {
-                    t.as_str().is_some_and(|s| {
-                        s.len() == 5 && NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                    })
-                })
-            })
         {
             return Err(Invalid("无效定时策略"));
+        }
+        let times = policy["times"].as_array().ok_or(Invalid("无效开始时间"))?;
+        let mut starts = HashSet::new();
+        for time in times {
+            let start = time.as_str().ok_or(Invalid("无效开始时间"))?;
+            crate::schedule_time(start).ok_or(Invalid("无效开始时间"))?;
+            starts.insert(start);
+        }
+        if let Some(ends) = policy.get("endTimes") {
+            for (start, value) in ends.as_object().ok_or(Invalid("无效结束时间"))? {
+                let end = value.as_str().ok_or(Invalid("无效结束时间"))?;
+                if !starts.contains(start.as_str())
+                    || end == start
+                    || crate::schedule_time(end).is_none()
+                {
+                    return Err(Invalid("无效结束时间"));
+                }
+            }
         }
     }
     Ok(())
@@ -347,7 +357,12 @@ impl AppConfigState {
         status
             .locked_secrets
             .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
+        let mut view = self.project_config(&snapshot.value);
+        // Read-only for the fertilizer card. Resident preferences stay desktop-owned.
+        if snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true {
+            view["settings"]["exploration"] = json!({"AssistFertilizerReminder": true});
+        }
+        json!({"revision":snapshot.revision,"config":view,"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
@@ -796,6 +811,26 @@ mod tests {
         fs::{create_dir_all, remove_dir_all, write},
         process::id as process_id,
     };
+
+    #[test]
+    fn schedule_ends_must_match_a_start_and_use_a_different_valid_minute() {
+        let mut policies = json!([{"id":"p","name":"n","enabled":true,"weekdays":[1],
+            "times":["23:00","08:00"]}]);
+        assert!(schedules(&policies).is_ok());
+        policies[0]["endTimes"] = json!({"23:00":"01:00"});
+        assert!(schedules(&policies).is_ok());
+        for invalid in [
+            json!([]),
+            json!({"10:00":"11:00"}),
+            json!({"08:00":"08:00"}),
+            json!({"08:00":"24:00"}),
+            json!({"08:00":"1:00"}),
+        ] {
+            policies[0]["endTimes"] = invalid;
+            assert!(schedules(&policies).is_err());
+        }
+    }
+
     #[test]
     fn exclude_secret_and_local_input_fields() {
         let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});

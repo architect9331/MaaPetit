@@ -89,6 +89,8 @@ describe('F-02 catalog price and metadata', () => {
     }]);
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-testid="aggregator-shop-filter-bar"');
+    expect(shopHtml).toContain('data-testid="shop-filter-uncollected"');
+    expect(shopHtml).toContain('data-testid="shop-filter-clear-all"');
     expect(shopHtml).toContain(catalogTagLabel('服饰', i18n.language));
     expect(shopHtml).toContain('data-shop-item-attrs="true"');
     expect(shopHtml).toContain(catalogTagLabel('蓝色', i18n.language));

@@ -3136,6 +3136,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "iana-time-zone",
  "indexmap 2.13.0",
  "log",
  "maapetit-credentials",
@@ -3143,7 +3144,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sys-locale",
  "tempfile",
+ "windows 0.61.3",
 ]
 
 [[package]]

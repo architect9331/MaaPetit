@@ -51,6 +51,7 @@ import {
   type AggregatorShopFilters,
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
+import { useShopCollection } from './aggregator/shopCollection';
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, planShoppingRemoval, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
 import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
@@ -224,6 +225,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const [flower, setFlower] = useState(''), [habitat, setHabitat] = useState(false);
   const [priceSort, setPriceSort] = useState('');
   const [shopFilters, setShopFilters] = useState<AggregatorShopFilters>(EMPTY_SHOP_FILTERS);
+  const [uncollectedOnly, setUncollectedOnly] = useState(false);
+  const canFilterCollection = channel === 'shop' && aggregatorSource === 'cn';
+  const filterCollection = canFilterCollection && uncollectedOnly;
+  const shopCollection = useShopCollection(filterCollection);
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
@@ -251,6 +256,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     setFlower('');
     setHabitat(false);
     setShopFilters(EMPTY_SHOP_FILTERS);
+    setUncollectedOnly(false);
     setShopFilterOpen(false);
     setExactShopTarget(null);
     setServerSearchFallback(false);
@@ -267,7 +273,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   };
   const trade = channel === 'consignment' || channel === 'wanted' || channel === 'featured_flower';
   const useShopCatalog = channel === 'shop';
-  const hasShopFilters = useShopCatalog && hasActiveShopFilters(shopFilters);
+  const hasShopFilters = useShopCatalog && (filterCollection || hasActiveShopFilters(shopFilters));
   const byName: SortField<LocalItemOrder> = {
     label: t('sorting.name'), value: 'name', direction: 'asc', reverse: 'nameDesc',
   };
@@ -305,7 +311,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const { query, feed, localFilters, aggregateAllPages, localPinyinSearch, habitatLocalPinyin, clientSearch } = useMarketFeed({
     source: aggregatorSource, channel, language: i18n.language, search: debounced,
     exact: exactShopTarget?.display === debounced ? exactShopTarget.canonical : null,
-    serverSearchFallback, filters: shopFilters, fullShop: selectedOrder !== 'recent',
+    serverSearchFallback, filters: shopFilters, fullShop: filterCollection || selectedOrder !== 'recent',
     habitat, flower,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now, aggregatorSource) ? feed.response : null;
@@ -344,6 +350,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     () => buildAggregatorPageView(channel, displayResponse, {
       search: clientSearch,
       shopFilters: useShopCatalog ? localFilters : undefined,
+      shopCollection,
       localOrder,
       cropOrder: sortCrop ? { crop: sortCrop, ascending } : undefined,
       localSearchPaginated: effectiveLocalSearchPaginated,
@@ -351,7 +358,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
       now: windowStart,
       language: i18n.language, source: aggregatorSource,
     }),
-    [channel, aggregatorSource, displayResponse, clientSearch, useShopCatalog, localFilters, localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, i18n.language],
+    [channel, aggregatorSource, displayResponse, clientSearch, useShopCatalog, localFilters, shopCollection, localOrder, sortCrop, ascending, effectiveLocalSearchPaginated, windowStart, i18n.language],
   );
   // Only the generic listing table switches to a compact view at this width.
   const isCompactList = useMediaQuery(view === 'list' && !trade && !isProductCatalog ? '(max-width: 1023px)' : 'not all');
@@ -400,13 +407,14 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   };
   const clearShopFiltersOnly = () => {
     setShopFilters(EMPTY_SHOP_FILTERS);
+    setUncollectedOnly(false);
   };
   const owners = market.canPost ? getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now) : EMPTY_OWNERS;
   const cooldown = Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000));
   const nextReset = market.hasResetSchedule ? nextChannelResetMs(channel, feed.now) : null;
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
-    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setPriceSort(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
+    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setPriceSort(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setUncollectedOnly(false); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
   };
   const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); };
   useEffect(() => {
@@ -806,7 +814,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const tableActions = view === 'list' && !isCompactList && !trade && channel !== 'vegetable_price'
     ? listings.map(({ records }) => itemActions(records[0])) : [];
   const showActionColumn = tableActions.some(Boolean);
-  const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); };
+  const clearAllFilters = () => { applySearchImmediate(''); setServerSearchFallback(false); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setUncollectedOnly(false); };
   const hasActiveFilters = Boolean(search.trim() || debounced.trim() || flower || habitat || hasShopFilters);
 
   const isCropChannel = channel === 'vegetable_price';
@@ -857,7 +865,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const clearFiltersButton = (
     <Button variant="quiet" iconOnly icon={<FunnelX size={16} />}
       ariaLabel={t('aggregator.clearFilters')} tooltip={t('aggregator.clearFilters')}
-      disabled={!hasActiveFilters} onClick={clearAllFilters} />
+      data-testid="shop-filter-clear-all" disabled={!hasActiveFilters} onClick={clearAllFilters} />
   );
   const searchInput = (
     <SearchInput
@@ -922,7 +930,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   ];
 
   const scrollKey = useShopCatalog
-    ? JSON.stringify([activePanel, shopScopeKey, selectedOrder, view])
+    ? JSON.stringify([activePanel, shopScopeKey, filterCollection, selectedOrder, view])
     : JSON.stringify([activePanel, channel, aggregatorSource, priceSort, flower, debounced, localOrder, view]);
   const reportedFailure = useRef<typeof feed.failure>(null);
   useEffect(() => {
@@ -1069,7 +1077,10 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           facets={shopFacets}
           expanded={shopFilterOpen}
           isMobile={isMobile}
-          loading={aggregateAllPages && (feed.loading || (!feed.aggregated && !feed.error))}
+          loading={aggregateAllPages && (feed.loading || (!feed.aggregated && !feed.error) || (filterCollection && !shopCollection))}
+          uncollectedOnly={filterCollection}
+          unmarkedCatalogs={shopCollection?.unmarked}
+          onToggleUncollected={canFilterCollection ? () => setUncollectedOnly(value => !value) : undefined}
           aggregated={Boolean(response && feed.aggregated)}
           scannedCount={shopScannedCount}
           upstreamTotal={shopUpstreamTotal}

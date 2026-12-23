@@ -218,6 +218,9 @@ describe('desktop navigation collapse', () => {
     // The pinned 自动流 entry keeps its taller expanded row and interpolates down to 32px.
     expect(sidebar).toContain('mp-nav-row mp-nav-row-primary');
     expect(css).toMatch(/\.mp-nav-row-primary\s*\{[^}]*height:\s*2\.25rem;/s);
+    // 入口与右侧页头同高居中，底色不压过页头的分隔线。
+    expect(sidebar).toContain('className="mp-nav-primary"');
+    expect(css).toMatch(/\.mp-nav-primary\s*\{[^}]*align-items:\s*center;[^}]*height:\s*var\(--mp-header-height, 56px\);/s);
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-row-primary\s*\{[^}]*height:\s*2rem;/s,
     );
