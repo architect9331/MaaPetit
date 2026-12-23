@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
-import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+import { dishScanAvailable, restoreDishPlan, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { DishTable } from './DishTable';
@@ -27,13 +27,13 @@ function ScanTime({ food }: { food: DishScan }) {
     };
   }, [timing]);
 
-  const time = new Date(food.time).toLocaleTimeString(i18n.language);
+  const time = new Date(food.time).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' });
   const hint = [t('dishShop.timingHint'), time, food.skipped && t('dishShop.skipped', { count: food.skipped })]
     .filter(Boolean).join('\n');
   const duration = timing && 'elapsedMs' in timing
     ? (timing.elapsedMs / 1000).toLocaleString(i18n.language, {
       style: 'unit', unit: 'second', minimumFractionDigits: 2, maximumFractionDigits: 2,
-    }) : '—';
+    }) : time;
   return (
     <span tabIndex={0} data-mp-tooltip={hint} aria-label={duration + ' ' + hint}
       className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold tabular-nums">
@@ -58,6 +58,7 @@ export function DishShopPanel() {
   const { t } = useTranslation();
   const { food, kind } = useCuisineScan();
   const available = dishScanAvailable();
+  useEffect(() => { void restoreDishPlan(); }, []);
   const scanning = kind === 'foodScan';
   const scan = scanning ? <StopButton /> : (
     <button className="mp-btn mp-btn-sm" disabled={!available || !!kind}

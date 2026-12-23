@@ -67,6 +67,61 @@ export const useCuisineScan = create<CuisineScanState>((set) => ({
   messageKind: null,
 }));
 
+const DISH_SETTINGS = 'maapetit.dishShop';
+
+async function readFood(token?: string) {
+  const { readTextFile } = await import('@tauri-apps/plugin-fs');
+  const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
+  return parseDishScan(raw, token);
+}
+
+// Keep the agent's file as the single copy of the inventory. Only the matching
+// scan can inherit quantities, since slot numbers can change on every scan.
+export async function restoreDishPlan() {
+  const previous = useCuisineScan.getState();
+  if (!dishScanAvailable() || previous.food || previous.active) return;
+  const food = await readFood().catch(() => null);
+  const current = useCuisineScan.getState();
+  if (current.food || current.active || current.draft !== previous.draft) return;
+  const draft = { ...current.draft };
+  let foodTiming: CuisineScanState['foodTiming'] = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISH_SETTINGS) ?? 'null');
+    if (saved?.mode === 'ratio' || saved?.mode === 'reserve') draft.mode = saved.mode;
+    if (typeof saved?.buff === 'boolean') draft.buff = saved.buff;
+    if (typeof saved?.miracle === 'boolean') draft.miracle = saved.miracle;
+    for (const mode of ['ratio', 'reserve'] as const) {
+      const value = saved?.values?.[mode];
+      if (typeof value === 'string' && value.trim() && Number.isFinite(+value) && +value >= 0) {
+        draft.values = { ...draft.values, [mode]: value };
+      }
+    }
+    if (food && saved?.scan === food.scan) {
+      if (Number.isFinite(saved.elapsedMs) && saved.elapsedMs >= 0) foodTiming = { elapsedMs: saved.elapsedMs };
+      const edits = new Map<string, number>();
+      for (const dish of food.dishes) {
+        for (const price of new Set(dish.prices)) {
+          const key = dish.slot + '/' + price;
+          const count = saved.edits?.[key];
+          if (Number.isSafeInteger(count) && count >= 0) edits.set(key, count);
+        }
+      }
+      draft.edits = edits;
+    }
+  } catch { /* Storage may be unavailable. The scan is still usable. */ }
+  useCuisineScan.setState({ food, draft, foodTiming });
+}
+
+useCuisineScan.subscribe(({ draft, food, foodTiming }, previous) => {
+  if (!food || (previous.draft === draft && previous.foodTiming === foodTiming)) return;
+  try {
+    localStorage.setItem(DISH_SETTINGS, JSON.stringify({
+      ...draft, edits: Object.fromEntries(draft.edits), scan: food.scan,
+      elapsedMs: foodTiming && 'elapsedMs' in foodTiming ? foodTiming.elapsedMs : undefined,
+    }));
+  } catch { /* A storage failure must not interrupt the shop task. */ }
+});
+
 /** The scan drives the game window on this computer, so only the desktop client can start it. */
 export function cuisineScanAvailable(): boolean {
   return isTauri();
@@ -190,9 +245,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       onSuccess: async () => {
         completed = true;
         if (kind === 'foodScan') {
-          const { readTextFile } = await import('@tauri-apps/plugin-fs');
-          const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
-          const food = parseDishScan(raw, String(params.scan));
+          const food = await readFood(String(params.scan));
           useCuisineScan.setState(state => ({
             food, foodTiming: { startedAt }, draft: { ...state.draft, edits: new Map() },
           }));

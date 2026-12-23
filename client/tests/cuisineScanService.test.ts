@@ -29,7 +29,7 @@ vi.mock('@/stores/cuisineRecordStore', async () => {
 });
 
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { scanDishes, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+import { restoreDishPlan, scanDishes, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 
 type RunOptions = { signal: AbortSignal; onSuccess: () => Promise<void>; onError: (message: string, aborted: boolean) => void };
 
@@ -44,6 +44,28 @@ beforeEach(() => {
 });
 
 describe('cuisine scans from the workbench', () => {
+  it('restores only the matching scan edits and timing, but keeps preferences across scans', async () => {
+    host.windows = true;
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', { setItem: storage.set.bind(storage), getItem: storage.get.bind(storage) });
+    const food = { scan: 'a', time: new Date().toISOString(), skipped: 0, dishes: [
+      { name: 'soup', slot: 1, prices: [53, 53], stamina: 70, buff: false, perfect: false },
+    ] };
+    const initial = useCuisineScan.getInitialState();
+    useCuisineScan.setState({ food, foodTiming: { elapsedMs: 840 } });
+    useCuisineScan.getState().editPlan({ miracle: true, edits: new Map([['1/53', 1]]) });
+    for (const scan of ['a', 'b']) {
+      useCuisineScan.setState(initial);
+      host.read.mockResolvedValue(JSON.stringify({ ...food, scan }));
+      await restoreDishPlan();
+      const state = useCuisineScan.getState();
+      expect(state.food?.scan).toBe(scan);
+      expect(state.draft.miracle).toBe(true);
+      expect(state.draft.edits.get('1/53')).toBe(scan === 'a' ? 1 : undefined);
+      expect(state.foodTiming).toEqual(scan === 'a' ? { elapsedMs: 840 } : null);
+    }
+  });
+
   it('freezes the submitted dish plan and drops only per-stack edits on rescan', async () => {
     host.windows = true;
     host.run.mockImplementation(async ({ onSuccess, params }) => {
