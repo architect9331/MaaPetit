@@ -211,6 +211,7 @@ fn is_valid_attest_code(code: &str) -> bool {
 /// - 命中锚点但不一致（截断/替换/追加）-> `"externally_modified"`
 /// - 无锚点（MaaFW 组件日志、截图、配置摘要等）-> `"unmanaged"`
 pub fn evaluate_content_anchors(
+    entry_names: &[String],
     source_map: &[(String, PathBuf)],
     frontend_anchors: &[ContentAnchor],
 ) -> Vec<(String, &'static str)> {
@@ -234,7 +235,15 @@ pub fn evaluate_content_anchors(
 
     let check_path = |path: &Path, expected: &ContentAnchor| -> &'static str {
         match hash_file_prefix_streaming(path, expected.bytes) {
-            Ok((true, prefix_sha)) if prefix_sha == expected.sha256 => "ok",
+            Ok((true, prefix_sha)) => {
+                let actual_len = std::fs::metadata(path).map(|meta| meta.len()).ok();
+                if actual_len == Some(expected.bytes) && prefix_sha == expected.sha256 {
+                    "ok"
+                } else {
+                    // 前缀一致但文件更长 = 导出前被追加；长度不符同样是改动。
+                    "externally_modified"
+                }
+            }
             Ok(_) => "externally_modified",
             Err(_) => "unmanaged",
         }
@@ -242,22 +251,30 @@ pub fn evaluate_content_anchors(
 
     let mut checked = Vec::new();
 
-    for (archive_name, raw_path) in source_map {
+    for archive_name in entry_names {
+        if archive_name.ends_with('/') || archive_name == ATTESTATION_FILENAME {
+            continue;
+        }
         let lower = archive_name.to_ascii_lowercase();
+        let raw_path = source_map
+            .iter()
+            .find(|(name, _)| name == archive_name)
+            .map(|(_, path)| path);
         if !(lower.ends_with(".log") || lower.ends_with(".jsonl")) {
             // 截图、on_error 与配置摘要不是本进程写入的原始字节（或由导出器重新编码），
             // 没有写入锚点可比对，按规格统一标 `unmanaged`。
             checked.push((archive_name.clone(), "unmanaged"));
             continue;
         }
-        let raw_basename = raw_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        let anchor = anchors.get(raw_basename).or_else(|| anchors.get(archive_name));
-        let status = match anchor {
+        let status = match raw_path {
+            Some(path) => {
+                let raw_basename = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                match anchors.get(raw_basename).or_else(|| anchors.get(archive_name)) {
+                    None => "unmanaged",
+                    Some(expected) => check_path(path, expected),
+                }
+            }
             None => "unmanaged",
-            Some(expected) => check_path(raw_path, expected),
         };
         checked.push((archive_name.clone(), status));
     }
@@ -468,6 +485,7 @@ mod tests {
         std::fs::write(tmp.join("client-main.log"), ok_content).unwrap();
         std::fs::write(tmp.join("incident-1.jsonl"), tampered_content).unwrap();
         std::fs::write(tmp.join("maafw.log"), b"framework log\n").unwrap();
+        std::fs::write(tmp.join("appended.log"), b"line1\nline2\nAPPENDED\n").unwrap();
 
         let frontend = vec![
             ContentAnchor {
@@ -480,6 +498,11 @@ mod tests {
                 bytes: ok_content.len() as u64,
                 sha256: sha256_hex(ok_content),
             },
+            ContentAnchor {
+                filename: "appended.log".to_string(),
+                bytes: ok_content.len() as u64,
+                sha256: sha256_hex(ok_content),
+            },
         ];
 
         let source_map = vec![
@@ -487,14 +510,17 @@ mod tests {
             ("logs/1.jsonl".to_string(), tmp.join("incident-1.jsonl")),
             ("maafw-2.log".to_string(), tmp.join("maafw.log")),
             ("screenshots/0.png".to_string(), tmp.join("screenshot.png")),
+            ("logs/2.log".to_string(), tmp.join("appended.log")),
         ];
-        let results = evaluate_content_anchors(&source_map, &frontend);
+        let entry_names: Vec<String> = source_map.iter().map(|(name, _)| name.clone()).collect();
+        let results = evaluate_content_anchors(&entry_names, &source_map, &frontend);
 
         assert_eq!(
             results,
             vec![
                 ("logs/0.log".to_string(), "ok"),
                 ("logs/1.jsonl".to_string(), "externally_modified"),
+                ("logs/2.log".to_string(), "externally_modified"),
                 ("maafw-2.log".to_string(), "unmanaged"),
                 ("screenshots/0.png".to_string(), "unmanaged"),
             ]

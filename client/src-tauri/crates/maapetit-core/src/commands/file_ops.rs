@@ -27,6 +27,8 @@ const MIN_LOG_TAIL_BYTES: u64 = 256 * 1024;
 const MANIFEST_RESERVE_BYTES: u64 = 128 * 1024;
 /// 反馈站对控制条目的硬上限，必须与反馈站实现保持一致。
 const MAX_MANIFEST_TEXT_BYTES: usize = 64 * 1024;
+/// 与反馈站 MAX_ZIP_ENTRIES 对齐：客户端自己保证不越界，避免被误判为非客户端包。
+const MAX_ARCHIVE_ENTRIES: usize = 190;
 
 /// 前端诊断快照最多写入的行数。
 const MAX_MANIFEST_SUMMARY_LINES: usize = 200;
@@ -348,6 +350,9 @@ impl<W: Write + Seek> BudgetedZip<W> {
 
     /// 依次尝试写入，返回没有写入的条目（保持原顺序）。
     fn add_entries(&mut self, entries: Vec<ExportEntry>, limit: u64) -> Vec<ExportEntry> {
+        if self.entry_digests.len() >= MAX_ARCHIVE_ENTRIES {
+            return entries;
+        }
         entries
             .into_iter()
             .filter(|entry| !matches!(self.try_add(entry, limit), AddOutcome::Added))
@@ -356,6 +361,9 @@ impl<W: Write + Seek> BudgetedZip<W> {
 
     /// 写入整份日志；放不下时尽量只留结尾（最新内容）。
     fn add_log_or_tail(&mut self, entry: &ExportEntry, limit: u64) -> LogFit {
+        if self.entry_digests.len() >= MAX_ARCHIVE_ENTRIES {
+            return LogFit::Omitted;
+        }
         match self.try_add(entry, limit) {
             AddOutcome::Added => LogFit::Whole,
             AddOutcome::Failed => LogFit::Unreadable,
@@ -1085,6 +1093,8 @@ pub struct ExportClientContext {
     pub file_logger_status: Option<String>,
     pub summary_lines: Option<Vec<String>>,
     #[serde(default)]
+    pub instance_id: Option<String>,
+    #[serde(default)]
     pub run_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,
@@ -1384,8 +1394,16 @@ fn prepare_export_logs_blocking(
         .as_ref()
         .and_then(|c| c.content_anchors.as_deref())
         .unwrap_or(&[]);
-    let content_anchors =
-        attestation::evaluate_content_anchors(&privacy.raw_source_map, frontend_anchors);
+    let entry_names: Vec<String> = archive
+        .entry_digests
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let content_anchors = attestation::evaluate_content_anchors(
+        &entry_names,
+        &privacy.raw_source_map,
+        frontend_anchors,
+    );
 
     let manifest = build_export_manifest(
         &now,
@@ -1503,13 +1521,18 @@ fn build_export_manifest(
 
     if let Some(context) = client_context {
         text.push_str("\n[Client context]\n");
+        let resolved_run_id = context
+            .instance_id
+            .as_deref()
+            .and_then(maapetit_telemetry::current_run_id)
+            .or_else(|| context.run_id.clone());
         for (label, value) in [
             ("Client version", &context.client_version),
             ("MaaFW version", &context.maafw_version),
             ("Locale", &context.locale),
             ("Timezone", &context.timezone),
             ("File logger", &context.file_logger_status),
-            ("Run-ID", &context.run_id),
+            ("Run-ID", &resolved_run_id),
             ("Task-ID", &context.task_id),
         ] {
             if let Some(value) = value {

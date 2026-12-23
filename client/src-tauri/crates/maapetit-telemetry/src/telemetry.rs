@@ -876,6 +876,11 @@ pub fn on_run_start(instance_id: &str, task_names: &[String], controller: Option
     log::info!("[telemetry] run started run_id={run_id} instance_id={instance_id}");
 }
 
+/// 当前实例整批运行的遥测关联 ID（写入 GlitchTip 的 run.id），供导出清单对账使用。
+pub fn current_run_id(instance_id: &str) -> Option<String> {
+    RUNS.lock().ok()?.get(instance_id).map(|run| run.run_id.clone())
+}
+
 /// 提交任务期间的元数据登记句柄，持有遥测状态锁。
 pub struct PostingGuard {
     runs: std::sync::MutexGuard<'static, BTreeMap<String, RunState>>,

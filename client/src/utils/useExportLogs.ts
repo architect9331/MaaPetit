@@ -1,6 +1,12 @@
 import { useState, useCallback } from 'react';
 import { isTauri } from '@/utils/paths';
-import { flushFileLogs, getFileLogContentAnchor, loggers } from '@/utils/logger';
+import {
+  flushFileLogs,
+  getFileLogContentAnchor,
+  loggers,
+  resumeFileLogs,
+  suspendFileLogs,
+} from '@/utils/logger';
 import {
   collectRuntimeDiagnosticContext,
   toExportClientContext,
@@ -27,26 +33,32 @@ export async function exportDiagnosticLogs() {
     : undefined;
   const activeIdx = activeInstanceId ? (instanceCurrentTaskIndex?.[activeInstanceId] ?? 0) : 0;
   const activeTask = activeInstance?.selectedTasks?.[activeIdx];
-  // Run-ID 用框架真实运行 id；Task-ID 用任务名——前端拿不到 MaaFW 的数字 task id，
-  // 任务名是日志与遥测里唯一能检索到的稳定标识。
-  const runId = activeInstance?.activeRunId;
+  // Rust 侧用 instanceId 查遥测 run.id 填 Run-ID；Task-ID 用任务名——前端拿不到
+  // MaaFW 的数字 task id，任务名是日志与遥测里唯一能检索到的稳定标识。
+  const instanceId = activeInstanceId ?? undefined;
   const taskId = activeTask?.taskName;
   // 先刷盘，保证导出包包含本次会话最新的前端日志。
   await flushFileLogs(1500);
   const anchor = getFileLogContentAnchor();
   const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
-    runId,
+    instanceId,
     taskId,
     contentAnchors: anchor ? [anchor] : undefined,
   });
-  const { invoke } = await import('@tauri-apps/api/core');
-  const zipPath = await invoke<string>('export_logs', {
-    projectName: projectInterface?.name,
-    projectVersion: projectInterface?.version,
-    clientContext,
-  });
-  void useIntegrityStore.getState().refresh();
-  return zipPath;
+  // 冻结前端日志写入：导出期间不再追加，锚点的"长度必须相等"判定才成立。
+  suspendFileLogs();
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const zipPath = await invoke<string>('export_logs', {
+      projectName: projectInterface?.name,
+      projectVersion: projectInterface?.version,
+      clientContext,
+    });
+    void useIntegrityStore.getState().refresh();
+    return zipPath;
+  } finally {
+    resumeFileLogs();
+  }
 }
 
 export function useExportLogs() {

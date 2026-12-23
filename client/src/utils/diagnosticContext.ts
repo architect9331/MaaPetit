@@ -74,6 +74,8 @@ export interface ExportClientContextPayload {
   timezone?: string;
   fileLoggerStatus?: string;
   summaryLines: string[];
+  instanceId?: string;
+  instanceId?: string;
   runId?: string;
   taskId?: string;
   contentAnchors?: FileLogContentAnchor[];
@@ -266,6 +268,8 @@ const EXPORT_TOP_LEVEL_KEYS = new Set([
 export function toExportClientContext(
   snapshot: ClientConfigDiagnosticSnapshot,
   extra?: {
+    instanceId?: string;
+    instanceId?: string;
     runId?: string;
     taskId?: string;
     contentAnchors?: FileLogContentAnchor[];
@@ -282,6 +286,8 @@ export function toExportClientContext(
     summaryLines: formatDiagnosticSnapshotLines({
       entries: snapshot.entries.filter(({ key }) => !EXPORT_TOP_LEVEL_KEYS.has(key)),
     }),
+    instanceId: extra?.instanceId,
+    instanceId: extra?.instanceId,
     runId: extra?.runId,
     taskId: extra?.taskId,
     contentAnchors: extra?.contentAnchors,

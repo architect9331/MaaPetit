@@ -97,6 +97,14 @@ export function flushFileLogs(timeoutMs = 1500): Promise<FlushFileLogsResult> {
   return fileWriter.flush(timeoutMs);
 }
 
+export function suspendFileLogs(): void {
+  fileWriter.suspendFlush();
+}
+
+export function resumeFileLogs(): void {
+  fileWriter.resumeFlush();
+}
+
 export function getFileLoggerStatus(): FileLoggerStatus {
   return fileWriter.getStatus();
 }
