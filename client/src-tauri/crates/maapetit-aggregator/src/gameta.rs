@@ -50,7 +50,6 @@ pub(super) struct GametaRawEntry {
     pub(super) fetched_at: i64,
     pub(super) expires_at: i64,
     pub(super) cooldown_until: i64,
-    pub(super) window_key: String,
     pub(super) value: Value,
 }
 
@@ -76,12 +75,11 @@ impl GametaRawCache {
         &mut self,
         key: &str,
         now: i64,
-        current_window: &str,
     ) -> Option<GametaRawEntry> {
         let valid = self
             .entries
             .get(key)
-            .is_some_and(|e| now < e.expires_at && e.window_key == current_window);
+            .is_some_and(|e| now < e.expires_at);
         if !valid {
             return None;
         }
@@ -90,11 +88,8 @@ impl GametaRawCache {
         self.entries.get(key).cloned()
     }
 
-    pub(super) fn get_stale(&self, key: &str, current_window: &str) -> Option<GametaRawEntry> {
-        self.entries
-            .get(key)
-            .filter(|e| e.window_key == current_window)
-            .cloned()
+    pub(super) fn get_stale(&self, key: &str) -> Option<GametaRawEntry> {
+        self.entries.get(key).cloned()
     }
 
     pub(super) fn insert(&mut self, key: String, entry: GametaRawEntry, now: i64) {

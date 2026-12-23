@@ -1650,6 +1650,54 @@ fn switching_shop_regions_reuses_each_regions_cache() {
 }
 
 #[test]
+fn cn_shop_reset_preserves_in_flight_us_results() {
+    runtime(async {
+        let (s, _) = gameta_mock_fixture().await;
+        let boundary = DateTime::parse_from_rfc3339("2026-12-08T22:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        s.clock.store(boundary - 1, Ordering::Relaxed);
+        let permits = s.upstream_semaphore.acquire_many(2).await.unwrap();
+        let mut req = request(AggregatorEndpoint::ShopItems);
+        req.source = Some(AggregatorSource::GametaUs);
+        let host = s.clone();
+        let first = req.clone();
+        let task = tokio::spawn(async move { host.fetch(first).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while s.inner.lock().await.gameta_raw_flights.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        s.clock.store(boundary, Ordering::Relaxed);
+        s.status().await;
+        drop(permits);
+        let result = task.await.unwrap().unwrap();
+        assert_eq!(s.fetch(req.clone()).await.unwrap().source, "memory_cache");
+        // 06:00 US server time starts a new day for both the page and raw cache.
+        s.clock.store(boundary + 13 * 3_600_000, Ordering::Relaxed);
+        let fresh = s.fetch(req).await.unwrap();
+        assert_ne!(fresh.window_key, result.window_key);
+        assert_eq!(fresh.source, "network_fresh");
+    });
+}
+
+#[test]
+fn snapshot_skips_seller_offsets_even_on_the_first_page() {
+    runtime(async {
+        let (s, _) = fixture(None).await;
+        let mut req = request(AggregatorEndpoint::ShopItems);
+        req.shop = Some(ShopQuery::Products { filters: Default::default() });
+        let products = s.fetch(req.clone()).await.unwrap();
+        assert!(persistable(&CacheEntry { response: products, disk: false }));
+        for offset in [0, 12] {
+            req.shop = Some(ShopQuery::Sellers { name: "apple".into(), offset });
+            let sellers = s.fetch(req.clone()).await.unwrap();
+            assert!(!persistable(&CacheEntry { response: sellers, disk: false }));
+        }
+    });
+}
+
+#[test]
 fn gameta_state_cache_cooldown_dedup_clear_and_stats() {
     runtime(async {
         let (s, mock) = gameta_mock_fixture().await;

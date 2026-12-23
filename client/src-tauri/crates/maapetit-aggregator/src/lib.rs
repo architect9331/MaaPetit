@@ -1106,7 +1106,6 @@ struct Inner {
     sequence: u64,
     generation: u64,
     endpoint_generations: HashMap<&'static str, u64>,
-    windows: HashMap<&'static str, String>,
     cn_backoff: BackoffState,
     gameta_backoff: BackoffState,
     total_upstream_requests: u64,
@@ -1181,23 +1180,8 @@ fn purge_windows(inner: &mut Inner, now: i64) -> bool {
         AggregatorEndpoint::VegetableExport,
     ] {
         let current = window_key(endpoint, now);
-        if inner
-            .windows
-            .get(endpoint.name())
-            .is_some_and(|previous| previous != &current)
-        {
-            *inner
-                .endpoint_generations
-                .entry(endpoint.name())
-                .or_default() += 1;
-            inner
-                .flights
-                .retain(|k, _| !cache_key_matches_endpoint(k, endpoint));
-            inner
-                .gameta_raw_flights
-                .retain(|_, (_, kind, _)| !kind.matches_endpoint(endpoint));
-        }
-        inner.windows.insert(endpoint.name(), current.clone());
+        // Flights already include the source's window. Only explicit invalidation
+        // should bump the generation shared by all regions of an endpoint.
         let us = market_window(AggregatorSource::GametaUs, endpoint, now);
         let eu = market_window(AggregatorSource::GametaEu, endpoint, now);
         inner.entries.retain(|key, entry| {
@@ -1246,6 +1230,7 @@ fn persistable(entry: &CacheEntry) -> bool {
     };
     !query.contains_key("search")
         && !query.contains_key("cursor")
+        && !query.contains_key("offset")
         && query
             .get("page")
             .is_none_or(|p| p.parse::<usize>().is_ok_and(|p| p <= 2))
@@ -1890,11 +1875,12 @@ impl AggregatorState {
         req: gameta::GametaRawRequest<'_>,
     ) -> Result<gameta::GametaRawResult, AggregatorError> {
         let now = self.now();
+        let flight_key = format!("{}:{}", req.path, req.window_key);
         let mut i = self.inner.lock().await;
         if i.gameta_backoff.is_active(now) {
             let status = i.gameta_backoff.status;
             let retry_ms = i.gameta_backoff.until - now;
-            if let Some(stale) = i.gameta_raw.get_stale(req.path, req.window_key) {
+            if let Some(stale) = i.gameta_raw.get_stale(&flight_key) {
                 i.total_cache_hits += 1;
                 let err = AggregatorError::upstream(status, retry_ms);
                 return Ok(gameta::GametaRawResult {
@@ -1908,7 +1894,7 @@ impl AggregatorState {
             return Err(AggregatorError::upstream(status, retry_ms));
         }
         if !req.force_refresh {
-            if let Some(entry) = i.gameta_raw.get_fresh(req.path, now, req.window_key) {
+            if let Some(entry) = i.gameta_raw.get_fresh(&flight_key, now) {
                 i.total_cache_hits += 1;
                 return Ok(gameta::GametaRawResult {
                     entry,
@@ -1918,7 +1904,7 @@ impl AggregatorState {
                     upstream_status: Some(200),
                 });
             }
-        } else if let Some(entry) = i.gameta_raw.get_stale(req.path, req.window_key) {
+        } else if let Some(entry) = i.gameta_raw.get_stale(&flight_key) {
             if now < entry.cooldown_until {
                 i.total_cache_hits += 1;
                 let stale = now >= entry.expires_at;
@@ -1932,8 +1918,7 @@ impl AggregatorState {
             }
         }
 
-        let stale_backup = i.gameta_raw.get_stale(req.path, req.window_key);
-        let flight_key = format!("{}:{}", req.path, req.window_key);
+        let stale_backup = i.gameta_raw.get_stale(&flight_key);
         let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(&flight_key) {
             existing.clone()
         } else {
@@ -1945,11 +1930,10 @@ impl AggregatorState {
             let key = flight_key.clone();
             let kind = req.kind;
             let ttl_ms = req.ttl_ms;
-            let req_window = req.window_key.to_owned();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
                 let result = host
-                    .perform_gameta_raw(&path, kind, ttl_ms, &req_window, stale_backup, generation)
+                    .perform_gameta_raw(&path, kind, ttl_ms, &key, stale_backup, generation)
                     .await;
                 let mut inner = host.inner.lock().await;
                 if inner
@@ -1980,7 +1964,7 @@ impl AggregatorState {
         path: &str,
         kind: gameta::GametaRawKind,
         ttl_ms: i64,
-        req_window: &str,
+        cache_key: &str,
         stale_backup: Option<gameta::GametaRawEntry>,
         generation: (u64, u64),
     ) -> Result<gameta::GametaRawResult, AggregatorError> {
@@ -2048,11 +2032,10 @@ impl AggregatorState {
                     fetched_at: now,
                     expires_at: now + ttl_ms,
                     cooldown_until: now + COOLDOWN,
-                    window_key: req_window.to_owned(),
                     value,
                 };
                 if gameta_kind_generation(&i, kind) == generation {
-                    i.gameta_raw.insert(path.to_owned(), entry.clone(), now);
+                    i.gameta_raw.insert(cache_key.to_owned(), entry.clone(), now);
                 }
                 Ok(gameta::GametaRawResult {
                     entry,
