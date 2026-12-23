@@ -8,11 +8,11 @@ from contextlib import contextmanager
 from multiprocessing import get_context
 from pathlib import Path
 
-from maa.define import RecognitionDetail
-from maa.library import Library
-from maa.pipeline import JOCR, JRecognitionType
-from maa.resource import Resource
-from maa.tasker import Tasker
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from maa.define import RecognitionDetail
+    from maa.tasker import Tasker
 
 from maapetit.agent.img_types import Frame, OCRHit
 
@@ -31,8 +31,11 @@ def worker_ocr() -> ImageOCR:
     return _worker
 
 
+type OCRWorker = tuple[ProcessPoolExecutor, Future[None]]
+
+
 @contextmanager
-def ocr_worker(bundle: Path) -> Generator[tuple[ProcessPoolExecutor, Future[None]]]:
+def ocr_worker(bundle: Path) -> Generator[OCRWorker]:
     # MaaAgentServer replaces the process-wide Maa API with IPC proxies.
     # Spawn a fresh interpreter so OCR has a real Tasker and no agent socket.
     with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
@@ -43,6 +46,10 @@ class ImageOCR:
     """One serial local recognizer. Never share the agent's reverse IPC channel."""
 
     def __init__(self, bundle: Path):
+        from maa.library import Library
+        from maa.resource import Resource
+        from maa.tasker import Tasker
+
         # Maa 5.14 supports resource-only tasks, but Tasker.bind in the Python
         # wrapper requires a controller too. Keep the resource alive as bind does.
         self.context = Tasker()
@@ -63,6 +70,8 @@ class ImageOCR:
 
 
 def recognize(tasker: Tasker, frame: Frame, roi: Sequence[int], *, only_rec: bool = False) -> RecognitionDetail | None:
+    from maa.pipeline import JOCR, JRecognitionType
+
     x, y, w, h = roi
     params = JOCR(roi=(x, y, w, h), expected=[".*"], only_rec=only_rec)
     try:

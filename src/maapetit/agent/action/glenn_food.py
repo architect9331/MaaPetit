@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import BrokenExecutor, Future
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -29,7 +29,7 @@ from maapetit.agent.glenn_food import (
 )
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
-from maapetit.agent.image_ocr import ocr_worker
+from maapetit.agent.image_ocr import OCRWorker, ocr_worker
 from maapetit.agent.img_types import Frame
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
@@ -99,7 +99,7 @@ def shop_uid(rt: ShopView, ready: Future[None], first: Frame) -> str:
     raise Unreadable("未能确认当前游戏账号，请检查右下角 UID 是否可见")
 
 
-def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
+def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | None = None) -> None:
     root = app_root()
     path = data_directory(root) / "config" / "glenn-food.json"
     token = params.get("scan")
@@ -114,8 +114,8 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     }
     require(names, "未加载菜谱")
     selecting = "sell" in params
-    # Load the local models during the first controller capture.
-    with ocr_worker(root / "resource") as (worker, ready), ExitStack() as stack:
+    pool = ocr_worker(root / "resource") if prepared is None else nullcontext(prepared)
+    with pool as (worker, ready), ExitStack() as stack:
         rt = ShopView(runtime, worker)
         # Maa establishes the actual viewport. Start WGC while the recognition
         # process loads its models, before requesting the second UID sample.
@@ -195,22 +195,23 @@ def _scan(
     return dishes, skipped
 
 
-@agent_action("maapetit.glenn_food")
-class GlennFoodAction(CustomAction):
-    def run(self, context, argv):
-        # This standalone workbench task reports its result after all input
-        # is verified. The message itself needs no UI settling delays.
-        context.override_pipeline({"MaaPetit_Daily_Message": {"pre_delay": 0, "post_delay": 0}})
-        runtime = Runtime(context, allow_background=False)
-        params = parse_custom_param(argv.custom_action_param)
-        try:
-            run_shop(runtime, params)
-            return True
-        except TaskStopped:
-            raise
-        except (ValueError, OSError, BrokenExecutor) as error:
-            runtime.check_stopped()
-            message = f"料理扫描已中止，{error}。请检查待售列表。"
-            runtime.log(message, kind="failure")
-            report(params, error=message)
-            return False
+def register(prepared: OCRWorker | None) -> None:
+    @agent_action("maapetit.glenn_food")
+    class GlennFoodAction(CustomAction):
+        def run(self, context, argv):
+            # This standalone workbench task reports its result after all input
+            # is verified. The message itself needs no UI settling delays.
+            context.override_pipeline({"MaaPetit_Daily_Message": {"pre_delay": 0, "post_delay": 0}})
+            runtime = Runtime(context, allow_background=False)
+            params = parse_custom_param(argv.custom_action_param)
+            try:
+                run_shop(runtime, params, prepared)
+                return True
+            except TaskStopped:
+                raise
+            except (ValueError, OSError, BrokenExecutor) as error:
+                runtime.check_stopped()
+                message = f"料理扫描已中止，{error}。请检查待售列表。"
+                runtime.log(message, kind="failure")
+                report(params, error=message)
+                return False
