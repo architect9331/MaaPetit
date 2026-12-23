@@ -1715,6 +1715,67 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     self.assertEqual(result.catches, int(second_result == "hit_cast"))
                     self.assertEqual(result.casts, result.catches)
 
+    def test_timeout_reacquires_same_target_once_then_casts(self) -> None:
+        world = _VirtualTileWorld(
+            {(0, y): "path" for y in range(0, -5, -1)},
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+        fish = FishShadow(
+            cx=850.0, cy=450.0, area_px=950, peak_contrast=72.0,
+            box=(825, 430, 60, 40), dist_to_player=200.0,
+            is_gold=False, source="ai_fish",
+        )
+        caught = [False]
+        aimed: list[tuple[float, float]] = []
+        retried: list[tuple[float, float]] = []
+
+        def detect(_frame) -> list[FishShadow]:
+            if caught[0]:
+                return []
+            if -2.5 <= world.wy <= -0.8:
+                return [fish]
+            return []
+
+        def aim(*_args, **kwargs) -> AimResult:
+            target = kwargs["initial_target"]
+            aimed.append((float(target.cx), float(target.cy)))
+            if len(aimed) == 1:
+                return AimResult("cancelled", world.capture(), cancel_reason="timeout")
+            return AimResult("hit_cast", world.capture(), drop_xy=(850, 450))
+
+        def retry(_runtime, target, _candidates):
+            retried.append((float(target.cx), float(target.cy)))
+            return fish, world.capture()
+
+        def reel(*_args, **_kwargs):
+            caught[0] = True
+            return CastCaught(name="鲤鱼", rarity="blue")
+
+        with patch.object(ilf, "reacquire_nearby_fish", side_effect=retry) as reacquire_mock:
+            result = _run_world(
+                world,
+                params={
+                    "route_end_mode": "stop",
+                    "max_catches": 1,
+                    "max_grid_steps": 50,
+                    "no_catch_stop_minutes": 0,
+                    "approach_shore": False,
+                },
+                fish_detector_fn=detect,
+                aim_side_effect=aim,
+                reel_side_effect=reel,
+            )
+        self.assertTrue(result.succeeded)
+        self.assertEqual((result.casts, result.catches), (1, 1))
+        self.assertEqual(aimed, [(850.0, 450.0), (850.0, 450.0)])
+        self.assertEqual(retried, [(850.0, 450.0)])
+        reacquire_mock.assert_called_once()
+
     def test_caught_school_resumes_forward_from_bank_but_land_barrier_recovers(self) -> None:
         fish = FishShadow(920, 350, 800, 52, (895, 330, 50, 40), 300)
         for barrier in (False, True):
@@ -2236,6 +2297,71 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(seen_masks), 1)
         self.assertIs(seen_masks[0], water)
         self.assertEqual(retry_results, [[]])
+
+    def test_timeout_retry_runs_once_then_skips_target(self) -> None:
+        from ._fishing_fakes import FakeRuntime
+
+        fish = FishShadow(
+            cx=850.0, cy=450.0, area_px=950, peak_contrast=72.0,
+            box=(825, 430, 60, 40), dist_to_player=200.0,
+            is_gold=False, source="ai_fish",
+        )
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime = FakeRuntime(frames=[frame])
+        aim_calls = 0
+        retried = 0
+        skip_zones = []
+        counters = ilf._SessionCounters()
+        stats = SimpleNamespace(try_detect_account=lambda *a, **k: None)
+
+        def aim(*_args, **_kwargs):
+            nonlocal aim_calls
+            aim_calls += 1
+            return AimResult("cancelled", frame, cancel_reason="timeout")
+
+        def retry(*_args, **_kwargs):
+            nonlocal retried
+            retried += 1
+            return fish, frame
+
+        with (
+            patch.object(ilf, "aim_and_cast_reticle", side_effect=aim),
+            patch.object(ilf, "reacquire_nearby_fish", side_effect=retry),
+        ):
+            outcome = ilf._fish_confirmed_target(
+                runtime,
+                None,
+                SimpleNamespace(reticle_ready=False),
+                None,
+                None,
+                None,
+                SimpleNamespace(adaptive_profile=None),
+                SimpleNamespace(timed_stop=lambda: None),
+                None,
+                stats,
+                ilf.Counter(),
+                counters,
+                skip_zones,
+                target=fish,
+                target_frame=frame,
+                detect_fish=lambda _frame: [fish],
+                segment_frame=lambda _frame: None,
+                detect_fish_with_water=lambda _frame, _water: [fish],
+                target_quality="all",
+                verify_fish_before_release=False,
+                predictive_lead=False,
+                bite_timeout=1.0,
+                reel_timeout=1.0,
+                auto_eat=False,
+                record_harvest=False,
+                footprints_vision=None,
+                footprints_state=None,
+            )
+        self.assertEqual(outcome.status, "cancelled")
+        self.assertEqual(outcome.cancel_reason, "timeout")
+        self.assertEqual(aim_calls, 2)
+        self.assertEqual(retried, 1)
+        self.assertEqual(len(skip_zones), 1)
 
     def test_nearby_school_chaining_catches_two_fish_without_resuming_walk(self) -> None:
         cells = {(0, y): "path" for y in range(0, -6, -1)}

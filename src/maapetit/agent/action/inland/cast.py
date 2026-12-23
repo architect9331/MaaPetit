@@ -161,6 +161,7 @@ def _fish_confirmed_target(
     from .. import inland_lake_fishing as action
 
     exhausted_recoveries = 0
+    timeout_retry_used = False
     cur_target = target
     cur_frame = target_frame
     cur_water = target_water_mask
@@ -329,6 +330,18 @@ def _fish_confirmed_target(
             if reason == "out_of_range" and not recast_used:
                 # Defer the skip zone: the same fish must remain detectable on the route.
                 return _FishAttemptOutcome("retry_route", cancel_reason=reason)
+            if reason == "timeout" and not timeout_retry_used:
+                timeout_retry_used = True
+                runtime.log(
+                    "鱼塘鱼影瞄准超时（timeout），重新确认同一鱼影后再试一次。",
+                    detail=True,
+                )
+                refreshed = action.reacquire_nearby_fish(runtime, cur_target, _retry_candidates)
+                if refreshed is not None:
+                    cur_target, cur_frame = refreshed
+                    cur_water = None
+                    cur_water_frame = None
+                    continue
             runtime.log(
                 f"鱼塘鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续巡逻。",
                 detail=True,
