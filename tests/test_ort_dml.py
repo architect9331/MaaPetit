@@ -459,7 +459,8 @@ class TestDmlRuntimeFallback(unittest.TestCase):
             self.assertEqual(load.call_count, 2)
 
     def test_other_segmenters_reload_closed_sessions_and_keep_settings_separate(self):
-        from maapetit.agent import chop_tile_ai, chop_viewgen_ai, coastal_ai, inland_ai
+        from maapetit.agent import coastal_ai, inland_ai
+        from maapetit.agent.tree_chopping import tile_ai as chop_tile_ai, viewgen_ai as chop_viewgen_ai
 
         for module, cache, getter, empty in (
             (chop_tile_ai, "_chop_tile_seg_singletons", chop_tile_ai.get_chop_tile_segmenter, {}),

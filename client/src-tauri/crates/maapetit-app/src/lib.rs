@@ -1,4 +1,5 @@
 //! Trusted task planning shared by both host processes.
+pub mod market_region;
 mod pi;
 use maapetit_config::AppConfigState;
 use maapetit_maa::{AgentConfig, TaskStart};
@@ -458,6 +459,7 @@ mod tests {
 }
 
 mod automatic_targets;
+pub mod fertilizer;
 mod no_catch;
 mod delivery;
 mod delivery_history;

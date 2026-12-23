@@ -54,12 +54,14 @@ _KNOWN_RESIDENT_NAMES = KNOWN_RESIDENT_NAMES
 # 一级对话菜单中继入口（公测文案会随机轮换，如「找你有点事。」「有点事找你。」，不计作完成轮次）。
 SUBMENU_CHOICE_KEYWORDS: tuple[str, ...] = (
     "找你有点事", "有点事找你", "有事找你", "找你有事", "有事想找你", "有点事",
+    "他にも用があるんだけど",
 )
 # 二级聊天入口（公测文案会随机轮换，如「找你聊天。」「聊点什么吗？」「闲聊一下。」「和你聊聊。」「我们聊天吧？」）。
 CHAT_CHOICE_KEYWORDS: tuple[str, ...] = (
     "找你聊天", "我们聊天吧", "聊天吧", "和你聊聊", "陪我聊聊", "找你聊聊",
     "聊一聊", "闲聊", "聊点什么", "聊聊吗", "聊聊天",
     "随便聊聊", "再聊聊", "陪你聊聊", "一起聊聊", "聊会儿", "聊两句", "说说话", "唠唠",
+    "おしゃべりでもしない",
 )
 # 二级菜单未知随机聊天变体兜底词组（避免裸单字「谈/说」误中「谈钱吧」等议价或功能项）。
 _SUBMENU_CHAT_FALLBACK_KEYWORDS: tuple[str, ...] = (
@@ -75,6 +77,7 @@ EXIT_CHOICE_KEYWORDS: tuple[str, ...] = (
     "我想好再找你", "想好再找你", "想好了再",
     "先不聊了", "先不了", "先不玩", "我随便逛逛", "我再想想", "让我再想想", "晚点再出发",
     "不打扰了", "再见", "先走了", "回见", "离开", "取消",
+    "もう大丈夫、またね", "もう大丈夫,またね", "もう大丈夫またね",
 )
 # 自动同步 daily/catalog.py 中的全量友邻/功能 NPC 黑名单，排除聊天入口、一级入口与退出项后全部拦截。
 _CHAT_AND_SUBMENU_EXCLUSIONS: frozenset[str] = frozenset((
@@ -85,6 +88,7 @@ _CHAT_AND_SUBMENU_EXCLUSIONS: frozenset[str] = frozenset((
 _EXTRA_SKIP_CHOICE_KEYWORDS: tuple[str, ...] = (
     "送礼", "赠礼", "赠送", "去星空街市", "传送", "购买", "商店", "充值", "兑换",
     "委托", "帮忙", "拍照", "合影", "邀约", "装扮", "搬家", "管理", "浇水",
+    "星の海の旅", "スターマーケット", "おすすめコーデ",
 )
 SKIP_CHOICE_KEYWORDS: tuple[str, ...] = tuple(dict.fromkeys((
     *_EXTRA_SKIP_CHOICE_KEYWORDS,
@@ -379,6 +383,7 @@ def select_dialogue_choice(
     submenu_item: ChoiceItem | None = None
     exit_item: ChoiceItem | None = None
     reply_items: list[ChoiceItem] = []
+    unknown_japanese_replies: list[ChoiceItem] = []
     has_skip = False
     ignored_compact = tuple(_compact_text(n) for n in ignored_names if _compact_text(n))
 
@@ -399,6 +404,13 @@ def select_dialogue_choice(
             has_skip = True
         elif item.is_pill:
             reply_items.append(item)
+            if any("\u3040" <= ch <= "\u30ff" or "\uff66" <= ch <= "\uff9f" for ch in compact):
+                unknown_japanese_replies.append(item)
+
+    # Unknown Japanese pills are safe only inside a chat, not on a menu.
+    # Classify the whole frame first so the OCR order cannot change the decision.
+    if not chat_option_clicked or chat_item is not None or submenu_item is not None or exit_item is not None or has_skip:
+        reply_items = [item for item in reply_items if item not in unknown_japanese_replies]
 
     # 兜底：若已点过一级入口进入二级菜单（即使中间按 skip 过了过场句）且出现未知随机聊天变体
     # （匹配闲聊语义词组且排除交易/价格字样、与退出项并列），视为聊天入口。

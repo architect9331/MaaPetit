@@ -26,11 +26,6 @@ export function useFlowerOptimization(params: SolveMultiRecipeParams, manual: bo
     }
     return selected;
   }, [params.recipes, limits]);
-  const setMinimum = (id: string, value: number) => {
-    const next = Number.isFinite(value) && value > 0 ? value : 0;
-    setLimits(prev => (prev[id] ?? 0) === next ? prev : { ...prev, [id]: next });
-  };
-
   const solver = useFlowerSolver(params, manual, { seconds, minimums });
   const { layout, previous, computing, optimizing, outcome } = solver;
   const ready = !manual && params.recipes.length > 0 && (!computing || optimizing);
@@ -40,7 +35,15 @@ export function useFlowerOptimization(params: SolveMultiRecipeParams, manual: bo
     [params, previous, outcome]);
   const unmet = current && !solver.unavailable && params.recipes.some(({ result }, i) =>
     current.expected[i] + 1e-10 < (minimums[result] ?? 0));
-  return { ...solver, seconds, setSeconds, saveFailed, minimums, setMinimum, current, before, unmet };
+  // 设置区跟随显示中的配方和期望值，不订阅搜索轮次、证明和续算状态。
+  const settings = useMemo(() => ({
+    seconds, setSeconds, current, params: solver.params, minimums, unavailable: solver.unavailable,
+    setMinimum(id: string, value: number) {
+      const next = Number.isFinite(value) && value > 0 ? value : 0;
+      setLimits(prev => (prev[id] ?? 0) === next ? prev : { ...prev, [id]: next });
+    },
+  }), [seconds, current, solver.params, minimums, solver.unavailable]);
+  return { ...solver, seconds, saveFailed, minimums, current, before, unmet, settings };
 }
 
 type Optimization = ReturnType<typeof useFlowerOptimization>;
@@ -61,9 +64,10 @@ function MinimumInput({ label, value, expected, onChange }: {
   );
 }
 
-export function FlowerOptimizationSettings({ solver }: { solver: Optimization }) {
+export function FlowerOptimizationSettings({
+  seconds, setSeconds, current, params, minimums, setMinimum, unavailable,
+}: Optimization['settings']) {
   const { t } = useTranslation();
-  const { seconds, setSeconds, current, params, minimums, setMinimum } = solver;
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <>
@@ -94,7 +98,7 @@ export function FlowerOptimizationSettings({ solver }: { solver: Optimization })
           {t('flowerWorkbench.deep.limitHint', { min: MIN_FLOWER_SECONDS, max: MAX_FLOWER_SECONDS })}
         </p>
       </div>
-      {current && !solver.unavailable && (
+      {current && !unavailable && (
         <fieldset className="min-w-0 space-y-1.5 text-xs">
           <legend className="font-semibold text-text-primary">{t('flowerWorkbench.deep.minimum')}</legend>
           <p className="text-caption leading-relaxed text-text-secondary">{t('flowerWorkbench.deep.minimumHint')}</p>

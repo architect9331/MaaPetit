@@ -396,7 +396,7 @@ def test_windowed_profile_recognizes_borderless_16x9_scaled_and_dim_axe_icon():
 
     from maapetit.agent.fishing_vision import TOOL_TAB_ROI
     from maapetit.agent.game_view import DisplayProfile
-    from maapetit.agent.tree_chopping_vision import TreeChoppingVision
+    from maapetit.agent.tree_chopping.vision import TreeChoppingVision
 
     vision = TreeChoppingVision(profile=DisplayProfile.WINDOWED)
     assert vision.axe_action_ready and vision.wheel_axe_ready and vision.tool_tab_ready
@@ -451,7 +451,7 @@ def test_windowed_profile_recognizes_borderless_16x9_scaled_and_dim_axe_icon():
 
 
 def test_ensure_axe_equipped_rechecks_fresh_frames_before_opening_wheel():
-    from maapetit.agent.tree_chopping_vision import ensure_axe_equipped
+    from maapetit.agent.tree_chopping.vision import ensure_axe_equipped
 
     stale_frame = object()
     miss_frame = object()
@@ -474,7 +474,7 @@ def test_ensure_axe_equipped_rechecks_fresh_frames_before_opening_wheel():
 
 
 def test_ensure_axe_equipped_still_switches_when_axe_truly_missing():
-    from maapetit.agent.tree_chopping_vision import VK_TAB, ensure_axe_equipped
+    from maapetit.agent.tree_chopping.vision import VK_TAB, ensure_axe_equipped
 
     missing = object()
     wheel_open = object()
