@@ -330,10 +330,13 @@ fn bounded_text(s: &Option<String>, max: usize) -> String {
         .take(max)
         .collect()
 }
+const MAX_PAGE: i64 = 1000;
+const DEFAULT_MAX_LIMIT: i64 = 50;
+
 fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> {
     let e = r.endpoint;
     let source = r.source.unwrap_or_default();
-    let page = r.page.unwrap_or(1).clamp(1, 1000) as usize;
+    let page = r.page.unwrap_or(1).clamp(1, MAX_PAGE) as usize;
     let limit = r
         .limit
         .unwrap_or(match e {
@@ -359,7 +362,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 // Gameta returns the entire catalog or market. Pagination happens locally.
                 1000
             } else {
-                50
+                DEFAULT_MAX_LIMIT
             },
         ) as usize;
     let habitat = e == AggregatorEndpoint::ShopItems && r.habitat == Some(true);
@@ -449,6 +452,10 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 let name = name.trim();
                 if habitat || name.is_empty() || name.chars().count() > 64 {
                     return Err(AggregatorError::invalid("Invalid seller lookup"));
+                }
+                // Seller lookups use offsets but share the regular listing depth budget.
+                if i64::from(*offset) >= MAX_PAGE * DEFAULT_MAX_LIMIT {
+                    return Err(AggregatorError::invalid("Seller offset out of range"));
                 }
                 path = "/api/shop/shop/items/star-codes";
                 q.clear();

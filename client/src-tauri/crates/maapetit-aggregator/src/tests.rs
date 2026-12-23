@@ -2025,6 +2025,9 @@ fn shop_products_and_sellers_share_reset_and_invalidation_but_not_cached_pages()
     assert_eq!(sellers.query["name"], "灌木围栏");
     assert!(!sellers.query.contains_key("page"));
     assert_ne!(products.key, sellers.key);
+    let mut deep = r.clone();
+    deep.shop = Some(ShopQuery::Sellers { name: "apple".into(), offset: u32::MAX });
+    assert!(normalize(&deep).is_err());
     r.source = Some(AggregatorSource::GametaUs);
     assert!(normalize(&r).is_err());
 }
