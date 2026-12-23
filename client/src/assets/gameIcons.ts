@@ -13,6 +13,7 @@ import navNpc from './icons/nav-npc.webp';
 import navShell from './icons/nav-shell.webp';
 import navFurniture from './icons/nav-furniture.webp';
 import navClothing from './icons/nav-clothing.webp';
+import navAlbum from './icons/nav-album.webp';
 import footprintIcon from './icons/footprint.png';
 import fishIcon from './icons/fish-2.webp';
 import homeWorld from './icons/home-world.webp';
@@ -30,6 +31,7 @@ export const GAME_ICONS = {
   shell: navShell,
   furniture: navFurniture,
   clothing: navClothing,
+  album: navAlbum,
   starsea: navStarsea,
   plan: navPlan,
   tileArt: navTileArt,

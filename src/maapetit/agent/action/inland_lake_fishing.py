@@ -1291,6 +1291,16 @@ def _run_inland_session(
                 jump_prompt = patrol.jump.observe(runtime, adapter, frame, now_t)
                 if patrol.wait_for_landing(runtime, frame, now_t):
                     continue
+
+            if star_orders.pending() and is_idle_hud(f_vision, frame):
+                patrol.stop_walk(adapter)
+                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                adapter.release()
+                if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
+                    patrol.restore_pitch_quick(runtime, adapter)
+                    skip_zones.clear()
+                continue
+
             if (
                 footprints_vision is not None
                 and footprints_vision.ready
@@ -1316,18 +1326,12 @@ def _run_inland_session(
                     return InlandLakeFishingResult(
                         False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
                     )
+                if fp_res.reason == "order_pending" and is_idle_hud(f_vision, frame):
+                    runtime.sleep(0.2)
+                    continue
                 if fp_res.triggered:
                     patrol.restore_pitch_quick(runtime, adapter)
                     continue
-
-            if star_orders.pending() and is_idle_hud(f_vision, frame):
-                patrol.stop_walk(adapter)
-                patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
-                adapter.release()
-                if star_orders.check(runtime, lambda img: is_idle_hud(f_vision, img), _footprints_account_key()):
-                    patrol.restore_pitch_quick(runtime, adapter)
-                    skip_zones.clear()
-                continue
 
             if not runtime.stopped:
                 stop_ctrl.patrol()

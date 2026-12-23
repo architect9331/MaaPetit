@@ -391,6 +391,7 @@ export function DesktopAppShell({
                       { fromPage: 'neighbor', label: t('handbook.neighbors', '友邻手册') },
                     )
                   }
+                  onSearchAggregator={openAggregatorSearch}
                 />
               )}
             </Suspense>
