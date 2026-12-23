@@ -1206,11 +1206,12 @@ def test_patrol_jump_at_dead_end_resumes_or_falls_back_to_stop(rejoin):
     assert not world._active_key_codes
 
 
-def test_patrol_jump_retries_once_per_persistent_prompt_on_straight_line():
+@pytest.mark.parametrize("reach_px", [267.02, 180.0])
+def test_patrol_jump_retries_once_per_persistent_prompt_on_straight_line(reach_px):
     world = _jump_world()
     straight = LineContour2DPlan(
         found=True, at_dead_end=False, bearing_deg=-4.92, preview_bearing_deg=-3.79,
-        line_heading_deg=-0.51, signed_lateral_px=-21.38, reach_px=267.02,
+        line_heading_deg=-0.51, signed_lateral_px=-21.38, reach_px=reach_px,
     )
     original_down = world._down
     jumps = []
@@ -1237,6 +1238,66 @@ def test_patrol_jump_retries_once_per_persistent_prompt_on_straight_line():
     assert not world._active_key_codes
 
 
+@pytest.mark.parametrize("end_mode", ["stop", "turnaround"])
+def test_patrol_jump_flicker_during_failed_rejoin_preserves_end_action(end_mode):
+    world = _jump_world()
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    end = LineContour2DPlan(found=False, at_dead_end=True)
+    jumps = []
+    original_down = world._down
+
+    def press(binding):
+        if binding.code == ord("J"):
+            jumps.append(world.elapsed_s)
+        original_down(binding)
+
+    def turned():
+        return any("180°" in msg for msg in world.logs)
+
+    def visible(_frame, **_kwargs):
+        return not turned() and not (jumps and 1.0 < world.elapsed_s - jumps[-1] < 1.5)
+
+    def plan(_frame):
+        return straight if not jumps or turned() else end
+
+    with patch("maapetit.agent.action.inland.patrol.has_jump_prompt", visible), patch.object(world, "_down", press):
+        result = _run_world(
+            world, params={"auto_jump": True, "max_grid_steps": 12, "route_end_mode": end_mode},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError, plan_line_fn=plan,
+        )
+    assert result.succeeded and len(jumps) == 1
+    assert turned() == (end_mode == "turnaround")
+    assert result.stop_reason == ("到达路线终点" if end_mode == "stop" else "max_steps_reached")
+    assert not world._active_key_codes
+
+
+def test_patrol_jump_finishes_landing_before_pending_star_order():
+    world = _jump_world()
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    checks = []
+
+    def pending():
+        return not checks and any("已尝试跳跃" in msg for msg in world.logs)
+
+    def check(*_args):
+        assert any("已重新识别前方白线" in msg for msg in world.logs)
+        assert not world._active_key_codes
+        checks.append(world.elapsed_s)
+        return False
+
+    with (
+        patch("maapetit.agent.action.inland.patrol.has_jump_prompt", return_value=True),
+        patch.object(ilf.star_orders, "pending", pending),
+        patch.object(ilf.star_orders, "check", check),
+        patch.object(ilf, "is_idle_hud", return_value=True),
+    ):
+        result = _run_world(
+            world, params={"auto_jump": True, "max_grid_steps": 5},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError, plan_line_fn=lambda _: straight,
+        )
+    assert result.succeeded and len(checks) == 1
+
+
 def test_patrol_jump_prompt_rearms_only_after_consecutive_misses_and_cooldown():
     world = _jump_world()
     world.capture_horizontal_scale = 0.95
@@ -1251,16 +1312,22 @@ def test_patrol_jump_prompt_rearms_only_after_consecutive_misses_and_cooldown():
         jump.recovering = True
         jump.throttle.last_jump_at = 0.0
         detector.return_value = False
-        for t in (0.5, 0.8, 1.0):
+        for t in (0.5, 0.8, 1.0, 1.1):
             assert not jump.observe(world, world, frame, t)
         assert jump.consumed
+        jump.recovering = False
+        jump.last_advance_at = 1.1
         world.generation += 1
-        jump.observe(world, world, frame, 1.1)
-        assert jump.consumed
-        jump.interrupt()
         jump.observe(world, world, frame, 1.2)
         assert jump.consumed
+        jump.last_advance_at = 1.2
         jump.observe(world, world, frame, 1.3)
+        jump.interrupt()
+        jump.last_advance_at = 1.3
+        jump.observe(world, world, frame, 1.4)
+        assert jump.consumed
+        jump.last_advance_at = 1.4
+        jump.observe(world, world, frame, 1.5)
         assert not jump.consumed
         assert not jump.throttle.can_jump(1.4)
         assert jump.throttle.can_jump(1.5)

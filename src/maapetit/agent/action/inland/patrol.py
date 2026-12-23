@@ -202,6 +202,7 @@ class _PatrolJump:
         self.consumed = False
         self.retried = False
         self.recovering = False
+        self.last_advance_at: float | None = None
         self._generation: int | None = None
         self._missing = 0
         self._visible = 0
@@ -209,6 +210,7 @@ class _PatrolJump:
 
     def interrupt(self) -> None:
         # A pause or overlay breaks consecutive observations, but cannot re-arm a held prompt.
+        self.last_advance_at = None
         self._missing = 0
         self._visible = 0
         self._aligned = 0
@@ -221,8 +223,13 @@ class _PatrolJump:
         if runtime.stopped or not adapter.foreground():
             self.interrupt()
             return False
-        # The HUD can hide the button during the jump animation itself.
-        if self.recovering and now - self.throttle.last_jump_at < JUMP_LANDING_S:
+        # Consume one completed straight step per observation, including short walking pulses.
+        # Neither animation flicker nor waiting at a dead end counts as leaving a ledge.
+        advanced_at, self.last_advance_at = self.last_advance_at, None
+        if self.recovering:
+            return False
+        if self.consumed and (advanced_at is None or now - advanced_at > CORNER_PAUSE_S):
+            self._missing = self._visible = 0
             return False
         visible = has_jump_prompt(
             frame,
@@ -234,7 +241,7 @@ class _PatrolJump:
             if not self.consumed:
                 return True
             # Adjacent ledges can share a prompt, or the game may have missed the first press.
-            if self.recovering or self.retried:
+            if self.retried:
                 return False
             self._visible += 1
             return self._visible >= 2 and now - self.throttle.last_jump_at >= JUMP_RETRY_DELAY_S
@@ -974,6 +981,7 @@ class _ContinuousLinePatrol:
             jump.retried = jump.consumed
             jump.consumed = True
             jump.recovering = True
+            jump.interrupt()
             adapter.wait(JUMP_FORWARD_S, restore=False)
             self.walk_seconds += JUMP_FORWARD_S
         finally:
@@ -1028,9 +1036,7 @@ class _ContinuousLinePatrol:
             self._pivot_flip_streak = 0
             self._pivot_last_sign = 0
         if jump_prompt and self.jump is not None and not has_fish_candidate and self._can_jump_on_route(plan):
-            # A held prompt only warrants a retry while actively following a visible straight line.
-            following_line = self.walking and not self._after_pause and plan.found and not plan.at_dead_end
-            if not self.jump.consumed or following_line:
+            if not self.jump.consumed or (plan.found and not plan.at_dead_end and not self._after_pause):
                 if self._jump_forward(runtime, adapter, frame, self.jump):
                     return ("jumped", 0.0)
         if plan.at_dead_end:
@@ -1460,6 +1466,8 @@ class _ContinuousLinePatrol:
         if careful:
             self.stop_walk(adapter)
         self.walk_seconds += dur
+        if self.jump is not None and self.jump.consumed and not has_fish_candidate and self._can_jump_on_route(plan):
+            self.jump.last_advance_at = task_time.monotonic()
         approx_px = 52.0 if self.currently_sprinting else 30.0
         return ("moved", approx_px)
 
