@@ -10,11 +10,10 @@ import {
 import type { MirrorChyanSettings, MxuConfig, SavedInstance } from '@/types/config';
 import {
   DEFAULT_MAX_LOGS_PER_INSTANCE,
-  hasValidConsentRecord,
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
-  normalizeAggregatorSource,
+  resolveMarketSettings,
   parseGameServer,
 } from '@/types/config';
 import type { Instance, OptionValue, SelectedTask } from '@/types/interface';
@@ -82,6 +81,7 @@ export function prepareConfigImport(
   options?: ImportConfigOptions,
 ) {
   const currentState = get();
+  const aggregatorRecommendation = options?.aggregatorRecommendation ?? currentState.aggregatorRecommendation;
   const preserveLocal = options?.preserveLocalState ?? false;
   const pi = currentState.projectInterface;
   const oldExploration = [...config.instances].sort((a, b) =>
@@ -403,8 +403,11 @@ export function prepareConfigImport(
     backgroundBlur: effectiveBgBlur,
     confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
     interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
-    aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
-    gameServer: parseGameServer(config.settings.gameServer),
+    ...resolveMarketSettings(
+      config.settings.aggregatorSource,
+      parseGameServer(config.settings.gameServer),
+      aggregatorRecommendation,
+    ),
     maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
     ...resolveLogRetentionPolicy(
@@ -413,23 +416,19 @@ export function prepareConfigImport(
     ),
     lastLogCleanupAt: config.settings.lastLogCleanupAt ?? 0,
     lastCacheCleanupAt: config.settings.lastCacheCleanupAt ?? 0,
-    // 遥测默认关闭；未完成有效协议确认（含旧版升级）或调试 / 开发版本强制关闭，绝不继承旧版默认 true
-    ...(() => {
-      const telemetryBlocked =
-        isTelemetryBlockedByBuild(get().projectInterface) ||
-        !hasValidConsentRecord(config.settings.consentRecord);
-      return {
-        helpImproveSoftware: telemetryBlocked
-          ? false
-          : config.settings.helpImproveSoftware === true,
-        helpImproveUsageTelemetry: telemetryBlocked
-          ? false
-          : config.settings.helpImproveUsageTelemetry === true,
-        helpImproveCoastalSamples: telemetryBlocked
-          ? false
-          : config.settings.helpImproveCoastalSamples === true,
-      };
-    })(),
+    // 默认开启；调试 / 开发版本强制关闭
+    helpImproveSoftware: isTelemetryBlockedByBuild(get().projectInterface)
+      ? false
+      : (config.settings.helpImproveSoftware ?? true),
+    // 首次从旧版升级时，匿名功能统计默认继承原 helpImproveCoastalSamples 偏好
+    helpImproveUsageTelemetry: isTelemetryBlockedByBuild(get().projectInterface)
+      ? false
+      : (config.settings.helpImproveUsageTelemetry ??
+        config.settings.helpImproveCoastalSamples ??
+        true),
+    helpImproveCoastalSamples: isTelemetryBlockedByBuild(get().projectInterface)
+      ? false
+      : (config.settings.helpImproveCoastalSamples ?? true),
     customAccents: effectiveCustomAccents,
     selectedController,
     selectedResource,
@@ -488,8 +487,6 @@ export function prepareConfigImport(
         }),
     onboardingCompleted: config.settings.onboardingCompleted ?? false,
     setupVersion: config.settings.setupVersion ?? 0,
-    consentRecord: config.settings.consentRecord,
-    acknowledgedAnnouncements: config.settings.acknowledgedAnnouncements ?? {},
     preflightAcks: config.settings.preflightAcks ?? [],
     externalNotification: loadExternalNotificationSettings(
       config.settings,

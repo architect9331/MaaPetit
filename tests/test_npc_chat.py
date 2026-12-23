@@ -274,6 +274,53 @@ class TestNpcChatRegistrationAndAliases(unittest.TestCase):
 
 
 class TestNpcChatChoiceLogic(unittest.TestCase):
+    def test_japanese_menu_choices_and_unknown_reply(self):
+        def decide(*labels, **kwargs):
+            return select_dialogue_choice(
+                [ChoiceItem(label, (860, 180 + i * 60, 260, 44)) for i, label in enumerate(labels)],
+                chat_option_clicked=kwargs.get("clicked", False),
+                progressed_after_choice=kwargs.get("clicked", False),
+                need_more_rounds=not kwargs.get("clicked", False),
+            )
+        decision = decide("星の海の旅へ出発！", "スターマーケットへGO！",
+                          "他にも用があるんだけど…", "もう大丈夫、またね！")
+        self.assertEqual(decision.action, "enter_submenu")
+        self.assertEqual(decision.choice.text, "他にも用があるんだけど…")
+        decision = decide("新しいおすすめコーデがあるんだけど！", "おしゃべりでもしない？",
+                          "もう大丈夫、またね！")
+        self.assertEqual(decision.action, "click_chat")
+        self.assertEqual(decision.choice.text, "おしゃべりでもしない？")
+        decision = decide("星の海の旅へ出発！", "スターマーケットへGO！",
+                          "もう大丈夫、またね！", clicked=True)
+        self.assertEqual(decision.action, "complete_and_exit")
+        self.assertEqual(decision.choice.text, "もう大丈夫、またね！")
+        decision = decide("見知らぬ機能を開く？")
+        self.assertEqual(decision.action, "none")
+        self.assertIsNone(decision.choice)
+
+    def test_japanese_mid_chat_reply(self):
+        reply = ChoiceItem("そうなんだね！", (860, 240, 260, 44))
+        for progressed in (False, True):
+            with self.subTest(progressed=progressed):
+                decision = select_dialogue_choice(
+                    [reply], chat_option_clicked=True, progressed_after_choice=progressed,
+                    need_more_rounds=True,
+                )
+                self.assertEqual(decision.action, "click_reply")
+                self.assertEqual(decision.choice, reply)
+
+    def test_japanese_return_menu_unknown_feature_never_clicked(self):
+        feature = ChoiceItem("見知らぬ機能を開く？", (860, 180, 260, 44))
+        exit_item = ChoiceItem("もう大丈夫、またね！", (860, 240, 260, 44))
+        for choices in ([feature, exit_item], [exit_item, feature]):
+            with self.subTest(choices=choices):
+                decision = select_dialogue_choice(
+                    choices, chat_option_clicked=True, progressed_after_choice=True,
+                    need_more_rounds=False,
+                )
+                self.assertEqual(decision.action, "complete_and_exit")
+                self.assertEqual(decision.choice, exit_item)
+
     def test_selects_chat_option_when_not_first_and_skips_danger_items(self):
         # 场景 6：多干扰项且「找你聊天。」非首位，绝不误点送礼/传送/委托/退出
         chat_box = (860, 360, 260, 44)

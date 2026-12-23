@@ -63,13 +63,11 @@ export interface SemanticColors {
   success: string;
   warning: string;
   error: string;
-}
-
-/** 完整的主题配置 */
-export interface ThemeConfig {
-  mode: ModeTheme;
-  accent: AccentTheme;
-  semantic: SemanticColors;
+  dangerCta: string;
+  gold: string;
+  purple: string;
+  radiant: string;
+  backdrop: string;
 }
 
 /** 支持的主题模式 */

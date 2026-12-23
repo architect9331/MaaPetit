@@ -17,6 +17,7 @@ pub(super) async fn get_interface(State(state): State<WebState>) -> impl IntoRes
             "webServerPort": state.actual_port,
             "backendOS": std::env::consts::OS,
             "backendArch": std::env::consts::ARCH,
+            "aggregatorRecommendation": maapetit_app::market_region::recommendation(),
         }))
         .into_response(),
         None => (
@@ -50,7 +51,6 @@ pub(super) async fn put_config(
     match state.app_config.apply_web_with_access(change, local) {
         Ok(receipt) => {
             maapetit_app::apply_capture_settings(&state.app_config);
-            maapetit_telemetry::reconcile_from_config(&state.app_config);
             emit_config_changed(&state.events, receipt.revision, id);
             Json(receipt).into_response()
         }

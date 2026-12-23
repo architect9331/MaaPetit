@@ -21,6 +21,6 @@
 
 ## 移除功能
 
-1. 在 `FlowerWorkbenchModal.tsx` 中移除 `useFlowerDye` 的导入和调用、`WorkbenchTab` 中的 `'dye'`、标签页、面板和两处 `renderHairDye` 传参。花朵详情会回退到原有的 `handbook.hairDye` 文案。
+1. 在 `FlowerWorkbenchModal.tsx` 中移除 `useFlowerDye` 的导入和调用、`WorkbenchTab` 中的 `'dye'`、标签页、面板和共享详情中的 `renderHairDye` 传参。花朵详情会回退到原有的 `handbook.hairDye` 文案。
 2. 移除本目录、染发数据测试和工作台中测试染发跳转的用例。保留详情回退测试。
 3. 清理六套文案中的 `flowerWorkbench.dye`、中英文工作台说明和未发布的染发更新日志。运行前端构建和测试，确认工作台仍可用。

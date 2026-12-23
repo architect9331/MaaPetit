@@ -13,20 +13,24 @@ from maapetit.agent.recipe_vision import (
     IngredientAtlas, _color_mask, inventory, verified_tray, selected_ingredients, tray_patch, minus_centers, icon_sample, same_icon, quantity_has_digit, stack_stars,
 )
 import json
+import re
 import sys
 
 import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
-from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key
+from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key, recipe_title_from_hits, recipe_overlay_text, recipe_overlay_japanese, exploration_teal_ratio
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cooking_vision import CookingVision, normalize_cook_max_quality
+from maapetit.agent.cooking_vision import QUANTITY_PLUS_HUD_X, CookingHit, CookingVision, normalize_cook_max_quality
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
-from maapetit.agent.game_view import GameViewport, ocr_roi, panel_x
-from maapetit.agent.recipe_survey import read_exploration_picker
+from maapetit.agent.game_view import GameViewport, hud_x, ocr_roi, panel_x
+from maapetit.agent.recipe_survey import PICKER_LABEL_ROI, read_exploration_picker
 from maapetit.agent.registration import agent_action
 from maapetit.paths import app_root
+
+
+QUANTITY_MINUS_HUD_X = 752  # the batch bar's − button, x at 1280x720
 
 
 def display_scales(rt):
@@ -391,6 +395,57 @@ def portion_confirmed(frame, lines, *, free, button, report, planned, allow_rare
     return None not in badges and len(badges) == planned
 
 
+def japanese_unmastered_single_portion(frame, lines, *, button, report, planned,
+                                         picker, start_label, quantity_plus, scales=(1., 1.)):
+    """Japanese recipe exploration shows single removable slots, not a batch counter.
+
+    This narrow path is only for the screenshot-confirmed two- or three-slot unmastered
+    picker. The existing caller verifies recipe, appliance, item identity and
+    quality before and again after this check. No other language, free-cook,
+    bulk controls, rare ingredient, or unverified slot is accepted here.
+    """
+    if (not picker or not start_label or quantity_plus is not None
+            or not button or not button.enabled or button.kind != "start"
+            or not report.allowed or planned not in (2, 3) or len(report.slots) != planned
+            or any(line.strip() for line in lines)):
+        return False
+    if any(slot.rarity not in ("normal", "blue") for slot in report.slots):
+        return False
+    badges = {tray_remove_point(frame, slot.center, scales) for slot in report.slots}
+    return None not in badges and len(badges) == planned
+
+
+def batch_controls_shown(frame, vision, button, scales=(1., 1.)):
+    """Whether anything beside the cook button sets how many portions one cook makes.
+
+    A dish below 「掌握」 has no such control: the button stands alone and one cook makes 1. With
+    a control there is an active +, a pale bubble right above the button, or the yellow bar with
+    its bright − button.
+    """
+    if vision.detect_quantity_plus_button(frame, button) is not None:
+        return True
+    sx, sy = scales
+    x, y, w, _ = button.box
+    above = frame[max(0, y-round(62*sy)):max(0, y-2), max(0, x-round(20*sx)):x+w+round(20*sx)]
+    cy = button.click_point[1]
+    minus, plus = hud_x(QUANTITY_MINUS_HUD_X, sx), hud_x(QUANTITY_PLUS_HUD_X, sx)
+    track = frame[max(0, cy-4):cy+5, minus+round(30*sx):plus-round(30*sx)]
+    disc = frame[max(0, cy-16):cy+17, max(0, minus-16):minus+17]
+    if not above.size or not track.size or not disc.size:
+        return True  # out of the picture: cannot tell
+    _, saturation, value = cv2.split(cv2.cvtColor(above, cv2.COLOR_BGR2HSV))
+    pale = ((saturation <= 60) & (value >= 200)).astype(np.uint8)
+    found, _, stats, _ = cv2.connectedComponentsWithStats(pale)
+    if any(width >= 60*sx and height >= 24*sy and area >= 1200*sx*sy
+           for _, _, width, height, area in stats[1:found]):
+        return True
+    hue, saturation, value = cv2.split(cv2.cvtColor(track, cv2.COLOR_BGR2HSV))
+    if ((hue >= 15) & (hue <= 35) & (saturation >= 90) & (value >= 150)).mean() >= .3:
+        return True
+    _, saturation, value = cv2.split(cv2.cvtColor(disc, cv2.COLOR_BGR2HSV))
+    return bool(((value >= 210) & (saturation <= 70)).mean() >= .35)
+
+
 def clear_ingredients(rt, vision, capture, frame):
     """Remove existing selections from the bottom up, rechecking after each click."""
     slots = vision.inspect_slots(frame).slots
@@ -634,7 +689,11 @@ def category_locked(frame, read, scales=(1., 1.)):
     if catalog_cards(frame, scales) or locked_rows(frame, scales):
         return False
     message = "".join(read(frame, (60, 360, 315, 50)))
-    return "烹饪能力" in message and "级后解锁" in message
+    if "烹饪能力" in message and "级后解锁" in message:
+        return True
+    # Japanese full-tab message extends further left and right than zh-CN.
+    ja = "".join(read(frame, (20, 365, 420, 40)))
+    return bool(re.search(r"料理スキルがレベル[58]に[達达]すると解放", ja))
 
 
 def settled_catalog(rt, capture, frame):
@@ -1082,6 +1141,43 @@ def automatic_quality(params):
     return requested
 
 
+class _JapaneseExploreVision(CookingVision):
+    """Exact Japanese exploration label plus catalog and teal-button context."""
+
+    def __init__(self, rt, **kwargs):
+        super().__init__(**kwargs)
+        self._rt = rt
+
+    def _label(self, frame, roi, text, anchor):
+        box = self.hud_roi(roi, vertical_anchors=(anchor,))
+        x, y, w, h = box
+        if not (frame.ndim == 3 and 0 <= x < x+w <= frame.shape[1] and 0 <= y < y+h <= frame.shape[0]):
+            return None
+        crop = cv2.resize(frame[y:y+h, x:x+w], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        hits = self._rt.ocr(frame=crop, roi=(0, 0, crop.shape[1], crop.shape[0]))
+        return next((hit for hit in hits if hit.score >= .75 and recipe_key(hit.text) == recipe_key(text)), None)
+
+    def detect_explore_button(self, frame):
+        old = super().detect_explore_button(frame)
+        if old:
+            return old
+        if not self.explore_ready or frame.ndim != 3:
+            return None
+        roi = (1030, 632, 230, 72)
+        x, y, w, h = self.hud_roi(roi, vertical_anchors=(720,))
+        if not (0 <= x < x+w <= frame.shape[1] and 0 <= y < y+h <= frame.shape[0]):
+            return None
+        ratio = exploration_teal_ratio(frame, self, roi, 720)
+        if ratio < .20:
+            return None
+        hit = self._label(frame, roi, "調理してみる", 720)
+        if not hit or not self._label(frame, (1038, 12, 115, 35), "料理スキル", 0):
+            return None
+        # Unlike an enabled cook button, this merely opens the ingredient picker.
+        return CookingHit(kind="explore_menu", click_point=(x+w//2, y+h//2),
+                          primary_score=hit.score, secondary_score=ratio)
+
+
 class _ExploreSession:
     def __init__(self, rt, params, show, *, t=CookingText()):
         self.t = t
@@ -1137,22 +1233,64 @@ class _ExploreSession:
 
     def selected(self, frame):
         roi = dish_title_roi((450, 173, 230, 51), *display_scales(self.rt))
-        name = next((n for n in self.texts(frame, roi, anchor="world") if n in self.recipes), None)
+        hits = ocr_roi(self.rt.ocr, frame=frame, roi=roi, anchor="world")
+        raw = recipe_title_from_hits([h for h in hits if h.score >= .75])
+        name = recipe_key(raw)
+        if name in self.recipes:
+            return name
+        lines = [recipe_key(h.text) for h in hits if h.score >= .75]
+        name = next((n for n in lines if n in self.recipes), None)
+        if not name and len(lines) == 2:
+            # Japanese dish titles can wrap; accept only a verified exact recipe key.
+            joined = recipe_key("".join(lines))
+            if joined in self.recipes and any("\u3040" <= c <= "\u30ff" for c in "".join(lines)):
+                name = joined
         if not name:
             name = self.enlarged_text(frame, roi)
         return name if name in self.recipes else None
 
-    def header(self, frame):
+    def header_details(self, frame):
         assert self.vision is not None
-        if not self.vision.detect_cook_button(frame):
-            return None
         sx, sy = display_scales(self.rt)
-        name = read_exploration_picker(lambda roi: self.enlarged_text(
-            frame, dish_title_roi(roi, sx, sy, picker=True)))
-        return name if name in self.recipes else None
+        label = ""
+
+        def reader(roi):
+            nonlocal label
+            value = self.enlarged_text(frame, dish_title_roi(roi, sx, sy, picker=True))
+            if roi == PICKER_LABEL_ROI:
+                label = value
+            return value
+
+        name = read_exploration_picker(reader, japanese_only=not bool(self.vision.detect_cook_button(frame)))
+        return (name if name in self.recipes else None), label
+
+    def header(self, frame):
+        name, _ = self.header_details(frame)
+        return name
+
+    def bare_portion_context(self, frame, button, report, name, planned, lines):
+        """Confirm the same exploration picker before inferring a count without OCR."""
+        detected, label = self.header_details(frame)
+        if detected != name:
+            return None
+        if label == recipe_key("探索菜肴"):
+            return "zh"
+        if label != recipe_key("料理探求") or not isinstance(self.vision, _JapaneseExploreVision):
+            return None
+        # Preserve the narrower Japanese single-portion path, including the
+        # screenshot-verified slot counts, quality and removable slot checks.
+        start = bool(self.vision._label(frame, (1030, 632, 230, 72), "調理開始", 720))
+        plus = self.vision.detect_quantity_plus_button(frame, button)
+        if japanese_unmastered_single_portion(
+                frame, lines, button=button, report=report, planned=planned,
+                picker=True, start_label=start, quantity_plus=plus,
+                scales=display_scales(self.rt)):
+            return "ja"
+        return None
 
     def free_screen(self, frame):
-        return "退出自由烹饪" in self.texts(frame, (65, 654, 153, 44))
+        return any(label in self.texts(frame, (65, 654, 153, 44))
+                   for label in ("退出自由烹饪", "フリーモード終了"))
 
     def inventory_category(self, frame):
         roi = (99, 111, 145, 29) if self.free_target or self.batch else (99, 181, 145, 29)
@@ -1161,7 +1299,10 @@ class _ExploreSession:
     def appliance(self, frame):
         sx, sy = display_scales(self.rt)
         roi = (panel_x(776, sx), 720-round(70*sy), round(100*sx), round(43*sy))
-        return self.texts(frame, roi, anchor="world")
+        aliases = {recipe_key("鍋"): APPLIANCES["pot"],
+                   recipe_key("オーブン"): APPLIANCES["oven"],
+                   recipe_key("ミキサー"): APPLIANCES["juicer"]}
+        return [aliases.get(label, label) for label in self.texts(frame, roi, anchor="world")]
 
     def portions(self, frame):
         assert self.vision is not None
@@ -1173,8 +1314,60 @@ class _ExploreSession:
         fallback = self.vision.hud_roi((1060, 590, 155, 50), vertical_anchors=(720,))
         return [self.enlarged_text(frame, fallback)]
 
+    def reread_portions(self, frame, button, lines, capture, *, bare_context=None):
+        """Look again when ``lines``, read off ``frame``, are no clear 「可烹饪1份」: the bubble may still
+        be opening, or the dish has no batch control at all.
+
+        It is taken to make 1 only when two pictures in a row show nothing of a count, and none
+        before them did: a control or a word seen once means that there is a count, and then only a
+        clear 「可烹饪1份」 will do. Another clear count ends the wait."""
+        assert self.vision is not None
+        bare, counted = 0, False
+        previous_context = None
+        for _ in range(4):
+            if any(count != "1" for line in lines for count in re.findall(r"(\d+)份", line)):
+                break
+            counted = (counted or any("份" in line or "烹" in line or any(c.isdigit() for c in line) for line in lines)
+                       or batch_controls_shown(frame, self.vision, button, display_scales(self.rt)))
+            context = None if counted else (
+                bare_context(frame, button, lines) if bare_context is not None else "default"
+            )
+            bare = (bare + 1 if context == previous_context else 1) if context is not None else 0
+            previous_context = context
+            if bare >= 2:
+                self.rt.log("这道菜没有份数可选，一次只做 1 份。")
+                return frame, ["可烹饪1份"]
+            self.rt.sleep(.3)
+            frame = capture()
+            current = self.vision.detect_cook_button(frame)
+            if self.rt.stopped or current is None or current.kind != button.kind or not current.enabled:
+                return frame, []
+            button, lines = current, self.portions(frame)
+            if single_portion(lines):
+                break
+        return frame, lines
+
+    def checked_portions(self, capture, inspect, *, bare_context=None):
+        """What one press of the cook button makes: (button, slots, count shown, picture), all read off
+        the same picture. None when what was chosen is not all in place there, also after the wait
+        for the count."""
+        frame = capture()
+        ready = inspect(frame)
+        if ready is None:
+            return None
+        lines = self.portions(frame)
+        if not self.free_target and not single_portion(lines):
+            latest, lines = self.reread_portions(
+                frame, ready[0], lines, capture, bare_context=bare_context)
+            if latest is not frame:
+                frame, ready = latest, inspect(latest)
+                if ready is None:
+                    return None
+        return *ready, lines, frame
+
     def is_catalog(self, frame):
-        return "烹饪能力" in self.texts(frame, (1038, 12, 115, 35))
+        labels = self.texts(frame, (1038, 12, 115, 35))
+        return any(label in labels for label in ("烹饪能力", "料理スキル"))
 
     def snapshot(self):
         if self.rt.stopped or self.evidence >= 5:
@@ -1321,7 +1514,8 @@ class _ExploreSession:
         frame = rt.capture()
         if self.free_target:
             if not self.free_screen(frame):
-                if "切换至自由烹饪" not in self.texts(frame, (50, 650, 174, 53)):
+                if ("切换至自由烹饪" not in self.texts(frame, (50, 650, 174, 53))
+                        and not (self.is_catalog(frame) and "フリーモードに切り替える" in self.texts(frame, (65, 650, 235, 53)))):
                     return self.stop("请在菜谱列表或自由烹饪界面启动该模式。")
                 if not toggle_cooking_mode(rt) or not self.free_screen(rt.capture()):
                     return self.stop("未确认已进入自由烹饪。")
@@ -1522,15 +1716,31 @@ class _ExploreSession:
             used_stacks.append(stack)
             chosen.append(best[:2])
             rt.log(f"已选第 {i+1} 份食材：{best[1]}（{QUALITY_LABELS[best[0]]}）")
-        frame = capture()
-        btn = vision.detect_cook_button(frame)
-        report = vision.inspect_slots(frame, max_quality=self.max_quality)
         ranks_used = [rank for rank, _ in chosen]
-        if (not btn or not btn.enabled or len(chosen) != len(groups)
-                or not verified_tray(frame, self.atlas, report, chosen, self.limit, display_scales(rt), references=references)
-                or APPLIANCES[tool] not in self.appliance(frame)):
+
+        def inspect(cur):
+            btn = vision.detect_cook_button(cur)
+            report = vision.inspect_slots(cur, max_quality=self.max_quality)
+            if (not btn or not btn.enabled or len(chosen) != len(groups)
+                    or not verified_tray(cur, self.atlas, report, chosen, self.limit, display_scales(rt), references=references)
+                    or APPLIANCES[tool] not in self.appliance(cur)):
+                return None
+            return btn, report
+
+        def bare_context(cur, _button, lines):
+            # Both bare frames must independently verify the recipe, appliance,
+            # exact tray contents and quality. An unknown or changed picker
+            # never qualifies for the inferred one-portion path.
+            ready = inspect(cur)
+            if rt.stopped or ready is None:
+                return None
+            button, report = ready
+            return self.bare_portion_context(cur, button, report, name, len(groups), lines)
+
+        checked = self.checked_portions(capture, inspect, bare_context=bare_context)
+        if checked is None:
             return self.stop("未确认制作条件。", halt=True)
-        portions = self.portions(frame)
+        btn, report, portions, frame = checked
         if not portion_confirmed(frame, portions, free=bool(self.free_target), button=btn,
                                  report=report, planned=len(groups), scales=display_scales(rt),
                                  allow_rare=self.params.get("confirm_rare") is True and self.limit >= 2):
@@ -1545,7 +1755,7 @@ class _ExploreSession:
         if self.free_target and conflicting_plan(chosen, conflicts):
             return self.stop("这组食材可能做出其他菜肴，已停在制作前。")
         show(f"{card}\n{t('投料')} · " + "、".join(t(item) for _, item in chosen))
-        if rt.stopped or not rt.click(*btn.click_point):
+        if rt.stopped or btn is None or not rt.click(*btn.click_point):
             return self.stop("开始烹饪的点击未成功。", halt=True)
         self.submitted = True
         self.runs += 1
@@ -1734,7 +1944,7 @@ class _ExploreSession:
             rt.log("未允许自动消耗高品质食材，跳过紫色和金色食材。")
         rt.log(f"本次食材品质上限：{QUALITY_LABELS[self.limit]}。")
         rt.log("开始批量自由烹饪。" if self.batch else "开始批量解锁菜谱。" if self.pending_batch else "开始单道制作。")
-        self.vision = CookingVision(horizontal_scale_fn=lambda: display_scales(rt)[0],
+        self.vision = _JapaneseExploreVision(rt, horizontal_scale_fn=lambda: display_scales(rt)[0],
                                     vertical_scale_fn=lambda: display_scales(rt)[1])
         data = RESOURCE / "data"
         load = lambda file: json.loads((data / file).read_text(encoding="utf-8"))
@@ -1862,7 +2072,8 @@ class RecipeExploreAction(CustomAction):
                 params = {**params, key: settings[key]}
         rt = Runtime(context)
         with progress_overlay(rt) as show:
-            return self.explore(rt, params, show)
+            japanese = recipe_overlay_japanese()
+            return self.explore(rt, params, lambda text: show(recipe_overlay_text(text, japanese)))
 
     def explore(self, rt, params, show):
         from maapetit.agent.telemetry import record_task_metrics

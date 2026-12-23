@@ -20,6 +20,7 @@ from maapetit.agent.inland_fishing_vision import (
 from maapetit.agent.navigation.inner_bank import BankSightings
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.time_budget import timed
+from maapetit.agent.passive_poll import poll_passive_frame
 from .settings import (
     FISH_CONFIRM_SETTLE_S,
     FISH_CONFIRM_WALKING_SETTLE_S,
@@ -200,6 +201,9 @@ def _confirm_inland_fish(
     frame2 = runtime.capture()
     if frame2 is None:
         return None
+    # No mouse button is held while a fish shadow is confirmed, so an eligible
+    # visit request can be approved here without disturbing the confirmation.
+    poll_passive_frame(runtime, frame2)
     water_mask: Frame | None = None
     if segment_frame is not None:
         seg2 = segment_frame(frame2)

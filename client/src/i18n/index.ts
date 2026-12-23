@@ -8,17 +8,18 @@ import koKR from './locales/ko-KR';
 import viVN from './locales/vi-VN';
 
 /**
- * 支持的语言配置
+ * 语言资源注册表
  * - key: MXU 使用的语言代码（BCP 47 格式）
- * - interfaceKey: interface.json 翻译文件中使用的语言键（ProjectInterface V2 协议规范）
+ * - interfaceKey: interface.json 翻译文件中使用的语言键
+ * - translation: 客户端 UI 语言包
  */
 export const SUPPORTED_LANGUAGES = {
-  'zh-CN': { interfaceKey: 'zh_cn' },
-  'zh-TW': { interfaceKey: 'zh_tw' },
-  'en-US': { interfaceKey: 'en_us' },
-  'ja-JP': { interfaceKey: 'ja_jp' },
-  'ko-KR': { interfaceKey: 'ko_kr' },
-  'vi-VN': { interfaceKey: 'vi_vn' },
+  'zh-CN': { interfaceKey: 'zh_cn', translation: zhCN },
+  'zh-TW': { interfaceKey: 'zh_tw', translation: zhTW },
+  'en-US': { interfaceKey: 'en_us', translation: enUS },
+  'ja-JP': { interfaceKey: 'ja_jp', translation: jaJP },
+  'ko-KR': { interfaceKey: 'ko_kr', translation: koKR },
+  'vi-VN': { interfaceKey: 'vi_vn', translation: viVN },
 } as const;
 
 export type SupportedLanguage = keyof typeof SUPPORTED_LANGUAGES;
@@ -29,6 +30,14 @@ export const getSupportedLanguages = (): SupportedLanguage[] => {
   return Object.keys(SUPPORTED_LANGUAGES) as SupportedLanguage[];
 };
 
+function matchLanguageTag(language: string | null | undefined): SupportedLanguage | undefined {
+  if (!language || language === 'system') return undefined;
+  const normalized = language.trim();
+  if (normalized in SUPPORTED_LANGUAGES) return normalized as SupportedLanguage;
+  const prefix = normalized.split('-')[0].toLowerCase();
+  return getSupportedLanguages().find((lang) => lang.toLowerCase().startsWith(`${prefix}-`));
+}
+
 /** 尝试从浏览器/系统语言推断一个支持的语言 */
 export const detectSystemLanguage = (): SupportedLanguage => {
   const candidates: string[] = [];
@@ -38,42 +47,36 @@ export const detectSystemLanguage = (): SupportedLanguage => {
     if (navigator.language) candidates.push(navigator.language);
   }
 
-  // 精确匹配
-  for (const c of candidates) {
-    if (c in SUPPORTED_LANGUAGES) return c as SupportedLanguage;
+  // Prefer an exact supported tag from the complete candidate list. This
+  // prevents an earlier broad `zh-*` candidate from hiding a later `zh-TW`.
+  for (const candidate of candidates) {
+    const normalized = candidate.trim().toLowerCase();
+    const matched = getSupportedLanguages().find((language) => language.toLowerCase() === normalized);
+    if (matched) return matched;
   }
 
-  // 前缀匹配（如 zh -> zh-CN）
-  for (const c of candidates) {
-    const prefix = c.split('-')[0];
-    const matched = getSupportedLanguages().find((lang) => lang.startsWith(prefix));
+  for (const candidate of candidates) {
+    const matched = matchLanguageTag(candidate);
     if (matched) return matched;
   }
 
   return 'en-US';
 };
 
-/** BCP-47 tag for Intl and name lookup. Empty or `system` follows the host; an unknown tag falls back to en-US. */
+/** 统一解析语言标签、system 偏好和未知输入。 */
 export function uiLanguage(language: string | null | undefined = i18n.language): SupportedLanguage {
-  if (language && language in SUPPORTED_LANGUAGES) return language as SupportedLanguage;
   if (!language || language === 'system') return detectSystemLanguage();
-  const prefix = language.split('-')[0];
-  return getSupportedLanguages().find((lang) => lang.startsWith(prefix)) ?? 'en-US';
+  return matchLanguageTag(language) ?? 'en-US';
 }
 
 /** 将语言偏好解析为实际使用的语言（i18n/label 等需要具体语言） */
-export const resolveLanguagePreference = (pref: LanguagePreference): SupportedLanguage => {
-  return pref === 'system' ? detectSystemLanguage() : pref;
+export const resolveLanguagePreference = (pref: LanguagePreference | string | null | undefined): SupportedLanguage => {
+  return uiLanguage(pref);
 };
 
 /** 获取 interface.json 翻译键（用于 ProjectInterface 国际化） */
-export const getInterfaceLangKey = (lang: LanguagePreference | string): string => {
-  const resolved = resolveLanguagePreference(
-    (lang === 'system' ? 'system' : (lang as SupportedLanguage)) as LanguagePreference,
-  );
-  const config = SUPPORTED_LANGUAGES[resolved];
-  // 默认回退到英文
-  return config?.interfaceKey ?? SUPPORTED_LANGUAGES['en-US'].interfaceKey;
+export const getInterfaceLangKey = (lang: LanguagePreference | string | null | undefined): string => {
+  return SUPPORTED_LANGUAGES[uiLanguage(lang)].interfaceKey;
 };
 
 /** localStorage is absent in the Node test runtime. */
@@ -100,20 +103,14 @@ export const getStoredLanguagePreference = (): LanguagePreference | null => {
   return null;
 };
 
-const resources = {
-  'zh-CN': { translation: zhCN },
-  'zh-TW': { translation: zhTW },
-  'en-US': { translation: enUS },
-  'ja-JP': { translation: jaJP },
-  'ko-KR': { translation: koKR },
-  'vi-VN': { translation: viVN },
-};
+// 从同一注册表派生 i18next 资源，避免语言清单重复维护。
+export const resources = Object.fromEntries(
+  getSupportedLanguages().map((language) => [language, { translation: SUPPORTED_LANGUAGES[language].translation }]),
+) as Record<SupportedLanguage, { translation: (typeof SUPPORTED_LANGUAGES)[SupportedLanguage]['translation'] }>;
 
 // 获取系统语言或存储的语言偏好
 const getInitialLanguage = (): SupportedLanguage => {
-  const storedPref = getStoredLanguagePreference();
-  if (storedPref) return resolveLanguagePreference(storedPref);
-  return detectSystemLanguage();
+  return uiLanguage(getStoredLanguagePreference());
 };
 
 // Also covers language changes sent directly to the overlay windows.
@@ -134,7 +131,7 @@ i18n.use(initReactI18next).init({
 });
 
 export const setLanguage = (pref: LanguagePreference) => {
-  const resolved = resolveLanguagePreference(pref);
+  const resolved = uiLanguage(pref);
   void i18n.changeLanguage(resolved);
   try {
     browserStorage()?.setItem('mxu-language', pref);
