@@ -68,7 +68,7 @@ from maapetit.agent.navigation.line_contour import (
     white_line_pivot_dx,
     white_line_steer_step,
 )
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 
 from .test_tree_chopping import _VirtualTileWorld
 

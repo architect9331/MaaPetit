@@ -9,7 +9,7 @@ from statistics import median
 import cv2
 import numpy as np
 
-from .img_types import Frame
+from ..img_types import Frame
 
 
 class OrchardError(Exception):

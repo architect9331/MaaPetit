@@ -4,8 +4,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .img_types import Frame
-from .orchard import Pulse
+from ..img_types import Frame
+from . import Pulse
 
 
 def visible_score(frame: Frame) -> float:

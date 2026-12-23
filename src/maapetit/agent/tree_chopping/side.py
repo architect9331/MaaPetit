@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame, MaskBool
-from maapetit.agent.tree_chopping_vision import GRID_STEP_X, GRID_STEP_Y, build_chop_hud_mask
+from maapetit.agent.tree_chopping.vision import GRID_STEP_X, GRID_STEP_Y, build_chop_hud_mask
 
 # --- Fixed screen geometry (measured on 124 stops of a daylight side-walk recording) ---------------------------
 W, H = 1280, 720

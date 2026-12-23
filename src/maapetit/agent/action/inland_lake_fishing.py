@@ -203,7 +203,7 @@ from maapetit.agent.network_recovery import (
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import TaskStopped, active_clock, task_time
 from maapetit.agent.time_budget import TimeBudget, start_budget, stop_budget, timed
-from maapetit.agent.tree_chopping_line import (
+from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
     LineLight,
@@ -214,7 +214,7 @@ from maapetit.agent.tree_chopping_line import (
     parse_sun_hours,
     set_line_light,
 )
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 
 from .inland.settings import (
     PATROL_TICK_S,

@@ -23,7 +23,7 @@ from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_on
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame
 from maapetit.agent.ort_ctypes import DmlCacheKey, OrtCtypesSession
-from maapetit.agent.tree_chopping_vision import build_chop_hud_mask, build_player_sprite_mask
+from maapetit.agent.tree_chopping.vision import build_chop_hud_mask, build_player_sprite_mask
 
 CHOP_TILE_SEG_MODEL_PATH = RESOURCE / "model" / "tree" / "chop_tile_seg.onnx"
 _CHOP_TILE_INPUT_W = 480

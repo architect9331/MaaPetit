@@ -26,7 +26,7 @@ from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.task_control import TaskStopped
-from maapetit.agent.tree_chopping_vision import (
+from maapetit.agent.tree_chopping.vision import (
     GRID_STEP_X,
     GRID_STEP_Y,
     PLAYER_TILE_CENTER_XY,
@@ -977,7 +977,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
             self.assertEqual(snap.neighbors["south"].kind, "none")
 
     def test_diagonal_home_planet_chop_tile_trunk_and_path_pursuit(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             any_tile_near_player,
             detect_adjacent_tree_trunk_xy,
             find_next_tile_waypoint,
@@ -1018,7 +1018,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
         self.assertGreater(wp.dir_xy[1], 0.3)
 
     def test_orthogonal_quarter_turn_visibility_and_direction_remap(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             evaluate_view_visibility,
             preferred_quarter_turn_for_open_foreground,
             rotate_cardinal_dir,
@@ -1039,7 +1039,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
         self.assertEqual(preferred_quarter_turn_for_open_foreground(vis), -1)
 
     def test_sunset_dinosaur_costume_does_not_self_trigger_chop_and_tracks_sunset_tiles(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             detect_cardinal_tree_direction,
             inspect_standing_chop_tile,
         )
@@ -1107,7 +1107,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
 
         # Deep-midnight scene: grass shifts to H~63, V~45 (must still produce 0 canopy occlusion),
         # royal-blue fan_stone reaches S~206, and tan_square becomes neutral slate-grey BGR(58, 60, 54).
-        from maapetit.agent.tree_chopping_vision import evaluate_view_visibility
+        from maapetit.agent.tree_chopping.vision import evaluate_view_visibility
 
         mid_frame = np.full((720, 1280, 3), (20, 46, 16), dtype=np.uint8)  # Deep-midnight grass H~64, V~46, B-G=-26
         mid_frame[:, :280] = (50, 42, 46)  # Deep-midnight purple beach H~132, V~50

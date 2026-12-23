@@ -1,7 +1,7 @@
 """Reusable white-line route navigator for 《星布谷地》(Petit Planet).
 
 Follows a 1-tile-wide continuous path paved with 耕种土路 + 绿茵场 white line
-(`maapetit.agent.tree_chopping_line`) in maximum top-down camera pitch so `W`
+(`maapetit.agent.tree_chopping.line`) in maximum top-down camera pitch so `W`
 always walks forward along the line. Shared by:
 - auto tree chopping (`action/tree_chopping_line_route.py`), which steps onto
   beside-the-line task tiles to chop and stops at the route end;
@@ -28,7 +28,7 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput
-from maapetit.agent.tree_chopping_line import (
+from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
     LEG_MAX_GAP_ROWS,
@@ -41,7 +41,7 @@ from maapetit.agent.tree_chopping_line import (
     observe_line_route,
     set_line_light,
 )
-from maapetit.agent.tree_chopping_vision import (
+from maapetit.agent.tree_chopping.vision import (
     GRID_STEP_X,
     GRID_STEP_Y,
     PLAYER_TILE_CENTER_XY,
