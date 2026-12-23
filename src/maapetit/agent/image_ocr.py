@@ -22,7 +22,13 @@ _worker: ImageOCR | None = None
 
 def _load(bundle: Path) -> None:
     global _worker
+    import numpy as np
+
     _worker = ImageOCR(bundle)
+    # Maa loads both networks on the first recognition, not on post_bundle.
+    # Pay this cost while the parent imports actions and focuses the game.
+    blank = np.zeros((25, 160, 3), dtype=np.uint8)
+    _worker.ocr(frame=blank, roi=(0, 0, 160, 25))
 
 
 def worker_ocr() -> ImageOCR:
