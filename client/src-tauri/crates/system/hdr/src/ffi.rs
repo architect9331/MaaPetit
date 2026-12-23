@@ -243,7 +243,7 @@ impl HdrControllerHandle {
             .set_screenshot_use_raw_size(true)
             .map_err(|e| format!("设置内层 Win32 控制器 raw size 失败: {e}"))?;
 
-        let ctx = Box::new(ProxyContext::new(inner, hwnd, screencap_method));
+        let ctx = Box::new(ProxyContext::new(inner, hwnd, screencap_method)?);
         let ctx_ptr = Box::into_raw(ctx);
         let raw_ctrl = unsafe {
             sys::MaaCustomControllerCreate(
