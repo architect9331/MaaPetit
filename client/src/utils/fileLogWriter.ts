@@ -329,7 +329,7 @@ export class FileLogWriter {
   private inFlightLines = 0;
   private flushWaiters = 0;
   private inDiagnostic = false;
-  private suspended = false;
+  private suspendCount = 0;
 
   constructor(options: FileLogWriterOptions = {}) {
     this.options = {
@@ -436,6 +436,14 @@ export class FileLogWriter {
     this.cancelFlushTimer();
 
     const initialState = this.state;
+    if (this.suspendCount > 0) {
+      return {
+        flushed: false,
+        timedOut: false,
+        remaining: this.pendingRemaining(),
+        state: initialState,
+      };
+    }
     if (
       initialState === 'disabled' ||
       initialState === 'degraded' ||
@@ -567,18 +575,18 @@ export class FileLogWriter {
 
   /** 导出期间暂停刷盘：队列继续积压但不写文件，恢复后再排空。 */
   suspendFlush(): void {
-    this.suspended = true;
+    this.suspendCount += 1;
     this.cancelFlushTimer();
   }
 
   /** 恢复刷盘并立即排空积压队列。 */
   resumeFlush(): void {
-    this.suspended = false;
-    this.scheduleDrain();
+    if (this.suspendCount > 0) this.suspendCount -= 1;
+    if (this.suspendCount === 0) this.scheduleDrain();
   }
 
   private scheduleDrain(): void {
-    if (this.suspended) return;
+    if (this.suspendCount > 0) return;
     if (this.state !== 'ready' || this.retryTimer !== null || this.activeDrain) return;
     if (this.queue.length === 0) return;
 
@@ -606,6 +614,7 @@ export class FileLogWriter {
   }
 
   private drain(): Promise<void> {
+    if (this.suspendCount > 0) return Promise.resolve();
     if (this.activeDrain) return this.activeDrain;
 
     const tracked = this.runDrain().finally(() => {

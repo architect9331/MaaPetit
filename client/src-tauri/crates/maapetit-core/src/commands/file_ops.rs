@@ -31,7 +31,7 @@ const MAX_MANIFEST_TEXT_BYTES: usize = 64 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 190;
 
 /// 前端诊断快照最多写入的行数。
-const MAX_MANIFEST_SUMMARY_LINES: usize = 200;
+const MAX_MANIFEST_SUMMARY_LINES: usize = 60;
 /// 清单单个字段的最大字符数（防止畸形输入污染清单格式）。
 const MAX_MANIFEST_FIELD_CHARS: usize = 512;
 /// EOCD 记录（zip 末尾）固定大小。
@@ -232,6 +232,8 @@ fn sort_newest_first(entries: &mut [Candidate]) {
 
 enum AddOutcome {
     Added,
+    /// 条目数已达上限，按预算省略处理。
+    Capped,
     /// 放不下；日志会带上压缩后大小，供估算可保留的结尾长度。
     TooLarge {
         compressed: u64,
@@ -283,6 +285,9 @@ impl<W: Write + Seek> BudgetedZip<W> {
         if events.len() > 22_000_000 || description.len() > MANIFEST_RESERVE_BYTES as usize {
             return Err("Diagnostic report exceeds export budget".into());
         }
+        if self.entry_digests.len() >= MAX_ARCHIVE_ENTRIES {
+            return Ok(());
+        }
         for (name, data) in [
             ("debug-island/events.jsonl", events),
             ("debug-island/README.txt", description.as_bytes()),
@@ -305,6 +310,11 @@ impl<W: Write + Seek> BudgetedZip<W> {
             .saturating_add(self.finish_reserve)
     }
 
+    /// 已写入归档的条目名（供锚点核对使用，避免外部代码直接摸 entry_digests）。
+    fn entry_names(&self) -> Vec<String> {
+        self.entry_digests.iter().map(|(name, _)| name.clone()).collect()
+    }
+
     fn entry_overhead(archive_name: &str) -> u64 {
         ZIP_LOCAL_HEADER_OVERHEAD + ZIP_CENTRAL_DIR_FIXED_BYTES + 2 * archive_name.len() as u64
     }
@@ -324,6 +334,9 @@ impl<W: Write + Seek> BudgetedZip<W> {
     }
 
     fn try_add(&mut self, entry: &ExportEntry, limit: u64) -> AddOutcome {
+        if self.entry_digests.len() >= MAX_ARCHIVE_ENTRIES {
+            return AddOutcome::Capped;
+        }
         let available = self.available(&entry.archive_name, limit);
         let path = &entry.source_path;
         let mut options = self.options;
@@ -366,6 +379,7 @@ impl<W: Write + Seek> BudgetedZip<W> {
         }
         match self.try_add(entry, limit) {
             AddOutcome::Added => LogFit::Whole,
+            AddOutcome::Capped => LogFit::Omitted,
             AddOutcome::Failed => LogFit::Unreadable,
             AddOutcome::TooLarge { compressed } => {
                 match self.add_log_tail(entry, compressed, limit) {
@@ -1394,11 +1408,7 @@ fn prepare_export_logs_blocking(
         .as_ref()
         .and_then(|c| c.content_anchors.as_deref())
         .unwrap_or(&[]);
-    let entry_names: Vec<String> = archive
-        .entry_digests
-        .iter()
-        .map(|(name, _)| name.clone())
-        .collect();
+    let entry_names = archive.entry_names();
     let content_anchors = attestation::evaluate_content_anchors(
         &entry_names,
         &privacy.raw_source_map,
@@ -1519,6 +1529,13 @@ fn build_export_manifest(
         environment.quit_after_run,
     );
 
+    if let Some(report) = integrity {
+        text.push_str(&crate::integrity::format_manifest_section(report));
+    }
+    if !content_anchors.is_empty() {
+        text.push_str(&attestation::format_content_anchors_section(content_anchors));
+    }
+
     if let Some(context) = client_context {
         text.push_str("\n[Client context]\n");
         let resolved_run_id = context
@@ -1556,13 +1573,6 @@ fn build_export_manifest(
                 }
             }
         }
-    }
-
-    if let Some(report) = integrity {
-        text.push_str(&crate::integrity::format_manifest_section(report));
-    }
-    if !content_anchors.is_empty() {
-        text.push_str(&attestation::format_content_anchors_section(content_anchors));
     }
 
     let _ = write!(
@@ -1618,6 +1628,7 @@ mod export_manifest_tests {
                 "clientVersion: 0.2.2".to_string(),
                 "os: windows".to_string(),
             ]),
+            instance_id: Some("instance-test-01".to_string()),
             run_id: Some("run-test-01".to_string()),
             task_id: Some("task-42".to_string()),
             content_anchors: None,

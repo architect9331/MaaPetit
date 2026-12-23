@@ -37,16 +37,15 @@ export async function exportDiagnosticLogs() {
   // MaaFW 的数字 task id，任务名是日志与遥测里唯一能检索到的稳定标识。
   const instanceId = activeInstanceId ?? undefined;
   const taskId = activeTask?.taskName;
-  // 先刷盘，保证导出包包含本次会话最新的前端日志。
+  // 先刷盘，再立刻冻结写入：后续任何 await 期间都不允许日志继续落盘。
   await flushFileLogs(1500);
+  suspendFileLogs();
   const anchor = getFileLogContentAnchor();
   const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
     instanceId,
     taskId,
     contentAnchors: anchor ? [anchor] : undefined,
   });
-  // 冻结前端日志写入：导出期间不再追加，锚点的"长度必须相等"判定才成立。
-  suspendFileLogs();
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const zipPath = await invoke<string>('export_logs', {

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 pub use diagnostic_images::{sanitize_png, uid_cover_bounds, uid_mask_bounds};
 pub use telemetry::{
+    current_run_id,
     begin_posting, capture_library_load_failure, init_at_startup, on_app_exit, on_node_event,
     on_run_cancelled, on_run_failed, on_run_finished, on_run_start, on_run_start_failed,
     on_task_finished, on_task_start, set_integrity_tags, telemetry_init, telemetry_set_enabled,

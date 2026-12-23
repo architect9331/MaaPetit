@@ -60,6 +60,7 @@ static MACHINE_ID: OnceLock<String> = OnceLock::new();
 static INTEGRITY_TAGS: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// 进行中的运行遥测状态，按 instance_id 索引。
 static RUNS: Mutex<BTreeMap<String, RunState>> = Mutex::new(BTreeMap::new());
+static LAST_RUN_IDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// 每次有运行或任务开始时递增。失败截图补采只允许在创建快照的 epoch
 /// 内发布结果，因此后续任务无法污染前一个任务的证据。
 static EVIDENCE_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -873,12 +874,24 @@ pub fn on_run_start(instance_id: &str, task_names: &[String], controller: Option
             },
         );
     }
+    if let Ok(mut last) = LAST_RUN_IDS.lock() {
+        last.insert(instance_id.to_string(), run_id.clone());
+    }
     log::info!("[telemetry] run started run_id={run_id} instance_id={instance_id}");
 }
 
 /// 当前实例整批运行的遥测关联 ID（写入 GlitchTip 的 run.id），供导出清单对账使用。
 pub fn current_run_id(instance_id: &str) -> Option<String> {
-    RUNS.lock().ok()?.get(instance_id).map(|run| run.run_id.clone())
+    if let Ok(runs) = RUNS.lock() {
+        if let Some(run) = runs.get(instance_id) {
+            return Some(run.run_id.clone());
+        }
+    }
+    // Runs are removed on finish, but exporting after a failure is the common case.
+    LAST_RUN_IDS
+        .lock()
+        .ok()
+        .and_then(|last| last.get(instance_id).cloned())
 }
 
 /// 提交任务期间的元数据登记句柄，持有遥测状态锁。

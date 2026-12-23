@@ -319,7 +319,7 @@ mod tests {
             "normal 404",
             "action_failed",
             "beta",
-            " after",
+            "\u{FFFD} after",
             "Invalid or unreadable: 1",
         ] {
             assert!(all.contains(expected), "{expected}");
