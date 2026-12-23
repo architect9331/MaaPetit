@@ -301,8 +301,10 @@ export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder):
       return order === 'planetsAsc' ? delta : -delta;
     }
     if (order === 'priceAsc' || order === 'priceDesc') {
-      const delta = (getItemDisplayPrice(a) ?? 0) - (getItemDisplayPrice(b) ?? 0);
-      return order === 'priceAsc' ? delta : -delta;
+      const left = getItemDisplayPrice(a);
+      const right = getItemDisplayPrice(b);
+      if (left === null || right === null) return Number(left === null) - Number(right === null);
+      return order === 'priceAsc' ? left - right : right - left;
     }
     if (order === 'likes' || order === 'likesAsc') {
       const delta = getItemLikes(a) - getItemLikes(b);

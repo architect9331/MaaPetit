@@ -2,9 +2,9 @@ import type { AggregatorItem, ShopSellerPage } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { aggregatorFetch } from '@/services/aggregatorService';
 import { isActiveShoppingListing } from '@/aggregator/aggregatorItemSubscriptions';
-import { expandLocalizedMarketSearch } from './aggregatorLocale';
+import { expandLocalizedMarketSearch, marketItemName, resolvePrimaryChineseSearch } from './aggregatorLocale';
 import { getItemStarCode, isGametaSource } from './aggregatorUtils';
-import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES, responseBelongsToWindow } from './useAggregatorFeed';
+import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES, responseBelongsToWindow } from '@/market/listingPages';
 
 export function appendSellers(previous: AggregatorItem[], rows: AggregatorItem[], name: string) {
   const seen = new Set(previous.map(getItemStarCode));
@@ -50,11 +50,17 @@ export async function fetchSellers(
     return { rows: page.codes, nextOffset: page.codes.length && next < page.total ? next : null };
   }
 
+  let windowKey: string | undefined;
   const query = async (search: string) => {
     const response = await fetchAggregatedPages(
       { endpoint: 'shop_items', source, search }, false, cancelled, LOCAL_SEARCH_MAX_PAGES, true,
     );
-    return response?.data.items ?? [];
+    if (cancelled()) return [];
+    if (!response || (windowKey !== undefined && response.windowKey !== windowKey)) {
+      throw Object.assign(new Error('Shop window changed'), { code: 'WINDOW_RESET' });
+    }
+    windowKey = response.windowKey;
+    return response.data.items ?? [];
   };
   const byId = async (id: string) => (await query('#' + id))
     .filter(row => String(row.id).startsWith('glenn-' + id + '-'));
@@ -63,8 +69,20 @@ export async function fetchSellers(
 
   // Shopping list entries only carry a name. GameTA text search caps each product at 30.
   const external = isGametaSource(source);
-  const rows = await query(external ? expandLocalizedMarketSearch(name, language) : name);
-  const matches = rows.filter(row => isActiveShoppingListing(name, row));
-  const exactId = external && matches.length >= 30 && String(matches[0].id).match(/^glenn-(\d+)-/)?.[1];
-  return { rows: exactId ? await byId(exactId) : matches, nextOffset: null };
+  const resolveCanonical = (token: string) => resolvePrimaryChineseSearch(token, language);
+  const rows = await query(external ? expandLocalizedMarketSearch(name, language) : resolveCanonical(name) ?? name);
+  const options = { resolveCanonical, formatName: (value: string) => marketItemName(value, language) };
+  const matches = rows.filter(row => isActiveShoppingListing(name, row, options));
+  if (!external || matches.length < 30) return { rows: matches, nextOffset: null };
+
+  const groups = new Map<string | undefined, AggregatorItem[]>();
+  for (const row of matches) {
+    const product = String(row.id).match(/^glenn-(\d+)-/)?.[1];
+    const group = groups.get(product);
+    if (group) group.push(row);
+    else groups.set(product, [row]);
+  }
+  const complete = await Promise.all(Array.from(groups, ([product, group]) =>
+    product && group.length >= 30 ? byId(product) : group));
+  return { rows: complete.flat(), nextOffset: null };
 }

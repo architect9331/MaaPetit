@@ -501,7 +501,7 @@ export default {
     "shoppingList": "購物清單",
     "shoppingCount": "共 {{count}} 件",
     "shoppingLimit": "購物清單最多可加入 {{count}} 種物品。",
-    "shoppingEmpty": "點選格林商店中的購物車，將物品加入清單。",
+    "shoppingEmpty": "點選格連商店中的購物車，將物品加入清單。",
     "addShoppingItem": "加入購物清單",
     "removeShoppingItem": "從購物清單移除",
     "draftRestored": "已還原此裝置儲存的草稿。",
