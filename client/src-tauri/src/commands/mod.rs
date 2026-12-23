@@ -20,6 +20,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
     tauri::generate_handler![
         #[cfg(windows)]
         crate::resize::set_main_canvas,
+        core_bridge::get_bugu_tunes_songs,
         core_bridge::aggregator_fetch,
         core_bridge::aggregator_mutate,
         core_bridge::aggregator_prepare,

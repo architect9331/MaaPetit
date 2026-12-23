@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Gamepad2,
+  Music2,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
@@ -28,7 +30,8 @@ interface SidebarNavItem {
   page: PageView;
   labelKey: string;
   fallback: string;
-  iconSrc: string;
+  iconSrc?: string;
+  icon?: LucideIcon;
   desktopOnly?: boolean;
 }
 
@@ -69,6 +72,12 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     iconSrc: GAME_ICONS.album,
     desktopOnly: true,
   },
+  {
+    page: 'music',
+    labelKey: 'music.navTitle',
+    fallback: '自动音乐',
+    icon: Music2,
+  },
   { page: 'tileArt', labelKey: 'tileArt.title', fallback: '拼豆设计', iconSrc: GAME_ICONS.tileArt },
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
@@ -80,6 +89,7 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
  * edge slides past it and the collapse transition never makes the icons jump.
  */
 const RAIL_ROW = 'mp-nav-row';
+const RAIL_ROW_MUSIC = 'mp-nav-row mp-nav-row-music';
 const RAIL_ICON = 'w-[18px] h-[18px] shrink-0';
 const RAIL_GLYPH = 'w-[17px] h-[17px] shrink-0';
 const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
@@ -199,6 +209,8 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   const renderNavItem = (item: SidebarNavItem) => {
     const active = currentPage === item.page;
     const label = t(item.labelKey, item.fallback);
+    const wrapsLabel = item.page === 'music';
+    const parenIndex = wrapsLabel ? label.search(/[（(]/) : -1;
     const assist = item.page === 'assist';
     const description = assist
       ? [label, t(assistEnabled ? 'redesign.status.on' : 'redesign.status.off'), dialogueHotkey].join(' · ')
@@ -213,20 +225,39 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           aria-label={assist ? description : undefined}
           className={clsx(
             'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-            RAIL_ROW,
+            wrapsLabel ? RAIL_ROW_MUSIC : RAIL_ROW,
             assist && 'relative',
             active
               ? 'text-accent font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
-          <img
-            src={item.iconSrc}
-            alt=""
-            aria-hidden="true"
-            className={clsx(RAIL_ICON, 'object-contain select-none')}
-          />
-          <span className={RAIL_LABEL}>{label}</span>
+          {item.iconSrc ? (
+            <img
+              src={item.iconSrc}
+              alt=""
+              aria-hidden="true"
+              className={clsx(RAIL_ICON, 'object-contain select-none')}
+            />
+          ) : item.icon ? (
+            <item.icon
+              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : null}
+          {wrapsLabel ? (
+            <span className="mp-nav-fade flex-1 min-w-0 whitespace-normal break-words leading-[1.22]">
+              {parenIndex > 0 ? (
+                <>
+                  <span className="block">{label.slice(0, parenIndex).trimEnd()}</span>
+                  <span className="block">{label.slice(parenIndex)}</span>
+                </>
+              ) : label}
+            </span>
+          ) : (
+            <span className={RAIL_LABEL}>{label}</span>
+          )}
           {assist && assistEnabled && collapsed && (
             <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
           )}

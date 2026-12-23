@@ -73,12 +73,7 @@
     },
     {
       "identifier": "fs:allow-stat",
-      "allow": [
-        { "path": "**/*.[pP][nN][gG]" },
-        { "path": "**/*.[jJ][pP][gG]" },
-        { "path": "**/*.[jJ][pP][eE][gG]" },
-        { "path": "**/*.[wW][eE][bB][pP]" }
-      ]
+      "allow": [{ "path": "**/*" }]
     },
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
