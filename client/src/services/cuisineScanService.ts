@@ -197,7 +197,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
           await showCurrentAccount();
         }
         const message = i18n.t(scan.done);
-        useCuisineScan.setState({ message });
+        useCuisineScan.setState({ message: kind === 'foodScan' ? '' : message });
         notifyToast('success', message);
       },
       onError: (message, aborted) => {

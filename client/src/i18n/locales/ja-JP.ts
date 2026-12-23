@@ -3451,6 +3451,14 @@ export default {
 
   // 料理レシピワークベンチ
   dishShop: {
+    rescan: "再スキャン",
+    efficiency: "効率",
+    keep: "残す ≥",
+    onlySale: "売却分のみ",
+    noSale: "売却する料理はありません",
+    restore: "自動計算に戻す",
+    lowest: "最低効率",
+    manual: "手動調整",
     windows: "料理のスキャンには Windows デスクトップ版をご利用ください。",
     tab: "料理の整理",
     scan: "料理をスキャン",

@@ -1,0 +1,220 @@
+import { Fragment, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ArrowDown, ArrowUp, ChevronRight, LockKeyhole, RotateCcw } from 'lucide-react';
+import { useCuisineScan } from '@/services/cuisineScanService';
+import { dishRows, editDishLevels, type DishLevel, type planDishes } from '@/utils/dishPlan';
+import { cuisineById } from '@/utils/handbookCooking';
+import { getRecipeName } from '@/utils/cuisineRecipes';
+import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+
+const columns = ['name', 'energy', 'price', 'ratio', 'sale', 'coins'] as const;
+type Column = typeof columns[number];
+type Plan = ReturnType<typeof planDishes>;
+
+function range(low: number, high: number, threshold?: number) {
+  const format = (n: number) => {
+    if (threshold === undefined) return String(n);
+    // Never round a sale up to the displayed cutoff.
+    const rounded = n.toFixed(2);
+    if ((Number(rounded) >= threshold) === (n >= threshold)) return rounded;
+    const precise = n.toFixed(3);
+    return (Number(precise) >= threshold) === (n >= threshold) ? precise : String(n);
+  };
+  const start = format(low);
+  const end = format(high);
+  return start === end ? start : start + ' – ' + end;
+}
+
+// Use a shared log scale so inexpensive dishes do not crowd out the cutoff.
+function position(ratio: number, max: number) {
+  return 5 + 110 * Math.log1p(ratio) / Math.log1p(max);
+}
+
+function RatioScale({ max, threshold }: { max: number; threshold?: number }) {
+  const cutoff = threshold !== undefined && threshold <= max ? position(threshold, max) : undefined;
+  const ticks = [0, 1, 2, 5, 10, 20, 50].filter(tick => tick <= max &&
+    (cutoff === undefined || Math.abs(position(tick, max) - cutoff) > 20));
+  return (
+    <svg aria-hidden width="120" height="20" className="mr-auto shrink-0 overflow-visible text-xs" textAnchor="middle">
+      {ticks.map(tick => <text key={tick} x={position(tick, max)} y="14" fill="currentColor">{tick}</text>)}
+      {cutoff !== undefined && (
+        <text x={cutoff} y="14" className="fill-accent font-semibold">
+          {String(threshold).length <= 4 ? threshold : '▾'}
+        </text>
+      )}
+    </svg>
+  );
+}
+
+function Distribution({ levels, threshold, max }: {
+  levels: DishLevel[]; threshold?: number; max: number;
+}) {
+  const x = (ratio: number) => position(ratio, max);
+  return (
+    <svg aria-hidden width="120" height="24" className="shrink-0 overflow-visible">
+      <path d="M5 12H115" className="stroke-border" />
+      {threshold !== undefined && threshold <= max && (
+        <line x1={x(threshold)} x2={x(threshold)} y1="-10" y2="34"
+          className="stroke-text-muted" strokeDasharray="2 3" />
+      )}
+      {levels.map(level => (
+        <circle key={level.price} cx={x(level.ratio)} cy="12" r={Math.min(5, 2 + Math.log2(level.owned) / 2)}
+          className={threshold === undefined ? 'fill-accent' :
+            level.ratio < threshold ? 'fill-warning' : 'fill-success'} />
+      ))}
+    </svg>
+  );
+}
+
+function Quantity({ levels, name, disabled, lock }: {
+  levels: DishLevel[]; name: string; disabled: boolean; lock?: string;
+}) {
+  const { t } = useTranslation();
+  const edits = useCuisineScan(state => state.draft.edits);
+  const editPlan = useCuisineScan(state => state.editPlan);
+  const [empty, setEmpty] = useState(false);
+  const level = levels[0];
+  const manual = levels.some(l => l.parts.some(part => edits.has(part.key)));
+  const sold = levels.reduce((sum, l) => sum + l.sell, 0);
+  const owned = levels.reduce((sum, l) => sum + l.owned, 0);
+  const change = (n?: number) => editPlan({ edits: editDishLevels(edits, levels, n) });
+  return (
+    <div className="inline-flex items-center justify-end gap-1">
+      {manual && <button type="button" disabled={disabled} aria-label={t('dishShop.restore')}
+        data-mp-tooltip={t('dishShop.restore')} className="grid size-6 place-items-center rounded text-accent hover:bg-bg-hover"
+        onClick={e => { e.stopPropagation(); change(); }}>
+        <RotateCcw size={14} />
+      </button>}
+      {lock ? <span tabIndex={0} aria-label={lock} data-mp-tooltip={lock}><LockKeyhole size={14} /></span>
+        : levels.length === 1 ? (
+          <input type="number" min="0" max={owned} step="1" disabled={disabled}
+            aria-label={[name, level.price, t('dishShop.sale')].join(' ')}
+            data-mp-tooltip={manual ? t('dishShop.manual') : undefined}
+            className={'dish-quantity w-14 rounded-md text-right font-semibold ' +
+              (level.sell || manual ? 'text-accent' : 'text-text-muted')}
+            value={empty ? '' : level.sell} onFocus={e => e.currentTarget.select()}
+            onBlur={() => setEmpty(false)} onChange={e => {
+              const raw = e.target.value;
+              setEmpty(raw === '');
+              change(raw === '' ? undefined : Math.min(owned, Math.max(0, Math.floor(Number(raw)))));
+            }} />
+        ) : <span className={sold ? 'pr-1 font-semibold text-accent' : 'pr-1 text-text-muted'}>{sold || '—'}</span>}
+      <span className="text-text-muted">/</span>
+      <span className="min-w-7 text-right">{owned}</span>
+    </div>
+  );
+}
+
+export function DishTable({ plan, threshold, onlySale, protectedSlots, disabled }: {
+  plan: Plan; threshold?: number; onlySale: boolean; protectedSlots: ReadonlySet<number>; disabled: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const { buff, perfect } = useCuisineScan(state => state.draft);
+  const [editingOrder, setEditingOrder] = useState<Map<string, number> | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: 'coins', ascending: false });
+  const rows = useMemo(() => dishRows(plan.groups).map(row => {
+    const recipe = cuisineById.get(row.dish.name);
+    const name = recipe ? getRecipeName(recipe) : row.dish.name;
+    const first = row.levels[0];
+    const last = row.levels[row.levels.length - 1];
+    return { ...row, name, first, last, energy: row.dish.stamina, price: first.price, ratio: last.ratio, sale: row.sell };
+  }), [plan.groups, i18n.language]);
+  const max = plan.groups[0]?.ratio ?? 1;
+  const { column, ascending } = sort;
+  // Keep the active editor in place even when its count reaches zero.
+  const visible = editingOrder
+    ? rows.filter(row => editingOrder.has(row.key)).sort((a, b) => editingOrder.get(a.key)! - editingOrder.get(b.key)!)
+    : rows.filter(row => !onlySale || row.sell).sort((a, b) => {
+      const diff = column === 'name' ? a.name.localeCompare(b.name, i18n.language) : a[column] - b[column];
+      return (ascending ? diff : -diff) || b.owned - a.owned;
+    });
+  return (
+    <div className="min-h-36 overflow-auto rounded-lg bg-bg-elevated/35">
+      <table className="mp-table mp-table-compact whitespace-nowrap tabular-nums">
+        <thead className="sticky top-0 z-10 bg-bg-secondary"><tr>
+          {columns.map(key => (
+            <th key={key} className={key === 'name' ? '' : 'r'}
+              aria-sort={key === column ? ascending ? 'ascending' : 'descending' : undefined}>
+              <button type="button" className={'inline-flex w-full items-center gap-1 hover:text-text-primary ' +
+                (key === 'name' ? '' : 'justify-end')}
+                data-mp-tooltip={key === 'ratio' ? t('dishShop.lowest') : undefined}
+                onClick={() => setSort({ column: key, ascending: key === column ? !ascending : key === 'name' })}>
+                {key === 'ratio' && <RatioScale max={max} threshold={threshold} />}
+                {key === column && (ascending ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
+                {t('dishShop.' + key)}{key === 'sale' && ' / ' + t('dishShop.owned')}
+              </button>
+            </th>
+          ))}
+        </tr></thead>
+        <tbody onFocus={event => {
+          if (event.target instanceof HTMLInputElement && !editingOrder) {
+            setEditingOrder(new Map(visible.map((row, index) => [row.key, index])));
+          }
+        }} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setEditingOrder(null);
+        }}>
+          {!visible.length && <tr><td colSpan={columns.length} className="text-center">{t('dishShop.noSale')}</td></tr>}
+          {visible.map(({ key, dish, name, first, last, levels, coins }) => {
+            const open = expanded === key;
+            const multiple = levels.length > 1;
+            const lock = protectedSlots.has(dish.slot)
+              ? [buff && dish.buff && t('dishShop.buffKeep'), perfect && dish.perfect && t('dishShop.perfectKeep')].filter(Boolean).join(', ')
+              : undefined;
+            const toggle = () => setExpanded(open ? null : key);
+            const descending = open ? levels.slice().reverse() : [];
+            const peak = open ? Math.max(...levels.map(l => l.owned)) : 0;
+            return (
+              <Fragment key={key}>
+                <tr className={open ? 'mp-tr-selected cursor-pointer' : multiple ? 'cursor-pointer' : ''}
+                  onClick={multiple ? toggle : undefined}>
+                  <td>
+                    <div className="flex items-center gap-2 font-medium">
+                      {multiple ? <button type="button" aria-expanded={open} aria-label={name}
+                        className="grid size-6 place-items-center" onClick={e => { e.stopPropagation(); toggle(); }}>
+                        <ChevronRight size={16} className={open ? 'rotate-90' : ''} />
+                      </button> : <span className="w-6" />}
+                      <HandbookItemIcon name={dish.name} size={32} className="!bg-transparent !p-0" />
+                      <span className="min-w-28 max-w-64 whitespace-normal">{name}</span>
+                      {dish.perfect && <span className="mp-pill mp-pill-neutral">{t('dishShop.perfect')}</span>}
+                      {dish.buff && <span className="mp-pill mp-accent-tint">{t('dishShop.buff')}</span>}
+                    </div>
+                  </td>
+                  <td className="r">{dish.stamina}</td>
+                  <td className="r">{range(first.price, last.price)}</td>
+                  <td className="r">
+                    <div className="flex items-center justify-between gap-3">
+                      <Distribution levels={levels} threshold={threshold} max={max} />
+                      {range(last.ratio, first.ratio, threshold ?? 0)}
+                    </div>
+                  </td>
+                  <td className="r"><Quantity {...{ levels, name, disabled, lock }} /></td>
+                  <td className="r font-semibold">{coins ? coins.toLocaleString() : '—'}</td>
+                </tr>
+                {descending.map((level, index) => {
+                  const boundary = threshold !== undefined && index > 0 &&
+                    descending[index - 1].ratio < threshold && level.ratio >= threshold;
+                  return (
+                    <tr key={level.price} className={'bg-bg-secondary/50 text-xs' + (boundary ? ' border-t-2 border-warning' : '')}>
+                      <td colSpan={2}>
+                        <div className="ml-9 flex items-center gap-3">
+                          <span className="w-20 text-right text-text-secondary">{t('dishShop.owned')} {level.owned}</span>
+                          <span className="flex-1"><span className="block h-1.5 rounded-full bg-accent/50"
+                            style={{ width: (level.owned / peak * 100) + '%' }} /></span>
+                        </div>
+                      </td>
+                      <td className="r">{level.price}</td>
+                      <td className="r">{range(level.ratio, level.ratio, threshold ?? 0)}</td>
+                      <td className="r"><Quantity levels={[level]} {...{ name, disabled, lock }} /></td>
+                      <td className="r">{level.sell ? (level.sell * level.price).toLocaleString() : '—'}</td>
+                    </tr>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

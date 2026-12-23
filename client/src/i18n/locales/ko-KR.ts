@@ -3439,6 +3439,14 @@ export default {
 
   // 요리 레시피 워크벤치
   dishShop: {
+    rescan: "다시 스캔",
+    efficiency: "효율",
+    keep: "보관 ≥",
+    onlySale: "판매 대상만",
+    noSale: "판매할 요리가 없습니다",
+    restore: "자동 계산 복원",
+    lowest: "최저 효율",
+    manual: "수동 조정",
     windows: "Windows 데스크톱 앱에서 요리를 스캔하세요.",
     tab: "요리 정리",
     scan: "요리 스캔",

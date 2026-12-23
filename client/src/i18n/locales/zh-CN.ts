@@ -3422,6 +3422,14 @@ export default {
 
   // 料理食谱工作台
   dishShop: {
+    rescan: "重新扫描",
+    efficiency: "按性价比",
+    keep: "保留 ≥",
+    onlySale: "仅看待售",
+    noSale: "没有待售料理",
+    restore: "恢复自动计算",
+    lowest: "最低性价比",
+    manual: "手动调整",
     windows: "请在 Windows 桌面客户端扫描料理。",
     tab: "料理处置",
     scan: "扫描料理",

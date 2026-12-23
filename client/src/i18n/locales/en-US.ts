@@ -3483,6 +3483,14 @@ export default {
 
   // Cooking Recipe Workbench
   dishShop: {
+    rescan: "Rescan",
+    efficiency: "Efficiency",
+    keep: "Keep ≥",
+    onlySale: "To sell only",
+    noSale: "No dishes to sell",
+    restore: "Restore automatic quantity",
+    lowest: "Lowest efficiency",
+    manual: "Manual quantity",
     windows: "Scan dishes in the Windows desktop app.",
     tab: "Dish sales",
     scan: "Scan dishes",

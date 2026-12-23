@@ -3399,6 +3399,14 @@ export default {
 
   // Cooking Recipe Workbench
   dishShop: {
+    rescan: "Quét lại",
+    efficiency: "Hiệu suất",
+    keep: "Giữ ≥",
+    onlySale: "Chỉ món bán",
+    noSale: "Không có món cần bán",
+    restore: "Khôi phục tính tự động",
+    lowest: "Hiệu suất thấp nhất",
+    manual: "Chỉnh thủ công",
     windows: "Hãy quét món ăn trong ứng dụng máy tính Windows.",
     tab: "Bán món ăn",
     scan: "Quét món",

@@ -3409,6 +3409,14 @@ export default {
 
   // 料理食譜工作台
   dishShop: {
+    rescan: "重新掃描",
+    efficiency: "依性價比",
+    keep: "保留 ≥",
+    onlySale: "僅看待售",
+    noSale: "沒有待售料理",
+    restore: "恢復自動計算",
+    lowest: "最低性價比",
+    manual: "手動調整",
     windows: "請在 Windows 桌面用戶端掃描料理。",
     tab: "料理處置",
     scan: "掃描料理",
