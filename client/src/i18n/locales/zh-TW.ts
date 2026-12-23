@@ -3439,7 +3439,7 @@ export default {
     owned: "持有",
     sale: "出售",
     buffKeep: "保留增益料理",
-    perfectKeep: "保留完美料理",
+    miracleKeep: "保留奇蹟盛宴",
     skipped: "跳過 {{count}} 格非料理或未辨識物品",
     reset: "重設手動調整",
     shortage: "儲備不足",

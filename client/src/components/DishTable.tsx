@@ -105,11 +105,10 @@ function Quantity({ levels, name, disabled, lock }: {
   );
 }
 
-export function DishTable({ plan, threshold, onlySale, protectedSlots, disabled }: {
-  plan: Plan; threshold?: number; onlySale: boolean; protectedSlots: ReadonlySet<number>; disabled: boolean;
+export function DishTable({ plan, threshold, onlySale, protection, disabled }: {
+  plan: Plan; threshold?: number; onlySale: boolean; protection: ReadonlyMap<number, string>; disabled: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const { buff, perfect } = useCuisineScan(state => state.draft);
   const [editingOrder, setEditingOrder] = useState<Map<string, number> | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: 'coins', ascending: false });
@@ -158,9 +157,7 @@ export function DishTable({ plan, threshold, onlySale, protectedSlots, disabled 
           {visible.map(({ key, dish, name, first, last, levels, coins }) => {
             const open = expanded === key;
             const multiple = levels.length > 1;
-            const lock = protectedSlots.has(dish.slot)
-              ? [buff && dish.buff && t('dishShop.buffKeep'), perfect && dish.perfect && t('dishShop.perfectKeep')].filter(Boolean).join(', ')
-              : undefined;
+            const lock = protection.get(dish.slot);
             const toggle = () => setExpanded(open ? null : key);
             const descending = open ? levels.slice().reverse() : [];
             const peak = open ? Math.max(...levels.map(l => l.owned)) : 0;

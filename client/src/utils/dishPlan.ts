@@ -35,7 +35,7 @@ export function parseDishScan(raw: string, token: string): DishScan {
 
 export type Policy = { mode: 'ratio' | 'reserve'; value: number };
 
-export function planDishes(dishes: DishStack[], policy: Policy, protectedSlots: ReadonlySet<number>,
+export function planDishes(dishes: DishStack[], policy: Policy, protectedSlots: Pick<ReadonlySet<number>, 'has'>,
                            overrides: ReadonlyMap<string, number>) {
   const groups = dishes.flatMap(dish => {
     const prices = new Map<number, number[]>();

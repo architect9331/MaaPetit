@@ -3513,7 +3513,7 @@ export default {
     owned: "Owned",
     sale: "Sell",
     buffKeep: "Keep buffs",
-    perfectKeep: "Keep perfect dishes",
+    miracleKeep: "Keep Miracle Feast",
     skipped: "Skipped {{count}} non-dish or unreadable slots",
     reset: "Reset edits",
     shortage: "Below target",

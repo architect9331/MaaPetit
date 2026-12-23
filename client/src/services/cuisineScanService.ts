@@ -30,7 +30,7 @@ interface DishDraft {
   mode: Policy['mode'];
   values: Record<Policy['mode'], string>;
   buff: boolean;
-  perfect: boolean;
+  miracle: boolean;
   edits: ReadonlyMap<string, number>;
 }
 
@@ -48,7 +48,7 @@ interface CuisineScanState {
 }
 
 export const useCuisineScan = create<CuisineScanState>((set) => ({
-  draft: { mode: 'ratio', values: { ratio: '2', reserve: '5000' }, buff: false, perfect: false, edits: new Map() },
+  draft: { mode: 'ratio', values: { ratio: '2', reserve: '5000' }, buff: false, miracle: false, edits: new Map() },
   editPlan: patch => set(state => {
     if (state.active) return state;
     return {

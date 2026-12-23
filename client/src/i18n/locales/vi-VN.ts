@@ -3429,7 +3429,7 @@ export default {
     owned: "Có",
     sale: "Bán",
     buffKeep: "Giữ món có hiệu ứng",
-    perfectKeep: "Giữ món hoàn hảo",
+    miracleKeep: "Giữ Đại Tiệc Kỳ Tích",
     skipped: "Bỏ qua {{count}} ô không phải món hoặc chưa nhận dạng",
     reset: "Đặt lại",
     shortage: "Chưa đủ",

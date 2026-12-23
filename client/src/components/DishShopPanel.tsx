@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
+import { cuisineById } from '@/utils/handbookCooking';
 import { DishTable } from './DishTable';
 import { SwitchTrack } from './ui/SwitchTrack';
 import { Segmented } from './ui/Segmented';
@@ -43,14 +44,21 @@ export function DishShopPanel() {
 function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; scan: React.ReactNode }) {
   const { t } = useTranslation();
   const [onlySale, setOnlySale] = useState(false);
-  const { draft: { mode, values, buff, perfect, edits }, editPlan } = useCuisineScan();
-  const protectedSlots = useMemo(() => new Set(food.dishes.filter(
-    d => (d.buff && buff) || (d.perfect && perfect),
-  ).map(d => d.slot)), [food, buff, perfect]);
+  const { draft: { mode, values, buff, miracle, edits }, editPlan } = useCuisineScan();
+  const protection = useMemo(() => {
+    const reasons = new Map<number, string>();
+    for (const dish of food.dishes) {
+      const labels = [];
+      if (buff && dish.buff) labels.push(t('dishShop.buffKeep'));
+      if (miracle && cuisineById.get(dish.name)?.category === 'miracle') labels.push(t('dishShop.miracleKeep'));
+      if (labels.length) reasons.set(dish.slot, labels.join(', '));
+    }
+    return reasons;
+  }, [food, buff, miracle, t]);
   const value = Number(values[mode]);
   const valid = values[mode] !== '' && Number.isFinite(value) && value >= 0;
-  const plan = useMemo(() => planDishes(food.dishes, { mode, value }, protectedSlots, edits),
-    [food, mode, value, protectedSlots, edits]);
+  const plan = useMemo(() => planDishes(food.dishes, { mode, value }, protection, edits),
+    [food, mode, value, protection, edits]);
   const short = mode === 'reserve' && plan.stamina < value;
   return (
     <>
@@ -67,7 +75,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             <Info size={15} className="text-text-muted" />
           </span>
         </div>
-        {([['buffKeep', 'buff', buff], ['perfectKeep', 'perfect', perfect]] as const).map(([key, field, on]) =>
+        {([['buffKeep', 'buff', buff], ['miracleKeep', 'miracle', miracle]] as const).map(([key, field, on]) =>
           <button key={key} type="button" role="switch" aria-checked={on}
             className="inline-flex items-center gap-2" disabled={disabled} onClick={() => editPlan({ [field]: !on })}>
             <SwitchTrack compact checked={on} /> {t('dishShop.' + key)}
@@ -104,7 +112,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
           </button>
         </div>
       </div>
-      <DishTable {...{ plan, onlySale, protectedSlots, disabled }}
+      <DishTable {...{ plan, onlySale, protection, disabled }}
         threshold={valid && mode === 'ratio' ? value : undefined} />
     </>
   );

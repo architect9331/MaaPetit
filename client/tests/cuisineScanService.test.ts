@@ -57,11 +57,11 @@ describe('cuisine scans from the workbench', () => {
     editPlan({ mode: 'ratio', buff: false, edits: new Map() });
     expect(useCuisineScan.getState().draft).toBe(submitted);
     useCuisineScan.setState({ active: null, kind: null, messageKind: 'foodSelect', message: 'selected' });
-    editPlan({ perfect: true });
+    editPlan({ miracle: true });
     expect(useCuisineScan.getState().message).toBe('');
     await scanDishes();
     expect(host.run).toHaveBeenCalledOnce();
-    expect(useCuisineScan.getState().draft).toEqual({ ...submitted, perfect: true, edits: new Map() });
+    expect(useCuisineScan.getState().draft).toEqual({ ...submitted, miracle: true, edits: new Map() });
   });
 
   it('keeps the plan after an aborted rescan and ignores incomplete progress', async () => {

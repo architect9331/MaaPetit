@@ -3469,7 +3469,7 @@ export default {
     owned: "보유",
     sale: "판매",
     buffKeep: "버프 요리 보관",
-    perfectKeep: "완벽한 요리 보관",
+    miracleKeep: "환상의 만찬 보관",
     skipped: "요리가 아니거나 미인식된 {{count}}칸 제외",
     reset: "수동 변경 초기화",
     shortage: "목표 미달",

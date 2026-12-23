@@ -3481,7 +3481,7 @@ export default {
     owned: "所持",
     sale: "売却",
     buffKeep: "バフ付きは残す",
-    perfectKeep: "完璧な料理は残す",
+    miracleKeep: "至高の宴は残す",
     skipped: "料理以外または未識別 {{count}} 枠を除外",
     reset: "手動変更をリセット",
     shortage: "目標未達",
