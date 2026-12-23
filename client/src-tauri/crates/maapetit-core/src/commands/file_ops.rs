@@ -1415,16 +1415,7 @@ fn prepare_export_logs_blocking(
         frontend_anchors,
     );
 
-    let manifest = build_export_manifest(
-        &now,
-        added,
-        &archive.truncated,
-        &omitted,
-        &environment,
-        client_context.as_ref(),
-        Some(&integrity),
-        &content_anchors,
-    );
+    let manifest = build_export_manifest(ManifestFields { now: &now, added, truncated: &archive.truncated, omitted: &omitted, environment: &environment, client_context: client_context.as_ref(), integrity: Some(&integrity), content_anchors: &content_anchors });
     let mut manifest = privacy.manifest(&manifest);
     manifest.push_str(&format!("UID-masked screenshots: {included_images}\n"));
     let bundle_digest = archive
@@ -1496,17 +1487,29 @@ fn collect_export_environment(project_name: Option<&str>) -> ExportEnvironment {
     }
 }
 
-fn build_export_manifest(
-    now: &chrono::DateTime<chrono::Local>,
+struct ManifestFields<'a> {
+    now: &'a chrono::DateTime<chrono::Local>,
     added: usize,
-    truncated: &[String],
-    omitted: &[ExportEntry],
-    environment: &ExportEnvironment,
-    client_context: Option<&ExportClientContext>,
-    integrity: Option<&crate::integrity::IntegrityReport>,
-    content_anchors: &[(String, &str)],
-) -> String {
+    truncated: &'a [String],
+    omitted: &'a [ExportEntry],
+    environment: &'a ExportEnvironment,
+    client_context: Option<&'a ExportClientContext>,
+    integrity: Option<&'a crate::integrity::IntegrityReport>,
+    content_anchors: &'a [(String, &'static str)],
+}
+
+fn build_export_manifest(fields: ManifestFields<'_>) -> String {
     use std::fmt::Write as _;
+    let ManifestFields {
+        now,
+        added,
+        truncated,
+        omitted,
+        environment,
+        client_context,
+        integrity,
+        content_anchors,
+    } = fields;
 
     let omitted_bytes: u64 = omitted
         .iter()
@@ -1637,16 +1640,7 @@ mod export_manifest_tests {
 
     #[test]
     fn manifest_puts_environment_and_client_context_before_file_lists() {
-        let text = build_export_manifest(
-            &sample_time(),
-            3,
-            &[],
-            &[],
-            &sample_environment(),
-            Some(&sample_context()),
-            None,
-            &[("client-main.log".to_string(), "ok")],
-        );
+        let text = build_export_manifest(ManifestFields { now: &sample_time(), added: 3, truncated: &[], omitted: &[], environment: &sample_environment(), client_context: Some(&sample_context()), integrity: None, content_anchors: &[("client-main.log".to_string(), "ok")] });
 
         assert!(text.contains("OS: windows Windows 11"));
         assert!(text.contains("Client: 2.7.1-maapetit.22"));
@@ -1664,16 +1658,7 @@ mod export_manifest_tests {
 
     #[test]
     fn manifest_stays_backward_compatible_without_client_context() {
-        let text = build_export_manifest(
-            &sample_time(),
-            1,
-            &[],
-            &[],
-            &sample_environment(),
-            None,
-            None,
-            &[],
-        );
+        let text = build_export_manifest(ManifestFields { now: &sample_time(), added: 1, truncated: &[], omitted: &[], environment: &sample_environment(), client_context: None, integrity: None, content_anchors: &[] });
 
         assert!(!text.contains("[Client context]"));
         assert!(text.contains("Included files: 1"));
@@ -1689,16 +1674,7 @@ mod export_manifest_tests {
             summary_lines: Some(vec!["line one\nline two".to_string(), long]),
             ..Default::default()
         };
-        let text = build_export_manifest(
-            &sample_time(),
-            1,
-            &[],
-            &[],
-            &sample_environment(),
-            Some(&context),
-            None,
-            &[],
-        );
+        let text = build_export_manifest(ManifestFields { now: &sample_time(), added: 1, truncated: &[], omitted: &[], environment: &sample_environment(), client_context: Some(&context), integrity: None, content_anchors: &[] });
 
         assert!(text.contains("Locale: zh-CN Included files: 999"));
         assert!(text.contains("line one line two"));
@@ -1720,9 +1696,7 @@ mod export_manifest_tests {
         })).unwrap();
         let context = ExportClientContext { client_version: Some("1.0.0".into()), ..Default::default() };
         let anchors = vec![("logs/0.log".to_string(), "ok")];
-        let text = build_export_manifest(
-            &sample_time(), 1, &[], &[], &sample_environment(), Some(&context), Some(&report), &anchors,
-        );
+        let text = build_export_manifest(ManifestFields { now: &sample_time(), added: 1, truncated: &[], omitted: &[], environment: &sample_environment(), client_context: Some(&context), integrity: Some(&report), content_anchors: &anchors });
         let integrity_pos = text.find("[Integrity]").expect("integrity section");
         let anchors_pos = text.find("[Content Anchors]").expect("anchors section");
         let client_pos = text.find("[Client context]").expect("client context");

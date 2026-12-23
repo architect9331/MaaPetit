@@ -53,7 +53,10 @@ fn desktop_zip_contains_only_reencoded_masked_frames() {
     image::imageops::replace(&mut desktop, &frame, 170, 90);
     desktop.save(root.join("debug/vision/private.png")).unwrap();
 
+    // Keep the export's attestation request off the production endpoint.
+    std::env::set_var("MAAPETIT_ATTEST_URL", "http://127.0.0.1:9/api/v1/attest");
     let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .unwrap();
     let zip = runtime
