@@ -1333,6 +1333,28 @@ def test_patrol_jump_prompt_rearms_only_after_consecutive_misses_and_cooldown():
         assert jump.throttle.can_jump(1.5)
 
 
+@pytest.mark.parametrize("at_dead_end", [True, False], ids=["dead-end", "lost-line"])
+def test_patrol_jump_after_corner_at_ledge(at_dead_end):
+    world = _jump_world()
+    patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda *_args: True)
+    patrol.jump = ilf._PatrolJump(world)
+    frame = world.capture()
+
+    def step(plan, now):
+        status, _ = patrol.step(
+            world, world, frame, plan, now=now, align_camera=True, loop_at_end=True,
+            has_fish_candidate=False, enable_sprint=False, jump_prompt=True,
+        )
+        return status
+
+    assert step(_corner_plan(10), 0.0) == "pivoted"
+    assert patrol.at_corner and patrol._corner_turn_deg is not None
+    assert step(LineContour2DPlan(found=False, at_dead_end=at_dead_end), 0.2) == "pivoted"
+    assert not patrol.at_corner and patrol._corner_turn_deg is None
+    assert step(LineContour2DPlan(found=False, at_dead_end=True), 0.4) == "jumped"
+    assert not world._active_key_codes
+
+
 def test_patrol_jump_prioritizes_fish_and_only_crosses_short_straight_gaps():
     world = _jump_world()
     patrol = ilf._ContinuousLinePatrol()

@@ -487,6 +487,12 @@ class _ContinuousLinePatrol:
         self._pivot_lock_ticks = 0
         self._pivot_cum_dx = 0
 
+    def _reset_corner_approach(self) -> None:
+        self.at_corner = False
+        self._corner_turn_deg = None
+        self._corner_last_tap = None
+        self._corner_slopes.clear()
+
     def _approach_corner(
         self,
         runtime: Runtime,
@@ -994,7 +1000,7 @@ class _ContinuousLinePatrol:
         self._last_seen_straight = False
         self.turn_hint_sign = self._turn_hint_ticks = 0
         self.last_bearing_deg = 0.0
-        self._corner_slopes.clear()
+        self._reset_corner_approach()
         self._corner_skip = False
         if jump.retried:
             runtime.log("沿白线前进时黄色跳跃提示持续显示，已补跳一次，等待提示消失。", detail=True)
@@ -1040,8 +1046,7 @@ class _ContinuousLinePatrol:
                 if self._jump_forward(runtime, adapter, frame, self.jump):
                     return ("jumped", 0.0)
         if plan.at_dead_end:
-            self._corner_last_tap = None
-            self._corner_slopes = []
+            self._reset_corner_approach()
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
@@ -1087,8 +1092,7 @@ class _ContinuousLinePatrol:
 
         self.dead_end_ticks = 0
         if not plan.found:
-            self._corner_last_tap = None
-            self._corner_slopes = []
+            self._reset_corner_approach()
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
