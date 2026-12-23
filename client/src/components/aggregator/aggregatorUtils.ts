@@ -10,6 +10,7 @@ import {
   mergeVegetablePlayers,
   nextVegetableResetMs,
   normalizeStarCode,
+  pickItemStarCode,
   vegetablePrices,
   splitShopItemNames,
   type CropPrice,
@@ -311,8 +312,7 @@ export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder):
 }
 
 export function getItemStarCode(item: AggregatorItem): string {
-  const raw = item.star_code ?? item.starCode;
-  return typeof raw === 'string' ? raw.trim() : '';
+  return pickItemStarCode(item);
 }
 
 export function getItemAuthorUid(item: AggregatorItem): string {

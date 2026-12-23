@@ -1,5 +1,5 @@
 import { scheduleResetReload } from '../src/components/aggregator/resetScheduler';
-import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
+import { getAggregatorErrorKey, getItemStarCode } from '../src/components/aggregator/aggregatorUtils';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { preparePublicationStore } from '../src/services/publicationStore';
 import { aggregatorWindowJitter, aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorMutate, aggregatorWindowKey, aggregatorWindowStartMs, nextVegetableResetMs, createAggregatorDevClient, mergeVegetablePlayers, normalizeAggregatorRequest, normalizeAggregatorMutation, parseCropsData, sanitizeAggregatorData, filterAggregatorWindowItems, normalizeStarCode, isValidStarCode, isValidGameUid, isValidCropPrice, CROP_PRICE_RANGES, getAggregatorClientToken, getAggregatorIdentity, setAggregatorIdentity, getAggregatorOwnerTokens, setAggregatorOwnerToken, clearAggregatorOwnerTokens, splitShopItemNames } from '../src/services/aggregatorService';
@@ -317,6 +317,13 @@ describe('crop data helpers and production transport', () => {
     expect(parseCropsData('{"辣椒":19}')).toEqual([{ crop: '辣椒', price: 19 }]);
     const result = mergeVegetablePlayers([{ id: 1, author_uid: '1', crops_data: '辣椒:19' }, { id: 2, author_uid: '1', crops_data: '小麦:12' }, { id: 3, author_name: 'same' }, { id: 4, author_name: 'same' }]);
     expect(result).toHaveLength(3); expect(result[0].crops).toHaveLength(2);
+  });
+  it('falls back to camelCase starCode when star_code is blank', () => {
+    const item = { id: 7, star_code: '  ', starCode: ' ab12cd34 ', author_name: 'fixture', crops_data: '小麦:12' };
+    const [player] = mergeVegetablePlayers([item]);
+    expect(getItemStarCode(item)).toBe('ab12cd34');
+    expect(player.starCode).toBe('ab12cd34');
+    expect(player.key).toBe('star:ab12cd34');
   });
   it('uses IPC for desktop, API for WebUI, preserving the request DTO', async () => {
     const request = { endpoint: 'shop_items' as const }; bridge.isTauri.mockReturnValue(true); bridge.invoke.mockResolvedValue({ source: 'network_fresh' });
