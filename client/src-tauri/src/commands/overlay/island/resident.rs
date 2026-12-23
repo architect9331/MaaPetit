@@ -484,6 +484,8 @@ fn summary(v: &Value, c: &Value) -> Value {
 mod tests {
     use super::*;
     use maapetit_maa::HarvestSessionData;
+    // Each listening update drains the process-wide event queue.
+    static QUEUE_TEST: Mutex<()> = Mutex::new(());
     const NOW: i64 = 1_800_000_000_000_000;
     fn fixture() -> Resident {
         Resident {
@@ -542,6 +544,7 @@ mod tests {
 
     #[test]
     fn auto_mode_switches_on_first_event_and_resets_for_next_scene() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("auto".into()),
@@ -596,6 +599,7 @@ mod tests {
 
     #[test]
     fn fixed_scene_standby_waits_hidden_until_matching_event() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("insect".into()),
