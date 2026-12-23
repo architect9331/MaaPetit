@@ -203,7 +203,7 @@ def _side_grid_skew(frame: Frame) -> float | None:
 
     Prefers the whole-road any-angle gradient estimator with explicit clock-free `LineLight` presets
     (works at intermediate turn angles where the feet-row horizontal road detector returns `None`,
-    without depending on global `tree_chopping_line._light`), falling back to the feet-row slope.
+    without depending on global `tree_chopping.line._light`), falling back to the feet-row slope.
     """
     est = _estimate_side_route_yaw_deg(frame)
     if est is not None:
