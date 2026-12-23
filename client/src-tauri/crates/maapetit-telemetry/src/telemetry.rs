@@ -815,6 +815,10 @@ fn evidence_isolated_for_ids<'a>(
 /// 整批运行开始：创建 Transaction，并记录本次使用的 controller。
 pub fn on_run_start(instance_id: &str, task_names: &[String], controller: Option<&ControllerInfo>) {
     if !is_active() {
+        // 遥测关闭时不要留下上一轮的 Run-ID，避免导出清单标注错误的对账 ID。
+        if let Ok(mut last) = LAST_RUN_IDS.lock() {
+            last.remove(instance_id);
+        }
         return;
     }
 

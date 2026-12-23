@@ -1712,6 +1712,30 @@ mod export_manifest_tests {
     }
 
     #[test]
+    fn manifest_keeps_anchors_and_integrity_before_client_snapshot() {
+        let context = ExportClientContext {
+            client_version: Some("1.0.0".to_string()),
+            summary_lines: Some(vec!["line".to_string()]),
+            ..Default::default()
+        };
+        let anchors = vec![("logs/0.log".to_string(), "ok")];
+        let text = build_export_manifest(
+            &sample_time(),
+            1,
+            &[],
+            &[],
+            &sample_environment(),
+            Some(&context),
+            None,
+            &anchors,
+        );
+        let anchors_pos = text.find("[Content Anchors]").expect("anchors section");
+        let client_pos = text.find("[Client context]").expect("client context");
+        let files_pos = text.find("Included files").expect("file list");
+        assert!(anchors_pos < client_pos && client_pos < files_pos);
+    }
+
+    #[test]
     fn manifest_includes_integrity_section() {
         let report: crate::integrity::IntegrityReport = serde_json::from_value(serde_json::json!({
             "status": "official_modified", "reason": "files_tampered", "mode": "full",

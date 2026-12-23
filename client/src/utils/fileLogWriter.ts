@@ -573,10 +573,15 @@ export class FileLogWriter {
     }
   }
 
-  /** 导出期间暂停刷盘：队列继续积压但不写文件，恢复后再排空。 */
-  suspendFlush(): void {
+  /** 导出期间暂停刷盘：队列继续积压但不写文件。
+   *  等待在途 drain 收尾后才 resolve，保证调用方取的锚点与磁盘一致。 */
+  async suspendFlush(): Promise<void> {
     this.suspendCount += 1;
     this.cancelFlushTimer();
+    this.cancelRetryWait();
+    if (this.activeDrain) {
+      await this.activeDrain.catch(() => undefined);
+    }
   }
 
   /** 恢复刷盘并立即排空积压队列。 */
@@ -631,7 +636,7 @@ export class FileLogWriter {
     const fs = this.options.fs;
     if (!fs) return;
 
-    while (this.state === 'ready' && this.queue.length > 0) {
+    while (this.state === 'ready' && this.queue.length > 0 && this.suspendCount === 0) {
       if (!this.logsDir || !this.logFileName) break;
       const filePath = `${this.logsDir}/${this.logFileName}`;
 
@@ -722,6 +727,9 @@ export class FileLogWriter {
             }
           }
           await this.waitRetryDelay(this.retryAttempt);
+          while (this.suspendCount > 0) {
+            await this.waitRetryDelay(this.retryAttempt);
+          }
           if (this.state !== 'ready') return false;
           continue;
         }
@@ -799,9 +807,13 @@ export class FileLogWriter {
     }
     if (this.state !== 'ready') return;
 
-    while (this.state === 'ready' && (this.queue.length > 0 || this.activeDrain)) {
+    while (
+      this.state === 'ready' &&
+      this.suspendCount === 0 &&
+      (this.queue.length > 0 || this.activeDrain)
+    ) {
       await this.drain();
-      if (this.state !== 'ready') return;
+      if (this.state !== 'ready' || this.suspendCount > 0) return;
       if (this.queue.length === 0) return;
     }
   }

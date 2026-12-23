@@ -39,14 +39,14 @@ export async function exportDiagnosticLogs() {
   const taskId = activeTask?.taskName;
   // 先刷盘，再立刻冻结写入：后续任何 await 期间都不允许日志继续落盘。
   await flushFileLogs(1500);
-  suspendFileLogs();
-  const anchor = getFileLogContentAnchor();
-  const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
-    instanceId,
-    taskId,
-    contentAnchors: anchor ? [anchor] : undefined,
-  });
   try {
+    await suspendFileLogs();
+    const anchor = getFileLogContentAnchor();
+    const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
+      instanceId,
+      taskId,
+      contentAnchors: anchor ? [anchor] : undefined,
+    });
     const { invoke } = await import('@tauri-apps/api/core');
     const zipPath = await invoke<string>('export_logs', {
       projectName: projectInterface?.name,
