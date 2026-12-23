@@ -166,7 +166,7 @@ impl Bark {
                 "bark_rate_limited http_status=429 retry_after={}",
                 retry_after.map_or_else(|| "-".to_string(), |s| s.to_string())
             );
-            let failure = rate_limited(retry_after);
+            let failure = rate_limited(retry_after, "HTTP 429");
             progress
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -252,7 +252,7 @@ fn verify_receipt(bytes: &[u8], retry_after: Option<u64>) -> Result<(), Failure>
         return Ok(());
     }
     if receipt.code == 429 {
-        return Err(rate_limited(retry_after));
+        return Err(rate_limited(retry_after, "错误码 429"));
     }
     if (400..500).contains(&receipt.code) {
         return Err(rejected_code(receipt.code as u16));
@@ -292,12 +292,12 @@ fn retry_after_seconds(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .and_then(|value| value.trim().parse::<u64>().ok())
 }
 
-fn rate_limited(retry_after: Option<u64>) -> Failure {
+fn rate_limited(retry_after: Option<u64>, label: &str) -> Failure {
     let message = match retry_after {
         Some(seconds) if seconds > 0 => {
-            format!("Bark 请求过于频繁，请在 {seconds} 秒后重试（HTTP 429）。")
+            format!("Bark 请求过于频繁，请在 {seconds} 秒后重试（{label}）。")
         }
-        _ => "Bark 请求过于频繁，请稍后重试（HTTP 429）。".to_string(),
+        _ => format!("Bark 请求过于频繁，请稍后重试（{label}）。"),
     };
     (DeliveryCode::BarkRateLimited, message)
 }

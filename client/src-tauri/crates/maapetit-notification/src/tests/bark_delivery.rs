@@ -235,7 +235,24 @@ fn surfaces_retry_after_and_keeps_response_timeout_unknown() {
     let (result, _) = exchange(&cfg, "测试", "正文", &[(429, "")], Progress::default(), None);
     assert_eq!(result.status, DeliveryStatus::Failed);
     assert_eq!(result.safe_error_code, Some(DeliveryCode::BarkRateLimited));
-    assert!(result.legacy.error.as_deref().unwrap_or("").contains("30 秒"));
+    let http_err = result.legacy.error.as_deref().unwrap_or("");
+    assert!(http_err.contains("30 秒"));
+    assert!(http_err.contains("HTTP 429"));
+
+    let (result, _) = exchange(
+        &cfg,
+        "测试",
+        "正文",
+        &[(200, r#"{"code":429,"message":"rate limit","timestamp":1725659426}"#)],
+        Progress::default(),
+        None,
+    );
+    assert_eq!(result.status, DeliveryStatus::Failed);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::BarkRateLimited));
+    let code_err = result.legacy.error.as_deref().unwrap_or("");
+    assert!(code_err.contains("30 秒"));
+    assert!(code_err.contains("错误码 429"));
+    assert!(!code_err.contains("HTTP 429"));
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
