@@ -801,6 +801,31 @@ class Runtime:
         with adapter.pressed_many(keys):
             yield adapter
 
+    def play_key_timeline(self, actions: Sequence[tuple[int, str, str]]) -> None:
+        """Play a sorted sequence of ``(at_ms, 'down' | 'up', key_name)`` events."""
+        if not actions:
+            return
+        self._sync_session_background()
+        adapter = self._foreground_input()
+        bindings = {key: parse_key(key) for _, _, key in actions}
+        held: set[int] = set()
+        origin = _wall_time.monotonic()
+        try:
+            for at_ms, kind, key in actions:
+                remaining = (at_ms / 1000.0) - (_wall_time.monotonic() - origin)
+                if remaining > 0:
+                    adapter.wait(remaining)
+                binding = bindings[key]
+                if kind == "down":
+                    adapter._down(binding)
+                    held.add(binding.code)
+                elif kind == "up":
+                    adapter.release_key(binding.code)
+                    held.discard(binding.code)
+        finally:
+            for code in list(held):
+                adapter.release_key(code)
+
     def ocr(
         self,
         *,

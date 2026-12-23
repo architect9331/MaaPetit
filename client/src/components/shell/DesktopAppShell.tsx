@@ -73,7 +73,7 @@ export interface DesktopAppShellProps {
 }
 
 type WorkbenchKey =
-  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt';
+  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt' | 'minigames';
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
@@ -150,6 +150,7 @@ export function DesktopAppShell({
       starsea: currentPage === 'starsea',
       album: currentPage === 'album',
       tileArt: currentPage === 'tileArt',
+      minigames: currentPage === 'minigames' || currentPage === 'music',
     }),
   );
   const mainRef = useRef<HTMLElement>(null);
@@ -177,6 +178,10 @@ export function DesktopAppShell({
     ) {
       setVisitedWorkbenches((prev) =>
         prev[currentPage] ? prev : { ...prev, [currentPage]: true },
+      );
+    } else if (currentPage === 'minigames' || currentPage === 'music') {
+      setVisitedWorkbenches((prev) =>
+        prev.minigames ? prev : { ...prev, minigames: true },
       );
     }
   }, [currentPage]);
@@ -227,9 +232,9 @@ export function DesktopAppShell({
       case 'starsea':
       case 'album':
       case 'tileArt':
-        return null;
       case 'minigames':
-        return isTauri() && detectPlatform() === 'windows' ? <MiniGamesPage /> : mainWorkspace;
+      case 'music':
+        return null;
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal
@@ -478,6 +483,12 @@ export function DesktopAppShell({
             <Suspense fallback={currentPage === 'tileArt' ? loadingFallback : null}>
               {visitedWorkbenches.tileArt && <TileArtPage open={currentPage === 'tileArt'} />}
             </Suspense>
+            {visitedWorkbenches.minigames && (
+              <MiniGamesPage
+                open={currentPage === 'minigames' || currentPage === 'music'}
+                initialTab={currentPage === 'music' ? 'music' : undefined}
+              />
+            )}
           </main>
         </div>
       </div>

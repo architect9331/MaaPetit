@@ -12,7 +12,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
-import { isTauri, isWindowsOS } from '@/utils/paths';
+import { isTauri } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
@@ -60,7 +60,6 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     labelKey: 'redesign.nav.minigames',
     fallback: '星空街市',
     iconSrc: GAME_ICONS.minigames,
-    desktopOnly: true,
   },
   {
     page: 'album',
@@ -151,9 +150,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const visibleTools = useMemo(
-    () => COMMUNITY_TOOL_ITEMS.filter((item) =>
-      (!item.desktopOnly || tauriRuntime) && (item.page !== 'minigames' || isWindowsOS()),
-    ),
+    () => COMMUNITY_TOOL_ITEMS.filter((item) => !item.desktopOnly || tauriRuntime),
     [tauriRuntime],
   );
 
@@ -197,7 +194,8 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   }[connectionState];
 
   const renderNavItem = (item: SidebarNavItem) => {
-    const active = currentPage === item.page;
+    const active =
+      currentPage === item.page || (item.page === 'minigames' && currentPage === 'music');
     const label = t(item.labelKey, item.fallback);
     const assist = item.page === 'assist';
     const description = assist
@@ -428,7 +426,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         <div className="mp-sidebar-caption" data-tauri-drag-region />
         <SelectionIndicator
           containerRef={asideRef}
-          activeKey={currentPage}
+          activeKey={currentPage === 'music' ? 'minigames' : currentPage}
           variant="nav"
           traverseOrdered
         />

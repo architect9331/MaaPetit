@@ -44,9 +44,9 @@ describe('Galactic Bazaar navigation', () => {
     const index = pages.indexOf('assist');
     expect(pages.slice(index, index + 3)).toEqual(['assist', 'minigames', 'album']);
     expect(sidebar).toContain('iconSrc: GAME_ICONS.minigames');
-    expect(appShell).toContain('<MiniGamesPage />');
+    expect(appShell).toContain('<MiniGamesPage');
     expect(readFileSync(join(SRC_DIR, 'components/ResidentAssistModal.tsx'), 'utf8')).not.toContain('StoryAuctionPanel');
-    expect(readFileSync(join(SRC_DIR, 'components/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel />');
+    expect(readFileSync(join(SRC_DIR, 'components/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel');
   });
 });
 
@@ -194,7 +194,7 @@ describe('desktop navigation collapse', () => {
 
   it('asks the navigation indicator to visit entries in their rendered order', () => {
     expect(sidebar).toMatch(
-      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
+      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage === 'music' \? 'minigames' : currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
     );
   });
 
