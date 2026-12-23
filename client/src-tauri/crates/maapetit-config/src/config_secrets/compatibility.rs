@@ -521,6 +521,27 @@ mod multi_account_tests {
     }
 
     #[test]
+    fn bark_device_key_is_locked_and_reset_disables_the_channel() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let project = "bark-locked";
+        let channel = serde_json::json!({"id":"bk", "type":"bark", "enabled":true,
+            "deviceKey":"SyntheticBarkDeviceKey22", "group":"MaaPetit", "level":"timeSensitive"});
+        let mut stored = serde_json::json!({"settings":{"externalNotification":{"configs":[channel]}}});
+        transform_with_store(&owner, project, &mut stored, Operation::Seal).unwrap();
+        let saved = &stored["settings"]["externalNotification"]["configs"][0];
+        assert!(saved["deviceKey"].as_str().unwrap().starts_with("enc:v2:"));
+        let locked = open_lenient_with_store(&other, project, stored.clone());
+        assert_eq!(locked.locked_secrets.len(), 1);
+        let opened = open_lenient_with_store(&owner, project, stored.clone());
+        assert_eq!(opened.config["settings"]["externalNotification"]["configs"][0], channel);
+        let reset = reset_locked_with_store(&other, project, &mut stored);
+        let target = &reset.config["settings"]["externalNotification"]["configs"][0];
+        assert_eq!(target["enabled"], false);
+        assert_eq!(target["deviceKey"], "");
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_locked_and_reset_disables_the_channel() {
         let store_a = MemStore::default();
         let store_b = MemStore::default();

@@ -6,7 +6,7 @@
  * 都只能得到可读文本，绝不向业务主流程抛出异常。
  */
 
-import { SERVER_CHAN_MAX_PRIVATE, TELEGRAM_TOKEN } from './credentialPatterns';
+import { BARK_DEVICE_URL, SERVER_CHAN_MAX_PRIVATE, TELEGRAM_TOKEN } from './credentialPatterns';
 
 export interface FormatLogArgOptions {
   /** 最大展开深度，超出输出 `[MaxDepth]` */
@@ -56,6 +56,7 @@ const SENSITIVE_KEY_NAMES: Record<string, true> = {
   privatekey: true,
   appsecret: true,
   sendkey: true,
+  devicekey: true,
   chatid: true,
   messagethreadid: true,
   useropenid: true,
@@ -97,7 +98,7 @@ const URL_CREDENTIALS_PATTERN = /((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]*@/g
 const KNOWN_TOKEN_PATTERN =
   /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/gi;
 const KEY_VALUE_SECRET_PATTERN =
-  /\b((?:password|passwd|pwd|secret|(?:bot[_-]?)?token|chat[_-]?id|message[_-]?thread[_-]?id|send[_-]?key|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
+  /\b((?:password|passwd|pwd|secret|(?:bot[_-]?)?token|chat[_-]?id|message[_-]?thread[_-]?id|send[_-]?key|device[_-]?key|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
 
 /**
  * 对字符串做保守脱敏：只处理明确的凭据模式，不碰普通路径、UUID、哈希与任务名。
@@ -110,6 +111,7 @@ export function redactSensitiveText(text: string): string {
     .replace(URL_CREDENTIALS_PATTERN, '$1***@')
     .replace(KNOWN_TOKEN_PATTERN, '***')
     .replace(TELEGRAM_TOKEN, '***')
+    .replace(BARK_DEVICE_URL, '***')
     .replace(SERVER_CHAN_MAX_PRIVATE, '***')
     .replace(KEY_VALUE_SECRET_PATTERN, '$1$2***');
 }

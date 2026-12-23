@@ -230,6 +230,27 @@ mod tests {
     }
 
     #[test]
+    fn lan_can_toggle_bark_but_not_change_key_group_or_level() {
+        let mut state = json!({"settings":{"externalNotification":{"configs":[{
+            "type":"bark","id":"bk","enabled":true,
+            "deviceKey":"SyntheticBarkDeviceKey22","group":"MaaPetit","level":"active"
+        }]}}});
+        let original = protected_settings(&state, None);
+        let path = "/settings/externalNotification/configs/0";
+        state.pointer_mut(path).unwrap()["enabled"] = json!(false);
+        assert_eq!(original, protected_settings(&state, None));
+        for (key, value) in [
+            ("deviceKey", "ReplacementBarkKey2233"),
+            ("group", "Other"),
+            ("level", "critical"),
+        ] {
+            let mut changed = state.clone();
+            changed.pointer_mut(path).unwrap()[key] = json!(value);
+            assert_ne!(original, protected_settings(&changed, None), "{key}");
+        }
+    }
+
+    #[test]
     fn deleting_an_instance_with_legacy_secrets_requires_management() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::AppConfigState::open(dir.path(), dir.path());
