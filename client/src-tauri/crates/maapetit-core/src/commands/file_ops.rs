@@ -275,10 +275,6 @@ impl<W: Write + Seek> BudgetedZip<W> {
         }
     }
 
-    fn exported_names(&self) -> Vec<String> {
-        self.entry_digests.iter().map(|(name, _)| name.clone()).collect()
-    }
-
     fn add_diagnostics(&mut self, events: &[u8], description: &str) -> Result<(), String> {
         if events.len() > 22_000_000 || description.len() > MANIFEST_RESERVE_BYTES as usize {
             return Err("Diagnostic report exceeds export budget".into());
@@ -429,12 +425,20 @@ impl<W: Write + Seek> BudgetedZip<W> {
     /// 可选追加 `attestation.json`（不计入指纹）并关闭 ZIP。
     fn finalize(mut self, attestation_json: Option<&[u8]>) -> Result<(), String> {
         if let Some(bytes) = attestation_json {
-            self.zip
-                .start_file(attestation::ATTESTATION_FILENAME, self.options)
-                .map_err(|error| error.to_string())?;
-            self.zip
-                .write_all(bytes)
-                .map_err(|error| error.to_string())?;
+            if bytes.len() <= attestation::ATTESTATION_RESERVE_BYTES as usize {
+                if let Err(error) = self
+                    .zip
+                    .start_file(attestation::ATTESTATION_FILENAME, self.options)
+                    .and_then(|()| self.zip.write_all(bytes))
+                {
+                    log::warn!("写入 attestation.json 失败，降级为无凭证导出: {}", error);
+                }
+            } else {
+                log::warn!(
+                    "attestation.json 超出预留大小 ({} bytes)，降级为无凭证导出",
+                    bytes.len()
+                );
+            }
         }
         self.zip.finish().map_err(|error| error.to_string())?;
         Ok(())
@@ -1123,7 +1127,8 @@ pub async fn export_logs(
         &prepared.integrity_state,
     )
     .await
-    .and_then(|payload| serde_json::to_vec(&payload).ok());
+    .and_then(|payload| serde_json::to_vec(&payload).ok())
+    .filter(|bytes| bytes.len() <= attestation::ATTESTATION_RESERVE_BYTES as usize);
 
     tokio::task::spawn_blocking(move || {
         let mut prepared = prepared;
@@ -1356,9 +1361,8 @@ fn prepare_export_logs_blocking(
         .as_ref()
         .and_then(|c| c.content_anchors.as_deref())
         .unwrap_or(&[]);
-    let exported_names = archive.exported_names();
     let content_anchors =
-        attestation::evaluate_content_anchors(&debug_dir, &exported_names, frontend_anchors);
+        attestation::evaluate_content_anchors(&privacy.raw_source_map, &data_dir, frontend_anchors);
 
     let manifest = build_export_manifest(
         &now,
