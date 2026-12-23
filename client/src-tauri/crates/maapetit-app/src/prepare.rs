@@ -598,6 +598,7 @@ impl ReconnectContext {
                 maa,
                 id,
                 &self.resource_paths,
+                maa::InferenceDevice::Auto,
                 Some(run),
                 callback,
                 Some(events),

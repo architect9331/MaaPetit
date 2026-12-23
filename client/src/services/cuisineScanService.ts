@@ -230,6 +230,8 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       taskName: scan.taskName,
       label: i18n.t(scan.label),
       entry: scan.entry,
+      // The shop runs recognition in its own process. The host only dispatches actions.
+      inference: shop ? 'cpu' : undefined,
       params,
       signal: active.signal,
       pollIntervalMs: 1000,

@@ -24,6 +24,7 @@ export async function runWorkbenchTask({
   taskName,
   label,
   entry,
+  inference,
   params,
   signal,
   allowWeb = false,
@@ -38,6 +39,7 @@ export async function runWorkbenchTask({
   taskName: string;
   label: string;
   entry: string;
+  inference?: 'cpu';
   params: Record<string, unknown>;
   signal: AbortSignal;
   allowWeb?: boolean;
@@ -109,6 +111,7 @@ export async function runWorkbenchTask({
       instanceId,
       computeResourcePaths(resource, controller, latest.basePath),
       runId,
+      inference,
     );
     const loaded = await Promise.all(resources.map((value) => waitForResResult(value, 60000)));
     if (!resources.length || loaded.some((result) => result !== 'succeeded')) throw new Error(`${label}资源加载失败。`);

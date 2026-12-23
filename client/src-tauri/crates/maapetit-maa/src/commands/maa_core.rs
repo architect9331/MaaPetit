@@ -918,11 +918,21 @@ pub fn get_connection_status(
 // 资源命令
 // ============================================================================
 
+/// Applies when creating the resource, before the first bundle selects a device.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InferenceDevice {
+    #[default]
+    Auto,
+    Cpu,
+}
+
 /// 加载资源的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn load_resource(
     state: &Arc<MaaState>,
     instance_id: &str,
     paths: &[String],
+    inference: InferenceDevice,
     run_id: Option<&str>,
     on_event: MaaCallback,
     events: Option<&Arc<EventBus>>,
@@ -952,6 +962,9 @@ pub fn load_resource(
     // 创建或获取资源
     if instance.resource.is_none() {
         let res = Resource::new().map_err(|e| e.to_string())?;
+        if let InferenceDevice::Cpu = inference {
+            res.use_cpu().map_err(|e| e.to_string())?;
+        }
 
         // 注册回调
         let on_event_clone = Arc::clone(&on_event);

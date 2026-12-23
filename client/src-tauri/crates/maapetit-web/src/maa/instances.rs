@@ -314,6 +314,8 @@ pub(super) struct SetupOwner {
 
 #[derive(serde::Deserialize)]
 pub(super) struct LoadResources {
+    #[serde(default)]
+    inference: maapetit_maa::InferenceDevice,
     run_id: Option<String>,
     paths: Box<[String]>,
 }
@@ -374,6 +376,7 @@ pub(super) async fn load_resource(
         &state.maa_state,
         &instance_id,
         &paths,
+        body.inference,
         body.run_id.as_deref(),
         on_event,
         Some(&state.events),
