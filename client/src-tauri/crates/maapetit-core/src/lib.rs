@@ -9,6 +9,9 @@ pub use commands::file_ops::{
     get_data_dir, feedback, get_exe_dir, local_file_exists, read_local_file, read_local_file_base64,
     resolve_local_file_path, set_executable, ExportClientContext,
 };
+pub use commands::file_ops::attestation::{
+    clear_content_anchors, hash_file_streaming, record_content_anchor, ContentAnchor,
+};
 pub use commands::storage_cleanup::{
     cleanup_cache_artifacts, clear_unused_webview2_runtime, enforce_log_size_budgets_at,
     get_storage_usage, run_pre_window_cleanup, trim_log_budgets, CacheCleanupResult, CleanupStats,

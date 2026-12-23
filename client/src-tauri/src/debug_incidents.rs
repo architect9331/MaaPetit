@@ -26,6 +26,36 @@ enum Job {
 
 static TX: OnceLock<SyncSender<Job>> = OnceLock::new();
 static FAILED: AtomicBool = AtomicBool::new(false);
+static INCIDENT_HASHERS: OnceLock<std::sync::Mutex<HashMap<String, (u64, sha2::Sha256)>>> =
+    OnceLock::new();
+
+fn update_incident_anchor(name: &str, create: bool, chunk: &[u8]) {
+    use sha2::Digest;
+    let store = INCIDENT_HASHERS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut map) = store.lock() {
+        let entry = if create {
+            map.insert(name.to_string(), (0, sha2::Sha256::new()));
+            map.get_mut(name)
+        } else {
+            map.get_mut(name)
+        };
+        if let Some((bytes, hasher)) = entry {
+            hasher.update(chunk);
+            *bytes = bytes.saturating_add(chunk.len() as u64);
+            let digest = hasher.clone().finalize();
+            let hex: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
+            maapetit_core::record_content_anchor(name, *bytes, hex);
+        }
+    }
+}
+
+fn clear_incident_hashers() {
+    if let Some(store) = INCIDENT_HASHERS.get() {
+        if let Ok(mut map) = store.lock() {
+            map.clear();
+        }
+    }
+}
 
 pub(crate) fn now() -> u64 {
     SystemTime::now()
@@ -227,28 +257,34 @@ fn write_batch(dir: &Path, mut batch: Batch) -> io::Result<u64> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     fs::create_dir_all(dir)?;
-    let path = dir.join(batch.name);
+    let incident_name = batch.name;
+    let path = dir.join(&incident_name);
     if !batch.create && !fs::symlink_metadata(&path)?.file_type().is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let file = OpenOptions::new()
         .append(true)
         .create_new(batch.create)
-        .open(path)?;
+        .open(&path)?;
     // Bound repeated failures even if the same task never settles.
     let before = file.metadata()?.len();
     if before >= INCIDENT_BYTES as u64 {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    let mut out = BufWriter::new(file);
+    let mut serialized = Vec::new();
     for e in &mut batch.events {
         let event = Arc::make_mut(e);
         sanitize(event);
-        serde_json::to_writer(&mut out, event)?;
-        out.write_all(b"\n")?;
+        serde_json::to_writer(&mut serialized, event)?;
+        serialized.push(b'\n');
     }
+    let mut out = BufWriter::new(file);
+    out.write_all(&serialized)?;
     out.flush()?;
-    Ok(out.get_ref().metadata()?.len().saturating_sub(before))
+    let after = out.get_ref().metadata()?.len();
+    drop(out);
+    update_incident_anchor(&incident_name, batch.create, &serialized);
+    Ok(after.saturating_sub(before))
 }
 
 fn timestamp(name: &str) -> Option<u64> {
@@ -360,6 +396,8 @@ pub(super) fn start(dir: PathBuf) {
                         let _ = done.send(());
                     }
                     Ok(Job::Clear(done)) => {
+                        clear_incident_hashers();
+                        maapetit_core::clear_content_anchors();
                         let _ = done.send(remove_incidents(&dir));
                     }
                     Ok(Job::Append(batch)) => {
