@@ -3513,6 +3513,7 @@ export default {
     owned: "Owned",
     sale: "Sell",
     buffKeep: "Keep buffs",
+    timingHint: "Time from clicking Scan to displaying the results",
     miracleKeep: "Keep Miracle Feast",
     skipped: "Skipped {{count}} non-dish or unreadable slots",
     reset: "Reset edits",

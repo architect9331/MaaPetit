@@ -3481,6 +3481,7 @@ export default {
     owned: "所持",
     sale: "売却",
     buffKeep: "バフ付きは残す",
+    timingHint: "スキャンを押してから結果が表示されるまでの時間",
     miracleKeep: "至高の宴は残す",
     skipped: "料理以外または未識別 {{count}} 枠を除外",
     reset: "手動変更をリセット",

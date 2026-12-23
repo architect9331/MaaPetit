@@ -38,6 +38,7 @@ interface CuisineScanState {
   draft: DishDraft;
   editPlan: (patch: Partial<DishDraft>) => void;
   food: DishScan | null;
+  foodTiming: { startedAt: number } | { elapsedMs: number } | null;
   active: AbortController | null;
   kind: CuisineScanKind | null;
   /** Stop was asked for and the agent is winding down: the stop button takes no more clicks. */
@@ -58,6 +59,7 @@ export const useCuisineScan = create<CuisineScanState>((set) => ({
     };
   }),
   food: null,
+  foodTiming: null,
   active: null,
   kind: null,
   stopping: false,
@@ -126,7 +128,7 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
   },
 };
 
-async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
+async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}, startedAt = performance.now()): Promise<void> {
   const shop = kind === 'foodScan' || kind === 'foodSelect';
   if (useCuisineScan.getState().active || !(shop ? dishScanAvailable() : cuisineScanAvailable())) return;
   const scan = SCANS[kind];
@@ -191,7 +193,9 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
           const { readTextFile } = await import('@tauri-apps/plugin-fs');
           const raw = await readTextFile(joinPath(await getConfigDir(), 'glenn-food.json'));
           const food = parseDishScan(raw, String(params.scan));
-          useCuisineScan.setState(state => ({ food, draft: { ...state.draft, edits: new Map() } }));
+          useCuisineScan.setState(state => ({
+            food, foodTiming: { startedAt }, draft: { ...state.draft, edits: new Map() },
+          }));
         } else if (kind !== 'foodSelect') {
           reloaded = true;
           await showCurrentAccount();
@@ -232,8 +236,8 @@ export function startAutoCook(params: Record<string, unknown>): Promise<void> {
   return startScan('autoCook', params);
 }
 
-export function scanDishes(): Promise<void> {
-  return startScan('foodScan', { scan: crypto.randomUUID() });
+export function scanDishes(startedAt = performance.now()): Promise<void> {
+  return startScan('foodScan', { scan: crypto.randomUUID() }, startedAt);
 }
 
 export function selectDishes(scan: string, sell: Record<number, number[]>, reserve: number): Promise<void> {

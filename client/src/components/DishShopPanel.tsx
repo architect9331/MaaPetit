@@ -1,12 +1,46 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
+import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { DishTable } from './DishTable';
 import { SwitchTrack } from './ui/SwitchTrack';
 import { Segmented } from './ui/Segmented';
+
+function ScanTime({ food }: { food: DishScan }) {
+  const { t, i18n } = useTranslation();
+  const timing = useCuisineScan(state => state.foodTiming);
+  useLayoutEffect(() => {
+    if (!timing || !('startedAt' in timing)) return;
+    // The result table has committed. Queue a task after the browser's paint opportunity.
+    let task: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      task = window.setTimeout(() => {
+        if (useCuisineScan.getState().foodTiming !== timing) return;
+        useCuisineScan.setState({ foodTiming: { elapsedMs: performance.now() - timing.startedAt } });
+      }, 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(task);
+    };
+  }, [timing]);
+
+  const time = new Date(food.time).toLocaleTimeString(i18n.language);
+  const hint = [t('dishShop.timingHint'), time, food.skipped && t('dishShop.skipped', { count: food.skipped })]
+    .filter(Boolean).join('\n');
+  const duration = timing && 'elapsedMs' in timing
+    ? (timing.elapsedMs / 1000).toLocaleString(i18n.language, {
+      style: 'unit', unit: 'second', minimumFractionDigits: 2, maximumFractionDigits: 2,
+    }) : '—';
+  return (
+    <span tabIndex={0} data-mp-tooltip={hint} aria-label={duration + ' ' + hint}
+      className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold tabular-nums">
+      <Timer size={16} className="text-success" /> {duration}
+    </span>
+  );
+}
 
 export function DishShopPanel() {
   const { t } = useTranslation();
@@ -19,7 +53,7 @@ export function DishShopPanel() {
     </button>
   ) : (
     <button className="mp-btn mp-btn-sm" disabled={!available || !!kind}
-      data-mp-tooltip={t('dishShop.hint')} onClick={() => void scanDishes()}>
+      data-mp-tooltip={t('dishShop.hint')} onClick={event => void scanDishes(event.timeStamp)}>
       {food ? <RefreshCw size={15} /> : <ScanLine size={16} />} {t(food ? 'dishShop.rescan' : 'dishShop.scan')}
     </button>
   );
@@ -35,6 +69,7 @@ export function DishShopPanel() {
         <p className="max-w-md leading-relaxed text-text-secondary">
           {food ? t('dishShop.empty') : stopping ? t('dishShop.stopped') : t('dishShop.hint')}
         </p>
+        {food && !active && <ScanTime food={food} />}
         {scan}
       </div>}
     </section>
@@ -81,11 +116,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             <SwitchTrack compact checked={on} /> {t('dishShop.' + key)}
           </button>)}
         <div className="ml-auto flex items-center gap-3">
-          <span tabIndex={0} className="inline-flex items-center gap-1 text-xs tabular-nums text-text-secondary"
-            data-mp-tooltip={t('dishShop.skipped', { count: food.skipped })}>
-            {new Date(food.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            {food.skipped > 0 && <Info size={14} />}
-          </span>
+          <ScanTime food={food} />
           {scan}
         </div>
       </div>

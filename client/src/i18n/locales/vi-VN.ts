@@ -3429,6 +3429,7 @@ export default {
     owned: "Có",
     sale: "Bán",
     buffKeep: "Giữ món có hiệu ứng",
+    timingHint: "Thời gian từ khi nhấn quét đến khi hiển thị kết quả",
     miracleKeep: "Giữ Đại Tiệc Kỳ Tích",
     skipped: "Bỏ qua {{count}} ô không phải món hoặc chưa nhận dạng",
     reset: "Đặt lại",

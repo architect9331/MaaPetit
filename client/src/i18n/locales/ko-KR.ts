@@ -3469,6 +3469,7 @@ export default {
     owned: "보유",
     sale: "판매",
     buffKeep: "버프 요리 보관",
+    timingHint: "스캔 클릭부터 결과 표시까지 걸린 시간",
     miracleKeep: "환상의 만찬 보관",
     skipped: "요리가 아니거나 미인식된 {{count}}칸 제외",
     reset: "수동 변경 초기화",

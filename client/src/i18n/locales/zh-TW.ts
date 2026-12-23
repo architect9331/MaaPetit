@@ -3439,6 +3439,7 @@ export default {
     owned: "持有",
     sale: "出售",
     buffKeep: "保留增益料理",
+    timingHint: "從點擊掃描到結果顯示的耗時",
     miracleKeep: "保留奇蹟盛宴",
     skipped: "跳過 {{count}} 格非料理或未辨識物品",
     reset: "重設手動調整",
