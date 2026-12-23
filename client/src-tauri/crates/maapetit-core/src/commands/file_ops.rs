@@ -11,6 +11,7 @@ use std::sync::Arc;
 use maapetit_maa::maa_library_filename;
 use maapetit_storage::{get_app_data_dir, get_exe_directory, normalize_path};
 
+pub mod attestation;
 pub mod feedback;
 mod privacy;
 /// 导出 zip 的大小上限（字节）。GitHub issue 附件上限为 25 MB，余量用于导出时仍在增长的日志。
@@ -165,7 +166,7 @@ fn add_file_to_zip<W>(
     path: &Path,
     archive_name: &str,
     options: zip::write::SimpleFileOptions,
-) -> bool
+) -> Option<String>
 where
     W: Write + Seek,
 {
@@ -175,22 +176,22 @@ where
         Ok(f) => f,
         Err(e) => {
             log::warn!("无法打开脱敏副本: {}", e);
-            return false;
+            return None;
         }
     };
 
     if let Err(e) = zip.start_file(archive_name, options) {
         log::warn!("创建 zip 条目失败 {}: {}", archive_name, e);
-        return false;
+        return None;
     }
 
-    let copied = io::copy(&mut file, zip).map(|_| ());
-    if let Err(e) = copied {
-        log::warn!("写入 zip 失败 {}: {}", archive_name, e);
-        return false;
+    match attestation::copy_and_hash(&mut file, zip) {
+        Ok((_, digest)) => Some(digest),
+        Err(e) => {
+            log::warn!("写入 zip 失败 {}: {}", archive_name, e);
+            None
+        }
     }
-
-    true
 }
 
 /// zip 每条目的 local header 固定开销（30）+ DEFLATE 帧头 + 余量。
@@ -248,11 +249,13 @@ enum LogFit {
 struct BudgetedZip<W: Write + Seek> {
     zip: zip::ZipWriter<CountingWriter<W>>,
     written: Arc<AtomicU64>,
-    /// finish() 时才写入的 EOCD、清单和累计的中央目录字节。
+    /// finish() 时才写入的 EOCD、清单、attestation.json 和累计的中央目录字节。
     finish_reserve: u64,
     options: zip::write::SimpleFileOptions,
     added: usize,
     truncated: Vec<String>,
+    /// 已写入条目的 `(archive_name, sha256_hex)`，用于计算确定性逐条目指纹。
+    entry_digests: Vec<(String, String)>,
 }
 
 impl<W: Write + Seek> BudgetedZip<W> {
@@ -261,12 +264,19 @@ impl<W: Write + Seek> BudgetedZip<W> {
         Self {
             zip: zip::ZipWriter::new(counting),
             written,
-            finish_reserve: ZIP_EOCD_BYTES + MANIFEST_RESERVE_BYTES,
+            finish_reserve: ZIP_EOCD_BYTES
+                + MANIFEST_RESERVE_BYTES
+                + attestation::ATTESTATION_RESERVE_BYTES,
             options: zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated),
             added: 0,
             truncated: Vec::new(),
+            entry_digests: Vec::new(),
         }
+    }
+
+    fn exported_names(&self) -> Vec<String> {
+        self.entry_digests.iter().map(|(name, _)| name.clone()).collect()
     }
 
     fn add_diagnostics(&mut self, events: &[u8], description: &str) -> Result<(), String> {
@@ -282,6 +292,8 @@ impl<W: Write + Seek> BudgetedZip<W> {
             }
             self.zip.start_file(name, self.options).map_err(|e| e.to_string())?;
             self.zip.write_all(data).map_err(|e| e.to_string())?;
+            self.entry_digests
+                .push((name.to_string(), attestation::sha256_hex(data)));
             self.record_added(name);
         }
         Ok(())
@@ -326,7 +338,9 @@ impl<W: Write + Seek> BudgetedZip<W> {
             Ok(_) => {}
             Err(_) => return AddOutcome::Failed,
         }
-        if add_file_to_zip(&mut self.zip, path, &entry.archive_name, options) {
+        if let Some(digest) = add_file_to_zip(&mut self.zip, path, &entry.archive_name, options) {
+            self.entry_digests
+                .push((entry.archive_name.clone(), digest));
             self.record_added(&entry.archive_name);
             AddOutcome::Added
         } else {
@@ -386,7 +400,8 @@ impl<W: Write + Seek> BudgetedZip<W> {
             self.zip
                 .start_file(tail_name.as_str(), self.options)
                 .map_err(io::Error::other)?;
-            io::copy(&mut reader, &mut self.zip)?;
+            let (_, digest) = attestation::copy_and_hash(&mut reader, &mut self.zip)?;
+            self.entry_digests.push((tail_name.clone(), digest));
             self.record_added(&tail_name);
             self.truncated.push(format!(
                 "{} keeps the last {} of {} bytes",
@@ -397,15 +412,37 @@ impl<W: Write + Seek> BudgetedZip<W> {
         Ok(false)
     }
 
-    fn finish(mut self, manifest: &str) -> Result<(), String> {
+    /// 写入 `export-manifest.txt` 并将其纳入逐条目指纹，返回整包确定性 SHA-256 指纹。
+    fn write_manifest(&mut self, manifest: &str) -> Result<String, String> {
+        let bytes = manifest.as_bytes();
         self.zip
             .start_file("export-manifest.txt", self.options)
             .map_err(|error| error.to_string())?;
         self.zip
-            .write_all(manifest.as_bytes())
+            .write_all(bytes)
             .map_err(|error| error.to_string())?;
+        self.entry_digests
+            .push(("export-manifest.txt".to_string(), attestation::sha256_hex(bytes)));
+        Ok(attestation::compute_bundle_digest(&self.entry_digests))
+    }
+
+    /// 可选追加 `attestation.json`（不计入指纹）并关闭 ZIP。
+    fn finalize(mut self, attestation_json: Option<&[u8]>) -> Result<(), String> {
+        if let Some(bytes) = attestation_json {
+            self.zip
+                .start_file(attestation::ATTESTATION_FILENAME, self.options)
+                .map_err(|error| error.to_string())?;
+            self.zip
+                .write_all(bytes)
+                .map_err(|error| error.to_string())?;
+        }
         self.zip.finish().map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    fn finish(mut self, manifest: &str) -> Result<(), String> {
+        let _ = self.write_manifest(manifest)?;
+        self.finalize(None)
     }
 }
 
@@ -1020,28 +1057,97 @@ pub struct ExportClientContext {
     pub timezone: Option<String>,
     pub file_logger_status: Option<String>,
     pub summary_lines: Option<Vec<String>>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub content_anchors: Option<Vec<attestation::ContentAnchor>>,
+}
+
+fn map_export_error(error: String) -> String {
+    log::warn!("日志导出失败: {error}");
+    match error.as_str() {
+        "日志目录不存在"
+        | "没有可导出的日志文件"
+        | "读取日志目录失败"
+        | "无法创建导出临时目录" => error,
+        _ => "日志导出失败，请检查可用空间和目录权限".to_owned(),
+    }
+}
+
+struct PreparedLogExport {
+    archive: Option<BudgetedZip<BufWriter<std::fs::File>>>,
+    archive_path: PathBuf,
+    exports_root: PathBuf,
+    out_dir: PathBuf,
+    added: usize,
+    omitted_len: usize,
+    bundle_digest: String,
+    client_version: String,
+    integrity_state: String,
+    finished: bool,
+}
+
+impl Drop for PreparedLogExport {
+    fn drop(&mut self) {
+        if !self.finished {
+            // 先释放文件句柄再删除未封包的残缺 zip，避免 Windows 文件锁冲突。
+            self.archive.take();
+            let _ = std::fs::remove_file(&self.archive_path);
+        }
+    }
 }
 
 /// 导出日志文件为单个 zip，体积不超过 `MAX_ARCHIVE_BYTES`，返回 zip 路径。
 ///
-/// 先清洗文本、遮挡并重新编码截图，再分配预算。
+/// 先清洗文本、遮挡并重新编码截图、写入 `export-manifest.txt` 并计算逐条目指纹，
+/// 随后异步向反馈站申请一次性短码（3 秒超时，失败静默降级），最后追加 `attestation.json` 并封包。
 pub async fn export_logs(
     project_name: Option<String>,
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
     diagnostics: (Vec<u8>, String),
 ) -> Result<String, String> {
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_export_logs_blocking(project_name, project_version, client_context, diagnostics)
+            .map_err(map_export_error)
+    })
+    .await
+    .map_err(|_| "导出任务执行失败".to_owned())??;
+
+    // 异步请求一次性短码（3 秒超时，失败静默降级为 None，绝不阻塞导出）。
+    let attestation_bytes = attestation::request_attestation(
+        &prepared.bundle_digest,
+        &prepared.client_version,
+        &prepared.integrity_state,
+    )
+    .await
+    .and_then(|payload| serde_json::to_vec(&payload).ok());
+
     tokio::task::spawn_blocking(move || {
-        export_logs_blocking(project_name, project_version, client_context, diagnostics).map_err(|error| {
-            log::warn!("日志导出失败: {error}");
-            match error.as_str() {
-                "日志目录不存在"
-                | "没有可导出的日志文件"
-                | "读取日志目录失败"
-                | "无法创建导出临时目录" => error,
-                _ => "日志导出失败，请检查可用空间和目录权限".to_owned(),
-            }
-        })
+        let mut prepared = prepared;
+        let archive = prepared
+            .archive
+            .take()
+            .ok_or_else(|| map_export_error("导出归档状态异常".to_string()))?;
+        archive
+            .finalize(attestation_bytes.as_deref())
+            .map_err(|e| format!("完成压缩失败 [{}]: {}", prepared.archive_path.display(), e))
+            .map_err(map_export_error)?;
+        prepared.finished = true;
+
+        log::info!(
+            "日志导出完成：写入 {} 个文件，预算省略 {} 个文件，来源凭证={}",
+            prepared.added,
+            prepared.omitted_len,
+            if attestation_bytes.is_some() { "已附带" } else { "离线降级" }
+        );
+
+        // 只保留最近 MAX_EXPORTS_TO_KEEP 次导出。清理失败仅 warn，不影响本次结果。
+        prune_old_exports(&prepared.exports_root, &prepared.out_dir);
+
+        Ok(prepared.archive_path.to_string_lossy().to_string())
     })
     .await
     .map_err(|_| "导出任务执行失败".to_owned())?
@@ -1105,12 +1211,12 @@ fn write_island_report(root: &Path, events: &[u8], manifest: &str) -> Result<Str
     Ok(path.to_string_lossy().into_owned())
 }
 
-fn export_logs_blocking(
+fn prepare_export_logs_blocking(
     project_name: Option<String>,
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
     diagnostics: (Vec<u8>, String),
-) -> Result<String, String> {
+) -> Result<PreparedLogExport, String> {
     use std::fs::File;
 
     // 日志在数据目录下（macOS: ~/Library/Application Support/MXU/debug）
@@ -1246,6 +1352,14 @@ fn export_logs_blocking(
     let mut integrity = crate::integrity::run_full_check_and_update();
     // Only extra files can have user-provided names. The other paths come from the signed manifest.
     integrity.extra_files.clear();
+    let frontend_anchors = client_context
+        .as_ref()
+        .and_then(|c| c.content_anchors.as_deref())
+        .unwrap_or(&[]);
+    let exported_names = archive.exported_names();
+    let content_anchors =
+        attestation::evaluate_content_anchors(&debug_dir, &exported_names, frontend_anchors);
+
     let manifest = build_export_manifest(
         &now,
         added,
@@ -1254,23 +1368,26 @@ fn export_logs_blocking(
         &environment,
         client_context.as_ref(),
         Some(&integrity),
+        &content_anchors,
     );
     let mut manifest = privacy.manifest(&manifest);
     manifest.push_str(&format!("UID-masked screenshots: {included_images}\n"));
-    archive
-        .finish(&manifest)
-        .map_err(|e| format!("完成压缩失败 [{}]: {}", archive_path.display(), e))?;
+    let bundle_digest = archive
+        .write_manifest(&manifest)
+        .map_err(|e| format!("写入导出清单失败 [{}]: {}", archive_path.display(), e))?;
 
-    log::info!(
-        "日志导出完成：写入 {} 个文件，预算省略 {} 个文件",
+    Ok(PreparedLogExport {
+        archive: Some(archive),
+        archive_path,
+        exports_root,
+        out_dir,
         added,
-        omitted.len()
-    );
-
-    // 只保留最近 MAX_EXPORTS_TO_KEEP 次导出。清理失败仅 warn，不影响本次结果。
-    prune_old_exports(&exports_root, &out_dir);
-
-    Ok(archive_path.to_string_lossy().to_string())
+        omitted_len: omitted.len(),
+        bundle_digest,
+        client_version: environment.client_version,
+        integrity_state: integrity.status.as_str().to_string(),
+        finished: false,
+    })
 }
 
 /// Rust 侧采集的可信运行环境（不含本地路径）。
@@ -1332,6 +1449,7 @@ fn build_export_manifest(
     environment: &ExportEnvironment,
     client_context: Option<&ExportClientContext>,
     integrity: Option<&crate::integrity::IntegrityReport>,
+    content_anchors: &[(String, &str)],
 ) -> String {
     use std::fmt::Write as _;
 
@@ -1364,6 +1482,8 @@ fn build_export_manifest(
             ("Locale", &context.locale),
             ("Timezone", &context.timezone),
             ("File logger", &context.file_logger_status),
+            ("Run-ID", &context.run_id),
+            ("Task-ID", &context.task_id),
         ] {
             if let Some(value) = value {
                 let cleaned = sanitize_manifest_field(value);
@@ -1390,6 +1510,9 @@ fn build_export_manifest(
 
     if let Some(report) = integrity {
         text.push_str(&crate::integrity::format_manifest_section(report));
+    }
+    if !content_anchors.is_empty() {
+        text.push_str(&attestation::format_content_anchors_section(content_anchors));
     }
 
     let _ = write!(
@@ -1445,6 +1568,9 @@ mod export_manifest_tests {
                 "clientVersion: 0.2.2".to_string(),
                 "os: windows".to_string(),
             ]),
+            run_id: Some("run-test-01".to_string()),
+            task_id: Some("task-42".to_string()),
+            content_anchors: None,
         }
     }
 
@@ -1458,6 +1584,7 @@ mod export_manifest_tests {
             &sample_environment(),
             Some(&sample_context()),
             None,
+            &[("client-main.log".to_string(), "ok")],
         );
 
         assert!(text.contains("OS: windows Windows 11"));
@@ -1484,6 +1611,7 @@ mod export_manifest_tests {
             &sample_environment(),
             None,
             None,
+            &[],
         );
 
         assert!(!text.contains("[Client context]"));
@@ -1508,6 +1636,7 @@ mod export_manifest_tests {
             &sample_environment(),
             Some(&context),
             None,
+            &[],
         );
 
         assert!(text.contains("Locale: zh-CN Included files: 999"));
@@ -1536,6 +1665,7 @@ mod export_manifest_tests {
             &sample_environment(),
             None,
             Some(&report),
+            &[],
         );
         assert!(text.contains("[Integrity]") && text.contains("Status: official_modified"));
         assert!(
