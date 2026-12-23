@@ -3562,7 +3562,6 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
- "maapetit-hdr",
  "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",

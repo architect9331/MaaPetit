@@ -1,16 +1,24 @@
+import ctypes
+import mmap
 import struct
-from io import BytesIO
+import sys
+from ctypes import wintypes
+from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
 
 import numpy as np
 import pytest
 
-from maapetit.agent.frame_stream import ReadFrame
+from maapetit.agent import frame_stream as stream
+from maapetit.agent.frame_stream import ReadFrame, StreamStatus
 
 
 def test_newest_frame_after_input_is_owned(monkeypatch):
-    send = BytesIO()
+    exchange = Mock(side_effect=[7, 19, 22])
     pixels = np.zeros((4, 6, 3), dtype=np.uint8)
-    read = ReadFrame(send, BytesIO(struct.pack("<qqq", 7, 19, 22)), pixels)
+    read = ReadFrame(exchange, pixels)
     first = read()
     pixels.fill(42)
     monkeypatch.setattr("time.perf_counter_ns", lambda: 1500)
@@ -18,106 +26,77 @@ def test_newest_frame_after_input_is_owned(monkeypatch):
     assert np.all(read() == 42)
     assert np.all(first == 0)
     assert np.all(read() == 42)
-    assert struct.unpack("<qqq", send.getvalue()) == (0, 15, 19)
+    assert [call.args[0] for call in exchange.call_args_list] == [0, 15, 19]
 
 
-@pytest.mark.parametrize(
-    "tail", [b"", b"short", struct.pack("<q", 4), struct.pack("<q", 5)]
-)
-def test_stalled_or_closed_reader_falls_back_permanently(tail):
-    send = BytesIO()
-    read = ReadFrame(
-        send, BytesIO(struct.pack("<q", 5) + tail), np.zeros((1, 1, 3), dtype=np.uint8)
-    )
+@pytest.mark.parametrize("tail", [OSError("host lost"), -1, 4, 5])
+def test_disconnected_stream_stays_closed(tail):
+    exchange = Mock(side_effect=[5, tail])
+    read = ReadFrame(exchange, np.zeros((1, 1, 3), dtype=np.uint8))
     assert read() is not None
+    assert read.read_new() is StreamStatus.DISCONNECTED
     assert read() is None
-    assert read() is None
-    assert len(send.getvalue()) == 16
+    assert exchange.call_count == 2
 
 
 def test_quiet_window_resumes_without_reusing_pixels_or_losing_watermark():
-    send = BytesIO()
+    exchange = Mock(side_effect=[7, 0, 11])
     pixels = np.zeros((1, 1, 3), dtype=np.uint8)
-    read = ReadFrame(send, BytesIO(struct.pack("<qqq", 7, 0, 11)), pixels)
+    read = ReadFrame(exchange, pixels)
     assert np.all(read() == 0)
-    assert read() is None
+    assert read.read_new() is StreamStatus.QUIET
     pixels.fill(42)
     assert np.all(read() == 42)
-    assert struct.unpack("<qqq", send.getvalue()) == (0, 7, 7)
+    assert [call.args[0] for call in exchange.call_args_list] == [0, 7, 7]
 
 
-def test_stuck_child_is_terminated_and_reader_stays_closed():
-    from threading import Event, Thread
-    from unittest.mock import Mock
-
-    stopped = Event()
-
-    class StuckPipe(BytesIO):
-        def read(self, n):
-            assert stopped.wait(2)
-            return b""
-
-    child = Mock()
-    child.kill.side_effect = stopped.set
-    reader = ReadFrame(BytesIO(), StuckPipe(), np.zeros((1, 1, 3), dtype=np.uint8))
-    guard = Thread(target=reader.guard, args=(child, stopped, 0.01), daemon=True)
-    guard.start()
-    assert reader() is None
-    guard.join(1)
-    child.kill.assert_called_once()
-    assert reader() is None
+def controller(name):
+    return SimpleNamespace(info={
+        "type": "custom", "hwnd": 123, "frame_stream": name,
+        "screencap_method": stream.MaaWin32ScreencapMethodEnum.FramePool,
+    }, resolution=(3840, 2160))
 
 
-@pytest.mark.parametrize(
-    "metadata,expected_mode",
-    [
-        ({"type": "win32"}, "off"),
-        ({"type": "custom", "hdr_mode": "auto"}, "auto"),
-        ({"type": "custom", "hdr_mode": "off"}, "off"),
-        ({"type": "custom", "hdr_mode": "force"}, "force"),
-    ],
-)
-def test_native_and_hdr_controllers_share_the_frame_reader(
-    monkeypatch, tmp_path, metadata, expected_mode
-):
-    import json
-    import mmap
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
-
-    from maapetit.agent import frame_stream as stream
-
-    client = tmp_path / "mxu.exe"
-    client.touch()
+def test_missing_subscription_uses_controller_and_propagates_task_error(monkeypatch):
     monkeypatch.setattr(stream, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(stream, "_client", lambda: client)
-    # Model the Windows mapping and pipe handoff on all CI hosts.
-    shared = mmap.mmap(-1, 18)
-    monkeypatch.setattr(stream, "mmap", SimpleNamespace(mmap=lambda *a, **kw: shared))
-    process = MagicMock(stdin=BytesIO(), stdout=BytesIO(struct.pack("<q", 17)))
-    launch = MagicMock(return_value=process)
-    monkeypatch.setattr(
-        stream, "subprocess", SimpleNamespace(Popen=launch, PIPE=-1, CREATE_NO_WINDOW=0)
-    )
-    controller = SimpleNamespace(
-        info={
-            **metadata,
-            "hwnd": 123,
-            "hdr_brightness": 125,
-            "screencap_method": stream.MaaWin32ScreencapMethodEnum.FramePool,
-        },
-        resolution=(3840, 2160),
-    )
-    with stream.frame_stream(controller, (3, 2)) as read:
-        assert read is not None
-        (size,) = struct.unpack_from("<H", process.stdin.getvalue())
-        header = json.loads(process.stdin.getvalue()[2 : 2 + size])
-        assert header["source"] == [3840, 2160]
-        assert header["target"] == [3, 2]
-        assert header["mode"] == expected_mode
-        assert header["brightness"] == 125
-        shared[0:3] = bytes([1, 2, 3])
-        image = read()
-        assert image.shape == (2, 3, 3)
-        assert image[0, 0].tolist() == [1, 2, 3]
-    assert launch.call_args.args[0] == [str(client), "--frame-reader"]
+    with pytest.raises(OSError, match="task"):
+        with stream.frame_stream(controller(None), (3, 2)) as read:
+            assert read is None
+            raise OSError("task")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 kernel events")
+def test_event_handoff_exclusive_reader_and_reconnect():
+    name = "Local\\MaaPetitFrames-" + uuid4().hex
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateEventW.restype = k.OpenEventW.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = k.SetEvent.argtypes = (wintypes.HANDLE,)
+    k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    request = k.CreateEventW(None, False, False, name)
+    assert request
+
+    def serve():
+        assert k.WaitForSingleObject(request, 3000) == 0
+        with mmap.mmap(-1, 50, tagname=name + "-image") as buf:
+            assert struct.unpack_from("<IIIIqq", buf) == (3840, 2160, 3, 2, 0, -1)
+            buf[32:35] = bytes([1, 2, 3])
+            struct.pack_into("<q", buf, 24, 17)
+        ready = k.OpenEventW(2, False, name + "-ready")
+        assert ready and k.SetEvent(ready)
+        k.CloseHandle(ready)
+
+    try:
+        for _ in range(2):
+            with stream.frame_stream(controller(name), (3, 2)) as read:
+                assert read
+                with stream.frame_stream(controller(name), (3, 2)) as duplicate:
+                    assert duplicate is None
+                worker = Thread(target=serve)
+                worker.start()
+                image = read()
+                worker.join()
+                assert image.shape == (2, 3, 3)
+                assert image[0, 0].tolist() == [1, 2, 3]
+            assert read() is None
+    finally:
+        k.CloseHandle(request)

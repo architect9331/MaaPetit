@@ -1,57 +1,50 @@
-"""Event-driven frames from the desktop client's WGC reader."""
+"""Demand-driven frames from the current controller's capture service."""
 
 from __future__ import annotations
 
-import json
+import ctypes
 import logging
 import mmap
+import re
 import struct
-import subprocess
 import sys
 import time
-from collections.abc import Generator
-from contextlib import contextmanager
-from pathlib import Path
-from threading import Event, Thread
-from typing import IO, TYPE_CHECKING
-from uuid import uuid4
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes
+from enum import Enum, auto
+from typing import TYPE_CHECKING
 
 import numpy as np
 from maa.define import MaaWin32ScreencapMethodEnum
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import is_win32_controller_info
-from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maa.controller import Controller
 
 
-class ReadFrame:
-    """One consumer. The producer only writes after receiving our next request."""
+_log = logging.getLogger(__name__)
+# stream.rs: source width/height, target width/height, QPC threshold, reply.
+_HEADER = struct.Struct("<IIIIqq")
+_EVENT_MODIFY_STATE = 0x0002
+_ERROR_ALREADY_EXISTS = 183
 
-    def __init__(self, send: IO[bytes], receive: IO[bytes], pixels: Frame):
-        self._send = send
-        self._receive = receive
+
+class StreamStatus(Enum):
+    QUIET = auto()
+    DISCONNECTED = auto()
+
+
+class ReadFrame:
+    """One consumer. A returned image remains valid after the next request."""
+
+    def __init__(self, exchange: Callable[[int], int], pixels: Frame):
+        self._exchange = exchange
         self._pixels = pixels
         self._after = 0
         self._closed = False
-        self._request_since: float | None = None
-
-    def guard(
-        self, process: subprocess.Popen[bytes], done: Event, timeout: float = 2.0
-    ) -> None:
-        # Only guard a blocked pipe round trip. A slow OCR or idle controller
-        # can legitimately go a long time without asking for a frame.
-        while not done.wait(timeout):
-            since = self._request_since
-            if (
-                since is not None
-                and time.monotonic() - since >= timeout
-                and self._request_since == since
-            ):
-                process.kill()
-                return
 
     def close(self) -> None:
         self._closed = True
@@ -60,117 +53,89 @@ class ReadFrame:
         # WGC SystemRelativeTime uses 100 ns QPC ticks.
         self._after = max(self._after, time.perf_counter_ns() // 100)
 
-    def __call__(self) -> Frame | None:
+    def read_new(self) -> Frame | StreamStatus:
         if self._closed:
-            return None
+            return StreamStatus.DISCONNECTED
         try:
-            self._request_since = time.monotonic()
-            self._send.write(struct.pack("<q", self._after))
-            self._send.flush()
-            reply = self._receive.read(8)
-            if len(reply) == 8:
-                (stamp,) = struct.unpack("<q", reply)
-                if stamp == 0:
-                    # No new WGC frame. Use Maa for this request only.
-                    return None
-                if stamp > self._after:
-                    self._after = stamp
-                    # OCR may keep the pixels after the next capture.
-                    return self._pixels.copy()
-        except OSError:
-            logging.getLogger(__name__).debug("Frame transport closed", exc_info=True)
-        finally:
-            self._request_since = None
-        self._closed = True
-        logging.getLogger(__name__).warning(
-            "Frame stream ended, reverting to controller"
-        )
-        return None
+            stamp = self._exchange(self._after)
+            if stamp == 0:
+                return StreamStatus.QUIET
+            if stamp <= self._after:
+                raise OSError(f"invalid or disconnected frame stream (stamp={stamp})")
+        except OSError as error:
+            self.close()
+            _log.warning("WGC subscription ended, reverting to controller: %s", error)
+            return StreamStatus.DISCONNECTED
+        self._after = stamp
+        return self._pixels.copy()
+
+    def __call__(self) -> Frame | None:
+        # Runtime.capture requires a snapshot even for a static window.
+        # A quiet stream remains subscribed for the next request.
+        result = self.read_new()
+        return None if isinstance(result, StreamStatus) else result
 
 
-def _client() -> Path:
-    root = app_root()
-    exe = root / "mxu.exe"
-    if not exe.is_file() and (root / "client/src-tauri/Cargo.toml").is_file():
-        return root / "client/src-tauri/target/debug/mxu.exe"
-    return exe
+def _subscribe(
+    stack: ExitStack, name: str, source: tuple[int, int], target: tuple[int, int]
+) -> ReadFrame:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.OpenEventW.restype = wintypes.HANDLE
+    kernel.CreateEventW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.SetEvent.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+
+    request = kernel.OpenEventW(_EVENT_MODIFY_STATE, False, name)
+    if not request:
+        raise ctypes.WinError(ctypes.get_last_error())
+    stack.callback(kernel.CloseHandle, request)
+    ready = kernel.CreateEventW(None, False, False, name + "-ready")
+    error = ctypes.get_last_error()
+    if not ready:
+        raise ctypes.WinError(error)
+    stack.callback(kernel.CloseHandle, ready)
+    if error == _ERROR_ALREADY_EXISTS:
+        raise OSError("controller already has a frame subscriber")
+
+    width, height = target
+    memory = stack.enter_context(mmap.mmap(-1, _HEADER.size + width * height * 3, tagname=name + "-image"))
+    pixels = np.ndarray((height, width, 3), dtype=np.uint8, buffer=memory, offset=_HEADER.size)
+
+    def exchange(after: int) -> int:
+        _HEADER.pack_into(memory, 0, *source, *target, after, -1)
+        if not kernel.SetEvent(request):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Bound a dead host, not the time between reads. SetEvent wakes us immediately.
+        if kernel.WaitForSingleObject(ready, 2000) != 0:
+            raise OSError("frame host did not respond")
+        return int(_HEADER.unpack_from(memory)[-1])
+
+    reader = ReadFrame(exchange, pixels)
+    stack.callback(reader.close)
+    return reader
 
 
 @contextmanager
 def frame_stream(
     controller: Controller, target: tuple[int, int]
 ) -> Generator[ReadFrame | None]:
-    """Use the controller's geometry and HDR policy. Unsupported controllers stay on Maa."""
-    try:
-        info = controller.info if sys.platform == "win32" else None
-    except (AttributeError, OSError, RuntimeError):
-        info = None
-    if (
-        not isinstance(info, dict)
-        or not is_win32_controller_info(info)
-        or info.get("screencap_method") != MaaWin32ScreencapMethodEnum.FramePool
-        or not _client().is_file()
-    ):
-        yield None
-        return
-
-    mode = "off" if info["type"] == "win32" else info.get("hdr_mode")
-    if mode not in ("auto", "force", "off"):
-        yield None
-        return
-    key = uuid4().hex
-    width, height = target
-    try:
-        header = json.dumps(
-            {
-                "id": key,
-                "source": controller.resolution,
-                "target": target,
-                "hwnd": info["hwnd"],
-                "mode": mode,
-                "brightness": info.get("hdr_brightness", 100),
-            }
-        ).encode()
-        memory = mmap.mmap(
-            -1, width * height * 3, tagname=f"Local\\MaaPetitFrames-{key}"
-        )
-    except (OSError, RuntimeError, ValueError):
-        yield None
-        return
-
-    with memory:
+    """Subscribe to a host capability. Other backends retain their controller API."""
+    with ExitStack() as stack:
+        reader = None
         try:
-            process = subprocess.Popen(
-                [str(_client()), "--frame-reader"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        except OSError:
-            yield None
-            return
-        with process:
-            assert process.stdin and process.stdout
-            try:
-                process.stdin.write(struct.pack("<H", len(header)) + header)
-                process.stdin.flush()
-            except OSError:
-                process.kill()
-                yield None
-                return
-            pixels = np.ndarray((height, width, 3), dtype=np.uint8, buffer=memory)
-            reader = ReadFrame(process.stdin, process.stdout, pixels)
-            done = Event()
-            guard = Thread(target=reader.guard, args=(process, done), daemon=True)
-            guard.start()
-            try:
-                yield reader
-            finally:
-                reader.close()
-                done.set()
-                guard.join()
-                process.stdin.close()
-                try:
-                    process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+            info = controller.info if sys.platform == "win32" else None
+            if (isinstance(info, dict) and is_win32_controller_info(info)
+                    and info.get("screencap_method") == MaaWin32ScreencapMethodEnum.FramePool):
+                name = info.get("frame_stream")
+                if not isinstance(name, str) or not re.fullmatch(r"Local\\MaaPetitFrames-[0-9a-f]{32}", name):
+                    raise OSError("controller advertised no compatible frame stream")
+                reader = _subscribe(stack, name, controller.resolution, target)
+                _log.info("Using host WGC frame stream at %s", target)
+        except (AttributeError, OSError, RuntimeError, ValueError) as error:
+            stack.close()
+            _log.warning("WGC subscription unavailable, using controller: %s", error)
+        yield reader

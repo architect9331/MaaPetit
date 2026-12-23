@@ -98,7 +98,6 @@ required-features = ["island-replay"]
 tauri-build = { version = "2", features = ["codegen"] }
 
 [dependencies]
-maapetit-hdr.workspace = true
 chrono.workspace = true
 maapetit-assets.workspace = true
 maapetit-app.workspace = true

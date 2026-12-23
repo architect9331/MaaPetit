@@ -22,10 +22,6 @@ mod shader;
 mod wgc_capture;
 #[cfg(windows)]
 mod stream;
-#[cfg(windows)]
-mod reader;
-#[cfg(windows)]
-pub use reader::run_frame_reader;
 
 #[cfg(windows)]
 pub use ffi::HdrControllerHandle;

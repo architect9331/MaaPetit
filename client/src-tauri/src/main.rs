@@ -5,10 +5,6 @@
 mod webview2;
 
 fn main() {
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--frame-reader")) {
-        std::process::exit(maapetit_hdr::run_frame_reader());
-    }
     maapetit_web::publication::run_agent_store();
     #[cfg(target_os = "windows")]
     if let Some(code) = maapetit_platform::run_mouse_guard_cli() {
