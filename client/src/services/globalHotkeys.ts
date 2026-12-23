@@ -18,10 +18,17 @@ export function isGlobalHotkeyActive(combo: string) {
   return registered.has(combo);
 }
 
+// Sprint holds Shift across frames. Restrict aliases to function keys so
+// ordinary typing and explicitly assigned chords retain their meaning.
+export function sprintShortcut(combo: string) {
+  return /^F(?:[1-9]|1[0-9]|2[0-4])$/i.test(combo) ? `Shift+${combo}` : undefined;
+}
+
 export function bindGlobalHotkeys(
   keys: Partial<Record<Action, string>>,
   trigger: (action: Action) => void,
   setError: (error: GlobalHotkeyError | null) => void,
+  running = false,
 ) {
   let disposed = false;
   const shortcuts: string[] = [];
@@ -63,6 +70,29 @@ export function bindGlobalHotkeys(
         if (!disposed) registered.add(combo);
       } catch (err) {
         report(combo, err);
+      }
+    }
+
+    // Register aliases last so explicit shortcuts (including minimap) win.
+    if (running) {
+      for (const action of actions) {
+        if (disposed) return;
+        const key = keys[action];
+        if (!key || !registered.has(key)) continue;
+        const alias = sprintShortcut(key);
+        if (!alias || seen.has(alias.toLowerCase())) continue;
+        seen.add(alias.toLowerCase());
+        try {
+          const plugin = await import('@tauri-apps/plugin-global-shortcut');
+          if (disposed) return;
+          await plugin.register(alias, ({ state }) => {
+            if (!disposed && state === 'Pressed') trigger(action);
+          });
+          shortcuts.push(alias);
+          if (!disposed) registered.add(alias);
+        } catch (err) {
+          loggers.app.warn('奔跑期间的备用快捷键不可用:', alias, err);
+        }
       }
     }
 

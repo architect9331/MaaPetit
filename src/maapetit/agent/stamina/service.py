@@ -14,6 +14,7 @@ from .models import (
     EatFailure, EatMetrics, StaminaBlocked, StaminaDepleted, StaminaOutcome,
     StaminaReady, StaminaStopped, StaminaTrigger, ToolIdlePolicy,
 )
+from .portable import PortableGauge, read_digit
 from .recovery import recover_stamina
 from .vision import FoodVision
 from .resident import ResidentState, ResidentTick
@@ -36,22 +37,44 @@ class StaminaService:
             state.backoff = backoff
         return state
 
-    def try_portable_food(self, frame: Frame) -> bool:
-        """Send one nonblocking tap for a confirmed low reading while moving.
+    @cached_property
+    def portable(self) -> PortableGauge:
+        return PortableGauge()
 
-        The caller checks the HUD again on subsequent frames. Never wait for
-        an animation or retry a key while a movement key is still held.
-        """
-        if not self.auto_eat or self.runtime.stopped or not self.vision.ready:
-            return False
-        if task_time.monotonic() < self.metrics.grace_until:
-            return False
-        if getattr(getattr(self.vision, "bag_backoff", None), "paused", False):
-            return False
-        status = self.vision.inspect(frame)
-        if not status.hud_visible or not status.food_configured:
-            return False
-        return self.runtime.press_key("food", post_delay=0.0)
+    def try_portable_food(
+        self, frame: Frame, *, policy: ToolIdlePolicy, allow_eat: bool = True,
+    ) -> StaminaOutcome | None:
+        """Sample while moving. Release controls before the shared recovery loop."""
+        now = task_time.monotonic()
+        vision = self.vision
+        if (not self.auto_eat or self.runtime.stopped or not isinstance(vision, FoodVision)
+                or not vision.ready or now < self.metrics.grace_until or vision.bag_backoff.paused):
+            self.portable.sample = None
+            return None
+        status, key = vision._inspect_with_key(frame)
+        if not key or not status.hud_visible or not status.food_configured:
+            self.portable.sample = None
+            return None
+        digit = read_digit(frame, key, vision.horizontal_scale(), status.hunger_zero)
+        if not self.portable.confirmed(frame, digit, now) or not allow_eat:
+            return None
+        self.portable.sample = None
+        policy.release_controls()
+
+        def still_low(img: Frame) -> bool:
+            current, anchor = vision._inspect_with_key(img)
+            if current.low_stamina_toast or current.hunger_zero:
+                return True
+            # A full gauge may hide the slot. The engine requires prior animation
+            # evidence and an idle HUD in that case.
+            if anchor is None:
+                return current.hud_visible
+            return not self.portable.restored(img, anchor, vision.horizontal_scale(), task_time.monotonic())
+
+        try:
+            return self._eat(frame, policy, True, recovery_pending=still_low)
+        finally:
+            self.portable.sample = None
 
     def low_signal(self, frame: Frame) -> bool:
         """A fresh tool toast overrides the grace period for a lingering zero."""
@@ -98,7 +121,8 @@ class StaminaService:
             return True
         return ui_overlays.has_no_stamina_toast(self.runtime, frame)
 
-    def _eat(self, frame: Frame, policy: ToolIdlePolicy, forced: bool) -> StaminaOutcome:
+    def _eat(self, frame: Frame, policy: ToolIdlePolicy, forced: bool, *,
+             recovery_pending: Callable[[Frame], bool] | None = None) -> StaminaOutcome:
         self.metrics.recovered_frames = 0
         if not self.auto_eat:
             self.metrics.record_stop(EatFailure.DISABLED)
@@ -106,7 +130,8 @@ class StaminaService:
             return StaminaDepleted(frame, "未开启自动吃食物")
         with timed("eat"):
             ok, eaten, latest, reason = recover_stamina(
-                self.runtime, self.vision, frame, policy, self.metrics, self._toast if forced else None,
+                self.runtime, self.vision, frame, policy, self.metrics,
+                recovery_pending or (self._toast if forced else None),
             )
         if self.runtime.stopped:
             return StaminaStopped(latest)

@@ -29,6 +29,7 @@ from maapetit.agent.flick_calibration import (
     plan_z,
 )
 from maapetit.agent.navigation.line_route import ensure_walk_mode
+from maapetit.agent.task_control import TaskStopped
 
 RATE = 0.10
 SEED_KEY = ("pond", 1280, 720)
@@ -707,6 +708,10 @@ def robust_scale(values, minimum):
     return float(median(good))
 
 
+def exceeds_step_limit(dx: int, dy: int) -> bool:
+    return abs(dx) > 1700 or abs(dy) > 1800
+
+
 def response(trial, ret, target, vertical, scales):
     x, y = target
     trial.z = plan_z(ret.cy, y, 720)
@@ -750,13 +755,14 @@ class Calibrator:
         self.ring_images = {}
 
     def guard(self):
+        if self.rt.stopped:
+            raise TaskStopped("任务已停止。")
         if (
-            self.rt.stopped
-            or self.a.generation != self.generation
+            self.a.generation != self.generation
             or not self.a.foreground()
             or (self.key and profile_key(self.rt) != self.key)
         ):
-            raise Lost("校准期间停止、失焦或画面尺寸变化，未保存")
+            raise Lost("校准期间失焦或画面尺寸变化，未保存")
         self.a.check()
 
     def frame(self, wait=0.0):
@@ -873,7 +879,7 @@ class Calibrator:
         return float(value)
 
     def move(self, dx, dy):
-        if abs(dx) > 1700 or abs(dy) > 1800:
+        if exceeds_step_limit(dx, dy):
             raise Lost("校准步长超出限制")
         count = max(1, math.ceil(abs(dy) / 260), math.ceil(abs(dx) / 520))
         for i in range(count):
@@ -899,14 +905,17 @@ class Calibrator:
                 continue
             try:
                 masked, _ = diagnostic_image(frame, full_frame=True)
-                data = cv2.imencode(".png", masked)[1].tobytes()
+                ok, encoded = cv2.imencode(".png", masked)
+                if not ok:
+                    raise OSError("诊断截图编码失败。")
+                data = encoded.tobytes()
                 (self.p.folder / f"cal_ring_{label}.png").write_bytes(data)
                 if attempt is not None and label.startswith("divider_"):
                     (self.p.folder / f"cal_ring_{label}_try{attempt}.png").write_bytes(
                         data
                     )
             except (OSError, ValueError, cv2.error) as exc:
-                self.p.event(f"cal_image_error {exc}")
+                self.p.event(f"cal_image_error {type(exc).__name__}")
 
     def locate_pool(self, img):
         """Use one segmentation and the same divider for the check and the next move."""
@@ -1133,6 +1142,7 @@ class Calibrator:
         self.guard()
         if not fv.set_left_hold(self.a, True):
             raise Lost("未能开始试抛")
+        sample_failed = stopped = False
         try:
             frame, ring = self.ring(initial=True)
             for i in range(MAX_PROBES):
@@ -1141,7 +1151,7 @@ class Calibrator:
                 if target is None:
                     raise SampleUnavailable("落点附近没有足够的可用水面")
                 sent = response(trial, ring, target, v, scales)
-                if abs(sent[0]) > 1700 or abs(sent[1]) > 1800:
+                if exceeds_step_limit(*sent[:2]):
                     # A high input multiplier can put a distant test beyond
                     # the controller cap. Plan a closer target, never clip a
                     # command while keeping the old target in the fit.
@@ -1155,6 +1165,16 @@ class Calibrator:
                     if target is None:
                         raise SampleUnavailable("当前池内缺少安全的短距离落点")
                     sent = response(trial, ring, target, v, scales)
+                    if exceeds_step_limit(*sent[:2]):
+                        # Saved factors may come from a different sensitivity.
+                        self.scales = scales = (1.0, 1.0)
+                        previous_check = None
+                        fit_ready = False
+                        xs.clear()
+                        ys.clear()
+                        sent = response(trial, ring, target, v, scales)
+                        if exceeds_step_limit(*sent[:2]):
+                            raise SampleUnavailable("默认倍率下短距离试抛仍超出安全步长")
                 self.p.event(
                     f"cal_probe pool={number} step={i + 1} start={(ring.cx, ring.cy)} target={target} sent={sent[:2]} scales={scales}"
                 )
@@ -1260,14 +1280,25 @@ class Calibrator:
                     len(xs), validation_errors, missing_bg, rejected, rebased
                 )
             )
+        except TaskStopped:
+            stopped = True
+            raise
+        except SampleUnavailable:
+            sample_failed = True
+            raise
         finally:
             fv.set_left_hold(self.a, False)
-            if (
-                not self.rt.stopped
-                and self.a.generation == self.generation
-                and self.a.foreground()
-            ):
-                self.settle()
+            if self.rt.stopped:
+                raise TaskStopped("任务已停止。")
+            if not stopped and self.a.generation == self.generation and self.a.foreground():
+                try:
+                    self.settle()
+                except Lost as exc:
+                    if not sample_failed:
+                        raise
+                    # calibrate_pool rechecks focus, input and two idle bank
+                    # frames before allowing another trial after a missed sample.
+                    self.p.event(f"cal_settle_failed {exc}")
 
     def save_verified(self, data, part):
         self.guard()
@@ -1420,6 +1451,6 @@ class Calibrator:
             self.rt.log("本次六池校准已完成，下次巡回自动使用。")
             return True
         except OSError as exc:
-            raise Lost(f"校准文件读写失败，{exc}") from exc
+            raise Lost(f"校准文件读写失败（{type(exc).__name__}）") from exc
         finally:
             self.a.release()

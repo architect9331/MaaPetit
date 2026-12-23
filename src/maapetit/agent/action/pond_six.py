@@ -17,7 +17,6 @@ from maapetit.agent import fishing_vision as fv
 from maapetit.agent import inland_fishing_vision as iv
 from maapetit.agent.action import inland_lake_fishing as lake
 from maapetit.agent.action.pond_fishing import PondFishing
-from maapetit.agent.action.pond_food import SixTravelFood
 from maapetit.agent.action.pond_pair import PairFishing, pair_grid
 from maapetit.agent.action.pond_route import (
     BASE_PPD,
@@ -32,16 +31,13 @@ from maapetit.agent.daily.clock import server_day_key
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, PondMotion
-from maapetit.agent.game_view import horizontal_scale_of, hud_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import DEFAULT_INLAND_LINE_MODEL
 from maapetit.agent.navigation.line_route import ensure_walk_mode
 from maapetit.agent.navigation.models import GameWindowClosed
-from maapetit.agent.stamina import FoodBagGuard
+from maapetit.agent.stamina import StaminaReady, StaminaService, StaminaStopped, ToolIdlePolicy
 from maapetit.agent.task_control import FocusLost, TaskStopped
-from maapetit.agent.vision import prepared_template
 
-SIX_VERSION = "v1.23"
 
 
 def six_water_segmenter():
@@ -342,8 +338,6 @@ NUDGE_CENTER_PX = (
     12  # Reticle coordinates use the same 1280-wide reference as the servo.
 )
 NUDGE_SETTLE_S = (0.070, 0.050)
-MEAL_HUD_LIMIT = 2.0
-MEAL_ANIMATION_LIMIT = 3.35
 
 
 class SixDebug:
@@ -830,12 +824,15 @@ class CastInputs:
         if r.params.get("six_debug"):
             try:
                 masked, _ = diagnostic_image(frame, full_frame=True)
-                data = cv2.imencode(".png", masked)[1].tobytes()
+                ok, encoded = cv2.imencode(".png", masked)
+                if not ok:
+                    raise OSError("诊断图编码失败")
+                data = encoded.tobytes()
                 (r.folder / f"ring_{self.pond}_{min(failures, 2)}.png").write_bytes(
                     data
                 )
             except (cv2.error, ValueError, OSError) as exc:
-                r.event(f"ring_snapshot_error {exc}")
+                r.event(f"ring_snapshot_error {type(exc).__name__}")
         if failures < 2:
             return
         # The ordinary engine has already tried vertical recovery on both
@@ -1403,7 +1400,7 @@ class PoolTracker(lake.CoastalAdaptiveTracker):
 
 class SixFishing(PairFishing):
     patrol_name = "six_ponds"
-    label = f"双排六池钓鱼 {SIX_VERSION}"
+    label = "双排六池钓鱼"
     live_counts = True
     fixed_pond = True
     water_error = UnclearWater
@@ -1425,7 +1422,7 @@ class SixFishing(PairFishing):
             tracker.start_pond_patrol()
         self.verified_empty = None
         self.food_watch = (
-            SixTravelFood(self)
+            StaminaService(self.rt, self.food, metrics=self.count.eat_metrics)
             if self.auto_eat and route.params.get("travel_food", True)
             else None
         )
@@ -2115,27 +2112,6 @@ class SixFishing(PairFishing):
         return self.defer_pond(pond, reason)
 
 
-def consumables_panel(frame, scale):
-    """Require both the selected consumables tab and a full light inventory panel."""
-    if frame is None or frame.shape != (720, 1280, 3):
-        return False
-    x, y, w, h = hud_roi((880, 20, 380, 590), scale)
-    hue, sat, val = cv2.split(
-        cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2HSV)
-    )
-    if ((hue > 14) & (hue < 40) & (sat > 10) & (sat < 95) & (val > 180)).mean() < 0.50:
-        return False
-    path = RESOURCE / "image" / "exploration" / "food_bag_tab.png"
-    x, y, w, h = hud_roi((1160, 148, 112, 135), scale)
-    gray = cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
-    try:
-        tab = prepared_template(path, scale=1.0, scale_x=scale, grayscale=True).image
-    except (OSError, ValueError):
-        return False
-    score = cv2.matchTemplate(gray, tab, cv2.TM_CCOEFF_NORMED)
-    return cv2.minMaxLoc(score)[1] >= 0.90
-
-
 class EfficiencyMeter:
     """One clock for the entire task, including retries and interrupted crossings."""
 
@@ -2221,7 +2197,6 @@ class SixRecovery:
         self.a = self.r.adapter
         self.generation = self.a.generation
         self.day = server_day_key()
-        self.watching = False
         self.seeking = False
         self.next_poll = 0.0
         self.blocked = 0
@@ -2244,7 +2219,7 @@ class SixRecovery:
             if not self.clear_view(frame):
                 raise Lost("搜点时界面被遮挡，暂停转向")
             return
-        if not self.watching or self.a.buttons:
+        if self.a.buttons:
             return
         now = time.monotonic()
         if now < self.next_poll:
@@ -2270,154 +2245,47 @@ class SixRecovery:
             self.r.event("daily_rollover")
             raise Lost("已过每日 06:00 刷新时间，复查钓鱼界面")
 
-    def after_food(self, watcher):
-        """Observe just this confirmed food keypress, without restarting the route."""
+    def crossing_food(self, frame, *, allow_eat):
+        """The service owns all food input. Resume only on a fresh, aligned HUD."""
         self.guard()
-        r = self.r
+        if self.a.buttons or self.s.stop.timed_stop() or not self.clear_view(frame):
+            return None
+        self.r.check_motion()
         start = time.monotonic()
-        self.blocked = 0
-        hits = 0
-        paused = False
-        # Only carry over keys already held on a verified long crossing. Never
-        # start moving into an obscured HUD or re-press keys during animation.
-        moving = (
-            watcher.pending is not None
-            and watcher.last_leg == r.leg
-            and watcher.sent_generation == self.generation
-            and not r.station.double
-            and len(r.movement) == 2
-            and r.movement.issubset(self.a.held)
+        result = self.s.food_watch.try_portable_food(
+            frame,
+            policy=ToolIdlePolicy(
+                is_idle=self.clear_view,
+                release_controls=self.a.release,
+                dialogue=lambda img: self.s.dialog.detect(img) is not None,
+                label="双排六池",
+                strategy="six_ponds",
+            ),
+            allow_eat=allow_eat,
         )
-        aligned_at = start
-        pause_reason = "none"
-        bag = FoodBagGuard()
-        last = None
-        mode = "direct"
-        limit = MEAL_HUD_LIMIT
-        self.meter.meals += 1
-        r.event(f"meal_observe leg={r.leg} moving={int(moving)}")
-
-        def pause(reason):
-            nonlocal paused, pause_reason
-            if not paused:
-                self.a.release()
-                paused = True
-                pause_reason = reason
-                r.event(
-                    f"meal_pause reason={reason} seconds={time.monotonic() - start:.3f}"
-                )
-
-        while True:
-            self.guard()
-            self.check_day()
-            elapsed = time.monotonic() - start
-            if elapsed >= MEAL_ANIMATION_LIMIT:
-                break
-            interval = (
-                bag.POLL_S
-                if bag.hits
-                else (0.065 if hits or mode == "animation" else 0.10)
-            )
-            self.rt.sleep(min(MEAL_ANIMATION_LIMIT - elapsed, interval))
-            self.guard()
-            frame = self.rt.capture()
-            self.guard()
-            self.check_day()
-            if self.a.buttons or lake.has_fishing_blocking_popup_cue(frame):
-                pause("popup")
-                raise Lost("进食途中出现额外操作或弹窗")
-            if frame is last:
-                hits = 0
-                bag.hits = 0
-                if time.monotonic() - aligned_at > 0.35:
-                    pause("stale")
-                if time.monotonic() - start >= limit:
-                    break
-                continue
-            last = frame
-            elapsed = time.monotonic() - start
-            idle = fv.is_idle_hud(self.s.fv, frame)
-            clear = idle and self.s.fv.is_fishing_rod_equipped(frame)
-            panel = not clear and consumables_panel(frame, horizontal_scale_of(self.rt))
-            yaw = (
-                pair_grid(frame)
-                if clear or (moving and not paused and not panel)
-                else None
-            )
-            aligned = yaw is not None and abs(yaw) <= 5
-            if aligned:
-                aligned_at = time.monotonic()
-            if panel:
-                pause("bag")
-            elif moving and not paused:
-                if not r.movement.issubset(self.a.held):
-                    pause("keys")
-                elif yaw is not None and not aligned:
-                    pause("yaw")
-                elif time.monotonic() - aligned_at > 0.35:
-                    pause("grid")
-            elif not clear or not aligned:
-                pause("hud")
-            if bag.should_close(panel, time.monotonic()):
-                self.guard()
-                r.event(f"meal_bag_close press={bag.presses}")
-                if not self.rt.press_key("menu", post_delay=0.0):
-                    raise Lost("进食背包关闭失败")
-                hits = 0
-                if time.monotonic() - start >= limit:
-                    break
-                continue
-            if clear and watcher.pending is not None:
-                watcher.observe(frame)
-            hits = hits + 1 if aligned and clear else 0
-            if hits >= 2 and elapsed >= 0.50:
-                break
-            if elapsed >= MEAL_HUD_LIMIT and mode == "direct":
-                # Some clients leave the tool tab or Z visible while the rod
-                # disappears. A tracked road still permits passive observation.
-                if panel or bag.presses:
-                    break
-                hidden = (
-                    not idle
-                    and watcher.pending is not None
-                    and not self.s.food.is_hud_visible(frame)
-                )
-                on_road = moving and not paused and aligned and not clear
-                if not hidden and not on_road and hits != 1:
-                    break
-                mode = "animation"
-                limit = MEAL_ANIMATION_LIMIT
-                r.event(
-                    f"meal_hud_wait seconds={elapsed:.3f} hidden={int(hidden)} moving={int(on_road)}"
-                )
-        if hits < 2:
-            # Give the native handler one stationary check for a delayed animation.
-            pause("timeout")
-            mode = "popup"
-            r.event("meal_hud_recheck")
-            self.clear_popup()
-            first = self.idle_frame()
-            second = self.idle_frame(0.12)
-            if first is second:
-                raise Lost("进食后画面没有更新")
-            for frame in (first, second):
-                yaw = pair_grid(frame)
-                if yaw is None or abs(yaw) > 5:
-                    raise Lost("进食后无法确认原方向")
-                if watcher.pending is not None:
-                    watcher.observe(frame)
-        self.guard()
+        if result is None:
+            return None
+        if isinstance(result, StaminaStopped):
+            raise TaskStopped("手动停止")
+        if not isinstance(result, StaminaReady):
+            raise PondAborted(result.stop_reason)
+        self.s.count.eats += result.eats_added
+        self.meter.meals += result.eats_added
         self.check_day()
-        r.check_motion()
+        first = self.idle_frame()
+        second = self.idle_frame(0.12)
+        if first is second:
+            raise Lost("进食后画面没有更新")
+        for fresh in (first, second):
+            yaw = pair_grid(fresh)
+            if yaw is None or abs(yaw) > 5:
+                raise Lost("进食后无法确认原方向")
         self.blocked = 0
         self.next_poll = 0.0
-        r.keep_running()
+        self.r.keep_running()
+        self.meter.meal_resumes += result.eats_added
         elapsed = time.monotonic() - start
-        self.meter.meal_resumes += 1
-        r.event(
-            f"meal_resume seconds={elapsed:.3f} paused={int(paused)} bag={bag.presses} "
-            f"mode={mode} pause_reason={pause_reason}"
-        )
+        self.r.event(f"meal_resume seconds={elapsed:.3f} eaten={result.eats_added}")
         return elapsed
 
     def clear_popup(self):
@@ -2433,7 +2301,6 @@ class SixRecovery:
 
     def reset(self):
         r, s = self.r, self.s
-        self.watching = False
         self.blocked = 0
         self.rt.reel_frame = self.rt.aim_pulse = self.rt.aim_readout = None
         self.a.release()
@@ -2448,9 +2315,7 @@ class SixRecovery:
         s.popup = lake._PatrolPopupState()
         s.count.range_retry = None
         if s.food_watch is not None:
-            s.food_watch.pending = s.food_watch.previous_frame = None
-            s.food_watch.streak = 0
-            s.food_watch.restore_sample = None
+            s.food_watch.portable.sample = None
 
     def clear_view(self, frame):
         return (
@@ -2560,7 +2425,7 @@ class SixRecovery:
                 prior_frame, prior_match = frame, match
                 # The road and its painted outline are steadier than animated water.
                 sample = frame[520:692:4, 410:1030:4]
-                if previous is not None:
+                if previous is not None and previous.shape == sample.shape and sample.size:
                     changed = float(np.mean(cv2.absdiff(previous, sample) > 14))
                     steady = steady + 1 if changed < 0.025 else 0
                 previous = sample.copy()
@@ -2653,7 +2518,6 @@ class SixRecovery:
                     self.guard()
                     s.count.stop_reason = s.count.telemetry_stop_reason = ""
                     self.meter.resume()
-                    self.watching = True
                     completed = r.run(s)
                     if completed or self.rt.stopped:
                         return completed
@@ -2686,7 +2550,6 @@ class SixRecovery:
                         delay -= 0.5
             return False
         finally:
-            self.watching = False
             r.recovery = None
             self.a.release()
             if (
@@ -2743,7 +2606,7 @@ class SixPatrol(Patrol):
                 if ok:
                     (self.folder / f"{stem}_{name}.png").write_bytes(data.tobytes())
             except (OSError, ValueError, cv2.error) as exc:
-                Patrol.event(self, f"pool2_image_error {stem} {exc}")
+                Patrol.event(self, f"pool2_image_error {stem} {type(exc).__name__}")
 
         self.event(f"pool2_images stem={stem}")
         for name, frame in (
@@ -2770,14 +2633,17 @@ class SixPatrol(Patrol):
         def write(image):
             try:
                 masked, _ = diagnostic_image(image, full_frame=True)
-                data = cv2.imencode(".png", masked)[1].tobytes()
+                ok, encoded = cv2.imencode(".png", masked)
+                if not ok:
+                    raise OSError("诊断图编码失败")
+                data = encoded.tobytes()
                 (self.folder / (snapshot + ".png")).write_bytes(data)
                 if snapshot.startswith("arrival_") and fast:
                     (self.folder / snapshot.replace("arrival_", "ready_")).with_suffix(
                         ".png"
                     ).write_bytes(data)
             except (OSError, cv2.error) as error:
-                Patrol.event(self, f"snapshot_error {snapshot}: {error}")
+                Patrol.event(self, f"snapshot_error {snapshot}: {type(error).__name__}")
 
         fast = self.quick is not None
         self.saver.submit(write, self.last.copy())
@@ -2790,17 +2656,18 @@ class SixPatrol(Patrol):
         frame = super().capture()
         if self.calibration_guard is not None:
             self.calibration_guard(frame)
-        if self.recovery is not None:
+        if self.recovery is not None and self.recovery.seeking:
             self.recovery.watch(frame)
         return frame
 
     def check_motion(self):
+        if self.rt.stopped:
+            raise TaskStopped("手动停止")
         if (
-            self.rt.stopped
-            or not self.adapter.foreground()
+            not self.adapter.foreground()
             or self.adapter.generation != self.hold_generation
         ):
-            raise Lost("六池移动中失焦或收到停止请求")
+            raise Lost("六池移动中失焦")
 
     def resume_single(self, frame):
         # A fresh a1 run never inherits progress. Single banks are symmetric:
@@ -3007,9 +2874,10 @@ class SixPatrol(Patrol):
         generation = self.adapter.generation
 
         def check():
+            if self.rt.stopped:
+                raise TaskStopped("手动停止")
             if (
-                self.rt.stopped
-                or generation != self.adapter.generation
+                generation != self.adapter.generation
                 or not self.adapter.foreground()
             ):
                 raise Lost("站位微调已中断")
@@ -3120,9 +2988,10 @@ class SixPatrol(Patrol):
         def guard():
             if running:
                 self.check_motion()
+            if self.rt.stopped:
+                raise TaskStopped("手动停止")
             if (
-                self.rt.stopped
-                or self.adapter.buttons
+                self.adapter.buttons
                 or self.adapter.generation != generation
                 or not self.adapter.foreground()
             ):
@@ -3202,9 +3071,10 @@ class SixPatrol(Patrol):
             self.rt.sleep(0.16)
             if running:
                 self.check_motion()
+            if self.rt.stopped:
+                raise TaskStopped("手动停止")
             if (
-                self.rt.stopped
-                or not self.adapter.foreground()
+                not self.adapter.foreground()
                 or self.adapter.generation != generation
             ):
                 raise Lost("重新定位时控制状态发生变化")
@@ -3281,18 +3151,10 @@ class SixPatrol(Patrol):
         self.check_motion()
         self.adapter.release()
         self.event(f"arrival_retry target={dest.name}")
-        scale = horizontal_scale_of(self.rt)
-        guard = FoodBagGuard()
         steady = 0
         for _ in range(13):
             self.check_motion()
             idle = fv.is_idle_hud(vision, frame)
-            bag = not idle and consumables_panel(frame, scale)
-            if guard.should_close(bag, time.monotonic()):
-                self.check_motion()
-                self.event(f"crossing_bag_close press={guard.presses}")
-                if not self.rt.press_key("menu", post_delay=0.0):
-                    return False
             # An idle HUD and a small residual yaw are required before
             # restoring the original direction. Normal arrival checks still apply.
             yaw = pair_grid(frame) if idle else None
@@ -3302,11 +3164,15 @@ class SixPatrol(Patrol):
                 self.keep_running()
                 self.rt.log(f"已恢复前台行走，重新确认 {dest.name} 钓位。")
                 return True
-            self.rt.sleep(guard.POLL_S)
+            self.rt.sleep(0.18)
             frame = self.capture()
         return False
 
     def advance(self):
+        if self.recovery is not None:
+            self.recovery.blocked = 0
+            self.recovery.next_poll = 0.0
+            self.recovery.check_day()
         self.keep_running()
         dest = ROUTE[(self.start_index + self.leg + 1) % len(ROUTE)]
         self.event(
@@ -3322,11 +3188,9 @@ class SixPatrol(Patrol):
         moving_at = time.monotonic()
         laps = max(0, int(self.params.get("laps", 0)))
         needs_next = not laps or self.leg + 1 < len(ROUTE) * laps
-        crossing = self.food_watch if dest.double and needs_next else None
+        crossing = self.recovery if self.food_watch and dest.double and needs_next else None
         if crossing and self.last is not None and self.last is not old_frame:
-            # This freshly aligned crossing frame can supply the first
-            # reading only. A different moving frame must confirm before Z.
-            crossing.observe(self.last, moving=True, elapsed=0.0)
+            crossing.crossing_food(self.last, allow_eat=False)
         earliest, deadline = (1.4, 7.5) if dest.double else (0.45, 4.0)
         retry_used = False
         next_trim = 0.45
@@ -3347,6 +3211,10 @@ class SixPatrol(Patrol):
                 hits = 0
                 previous = crossing = None
                 continue
+            # Only monitor ordinary transit. Stand, HUD checks and recovery
+            # own their animation timeouts and must be able to capture freely.
+            if self.recovery is not None:
+                self.recovery.watch(frame)
             yaw = pair_grid(frame)
             if yaw is None or abs(yaw) > 12:
                 hits = 0
@@ -3358,23 +3226,15 @@ class SixPatrol(Patrol):
                 hits = 0
                 continue
             if crossing and elapsed < earliest and abs(yaw) <= 1.3:
-                crossing.observe(
-                    frame, moving=True, elapsed=time.monotonic() - moving_at
-                )
-                self.check_motion()
-                if (
-                    self.recovery is not None
-                    and crossing.pending is not None
-                    and crossing.last_leg == self.leg
-                ):
-                    # Do not turn on a pre-food frame or count it toward arrival.
-                    deadline += min(
-                        MEAL_ANIMATION_LIMIT + 0.2, self.recovery.after_food(crossing)
-                    )
-                    previous = crossing = None
-                    hits = 0
-                    continue
-                self.keep_running()
+                window = time.monotonic() - moving_at
+                if 0.06 <= window < 1.25:
+                    paused = crossing.crossing_food(frame, allow_eat=True)
+                    if paused is not None:
+                        # Arrival deadlines measure movement, excluding the meal.
+                        start += paused
+                        previous = crossing = None
+                        hits = 0
+                        continue
             if elapsed < earliest or not self.verify(dest, frame):
                 hits = 0
                 continue
@@ -3411,7 +3271,6 @@ class SixPatrol(Patrol):
                 max_workers=1, thread_name_prefix="pond-png"
             )
         try:
-            self.event(f"six_version {SIX_VERSION}")
             self.fishing_vision = getattr(fishing, "fv", None)
             self.seg = fishing.seg if fishing else six_water_segmenter()
             if not self.seg or not self.seg.ready:
@@ -3433,7 +3292,7 @@ class SixPatrol(Patrol):
             self.stand(self.station.ponds[0])
             start = self.station
             self.rt.log(
-                f"六池顺时针巡回 {SIX_VERSION}，从 {start.name} 出发，使用已绑定的奔跑和前进键。"
+                f"六池顺时针巡回，从 {start.name} 出发，使用已绑定的奔跑和前进键。"
                 + ("仅测试寻路一圈。" if fishing is None else "")
             )
             laps = max(0, int(self.params.get("laps", 0))) if fishing else 1

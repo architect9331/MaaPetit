@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useUiScaleStore } from '@/stores/uiScaleStore';
-import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
+import { bindGlobalHotkeys, isGlobalHotkeyActive, sprintShortcut } from '@/services/globalHotkeys';
 import { loggers } from '@/utils/logger';
 import { toast } from 'sonner';
 import { isTauri } from '@/utils/windowUtils';
@@ -105,7 +105,7 @@ export function useAppHotkeys(bindings: AppBindings) {
       // 使用自定义事件通知 Toolbar 组件，以复用现有启动/停止逻辑
       if (e.repeat) return;
       if (shouldIgnoreHotkey(e)) return;
-      const combo = getKeyCombo(e);
+      let combo = getKeyCombo(e);
       if (!combo) {
         return;
       }
@@ -119,6 +119,13 @@ export function useAppHotkeys(bindings: AppBindings) {
       const startKey = hotkeys?.startTasks || 'F10';
       const stopKey = hotkeys?.stopTasks || 'F11';
       const toggleDialogueKey = hotkeys?.toggleDialogue || 'F9';
+
+      const state = useAppStore.getState();
+      const assigned = [startKey, stopKey, toggleDialogueKey, state.minimapSettings.editHotkey];
+      if (e.shiftKey && state.instances.some((i) => i.isRunning)
+          && !assigned.some((key) => key?.toLowerCase() === combo.toLowerCase())) {
+        combo = assigned.find((key) => key && sprintShortcut(key) === combo) ?? combo;
+      }
 
       if (combo === startKey) {
         e.preventDefault();
@@ -182,6 +189,7 @@ export function useAppHotkeys(bindings: AppBindings) {
   }, [devMode]);
 
   // 全局快捷键（窗口失焦时也生效；支持键盘及鼠标中键/侧键）
+  const running = useAppStore((state) => state.instances.some((i) => i.isRunning));
   const hotkeys = useAppStore((state) => state.hotkeys);
   const minimapEditHotkey = useAppStore((state) => state.minimapSettings.editHotkey);
   useEffect(() => {
@@ -267,6 +275,7 @@ export function useAppHotkeys(bindings: AppBindings) {
       { ...taskKeys, minimapEdit: minimapKey },
       triggerAction,
       setGlobalHotkeyError,
+      running,
     );
-  }, [hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, hotkeys?.toggleDialogue, minimapEditHotkey]);
+  }, [running, hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, hotkeys?.toggleDialogue, minimapEditHotkey]);
 }

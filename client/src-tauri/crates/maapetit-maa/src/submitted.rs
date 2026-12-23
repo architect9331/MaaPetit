@@ -163,8 +163,8 @@ const ORDINARY: &[BuiltinTask] = &[
     BuiltinTask {
         key: "six_fishing",
         entry: "MaaPetit_SixFishing",
-        zh: "双排六池钓鱼（顺时针） v1.23",
-        en: "Clockwise fishing in six ponds v1.23",
+        zh: "双排六池钓鱼（顺时针）",
+        en: "Clockwise fishing in six ponds",
     },
     BuiltinTask {
         key: "six_calibration",

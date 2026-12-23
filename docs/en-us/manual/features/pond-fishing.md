@@ -209,6 +209,8 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 
 ## Six-pond fishing (Windows)
 
+> **Experimental mode / specific blueprint only. Requires a 16:9 game view in the foreground on Windows. Use two symmetrical rows of three raised ponds with visible waterfall splashes and white right-angle path corners. Generic flat six-pond layouts are unsupported.**
+
 The [illustrated six-pond guide (PDF in Chinese, 11 MB)](../../../zh-cn/manual/features/six-pond-fishing-guide.pdf) includes a 32 × 20 layout, the starting view at a1, calibration steps and sample catches.
 
 Arrange six ponds in two rows of three around a closed path with four right-angle stops and no forks. Each corner needs a solid bank to stop the character. The route runs clockwise with a 90° right turn between stops. Equip a rod, return to the idle HUD and keep the game in the foreground.
@@ -223,6 +225,6 @@ Arrange six ponds in two rows of three around a closed path with four right-angl
 1. Face the divider between A3 and A2 at a1. Enable **Test route only (one lap)** and check that the character returns to a1. This test neither casts nor eats.
 2. Six-pond calibration defaults to **All three ponds**. Face the divider at a1, prepare enough stamina and release the keyboard and mouse. After calibrating turns, A3 and A2, the task turns right, walks to a2, calibrates A1 and stays there. Allow up to two casts per pond. Each step saves separately and keeps previous settings if samples are insufficient. Existing queues may retain stationary mode. Individual ponds can also be selected. Both rows share calibration by pond number. If only pond 3 fails calibration, face the divider at a1 or b1 and select **Pond 3 only** to retry without recalibrating the other ponds.
 3. Return to a1 and disable the route test. Try one lap first. Setting both limits to zero keeps the patrol running until stopped or interrupted. During recovery, two fresh frames confirming the same bank release the forward key. Each pond uses its own calibration for pre-aim.
-4. With auto eat enabled and portable food equipped, the task can eat once on a long crossing after two consecutive stamina readings below 7. It keeps existing movement keys held while aligned and releases them to recheck a bag, prompt or lost heading.
+4. Enable auto eat and equip portable food. After two consecutive stamina readings below 7 on a long crossing, the task releases movement keys, uses the stamina service to eat, then checks the HUD and heading before moving again.
 
 Every 30 minutes the report includes catches, success rates by pond, recasts, recovery time and crossings resumed after eating. Patrol and calibration records go under `logs/six_runs/` and `logs/six_calibration/` in the data directory. By default only key events are logged and a UID-masked screenshot may be saved on failure. Enable debug for detailed logs and images. Failed casts or recasts at A2 and B2 can save up to eight extra image sets per side per run.

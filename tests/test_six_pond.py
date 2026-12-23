@@ -14,7 +14,10 @@ from maapetit.agent.action import pond_calibration as calibration
 from maapetit.agent.action import pond_six as six
 from maapetit.agent.action.pond_route import Lost
 from maapetit.agent.diagnostics import diagnostic_image
-from maapetit.agent.stamina import StaminaService
+from maapetit.agent.stamina import (
+    FoodBagBackoff, FoodVision, StaminaReady, StaminaService, StaminaStopped, ToolIdlePolicy,
+)
+from maapetit.agent.stamina import portable
 from maapetit.agent.task_control import TaskStopped
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,22 +145,36 @@ def test_motion_stops_on_focus_or_generation_change(tmp_path):
         route.check_motion()
 
 
-def test_travel_food_respects_stamina_guards():
+def portable_fixture(monkeypatch):
     rt = Mock(stopped=False)
-    vision = Mock(ready=True, bag_backoff=None)
-    vision.inspect.return_value = NS(hud_visible=True, food_configured=True)
-    service = StaminaService(rt, vision, metrics=NS(grace_until=0))
-    frame = np.zeros((720, 1280, 3), np.uint8)
-    for attr in ("stopped", "grace", "disabled", "hidden"):
-        rt.stopped = attr == "stopped"
-        service.metrics.grace_until = float("inf") if attr == "grace" else 0
-        service.auto_eat = attr != "disabled"
-        vision.inspect.return_value.hud_visible = attr != "hidden"
-        assert not service.try_portable_food(frame)
-    rt.press_key.assert_not_called()
-    vision.inspect.return_value.hud_visible = True
-    assert service.try_portable_food(frame)
-    rt.press_key.assert_called_once_with("food", post_delay=0.0)
+    vision = Mock(spec=FoodVision, ready=True, bag_backoff=FoodBagBackoff())
+    vision.metrics = None
+    status = NS(hud_visible=True, food_configured=True, hunger_zero=False)
+    vision._inspect_with_key.return_value = (status, (200, 200))
+    service = StaminaService(rt, vision)
+    monkeypatch.setattr("maapetit.agent.stamina.service.read_digit", lambda *args: 6)
+    monkeypatch.setattr(
+        "maapetit.agent.stamina.service.task_time",
+        NS(monotonic=iter(i / 10 for i in range(1, 100)).__next__),
+    )
+    return service, status
+
+
+@pytest.mark.parametrize("attr", ["stopped", "grace", "disabled", "hidden", "paused"])
+def test_travel_food_respects_stamina_guards(monkeypatch, attr):
+    service, status = portable_fixture(monkeypatch)
+    service.runtime.stopped = attr == "stopped"
+    service.metrics.grace_until = float("inf") if attr == "grace" else 0
+    service.auto_eat = attr != "disabled"
+    status.hud_visible = attr != "hidden"
+    service.vision.bag_backoff.openings = 3 if attr == "paused" else 0
+    release = Mock()
+    for _ in range(3):
+        assert service.try_portable_food(
+            np.zeros((720, 1280, 3), np.uint8), policy=ToolIdlePolicy(release_controls=release)
+        ) is None
+    release.assert_not_called()
+    service.runtime.press_key.assert_not_called()
 
 
 def test_movement_reacquires_logical_keys_after_release(tmp_path):
@@ -222,48 +239,26 @@ def test_patrol_fishes_six_ponds_and_stops_at_lap_limit(tmp_path, monkeypatch):
     route.adapter.release.assert_called_once()
 
 
-def test_travel_food_requires_distinct_frames_and_one_tap_per_leg(
-    tmp_path, monkeypatch
-):
-    from maapetit.agent import fishing_vision
-    from maapetit.agent.action import pond_food
+def test_travel_food_requires_distinct_frames_and_shared_recovery(monkeypatch):
+    service, _ = portable_fixture(monkeypatch)
+    release = Mock()
+    policy = ToolIdlePolicy(release_controls=release)
+    frame = np.zeros((720, 1280, 3), np.uint8)
 
-    route = make_route(tmp_path)
-    route.leg = 1
-    route.hold_generation = route.adapter.generation = 1
-    route.adapter.buttons = set()
-    status = NS(food_configured=True, hunger_zero=False, hud_visible=True)
-    food = Mock(ready=True, bag_backoff=None)
-    food._inspect_with_key.return_value = (status, (200, 200))
-    food.inspect.return_value = status
-    count = NS(eats=0, eat_metrics=NS(grace_until=0))
-    session = NS(
-        route=route,
-        rt=route.rt,
-        adapter=route.adapter,
-        auto_eat=True,
-        food=food,
-        count=count,
-        dialog=NS(detect=lambda frame: None),
-        stop=NS(timed_stop=lambda: False),
-    )
-    monkeypatch.setattr(
-        fishing_vision, "has_fishing_blocking_popup_cue", lambda frame: False
-    )
-    watch = pond_food.SixTravelFood(session)
-    watch.read_digit = lambda *args: 6
-    monkeypatch.setattr(
-        pond_food, "time", NS(monotonic=iter([10.0, 10.1, 10.2, 10.3]).__next__)
-    )
-    frame = route.rt.capture()
-    watch.observe(frame, moving=True, elapsed=0.1)
-    watch.observe(frame, moving=True, elapsed=0.2)
-    route.rt.press_key.assert_not_called()
-    watch.observe(frame.copy(), moving=True, elapsed=0.3)
-    watch.pending = None
-    watch.observe(frame.copy(), moving=True, elapsed=0.4)
-    watch.observe(frame.copy(), moving=True, elapsed=0.5)
-    route.rt.press_key.assert_called_once_with("food", post_delay=0.0)
+    def recover(runtime, vision, image, idle, metrics, pending):
+        release.assert_called_once()
+        assert runtime is service.runtime and vision is service.vision
+        assert metrics is service.metrics and idle is policy and callable(pending)
+        return True, 1, image, ""
+
+    monkeypatch.setattr("maapetit.agent.stamina.service.recover_stamina", recover)
+    assert service.try_portable_food(frame, policy=policy, allow_eat=False) is None
+    assert service.try_portable_food(frame, policy=policy) is None
+    release.assert_not_called()
+    result = service.try_portable_food(frame.copy(), policy=policy)
+    assert isinstance(result, StaminaReady) and result.eats_added == 1
+    assert service.metrics.grace_until > 5
+    service.runtime.press_key.assert_not_called()
 
 
 def test_efficiency_window_and_recovery_time(monkeypatch):
@@ -319,31 +314,32 @@ def test_recovery_requires_two_fresh_matching_frames_and_releases_forward(
     assert route.station.name == "a2" and route.leg == 0
 
 
-def test_meal_waits_for_alignment_and_resumes_same_leg(tmp_path, monkeypatch):
-    route = make_route(tmp_path)
+@pytest.mark.parametrize("outcome", ["ok", "yaw", "stop"])
+def test_meal_waits_for_alignment_and_resumes_same_leg(tmp_path, monkeypatch, outcome):
+    s, recovery = recovery_fixture(tmp_path)
+    route = s.route
     route.leg = 1
-    route.hold_generation = route.adapter.generation = 2
+    route.hold_generation = route.adapter.generation
     route.adapter.buttons = set()
     route.keep_running = Mock()
     route.rt.capture.side_effect = lambda: np.zeros((720, 1280, 3), np.uint8)
-    now = 0.0
-
-    def wait(t):
-        nonlocal now
-        now += t
-
-    route.rt.sleep.side_effect = wait
-    monkeypatch.setattr(six, "time", NS(monotonic=lambda: now))
-    monkeypatch.setattr(six.lake, "has_fishing_blocking_popup_cue", lambda f: False)
-    monkeypatch.setattr(six.fv, "is_idle_hud", lambda vision, frame: True)
-    monkeypatch.setattr(six, "pair_grid", lambda frame: 10 if now < 0.45 else 0)
-    recovery = six.SixRecovery(NS(route=route, fv=Mock()))
-    elapsed = recovery.after_food(NS(pending=None))
-    assert 0.5 <= elapsed < 0.7 and route.leg == 1
-    route.adapter.release.assert_called_once()
-    route.keep_running.assert_called_once()
+    recovery.clear_view = Mock(return_value=True)
+    monkeypatch.setattr(six, "pair_grid", lambda frame: 10 if outcome == "yaw" else 0)
+    s.food_watch = Mock()
+    frame = route.rt.capture()
+    s.food_watch.try_portable_food.return_value = (
+        StaminaStopped(frame) if outcome == "stop" else StaminaReady(frame, 1, True)
+    )
+    if outcome == "ok":
+        assert recovery.crossing_food(frame, allow_eat=True) is not None
+        assert route.leg == 1 and s.count.eats == 1
+        route.keep_running.assert_called_once()
+        assert recovery.meter.meals == recovery.meter.meal_resumes == 1
+    else:
+        with pytest.raises(TaskStopped if outcome == "stop" else Lost):
+            recovery.crossing_food(frame, allow_eat=True)
+        route.keep_running.assert_not_called()
     route.rt.press_key.assert_not_called()
-    assert recovery.meter.meals == recovery.meter.meal_resumes == 1
 
 
 def test_pool_two_trace_pairs_only_same_frame_and_skips_first_cast_success():
@@ -607,37 +603,19 @@ def test_pond_session_outcome_preserves_cancellation_and_failure(
 
 
 @pytest.mark.parametrize("value,expected", [(7, 1), (8, 1), (9, 1), (6, 0), (None, 0)])
-def test_food_receipt_requires_recognized_high_digit_on_fresh_frames(
-    tmp_path, monkeypatch, value, expected
-):
-    from maapetit.agent.action import pond_food
-
-    s, _ = recovery_fixture(tmp_path)
-    s.route.leg = 1
-    s.route.hold_generation = s.adapter.generation = 1
-    s.auto_eat = True
-    s.food.horizontal_scale.return_value = 1.0
-    s.food._inspect_with_key.return_value = (
-        NS(food_configured=True, hunger_zero=False, low_stamina_toast=False),
-        (200, 200),
-    )
-    watch = pond_food.SixTravelFood(s)
-    watch.pending = watch.sent_at = 10.0
-    watch.last_leg = watch.sent_generation = 1
-    watch.eats_before = 0
-    watch.last = 1
+def test_food_receipt_requires_recognized_high_digit_on_fresh_frames(value, expected):
+    gauge = portable.PortableGauge()
     frame = np.zeros((720, 1280, 3), np.uint8)
     if value is None:
         frame[161:176, 132:138] = 245
     else:
-        frame[161:177, 132:144] = pond_food._GLYPHS[value, :, :, None] * 245
-    monkeypatch.setattr(
-        pond_food, "time", NS(monotonic=iter([10.3, 10.4, 10.5, 10.6]).__next__)
-    )
-    watch.observe(frame)
-    watch.observe(frame)
-    assert s.count.eats == 0
-    watch.observe(frame.copy())
-    watch.observe(frame.copy())
-    assert s.count.eats == expected
-    s.rt.press_key.assert_not_called()
+        frame[161:177, 132:144] = portable._GLYPHS[value, :, :, None] * 245
+    assert not gauge.restored(frame, (200, 200), 1.0, 10.3)
+    assert not gauge.restored(frame, (200, 200), 1.0, 10.4)
+    assert gauge.restored(frame.copy(), (200, 200), 1.0, 10.5) == expected
+
+
+@pytest.mark.parametrize("key", [(40, 100), (100, 2), (300, 200), (200, 300)])
+def test_food_receipt_skips_invalid_rois(key):
+    frame = np.zeros((200, 200, 3), np.uint8)
+    assert not portable.PortableGauge().restored(frame, key, 1.0, 0.1)

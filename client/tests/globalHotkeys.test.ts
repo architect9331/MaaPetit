@@ -36,6 +36,20 @@ afterEach(async () => {
 });
 
 describe('global hotkeys', () => {
+  it('handles Shift+F11 during sprint and respects explicit shifted bindings', async () => {
+    const trigger = vi.fn();
+    const report = vi.fn();
+    dispose = bindGlobalHotkeys({ ...defaults, minimapEdit: 'Shift+F9' }, trigger, report, true);
+    await vi.waitFor(() => expect(report).toHaveBeenCalledWith(null));
+    const shortcuts = native.register.mock.calls;
+    expect(shortcuts.filter(([key]) => key === 'Shift+F9')).toHaveLength(1);
+    for (const key of ['Shift+F11', 'Shift+F9']) {
+      shortcuts.find(([name]) => name === key)![1]({ state: 'Pressed' });
+    }
+    expect(trigger.mock.calls).toEqual([['stop'], ['minimapEdit']]);
+    expect(isGlobalHotkeyActive('Shift+F11')).toBe(true);
+  });
+
   it('keeps stop and assist active when start is taken, leaving start for local handling', async () => {
     native.register.mockRejectedValueOnce(new Error('HotKey already registered: F10'));
     const trigger = vi.fn();
@@ -200,6 +214,17 @@ describe('focused desktop task shortcuts', () => {
     target.dispatchEvent(event);
     return event.defaultPrevented;
   }
+
+  it('allows Shift+F11 locally only while a task is running', async () => {
+    await mount(false, 'F11');
+    const sprint = { ctrlKey: false, shiftKey: true };
+    expect(press('F11', sprint)).toBe(false);
+    await act(async () => useAppStore.setState({
+      instances: [{ ...initialState.instances[0], isRunning: true }],
+    }));
+    expect(press('F11', sprint)).toBe(true);
+    expect(events).toEqual(['mxu-stop-tasks']);
+  });
 
   it('dispatches assigned Ctrl / Cmd shortcuts and still suppresses browser defaults', async () => {
     await mount();

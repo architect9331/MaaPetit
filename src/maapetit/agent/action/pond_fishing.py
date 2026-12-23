@@ -279,7 +279,7 @@ class PondFishing(ABC):
         second = self.rt.capture()
         self.confirmed_at = time.monotonic()
         water = self.observed_water
-        if second is None:
+        if second is None or frame.shape != second.shape:
             return None
         if water is not None:
             delta = cv2.absdiff(
@@ -437,7 +437,7 @@ class PondFishing(ABC):
             if result.status == "network_recovered":
                 self.equip()
                 self.skip.clear()
-            if result.status == "caught":
+            elif result.status == "caught":
                 failures = 0
                 self.remaining = max(0, self.remaining - 1)
             else:

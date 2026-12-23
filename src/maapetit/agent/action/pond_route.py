@@ -10,7 +10,8 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.diagnostics import diagnostic_image
+from maapetit.agent.diagnostics import save_image
+from maapetit.agent.game_view import GameFrameSizeError
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.navigation.line_route import (
     pitch_to_top_down,
@@ -18,6 +19,7 @@ from maapetit.agent.navigation.line_route import (
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.start_game import focus_window
+from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
 
@@ -76,7 +78,7 @@ class PondRuntime(Runtime):
 
     def move_camera(self, dx, dy):
         if self.stopped:
-            raise Lost("已停止")
+            raise TaskStopped("任务已停止。")
         self._foreground_input().check()
         return relative_camera(self.controller, dx, dy, humanize=False)
 
@@ -115,7 +117,6 @@ class Patrol(ABC):
             and text.partition(" ")[0]
             not in {
                 "start",
-                "six_version",
                 "water_model",
                 "ready",
                 "next",
@@ -138,22 +139,33 @@ class Patrol(ABC):
                 file=f,
             )
         if snapshot and self.last is not None:
-            masked, _ = diagnostic_image(self.last, full_frame=True)
-            cv2.imencode(".png", masked)[1].tofile(
-                str(self.folder / (snapshot + ".png"))
-            )
+            save_image(self.folder / (snapshot + ".png"), self.last, full_frame=True)
+
+    def check_viewport(self):
+        # Normalized captures are always 1280×720. Inspect the actual game content.
+        try:
+            self.rt.capture(stop_on_bad_frame=False)
+        except GameFrameSizeError as exc:
+            raise Lost("无法识别游戏画面，请调整为 16:9 后重试") from exc
+        viewport = self.rt.frame_viewport
+        if viewport is None:
+            raise Lost("未获取到游戏画面尺寸，请确认使用 16:9 游戏画面")
+        width, height = viewport.content_size
+        # Allow one pixel of rounding (e.g. 1366×768).
+        if min(width, height) <= 0 or abs(9 * width - 16 * height) > 16:
+            raise Lost(f"当前游戏画面为 {width}×{height}，六池仅支持 16:9，请调整后重试")
 
     def focus_on_start(self):
         """Activate only the controller-bound game at launch, then respect Maa's focus policy."""
         if self.rt.stopped:
-            raise Lost("已停止")
+            raise TaskStopped("任务已停止。")
         adapter = self.adapter
         if not adapter.window_alive():
             raise Lost("游戏窗口已经关闭")
         if not adapter.foreground() or adapter.minimized():
-            activated = focus_window(adapter.hwnd)
+            activated = focus_window(adapter.hwnd, sleep=self.rt.sleep)
             if self.rt.stopped:
-                raise Lost("已停止")
+                raise TaskStopped("任务已停止。")
             self.event(
                 f"startup_focus activated={activated} foreground={adapter.foreground()}"
             )
@@ -164,10 +176,8 @@ class Patrol(ABC):
 
     def capture(self):
         if self.rt.stopped:
-            raise Lost("已停止")
+            raise TaskStopped("任务已停止。")
         self.last = self.rt.capture()
-        if self.food_watch and self.food_watch.pending is not None:
-            self.food_watch.observe(self.last)
         return self.last
 
     def top(self, initial=False):
@@ -181,7 +191,7 @@ class Patrol(ABC):
         remaining = int(dx)
         while remaining:
             if self.rt.stopped:
-                raise Lost("已停止")
+                raise TaskStopped("任务已停止。")
             self.adapter.check()
             piece = max(-TURN_CHUNK, min(TURN_CHUNK, remaining))
             if not self.rt.move_camera(piece, 0):
@@ -289,7 +299,12 @@ class PondRouteAction(CustomAction):
         patrol = SixPatrol(rt, folder, params)
         patrol.event(f"start {params}")
         try:
+            rt.log(
+                "特定蓝图专用 / 实验性模式。仅支持 Windows 前台 16:9 游戏画面，"
+                "需抬高池、瀑布水花地标、白色直角路面角点和对称双排六池，不适用于平地通用六池。"
+            )
             patrol.focus_on_start()
+            patrol.check_viewport()
             if calibrating:
                 from maapetit.agent.action.pond_calibration import Calibrator
 
@@ -299,7 +314,8 @@ class PondRouteAction(CustomAction):
             task_id = getattr(getattr(argv, "task_detail", None), "task_id", None)
             return SixFishing(patrol, task_id).run()
         except (Lost, PondAborted) as exc:
+            if rt.stopped:
+                raise TaskStopped("任务已停止。") from exc
             patrol.event(str(exc), "failed")
-            if not rt.stopped:
-                rt.log(f"六池任务已停止，{exc}。请查看 {folder}。")
+            rt.log(f"六池任务已停止，{exc}。请查看 logs/{subdir}/{folder.name}。")
             return False
