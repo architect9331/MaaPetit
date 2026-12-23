@@ -749,7 +749,7 @@
   "option.Beachcombing_PatrolDirection.case.cw": "Theo chiều kim đồng hồ (nước sâu bên trái)",
   "option.Beachcombing_AutoEat.description": "Hãy đặt thức ăn vào ô dùng nhanh trong trò chơi. Khi thanh đói về 0, trợ lý nhấn phím ăn nhanh (mặc định là Z).",
   "option.Beachcombing_RecordHarvest.label": "Thống kê hải sản bắt được",
-  "option.Beachcombing_RecordHarvest.description": "Ghi lại số lượng từng loài sau mỗi lần bắt thành công. Mở mục Thống kê → Báo cáo sinh vật bờ biển để xem kết quả theo ngày và số xu ước tính.",
+  "option.Beachcombing_RecordHarvest.description": "Ghi lại số lượng từng loài sau mỗi lần bắt thành công. Mở mục Thống kê → Báo cáo sinh vật bờ biển để xem kết quả theo ngày và số Xu ước tính.",
   "option.Beachcombing_Confidence.label": "Độ tin cậy khi nhận diện",
   "option.Beachcombing_Confidence.description": "Theo mặc định, nhân vật chỉ đến gần mục tiêu khi độ tin cậy đạt ít nhất 25%. Tăng ngưỡng này giúp giảm nhận diện nhầm nhưng có thể khiến bạn bỏ sót mục tiêu.",
   "option.Beachcombing_Confidence.input.confidence_percent.label": "Độ tin cậy tối thiểu (%)",

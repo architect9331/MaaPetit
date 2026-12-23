@@ -158,7 +158,7 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
     const toggle = container.elements('button').find((b) => b.getAttribute('aria-expanded') !== null)!;
     await React.act(async () => toggle.click());
     const text = visibleText(container);
-    expect(text).toContain(language === 'vi-VN' ? 'xu' : 'Dough');
+    expect(text).toContain(language === 'vi-VN' ? 'Xu' : 'Dough');
     expect(text.match(new RegExp(`.{0,40}${CJK.source}.{0,40}`, 'g')) ?? []).toEqual([]);
     expect(renderToStaticMarkup(profitCard())).not.toMatch(CJK);
     expect(renderToStaticMarkup(React.createElement(FishingProfitCard, {
