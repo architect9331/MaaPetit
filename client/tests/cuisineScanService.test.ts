@@ -83,7 +83,7 @@ describe('cuisine scans from the workbench', () => {
     expect(useCuisineScan.getState().message).toBe('');
     await scanDishes(123);
     expect(useCuisineScan.getState().foodTiming).toEqual({ startedAt: 123 });
-    expect(host.run).toHaveBeenCalledOnce();
+    expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ inference: 'cpu' }));
     expect(useCuisineScan.getState().draft).toEqual({ ...submitted, miracle: true, edits: new Map() });
   });
 
