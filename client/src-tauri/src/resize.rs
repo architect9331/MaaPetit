@@ -9,8 +9,6 @@ use tauri::{
 use windows_version::OsVersion;
 use winsafe::{COLORREF, HBRUSH, HWND, RECT};
 
-mod cadence;
-
 #[derive(Clone, Default)]
 pub(crate) struct Canvas(Arc<Mutex<Option<Color>>>);
 
@@ -43,15 +41,15 @@ pub(crate) fn set_main_canvas(
     Ok(false)
 }
 
-pub(super) fn install(window: &WebviewWindow) -> tauri::Result<()> {
+/// WebView2 presents asynchronously. Paint only the newly exposed client area
+/// while the previous web frame is still visible.
+pub(super) fn paint_exposed_area(window: &WebviewWindow) -> tauri::Result<()> {
     let canvas = Canvas::default();
     window.manage(canvas.clone());
-    // Only defer WebView layout where DWM covers the newly exposed pixels.
+    // DWM already covers newly exposed pixels on Mica windows.
     if supports_mica() {
-        cadence::install(window.hwnd()?);
         return Ok(());
     }
-    // Other windows still need synchronous painting while WebView2 catches up.
     let handle = window.hwnd()?.0 as isize;
     let previous = Cell::new(window.inner_size()?);
     window.on_window_event(move |event| {
