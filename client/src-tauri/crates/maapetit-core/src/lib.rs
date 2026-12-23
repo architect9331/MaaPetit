@@ -10,7 +10,7 @@ pub use commands::file_ops::{
     resolve_local_file_path, set_executable, ExportClientContext,
 };
 pub use commands::file_ops::attestation::{
-    clear_content_anchors, hash_file_streaming, record_content_anchor, ContentAnchor,
+    clear_content_anchors, record_content_anchor, ContentAnchor,
 };
 pub use commands::storage_cleanup::{
     cleanup_cache_artifacts, clear_unused_webview2_runtime, enforce_log_size_budgets_at,

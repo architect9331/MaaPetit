@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{self, BufReader, BufWriter, Read},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -38,6 +38,7 @@ pub(super) struct PublicExport {
     excluded: usize,
     failed: usize,
     screenshots: screenshots::Screenshots,
+    pub(super) raw_source_map: Vec<(String, PathBuf)>,
 }
 
 impl PublicExport {
@@ -61,6 +62,7 @@ impl PublicExport {
             excluded: 0,
             failed: 0,
             screenshots: screenshots::Screenshots::default(),
+            raw_source_map: Vec::new(),
         })
     }
 
@@ -194,8 +196,11 @@ impl PublicExport {
                 }
                 continue;
             };
-            match self.stage(path, name) {
-                Ok(entry) => target.push(entry),
+            match self.stage(path, name.clone()) {
+                Ok(entry) => {
+                    self.raw_source_map.push((name, path.to_path_buf()));
+                    target.push(entry);
+                }
                 Err(_) => self.failed += 1,
             }
         }
@@ -294,7 +299,7 @@ mod tests {
             "normal 404",
             "action_failed",
             "beta",
-            "� after",
+            " after",
             "Invalid or unreadable: 1",
         ] {
             assert!(all.contains(expected), "{expected}");

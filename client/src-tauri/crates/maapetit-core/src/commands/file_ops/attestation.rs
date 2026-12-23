@@ -188,71 +188,107 @@ fn snapshot_runtime_anchors() -> HashMap<String, ContentAnchor> {
 /// - 命中锚点且 `(bytes, sha256)` 完全一致 -> `"ok"`
 /// - 命中锚点但不一致 -> `"externally_modified"`
 /// - 无锚点（如外部组件 `maafw.log` 或上一会话遗留日志）-> `"unmanaged"`
+/// 对文件前 `max_bytes` 字节做流式 SHA-256。
+/// 返回 `(是否读满 max_bytes, sha256_hex)`，避免导出期间前台继续追加日志导致误报。
+fn hash_file_prefix_streaming(path: &Path, max_bytes: u64) -> io::Result<(bool, String)> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; HASH_CHUNK_BYTES];
+    let mut remaining = max_bytes;
+    while remaining > 0 {
+        let to_read = (buf.len() as u64).min(remaining) as usize;
+        let n = file.read(&mut buf[..to_read])?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        remaining -= n as u64;
+    }
+    Ok((remaining == 0, encode_hex(&hasher.finalize())))
+}
+
+fn is_valid_attest_code(code: &str) -> bool {
+    let b = code.as_bytes();
+    b.len() == 15
+        && &b[..4] == b"MPA-"
+        && b[9] == b'-'
+        && b[4..9].iter().all(|c| c.is_ascii_hexdigit())
+        && b[10..15].iter().all(|c| c.is_ascii_hexdigit())
+}
+
 pub fn evaluate_content_anchors(
-    debug_dir: &Path,
-    exported_names: &[String],
+    source_map: &[(String, PathBuf)],
+    data_dir: &Path,
     frontend_anchors: &[ContentAnchor],
 ) -> Vec<(String, &'static str)> {
-    let mut anchors = snapshot_runtime_anchors();
-    for fa in frontend_anchors {
-        let key = normalize_entry_name(&fa.filename);
-        if !key.is_empty() && !key.split('/').any(|seg| seg == "..") && fa.sha256.len() == 64 {
-            // Rust 进程内锚点优先级高于前端传入锚点，防止 WebView 覆盖 Rust 侧记录。
-            anchors.entry(key.clone()).or_insert(ContentAnchor {
-                filename: key,
-                bytes: fa.bytes,
-                sha256: fa.sha256.to_ascii_lowercase(),
-            });
+    let mut anchors: HashMap<String, ContentAnchor> = snapshot_runtime_anchors();
+    for a in frontend_anchors {
+        let norm_name = normalize_entry_name(&a.filename);
+        let norm_sha = a.sha256.to_ascii_lowercase();
+        if !norm_name.is_empty()
+            && a.bytes > 0
+            && norm_sha.len() == 64
+            && norm_sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            anchors.insert(
+                norm_name.clone(),
+                ContentAnchor {
+                    filename: norm_name,
+                    bytes: a.bytes,
+                    sha256: norm_sha,
+                },
+            );
         }
     }
 
-    let mut checked: Vec<(String, &'static str)> = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    for raw_name in exported_names {
-        let name = normalize_entry_name(raw_name);
-        if name.is_empty()
-            || name.split('/').any(|seg| seg == ".." || seg == ".")
-            || !seen.insert(name.clone())
-        {
-            continue;
+    let check_path = |path: &Path, expected: &ContentAnchor| -> &'static str {
+        match hash_file_prefix_streaming(path, expected.bytes) {
+            Ok((true, prefix_sha)) if prefix_sha == expected.sha256 => "ok",
+            Ok(_) => "externally_modified",
+            Err(_) => "unmanaged",
         }
-        // 只对顶层或子目录内的文本日志/事件文件做锚点比对，跳过截图等二进制资源。
-        let lower = name.to_ascii_lowercase();
+    };
+
+    let mut checked = Vec::new();
+    let mut seen_archive_names = std::collections::HashSet::new();
+
+    for (archive_name, raw_path) in source_map {
+        let lower = archive_name.to_ascii_lowercase();
         if !(lower.ends_with(".log") || lower.ends_with(".jsonl")) {
             continue;
         }
-
-        // 同时支持按完整相对路径或纯文件名匹配锚点（如 `incidents/incident-xxx.jsonl` 或 `incident-xxx.jsonl`）。
-        let basename = Path::new(&name)
+        seen_archive_names.insert(archive_name.clone());
+        let raw_basename = raw_path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or(&name);
-        let anchor = anchors.get(&name).or_else(|| anchors.get(basename));
-
+            .unwrap_or("");
+        let anchor = anchors.get(raw_basename).or_else(|| anchors.get(archive_name));
         let status = match anchor {
             None => "unmanaged",
-            Some(expected) => {
-                let candidate_paths: [PathBuf; 2] = [
-                    debug_dir.join(&name),
-                    debug_dir.join(basename),
-                ];
-                let actual = candidate_paths
-                    .iter()
-                    .find(|p| p.is_file())
-                    .and_then(|p| hash_file_streaming(p).ok());
-                match actual {
-                    Some((actual_bytes, actual_sha))
-                        if actual_bytes == expected.bytes && actual_sha == expected.sha256 =>
-                    {
-                        "ok"
-                    }
-                    Some(_) => "externally_modified",
-                    None => "unmanaged",
-                }
-            }
+            Some(expected) => check_path(raw_path, expected),
         };
-        checked.push((name, status));
+        checked.push((archive_name.clone(), status));
+    }
+
+    // C5: 补充核对 debug-island-errors/*.jsonl 事件文件锚点
+    let incidents_dir = data_dir.join("debug-island-errors");
+    if let Ok(entries) = std::fs::read_dir(&incidents_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let display_name = format!("debug-island-errors/{}", fname);
+            if seen_archive_names.contains(&display_name) {
+                continue;
+            }
+            if let Some(expected) = anchors.get(fname) {
+                checked.push((display_name, check_path(&path, expected)));
+            }
+        }
     }
 
     checked.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
@@ -292,11 +328,13 @@ fn shared_http_client() -> Option<&'static reqwest::Client> {
 fn resolve_attest_endpoint() -> String {
     if let Ok(raw) = std::env::var("MAAPETIT_ATTEST_URL") {
         let trimmed = raw.trim();
-        if trimmed.starts_with("https://")
-            || trimmed.starts_with("http://127.0.0.1")
-            || trimmed.starts_with("http://localhost")
-        {
-            return trimmed.to_string();
+        if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+            let is_https = parsed.scheme() == "https" && parsed.host_str().is_some();
+            let is_loopback_http = parsed.scheme() == "http"
+                && matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost") | Some("[::1]"));
+            if is_https || is_loopback_http {
+                return parsed.to_string();
+            }
         }
     }
     DEFAULT_ATTEST_ENDPOINT.to_string()
@@ -340,13 +378,17 @@ pub async fn request_attestation(
         }
     };
 
-    if parsed.code.trim().is_empty() {
+    let code_upper = parsed.code.trim().to_ascii_uppercase();
+    if !is_valid_attest_code(&code_upper) {
+        return None;
+    }
+    if parsed.issued_at.len() > 64 {
         return None;
     }
 
     Some(AttestationPayload {
         schema: ATTESTATION_SCHEMA_VERSION,
-        code: parsed.code,
+        code: code_upper,
         digest: digest.to_string(),
         issued_at: parsed.issued_at,
         client_version: client_version.to_string(),
@@ -469,23 +511,20 @@ mod tests {
             },
         ];
 
-        let results = evaluate_content_anchors(
-            &tmp,
-            &[
-                "client-main.log".to_string(),
-                "incident-1.jsonl".to_string(),
-                "maafw.log".to_string(),
-                "screenshot.png".to_string(),
-            ],
-            &frontend,
-        );
+        let source_map = vec![
+            ("logs/0.log".to_string(), tmp.join("client-main.log")),
+            ("logs/1.jsonl".to_string(), tmp.join("incident-1.jsonl")),
+            ("maafw-2.log".to_string(), tmp.join("maafw.log")),
+            ("screenshots/0.png".to_string(), tmp.join("screenshot.png")),
+        ];
+        let results = evaluate_content_anchors(&source_map, &tmp, &frontend);
 
         assert_eq!(
             results,
             vec![
-                ("client-main.log".to_string(), "ok"),
-                ("incident-1.jsonl".to_string(), "externally_modified"),
-                ("maafw.log".to_string(), "unmanaged"),
+                ("logs/0.log".to_string(), "ok"),
+                ("logs/1.jsonl".to_string(), "externally_modified"),
+                ("maafw-2.log".to_string(), "unmanaged"),
             ]
         );
 

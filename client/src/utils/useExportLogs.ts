@@ -20,11 +20,21 @@ export interface ExportLogsState {
 
 // 两个导出入口复用同一份桌面诊断包。是否打开所在目录由调用方决定。
 export async function exportDiagnosticLogs() {
-  const { projectInterface } = useAppStore.getState();
+  const state = useAppStore.getState();
+  const { projectInterface, activeInstanceId, instances, instanceCurrentTaskIndex } = state;
+  const activeInstance = activeInstanceId
+    ? instances.find((instance) => instance.id === activeInstanceId)
+    : undefined;
+  const activeIdx = activeInstanceId ? (instanceCurrentTaskIndex?.[activeInstanceId] ?? 0) : 0;
+  const activeTask = activeInstance?.selectedTasks?.[activeIdx];
+  const taskId = activeTask?.id ?? activeTask?.taskName;
+  const runId = activeInstanceId ?? undefined;
   // 先刷盘，保证导出包包含本次会话最新的前端日志。
   await flushFileLogs(1500);
   const anchor = getFileLogContentAnchor();
   const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
+    runId,
+    taskId,
     contentAnchors: anchor ? [anchor] : undefined,
   });
   const { invoke } = await import('@tauri-apps/api/core');
