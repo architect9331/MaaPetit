@@ -26,9 +26,9 @@ from maapetit.agent.network_recovery import (
     NetworkRecovered,
     NetworkStopped,
 )
-from .settings import VITALITY_OCR_INTERVAL_S, VITALITY_PILL_OCR_COOLDOWN_S, _INLAND_MODE_CONFIG
+from .settings import PATROL_TICK_S, VITALITY_OCR_INTERVAL_S, VITALITY_PILL_OCR_COOLDOWN_S, _INLAND_MODE_CONFIG
 from .state import _SessionCounters, _PatrolPopupState
-from .patrol import _ContinuousLinePatrol
+from .patrol import JUMP_REJOIN_TIMEOUT_S, _ContinuousLinePatrol
 
 
 def _dismiss_stuck_map_overlay(runtime: Runtime, frame: Frame) -> bool:
@@ -157,7 +157,7 @@ def _recover_stuck_hidden_hud(
         runtime,
         frame,
         is_blocked=lambda img: (
-            not is_cast_line_active(f_vision, img)
+            ((patrol.jump is not None and patrol.jump.recovering) or not is_cast_line_active(f_vision, img))
             and (
                 not action.is_idle_hud(f_vision, img)
                 or (include_blurred_occlusion and action._is_blurred_rod_occluded(f_vision, img))
@@ -403,7 +403,18 @@ def _guard_patrol_frame(
         state.blurred_rod_occluded_streak = 0
     blurred_modal_hint = state.blurred_rod_occluded_streak >= 4
 
-    if (hud_checkable and not action.is_idle_hud(f_vision, frame)) or popup_hint or blurred_modal_hint:
+    hud_hidden = hud_checkable and not action.is_idle_hud(f_vision, frame)
+    # Jumping can hide Tab and shift the rod into the active slot. No cast has
+    # been issued since takeoff, so wait for the idle HUD before trusting it.
+    jump = patrol.jump
+    if (
+        hud_hidden and not popup_hint and jump is not None and jump.recovering
+        and now - jump.throttle.last_jump_at < JUMP_REJOIN_TIMEOUT_S
+    ):
+        runtime.sleep(PATROL_TICK_S)
+        return ("continue", frame)
+
+    if hud_hidden or popup_hint or blurred_modal_hint:
         patrol.sync_sprint(runtime, adapter, frame, now, want=False)
         patrol.stop_walk(adapter)
         runtime.sleep(0.22)
@@ -471,7 +482,7 @@ def _guard_patrol_frame(
                 state.blurred_rod_occluded_streak = 0
                 counters.hud_recheck_false_stops += 1
                 frame = rechk
-            elif not is_cast_line_active(f_vision, rechk):
+            elif (jump is not None and jump.recovering) or not is_cast_line_active(f_vision, rechk):
                 state.hidden_hud_miss_streak += 1
                 if state.hidden_hud_miss_streak == 12 and not state.hidden_hud_diag_logged:
                     return _recover_stuck_hidden_hud(

@@ -372,6 +372,8 @@
   "option.InlandLakeFishing_FastBite.description": "默认关闭。开启后优先在浮漂或抛竿落点附近识别咬钩图标，并定期检查原搜索区域。若漏提竿增多，请关闭以恢复原识别方式。两种模式均记录逐竿性能日志。",
   "option.InlandLakeFishing_EnableSprint.label": "巡逻自动疾跑",
   "option.InlandLakeFishing_EnableSprint.description": "开启后在沿白线直道巡逻时自动按 Shift 疾跑加速，遇弯道、终点或鱼影自动切回步行（默认）；关闭后全程正常步行巡逻。",
+  "option.InlandLakeFishing_AutoJump.label": "巡逻自动跳跃（实验性）",
+  "option.InlandLakeFishing_AutoJump.description": "仅在「白线寻路」巡逻时生效。出现黄色跳跃提示时尝试跳跃，落地后重新寻找前方白线。适用于多层台地鱼塘，建议将台地两侧的白线对齐，并避开其他可翻越的障碍物。",
   "option.Inspect_Tag.label": "采样标签",
   "option.Inspect_Tag.description": "保存到 debug/calibration/ 的文件名前缀，方便后续校准 ROI 与模板。",
   "option.Inspect_Tag.input.tag.label": "标签名",

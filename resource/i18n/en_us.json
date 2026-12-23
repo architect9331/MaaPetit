@@ -372,6 +372,8 @@
   "option.InlandLakeFishing_FastBite.description": "Off by default. Prioritizes the area around the bobber or cast target and periodically checks the original search area. Turn it off to restore the original detection if you miss more bites. Both modes log timing per cast.",
   "option.InlandLakeFishing_EnableSprint.label": "Auto-Sprint on Patrol",
   "option.InlandLakeFishing_EnableSprint.description": "When enabled (default), automatically presses Shift to sprint along straight white-line stretches and slows down for corners, dead ends, or fish shadows; turn off to walk normally throughout the patrol.",
+  "option.InlandLakeFishing_AutoJump.label": "Auto Jump During Patrol (Experimental)",
+  "option.InlandLakeFishing_AutoJump.description": "Applies only to White-Line Route. When the yellow jump prompt appears, the character attempts to jump and looks for the white line ahead after landing. For terraced ponds, align the paths across levels and keep other climbable obstacles away from the route.",
   "option.Inspect_Tag.label": "Capture Tag",
   "option.Inspect_Tag.description": "Filename prefix saved under debug/calibration/ for ROI and template calibration.",
   "option.Inspect_Tag.input.tag.label": "Tag name",

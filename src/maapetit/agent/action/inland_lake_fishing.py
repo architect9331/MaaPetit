@@ -389,6 +389,7 @@ from .inland.patrol import (
     _normalize_patrol_strategy,
     _timed_stop_label,
     _ContinuousLinePatrol,
+    _PatrolJump,
 )
 from .inland.aim import (
     _select_ready_inland_fishes,
@@ -1211,6 +1212,9 @@ def _run_inland_session(
 
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
+        if effective_patrol_strategy == "white_line" and params.get("auto_jump", False):
+            patrol.jump = _PatrolJump(runtime)
+            runtime.log("已启用巡逻自动跳跃（实验性）。")
         runtime.log(
             _format_inland_startup_log(
                 stop_policy,
@@ -1270,6 +1274,8 @@ def _run_inland_session(
                 )
             if frame is not frame_before_guard:
                 patrol_frame_at = task_time.monotonic()
+            if patrol.jump is not None and (guard_status == "continue" or frame is not frame_before_guard):
+                patrol.jump.interrupt()
             if guard_status == "continue":
                 continue
             if guard_status == "stop":
@@ -1280,6 +1286,11 @@ def _run_inland_session(
                 )
 
             now_t = task_time.monotonic()
+            jump_prompt = False
+            if patrol.jump is not None:
+                jump_prompt = patrol.jump.observe(runtime, adapter, frame, now_t)
+                if patrol.wait_for_landing(runtime, frame, now_t):
+                    continue
             if (
                 footprints_vision is not None
                 and footprints_vision.ready
@@ -1614,8 +1625,12 @@ def _run_inland_session(
                     loop_at_end=(route_end_mode == "turnaround"),
                     has_fish_candidate=approaching_fish or bool(castable),
                     enable_sprint=enable_sprint and counters.range_retry is None,
+                    jump_prompt=jump_prompt,
                 )
-            if step_status == "moved":
+            if step_status == "jumped":
+                skip_zones.clear()
+                skip_fish_until = 0.0
+            elif step_status == "moved":
                 if plan.found:
                     retried_line_loss = False
                 skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
