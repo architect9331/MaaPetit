@@ -161,7 +161,10 @@ _ANCHOR_VALID_STATES = ("hit", "miss")
 # moves (bounded to the calibrated gain range) with a bounded, stall-checked
 # step budget.  A return that truly cannot reach the tolerance still cancels
 # with "range_return_not_converged" instead of accepting a drifted origin.
-_RANGE_RETURN_TOLERANCE_PX = 3.0
+# Reticle detection quantizes to whole pixels and can jitter by a few pixels;
+# 5 px still keeps the origin stable while avoiding a false cancel when the
+# reticle has already converged to within 4 px.
+_RANGE_RETURN_TOLERANCE_PX = 5.0
 _RANGE_RETURN_MAX_STEPS = 80
 # Convergence slower than the original 40-step budget is logged for audit.
 _RANGE_RETURN_AUDIT_STEPS = 40

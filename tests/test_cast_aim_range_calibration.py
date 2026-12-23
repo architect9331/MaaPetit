@@ -289,6 +289,29 @@ class CastAimRangeCalibrationTests(unittest.TestCase):
             logs,
         )
 
+    def test_navigate_to_accepts_four_pixel_residual_at_range_tolerance(self) -> None:
+        state = {"x": 636.0, "y": 300.0, "moves": 0}
+
+        def move(_controller, dx, dy, humanize=False):
+            state["moves"] += 1
+            return True
+
+        def detect(_frame, _hint=None):
+            return cv_mod.CastReticle(
+                "miss", state["x"], state["y"], 0.9, 0.4, 8, 50
+            )
+
+        session = _new_diagnostic_session(move, detect)
+        result = session.navigate_to(
+            640.0,
+            300.0,
+            cv_mod.CastReticle("miss", 636.0, 300.0, 0.9, 0.4, 8, 50),
+            tolerance_px=diagnostic_mod._RANGE_RETURN_TOLERANCE_PX,
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(session.cancelled, session.reason)
+        self.assertEqual(state["moves"], 0)
+
     def test_navigate_to_persistent_reticle_loss_still_cancels(self) -> None:
         state = {"x": 700.0, "moves": 0}
 

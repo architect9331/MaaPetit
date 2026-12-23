@@ -1748,7 +1748,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 return AimResult("cancelled", world.capture(), cancel_reason="timeout")
             return AimResult("hit_cast", world.capture(), drop_xy=(850, 450))
 
-        def retry(_runtime, target, _candidates):
+        def retry(_runtime, target, _candidates, **_kwargs):
             retried.append((float(target.cx), float(target.cy)))
             return fish, world.capture()
 
@@ -2310,6 +2310,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         runtime = FakeRuntime(frames=[frame])
         aim_calls = 0
         retried = 0
+        retry_targets: list[tuple[float, float]] = []
         skip_zones = []
         counters = ilf._SessionCounters()
         stats = SimpleNamespace(try_detect_account=lambda *a, **k: None)
@@ -2317,11 +2318,17 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         def aim(*_args, **_kwargs):
             nonlocal aim_calls
             aim_calls += 1
-            return AimResult("cancelled", frame, cancel_reason="timeout")
+            return AimResult(
+                "cancelled",
+                frame,
+                cancel_reason="timeout",
+                target_box=(900, 260, 60, 40),
+            )
 
-        def retry(*_args, **_kwargs):
+        def retry(_runtime, target, _candidates, **_kwargs):
             nonlocal retried
             retried += 1
+            retry_targets.append((float(target.cx), float(target.cy)))
             return fish, frame
 
         with (
@@ -2361,6 +2368,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(outcome.cancel_reason, "timeout")
         self.assertEqual(aim_calls, 2)
         self.assertEqual(retried, 1)
+        self.assertEqual(retry_targets, [(930.0, 280.0)])
         self.assertEqual(len(skip_zones), 1)
 
     def test_nearby_school_chaining_catches_two_fish_without_resuming_walk(self) -> None:

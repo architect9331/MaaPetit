@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from maapetit.agent.adaptive_flick import raw_size, scene_sample
 from maapetit.agent.claim_assist import CollectionAssistVision, HudFootprintsClaimState
@@ -336,7 +337,21 @@ def _fish_confirmed_target(
                     "鱼塘鱼影瞄准超时（timeout），重新确认同一鱼影后再试一次。",
                     detail=True,
                 )
-                refreshed = action.reacquire_nearby_fish(runtime, cur_target, _retry_candidates)
+                retry_target = cur_target
+                if aim_res.target_box is not None:
+                    bx, by, bw, bh = aim_res.target_box
+                    retry_target = replace(
+                        cur_target,
+                        cx=float(bx + bw / 2),
+                        cy=float(by + bh / 2),
+                        box=aim_res.target_box,
+                    )
+                refreshed = action.reacquire_nearby_fish(
+                    runtime,
+                    retry_target,
+                    _retry_candidates,
+                    search_radius_px=RECAST_SEARCH_RADIUS_PX,
+                )
                 if refreshed is not None:
                     cur_target, cur_frame = refreshed
                     cur_water = None
