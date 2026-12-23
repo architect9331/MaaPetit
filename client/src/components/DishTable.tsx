@@ -5,6 +5,7 @@ import { useCuisineScan } from '@/services/cuisineScanService';
 import { dishRows, editDishLevels, type DishLevel, type planDishes } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { getRecipeName } from '@/utils/cuisineRecipes';
+import { Cutoff, fraction, RatioScale, type PolicyControl } from './DishPolicy';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 
 const columns = ['name', 'energy', 'price', 'ratio', 'sale', 'coins'] as const;
@@ -25,44 +26,29 @@ function range(low: number, high: number, threshold?: number) {
   return start === end ? start : start + ' – ' + end;
 }
 
-// Use a shared log scale so inexpensive dishes do not crowd out the cutoff.
-function position(ratio: number, max: number) {
-  return 5 + 110 * Math.log1p(ratio) / Math.log1p(max);
-}
-
-function RatioScale({ max, threshold }: { max: number; threshold?: number }) {
-  const cutoff = threshold !== undefined && threshold <= max ? position(threshold, max) : undefined;
-  const ticks = [0, 1, 2, 5, 10, 20, 50].filter(tick => tick <= max &&
-    (cutoff === undefined || Math.abs(position(tick, max) - cutoff) > 20));
-  return (
-    <svg aria-hidden width="120" height="20" className="mr-auto shrink-0 overflow-visible text-xs" textAnchor="middle">
-      {ticks.map(tick => <text key={tick} x={position(tick, max)} y="14" fill="currentColor">{tick}</text>)}
-      {cutoff !== undefined && (
-        <text x={cutoff} y="14" className="fill-accent font-semibold">
-          {String(threshold).length <= 4 ? threshold : '▾'}
-        </text>
-      )}
-    </svg>
-  );
-}
-
-function Distribution({ levels, threshold, max }: {
-  levels: DishLevel[]; threshold?: number; max: number;
+function Distribution({ levels, control, max }: {
+  levels: DishLevel[]; control: PolicyControl; max: number;
 }) {
-  const x = (ratio: number) => position(ratio, max);
+  const threshold = control.mode === 'ratio' ? control.value : undefined;
+  const x = (ratio: number) => fraction(ratio, max) * 100 + '%';
   return (
-    <svg aria-hidden width="120" height="24" className="shrink-0 overflow-visible">
-      <path d="M5 12H115" className="stroke-border" />
-      {threshold !== undefined && threshold <= max && (
-        <line x1={x(threshold)} x2={x(threshold)} y1="-10" y2="34"
-          className="stroke-text-muted" strokeDasharray="2 3" />
-      )}
-      {levels.map(level => (
-        <circle key={level.price} cx={x(level.ratio)} cy="12" r={Math.min(5, 2 + Math.log2(level.owned) / 2)}
-          className={threshold === undefined ? 'fill-accent' :
-            level.ratio < threshold ? 'fill-warning' : 'fill-success'} />
-      ))}
-    </svg>
+    <div className="dish-scale">
+      <div className="relative">
+        <svg aria-hidden width="100%" height="24" className="overflow-visible">
+          <line x1="0" x2="100%" y1="12" y2="12" className="stroke-border" />
+          {threshold !== undefined && threshold <= max && (
+            <line x1={x(threshold)} x2={x(threshold)} y1="-10" y2="34"
+              className="stroke-text-muted" strokeDasharray="2 3" />
+          )}
+          {levels.map(level => (
+            <circle key={level.price} cx={x(level.ratio)} cy="12" r={Math.min(5, 2 + Math.log2(level.owned) / 2)}
+              className={threshold === undefined ? 'fill-accent' :
+                level.ratio < threshold ? 'fill-warning' : 'fill-success'} />
+          ))}
+        </svg>
+        {threshold !== undefined && threshold <= max && !control.disabled && <Cutoff control={control} max={max} />}
+      </div>
+    </div>
   );
 }
 
@@ -105,29 +91,31 @@ function Quantity({ levels, name, disabled, lock }: {
   );
 }
 
-export function DishTable({ plan, threshold, protection, disabled }: {
-  plan: Plan; threshold?: number; protection: ReadonlyMap<number, string>; disabled: boolean;
+export function DishTable({ plan, baseline, control, protection }: {
+  plan: Plan; baseline: Plan; control: PolicyControl; protection: ReadonlyMap<number, string>;
 }) {
+  const { disabled } = control;
+  const threshold = control.mode === 'ratio' ? control.value : undefined;
   const { t, i18n } = useTranslation();
   const [editingOrder, setEditingOrder] = useState<Map<string, number> | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: 'coins', ascending: false });
-  const rows = useMemo(() => dishRows(plan.groups).map(row => {
+  const rows = useMemo(() => dishRows(baseline.groups).map(row => {
     const recipe = cuisineById.get(row.dish.name);
     const name = recipe ? getRecipeName(recipe) : row.dish.name;
     const first = row.levels[0];
     const last = row.levels[row.levels.length - 1];
     return { ...row, name, first, last, energy: row.dish.stamina, price: first.price, ratio: last.ratio, sale: row.sell };
-  }), [plan.groups, i18n.language]);
-  const max = plan.groups[0]?.ratio ?? 1;
+  }), [baseline.groups, i18n.language]);
+  const max = Math.ceil((baseline.groups[0]?.ratio ?? 1) * 1000) / 1000;
+  const projected = plan === baseline ? null : new Map(dishRows(plan.groups).map(row => [row.key, row]));
   const { column, ascending } = sort;
   // Keep the active editor in place even when its count reaches zero.
-  const visible = editingOrder
-    ? rows.slice().sort((a, b) => editingOrder.get(a.key)! - editingOrder.get(b.key)!)
-    : rows.slice().sort((a, b) => {
-      const diff = column === 'name' ? a.name.localeCompare(b.name, i18n.language) : a[column] - b[column];
-      return (ascending ? diff : -diff) || b.owned - a.owned;
-    });
+  const visible = rows.slice().sort((a, b) => {
+    if (editingOrder) return editingOrder.get(a.key)! - editingOrder.get(b.key)!;
+    const diff = column === 'name' ? a.name.localeCompare(b.name, i18n.language) : a[column] - b[column];
+    return (ascending ? diff : -diff) || b.owned - a.owned;
+  });
   return (
     <div className="overflow-x-auto @min-[62rem]:overflow-visible rounded-lg bg-bg-elevated/35">
       <table className="mp-table mp-table-compact whitespace-nowrap tabular-nums">
@@ -135,14 +123,17 @@ export function DishTable({ plan, threshold, protection, disabled }: {
           {columns.map(key => (
             <th key={key} className={key === 'name' ? '' : 'r'}
               aria-sort={key === column ? ascending ? 'ascending' : 'descending' : undefined}>
-              <button type="button" className={'inline-flex w-full items-center gap-1 hover:text-text-primary ' +
-                (key === 'name' ? '' : 'justify-end')}
-                data-mp-tooltip={key === 'ratio' ? t('dishShop.lowest') : undefined}
-                onClick={() => setSort({ column: key, ascending: key === column ? !ascending : key === 'name' })}>
-                {key === 'ratio' && <RatioScale max={max} threshold={threshold} />}
-                {key === column && (ascending ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
-                {t('dishShop.' + key)}{key === 'sale' && ' / ' + t('dishShop.owned')}
-              </button>
+              <div className="flex items-center justify-between gap-3">
+                {key === 'ratio' && <RatioScale control={control} max={max}
+                  stamina={plan.stamina - baseline.stamina} coins={plan.coins - baseline.coins} />}
+                <button type="button" className={'inline-flex grow items-center gap-1 hover:text-text-primary ' +
+                  (key === 'name' ? '' : 'justify-end')}
+                  data-mp-tooltip={key === 'ratio' ? t('dishShop.lowest') : undefined}
+                  onClick={() => setSort({ column: key, ascending: key === column ? !ascending : key === 'name' })}>
+                  {key === column && (ascending ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
+                  {t('dishShop.' + key)}{key === 'sale' && ' / ' + t('dishShop.owned')}
+                </button>
+              </div>
             </th>
           ))}
         </tr></thead>
@@ -153,7 +144,9 @@ export function DishTable({ plan, threshold, protection, disabled }: {
         }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setEditingOrder(null);
         }}>
-          {visible.map(({ key, dish, name, first, last, levels, coins }) => {
+          {visible.map(row => {
+            const { key, dish, name, first, last } = row;
+            const { levels, coins } = projected?.get(key) ?? row;
             const open = expanded === key;
             const multiple = levels.length > 1;
             const lock = protection.get(dish.slot);
@@ -180,7 +173,7 @@ export function DishTable({ plan, threshold, protection, disabled }: {
                   <td className="r">{range(first.price, last.price)}</td>
                   <td className="r">
                     <div className="flex items-center justify-between gap-3">
-                      <Distribution levels={levels} threshold={threshold} max={max} />
+                      <Distribution levels={levels} control={control} max={max} />
                       {range(last.ratio, first.ratio, threshold ?? 0)}
                     </div>
                   </td>

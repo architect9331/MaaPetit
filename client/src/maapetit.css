@@ -3050,3 +3050,9 @@ html[data-system-backdrop="blur"] {
   border-color: var(--color-border-strong);
   background: var(--color-bg-elevated);
 }
+
+.dish-scale {
+  width: clamp(8rem, 32cqi - 10rem, 24rem);
+  padding-inline: 8px;
+  flex-shrink: 0;
+}

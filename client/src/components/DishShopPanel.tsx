@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
+import { CheckCheck, Clock, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, restoreDishPlan, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
+import { PolicyNumber, type PolicyControl } from './DishPolicy';
 import { DishTable } from './DishTable';
 import { SwitchTrack } from './ui/SwitchTrack';
 import { Segmented } from './ui/Segmented';
@@ -28,16 +29,18 @@ function ScanTime({ food }: { food: DishScan }) {
   }, [timing]);
 
   const time = new Date(food.time).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' });
-  const hint = [t('dishShop.timingHint'), time, food.skipped && t('dishShop.skipped', { count: food.skipped })]
+  const measured = timing && 'elapsedMs' in timing;
+  const hint = [measured && t('dishShop.timingHint'), time, food.skipped && t('dishShop.skipped', { count: food.skipped })]
     .filter(Boolean).join('\n');
-  const duration = timing && 'elapsedMs' in timing
+  const duration = measured
     ? (timing.elapsedMs / 1000).toLocaleString(i18n.language, {
       style: 'unit', unit: 'second', minimumFractionDigits: 2, maximumFractionDigits: 2,
     }) : time;
   return (
     <span tabIndex={0} data-mp-tooltip={hint} aria-label={duration + ' ' + hint}
       className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold tabular-nums">
-      <Timer size={16} className="text-success" /> {duration}
+      {measured ? <Timer size={16} className="text-success" /> : <Clock size={16} className="text-text-muted" />}
+      {duration}
     </span>
   );
 }
@@ -95,10 +98,19 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
     }
     return reasons;
   }, [food, buff, miracle, t]);
-  const value = Number(values[mode]);
-  const valid = values[mode] !== '' && Number.isFinite(value) && value >= 0;
-  const plan = useMemo(() => planDishes(food.dishes, { mode, value }, protection, edits),
-    [food, mode, value, protection, edits]);
+  const [preview, setPreview] = useState<number | null>(null);
+  const saved = Number(values[mode]);
+  const value = preview ?? saved;
+  const control: PolicyControl = {
+    value, mode, disabled, preview: setPreview,
+    commit(next) {
+      setPreview(null);
+      editPlan({ values: { ...values, [mode]: String(next) } });
+    },
+  };
+  const baseline = useMemo(() => planDishes(food.dishes, { mode, value: saved }, protection, edits),
+    [food, mode, saved, protection, edits]);
+  const plan = preview === null ? baseline : planDishes(food.dishes, { mode, value }, protection, edits);
   const short = mode === 'reserve' && plan.stamina < value;
   return (
     <>
@@ -108,9 +120,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             { value: 'ratio', label: t('dishShop.efficiency'), disabled }, { value: 'reserve', label: t('dishShop.reserve'), disabled },
           ]} />
           {mode === 'ratio' && <span>{t('dishShop.keep')}</span>}
-          <input className="mp-input mp-control-sm w-20 text-right tabular-nums" type="number" min="0"
-            step={mode === 'ratio' ? .1 : 1} aria-label={t('dishShop.' + mode)} value={values[mode]}
-            disabled={disabled} onChange={event => editPlan({ values: { ...values, [mode]: event.target.value } })} />
+          <PolicyNumber key={mode} control={control} />
           <span tabIndex={0} data-mp-tooltip={t(mode === 'ratio' ? 'dishShop.ratioHint' : 'dishShop.reserveHint')}>
             <Info size={15} className="text-text-muted" />
           </span>
@@ -130,7 +140,7 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
           .map(([Icon, key, number]) => <div key={key} className="flex items-center gap-2">
             <Icon size={17} className={key === 'stamina' ? 'text-success' : key === 'coins' ? 'text-warning' : 'text-accent'} />
             <span className="text-text-secondary">{t('dishShop.' + key)}</span>
-            <strong className="text-lg">{valid ? number.toLocaleString() : '—'}</strong>
+            <strong className="text-lg">{number.toLocaleString()}</strong>
           </div>)}
         {short && <span role="alert">{t('dishShop.shortage')}</span>}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -139,15 +149,14 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             <RotateCcw size={14} />
           </button>}
           {kind === 'foodSelect' ? <StopButton /> : (
-            <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
+            <button className="mp-btn mp-btn-primary" disabled={disabled || preview !== null || !plan.count || short}
               onClick={() => void selectDishes(food.scan, plan.sell, mode === 'reserve' ? Math.ceil(value) : 0)}>
               <CheckCheck size={16} /> {t('dishShop.select')}
             </button>
           )}
         </div>
       </div>
-      <DishTable {...{ plan, protection, disabled }}
-        threshold={valid && mode === 'ratio' ? value : undefined} />
+      <DishTable {...{ plan, baseline, control, protection }} />
     </>
   );
 }
