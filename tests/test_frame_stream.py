@@ -51,18 +51,25 @@ def test_quiet_window_resumes_without_reusing_pixels_or_losing_watermark():
 
 
 def controller(name):
-    return SimpleNamespace(info={
-        "type": "custom", "hwnd": 123, "frame_stream": name,
-        "screencap_method": stream.MaaWin32ScreencapMethodEnum.FramePool,
-    }, resolution=(3840, 2160))
+    return SimpleNamespace(
+        info={
+            "type": "custom",
+            "hwnd": 123,
+            "frame_stream": name,
+            "screencap_method": stream.MaaWin32ScreencapMethodEnum.FramePool,
+        },
+        resolution=(3840, 2160),
+    )
 
 
 def test_missing_subscription_uses_controller_and_propagates_task_error(monkeypatch):
     monkeypatch.setattr(stream, "sys", SimpleNamespace(platform="win32"))
-    with pytest.raises(OSError, match="task"):
-        with stream.frame_stream(controller(None), (3, 2)) as read:
-            assert read is None
-            raise OSError("task")
+    with (
+        pytest.raises(OSError, match="task"),
+        stream.frame_stream(controller(None), (3, 2)) as read,
+    ):
+        assert read is None
+        raise OSError("task")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 kernel events")
@@ -87,6 +94,7 @@ def test_event_handoff_exclusive_reader_and_reconnect():
 
     try:
         for _ in range(2):
+            ctypes.set_last_error(183)
             with stream.frame_stream(controller(name), (3, 2)) as read:
                 assert read
                 with stream.frame_stream(controller(name), (3, 2)) as duplicate:

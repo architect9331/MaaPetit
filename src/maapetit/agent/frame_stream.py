@@ -82,7 +82,12 @@ def _subscribe(
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
     kernel.OpenEventW.restype = wintypes.HANDLE
-    kernel.CreateEventW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateEventW.argtypes = (
+        wintypes.LPVOID,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    )
     kernel.CreateEventW.restype = wintypes.HANDLE
     kernel.SetEvent.argtypes = (wintypes.HANDLE,)
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
@@ -93,6 +98,7 @@ def _subscribe(
     if not request:
         raise ctypes.WinError(ctypes.get_last_error())
     stack.callback(kernel.CloseHandle, request)
+    ctypes.set_last_error(0)
     ready = kernel.CreateEventW(None, False, False, name + "-ready")
     error = ctypes.get_last_error()
     if not ready:
@@ -102,8 +108,12 @@ def _subscribe(
         raise OSError("controller already has a frame subscriber")
 
     width, height = target
-    memory = stack.enter_context(mmap.mmap(-1, _HEADER.size + width * height * 3, tagname=name + "-image"))
-    pixels = np.ndarray((height, width, 3), dtype=np.uint8, buffer=memory, offset=_HEADER.size)
+    memory = stack.enter_context(
+        mmap.mmap(-1, _HEADER.size + width * height * 3, tagname=name + "-image")
+    )
+    pixels = np.ndarray(
+        (height, width, 3), dtype=np.uint8, buffer=memory, offset=_HEADER.size
+    )
 
     def exchange(after: int) -> int:
         _HEADER.pack_into(memory, 0, *source, *target, after, -1)
@@ -128,10 +138,16 @@ def frame_stream(
         reader = None
         try:
             info = controller.info if sys.platform == "win32" else None
-            if (isinstance(info, dict) and is_win32_controller_info(info)
-                    and info.get("screencap_method") == MaaWin32ScreencapMethodEnum.FramePool):
+            if (
+                isinstance(info, dict)
+                and is_win32_controller_info(info)
+                and info.get("screencap_method")
+                == MaaWin32ScreencapMethodEnum.FramePool
+            ):
                 name = info.get("frame_stream")
-                if not isinstance(name, str) or not re.fullmatch(r"Local\\MaaPetitFrames-[0-9a-f]{32}", name):
+                if not isinstance(name, str) or not re.fullmatch(
+                    r"Local\\MaaPetitFrames-[0-9a-f]{32}", name
+                ):
                     raise OSError("controller advertised no compatible frame stream")
                 reader = _subscribe(stack, name, controller.resolution, target)
                 _log.info("Using host WGC frame stream at %s", target)
