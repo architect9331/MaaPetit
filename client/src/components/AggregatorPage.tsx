@@ -51,7 +51,7 @@ import {
   type AggregatorShopFilters,
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
-import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
+import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, planShoppingRemoval, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
 import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
 import {
@@ -77,7 +77,7 @@ import {
   type StarVisitState,
 } from '@/services/starVisitService';
 
-type Overlay = { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
+type Overlay = { type: 'removeShoppingItem'; product: Omit<ShoppingItem, 'quantity'> } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'shoppingList' | 'priceSubscriptions';
 const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 text-xs font-semibold hover:bg-[var(--mp-accent-soft)] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
@@ -436,7 +436,7 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const quantities = useMemo(() => new Map(shoppingList.map(item =>
     [normalizeShoppingName(item.itemName), item.quantity])), [shoppingList]);
   const totalQuantity = shoppingList.reduce((total, item) => total + item.quantity, 0);
-  const changeQuantity = (product: Omit<ShoppingItem, 'quantity'>, quantity: number) => {
+  const changeQuantity = (product: Omit<ShoppingItem, 'quantity'>, quantity: number, confirmed = false) => {
     if (!quantities.has(normalizeShoppingName(product.itemName)) && shoppingList.length >= MAX_SHOPPING_ITEMS) {
       toast.info(t('aggregator.shoppingLimit', { count: MAX_SHOPPING_ITEMS }));
       return;
@@ -444,7 +444,11 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     const key = normalizeShoppingName(product.itemName);
     if (quantity === 0 && quantities.has(key)) {
       const saved = loadAggregatorItemSubscriptions();
-      const remaining = saved.filter(entry => normalizeShoppingName(entry.itemName) !== key);
+      const { remaining, needsConfirmation } = planShoppingRemoval(product.itemName, saved);
+      if (needsConfirmation && !confirmed) {
+        setOverlay({ type: 'removeShoppingItem', product });
+        return;
+      }
       if (remaining.length !== saved.length && !saveSubscriptions(remaining)) {
         toast.error(t('aggregator.subscriptions.saveFailed'));
         return;
@@ -1240,6 +1244,22 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
           <p>{t('aggregator.reportRiskDialogBody')}</p>
           <p className="text-text-secondary">{t('aggregator.reportPriceCheck')}</p>
         </div>
+      </AggregatorDialog>
+    )}
+    {overlay?.type === 'removeShoppingItem' && (
+      <AggregatorDialog
+        title={t('aggregator.removeShoppingItem')}
+        width={420}
+        onClose={() => setOverlay(null)}
+        footer={<>
+          <button className={buttonClass} onClick={() => setOverlay(null)}>{t('common.cancel')}</button>
+          <button className={primaryClass} onClick={() => {
+            changeQuantity(overlay.product, 0, true);
+            setOverlay(null);
+          }}>{t('aggregator.removeShoppingItem')}</button>
+        </>}
+      >
+        <p className="text-sm">{t('aggregator.removeWithReminders', { name: localName(overlay.product.itemName) })}</p>
       </AggregatorDialog>
     )}
     {overlay?.type === 'confirm' && (

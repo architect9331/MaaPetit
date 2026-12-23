@@ -502,6 +502,7 @@ export default {
     "shoppingList": "Danh sách mua sắm",
     "shoppingCount": "{{count}} món trong giỏ",
     "shoppingLimit": "Danh sách mua sắm chứa tối đa {{count}} loại vật phẩm.",
+    "removeWithReminders": "Xóa {{name}} khỏi danh sách cũng sẽ xóa tất cả lời nhắc có hàng của vật phẩm này. Bạn có muốn xóa không?",
     "shoppingEmpty": "Nhấn vào giỏ hàng trong cửa hàng Glenn để thêm vật phẩm.",
     "addShoppingItem": "Thêm vào danh sách mua sắm",
     "removeShoppingItem": "Xóa khỏi danh sách mua sắm",

@@ -501,6 +501,7 @@ export default {
     "shoppingList": "Shopping List",
     "shoppingCount": "{{count}} in cart",
     "shoppingLimit": "Your shopping list can hold up to {{count}} different items.",
+    "removeWithReminders": "Removing {{name}} will also delete all its restock reminders. Remove it?",
     "shoppingEmpty": "Use the cart in Glenn Shop to add items.",
     "addShoppingItem": "Add to shopping list",
     "removeShoppingItem": "Remove from shopping list",

@@ -501,6 +501,7 @@ export default {
     "shoppingList": "쇼핑 목록",
     "shoppingCount": "총 {{count}}개",
     "shoppingLimit": "쇼핑 목록에는 최대 {{count}}종류까지 추가할 수 있습니다.",
+    "removeWithReminders": "목록에서 {{name}} 항목을 삭제하면 해당 상품의 모든 입고 알림도 삭제됩니다. 삭제할까요?",
     "shoppingEmpty": "상점에서 장바구니를 눌러 상품을 추가하세요.",
     "addShoppingItem": "쇼핑 목록에 추가",
     "removeShoppingItem": "쇼핑 목록에서 삭제",

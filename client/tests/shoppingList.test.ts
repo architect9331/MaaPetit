@@ -5,6 +5,7 @@ import {
   loadShoppingList,
   MAX_SHOPPING_ITEMS,
   normalizeShoppingName,
+  planShoppingRemoval,
 } from '@/aggregator/shoppingList';
 
 const storageKey = 'maapetit.aggregator.favorites';
@@ -21,6 +22,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('community shopping list', () => {
+  it('protects pending and unconfirmed reminders while preserving unrelated items', () => {
+    const sent = { id: 'a', itemName: 'ＡＢ', remindAt: 1, sentAt: 2 };
+    const other = { id: 'b', itemName: 'abc', remindAt: 1 };
+    const pending = { id: 'c', itemName: ' ab ', remindAt: 3 };
+    expect(planShoppingRemoval('ab', [sent, other])).toEqual({ remaining: [other], needsConfirmation: false });
+    for (const entry of [pending, { ...sent, id: 'd', unconfirmed: true }]) {
+      expect(planShoppingRemoval('ab', [entry, sent, other])).toEqual({ remaining: [other], needsConfirmation: true });
+    }
+  });
+
   it('migrates favorites, merges sellers by normalized name and persists changes', () => {
     values.set(storageKey, JSON.stringify([{ itemName: 'ＡＢ', catalogCategory: '家具' }]));
     const list = loadShoppingList();

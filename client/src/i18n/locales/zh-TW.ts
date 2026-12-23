@@ -501,6 +501,7 @@ export default {
     "shoppingList": "購物清單",
     "shoppingCount": "共 {{count}} 件",
     "shoppingLimit": "購物清單最多可加入 {{count}} 種物品。",
+    "removeWithReminders": "移除「{{name}}」也會刪除它的所有到貨提醒。確定移除嗎？",
     "shoppingEmpty": "點選格連商店中的購物車，將物品加入清單。",
     "addShoppingItem": "加入購物清單",
     "removeShoppingItem": "從購物清單移除",

@@ -501,6 +501,7 @@ export default {
     "shoppingList": "買い物リスト",
     "shoppingCount": "合計 {{count}} 個",
     "shoppingLimit": "買い物リストには最大 {{count}} 種類まで登録できます。",
+    "removeWithReminders": "「{{name}}」をリストから削除すると、入荷通知もすべて削除されます。削除しますか？",
     "shoppingEmpty": "ショップのカートを押して商品を追加できます。",
     "addShoppingItem": "買い物リストに追加",
     "removeShoppingItem": "買い物リストから削除",

@@ -1,4 +1,4 @@
-import { loadAggregatorItemSubscriptions, MAX_ITEM_SUBSCRIPTIONS } from './aggregatorItemSubscriptions';
+import { type AggregatorItemSubscription, loadAggregatorItemSubscriptions, MAX_ITEM_SUBSCRIPTIONS } from './aggregatorItemSubscriptions';
 
 export interface ShoppingItem {
   itemName: string;
@@ -74,6 +74,18 @@ export function saveShoppingList(items: ShoppingItem[]): void {
 }
 
 // Only retain product information. Different sellers of the same item share a quantity.
+// Reminders are also a source of shopping list entries when the app starts.
+export function planShoppingRemoval(itemName: string, reminders: AggregatorItemSubscription[]) {
+  const key = normalizeShoppingName(itemName);
+  let needsConfirmation = false;
+  const remaining = reminders.filter(entry => {
+    if (normalizeShoppingName(entry.itemName) !== key) return true;
+    if (!entry.sentAt || entry.unconfirmed) needsConfirmation = true;
+    return false;
+  });
+  return { remaining, needsConfirmation };
+}
+
 export function setShoppingQuantity(
   list: readonly ShoppingItem[],
   product: Omit<ShoppingItem, 'quantity'>,
