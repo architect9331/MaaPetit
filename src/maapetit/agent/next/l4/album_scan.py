@@ -163,7 +163,7 @@ def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, section
         return False
     if reading.pictures:
         try:
-            save_pictures(pictures_path(tab.key), reading.pictures, reading.count)
+            save_pictures(pictures_path(tab.key), reading.pictures.items(), reading.count)
         except OSError as error:  # the names are what was asked for
             write_message(f"{LABEL} · {tab.title}的图标没有存下来：{error}", None)
     report.read(tab, reading, _summary(tab, reading))

@@ -12,7 +12,7 @@ import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { GIFT_REACTIONS } from '@/utils/neighborGifts';
 import { HandbookHero, HandbookLink, HandbookSection } from '../handbook/HandbookUI';
-import { bagCountText, bagTime } from './BagControls';
+import { BagLine } from './BagControls';
 import { craftProfitText } from './livingCardInfo';
 import { LivingWays } from './LivingWays';
 import { WishButton } from './WishButton';
@@ -34,7 +34,6 @@ export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSe
   const id = String(item.id);
   const isOwned = owned.has(id);
   const profit = craftProfitText(item, t);
-  const inBag = bagEntry(bag, id);
   const members = item.set ? catalog.sets.get(item.set) ?? [] : [];
   const facts: [string, string][] = [
     [t('handbook.living.kind'), [text(catalog.kindName(item.kind)), ...(item.sub ? [text(item.sub)] : [])].join(' · ')],
@@ -61,12 +60,7 @@ export function LivingDetail({ catalog, item, owned, bag, onToggle, onOpen, onSe
         <button type="button" onClick={() => onToggle(id)} aria-pressed={isOwned} className="mp-btn mp-btn-sm">
           {t(isOwned ? 'handbook.labels.owned' : 'handbook.markOwned')}
         </button>
-        {inBag && (
-          <p className="text-xs text-text-secondary" data-living-bag>
-            {`${bagCountText(inBag, t)} · ${t('bag.scannedAt', { time: bagTime(inBag.at, language) })}`}
-            {inBag.old && <span className="block">{t('bag.oldNote')}</span>}
-          </p>
-        )}
+        <BagLine entry={bagEntry(bag, id)} />
       </HandbookHero>
 
       <HandbookSection title={t('handbook.living.howToGet')}>

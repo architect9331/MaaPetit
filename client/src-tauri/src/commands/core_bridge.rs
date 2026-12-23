@@ -190,6 +190,7 @@ pub async fn save_backpack_scan(
     events: State<'_, Arc<EventBus>>,
     account_key: String,
     sections: serde_json::Map<String, Value>,
+    ingredients: Option<Value>,
 ) -> Result<Value, String> {
     maapetit_account::save_backpack_scan(
         || {
@@ -197,6 +198,7 @@ pub async fn save_backpack_scan(
         },
         account_key,
         sections,
+        ingredients,
     )
     .await
 }

@@ -1,11 +1,10 @@
-/** 「扫描背包」：读游戏背包里的家具和服饰，把件数存进当前账号的背包，家具图鉴和服饰图鉴里显示 */
+/** 「扫描背包」：读游戏背包的各个页签，把件数存进当前账号的背包，在图鉴里显示并标成已收集；其中的食材更新料理「库存」 */
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import i18n from '@/i18n';
-import { loadLivingCatalogs } from '@/utils/albumProgress';
+import { loadLivingCatalogs, markCollected } from '@/utils/albumProgress';
 import { apiGet } from '@/utils/backendApi';
-import { BAG_SECTIONS, bagShelves, countBag, type BagResults, type BagShelves } from '@/utils/bagLiving';
-import type { LivingCatalogId } from '@/utils/livingCatalog';
+import { BAG_SECTIONS, bagShelves, collectedInBag, countBag, type BagResults, type BagSectionId, type BagShelves } from '@/utils/bagLiving';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { randomUUID } from '@/utils/randomUUID';
@@ -25,7 +24,7 @@ interface BagReport {
 interface BagState {
   busy: boolean;
   stopping: boolean;
-  sections: LivingCatalogId[];
+  sections: BagSectionId[];
   lines: string[];
   shelves: BagShelves;
   /** 存过的件数读不出来 */
@@ -46,8 +45,8 @@ let unwatch: (() => void) | null = null;
 /** 读和存按发出的先后编号，只用最后发出的那次的结果 */
 let requests = 0;
 
-function show(request: number, { sections }: BackpackView): void {
-  if (request === requests) useBag.setState({ shelves: bagShelves(sections), loadFailed: false });
+function show(request: number, { sections, ingredients }: BackpackView): void {
+  if (request === requests) useBag.setState({ shelves: bagShelves(sections, ingredients), loadFailed: false });
 }
 
 /** 读出当前账号存过的件数；之后别处存了新的会自动重读 */
@@ -60,6 +59,11 @@ export async function loadBagShelves(): Promise<void> {
     loggers.app.warn('读取背包记录失败:', error);
     if (request === requests) useBag.setState({ loadFailed: true });
   }
+}
+
+/** 加一行进度；和上一行相同时不重复 */
+function addLine(line: string): void {
+  useBag.setState(({ lines }) => ({ lines: lines[lines.length - 1] === line ? lines : [...lines, line] }));
 }
 
 function notifyToast(kind: 'success' | 'error', message: string): void {
@@ -76,11 +80,11 @@ function readBagReport(session: string): Promise<BagReport | null> {
 }
 
 /** 打开窗口时只选当前页面的那一类 */
-export function presetBagSection(section: LivingCatalogId): void {
+export function presetBagSection(section: BagSectionId): void {
   if (!cancellation) useBag.setState({ sections: [section] });
 }
 
-export function toggleBagSection(section: LivingCatalogId): void {
+export function toggleBagSection(section: BagSectionId): void {
   const { sections } = useBag.getState();
   if (cancellation || (sections.includes(section) && sections.length === 1)) return;
   useBag.setState({
@@ -94,29 +98,34 @@ export function stopBagScan(): void {
   cancellation.abort();
 }
 
-/** 加一行进度；和上一行相同时不重复 */
-function addLine(line: string): void {
-  useBag.setState(({ lines }) => ({ lines: lines[lines.length - 1] === line ? lines : [...lines, line] }));
-}
-
-/** 把报告里读完的几类存进扫描时登录的账号；一类也没有时什么都不做 */
+/** 把报告里读完的几类存进扫描时登录的账号，并把其中的生物、家具和服装标成已收集；一类也没有时什么都不做 */
 async function keepResults(report: BagReport | null): Promise<void> {
   if (!report?.results || !Object.keys(report.results).length) return;
-  await loadLivingCatalogs(BAG_SECTIONS);
-  const scans = countBag(report.results);
-  if (!scans || !report.account) throw new Error(i18n.t('bag.invalid'));
+  const living = (['furniture', 'clothing'] as const).filter((section) => report.results?.[section]);
+  await loadLivingCatalogs(living);
+  const found = countBag(report.results);
+  if (!found || !report.account) throw new Error(i18n.t('bag.invalid'));
   try {
     const request = ++requests;
-    const view = await saveBackpackScan(report.account, scans);
+    const view = await saveBackpackScan(report.account, found.sections, found.ingredients);
     if (view.active_key === null || view.active_key === view.selected_key) show(request, view);
     else {
       // 扫描后换了账号：页面显示的是现在的账号，不能换成刚存下的这份
+      // 图鉴的收集进度不分账号，另一个账号的东西不往里标
       addLine(i18n.t('bag.otherAccount'));
       void loadBagShelves();
+      return;
     }
   } catch (error) {
     loggers.app.warn('保存背包记录失败:', error);
     throw new Error(i18n.t('bag.saveFailed'));
+  }
+  try {
+    const added = collectedInBag(found).reduce((sum, [group, ids]) => sum + markCollected(group, ids), 0);
+    if (added) addLine(i18n.t('bag.collected', { count: added }));
+  } catch (error) {
+    loggers.app.warn('标记背包里的物品为已收集失败:', error);
+    throw new Error(i18n.t('bag.collectFailed'));
   }
 }
 

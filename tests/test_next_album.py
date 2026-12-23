@@ -377,7 +377,7 @@ def test_pictures_of_collected_furniture_and_clothing_are_kept(report, tmp_path)
     assert scan(game, game.tabs, missing_names=True) is True
     assert [path.name for path in (tmp_path / "pictures").iterdir()] == ["furniture-decor.npz"]
     path = tmp_path / "pictures" / "furniture-decor.npz"
-    kept = load_pictures(path)
+    kept = dict(load_pictures(path))
     assert list(kept) == collected(game, "furniture-decor") and pictures_for(path) == 3
     assert all(picture.cover.max() > 0.9 and picture.cover[4, 4] == 0 for picture in kept.values())
 
@@ -389,7 +389,7 @@ def test_pictures_of_collected_furniture_and_clothing_are_kept(report, tmp_path)
     path.unlink()
     game.page = "home"
     assert scan(game, game.tabs, known_counts=known) is True
-    assert report()["skipped"] == {"fish": 1} and list(load_pictures(path)) == list(kept)
+    assert report()["skipped"] == {"fish": 1} and [name for name, _ in load_pictures(path)] == list(kept)
 
 
 def test_pictures_that_cannot_be_kept_do_not_fail_the_scan(report, monkeypatch):

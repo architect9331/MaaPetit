@@ -112,6 +112,17 @@
 | 高品质确认 | 是否要用高品质材料 | `HighQualityWarningHit` |
 | 过场与结果 | 做成了什么、奇迹盛宴、今日熟练度已满、背包已满 | `CookingSkipController` |
 
+「扫描背包」用同一套分层，也守下面的约束：
+
+| 层 | 背包扫描放在这一层的东西 |
+| --- | --- |
+| 组装入口 | `next/wiring/bag_scan.py`：把六个页签各自的物品名单和一个 L1 适配器装起来 |
+| L4 | `l4/bag_scan.py`：扫哪几个页签、报告的格式、把点开读过的格子图片留到下次 |
+| L3 | `l3/backpack.py`：翻完一个页签，给每一格定名字、件数和星级，回头点开认不准的格子 |
+| L2 | `l2/backpack.py` 认页签、星级和物品说明，做点选和翻页这些单个动作；`l2/bag_grid.py` 找格子，把一页页接成一份清单；`l2/bag_numbers.py` 读一格的件数；`l2/bag_names.py` 给格子定名字，用到下面三个：`l2/item_matching.py` 按图标认，家具和服装再用排列顺序，`l2/seen_cells.py` 认出和点开过的格子长得一样的，`l2/item_names.py` 把读到的文字对上物品名单；`l2/item_pictures.py` 读写存在本机的图片；`l2/cooking_resources.py` 读物品名单（`living_items.json`、`bag_items.json`）和图标 |
+
+认名字只在说得准时才算：图标和看过的图片说法不一样时点开看，图标相同的物品（`bag_items.json` 里标了 `shared`）从不靠看图定名。每个页签只和它会出现的物品比（`cooking_resources.TAB_OF_GROUP`），缺图标的物品多时要求更像才算。家具和服装以外的物品，格子的每一小块都要和图标对得上；像好几种时，只比这些图标彼此不同的地方。说明里的名字不在名单里时，三次放大读得一样才按原文记下，没有物品 `id`；和名单里的名字只差一个字的当作读错。件数先找出右下角所有形状和颜色都像数字的地方：清楚又在游戏画数字的位置上，就是件数；一处也没有，就是 1 件；其余的用 OCR 看两遍，要和找到的数字对得上，仍不确定就记为没看清。
+
 约束：
 
 - 每层只导入本层和下一层，任何层不导入组装入口；旧代码不导入新包，`main.py` 只导入组装入口。L1 适配器的构造模块只有组装入口能导入，也不从 `l1` 包重导出。新包和它的测试不依赖将来要删的旧料理模块，经共用模块绕道也不行。这些由 `tests/test_next_layers.py` 检查。
@@ -132,7 +143,7 @@
 
 - 存放在 `config/cuisine/`：每个账号一个文件 `CN/<UID>.json`，和 `config/accounts/` 的账号键一致；还没有账号时用 `default.json`。客户端（`maapetit-account` 的 `cuisine.rs`）和智能体（`cuisine_record.py`）共用同一格式和锁文件 `store.lock`。智能体在 Windows 上只锁这个文件的第一个字节，不往里写内容；客户端占用超过约 10 秒时，智能体这次不写入并报错。
 - 内容：烹饪等级、菜谱状态（未解锁、已解锁）和熟练度、库存（材料编号和各星级数量）、万象收藏同步来的已收集食材、图鉴收集的菜（`collected_recipes`，旧记录没有这个字段时读作未记录）。每条带记录时间和来源（扫描或手动修改）。
-- 库存单独存放在同一账号的背包文件 `config/backpack/CN/<UID>.json`（没有账号时用 `default.json`），读料理记录时合并成 `inventory` 字段，两个文件共用锁文件 `store.lock`。背包按物品种类分节（`sections`），食材是 `ingredients` 一节；一种物品只属于一节，所以只有一个数量，和由哪种扫描读到无关。旧记录里的库存在第一次写入时搬进背包：先写背包，再从料理记录里去掉；两边都有时以背包为准。读写在客户端的 `backpack.rs` 和智能体的 `backpack_record.py`。家具（`furniture`）和服饰（`clothing`）两节由「扫描背包」写入：智能体只报读到的名字和件数，客户端换成图鉴编号后保存（`backpack_counts.rs`）；没看清的件数是空值，`unknown` 是没认准的格数，还有这样的格子时，这次没看到的物品在 `carried` 里沿用旧件数。
+- 库存单独存放在同一账号的背包文件 `config/backpack/CN/<UID>.json`（没有账号时用 `default.json`），读料理记录时合并成 `inventory` 字段，两个文件共用锁文件 `store.lock`。背包分节（`sections`）：食材是 `ingredients` 一节，不管由哪种扫描、从背包的哪个页签读到，都只记在这里，所以一种食材只有一个数量；其余物品按背包的六个页签各一节。旧记录里的库存在第一次写入时搬进背包：先写背包，再从料理记录里去掉；两边都有时以背包为准。读写在客户端的 `backpack.rs` 和智能体的 `backpack_record.py`。页签这几节（`consumables`、`planting`、`creatures`、`clothing`、`furniture`、`others`）由「扫描背包」写入：智能体只报读到的物品、件数和星级，客户端换成物品编号、分出食材后保存（`bagLiving.ts`、`backpack_counts.rs`）；没看清的件数是空值，`unknown` 是没认准的格数，还有这样的格子时，这次没看到的物品在 `carried` 里沿用旧件数。扫到的食材在同一把锁里并进 `ingredients`（`cuisine.rs` 的 `save_scanned_ingredients`）：只改说得准的几种，能看全这种食材的页签读完、又没有没认准的格子时，没看到的才算用完；「生物」和「种植及材料」都这样读完时整份替换。
 - 修改方式：库存和已收集食材可以整份替换；库存另有按单种食材的修改（`inventory_items`），图鉴收集的菜按单道菜勾选（`collected_recipes`），菜谱状态按单道菜修改。
 - 库存扫描另记三项，只在有内容时写出：`unresolved` 是看到了但没读全的格子（品质、星级、数量，认出了食材时带材料编号，漏检的位置品质为空）；`coverage` 为 `partial` 表示这次没覆盖整个列表；这时 `carried` 是这次没看到的星级沿用的旧数量（形状同 `items`），`carried_at` 是其中最早的读取时间。没有这几项的记录就是覆盖完整、全部读到，和加这几项之前的记录含义相同。
 - 带结构版本号。新加的可选字段缺省时就是原来的含义，版本号不变；改变已有字段的含义时版本号加 1，并写一段迁移。库存的三项属于前一种。
@@ -150,7 +161,7 @@
 
 | 情况 | 改哪里 |
 | --- | --- |
-| 游戏新增材料、菜谱或标签 | 改数据文件；新材料重跑 `scripts/build_cuisine_atlas.py`，新菜加 `--dishes` 重跑；新家具和服饰先跑 `scripts/sync_living_catalog.py`，再重跑 `scripts/build_living_atlas.py`；加 `--pack` 同时更新外形相近物品的清单（`living_alike.json`）和可选的图标资源包。资源包写在 `.build/resource-packs`，不进仓库，也不进安装包：把它传到清单 `build/resource-packs/living-icons.json` 的 `url` 指的 Release，由客户端按需下载。每次内容变了文件名也会变，旧文件留着，旧版客户端还要用 |
+| 游戏新增材料、菜谱或标签 | 改数据文件；新材料重跑 `scripts/build_cuisine_atlas.py`，新菜加 `--dishes` 重跑；新家具和服饰先跑 `scripts/sync_living_catalog.py`，再重跑 `scripts/build_living_atlas.py`；加 `--pack` 同时更新外形相近物品的清单（`living_alike.json`）和可选的图标资源包。资源包写在 `.build/resource-packs`，不进仓库，也不进安装包：把它传到清单 `build/resource-packs/living-icons.json` 的 `url` 指的 Release，由客户端按需下载。每次内容变了文件名也会变，旧文件留着，旧版客户端还要用；背包里的其他新物品，先把图标在 BWIKI 上的路径加进 `client/src/data/bagWikiIcons.json`，再加 `--pack` 重跑，最后重跑 `scripts/build_bag_items.py` |
 | 游戏调整料理界面 | L2 的烹饪识别 |
 | 新增一个功能 | L4 写一个任务入口，在 `main.py` 登记 |
 | 新增一个复合步骤 | L3 加一个宏 |
