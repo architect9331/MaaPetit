@@ -20,7 +20,7 @@ from typing import Literal, Protocol
 import cv2
 import numpy as np
 
-from maapetit.agent.tree_chopping.viewgen_ai import (
+from .viewgen_ai import (
     ViewGenSegResult,
     get_chop_viewgen_segmenter,
 )

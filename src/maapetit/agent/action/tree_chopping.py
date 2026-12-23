@@ -1597,8 +1597,8 @@ def run_tree_chopping_loop(
 ) -> TreeChoppingResult:
     """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
 
-    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`; with
-    `line_walk="side"` sideways, every tree on the `tree_side` side: `tree_chopping_side`), `"tiles"` the colored
+    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`action/tree_chopping_line_route.py`; with
+    `line_walk="side"` sideways, every tree on the `tree_side` side: `action/tree_chopping_side.py`), `"tiles"` the colored
     road tiles (`tile_preset`).
 
     Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as

@@ -28,7 +28,7 @@ from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_on
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame
 from maapetit.agent.ort_ctypes import DmlCacheKey, OrtCtypesSession
-from maapetit.agent.tree_chopping.vision import build_chop_hud_mask
+from .vision import build_chop_hud_mask
 
 CHOP_VIEWGEN_MODEL_PATH = RESOURCE / "model" / "tree" / "chop_viewgen_seg.onnx"
 _VIEWGEN_INPUT_W = 480
