@@ -2908,9 +2908,6 @@ html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp
 html[data-system-backdrop="transparent"] {
   --mp-chrome-tint: 94%;
 }
-html[data-system-backdrop="blur"] {
-  --mp-chrome-tint: 56%;
-}
 
 /* WebKitGTK may treat a negated, unsupported media feature as unknown. */
 @media (prefers-reduced-transparency: reduce) {
