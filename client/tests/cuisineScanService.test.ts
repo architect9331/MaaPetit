@@ -52,7 +52,7 @@ describe('cuisine scans from the workbench', () => {
       { name: 'soup', slot: 1, prices: [53, 53], stamina: 70, buff: false, perfect: false },
     ] };
     const initial = useCuisineScan.getInitialState();
-    useCuisineScan.setState({ food, foodTiming: { elapsedMs: 840 } });
+    useCuisineScan.setState({ food, foodElapsedMs: 840 });
     useCuisineScan.getState().editPlan({ miracle: true, edits: new Map([['1/53', 1]]) });
     for (const scan of ['a', 'b']) {
       useCuisineScan.setState(initial);
@@ -62,7 +62,7 @@ describe('cuisine scans from the workbench', () => {
       expect(state.food?.scan).toBe(scan);
       expect(state.draft.miracle).toBe(true);
       expect(state.draft.edits.get('1/53')).toBe(scan === 'a' ? 1 : undefined);
-      expect(state.foodTiming).toEqual(scan === 'a' ? { elapsedMs: 840 } : null);
+      expect(state.foodElapsedMs).toEqual(scan === 'a' ? 840 : null);
     }
   });
 
@@ -81,8 +81,10 @@ describe('cuisine scans from the workbench', () => {
     useCuisineScan.setState({ active: null, kind: null, messageKind: 'foodSelect', message: 'selected' });
     editPlan({ miracle: true });
     expect(useCuisineScan.getState().message).toBe('');
-    await scanDishes(123);
-    expect(useCuisineScan.getState().foodTiming).toEqual({ startedAt: 123 });
+    useCuisineScan.setState({ foodElapsedMs: 4200 });
+    await scanDishes('rescan');
+    expect(useCuisineScan.getState().food?.scan).toBe('rescan');
+    expect(useCuisineScan.getState().foodElapsedMs).toBeNull();
     expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ inference: 'cpu' }));
     expect(useCuisineScan.getState().draft).toEqual({ ...submitted, miracle: true, edits: new Map() });
   });
@@ -90,7 +92,7 @@ describe('cuisine scans from the workbench', () => {
   it('keeps the plan after an aborted rescan and ignores incomplete progress', async () => {
     host.windows = true;
     const food = { scan: 'last', time: new Date().toISOString(), dishes: [], skipped: 0 };
-    useCuisineScan.setState({ food, foodTiming: { elapsedMs: 4200 } });
+    useCuisineScan.setState({ food, foodElapsedMs: 4200 });
     const edits = new Map([['1/53', 2]]);
     useCuisineScan.getState().editPlan({ edits });
     host.read.mockResolvedValue('{');
@@ -102,7 +104,7 @@ describe('cuisine scans from the workbench', () => {
     await scanDishes();
     expect(failure).toHaveBeenCalledWith('');
     expect(useCuisineScan.getState().food).toBe(food);
-    expect(useCuisineScan.getState().foodTiming).toEqual({ elapsedMs: 4200 });
+    expect(useCuisineScan.getState().foodElapsedMs).toEqual(4200);
     expect(useCuisineScan.getState().draft.edits).toBe(edits);
   });
 

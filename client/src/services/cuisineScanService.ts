@@ -38,7 +38,7 @@ interface CuisineScanState {
   draft: DishDraft;
   editPlan: (patch: Partial<DishDraft>) => void;
   food: DishScan | null;
-  foodTiming: { startedAt: number } | { elapsedMs: number } | null;
+  foodElapsedMs: number | null;
   active: AbortController | null;
   kind: CuisineScanKind | null;
   /** Stop was asked for and the agent is winding down: the stop button takes no more clicks. */
@@ -59,7 +59,7 @@ export const useCuisineScan = create<CuisineScanState>((set) => ({
     };
   }),
   food: null,
-  foodTiming: null,
+  foodElapsedMs: null,
   active: null,
   kind: null,
   stopping: false,
@@ -84,7 +84,7 @@ export async function restoreDishPlan() {
   const current = useCuisineScan.getState();
   if (current.food || current.active || current.draft !== previous.draft) return;
   const draft = { ...current.draft };
-  let foodTiming: CuisineScanState['foodTiming'] = null;
+  let foodElapsedMs: number | null = null;
   try {
     const saved = JSON.parse(localStorage.getItem(DISH_SETTINGS) ?? 'null');
     if (saved?.mode === 'ratio' || saved?.mode === 'reserve') draft.mode = saved.mode;
@@ -97,7 +97,7 @@ export async function restoreDishPlan() {
       }
     }
     if (food && saved?.scan === food.scan) {
-      if (Number.isFinite(saved.elapsedMs) && saved.elapsedMs >= 0) foodTiming = { elapsedMs: saved.elapsedMs };
+      if (Number.isFinite(saved.elapsedMs) && saved.elapsedMs >= 0) foodElapsedMs = saved.elapsedMs;
       const edits = new Map<string, number>();
       for (const dish of food.dishes) {
         for (const price of new Set(dish.prices)) {
@@ -109,15 +109,15 @@ export async function restoreDishPlan() {
       draft.edits = edits;
     }
   } catch { /* Storage may be unavailable. The scan is still usable. */ }
-  useCuisineScan.setState({ food, draft, foodTiming });
+  useCuisineScan.setState({ food, draft, foodElapsedMs });
 }
 
-useCuisineScan.subscribe(({ draft, food, foodTiming }, previous) => {
-  if (!food || (previous.draft === draft && previous.foodTiming === foodTiming)) return;
+useCuisineScan.subscribe(({ draft, food, foodElapsedMs }, previous) => {
+  if (!food || (previous.draft === draft && previous.foodElapsedMs === foodElapsedMs)) return;
   try {
     localStorage.setItem(DISH_SETTINGS, JSON.stringify({
       ...draft, edits: Object.fromEntries(draft.edits), scan: food.scan,
-      elapsedMs: foodTiming && 'elapsedMs' in foodTiming ? foodTiming.elapsedMs : undefined,
+      elapsedMs: foodElapsedMs ?? undefined,
     }));
   } catch { /* A storage failure must not interrupt the shop task. */ }
 });
@@ -183,7 +183,7 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
   },
 };
 
-async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}, startedAt = performance.now()): Promise<void> {
+async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
   const shop = kind === 'foodScan' || kind === 'foodSelect';
   if (useCuisineScan.getState().active || !(shop ? dishScanAvailable() : cuisineScanAvailable())) return;
   const scan = SCANS[kind];
@@ -249,7 +249,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
         if (kind === 'foodScan') {
           const food = await readFood(String(params.scan));
           useCuisineScan.setState(state => ({
-            food, foodTiming: { startedAt }, draft: { ...state.draft, edits: new Map() },
+            food, foodElapsedMs: null, draft: { ...state.draft, edits: new Map() },
           }));
         } else if (kind !== 'foodSelect') {
           reloaded = true;
@@ -292,8 +292,8 @@ export function startAutoCook(params: Record<string, unknown>): Promise<void> {
   return startScan('autoCook', params);
 }
 
-export function scanDishes(startedAt = performance.now()): Promise<void> {
-  return startScan('foodScan', { scan: crypto.randomUUID() }, startedAt);
+export function scanDishes(scan: string = crypto.randomUUID()): Promise<void> {
+  return startScan('foodScan', { scan });
 }
 
 export function selectDishes(scan: string, sell: Record<number, number[]>, reserve: number): Promise<void> {

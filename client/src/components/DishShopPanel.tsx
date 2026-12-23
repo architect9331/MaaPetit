@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, Clock, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, restoreDishPlan, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
@@ -11,29 +11,13 @@ import { Segmented } from './ui/Segmented';
 
 function ScanTime({ food }: { food: DishScan }) {
   const { t, i18n } = useTranslation();
-  const timing = useCuisineScan(state => state.foodTiming);
-  useLayoutEffect(() => {
-    if (!timing || !('startedAt' in timing)) return;
-    // The result table has committed. Queue a task after the browser's paint opportunity.
-    let task: number | undefined;
-    const frame = requestAnimationFrame(() => {
-      task = window.setTimeout(() => {
-        if (useCuisineScan.getState().foodTiming !== timing) return;
-        useCuisineScan.setState({ foodTiming: { elapsedMs: performance.now() - timing.startedAt } });
-      }, 0);
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(task);
-    };
-  }, [timing]);
-
+  const elapsedMs = useCuisineScan(state => state.foodElapsedMs);
   const time = new Date(food.time).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' });
-  const measured = timing && 'elapsedMs' in timing;
+  const measured = elapsedMs !== null;
   const hint = [measured && t('dishShop.timingHint'), time, food.skipped && t('dishShop.skipped', { count: food.skipped })]
     .filter(Boolean).join('\n');
   const duration = measured
-    ? (timing.elapsedMs / 1000).toLocaleString(i18n.language, {
+    ? (elapsedMs / 1000).toLocaleString(i18n.language, {
       style: 'unit', unit: 'second', minimumFractionDigits: 2, maximumFractionDigits: 2,
     }) : time;
   return (
@@ -62,10 +46,38 @@ export function DishShopPanel() {
   const { food, kind } = useCuisineScan();
   const available = dishScanAvailable();
   useEffect(() => { void restoreDishPlan(); }, []);
+  // Only the panel that received the click can observe the result's first paint.
+  const pending = useRef<{ scan: string; startedAt: number } | null>(null);
+  useLayoutEffect(() => {
+    const timing = pending.current;
+    if (!timing || timing.scan !== food?.scan) return;
+    pending.current = null;
+    if (document.hidden) return;
+    let task: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      task = window.setTimeout(() => {
+        if (useCuisineScan.getState().food !== food || document.hidden) return;
+        useCuisineScan.setState({ foodElapsedMs: performance.now() - timing.startedAt });
+      }, 0);
+    });
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(task);
+    };
+    document.addEventListener('visibilitychange', cancel, { once: true });
+    return () => {
+      document.removeEventListener('visibilitychange', cancel);
+      cancel();
+    };
+  }, [food]);
   const scanning = kind === 'foodScan';
   const scan = scanning ? <StopButton /> : (
     <button className="mp-btn mp-btn-sm" disabled={!available || !!kind}
-      data-mp-tooltip={t('dishShop.hint')} onClick={event => void scanDishes(event.timeStamp)}>
+      data-mp-tooltip={t('dishShop.hint')} onClick={event => {
+        const scan = crypto.randomUUID();
+        pending.current = { scan, startedAt: event.timeStamp };
+        void scanDishes(scan);
+      }}>
       {food ? <RefreshCw size={15} /> : <ScanLine size={16} />} {t(food ? 'dishShop.rescan' : 'dishShop.scan')}
     </button>
   );
