@@ -1,0 +1,3 @@
+- Windows 发布构建的传统安装包改用 Inno Setup 7 生成，安装向导新增简体中文/英文用户协议页。 @kongxia114
+- Windows 发布工作流新增 `windows_only` 输入，只构建 Windows 产物时可跳过版本定稿、发布与其他平台。 @kongxia114
+- Windows 发布工作流新增 `windows_release_only` 输入，只发布 Windows Release 时可跳过镜像、Linux、macOS 与 MirrorChyan 派发。 @kongxia114

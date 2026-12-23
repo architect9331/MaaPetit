@@ -594,6 +594,35 @@ def find_makensis() -> Path | None:
     return next((Path(p).resolve() for p in candidates if p and Path(p).is_file()), None)
 
 
+def find_iscc() -> Path | None:
+    candidates = [os.environ.get("MAAPETIT_ISCC"), shutil.which("ISCC.exe"), shutil.which("iscc")]
+    if innodir := os.environ.get("INNO_SETUP_DIR"):
+        candidates.append(str(Path(innodir) / "ISCC.exe"))
+    candidates.extend([
+        r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+        r"C:\Program Files\Inno Setup 7\ISCC.exe",
+    ])
+    if localappdata := os.environ.get("LOCALAPPDATA"):
+        candidates.append(str(Path(localappdata) / "Programs" / "Inno Setup 7" / "ISCC.exe"))
+    candidates.extend(str(p) for p in sorted((ROOT / ".build/inno").glob("**/ISCC.exe")))
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():
+            continue
+        compiler = Path(candidate).resolve()
+        try:
+            probe = subprocess.run(
+                [str(compiler), "/?"],
+                capture_output=True,
+                timeout=15,
+                cwd=ROOT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if b"Inno Setup 7" in probe.stdout or b"Inno Setup 7" in probe.stderr:
+            return compiler
+    return None
+
+
 def staged_release_files(stage_dir: Path) -> list[Path]:
     stage_root = stage_dir.resolve()
     files: list[Path] = []
@@ -731,6 +760,51 @@ def build_installer(stage_dir: Path, version: str, output_exe: Path, *,
     return output_exe
 
 
+def inno_define(value: str) -> str:
+    if any(ord(c) < 32 for c in value) or '"' in value:
+        raise ValueError("Unsupported character in Inno Setup path")
+    return value
+
+
+def build_inno_installer(stage_dir: Path, version: str, output_exe: Path, *,
+                         iscc_path: Path | None = None) -> Path:
+    compiler = iscc_path or find_iscc()
+    if compiler is None:
+        raise FileNotFoundError(
+            "Inno Setup 7 ISCC.exe not found; set MAAPETIT_ISCC or install Inno Setup 7"
+        )
+    if not re_version(version):
+        raise ValueError("Invalid installer version")
+    stage_dir = stage_dir.resolve()
+    if not (stage_dir / "MaaPetit.exe").is_file():
+        raise ValueError("Installer input must contain MaaPetit.exe at its root")
+    output_exe = output_exe.resolve()
+    output_exe.parent.mkdir(parents=True, exist_ok=True)
+    template_path = ROOT / "build/installer/maapetit.iss"
+    template = template_path.read_text(encoding="utf-8")
+    replacements = {
+        "@@APP_VERSION@@": inno_define(version),
+        "@@APP_SOURCE@@": inno_define(str(stage_dir)),
+        "@@APP_OUTPUT_DIR@@": inno_define(str(output_exe.parent)),
+        "@@APP_OUTPUT_BASE@@": inno_define(output_exe.stem),
+        "@@APP_ICON@@": inno_define(str((ROOT / "client/src-tauri/icons/icon.ico").resolve())),
+        "@@APP_WIZARD_IMAGE@@": inno_define(str((ROOT / "build/installer/img_fit.bmp").resolve())),
+        "@@APP_LICENSE_ZH@@": inno_define(str((ROOT / "build/installer/license.zh-cn.txt").resolve())),
+        "@@APP_LICENSE_EN@@": inno_define(str((ROOT / "build/installer/license.en-us.txt").resolve())),
+    }
+    for token, value in replacements.items():
+        template = template.replace(token, value)
+    if "@@APP_" in template:
+        raise ValueError("Unfilled placeholder in Inno Setup template")
+    with tempfile.TemporaryDirectory(prefix="maapetit-inno-") as temp:
+        script = Path(temp) / "maapetit.iss"
+        script.write_text(template, encoding="utf-8-sig")
+        subprocess.run([str(compiler), str(script)], cwd=ROOT, check=True)
+    if not output_exe.is_file() or not output_exe.stat().st_size:
+        raise ValueError("Inno Setup did not produce an installer")
+    return output_exe
+
+
 def re_version(version: str) -> bool:
     import re
     return re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version) is not None
@@ -759,15 +833,49 @@ def installer_from_input(input_path: Path, output: Path | None = None) -> Path:
         return build_installer(stage, version, output or ROOT / "artifacts" / f"MaaPetit-v{version}-win-x86_64-setup.exe")
 
 
+def inno_installer_from_input(input_path: Path, output: Path | None = None) -> Path:
+    with tempfile.TemporaryDirectory(prefix="maapetit-inno-installer-input-") as temp:
+        if input_path.is_dir():
+            stage = input_path.resolve()
+        elif zipfile.is_zipfile(input_path):
+            stage = Path(temp)
+            with zipfile.ZipFile(input_path) as archive:
+                for entry in archive.infolist():
+                    relative = PurePosixPath(entry.filename.replace("\\", "/"))
+                    if relative.is_absolute() or ".." in relative.parts or any(":" in p for p in relative.parts):
+                        raise ValueError("Unsafe installer ZIP path")
+                    archive.extract(entry, stage)
+            if not (stage / "MaaPetit.exe").is_file():
+                roots = [p.parent for p in stage.glob("*/MaaPetit.exe")]
+                if len(roots) != 1:
+                    raise ValueError("ZIP must contain one MaaPetit runtime")
+                stage = roots[0]
+        else:
+            raise ValueError("Installer --input must be a portable ZIP or runtime directory")
+        version = read_json(stage / "interface.json")["version"]
+        return build_inno_installer(
+            stage,
+            version,
+            output or ROOT / "artifacts" / f"MaaPetit-v{version}-win-x86_64-setup.exe",
+        )
+
+
 def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None,
-            installer_mode: Literal["auto", "required", "skip"] = "auto",
+            installer_mode: Literal["auto", "required", "skip", "inno"] = "auto",
             signing_key_pem: str | None = None) -> None:
     signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
-    if installer_mode not in {"auto", "required", "skip"}:
+    if installer_mode not in {"auto", "required", "skip", "inno"}:
         raise ValueError("Invalid installer mode")
-    compiler = None if installer_mode == "skip" else find_makensis()
-    if installer_mode == "required" and compiler is None:
-        raise FileNotFoundError("NSIS 3 makensis.exe is required for this package build")
+    if installer_mode == "skip":
+        compiler = None
+    elif installer_mode == "inno":
+        compiler = find_iscc()
+        if compiler is None:
+            raise FileNotFoundError("Inno Setup 7 ISCC.exe is required for this package build")
+    else:
+        compiler = find_makensis()
+        if installer_mode == "required" and compiler is None:
+            raise FileNotFoundError("NSIS 3 makensis.exe is required for this package build")
     cached_licenses: Path | None = None
     if client_cache is not None:
         executable, cached_licenses = validate_client_cache(client_cache)
@@ -809,10 +917,12 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
         write_zip(source_zip, files, ROOT)
         packages = [binary_zip, source_zip]
         installer_exe = out / f"MaaPetit-v{version}-win-x86_64-setup.exe"
-        if compiler is not None:
+        if installer_mode == "inno":
+            packages.append(build_inno_installer(stage, version, installer_exe, iscc_path=compiler))
+        elif compiler is not None:
             packages.append(build_installer(stage, version, installer_exe, makensis_path=compiler))
         else:
-            print("Installer skipped (--installer skip or NSIS unavailable); portable and source archives are unchanged.", flush=True)
+            print("Installer skipped (--installer skip or compiler unavailable); portable and source archives are unchanged.", flush=True)
             # Do not accidentally upload a stale installer from a prior package run.
             installer_exe.unlink(missing_ok=True)
         checksum_path = out / f"MaaPetit-v{version}-SHA256SUMS.txt"
@@ -834,10 +944,16 @@ def main():
     verify.add_argument("--output", type=Path, required=True)
     release = sub.add_parser("package", help="Package a newly built executable with a clean runtime")
     release.add_argument("--executable", type=Path, default=ROOT / "client/src-tauri/target/release/mxu.exe")
-    release.add_argument("--installer", choices=("auto", "required", "skip"), default="auto")
+    release.add_argument("--installer", choices=("auto", "required", "skip", "inno"), default="auto")
     installer = sub.add_parser("installer", help="Build an NSIS installer from a portable ZIP or clean staged runtime")
     installer.add_argument("--input", type=Path, required=True)
     installer.add_argument("--output", type=Path)
+    inno_installer = sub.add_parser(
+        "inno-installer",
+        help="Build an Inno Setup 7 installer from a portable ZIP or clean staged runtime",
+    )
+    inno_installer.add_argument("--input", type=Path, required=True)
+    inno_installer.add_argument("--output", type=Path)
     release.add_argument("--client-cache", type=Path, default=None,
                          help="Reuse a verified prebuilt client cache directory (mxu.exe + dependency licenses)")
     release.add_argument("--save-client-cache", type=Path, default=None,
@@ -855,6 +971,8 @@ def main():
         verify_runtime(args.output)
     elif args.command == "installer":
         print(f"Installer: {installer_from_input(args.input, args.output)}", flush=True)
+    elif args.command == "inno-installer":
+        print(f"Inno installer: {inno_installer_from_input(args.input, args.output)}", flush=True)
     else:
         signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package(

@@ -142,7 +142,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 4. 在临时 staging 目录组装运行环境，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证，打包完成后自动清理 staging 目录。
 5. 在 `artifacts/` 下产出运行包、源码包、可选传统安装包与校验清单：
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64.zip`：开箱即用的 Windows x64 便携运行包。
-   - `artifacts/MaaPetit-v<interface版本>-win-x86_64-setup.exe`：NSIS 3 传统安装向导（编译器可用时）。
+   - `artifacts/MaaPetit-v<interface版本>-win-x86_64-setup.exe`：Windows 传统安装向导。Windows Actions 使用 Inno Setup 7（`--installer inno`）；本地仍可使用 NSIS 3（`--installer auto|required`）。
    - `artifacts/MaaPetit-v<interface版本>-source.zip`：对应版本的完整公开源码与构建脚本包。
    - `artifacts/MaaPetit-v<interface版本>-SHA256SUMS.txt`：上述产物的 SHA-256 校验清单。
 
@@ -232,12 +232,14 @@ uv run python scripts/optimize_onnx_models.py --check
 
 ## NSIS 3 传统安装包与静默更新
 
-`./scripts/build.ps1 -Action Package -InstallerMode Required` 要求 NSIS 3，`Auto`（默认）在编译器可用时生成安装器，不可用时明确跳过；`Skip` 仅构建 ZIP。对应 Python 参数为 `python scripts/release.py package --installer auto|required|skip`。
+`./scripts/build.ps1 -Action Package -InstallerMode Inno` 要求 Inno Setup 7 的 `ISCC.exe`；`Required` 要求 NSIS 3，`Auto`（默认）在编译器可用时走 NSIS 并在不可用时跳过；`Skip` 仅构建 ZIP。对应 Python 参数为 `python scripts/release.py package --installer auto|required|skip|inno`。
 
 > 卸载使用安装时生成的静态文件白名单。软件内 ZIP 或增量更新新增的文件可能在卸载后残留，这是为避免误删用户文件的安全取舍。
 
-已有 ZIP 或干净 staged 目录可单独编包：`python scripts/release.py installer --input artifacts/MaaPetit-v<版本>-win-x86_64.zip`。编译器按 `MAAPETIT_MAKENSIS`、PATH、`NSISDIR`、Program Files 与 `.build/nsis/*/makensis.exe` 查找，脚本不会安装全局软件。GitHub Actions Windows 2022 使用 `Auto`：找到 NSIS 时记录版本并构建安装器，未找到时跳过可选安装器；发布时安装器一并进入 SHA256SUMS 校验。
+已有 ZIP 或干净 staged 目录可单独编包：NSIS 使用 `python scripts/release.py installer --input ...`，Inno Setup 7 使用 `python scripts/release.py inno-installer --input ...`。NSIS 编译器按 `MAAPETIT_MAKENSIS`、PATH、`NSISDIR`、Program Files 与 `.build/nsis/*/makensis.exe` 查找；Inno 编译器按 `MAAPETIT_ISCC`、PATH、`INNO_SETUP_DIR`、Program Files、`%LOCALAPPDATA%\Programs\Inno Setup 7` 与 `.build/inno/**/ISCC.exe` 查找。GitHub Actions Windows 2022 会下载并校验 Inno Setup 7，然后执行 `--installer inno`；发布时安装器一并进入 SHA256SUMS 校验。
 
 安装器使用每用户权限，默认目录为 `%LOCALAPPDATA%\Programs\MaaPetit`；拒绝磁盘根目录、Temp、Program Files 与 Windows 目录。覆盖升级保留 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，卸载默认也保留这些目录与系统凭据（静默 `/S` 不删除用户数据与系统凭据、绝不触发 UAC，仍会清理指向当前安装目录的旧版注册表启动项，在非管理员权限下则跳过自启动计划任务清理）。所有交互式卸载（无论是否选择删除数据）都会清理指向当前安装目录的自启动计划任务（必要时触发 UAC）与旧版注册表启动项；仅当选择删除数据时才会移除上述运行期目录，且仅当卸载的是已注册主安装实例时才会一并清理对应项目的系统凭据与配置加密主密钥。安装前须关闭 MaaPetit；安装向导支持简体中文与英文。
 
 启动时检查更新，之后每 6 小时检查一次。恢复网络、切回窗口时仅在到期后补查，也可随时手动检查。更新下载完成后，客户端会在空闲时自动安装并重启。软件内更新始终优先 ZIP/增量补丁，不能把 setup.exe 当成补丁。升级后交互启动显示本次更新日志；首次安装与无人值守自启动不会弹出。
+
+Windows Actions 当前使用的 Inno Setup 7 安装器生成自 `build/installer/maapetit.iss`：它同样按每用户安装并在升级时保留用户目录，但卸载会清理 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，且不包含 NSIS 安装器的自启动任务与系统凭据清理逻辑。安装器在欢迎页之后显示用户协议页，简体中文和英文分别使用对应的协议文本，必须接受后才能继续。已有 NSIS 用户切换到 Inno 安装器时还需评估安装目录和卸载登记的迁移。

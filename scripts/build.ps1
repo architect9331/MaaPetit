@@ -4,7 +4,7 @@ param(
     [string]$ClientCache = '',
     [string]$SaveClientCache = '',
     [string]$PnpmStore = '',
-    [ValidateSet('Auto', 'Required', 'Skip')]
+    [ValidateSet('Auto', 'Required', 'Skip', 'Inno')]
     [string]$InstallerMode = 'Auto'
 )
 
