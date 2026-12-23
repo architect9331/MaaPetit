@@ -383,6 +383,7 @@ def select_dialogue_choice(
     submenu_item: ChoiceItem | None = None
     exit_item: ChoiceItem | None = None
     reply_items: list[ChoiceItem] = []
+    unknown_japanese_replies: list[ChoiceItem] = []
     has_skip = False
     ignored_compact = tuple(_compact_text(n) for n in ignored_names if _compact_text(n))
 
@@ -402,10 +403,14 @@ def select_dialogue_choice(
         elif _is_skip_text(compact):
             has_skip = True
         elif item.is_pill:
-            # Unknown Japanese choices must not become ordinary replies: they may open a function menu.
-            if any("\u3040" <= ch <= "\u30ff" or "\uff66" <= ch <= "\uff9f" for ch in compact):
-                continue
             reply_items.append(item)
+            if any("\u3040" <= ch <= "\u30ff" or "\uff66" <= ch <= "\uff9f" for ch in compact):
+                unknown_japanese_replies.append(item)
+
+    # Unknown Japanese pills are safe only inside a chat, not on a menu.
+    # Classify the whole frame first so the OCR order cannot change the decision.
+    if not chat_option_clicked or chat_item is not None or submenu_item is not None or exit_item is not None or has_skip:
+        reply_items = [item for item in reply_items if item not in unknown_japanese_replies]
 
     # 兜底：若已点过一级入口进入二级菜单（即使中间按 skip 过了过场句）且出现未知随机聊天变体
     # （匹配闲聊语义词组且排除交易/价格字样、与退出项并列），视为聊天入口。
