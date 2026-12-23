@@ -10,6 +10,7 @@ import type {
   AccentColor,
   AccentInfo,
   CustomAccent,
+  SemanticColors,
 } from './types';
 import { createLogger } from '@/utils/logger';
 import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
@@ -115,7 +116,7 @@ const registeredCustomAccentNames = new Set<AccentColor>();
  * 语义色配置
  * 成功、警告、错误按昼夜模式配置，信息色跟随当前模式的强调色。
  */
-const semanticColors = {
+const semanticColors: Record<ThemeMode, SemanticColors> = {
   light: {
     success: '#047857',
     warning: '#d97706',
@@ -270,37 +271,6 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor): void {
 }
 
 /**
- * 获取当前主题模式
- */
-function getCurrentMode(): ThemeMode {
-  return currentMode;
-}
-
-/**
- * 获取当前强调色
- */
-function getCurrentAccent(): AccentColor {
-  return currentAccent;
-}
-
-/**
- * 获取所有可用的主题模式
- */
-function getAvailableModes(): ThemeMode[] {
-  return Object.keys(modeThemes) as ThemeMode[];
-}
-
-/**
- * 获取所有可用的强调色
- */
-function getAvailableAccents(): AccentColor[] {
-  return [
-    ...(Object.keys(accentThemes) as AccentColor[]),
-    ...(Object.keys(customAccentThemes) as AccentColor[]),
-  ];
-}
-
-/**
  * 获取强调色信息列表（用于 UI 展示）
  * @param lang 语言代码
  */
@@ -345,20 +315,6 @@ export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]):
 }
 
 /**
- * 获取指定强调色的主题配置
- */
-function getAccentTheme(accent: AccentColor): AccentTheme | undefined {
-  return customAccentThemes[accent] || accentThemes[accent];
-}
-
-/**
- * 获取指定模式的主题配置
- */
-function getModeTheme(mode: ThemeMode): ModeTheme | undefined {
-  return modeThemes[mode];
-}
-
-/**
  * 解析主题模式，将 'system' 解析为 'light' 或 'dark'
  */
 export function resolveThemeMode(theme: ThemeMode | 'system'): ThemeMode {
@@ -369,19 +325,6 @@ export function resolveThemeMode(theme: ThemeMode | 'system'): ThemeMode {
     : theme;
 }
 
-// 默认导出便于使用
-export default {
-  applyTheme,
-  getCurrentMode,
-  getCurrentAccent,
-  getAvailableModes,
-  getAvailableAccents,
-  getAccentInfoList,
-  getAccentTheme,
-  getModeTheme,
-  resolveThemeMode,
-};
-
 // 重新导出类型
 export type {
   ModeTheme,
@@ -390,6 +333,7 @@ export type {
   AccentColor,
   AccentInfo,
   CustomAccent,
+  SemanticColors,
 } from './types';
 
 /**

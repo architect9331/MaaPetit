@@ -200,7 +200,7 @@ The task stops when it reaches the end of the line, when the game reports multip
 
 | Option | Default | Description |
 | --- | --- | --- |
-| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | Follows a white line with built-in AI-enhanced segmentation for both the white line and sand chop tiles (automatically falls back to classic vision if a model is unavailable). Use the blind route for regular rows or map selection for level orchards without guide tiles. |
+| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | Follows a white line with built-in AI-enhanced segmentation for both the white line and sand chop tiles (reliable across snow, dusk, tree shade, and night; automatically falls back to classic vision if a model is unavailable). Use the blind route for regular rows or map selection for level orchards without guide tiles. |
 | **Walking Mode** | `Facing forward, W to walk (default)` | With every tree on one side of the road, choose **Sideways: trees on the left (D)** or **…on the right (A)**; see [All Trees on One Side: Sideways](#all-trees-on-one-side-sideways). |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Used only when facing forward. The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |

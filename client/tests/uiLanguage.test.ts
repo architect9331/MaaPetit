@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getStoredLanguagePreference, setLanguage, uiLanguage } from '@/i18n';
+import i18n, {
+  detectSystemLanguage,
+  getInterfaceLangKey,
+  getStoredLanguagePreference,
+  getSupportedLanguages,
+  resolveLanguagePreference,
+  setLanguage,
+  SUPPORTED_LANGUAGES,
+  uiLanguage,
+} from '@/i18n';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,6 +40,32 @@ describe('uiLanguage', () => {
     vi.stubGlobal('navigator', { languages: ['pt-BR', 'en-US'], language: 'pt-BR' });
     expect(uiLanguage(undefined)).toBe('en-US');
   });
+
+  it('prefers an exact later candidate over an earlier prefix match', () => {
+    vi.stubGlobal('navigator', { languages: ['zh-HK', 'zh-TW'], language: 'zh-HK' });
+    expect(detectSystemLanguage()).toBe('zh-TW');
+    vi.stubGlobal('navigator', { languages: ['zh-Hant-TW', 'zh-TW'], language: 'zh-Hant-TW' });
+    expect(detectSystemLanguage()).toBe('zh-TW');
+  });
+});
+
+describe('language resolution and resource registry', () => {
+  it('uses one normalization rule for interface keys and preferences', () => {
+    expect(resolveLanguagePreference('zh')).toBe('zh-CN');
+    expect(getInterfaceLangKey('zh')).toBe('zh_cn');
+    expect(getInterfaceLangKey('system')).toBe(SUPPORTED_LANGUAGES[uiLanguage('system')].interfaceKey);
+    expect(resolveLanguagePreference('fr-FR')).toBe('en-US');
+  });
+
+  it('registers every supported language resource exactly once', () => {
+    const languages = getSupportedLanguages();
+    expect(Object.keys(SUPPORTED_LANGUAGES)).toEqual(languages);
+    for (const language of languages) {
+      expect(SUPPORTED_LANGUAGES[language].translation).toBeDefined();
+      expect(i18n.hasResourceBundle(language, 'translation')).toBe(true);
+    }
+  });
+
 });
 
 describe('language preference storage', () => {

@@ -19,7 +19,7 @@ from maapetit.agent.inland_fishing_vision import (
 )
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 from .settings import (
     SHORE_APPROACH_MAX_PULSES,
     SHORE_APPROACH_FIRST_PULSE_S,

@@ -5,12 +5,14 @@ import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import i18n from '@/i18n';
 import { FLOWER_INVENTORY_KEY } from '@/utils/flowerBoard';
 import { defaultFlowerPlan, FLOWER_PLAN_KEY } from '@/utils/flowerPlan';
-import { summarizeFlowerLayout } from '@/utils/flowerHybrid';
+import * as gardenView from '@/utils/flowerGardenView';
+import * as hybrid from '@/utils/flowerHybrid';
+import * as journal from '@/utils/flowerJournal';
 import { getColorName } from '@/utils/flowerLabels';
 import { inspectFlowerLayout } from '@/utils/flowerSolver';
 import { FLOWER_SECONDS_KEY } from '@/utils/flowerTimeBudget';
 import type { FlowerReply, FlowerRequest } from '@/workers/flowerSolver.worker';
-import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
+import { makeWorkbenchDom, WorkbenchElement, WorkbenchEvent } from './stubs/workbenchDom';
 
 // The DOM fixture has no geometry for the recipe graph.
 vi.mock('@/components/FlowerBreedingChart', () => ({ FlowerBreedingChart: () => null }));
@@ -63,7 +65,7 @@ function sendQuickLayout() {
   const cells = [...'.ow..wowr..rwow.....'].map(c => c === '.' ? null
     : { family: params.family, color: colors[c as keyof typeof colors] });
   const layout = { rows: 4, cols: 5, cells, boundaryMode: params.boundaryMode,
-    obstacles: Array(20).fill(false), ...summarizeFlowerLayout(params, cells) };
+    obstacles: Array(20).fill(false), ...hybrid.summarizeFlowerLayout(params, cells) };
   worker.send({ id, inputKey, sequence: 1, kind: 'quick', layout });
 }
 
@@ -78,6 +80,17 @@ const button = (key: string) => dom.document.body.elements('button')
   .find(el => el.textContent.trim() === i18n.t(`flowerWorkbench.${key}`));
 const inputs = (key: string) => dom.document.body.elements('input')
   .filter(el => el.getAttribute('aria-label')?.endsWith(i18n.t(`flowerWorkbench.deep.${key}`)));
+
+function visitRecipesAndReturn() {
+  act(() => button('tabRecipes')!.click());
+  act(() => button('tabSimulator')!.click());
+}
+
+async function reopenPage() {
+  for (const open of [false, true]) {
+    await act(async () => root.render(createElement(FlowerWorkbenchModal, { open, onClose: vi.fn(), variant: 'page' })));
+  }
+}
 
 it('keeps the exact selected yield and ignores time edits and garden view changes while solving', () => {
   const time = inputs('limit')[0];
@@ -177,6 +190,78 @@ function changeNumber(label: string, value: number) {
   act(() => input.input(String(value)));
 }
 
+it('discards a continuation when strict mode changes and disables the journal during each search', () => {
+  const journal = () => dom.document.body.elements('fieldset').find(el => el.elements('textarea').length)!;
+  const quick = worker.last;
+  expect(quick.params.strictNoByproduct).toBe(false);
+  act(() => inputs('minimum')[0].input('1.39'));
+  act(() => button('optimizeLayout')!.click());
+  const reviewed = improvedReply();
+  worker.send(reviewed);
+  expect(journal().matches(':disabled')).toBe(false);
+  act(() => button('deep.resume')!.click());
+  const running = worker;
+  const late = improvedReply();
+  expect(running.last).toMatchObject({ params: { strictNoByproduct: false }, resume: reviewed.result.resume });
+  expect(journal().matches(':disabled')).toBe(true);
+
+  const strict = dom.document.body.elements('label')
+    .find(el => el.textContent.includes(i18n.t('flowerWorkbench.strictNoByproductLabel')))!.elements('input')[0];
+  // The DOM fixture does not toggle checkboxes before dispatching a click.
+  act(() => { Object.assign(strict, { checked: true }); strict.click(); });
+  expect(running.terminate).toHaveBeenCalledOnce();
+  expect(journal().matches(':disabled')).toBe(true);
+  sendQuickLayout();
+  expect(worker.last.params.strictNoByproduct).toBe(true);
+  expect(worker.last.inputKey).not.toBe(quick.inputKey);
+  expect(journal().matches(':disabled')).toBe(false);
+  expect(button('deep.resume')).toBeUndefined();
+
+  act(() => button('optimizeLayout')!.click());
+  expect(worker.last).toMatchObject({
+    mode: 'deep', params: { strictNoByproduct: true }, minimums: { cream: 1.39 }, resume: undefined,
+    baseline: reviewed.result.resume.baseline,
+  });
+  expect(worker.last.inputKey).not.toBe(late.inputKey);
+  running.send(late);
+  expect(button('cancelOptimization')).toBeDefined();
+  expect(journal().matches(':disabled')).toBe(true);
+});
+
+it('updates search rounds without rebuilding grid labels, route details or the yield distribution', () => {
+  const labels = vi.spyOn(gardenView, 'columnLabel');
+  const needs = vi.spyOn(journal, 'parentNeeds');
+  const distribution = vi.spyOn(hybrid, 'estimateYieldDistribution');
+  try {
+    act(() => button('optimizeLayout')!.click());
+    const { id, inputKey, result } = improvedReply();
+    labels.mockClear();
+    needs.mockClear();
+    distribution.mockClear();
+    for (let sequence = 1; sequence <= 20; sequence++) {
+      worker.send({ id, inputKey, sequence, kind: 'progress',
+        progress: { ...result.progress, rounds: sequence, timedOut: false } });
+    }
+    expect(dom.document.body.textContent).toContain(i18n.t('flowerWorkbench.deep.rounds', { count: 20 }));
+    expect(worker.postMessage).toHaveBeenCalledTimes(2);
+    expect(labels).not.toHaveBeenCalled();
+    expect(needs).not.toHaveBeenCalled();
+    expect(distribution).not.toHaveBeenCalled();
+
+    act(() => button('gardenHeat')!.click());
+    expect(labels).toHaveBeenCalled();
+    act(() => button('cancelOptimization')!.click());
+    act(() => button('clearGarden')!.click());
+    expect(distribution).toHaveBeenCalled();
+    changeNumber('白冰凌花 预留', 1);
+    expect(needs).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ 'winter_adonis:white': 4 }));
+  } finally {
+    labels.mockRestore();
+    needs.mockRestore();
+    distribution.mockRestore();
+  }
+});
+
 it.each(['save', 'reminder'])('keeps the reviewed layout and cursor after an equivalent stock update (%s)', action => {
   changeNumber('橙 数量', 4);
   sendQuickLayout();
@@ -228,13 +313,52 @@ it('keeps a running search through picking edits but discards it when the availa
   expect(button('deep.resume')).toBeUndefined();
 });
 
+it('returns from recipes with a fresh QUICK layout, the same floor and no continuation', () => {
+  act(() => inputs('minimum')[0].input('1.39'));
+  act(() => button('optimizeLayout')!.click());
+  const reply = improvedReply();
+  worker.send(reply);
+  expect(button('deep.resume')).toBeDefined();
+
+  visitRecipesAndReturn();
+  sendQuickLayout();
+  expect(inputs('minimum')[0].value).toBe('1.39');
+  expect(button('deep.resume')).toBeUndefined();
+  act(() => button('optimizeLayout')!.click());
+  expect(worker.last).toMatchObject({
+    mode: 'deep', inputKey: reply.inputKey, baseline: reply.result.resume.baseline, resume: undefined,
+  });
+});
+
+it('keeps hand placement across tabs and clears it on page exit while retaining the floor', async () => {
+  const first = () => dom.document.body.elements('button')
+    .find(el => el.getAttribute('aria-label')?.startsWith('A1 '))!;
+  act(() => inputs('minimum')[0].input('1.39'));
+  act(() => button('clearGarden')!.click());
+  act(() => {
+    // Keyboard activation dispatches a click with no preceding mouse press.
+    first().dispatchEvent(Object.assign(new WorkbenchEvent('click'), { detail: 0 }));
+  });
+  expect(first().getAttribute('aria-label')).toContain('橙冰凌花');
+
+  visitRecipesAndReturn();
+  act(() => vi.advanceTimersByTime(75));
+  expect(worker.postMessage).toHaveBeenCalledOnce();
+  expect(button('reSolveBtn')).toBeDefined();
+  expect(first().getAttribute('aria-label')).toContain('橙冰凌花');
+
+  await reopenPage();
+  sendQuickLayout();
+  expect(button('reSolveBtn')).toBeUndefined();
+  expect(first().getAttribute('aria-label')).toContain(i18n.t('flowerWorkbench.emptyBadge'));
+  expect(inputs('minimum')[0].value).toBe('1.39');
+});
+
 it('discards a search on leaving the workbench even when it reopens with the same stock', async () => {
   act(() => button('optimizeLayout')!.click());
   const running = worker;
   const reply = improvedReply();
-  for (const open of [false, true]) {
-    await act(async () => root.render(createElement(FlowerWorkbenchModal, { open, onClose: vi.fn(), variant: 'page' })));
-  }
+  await reopenPage();
   expect(running.terminate).toHaveBeenCalledOnce();
   running.send(reply);
   sendQuickLayout();
@@ -301,12 +425,23 @@ it('keeps the last reviewed layout and cursor without replaying the previous out
   worker.send(reply);
   expect(dom.document.body.textContent).toContain(i18n.t('flowerWorkbench.deep.timeUp'));
   act(() => button('deep.resume')!.click());
+  const cancelled = worker;
+  const late = improvedReply();
   act(() => button('cancelOptimization')!.click());
   for (const key of ['deep.timeUp', 'optimizationApplied', 'deep.comparison']) {
     expect(dom.document.body.textContent).not.toContain(i18n.t(`flowerWorkbench.${key}`));
   }
   act(() => button('deep.resume')!.click());
-  expect(worker.last).toMatchObject({ baseline: reply.result.layout, resume: reply.result.resume });
+  expect(worker.last).toMatchObject({ inputKey: late.inputKey, baseline: reply.result.layout, resume: reply.result.resume });
+  const progress = { ...late.result.progress, timedOut: false, rounds: 9 };
+  worker.send({ id: worker.last.id, inputKey: late.inputKey, sequence: 1, kind: 'progress', progress });
+  cancelled.send({ id: late.id, inputKey: late.inputKey, sequence: 2, kind: 'progress',
+    progress: { ...progress, rounds: 42 } });
+  expect(dom.document.body.textContent).toContain(i18n.t('flowerWorkbench.deep.rounds', { count: 9 }));
+  cancelled.send({ ...late, sequence: 3 });
+  expect(button('cancelOptimization')).toBeDefined();
+  worker.send({ ...improvedReply(), sequence: 2 });
+  expect(button('deep.resume')).toBeDefined();
 });
 
 it('hides inactive floor warnings with their controls when the worker fails', () => {
