@@ -1,4 +1,4 @@
-"""扫描背包: which 家具 and 服饰 are in the backpack and how many, for the client to show.
+"""扫描背包: what is in the backpack and how many, tab by tab, for the client to show and count with.
 
 Plan: see whose backpack it is → open it → for each tab asked for → top to bottom → name the cells by their
 pictures and their order → select the ones that could be two items and read their names on the
@@ -24,11 +24,13 @@ from maapetit.agent.message_log import write_message
 from maapetit.agent.next.l3 import (
     ALBUM_SECTIONS,
     BAG_TABS,
+    BagItem,
     BagMacros,
     BagReading,
     BagTab,
     MacroFailed,
     load_pictures,
+    newest,
     save_pictures,
 )
 
@@ -36,6 +38,7 @@ from .album_scan import pictures_path
 from .scan_report import ScanReport, cache_path, run_scan
 
 LABEL = "背包扫描"
+KEPT_PICTURES = 4  # of one name: a thing can come in two colours or with marks on it
 
 
 def report_path() -> Path:
@@ -70,7 +73,7 @@ def opened_path(tab: str) -> Path:
 class BagReport(ScanReport):
     """What the backpack scan reports: the ``account`` it belongs to, and per tab how many cells, how
     many not recognised, and the items in the order of the list. ``count`` is null when the number
-    was not certain."""
+    was not certain. Goods also have the game's ``id``, and creatures their ``stars``."""
 
     def __init__(self, plan: BagPlan, path: Path | None = None):
         super().__init__(LABEL, plan.session, path or report_path())
@@ -80,18 +83,27 @@ class BagReport(ScanReport):
     def found(self) -> dict[str, Any]:
         return {"account": self.account, "results": self._results}
 
+    @staticmethod
+    def _item(tab: BagTab, item: BagItem) -> dict[str, Any]:
+        entry: dict[str, Any] = {"name": item.name, "count": item.count}
+        if item.id is not None:
+            entry["id"] = item.id
+        if tab.stars:
+            entry["stars"] = item.stars
+        return entry
+
     def read(self, tab: BagTab, reading: BagReading, text: str) -> None:
         self._results[tab.key] = {
             "cells": reading.cells, "unknown": reading.unknown,
-            "items": [{"name": item.name, "count": item.count} for item in reading.items],
+            "items": [self._item(tab, item) for item in reading.items],
         }
         self.publish(text, required=True)
 
 
 def album_pictures(tab: BagTab):
-    """What the album scan kept of the section of the same name."""
-    section = next(section for section in ALBUM_SECTIONS if section.key == tab.key)
-    return {name: picture for part in section.tabs for name, picture in load_pictures(pictures_path(part.key)).items()}
+    """What the album scan kept of the section of the same name, if there is one."""
+    return {name: picture for section in ALBUM_SECTIONS if section.key == tab.key
+            for part in section.tabs for name, picture in load_pictures(pictures_path(part.key))}
 
 
 def bag_account(macros: BagMacros) -> str:
@@ -119,7 +131,7 @@ def scan_bag(macros: BagMacros, plan: BagPlan, report: BagReport) -> None:
         opened = load_pictures(opened_path(tab.key))
         reading = macros.read_tab(tab, album_pictures(tab), opened, report.note)
         if reading.opened:
-            opened |= reading.opened
+            opened = newest([*opened, *reading.opened], KEPT_PICTURES)
             try:
                 save_pictures(opened_path(tab.key), opened, len(opened))
             except OSError as error:  # the counts are what was asked for
