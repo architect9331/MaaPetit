@@ -153,6 +153,19 @@ jobs:
         run: uv sync --frozen
       - name: Run ty type check
         run: uv run --frozen ty check
+      - name: Report Python condition warnings
+        shell: pwsh
+        run: |
+          $rules = 'redundant-condition-strict', 'truthiness-test-of-none-union'
+          $options = foreach ($rule in $rules) { '--warn'; $rule }
+          $report = uv run --frozen ty check @options --exit-zero-on-warning --output-format concise
+          $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          '### ty · Python conditions (advisory, [#358](https://github.com/architect9331/MaaPetit/issues/358))' >> $env:GITHUB_STEP_SUMMARY
+          foreach ($rule in $rules) {
+            $count = ($report | Select-String -SimpleMatch "warning[$rule]").Count
+            "- **$rule** · $count" >> $env:GITHUB_STEP_SUMMARY
+          }
       - name: Run Python unit tests
         run: uv run --frozen pytest -n auto --dist worksteal --durations=20 -v
 
