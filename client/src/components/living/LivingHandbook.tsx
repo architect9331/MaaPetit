@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { loadBagShelves, useBag } from '@/services/bagService';
 import { useWishlistStore } from '@/stores/wishlistStore';
-import type { BagShelf } from '@/utils/bagLiving';
+import type { BagSectionId, BagShelf } from '@/utils/bagLiving';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import {
@@ -74,7 +74,12 @@ export interface LivingPageProps {
 export interface LivingTab {
   id: string;
   label: string;
-  content: ReactNode;
+  /** `onOpen` 打开一件物品的详情 */
+  content: (onOpen: (id: string) => void) => ReactNode;
+  /** 排在愿望单前面 */
+  beforeWishlist?: boolean;
+  /** 在这个页签里点「扫描背包」时默认扫哪几个页签；不写时是页面自己的那一类 */
+  bagSections?: readonly BagSectionId[];
 }
 
 const BROWSE = 'browse';
@@ -110,9 +115,11 @@ export function LivingHandbook({
   const wishlistLabel = t('handbook.living.wishTab');
   const tabs = [
     { id: BROWSE, label: browseLabel },
+    ...extraTabs.filter(({ beforeWishlist }) => beforeWishlist),
     { id: WISHLIST, label: wanted ? `${wishlistLabel} · ${wanted}` : wishlistLabel },
-    ...extraTabs,
+    ...extraTabs.filter(({ beforeWishlist }) => !beforeWishlist),
   ];
+  const extraTab = extraTabs.find(({ id }) => id === tab);
   const detail = item && (
     <LivingDetail
       catalog={catalog}
@@ -152,7 +159,7 @@ export function LivingHandbook({
       context={isPage ? (
         <HandbookProgressPill label={pillLabel} current={owned.size} total={catalog.items.length} />
       ) : undefined}
-      actions={isPage ? <><BagControls section={catalog.id} /><AlbumControls section={catalog.id} /></> : undefined}
+      actions={isPage ? <><BagControls section={extraTab?.bagSections ?? catalog.id} /><AlbumControls section={catalog.id} /></> : undefined}
     >
       {!isPage && detail ? detail : tab === WISHLIST ? (
         <Wishlist
@@ -163,7 +170,7 @@ export function LivingHandbook({
           onSearchAggregator={onSearchAggregator}
         />
       ) : (
-        extraTabs.find(({ id }) => id === tab)?.content ?? (
+        extraTab?.content(setItemId) ?? (
           <LivingBrowser
             catalog={catalog}
             owned={owned}

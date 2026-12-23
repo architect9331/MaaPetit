@@ -1,23 +1,28 @@
-"""Build what the backpack scan knows about the furniture and clothing of the game.
+"""Build what the backpack scan knows about the furniture and clothing of the game, and the icon pack.
 
 - ``resource/data/living_items.json``, part of the program: names and qualities in the order the
   backpack shows them. Written on every run, from the handbook (``furniture.json`` and
   ``clothing.json`` in ``client/src/data/handbook``), so run ``sync_living_catalog.py`` first after a
   game update.
 - ``resource/data/living_alike.json``, part of the program: the items of one quality whose icons are
-  nearly the same, and how alike they are in percent. It needs all icons, so it is written together
-  with the pack.
-- With ``--pack``, the optional icon pack: a small picture of every item, about 2.5 MB. It is part
+  nearly the same, and how alike they are in percent; and the other goods that no scan can tell apart
+  by their pictures, each with the first one that looks like it. It needs all icons, so it is written
+  together with the pack. Run ``build_bag_items.py`` after it.
+- With ``--pack``, the optional icon pack: a small picture of every item, about 4 MB, and of the other
+  goods of the backpack that the program has no picture of. It is part
   of neither the repository nor the program. The repository only says where it is, how large, and
   its SHA-256 (``build/resource-packs/living-icons.json``), and the client downloads it into
   ``cache/resource-packs`` when the user asks for it. The new pack is written to
   ``.build/resource-packs`` under a name of its own: upload it to the release the others are in, and
   leave those there for older clients. The pictures are the icons of the BWIKI listed in
-  ``client/src/data/aggregatorWikiIcons.json``. Icons already in ``cache/aggregator/icons``
+  ``client/src/data/aggregatorWikiIcons.json``, and for goods in ``bagWikiIcons.json`` beside it: the
+  icon of each thing in ``bag_items.json`` that is not among the ingredients and dishes, added by hand.
+  The seedlings of all flowers have one icon there, listed once, under the first of their names.
+  Icons already in ``cache/aggregator/icons``
   (``download_aggregator_icons.py``) or in a folder given with ``--icons`` are not fetched again; what
   is fetched is kept in ``.build/living-icons``.
 
-The pack holds, item by item: ``section`` (0 furniture, 1 clothing), ``names``, and the pictures as
+The pack holds, item by item: ``section`` (0 furniture, 1 clothing, 2 goods), ``names``, and the pictures as
 WebP, one after the other in ``pictures``, each ending where ``ends`` says. An item without an icon
 has an empty picture.
 
@@ -41,8 +46,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.next.l2.cooking_resources import ICON_NAMES
+from maapetit.agent.next.l2.cooking_resources import ICON_NAMES, PACK_SECTIONS, dish_icons, ingredient_pictures
 from maapetit.agent.next.l2.item_pictures import CELL, COMPARED, DISC_COLOURS, icon_picture
+from maapetit.agent.next.l2.seen_cells import look_difference
 
 type Icon = NDArray[np.integer[Any] | np.floating[Any]]
 
@@ -62,6 +68,9 @@ SIZE = 53  # as large as the item is on a 64x64 backpack cell
 WEBP_QUALITY = 90
 WORKERS = 4
 MIN_ALIKE = 0.70
+# Two goods whose icons are less different than this look the same in the backpack, where the cells of
+# one item differ by up to 20 (``seen_cells``). Those worth measuring are at least ``MAY_BE_SAME`` alike.
+LOOK_THE_SAME, MAY_BE_SAME = 21.0, 0.95
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -149,25 +158,58 @@ def alike_pairs(items: list[dict[str, Any]], icons: list[Icon | None]) -> list[t
     return pairs
 
 
-def alike_list(items: list[tuple[int, dict[str, Any]]], icons: list[Icon | None]) -> str:
+def alike_list(items: list[tuple[int, str, dict[str, Any]]], icons: list[Icon | None]) -> str:
     """The text of ``ALIKE``: one pair per line."""
     sections = []
     for number, section in enumerate(SECTIONS):
-        own = [(item, icon) for (at, item), icon in zip(items, icons) if at == number]
+        own = [(item, icon) for (at, _, item), icon in zip(items, icons) if at == number]
         pairs = alike_pairs([item for item, _ in own], [icon for _, icon in own])
         print(f"{section}: {len(pairs)} pairs look alike")
         sections.append(f' "{section}": [\n' + ",\n".join(
             "  " + json.dumps(pair, ensure_ascii=False) for pair in pairs) + "\n ]")
+    named = {name: icon for (at, name, _), icon in zip(items, icons) if at == len(SECTIONS) and icon is not None}
+    pairs = same_goods({**named, **ingredient_pictures().by_name, **dish_icons()})
+    print(f"goods: {len(pairs)} look like another one")
+    sections.append(' "goods": [\n' + ",\n".join("  " + json.dumps(pair, ensure_ascii=False) for pair in pairs) + "\n ]")
     return "{\n" + ",\n".join(sections) + "\n}\n"
+
+
+def same_goods(icons: dict[str, Icon]) -> list[tuple[str, str, int]]:
+    """The goods that look like one before them, with that one. Their quality is not known for all, so
+    it is left out of account."""
+    names: list[str] = []
+    laid: list[Frame] = []
+    small: list[Frame] = []
+    for name, icon in icons.items():
+        if (cut := icon_picture(icon)) is not None:
+            names.append(name)
+            laid.append(cut.on(DISC_COLOURS[0]))
+            little = cv2.resize(laid[-1], (16, 16), interpolation=cv2.INTER_AREA)
+            flat = (little - little.mean(axis=(0, 1))).ravel()
+            small.append(flat / (np.linalg.norm(flat) + 1e-6))
+    alike = np.array(small) @ np.array(small).T
+    firsts: list[int] = []  # one of each look
+    pairs: list[tuple[str, str, int]] = []
+    for place, name in enumerate(names):
+        same = next((first for first in firsts if alike[place, first] >= MAY_BE_SAME
+                     and look_difference(laid[place], laid[first]) < LOOK_THE_SAME), None)
+        if same is None:
+            firsts.append(place)
+        else:
+            pairs.append((names[same], name, 100))
+    return pairs
 
 
 def build_pack(folders: list[Path], offline: bool) -> None:
     paths = load("aggregatorWikiIcons.json")
-    items = [(number, item) for number, section in enumerate(SECTIONS) for item in listed(section)]
+    goods = load("bagWikiIcons.json")
+    items = [(number, item["name"], item) for number, section in enumerate(SECTIONS) for item in listed(section)]
+    items += [(PACK_SECTIONS.index("goods"), name, {}) for name in goods]
 
-    def icon_of(item: dict[str, Any]) -> Icon | None:
-        name = ICON_NAMES.get(item["name"], item["name"])
-        path = paths.get(name, "")
+    def icon_of(item: tuple[int, str, dict[str, Any]]) -> Icon | None:
+        section, listed_name, _ = item
+        name = ICON_NAMES.get(listed_name, listed_name)
+        path = paths.get(name, "") if section < len(SECTIONS) else goods[listed_name]
         if not ICON_PATH.fullmatch(path):
             return None
         for folder in folders:
@@ -176,9 +218,9 @@ def build_pack(folders: list[Path], offline: bool) -> None:
         return fetch(name, path, offline)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        icons = list(pool.map(icon_of, [item for _, item in items]))
-    without = [item["name"] for (_, item), icon in zip(items, icons) if icon is None]
-    absent = [name for name in without if ICON_NAMES.get(name, name) in paths]
+        icons = list(pool.map(icon_of, items))
+    without = [name for (_, name, _), icon in zip(items, icons) if icon is None]
+    absent = [name for name in without if name in goods or ICON_NAMES.get(name, name) in paths]
     print(f"Pictures: {len(items) - len(without)}/{len(items)}; not on the wiki: {[n for n in without if n not in absent]}")
     if absent:
         raise SystemExit(f"{len(absent)} icons are missing, e.g. {absent[:5]}. The existing files were not replaced.")
@@ -187,8 +229,8 @@ def build_pack(folders: list[Path], offline: bool) -> None:
     packed = BytesIO()
     np.savez(
         packed,
-        section=np.array([number for number, _ in items], np.uint8),
-        names=np.array([item["name"] for _, item in items], np.str_),
+        section=np.array([number for number, *_ in items], np.uint8),
+        names=np.array([name for _, name, _ in items], np.str_),
         ends=np.cumsum([len(blob) for blob in blobs], dtype=np.int64),
         pictures=np.frombuffer(b"".join(blobs), np.uint8),
     )

@@ -159,7 +159,7 @@ Search by name or set, filter by type, set, source, color, quality, Neighbor, an
 
 To fill the gaps in your collection, click **Uncollected only** in the filter bar of the aggregator's Glenn's Goods channel. Only furniture and outfits on sale that are not yet marked as collected in the handbooks stay listed. Like the other filters, it covers only the most recent listings, and you can add a keyword to narrow them down. Seeds, groceries, and items that are in neither handbook are hidden.
 
-Cards have their own buttons. **Want** adds the item to the wishlist; click it again to remove the item. **Community market**, on items Glenn's Goods sells, searches for whose shop has the item.
+Cards have their own buttons. **Want** adds the item to the wishlist; click it again to remove the item. **Community market**, on items Glenn's Goods sells, searches for whose shop has the item. Furniture you can craft also has **+ Auto-Craft**, which adds it to the crafting queue described below; click it again to take it out. It adds as many as the wishlist asks for, or one.
 
 Click a card for its details:
 
@@ -169,7 +169,7 @@ Click a card for its details:
 - **Set**: the other items of the set with your progress. Click one to switch to it.
 - **Neighbor reactions**: the Neighbors who love, like, or dislike it. Click one to open their profile.
 
-The second tab of both pages, **Wishlist**, shows the furniture or outfits you want and how many of each:
+Both pages have a **Wishlist** tab with the furniture or outfits you want and how many of each:
 
 - It has three parts by how to get the pieces: crafting at the DIY Bench, Glenn's Goods, and other sources. A few pieces can be both crafted and bought; choose which for each, with crafting as the default.
 - What has to be bought is added up, each currency on its own; items the data has no price for are left out. At the bottom are all the materials needed for the pieces to craft, with counts. The list only shows what is needed; it does not compare that with what you have.
@@ -180,6 +180,23 @@ The second tab of both pages, **Wishlist**, shows the furniture or outfits you w
   - Shops do not run out, but they change every day at 06:00 (UTC+8), and you have to search again after that. Up to 50 shops are checked for each piece, and up to 30 kinds at a time. Only the mainland China server is supported for now.
 - The wishlist is saved per game account and shared by the desktop client and the LAN web page. Until a game account is known it is kept on its own, and the first account that is known takes it over.
 
+The second tab of the furniture page, **Materials**, is like the cooking inventory, but lists only the materials that furniture is crafted from:
+
+- On this tab, **Scan Backpack** at the top right starts with Planting & Materials and Creatures selected; all of these materials are in those two tabs. You can scan just one of them, and the numbers of the other stay. The page shows when each of the two was scanned.
+- Materials are grouped by kind, and normally only those you have are shown. Sort them by quality or by count, or search. **×?** marks a number that could not be read. A number in italics was read earlier: the last scan did not see the material but could not rule it out either.
+- **Edit stock** lists every material so that you can type in the numbers. Each one is saved as you enter it; 0 or the trash button takes the material out. This works without a scan too. The next scan replaces the numbers with what it finds.
+- Flowers, crops, and fish are ingredients too and share one number with the cooking inventory, so it does not matter where you change it.
+- Auto-Craft does not subtract the materials it uses. Scan again for exact numbers.
+
+The furniture page also has the **Auto-Craft** tab: queue up furniture and have it made at the DIY Bench in the game, from top to bottom.
+
+- Click **+ Auto-Craft** on a card, in the details, or in the wishlist, search for craftable furniture on this tab, or use **Add from wishlist** to add every wishlist piece you plan to craft, then change the counts and the order. Once **Materials** has numbers, the tab shows how many the materials are enough for and what is short. This is an estimate; the run goes by what the game shows. When only an earlier count is known, or a slot that was not recognized may be the material, nothing is estimated and the count shows as **?**.
+- Before you start, walk to the DIY Bench in the game and open its furniture list. The task does not walk there itself. Do not touch the mouse or keyboard during the run.
+- Each piece is found in the list by its name and opened, its name and materials are checked, and the minus and plus buttons beside the quantity bar set the count. When materials run short, it makes as many as it can and goes on with the next piece. The game makes at most 99 at once; more are split into rounds.
+- Only what the result page names and counts is taken as made. That much leaves the queue, and the wishlist stays as it is. Pieces not in the list (not learned yet, or hidden by a filter) are skipped and reported.
+- Marks at the lower left of a card in the crafting list tell that a piece was crafted before and that some are in the backpack. Pieces seen with a mark, and those just made, are marked as owned in the handbook. Nothing is unmarked, and cards that never came into view are left as they are.
+- If crafting was confirmed but no result shows, or the result page gives another count than the one chosen, the run stops at once, marks the piece as unclear, takes nothing of that round off the queue, and never confirms twice. Check in the game before you keep it in the queue.
+
 Collection status can be read from the game: open the Omnidex home page in the game, then click **Sync Album** at the top right of the page. Opened from the furniture or outfit page, it selects only that category; you can add others.
 
 - The task only looks at the lists and pages through them. It claims no rewards and changes nothing in the game. Each tab is read from top to bottom; the set tabs, which show no item names, are not read.
@@ -188,15 +205,16 @@ Collection status can be read from the game: open the Omnidex home page in the g
 - When the count in a tab's title cannot be read clearly, or a tab seems to hold more collected items than its title says, that tab is not used, your marks stay as they are and the log says so; run the sync again.
 - The game must be in Simplified Chinese with its window visible. Do not use the mouse or keyboard while it runs.
 
-You can also read which furniture and outfits are in your backpack and how many: leave the game on its main screen and click **Scan Backpack** at the top right of the page. Items in the backpack then show **Backpack ×2** on their card and in their details, and the collection status filter gains **In backpack**. Outfits you are wearing are not in the game's backpack, so they are not counted.
+You can also read what is in your backpack and how many: leave the game on its main screen and click **Scan Backpack** at the top right of the furniture page, the outfit page, or the Creature Handbook. Items in the backpack then show **Backpack ×2** on their card and in their details, and the collection status filter of the furniture and outfit pages gains **In backpack**. Creatures, furniture, and outfits found in the backpack are also marked as collected in the handbook. The scan only adds marks and never removes one. Outfits you are wearing are not in the game's backpack, so they are not counted.
 
-- The task opens the backpack with the Backpack key and only looks at it, scrolls, and selects items to show their details. It uses, moves, and discards nothing. By default it scans only the category of the page; you can scan both at once.
-- Items are recognized by their icons. After going through the list once, the task selects the slots an icon did not settle and reads the names in the details on the left. The pictures of these slots are kept on this computer (`cache/bag-pictures`), so the next scan recognizes them without selecting them.
-- The more icons are on this computer, the fewer slots have to be selected. The icons are optional and do not come with the app. Download them under **Icons** in the scan window from one of two sources: a pack of small icons from GitHub (2.5 MB), or the originals one by one from the BWIKI (about 81 MB; a stopped download can be continued). Scanning works without them too, but the first scan has to select many slots and takes much longer.
+- The task opens the backpack with the Backpack key and only looks at it, scrolls, and selects items to show their details. It uses, moves, and discards nothing. By default it scans only the tab that belongs to the page. In the scan window you can choose any of the six tabs of the game's backpack (Consumables, Planting & Materials, Creatures, Outfits, Furniture, and Others), several at once if you like.
+- Ingredients found this way go straight to the cooking inventory, the same one **Scan Inventory** fills, so each ingredient has one count. Fish and coastal creatures are all under Creatures, and the other ingredients are all under Planting & Materials. When both tabs were scanned and every slot was recognized, the inventory is complete. After a scan of only one of them, the ingredients of the other keep their numbers. An ingredient whose number or star level could not be read is marked **?** in the inventory. When a scanned tab has slots that were not recognized, one of them may be an ingredient the scan did not see: such ingredients keep their earlier number, marked as old, and do not count toward **In stock**.
+- Items are recognized by their icons. After going through the list once, the task selects the slots an icon did not settle and reads the names in the details on the left. The pictures of these slots are kept on this computer (`cache/bag-pictures`), so the next scan recognizes them without selecting them. Some items have the same or nearly the same icon, such as the seedlings of all flowers. Pictures cannot tell them apart, so they are selected every time. When a name was read clearly but is not in the program's item list, as with an item new to the game, the log shows it. It does not count as not recognized, and its number is not saved.
+- The more icons are on this computer, the fewer slots have to be selected. The icons are optional and do not come with the app. Download them under **Icons** in the scan window from one of two sources: a pack of small icons from GitHub (3.8 MB), or the originals one by one from the BWIKI (about 120 MB; a stopped download can be continued). Scanning works without them too, but the first scan has to select many slots and takes much longer.
 - For categories you have synced, the icons Sync Album kept on this computer are used as well, which makes it more accurate.
-- With the backpack in its default order, items that look alike are told apart by their place in the list. Other orders work too, with a few more slots not recognized.
+- With furniture and outfits in the backpack's default order, items that look alike are told apart by their place in the list. Other orders work too, with a few more slots not recognized.
 - A slot whose name could not be read either is not guessed, only reported as not recognized, and its picture is kept with the diagnostics (`debug/on_error`). This happens with items new to the game that the app does not know yet. An item whose number could not be read is marked **In backpack** without a number.
-- The number is what the backpack shows, and every scan replaces the previous result of that category. Hairstyles, eyebrows and eyes are not in the backpack and get no number.
+- The number is what the backpack shows, and every scan replaces the previous result of the tabs it read. For a creature with several star levels, the card shows the total. Hairstyles, eyebrows and eyes are not in the backpack and get no number.
 - If an item was there before and is not seen this time while some slots were not recognized, it may be in one of those slots. It keeps its earlier number, shown as **Backpack ×2 (earlier)**, until a scan recognizes every slot.
 - The counts are saved per account in `config/backpack/CN/<UID>.json`, the same file as the cooking inventory, shared by the desktop client and the LAN web page. The account is the one whose UID the game shows at the lower right when the scan starts, or the client's current account when the UID cannot be read. If you switch accounts afterwards, the counts still go to the account that was scanned. An open backpack covers the UID, so after changing accounts start the scan from the main screen.
 
@@ -230,6 +248,7 @@ The current client or browser stores collection marks, flower stock, the simulat
 | `maapetit-neighbor-met-v1` | Met Neighbors |
 | `maapetit-creature-owned-v1` | Collected creatures |
 | `maapetit-furniture-owned-v1` | Collected furniture |
+| `maapetit-craft-queue-v1` | Furniture **Auto-Craft** queue |
 | `maapetit-clothing-owned-v1` | Collected outfits |
 | `maapetit-starsea-visited-v1` | Visited islets |
 | `maapetit-starsea-chest-v1` | Islets whose bountiful chest was opened |
