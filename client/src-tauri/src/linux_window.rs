@@ -1,5 +1,3 @@
-mod blur;
-
 use gtk::{
     glib::Propagation::Proceed,
     prelude::*,
@@ -13,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::WebviewWindow;
-use Backdrop::{Blurred, Opaque, Transparent};
+use Backdrop::{Opaque, Transparent};
 
 /// GTK allocations are logical pixels, including the theme's button spacing.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -23,13 +21,11 @@ struct Insets {
     height: i32,
 }
 
-/// Keep transparency separate from the compositor's ability to blur.
 #[derive(Clone, Copy, Default)]
 enum Backdrop {
     #[default]
     Opaque,
     Transparent,
-    Blurred,
 }
 
 /// Layout and material form one snapshot for each navigation.
@@ -148,15 +144,8 @@ impl Chrome {
         });
         if transparent {
             self.0.lock().unwrap().backdrop = Transparent;
-            blur::install(&native, window, self);
         }
         Ok(())
-    }
-
-    /// Reserve the translucent tint for a compositor advertising active blur.
-    fn set_blur(&self, window: &WebviewWindow, enabled: bool) {
-        self.0.lock().unwrap().backdrop = if enabled { Blurred } else { Transparent };
-        self.sync(window);
     }
 
     /// Reserve space only at the edges containing GTK controls.
@@ -173,7 +162,6 @@ impl Chrome {
         let material = match backdrop {
             Opaque => "delete document.documentElement.dataset.systemBackdrop",
             Transparent => "document.documentElement.dataset.systemBackdrop = 'transparent'",
-            Blurred => "document.documentElement.dataset.systemBackdrop = 'blur'",
         };
         let top = if left > 0 { height } else { 0 };
         let _ = window.eval(format!(
