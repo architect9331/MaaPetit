@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { isTauri } from '@/utils/paths';
-import { flushFileLogs, loggers } from '@/utils/logger';
+import { flushFileLogs, getFileLogContentAnchor, loggers } from '@/utils/logger';
 import {
   collectRuntimeDiagnosticContext,
   toExportClientContext,
@@ -23,7 +23,10 @@ export async function exportDiagnosticLogs() {
   const { projectInterface } = useAppStore.getState();
   // 先刷盘，保证导出包包含本次会话最新的前端日志。
   await flushFileLogs(1500);
-  const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext());
+  const anchor = getFileLogContentAnchor();
+  const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
+    contentAnchors: anchor ? [anchor] : undefined,
+  });
   const { invoke } = await import('@tauri-apps/api/core');
   const zipPath = await invoke<string>('export_logs', {
     projectName: projectInterface?.name,

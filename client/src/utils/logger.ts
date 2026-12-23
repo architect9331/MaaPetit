@@ -10,6 +10,7 @@ import {
   formatDiagnosticSnapshotLines,
 } from './diagnosticContext';
 import {
+  type FileLogContentAnchor,
   type FileLogFsAdapter,
   FileLogWriter,
   type FileLoggerStatus,
@@ -98,6 +99,10 @@ export function flushFileLogs(timeoutMs = 1500): Promise<FlushFileLogsResult> {
 
 export function getFileLoggerStatus(): FileLoggerStatus {
   return fileWriter.getStatus();
+}
+
+export function getFileLogContentAnchor(): FileLogContentAnchor | null {
+  return fileWriter.getContentAnchor();
 }
 
 let pageLeaveFlushRegistered = false;

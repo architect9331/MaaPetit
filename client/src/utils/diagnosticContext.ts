@@ -11,7 +11,7 @@ import exportPrivacy from './exportPrivacy.json';
 import type { LogEntry } from '@/stores/types';
 import type { ExternalNotificationSettings } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
-import type { FileLoggerStatus } from './fileLogWriter';
+import type { FileLogContentAnchor, FileLoggerStatus } from './fileLogWriter';
 import { isTauri } from './paths';
 
 export interface ClientConfigSnapshotInput {
@@ -74,6 +74,9 @@ export interface ExportClientContextPayload {
   timezone?: string;
   fileLoggerStatus?: string;
   summaryLines: string[];
+  runId?: string;
+  taskId?: string;
+  contentAnchors?: FileLogContentAnchor[];
 }
 
 function singleLine(value: string): string {
@@ -262,6 +265,11 @@ const EXPORT_TOP_LEVEL_KEYS = new Set([
 
 export function toExportClientContext(
   snapshot: ClientConfigDiagnosticSnapshot,
+  extra?: {
+    runId?: string;
+    taskId?: string;
+    contentAnchors?: FileLogContentAnchor[];
+  },
 ): ExportClientContextPayload {
   const values = new Map(snapshot.entries.map(({ key, value }) => [key, value] as const));
   return {
@@ -274,6 +282,9 @@ export function toExportClientContext(
     summaryLines: formatDiagnosticSnapshotLines({
       entries: snapshot.entries.filter(({ key }) => !EXPORT_TOP_LEVEL_KEYS.has(key)),
     }),
+    runId: extra?.runId,
+    taskId: extra?.taskId,
+    contentAnchors: extra?.contentAnchors,
   };
 }
 
