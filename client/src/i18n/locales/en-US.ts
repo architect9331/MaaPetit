@@ -359,6 +359,7 @@ export default {
     "giftTagWiki": "BWIKI player-compiled list plus the Neighbor data previews: {{count}} items; the Neighbor data lists {{total}}. Unofficial and may be incomplete.",
     "giftTagLocal": "{{count}} items from the handbook; the Neighbor data lists {{total}}.",
     "giftTagInferred": "{{count}} flowers guessed from their color (not verified against the game)",
+    "giftTagRecipe": "{{count}} dishes whose recipe names this kind of ingredient. Specific ones, such as lobster or strawberry, have tags of their own in the game and do not count.",
     "neighborFilter": "Neighbor",
     "neighborReaction": "Gift reaction",
     "neighborBeetles": "The beetle list is compiled by BWIKI players. It is unofficial and may be incomplete.",

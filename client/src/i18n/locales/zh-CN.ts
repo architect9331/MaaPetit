@@ -359,6 +359,7 @@ export default {
     "giftTagWiki": "BWIKI 玩家整理和友邻资料预览共 {{count}} 件，友邻资料记 {{total}} 件；非官方数据，可能不全。",
     "giftTagLocal": "图鉴收录 {{count}} 件，友邻资料记 {{total}} 件。",
     "giftTagInferred": "按花色推测 {{count}} 种花（游戏是否这样归类未经核实）",
+    "giftTagRecipe": "食谱里写明这类食材的 {{count}} 道菜。用到具体某一种的（例如龙虾、草莓）游戏里是另外的标签，不算。",
     "neighborFilter": "友邻",
     "neighborReaction": "送礼反应",
     "neighborBeetles": "甲虫的清单来自 BWIKI 玩家整理，非官方数据，可能不全。",

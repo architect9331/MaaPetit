@@ -1094,12 +1094,14 @@ describe('starsea bountiful chests', () => {
 });
 
 describe('neighbor gift tags', () => {
-  it('opens the full item list from a tag card and keeps plain cards for tags without a list', async () => {
+  it('opens the full item list from every tag card', async () => {
     await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose, initialNeighborId: 'manna' }));
     const tagButtons = buttons().filter((entry) => entry.getAttribute('data-gift-tag'));
-    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '拖鞋']);
+    expect(tagButtons.map((entry) => entry.getAttribute('data-gift-tag'))).toEqual(['黑色', '白色', '含水果', '拖鞋', '辣椒']);
+    // The data gives no count for this one, and that is not zero.
+    expect(tagButtons[2].textContent).not.toMatch(/\d/);
 
-    await click(tagButtons[2]);
+    await click(tagButtons[3]);
     const peek = dom.document.body.elements('div').find((entry) => entry.getAttribute('data-gift-tag-peek') === '拖鞋');
     expect(peek).toBeDefined();
     expect(text(peek!)).toContain('简单人字拖');
