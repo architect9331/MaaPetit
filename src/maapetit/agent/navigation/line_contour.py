@@ -34,8 +34,8 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.line_route import pitch_to_top_down
-from maapetit.agent.tree_chopping_line import detect_route_line
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
+from maapetit.agent.tree_chopping.line import detect_route_line
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
 
 DEFAULT_LOOKAHEAD_PX: float = 185.0
 DEFAULT_PREVIEW_PX: float = 285.0

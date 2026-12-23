@@ -16,9 +16,9 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from . import diagnostics
-from .img_types import Frame
-from .orchard import OrchardError, Point, Tree, aligned, mask_map_ui, nameplates, project, register
+from .. import diagnostics
+from ..img_types import Frame
+from . import OrchardError, Point, Tree, aligned, mask_map_ui, nameplates, project, register
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
 OX, OY = 1024, 800

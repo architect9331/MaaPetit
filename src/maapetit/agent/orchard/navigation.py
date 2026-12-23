@@ -5,9 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 
-from .img_types import Frame
-from .orchard import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
-from .orchard_map import (NoStand, OX, OY, RouteBlocked, STEP, cell, clear_of_neighbours,
+from ..img_types import Frame
+from . import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
+from .map import (NoStand, OX, OY, RouteBlocked, STEP, cell, clear_of_neighbours,
                           clear_segment, isolated_tint, next_stop, walkable)
 
 # 只有完整执行并重新定位的动作才能进入位移历史。

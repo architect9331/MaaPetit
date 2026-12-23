@@ -13,8 +13,8 @@ import numpy as np
 
 from maapetit.paths import app_root
 
-from .img_types import Frame
-from .orchard import OrchardError, Point, Tree
+from ..img_types import Frame
+from . import OrchardError, Point, Tree
 
 
 @dataclass

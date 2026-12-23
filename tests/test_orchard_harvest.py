@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from maapetit.agent.orchard import OrchardError, Point, Tree
-from maapetit.agent.orchard_harvest import HarvestLog, Receipts, feed_text, read_receipt, receipt_row, wood_rows
+from maapetit.agent.orchard.harvest import HarvestLog, Receipts, feed_text, read_receipt, receipt_row, wood_rows
 
 
 def test_catalog_wood_only_excludes_other_drops_and_generic_labels():
