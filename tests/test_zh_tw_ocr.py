@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from maapetit.agent.action.album_sync import Reader
 from maapetit.agent.action.claim_tasks import _wait_redeem_submit_ready
 from maapetit.agent.action.daily_tasks import InspectUIAction
 from maapetit.agent.action.npc_chat import _compact_text, _is_chat_text, _is_exit_text, _is_submenu_text
@@ -34,6 +33,7 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent.harvest_vision import extract_creature_dialogue_info
 from maapetit.agent.network_recovery import classify_network_disconnect_hits
+from maapetit.agent.next.l2.album import canonical_name
 from maapetit.agent.recipe_survey import (
     PICKER_LABEL_ROI,
     PICKER_NAME_ROI,
@@ -275,10 +275,10 @@ class ZhTwOcrTests(unittest.TestCase):
         ]
         self.assertTrue(has_visit_skip_prompt(skip_labels))
 
-        # Album sync canonicalization
-        self.assertEqual(Reader._canonicalize_name("fish", "日光燈魚"), "红绿灯鱼")
-        self.assertEqual(Reader._canonicalize_name("dishes", "雲朵小餅乾"), "云朵小饼干")
-        self.assertEqual(Reader._canonicalize_name("crop", "馬鈴薯"), "土豆")
+        # Names in the album scan
+        self.assertEqual(canonical_name("fish", "日光燈魚"), "红绿灯鱼")
+        self.assertEqual(canonical_name("dishes", "雲朵小餅乾"), "云朵小饼干")
+        self.assertEqual(canonical_name("crop", "馬鈴薯"), "土豆")
 
     def test_wait_redeem_submit_ready_zh_tw(self):
         class _RedeemRuntime:

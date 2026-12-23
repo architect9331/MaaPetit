@@ -32,7 +32,6 @@ RUNTIME = "maapetit.agent.daily.runtime"
 # ``recipe_survey`` stay for the hint overlay until that is retired). ``cooking_vision`` and
 # ``recipe_hint_window`` are not among them: shops, crafting and the resident assist use them too.
 OLD_COOKING = {
-    "maapetit.agent.action.cooking",
     "maapetit.agent.action.recipe_explore",
     "maapetit.agent.action.recipe_hint",
     "maapetit.agent.recipe_history",
@@ -44,7 +43,7 @@ OLD_COOKING = {
 # Tests of the new package, which stay when the old cooking modules and their own tests go.
 NEW_TESTS = ("cooking_stove_screens.py", "test_cooking_stove_replay.py", "test_cooking_inventory_scan.py",
              "test_cooking_recipe_scan.py", "test_next_*.py", "test_cooking_*_next.py")
-OLD_TESTS = {"tests.test_cooking_vision", "tests.test_recipe_hint"}
+OLD_TESTS = {"tests.test_recipe_hint"}
 # What a wiring module may import besides the new package and the standard library.
 # Resources are loaded through ``l2.cooking_resources`` (once per process), not opened here.
 WIRING_ALLOWED = {

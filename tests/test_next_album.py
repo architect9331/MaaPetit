@@ -14,7 +14,6 @@ import cv2
 import numpy as np
 import pytest
 
-from maapetit.agent.action import album_sync as old
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.img_types import OCRHit
 from maapetit.agent.navigation.models import GameWindowClosed
@@ -617,10 +616,9 @@ def test_a_grey_dish_with_a_neighbours_portrait_is_not_collected():
     assert len(before) == len(found) == 3
 
 
-# ── against the released scan ───────────────────────────────────────────
+# ── joining the pages ───────────────────────────────────────────────────
 @pytest.mark.parametrize("tab", ["fish", "land", "star", "crop", "flower", "dishes"])
-def test_grouped_lists_read_as_in_the_released_scan(tab):
-    """Same pages in, same joined list and same name pictures out. Goes when the released scan does."""
+def test_pages_scrolled_by_any_amount_join_to_the_whole_list(tab):
     rng = np.random.default_rng(len(tab))
     for width, height in ((1280, 720), (1280, 800), (1707, 720)):
         whole = grouped_list(items(40, set(rng.choice(40, 15, replace=False).tolist())), tab, width)
@@ -633,10 +631,8 @@ def test_grouped_lists_read_as_in_the_released_scan(tab):
         for page in pages[1:]:
             strip.add(page)
         joined = strip.image()
-        assert np.array_equal(joined, old.join_frames(pages))
-        plates = [item.name for item in album.album_items(joined, tab)]
-        before = list(old.nameplates(joined, tab))
-        assert len(plates) == len(before) == 15 and all(map(np.array_equal, plates, before))
+        assert np.array_equal(joined, whole)
+        assert len(album.album_items(joined, tab)) == 15
 
 
 def test_pages_that_do_not_overlap_are_refused():

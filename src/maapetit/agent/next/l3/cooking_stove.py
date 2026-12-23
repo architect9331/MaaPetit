@@ -1,8 +1,8 @@
 """L3 macros for cooking at the stove: wait for the cooking screen, then cook rounds of the
 selected dish until a limit, an empty larder, the quality cap or a full backpack ends it.
 
-A port of the stable ``run_auto_cook_loop`` (``action/cooking.py`` at d1327e0e, and #910 at
-9d0be97e) onto the L2 stove vision, with the same timings and checks. As there since #910
+A port of the earlier ``run_auto_cook_loop`` (``action/cooking.py`` at d1327e0e, and #910 at
+9d0be97e; since deleted) onto the L2 stove vision, with the same timings and checks. As there since #910
 (fixes #909, #919), a round counts once the cooking screen is back after the cutscene, without
 the reward page, and a full backpack stops the run without counting the round, from its toast.
 These changes are deliberate:
@@ -114,7 +114,7 @@ def slot_block_message(reason: str, tier: str) -> str:
 
 @dataclass(frozen=True)
 class StoveTimings:
-    """The stable loop's timings; tests shorten the waits."""
+    """The loop's timings; tests shorten the waits."""
 
     settle: float = 0.35  # after the menu comes back
     double_check: float = 0.14  # between the two clear frames before a click
@@ -164,7 +164,7 @@ class Used:
 
 @dataclass
 class _Showcase:
-    """Keeps one picture of a 奇迹盛宴 result page per round (stable ``_MiracleFeastScreenshot``)."""
+    """Keeps one picture of a 奇迹盛宴 result page per round."""
 
     directory: Path | None
     mask_uid: bool = True

@@ -102,8 +102,8 @@ NOT_SENT = Command(Sent.NOT_SENT)
 STALE = Command(Sent.NOT_SENT, stale=True)
 # The commands aimed at a place: each takes ``basis`` (the observation it was aimed from).
 AIMED = frozenset({"click", "click_repeat", "click_panel", "native_click", "wheel", "native_wheel", "drag", "move"})
-# The pause after each click of a ``click_repeat`` run unless the caller gives one: the stable
-# edition's pace for the batch ``+`` (``action/cooking.py``, ``QUANTITY_PLUS_CLICK_DELAY_SEC``).
+# The pause after each click of a ``click_repeat`` run unless the caller gives one: the pace
+# auto-cooking has always clicked the batch ``+`` at.
 REPEAT_INTERVAL = 0.12
 
 

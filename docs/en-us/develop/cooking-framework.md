@@ -7,7 +7,7 @@ This page describes the structure the cooking features (the agent tasks and the 
 
 ## Motivation
 
-- **Recognition is written more than once**: Auto-Cooking reads the screen with `cooking_vision.py`, recipe discovery with `recipe_vision.py` and `recipe_survey.py`; screen navigation and popup handling are written separately in `action/cooking.py` and `action/recipe_explore.py`.
+- **Recognition is written more than once**: Auto-Cooking reads the screen with `cooking_vision.py`, recipe discovery with `recipe_vision.py` and `recipe_survey.py`; screen navigation and popup handling were written separately in `action/cooking.py` (since deleted) and `action/recipe_explore.py`.
 - **Records cannot see each other**: recipe discovery stores cooked dishes in `config/recipe_history/`, the workbench "Collection" checkmarks live in browser local storage, and the workbench ingredient customizations live in `config/cuisine-custom.json`. Inventory has nowhere to be saved.
 - **Data is scattered**: materials, prices, and cooking tags are in `material_prices.json`; recipes, slot candidates, unlock conditions, and tag rules are in `cuisine_recipes.json`, `cuisine_slot_items.json`, `cuisine_unlocks.json`, and `cooking_ingredients.json`, and recipes refer to each other by Chinese name. Slot candidates and unlock levels are also stored by ID in the client handbook `cookingDetails.json`, and the material table is missing 杏鲍菇 (King Oyster Mushroom), which slots use.
 - **Ingredient choice is limited to quality**: Auto-Cooking only has "Ingredient Quality Range". It cannot be told which material to use.
@@ -48,7 +48,7 @@ Opens the four recipe tabs in turn, names each card from its dish picture (check
 
 ### Auto-Cooking
 
-The published Auto-Cooking task (`auto_cook`, node `MaaPetit_AutoCook`) and the Auto-Cook and Auto-Explore tabs of the workbench all run it. "Ingredient Quality Range", the high-quality confirmation dialog, the round limit, and Miracle Feast screenshots work as before; when the skip button is not recognized, it presses Esc once (#687). The experimental task `auto_cook_next` was folded in: the host, when it reads the saved configuration (`renamed_tasks.rs` in `maapetit-config`), and the client, when it imports a shared flow (`utils/autoCookMigration.ts`), turn it into `auto_cook` and its options `AutoCookNext_*` into `AutoCook_*`. The old implementation in `action/cooking.py` is still there, but no node uses it.
+The published Auto-Cooking task (`auto_cook`, node `MaaPetit_AutoCook`) and the Auto-Cook and Auto-Explore tabs of the workbench all run it. "Ingredient Quality Range", the high-quality confirmation dialog, the round limit, and Miracle Feast screenshots work as before; when the skip button is not recognized, it presses Esc once (#687). The experimental task `auto_cook_next` was folded in: the host, when it reads the saved configuration (`renamed_tasks.rs` in `maapetit-config`), and the client, when it imports a shared flow (`utils/autoCookMigration.ts`), turn it into `auto_cook` and its options `AutoCookNext_*` into `AutoCook_*`.
 
 - **What to cook**: the selected dish, or the dishes of a list (found and selected in the recipe list in turn).
 - Both editors default to **5 portions** per new dish. Entering 0 skips a dish and `encodeEntry` stores `"skip"`. Entering `-1` or `inf`, or pressing Down at 0, displays ∞ and saves `-1`. For cooking entries, `parse_plan` maps both `-1` and legacy numeric `0` to internal 0, meaning cook until usable ingredients run out. A positive target is cooked in batches of up to 5 with only the remainder in the last round. Cooking the selected dish is limited by Cooking Limit, shown only for that scope: no limit, a number of rounds, or a number of portions, one of the three, so it cannot clash with the counts in the list. A round limit does not look at how many portions each round makes. A dish below Adept proficiency has no quantity bar and cooks one portion per round; that is decided only after two frames show Start enabled with no quantity bar and no +, and when the account record says the dish is already at Adept but no bar shows, the task stops. Adjusting works out how many steps are missing from the count read, clicks them in a row at one place, then reads once more, with up to three rounds and 12 clicks in all.
@@ -156,7 +156,7 @@ The read-only module `cuisine_catalog.py` links materials, recipes, slot candida
 | New compound step | A macro in L3 |
 | New field in the account record | Add an optional field whose absence keeps the old meaning as it is; bump the schema version and write a migration when an existing field changes meaning |
 
-Tests: recognition uses screenshots or synthetic frames; macros and tasks use a fake layer below and record the order and count of inputs; the stove also has a set of frame-by-frame replays (`tests/test_cooking_stove_replay.py`), whose scenarios were copied from the stable Auto-Cooking cases and do not depend on the stable edition.
+Tests: recognition uses screenshots or synthetic frames; macros and tasks use a fake layer below and record the order and count of inputs; the stove also has a set of frame-by-frame replays (`tests/test_cooking_stove_replay.py`), whose scenarios come from the first Auto-Cooking.
 
 ## Next Steps
 
@@ -164,23 +164,15 @@ Tests: recognition uses screenshots or synthetic frames; macros and tasks use a 
 
 ## Old Code That Can Go Once the Refactored Edition Is Adopted
 
-The cooking refactor is incremental: both editions ran side by side first, and the old one is replaced step by step. The client code the old workbench left is gone (the Pantry Matcher, material costs, and the saved ingredient per slot) and Auto-Cooking has been promoted; all the old agent code is still there. This section is only a list of the old code that can go once the refactored edition is adopted, and of what has to happen first. The actual deletions wait until the promoted tasks have run stably for more than a week, and then come in separate PRs.
+The cooking refactor is incremental: both editions ran side by side first, and the old one is replaced step by step. The client code the old workbench left is gone (the Pantry Matcher, material costs, and the saved ingredient per slot), Auto-Cooking has been promoted, and its old implementation in `action/cooking.py` is deleted; the old code of recipe discovery is still there. This section is only a list of the old code that can go once the refactored edition is adopted, and of what has to happen first. The actual deletions wait until the promoted tasks have run stably for more than a week, and then come in separate PRs.
 
-The "Before deleting" column of the three tables below lists only what each item needs; every item first needs these:
+The "Before deleting" column of the two tables below lists only what each item needs; every item first needs these:
 
 - The promoted tasks run stably for more than a week.
 - The main cases of the feature being removed have been run on a real game. Already run: cooking the selected dish, cooking from a list, starting from the task options in the task flow, exploring three- and four-slot dishes, and exploring and cooking assorted dishes. Not yet run: the reserve, star tiers, several ingredients in one slot and ingredient groups, 16:10, and every new task on Linux and macOS (no machine to test on; waiting for user reports).
 - Published task entries and option keys are not renamed. Removing a published task, option, or option value is visible to users: the client migrates the tasks and options users saved (`legacyFishingOptions` in `appStore.ts`, written when the fishing task was removed, is a model), and the release notes say so.
 - Neither side imports the other (`tests/test_next_layers.py`): `next` has its own copy of the old functions the new code used to borrow, the old code is unchanged, and nothing has to move when it is deleted. While both copies exist, a recognition fix goes into both.
 - Old data in the user's folder (`config/recipe_history/`, `config/cuisine-custom.json`) is no longer read, but is not deleted.
-
-### Can Go Directly
-
-The new code does not import it, and its feature has been replaced.
-
-| Old code | Replaced by | Before deleting |
-| --- | --- | --- |
-| `action/cooking.py`: the old Auto-Cooking (`maapetit.auto_cook`) | `next/l4/cooking_auto_cook.py` and the L3 and L2 under it | No node uses it. Both editions support the same controllers (Windows, gamescope and portal on Linux, macOS). The new one has not been run on a real game on Linux or macOS yet, so watch for user reports after the promotion. `tests/test_cooking_vision.py` drops the cases that drive `run_auto_cook_loop` or use `action.cooking`; the recognition cases stay. `main.py` drops the import |
 
 ### Goes with the Automatic Modes
 
@@ -207,9 +199,8 @@ Nothing replaces it, or the new code and other features depend on the whole of i
 
 When deleting, this order is suggested, one PR per step, with the full checks after each:
 
-1. After the promoted Auto-Cooking has run stably for more than a week, delete `action/cooking.py` and its replay cases.
-2. Delete the three automatic modes of Recipe discovery and hints. The new code no longer depends on these files.
-3. Delete the migration of the old local checkmarks on its own, once it has been kept long enough.
+1. Delete the three automatic modes of Recipe discovery and hints. The new code no longer depends on these files.
+2. Delete the migration of the old local checkmarks on its own, once it has been kept long enough.
 
 Overlay only, `cooking_vision.py`, `recipe_hint_window.py`, and the data files are not part of the cleanup.
 

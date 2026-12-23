@@ -1,6 +1,6 @@
 """自动做菜: cook the selected dish, or a plan of dishes, at the stove.
 
-Without a plan this does what the old 自动做菜 (``action/cooking.py``, #837) did, on the new
+Without a plan this does what the first 自动做菜 (#837, since deleted) did, on the new
 layers: the same quality cap, batch maximising, round limit (#912), high-quality modal handling,
 stop reasons and, as there since #910, a round counted when the menu is back. A missed skip badge
 gets one Esc (#687, see ``l3.cooking_stove``). The selected dish may be limited by portions

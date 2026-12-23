@@ -1,11 +1,11 @@
 """L2 for the stove's cooking screen: the start button, the slot quality check, the batch
 quantity, the cutscene and result pages, and the toasts that end a run.
 
-The detectors are the stable edition's ``CookingVision`` at d1327e0e (``action/cooking.py``
-and ``cooking_vision.py``), called unchanged. This module only binds them to one
-``Observation`` at a time and turns the stable loop's inline input into closed-loop
-actions: ``maximize`` ports ``_maximize_batch_quantity`` and ``dismiss_warning`` ports
-``_dismiss_hq_warning``, with the same timings.
+The detectors are those of ``cooking_vision.CookingVision``, called unchanged. This module
+only binds them to one ``Observation`` at a time and turns the input of the earlier auto-cook
+loop (``action/cooking.py`` at d1327e0e, since deleted) into closed-loop actions: ``maximize``
+ports ``_maximize_batch_quantity`` and ``dismiss_warning`` ports ``_dismiss_hq_warning``, with
+the same timings.
 
 ``batch`` tells the three states of the batch controls apart on one picture: a count that
 reads, controls that are there but do not read, and no control at all, as for a dish below
@@ -65,8 +65,7 @@ QUANTITY_MINUS_HUD_X = 752
 QUANTITY_PLUS_HUD_X = 986
 QUANTITY_BAR_LEFT_HUD_X, QUANTITY_BAR_RIGHT_HUD_X = 766, 978
 QUANTITY_BUBBLE_DY = (-54, -18)  # bubble rows relative to the button's centre row
-# ``set_quantity`` clicks − or + in runs at one point (``BasicOps.click_repeat``), this far apart:
-# the stable edition's pace for + (``action/cooking.py``, ``QUANTITY_PLUS_CLICK_DELAY_SEC``).
+# ``set_quantity`` clicks − or + in runs at one point (``BasicOps.click_repeat``), this far apart.
 QUANTITY_STEP_DELAY = REPEAT_INTERVAL
 # Clicks of − and + in one ``set_quantity``: the blind walk (down to 1, then up) needs at most
 # 5 + 4, and the bar is read only within 1 to ``MAX_BATCH``, so from a reading at most 4 are

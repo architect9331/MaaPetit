@@ -1,8 +1,7 @@
 """Synthetic stove screens and a fake runtime for the cooking tests, and the stove loop under test.
 
 The screens, the runtime and the scenarios of ``test_cooking_stove_replay`` started as copies of the
-ones the stable auto-cook loop is tested with (``test_cooking_vision``, 854ebd5e). They are kept apart
-so the stable loop and its tests can be deleted without touching these.
+ones the earlier auto-cook loop was tested with (``test_cooking_vision``, 854ebd5e).
 """
 from __future__ import annotations
 
