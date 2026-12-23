@@ -833,8 +833,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         if entry.blocked:
             # Left to the game such a slot could take the very ingredient that is ruled out.
             where = "、".join(f"第 {slot + 1} 格" for slot in entry.blocked)
-            slots = ", ".join(t("第 {n} 格", n=slot + 1) for slot in entry.blocked)
-            warning = slots + t("没有能用的食材，跳过")
+            slots = t("、").join(t("第 {n} 格", n=slot + 1) for slot in entry.blocked)
+            warning = t("{slots}没有能用的食材，跳过", slots=slots)
             report(entry.recipe, f"{where}选的食材都被星级上限和保留数量排除了，没有能用的，跳过", warning)
             show(f"{title}\n{warning}")
             continue
@@ -985,7 +985,7 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
         if stove.slots is None:
             return CookRun(), entry.portions, "缺少食材图标，无法指定食材"
         if stage is not None:
-            stage("检查所用食材的库存")
+            stage(settings.text("检查所用食材的库存"))
         stove.log("检查所用食材的库存。")
         try:
             readings = stove.slots.survey_selected(entry.choices, missing)

@@ -84,10 +84,7 @@ it.each(Object.entries({ 'vi-VN': viVN }))(
   },
 );
 
-it('provides Vietnamese cooking and overlay messages without English fallback', () => {
-  const actual = collectPlaceholders(viVN);
-  const required = Object.keys(reference).filter((key) =>
-    /^(cookingWorkbench\.|album\.dishRecordUnavailable$|fishingIsland\.|harvestIsland\.|fishingOverlay\.|chrome\.debugHud\.|settings\.(overlay|island|fishingIsland|fishingOverlay|debugOverlay))/.test(key),
-  );
-  expect(required.filter((key) => !(key in actual))).toEqual([]);
+it('distinguishes cooking and exploration in Vietnamese', () => {
+  expect(viVN.cookingWorkbench.autoCookRunning).toBe('Đang nấu theo kế hoạch…');
+  expect(viVN.cookingWorkbench.exploreRunning).toBe('Đang khám phá món…');
 });

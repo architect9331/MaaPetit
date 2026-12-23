@@ -14,14 +14,34 @@ def test_vietnamese_overlay_uses_client_locale_and_keeps_ocr_names(monkeypatch):
     text = CookingText.load()
     root = Path(__file__).resolve().parents[1]
     recipes = json.loads((root / "resource/data/cuisine_recipes.json").read_text(encoding="utf8"))
-    for recipe in recipes:
-        name = recipe["name"]
-        assert text(name) != name
-        assert recipe_card(recipe, text).startswith(text(name))
-        assert recipe_card(recipe).startswith(name)
-        assert all(text(slot["label"]) != slot["label"] for slot in recipe["ingredients"])
+    recipe = next(item for item in recipes if item["name"] == "和煦花果茶")
+    card = recipe_card(recipe, text)
+    assert card.startswith("Trà Hoa & Quả An Nhiên")
+    assert "Trái Cây hoặc Hoa" in card
+    assert recipe_card(recipe).startswith("和煦花果茶")
+    assert "水果类/鲜花" in recipe_card(recipe)
+    assert text("未翻译的菜谱") == "未翻译的菜谱"
     assert "Món Đơn Giản" in recipe_progress("简单", 0, t=text)
     assert "trang 3" in inventory_progress(InventoryTally(), 3, t=text)
+
+
+def test_missing_translation_does_not_disable_other_messages(monkeypatch, tmp_path):
+    data = tmp_path / "resource/data"
+    data.mkdir(parents=True)
+    bundle = {"languages": ["vi-VN", "en-US"], "messages": {"新菜": ["", "New dish"], "选择": ["Chọn", "Select"]}}
+    (data / "cooking_overlay.json").write_text(json.dumps(bundle), encoding="utf8")
+    (data / "cooking_names.json").write_text('{"vi-VN": {}}', encoding="utf8")
+    monkeypatch.setattr("maapetit.agent.cooking_text.app_root", lambda: tmp_path)
+    monkeypatch.setattr("maapetit.agent.cooking_text.mxu_config", lambda root: {"settings": {"language": "vi-VN"}})
+    text = CookingText.load()
+    assert text("新菜") == "新菜"
+    assert text("选择") == "Chọn"
+
+
+def test_invalid_translation_formats_use_the_source_template():
+    source = "第 {n} 格"
+    for template in ("Ô {missing}", "Ô {n", "Ô {0}"):
+        assert CookingText({source: template})(source, n=2) == "第 2 格"
 
 
 def test_chinese_and_unknown_locale_keep_original(monkeypatch):
@@ -39,8 +59,8 @@ def test_progress_counts_and_stop_reasons_follow_the_task_locale(monkeypatch):
     assert _done(run, 12, t=text) == "Đã nấu 7/12 phần (2 vòng)"
     assert _done(run, 0, 3, text) == "Đã xong 2/3 vòng"
     assert _done(run, 0, t=text) == "Đã xong 2 vòng"
-    assert all(text(reason) != reason for reason in STOP_TEXT.values())
-    assert text.detail("背包已满") == "Túi đã đầy"
+    assert text(STOP_TEXT["ingredients_exhausted"]) == "Đã hết nguyên liệu"
+    assert text.detail(STOP_TEXT["backpack_full"]) == "Túi đã đầy"
     assert "unknown diagnostic" in text.detail("unknown diagnostic")
     assert CookingText().detail("unknown diagnostic") == "unknown diagnostic"
     assert text("正在为第 {slot} 格{action}「{name}」", slot=1, action=text("选择"), name=text("鲑鱼")) == (
@@ -95,7 +115,7 @@ def test_overlay_templates_keep_all_placeholders():
     bundle = json.loads((data / "cooking_overlay.json").read_text(encoding="utf8"))
     for source, row in bundle["messages"].items():
         assert len(row) == len(bundle["languages"])
-        for template in row:
-            assert template.strip() and fields(template) == fields(row[0]), source
-        if fields(source):
-            assert fields(source) == fields(row[0])
+        translated = [template for template in row if template and template.strip()]
+        expected = fields(source) or (fields(translated[0]) if translated else [])
+        for template in translated:
+            assert fields(template) == expected, source

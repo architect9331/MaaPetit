@@ -841,6 +841,19 @@ class RunPlanTest(unittest.TestCase):
         self.assertEqual(result.overlay_lines, ["Soup · Low stock · Skipped"])
         self.assertEqual(result.lines, ["甲：食材不足，跳过"])
 
+    def test_blocked_slots_use_the_locale_separator_and_sentence(self):
+        from dataclasses import replace
+        from maapetit.agent.cooking_text import CookingText
+
+        plan = [PlanEntry("甲", 3, blocked=(0, 2))]
+        shown = []
+        result = run_plan(FakeCatalog(), FakeStove({}, {}), shown.append, self.SETTINGS, plan, self.RECIPES)
+        self.assertEqual(shown[-1].splitlines()[-1], "第 1 格、第 3 格没有能用的食材，跳过")
+        text = CookingText({"、": ", ", "第 {n} 格": "Slot {n}", "{slots}没有能用的食材，跳过": "Skipped: {slots}"})
+        localized = self.run_plan(plan, FakeCatalog(), FakeStove({}, {}), replace(self.SETTINGS, text=text))
+        self.assertEqual(localized.overlay_lines, ["甲 · Skipped: Slot 1, Slot 3"])
+        self.assertEqual(localized.lines, result.lines)
+
     def test_skips_what_cannot_be_cooked_and_cooks_the_rest(self):
         catalog = FakeCatalog(missing={"乙"})
         stove = FakeStove({"丙": "unlearned", "丁": "no_ingredients", "戊": "daily_full"},

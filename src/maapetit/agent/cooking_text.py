@@ -37,7 +37,10 @@ class CookingText:
             if not language:
                 return cls()
             index = bundle["languages"].index(language)
-            words = {key: row[index] for key, row in bundle["messages"].items()}
+            words = {
+                key: row[index] for key, row in bundle["messages"].items()
+                if index < len(row) and row[index] and row[index].strip()
+            }
             # Source checkouts read the same names used by React. Releases include a small subset.
             packed = data / "cooking_names.json"
             if packed.is_file():
@@ -54,7 +57,12 @@ class CookingText:
 
     def __call__(self, source: str, **values: object) -> str:
         template = self.words.get(source, source)
-        return template.format(**values) if values else template
+        if not values:
+            return template
+        try:
+            return template.format(**values)
+        except (KeyError, ValueError, IndexError):
+            return source.format(**values)
 
     def detail(self, source: str, fallback: str = "详见日志") -> str:
         """Keep dynamic details visible even if the agent has no matching translation."""

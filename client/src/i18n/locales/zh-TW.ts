@@ -3605,7 +3605,7 @@ export default {
     levelFilter: "解鎖等級",
     levelOther: "其他途徑",
     syncStation: "同步烹飪台",
-    syncStationDesktopOnly: "請在桌面用戶端同步灶台",
+    syncStationDesktopOnly: "請在桌面用戶端同步烹飪台",
     syncStationTooltip: "由智能體在遊戲烹飪台打開菜譜列表，逐個分類讀取每道菜的解鎖狀態和熟練度並寫入料理記錄。只查看和選中菜譜，不會做菜。掃描期間保持遊戲在前台。",
     syncStationRunning: "正在同步烹飪台…",
     syncStationDone: "烹飪台同步完成",
