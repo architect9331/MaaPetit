@@ -553,7 +553,7 @@ class InlandSegmenterModelParityTest(unittest.TestCase):
 
     def test_bundled_chop_tile_seg_loads_and_matches_ort_and_cv2_dnn(self) -> None:
         import cv2
-        from maapetit.agent import chop_tile_ai as chop_tile_ai_mod
+        from maapetit.agent.tree_chopping import tile_ai as chop_tile_ai_mod
         from maapetit.agent import coastal_ai as coastal_ai_mod
         from maapetit.agent import ort_ctypes as ort_mod
 
@@ -608,7 +608,7 @@ class InlandSegmenterModelParityTest(unittest.TestCase):
 
     def test_bundled_chop_viewgen_seg_loads_and_matches_ort_and_cv2_dnn(self) -> None:
         import cv2
-        from maapetit.agent import chop_viewgen_ai as viewgen_ai_mod
+        from maapetit.agent.tree_chopping import viewgen_ai as viewgen_ai_mod
         from maapetit.agent import coastal_ai as coastal_ai_mod
         from maapetit.agent import ort_ctypes as ort_mod
 

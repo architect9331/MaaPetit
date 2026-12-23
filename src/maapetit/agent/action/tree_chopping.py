@@ -54,7 +54,7 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.registration import agent_action
-from maapetit.agent.tree_chopping_vision import (
+from maapetit.agent.tree_chopping.vision import (
     CANOPY_OCCLUSION_MIN_RATIO,
     CARDINAL_DIRS,
     CardinalViewVisibility,
@@ -961,8 +961,15 @@ def _hold_chop(
         if not ok_rec:
             return ("no_stamina", eaten)
         if after_eat is not None and vision.axe_action_ready and not vision.is_axe_equipped(after_eat, runtime=runtime):
-            if not ensure_axe_equipped(runtime, adapter, vision, frame=after_eat):
-                return ("axe_lost", eaten)
+            # Eating can momentarily fade the bottom-right tool icon; wait briefly and re-verify before opening Tab.
+            runtime.sleep(0.25)
+            if runtime.stopped:
+                return ("stopped", eaten)
+            recheck_eat = runtime.capture()
+            check_frame = recheck_eat if recheck_eat is not None else after_eat
+            if not vision.is_axe_equipped(check_frame, runtime=runtime):
+                if not ensure_axe_equipped(runtime, adapter, vision, frame=check_frame):
+                    return ("axe_lost", eaten)
         _hold_binding_timed(adapter, face_key, reface_s)
         runtime.sleep(reface_wait_s)
         remaining = min(float(hold_s), remaining - held + SWING_S)
@@ -1029,7 +1036,7 @@ STAND_LATERAL_PX_PER_S: float = 300.0
 # approach step to read ~10 px short of the spur row.
 APPROACH_AIM_DY_PX: float = -10.0
 SIDE_READY_DY_PX: float = 24.0
-SIDE_READY_BEHIND_DY_PX: float = 70.0
+SIDE_READY_BEHIND_DY_PX: float = 85.0
 RAIL_CENTER_TOL_X: float = 10.0
 RAIL_OFF_ROAD_PX: float = 34.0  # Standing on the road reads |rail_dx| <= ~26 px; on a spur ~40-100 px.
 SIDE_APPROACH_DY_PX: float = 170.0
@@ -1066,7 +1073,8 @@ LATERAL_TRIM_MIN_S: float = 0.08
 GROUND_FORESHORTEN: float = 0.75
 CHOP_MEMORY_MATCH_PX: float = 55.0
 CHOP_MEMORY_ANCHOR_PX: float = 80.0
-CHOP_MEMORY_FORGET_DY: float = 195.0
+CHOP_MEMORY_FORGET_AHEAD_DY: float = -320.0
+CHOP_MEMORY_FORGET_DY: float = 600.0
 MEMORY_RAIL_SHIFT_MIN_PX: float = 12.0
 MEMORY_RAIL_SHIFT_MAX_PX: float = 150.0
 OFF_ROAD_MAX_RECOVERIES: int = 3
@@ -1113,7 +1121,7 @@ def _track_chop_memories(
             absorbed.add(best_idx)
         else:
             mem.pred_dy = expect_dy
-        if -220.0 <= mem.pred_dy <= CHOP_MEMORY_FORGET_DY:
+        if CHOP_MEMORY_FORGET_AHEAD_DY <= mem.pred_dy <= CHOP_MEMORY_FORGET_DY:
             kept.append(mem)
     memories[:] = kept
     return [tile for idx, tile in enumerate(tiles) if idx not in absorbed]
@@ -1162,7 +1170,7 @@ def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> No
         for _ in range(abs(k)):
             gx, gy = (gy, -gx) if k > 0 else (-gy, gx)
         pred_dy = gy * GROUND_FORESHORTEN
-        if abs(gx) <= 260.0 and -220.0 <= pred_dy <= CHOP_MEMORY_FORGET_DY:
+        if abs(gx) <= 260.0 and CHOP_MEMORY_FORGET_AHEAD_DY <= pred_dy <= CHOP_MEMORY_FORGET_DY:
             out.append(_ChopMemory(pred_dx=gx, pred_dy=pred_dy))
     memories[:] = out
 
@@ -1439,6 +1447,7 @@ def _execute_side_spur_chop_transaction(
     refresh_first: bool = False,
     facing_side: str | None = None,
     observe: RouteObserver | None = None,
+    line_observe: RouteObserver | None = None,
 ) -> tuple[str, int, float, float]:
     """Side-spur transaction ("进站挥斧"): align the row (`y`) -> step onto the task tile toward the trunk
     (`A`/`D`) -> chop + hold `F`. The caller walks back onto the road afterwards.
@@ -1451,6 +1460,7 @@ def _execute_side_spur_chop_transaction(
     """
     ox, oy = PLAYER_TILE_CENTER_XY
     obs = _route_observer(preset, calibration, observe)
+    line_obs = obs if line_observe is None else line_observe
     side = initial_tile.side
     tile = initial_tile
     curr = initial_frame
@@ -1519,7 +1529,7 @@ def _execute_side_spur_chop_transaction(
         if stepped is None:
             break
         curr = stepped
-        sv = obs(stepped)
+        sv = line_obs(stepped)
         stepped_off = None
         if sv.rail_x is None:
             break
@@ -1541,7 +1551,7 @@ def _execute_side_spur_chop_transaction(
         # Without a trusted on-tile reading (road lost, or found on the wrong side) there is nothing to compare.
         if stepped_off is None or stepped_off < SPUR_ON_TILE_MIN_PX:
             return False
-        sv = obs(frame)
+        sv = line_obs(frame)
         if sv.rail_x is None:
             return False  # Road not found: no evidence either way, keep chopping.
         off = (sv.rail_x - float(ox)) if side == "west" else (float(ox) - sv.rail_x)
@@ -1597,8 +1607,8 @@ def run_tree_chopping_loop(
 ) -> TreeChoppingResult:
     """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
 
-    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`; with
-    `line_walk="side"` sideways, every tree on the `tree_side` side: `tree_chopping_side`), `"tiles"` the colored
+    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`action/tree_chopping_line_route.py`; with
+    `line_walk="side"` sideways, every tree on the `tree_side` side: `action/tree_chopping_side.py`), `"tiles"` the colored
     road tiles (`tile_preset`).
 
     Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as
@@ -2505,7 +2515,7 @@ class TreeChoppingAction(CustomAction):
         chop_hold_s = _parse_chop_hold_s(params.get("chop_hold_s"))
         line_kwargs: dict[str, Any] = {}
         if route_style == ROUTE_STYLE_LINE:
-            from maapetit.agent.tree_chopping_line import parse_sun_hours
+            from maapetit.agent.tree_chopping.line import parse_sun_hours
 
             line_walk = "side" if str(params.get("line_walk") or "").strip().lower() == "side" else "forward"
             sunrise, sunset, sun_ok = parse_sun_hours(params.get("sunrise"), params.get("sunset"))

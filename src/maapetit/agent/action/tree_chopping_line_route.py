@@ -9,6 +9,7 @@ owning tree-chopping-specific state: side task-tile tracking, chopped-tile memor
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import math
 import time
 from dataclasses import dataclass
@@ -37,16 +38,20 @@ from maapetit.agent.network_recovery import (
     NetworkRecovered,
     NetworkStopped,
 )
-from maapetit.agent.tree_chopping_line import (
-    TASK_MIN_AREA_PX,
+from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
+    LineRouteView,
+    TASK_AI_TRUST_AREA_PX,
+    TASK_MIN_AREA_PX,
+    TASK_SIDE_DX,
     game_hour_now,
     observe_line_route,
+    observe_line_route as _default_observe_line_route,
     set_line_segmenter,
     set_tile_segmenter,
 )
-from maapetit.agent.tree_chopping_vision import (
+from maapetit.agent.tree_chopping.vision import (
     PLAYER_TILE_CENTER_XY,
     ForwardChopTile,
     TreeChoppingVision,
@@ -61,6 +66,17 @@ from .tree_chopping import TreeChoppingResult
 # west tile still read there; the east ones, seen twice on approach, were never chopped).
 SEEN_TILE_MIN_HITS: int = 2
 SEEN_TILE_MAX_MISSES: int = 3
+# Under dense tall canopies (e.g. dragon blood trees, issue #762), chop tiles stay hidden while approaching
+# or beside the feet (`dy <= SIDE_READY_BEHIND_DY_PX`), then pop into full view 1.5-3 tiles behind the feet
+# (`dy = +100..+255 px`) where the camera looks steeply back under the canopy rim.
+BEHIND_REVEAL_MAX_DY_PX: float = 260.0
+BEHIND_REVEAL_MIN_AREA_PX: int = TASK_MIN_AREA_PX
+BEHIND_REVEAL_MEMORY_GUARD_DY_PX: float = 85.0
+BEHIND_REVEAL_LINE_MARGIN_PX: float = 35.0
+BEHIND_REVEAL_TURN_MARGIN_PX: float = 20.0
+BEHIND_REVEAL_MAX_BACK_S: float = 1.50
+BEHIND_REVEAL_TWIN_ROW_TOL_PX: float = 45.0
+BEHIND_REVEAL_CLEAR_MARGIN_PX: float = 40.0
 
 __all__ = ["run_line_route", "_landmark_progress", "_track_corner"]
 
@@ -111,14 +127,19 @@ def _track_seen_tiles(
     seen[:] = kept
 
 
-def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[ForwardChopTile]:
+def _trusted_tiles(
+    fresh: list[ForwardChopTile],
+    seen: list[_SeenTile],
+    *,
+    trust_min_area_px: int = TASK_MIN_AREA_PX,
+) -> list[ForwardChopTile]:
     """Whole tiles, and pieces of one (a crown over it) only once seen on at least two frames.
 
     `_track_seen_tiles` has just re-anchored each track on the tile it matched, so a match is the same position.
     """
     out: list[ForwardChopTile] = []
     for t in fresh:
-        if t.area_px >= TASK_MIN_AREA_PX or any(
+        if t.area_px >= trust_min_area_px or any(
             s.side == t.side
             and s.misses == 0
             and s.hits >= SEEN_TILE_MIN_HITS
@@ -128,6 +149,41 @@ def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[
         ):
             out.append(t)
     return out
+
+
+def _rotate_seen_tiles(seen: list[_SeenTile], quarter_turns: int) -> None:
+    """Re-map tracked unchopped side tiles across a `k * 90 deg` corner turn so canopy-hidden tiles stay tracked."""
+    k = int(quarter_turns)
+    out: list[_SeenTile] = []
+    for s in seen:
+        gx = s.pred_dx
+        gy = s.pred_dy / tc.GROUND_FORESHORTEN
+        for _ in range(abs(k)):
+            gx, gy = (gy, -gx) if k > 0 else (-gy, gx)
+        pred_dy = gy * tc.GROUND_FORESHORTEN
+        if TASK_SIDE_DX[0] <= abs(gx) <= TASK_SIDE_DX[1] and -260.0 <= pred_dy <= tc.SIDE_READY_BEHIND_DY_PX:
+            side = "east" if gx > 0.0 else "west"
+            out.append(_SeenTile(side=side, pred_dx=gx, pred_dy=pred_dy, hits=s.hits, misses=s.misses))
+    seen[:] = out
+
+
+def _confirm_untrusted_ready_tile(
+    untrusted_ready: ForwardChopTile,
+    confirm_view: LineRouteView,
+    memories: list[tc._ChopMemory],
+) -> ForwardChopTile | None:
+    """Confirm a first-sight partial tile in place without re-running full `seen_tiles` tracking."""
+    match_px = tc.CHOP_MEMORY_MATCH_PX
+    cands = [
+        t
+        for t in confirm_view.side_tiles()
+        if t.side == untrusted_ready.side
+        and math.hypot(t.dx - untrusted_ready.dx, t.dy - untrusted_ready.dy) <= match_px
+        and not any(math.hypot(m.pred_dx - t.dx, m.pred_dy - t.dy) <= match_px for m in memories)
+    ]
+    if not cands:
+        return None
+    return min(cands, key=lambda t: math.hypot(t.dx - untrusted_ready.dx, t.dy - untrusted_ready.dy))
 
 
 def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
@@ -145,6 +201,218 @@ def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
     s = min(here, key=lambda t: abs(t.pred_dy))
     cx, cy = float(ox) + s.pred_dx, float(oy) + s.pred_dy
     return ForwardChopTile((cx, cy), s.pred_dx, s.pred_dy, s.side, 0, int(cx) - 50, int(cx) + 50)
+
+
+def _select_behind_revealed_tile(
+    fresh: list[ForwardChopTile],
+    memories: list[tc._ChopMemory],
+    *,
+    behind_px: float,
+    leg_pos_px: float,
+    cleared_up_to: dict[str, float] | None = None,
+) -> ForwardChopTile | None:
+    """Pick the closest whole, unchopped side tile revealed behind the feet under a dense canopy (`#762`)."""
+    cands: list[ForwardChopTile] = []
+    for t in fresh:
+        if t.side not in ("west", "east"):
+            continue
+        if t.area_px < BEHIND_REVEAL_MIN_AREA_PX:
+            continue
+        if not (tc.SIDE_READY_BEHIND_DY_PX < t.dy <= BEHIND_REVEAL_MAX_DY_PX):
+            continue
+        if behind_px < t.dy - BEHIND_REVEAL_LINE_MARGIN_PX:
+            continue
+        if leg_pos_px < t.dy + BEHIND_REVEAL_TURN_MARGIN_PX:
+            continue
+        if cleared_up_to is not None and (leg_pos_px - t.dy) <= cleared_up_to.get(t.side, -1e9):
+            continue
+        if any(
+            ((m.pred_dx < 0.0) if t.side == "west" else (m.pred_dx > 0.0))
+            and abs(m.pred_dy - t.dy) <= BEHIND_REVEAL_MEMORY_GUARD_DY_PX
+            for m in memories
+        ):
+            continue
+        cands.append(t)
+    if not cands:
+        return None
+    return min(cands, key=lambda t: (t.dy, abs(t.dx)))
+
+
+@dataclass(frozen=True)
+class _BehindBackupResult:
+    ready_tile: ForwardChopTile | None
+    frame: Frame
+    rail_x: float | None
+    facing_side: str | None
+    leg_pos_px: float
+    stopped: bool = False
+
+
+def _backup_to_behind_tile(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    nav: LineRouteNavigator,
+    frame: Frame,
+    view: LineRouteView,
+    behind_tile: ForwardChopTile,
+    fresh_tiles: list[ForwardChopTile],
+    memories: list[tc._ChopMemory],
+    seen_tiles: list[_SeenTile],
+    leg_pos_px: float,
+    behind_cleared: dict[str, float],
+    *,
+    observe: Callable[[Frame], LineRouteView],
+    observe_line_only: Callable[[Frame], LineRouteView],
+) -> _BehindBackupResult:
+    """Back up along the white line to chop a canopy-hidden tile revealed behind the feet (`#762`)."""
+    # Remember any whole opposite-side twin on the same row so chopping the first side
+    # immediately chains into the second even if it ducks back under the canopy at `dy ≈ 0`.
+    for twin in fresh_tiles:
+        if (
+            twin is behind_tile
+            or twin.side not in ("west", "east")
+            or twin.side == behind_tile.side
+            or twin.area_px < BEHIND_REVEAL_MIN_AREA_PX
+            or abs(twin.dy - behind_tile.dy) > BEHIND_REVEAL_TWIN_ROW_TOL_PX
+        ):
+            continue
+        if (leg_pos_px - twin.dy) <= behind_cleared.get(twin.side, -1e9):
+            continue
+        if any(
+            ((m.pred_dx < 0.0) if twin.side == "west" else (m.pred_dx > 0.0))
+            and abs(m.pred_dy - twin.dy) <= BEHIND_REVEAL_MEMORY_GUARD_DY_PX
+            for m in memories
+        ):
+            continue
+        existing = next(
+            (
+                s
+                for s in seen_tiles
+                if s.side == twin.side
+                and math.hypot(s.pred_dx - twin.dx, s.pred_dy - twin.dy) <= tc.CHOP_MEMORY_MATCH_PX
+            ),
+            None,
+        )
+        if existing is not None:
+            existing.pred_dx, existing.pred_dy = twin.dx, twin.dy
+            existing.hits = max(existing.hits, SEEN_TILE_MIN_HITS)
+            existing.misses = 0
+        else:
+            seen_tiles.append(_SeenTile(twin.side, twin.dx, twin.dy, hits=SEEN_TILE_MIN_HITS, misses=0))
+
+    walk_v = max(tc.WALK_SPEED_MIN_PX_S, float(nav.fwd_speed))
+    back_dur = max(
+        0.16,
+        min(
+            BEHIND_REVEAL_MAX_BACK_S,
+            tc.BACKWARD_TURN_S + max(0.0, behind_tile.dy - 6.0) / walk_v,
+        ),
+    )
+    expect_back_px = walk_v * max(0.0, back_dur - tc.BACKWARD_TURN_S)
+    behind_tile_leg_pos = leg_pos_px - behind_tile.dy
+    behind_cleared[behind_tile.side] = max(
+        behind_cleared[behind_tile.side],
+        behind_tile_leg_pos + BEHIND_REVEAL_CLEAR_MARGIN_PX,
+    )
+    runtime.log(
+        f"{'左' if behind_tile.side == 'west' else '右'}侧身后 {behind_tile.dy:+.0f}px "
+        "处从树冠下露出未砍任务点，沿白线短退补砍。",
+        detail=True,
+    )
+    tc._hold_binding_timed(adapter, "backward", back_dur)
+    if runtime.stopped:
+        return _BehindBackupResult(None, frame, view.rail_x, None, leg_pos_px, stopped=True)
+    runtime.sleep(0.08)
+    if runtime.stopped:
+        return _BehindBackupResult(None, frame, view.rail_x, None, leg_pos_px, stopped=True)
+    settled = tc._capture_settled_view(runtime, None, None, observe=observe)
+    nav.grid_steps += 1
+    nav.end_confirmed = False
+    nav.end_dy = None
+    nav.corner = None
+    nav.blind_probes = 0
+    nav.back_steps = 0
+    nav.walk_chain = 0
+    nav.lateral_facing = None
+    nav.speed_probe = None
+    if settled is None:
+        tc._shift_chop_memories(memories, 0.0, -expect_back_px)
+        tc._shift_chop_memories(seen_tiles, 0.0, -expect_back_px)
+        nav.since_turn_px = max(0.0, nav.since_turn_px - expect_back_px)
+        return _BehindBackupResult(None, frame, view.rail_x, None, float(leg_pos_px - expect_back_px))
+
+    settled_frame, settled_view = settled
+    ox, oy = PLAYER_TILE_CENTER_XY
+    expect_dy = behind_tile.dy - expect_back_px
+    live_cands = [
+        t
+        for t in settled_view.side_tiles()
+        if t.side == behind_tile.side and abs(t.dy - expect_dy) <= 65.0
+    ]
+    rail_shift_back = (
+        settled_view.rail_x - view.rail_x
+        if settled_view.rail_x is not None and view.rail_x is not None
+        else 0.0
+    )
+    if live_cands:
+        live_target = min(live_cands, key=lambda t: abs(t.dy - expect_dy))
+        actual_back_px = behind_tile.dy - live_target.dy
+        ready_tile = live_target
+    else:
+        actual_back_px = expect_back_px
+        est_dx = behind_tile.dx + rail_shift_back
+        est_cx, est_cy = float(ox) + est_dx, float(oy) + expect_dy
+        ready_tile = ForwardChopTile(
+            (est_cx, est_cy),
+            est_dx,
+            expect_dy,
+            behind_tile.side,
+            behind_tile.area_px,
+            int(est_cx) - 50,
+            int(est_cx) + 50,
+        )
+    tc._shift_chop_memories(memories, rail_shift_back, -actual_back_px)
+    tc._shift_chop_memories(seen_tiles, rail_shift_back, -actual_back_px)
+    nav.since_turn_px = max(0.0, nav.since_turn_px - actual_back_px)
+    next_leg_pos = float(leg_pos_px - actual_back_px)
+    nav.prev_rail_x = settled_view.rail_x
+    cur_frame = settled_frame
+    cur_rail_x = settled_view.rail_x
+    cur_facing: str | None = None
+    settled_line_px = int(getattr(settled_view, "line_px", 0))
+    if settled_view.rail_x is None and settled_line_px < 100:
+        return _BehindBackupResult(None, cur_frame, cur_rail_x, cur_facing, next_leg_pos)
+    if settled_view.rail_x is not None and abs(settled_view.rail_x - float(ox)) >= tc.RAIL_OFF_ROAD_PX:
+        re_rail, re_moved_side = tc._recenter_on_rail(
+            runtime,
+            adapter,
+            None,
+            None,
+            min_offset_px=tc.RAIL_OFF_ROAD_PX,
+            log_tag="退回补砍前",
+            observe=observe_line_only,
+        )
+        if re_rail is not None:
+            re_shift = re_rail - settled_view.rail_x
+            tc._shift_chop_memories(memories, re_shift)
+            tc._shift_chop_memories(seen_tiles, re_shift)
+            rx, ry = ready_tile.center_xy
+            ready_tile = ForwardChopTile(
+                (rx + re_shift, ry),
+                ready_tile.dx + re_shift,
+                ready_tile.dy,
+                ready_tile.side,
+                ready_tile.area_px,
+                ready_tile.x0 + int(round(re_shift)),
+                ready_tile.x1 + int(round(re_shift)),
+            )
+            nav.prev_rail_x = re_rail
+            cur_rail_x = re_rail
+            cur_facing = re_moved_side
+            re_frame = runtime.capture()
+            if re_frame is not None:
+                cur_frame = re_frame
+    return _BehindBackupResult(ready_tile, cur_frame, cur_rail_x, cur_facing, next_leg_pos)
 
 
 def run_line_route(
@@ -216,7 +484,7 @@ def run_line_route(
         if tile_segmenter is not None:
             ai_tile_seg = tile_segmenter
         else:
-            from maapetit.agent.chop_tile_ai import get_chop_tile_segmenter
+            from maapetit.agent.tree_chopping.tile_ai import get_chop_tile_segmenter
 
             ai_tile_seg = get_chop_tile_segmenter()
         if ai_tile_seg is None:
@@ -231,8 +499,19 @@ def run_line_route(
             observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
         return view
 
+    def _observe_line_only(frame: Frame):
+        t0 = time.perf_counter()
+        if observe_line_route is _default_observe_line_route:
+            view = observe_line_route(frame, include_tiles=False)
+        else:
+            view = observe_line_route(frame)
+        if len(observe_ms_samples) < 256:
+            observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
+        return view
+
     nav = LineRouteNavigator(
         observe=_observe,
+        observe_line_only=_observe_line_only,
         camera_move_fn=lambda *args, **kwargs: relative_camera(*args, **kwargs),
         clock_hour_fn=lambda: game_hour_now(),
         sunrise_h=sunrise_h,
@@ -301,6 +580,8 @@ def run_line_route(
 
         memories: list[tc._ChopMemory] = []
         seen_tiles: list[_SeenTile] = []
+        leg_pos_px = 0.0
+        behind_cleared: dict[str, float] = {"west": -1e9, "east": -1e9}
         loop_idx = 0
         tc._reset_trace_sequence()
         tree_cap = max(0, int(max_trees))
@@ -329,6 +610,8 @@ def run_line_route(
                     pass
                 case NetworkRecovered():
                     nav.reset_after_activity(runtime, adapter, align_camera=align_camera)
+                    leg_pos_px = 0.0
+                    behind_cleared = {"west": -1e9, "east": -1e9}
                     continue
                 case NetworkFatal() | NetworkStopped():
                     return TreeChoppingResult(False, trees_chopped, nav.grid_steps, food_eaten, "network_disconnected")
@@ -378,6 +661,7 @@ def run_line_route(
                     rail_followed = state.rail_shift
             fresh_tiles = tc._track_chop_memories(memories, list(view.tiles), state.progress_px)
             _track_seen_tiles(seen_tiles, fresh_tiles, state.progress_px, memories)
+            leg_pos_px = float(leg_pos_px + state.progress_px)
 
             loop_idx += 1
             tc._save_trace_step(loop_idx, frame)
@@ -424,9 +708,26 @@ def run_line_route(
                 continue
 
             # 2. Never-chopped task tile beside the current row: 进站.
-            # A piece of a tile seen once may be a sand-coloured scrap: it only slows the step onto its row.
-            ready_tile, _ = tc._select_ready_side_tile(_trusted_tiles(fresh_tiles, seen_tiles))
-            _, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            # With AI chop-tile segmentation, medium exposed corners (>= TASK_AI_TRUST_AREA_PX) are trusted in
+            # one frame; smaller corners (and CV pieces) are confirmed in place when first spotted at feet row
+            # instead of walking past and missing them forever.
+            trust_min_area = TASK_AI_TRUST_AREA_PX if ai_tile_seg is not None else TASK_MIN_AREA_PX
+            ready_tile, _ = tc._select_ready_side_tile(
+                _trusted_tiles(fresh_tiles, seen_tiles, trust_min_area_px=trust_min_area)
+            )
+            untrusted_ready, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            if ready_tile is None and untrusted_ready is not None and not runtime.stopped:
+                runtime.sleep(0.06)
+                if runtime.stopped:
+                    break
+                confirm_frame = runtime.capture()
+                if confirm_frame is not None:
+                    confirm_view = _observe(confirm_frame)
+                    confirmed = _confirm_untrusted_ready_tile(untrusted_ready, confirm_view, memories)
+                    if confirmed is not None:
+                        ready_tile = confirmed
+                        frame = confirm_frame
+                        view = confirm_view
             for s in seen_tiles:
                 if (
                     s.misses > 0
@@ -434,6 +735,9 @@ def run_line_route(
                     and (-tc.SIDE_APPROACH_DY_PX <= s.pred_dy < -tc.SIDE_READY_DY_PX)
                 ):
                     approach_dy = s.pred_dy if approach_dy is None else max(approach_dy, s.pred_dy)
+            backed_for_behind = False
+            pre_chop_rail_x = view.rail_x
+            pre_chop_facing = None if state.chain_before >= 1 else nav.lateral_facing
             if ready_tile is None:
                 ready_tile = _hidden_ready_tile(seen_tiles)
                 if ready_tile is not None:
@@ -442,6 +746,40 @@ def run_line_route(
                         "按之前看到的位置进站。",
                         detail=True,
                     )
+            if ready_tile is None and ai_tile_seg is not None and not runtime.stopped:
+                behind_tile = _select_behind_revealed_tile(
+                    fresh_tiles,
+                    memories,
+                    behind_px=view.behind_px,
+                    leg_pos_px=leg_pos_px,
+                    cleared_up_to=behind_cleared,
+                )
+                if behind_tile is not None:
+                    backup = _backup_to_behind_tile(
+                        runtime,
+                        adapter,
+                        nav,
+                        frame,
+                        view,
+                        behind_tile,
+                        fresh_tiles,
+                        memories,
+                        seen_tiles,
+                        leg_pos_px,
+                        behind_cleared,
+                        observe=_observe,
+                        observe_line_only=_observe_line_only,
+                    )
+                    leg_pos_px = backup.leg_pos_px
+                    if backup.stopped:
+                        break
+                    if backup.ready_tile is None:
+                        continue
+                    ready_tile = backup.ready_tile
+                    frame = backup.frame
+                    pre_chop_rail_x = backup.rail_x
+                    pre_chop_facing = backup.facing_side
+                    backed_for_behind = True
             if ready_tile is not None:
                 outcome, eaten_spur, chopped_dx, chopped_dy = tc._execute_side_spur_chop_transaction(
                     runtime,
@@ -460,9 +798,10 @@ def run_line_route(
                     chop_hold_s=chop_hold_s,
                     auto_eat=auto_eat,
                     walk_speed_px_s=nav.fwd_speed,
-                    refresh_first=state.chain_before >= 1,
-                    facing_side=None if state.chain_before >= 1 else nav.lateral_facing,
+                    refresh_first=False if backed_for_behind else state.chain_before >= 1,
+                    facing_side=pre_chop_facing,
                     observe=_observe,
+                    line_observe=_observe_line_only,
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
@@ -481,10 +820,12 @@ def run_line_route(
                     None,
                     first_turn_s=tc.REVERSE_TURN_S,
                     log_tag="砍树后",
-                    observe=_observe,
+                    observe=_observe_line_only,
                 )
                 nav.lateral_facing = moved_side
-                rail_shift = final_rail - view.rail_x if final_rail is not None and view.rail_x is not None else 0.0
+                rail_shift = (
+                    final_rail - pre_chop_rail_x if final_rail is not None and pre_chop_rail_x is not None else 0.0
+                )
                 live_tile = tc._locate_chopped_tile(
                     runtime, None, None, chopped_dx + rail_shift, chopped_dy, observe=_observe
                 )
@@ -506,6 +847,12 @@ def run_line_route(
                 ]
                 if nav.end_dy is not None:
                     nav.end_dy = float(nav.end_dy + shift_dy)
+                leg_pos_px = float(leg_pos_px + shift_dy)
+                if ready_tile.side in behind_cleared:
+                    behind_cleared[ready_tile.side] = max(
+                        behind_cleared[ready_tile.side],
+                        (leg_pos_px - last.pred_dy) + BEHIND_REVEAL_CLEAR_MARGIN_PX,
+                    )
                 nav.prev_rail_x = final_rail
                 nav.grid_steps += 1
                 side_zh = "左侧 A" if ready_tile.side == "west" else "右侧 D"
@@ -535,10 +882,14 @@ def run_line_route(
             if adv.kind == "jog":
                 tc._shift_chop_memories(memories, adv.lateral_shift_px)
                 tc._shift_chop_memories(seen_tiles, adv.lateral_shift_px)
+                leg_pos_px = 0.0
+                behind_cleared = {"west": -1e9, "east": -1e9}
                 continue
             if adv.kind in ("turned_corner", "peek_turned"):
                 tc._rotate_chop_memories(memories, adv.quarter_turns)
-                seen_tiles.clear()
+                _rotate_seen_tiles(seen_tiles, adv.quarter_turns)
+                leg_pos_px = 0.0
+                behind_cleared = {"west": -1e9, "east": -1e9}
                 continue
             if adv.kind == "corner_needs_camera":
                 runtime.log("白线在此转弯，但未开启自动转镜头，自动砍树停止。")

@@ -52,16 +52,16 @@ from maapetit.agent.orchard import (
     Tree,
     bottom_nameplate_hint,
 )
-from maapetit.agent.orchard_camera import SceneTrack, look_while_walking, visible_score
-from maapetit.agent.orchard_harvest import (
+from maapetit.agent.orchard.camera import SceneTrack, look_while_walking, visible_score
+from maapetit.agent.orchard.harvest import (
     Attempt,
     HarvestLog,
     Receipts,
     read_receipt,
     wood_names,
 )
-from maapetit.agent.orchard_ledger import Ledger, orchard_dir
-from maapetit.agent.orchard_map import (
+from maapetit.agent.orchard.ledger import Ledger, orchard_dir
+from maapetit.agent.orchard.map import (
     Atlas,
     NoStand,
     RouteBlocked,
@@ -70,11 +70,11 @@ from maapetit.agent.orchard_map import (
     terrain,
     version,
 )
-from maapetit.agent.orchard_navigation import Approach, Route, Travel
+from maapetit.agent.orchard.navigation import Approach, Route, Travel
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import FocusLost, TaskStopped, active_session
 from maapetit.agent.telemetry import record_task_metrics
-from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
+from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping_controls as controls
 

@@ -113,6 +113,41 @@ class JapaneseRecipeRegressionTests(unittest.TestCase):
         self.assertFalse(ready(3, slots, quantity_plus=(1, 2)))
         self.assertFalse(ready(3, slots, picker=False))
 
+    @patch("maapetit.agent.action.recipe_explore.tray_remove_point", side_effect=lambda _f, center, _s: center)
+    def test_bare_context_checks_japanese_identity_start_quantity_and_quality(self, badge):
+        from maapetit.agent.action.recipe_explore import _JapaneseExploreVision
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = Mock(stopped=False, frame_viewport=None)
+        session = _ExploreSession(rt, {}, Mock())
+        session.vision = Mock(spec=_JapaneseExploreVision)
+        session.vision._label.return_value = object()
+        session.vision.detect_quantity_plus_button.return_value = None
+        name = "恬恬米果酿"
+        session.header_details = Mock(return_value=(name, recipe_key("料理探求")))
+        button = SimpleNamespace(enabled=True, kind="start")
+        slots = [IngredientSlotInspection((1204, y), "blue") for y in (278, 372)]
+        report = SimpleNamespace(allowed=True, slots=slots)
+        def context(lines=(), planned=2):
+            return session.bare_portion_context(frame, button, report, name, planned, lines)
+        self.assertEqual(context(), "ja")
+        self.assertIsNone(context(["y"]))
+        self.assertIsNone(context(planned=3))
+        session.vision._label.return_value = None
+        self.assertIsNone(context())
+        session.vision._label.return_value = object()
+        session.vision.detect_quantity_plus_button.return_value = object()
+        self.assertIsNone(context())
+        session.vision.detect_quantity_plus_button.return_value = None
+        report.slots = [slots[0], IngredientSlotInspection((1204, 372), "purple")]
+        self.assertIsNone(context())
+        report.slots = slots
+        session.header_details.return_value = ("其他菜", recipe_key("料理探求"))
+        self.assertIsNone(context())
+        session.header_details.return_value = (name, "")
+        self.assertIsNone(context())
+        session.header_details.return_value = (name, recipe_key("探索菜肴"))
+        self.assertEqual(context(), "zh")
+
 
 class RecipeHintTests(unittest.TestCase):
     def test_batch_summary_visible_for_five_seconds_and_interruptible(self):
@@ -264,6 +299,99 @@ class RecipeHintTests(unittest.TestCase):
         btn.enabled = True
         badge.side_effect = lambda _, center: None if center[1] == 372 else center
         self.assertFalse(check([]))
+
+    @staticmethod
+    def cook_screen():
+        """The bottom right of the cooking screen with 开始烹饪 alone: (frame, button)."""
+        import numpy as np
+        frame = np.full((720, 1280, 3), (70, 90, 80), np.uint8)
+        frame[640:690, 1040:1220] = (60, 200, 250)
+        return frame, SimpleNamespace(kind="start", enabled=True, box=(1040, 640, 180, 50), click_point=(1130, 665))
+
+    def test_each_batch_control_is_seen(self):
+        from maapetit.agent.action.recipe_explore import batch_controls_shown
+        frame, button = self.cook_screen()
+        vision = Mock()
+        vision.detect_quantity_plus_button.return_value = None
+        self.assertFalse(batch_controls_shown(frame, vision, button))
+        for name, (y0, y1, x0, x1), color in (("bubble", (585, 630, 1080, 1183), (235, 245, 245)),
+                                              ("bar", (658, 672, 770, 960), (60, 200, 250)),
+                                              ("minus", (645, 685, 732, 772), (240, 245, 245))):
+            shown = frame.copy()
+            shown[y0:y1, x0:x1] = color
+            with self.subTest(control=name):
+                self.assertTrue(batch_controls_shown(shown, vision, button))
+        vision.detect_quantity_plus_button.return_value = object()
+        self.assertTrue(batch_controls_shown(frame, vision, button))
+
+    def reread(self, *readings, controls=False, buttons=None, inspect=None, free=None, bare_context=None):
+        """What ``checked_portions`` ends with when each picture's count reads as given: the lines, or None
+        when it refuses. ``controls``: whether each picture shows a batch control."""
+        frame, button = self.cook_screen()
+        session = _ExploreSession.__new__(_ExploreSession)
+        session.rt, session.free_target = Mock(stopped=False, frame_viewport=None), free
+        session.vision = Mock()
+        session.vision.detect_cook_button.side_effect = buttons or (lambda _: button)
+        shown = {"side_effect": controls} if isinstance(controls, list) else {"return_value": controls}
+        with patch.object(session, "portions", side_effect=[list(lines) for lines in readings]) as self.portions, \
+                patch("maapetit.agent.action.recipe_explore.batch_controls_shown", **shown):
+            checked = session.checked_portions(frame.copy, inspect or (lambda _: (button, object())), bare_context=bare_context)
+        return None if checked is None else checked[2]
+
+    def test_a_dish_without_batch_control_makes_one(self):
+        self.assertEqual(self.reread([""], [""]), ["可烹饪1份"])
+        self.assertEqual(self.portions.call_count, 2)  # no picture is read twice
+        self.assertEqual(self.reread(["y"], [""]), ["可烹饪1份"])  # noise where nothing is written
+        self.assertEqual(self.reread([""], ["可烹饪1份"]), ["可烹饪1份"])  # the bubble opened late
+        self.assertEqual(self.reread(["可烹"], ["可烹饪1份"]), ["可烹饪1份"])
+
+    def test_bare_context_must_be_verified_on_two_consecutive_frames(self):
+        verified = Mock(side_effect=["ja", "ja"])
+        self.assertEqual(self.reread([""], [""], bare_context=verified), ["可烹饪1份"])
+        self.assertEqual(verified.call_count, 2)
+        self.assertIsNot(verified.call_args_list[0].args[0], verified.call_args_list[1].args[0])
+        for contexts in ([None] * 4, ["ja", None, "ja", None], ["ja", "zh", "ja", "zh"]):
+            with self.subTest(contexts=contexts):
+                self.assertFalse(single_portion(self.reread(
+                    *[[""]] * 5, bare_context=Mock(side_effect=contexts))))
+        self.assertEqual(self.reread([""], [""], [""], bare_context=Mock(
+            side_effect=["ja", "zh", "zh"])), ["可烹饪1份"])
+
+    def test_batch_control_seen_once_blocks_even_verified_bare_context(self):
+        verified = Mock(return_value="ja")
+        self.assertFalse(single_portion(self.reread(
+            *[[""]] * 5, controls=[True, False, False, False], bare_context=verified)))
+        verified.assert_not_called()
+
+    def test_an_unread_batch_control_is_never_taken_for_one(self):
+        self.assertFalse(single_portion(self.reread(*[[""]] * 5, controls=True)))
+        for text in ("可烹饪5份", "可烹", "5"):
+            with self.subTest(text=text):
+                self.assertFalse(single_portion(self.reread(*[[text]] * 5)))
+        self.assertFalse(single_portion(self.reread([""], ["可烹饪2份"], [""], ["可烹饪2份"], [""])))
+        self.assertFalse(single_portion(self.reread([""], buttons=[None])))  # the button went away
+
+    def test_a_count_seen_once_rules_out_a_dish_without_one(self):
+        # What followed was blank, but the dish does have a count: 5 portions, or one not read.
+        self.assertEqual(self.reread(["可烹饪5份"], [""], [""]), ["可烹饪5份"])
+        self.assertEqual(self.portions.call_count, 1)  # another count is an answer: no more waiting
+        self.assertFalse(single_portion(self.reread(["5"], [""], [""], [""], [""])))
+        self.assertFalse(single_portion(self.reread([""], ["可烹"], [""], [""], [""])))
+        self.assertFalse(single_portion(self.reread(*[[""]] * 5, controls=[True, False, False, False])))
+        self.assertTrue(single_portion(self.reread(*[[""]] * 4, ["可烹饪1份"], controls=[True, False, False, False])))
+
+    def test_after_the_wait_the_tray_and_the_appliance_are_checked_again(self):
+        ready = (self.cook_screen()[1], "slots")
+        for readings in ([[""], [""]], [[""], ["可烹饪1份"]]):
+            seen = Mock(side_effect=[ready, None])
+            self.assertIsNone(self.reread(*readings, inspect=seen))
+            self.assertEqual(seen.call_count, 2)
+            self.assertIsNot(seen.call_args_list[0].args[0], seen.call_args_list[1].args[0])
+        seen = Mock(return_value=ready)
+        self.assertEqual(self.reread(["可烹饪1份"], inspect=seen), ["可烹饪1份"])
+        seen.assert_called_once()  # nothing was waited for
+        self.assertIsNone(self.reread(inspect=lambda _: None))
+        self.assertEqual(self.reread([""], free="草莓挞"), [""])  # free cooking counts its slots instead
 
     def test_portion_requires_positive_unambiguous_evidence(self):
         self.assertTrue(single_portion(["可烹饪1份"]))

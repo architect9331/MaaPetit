@@ -34,7 +34,7 @@ from maapetit.agent.navigation.line_contour import (
 from maapetit.agent.navigation.line_route import light_zh
 from maapetit.agent.navigation.water_edge import WATER_EDGE_STANDOFF_PX
 from maapetit.agent.time_budget import timed
-from maapetit.agent.tree_chopping_line import (
+from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
     LineLight,
@@ -42,7 +42,7 @@ from maapetit.agent.tree_chopping_line import (
     line_light,
     set_line_light,
 )
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
 from .settings import (
     PATROL_TICK_S,
     STEP_UNIT_S,
