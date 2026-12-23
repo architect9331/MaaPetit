@@ -22,6 +22,7 @@ from maapetit.agent.tree_chopping_low_angle import (
     LowAngleChopTile,
     analyze_low_angle_masks,
     backward_camera_turn_sign,
+    classify_low_angle_route_end,
     observe_low_angle_route,
 )
 from maapetit.agent.action.tree_chopping_low_angle import (
@@ -128,6 +129,126 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         self.assertFalse(view.bottom_continues)
         self.assertIsNone(view.branch_side)
         self.assertTrue(view.dead_end_likely)
+
+    def test_original_frame_distinguishes_occluded_road_and_visible_endpoint(self) -> None:
+        wl, soil, chop = _blank_masks()
+        wl[585:640, 630:650] = 255
+        soil[580:655, 590:690] = 255
+        view = analyze_low_angle_masks(wl, soil, chop)
+        self.assertTrue(view.dead_end_likely)
+
+        for terrain in ((45, 150, 55), (200, 210, 215)):
+            with self.subTest(terrain=terrain):
+                frame = np.full((720, 1280, 3), terrain, dtype=np.uint8)
+                frame[580:655, 590:690] = (45, 80, 130)
+                frame[585:640, 630:650] = (215, 215, 215)
+                self.assertEqual(classify_low_angle_route_end(frame, view), "clear_end")
+
+        # Two dropped objects obscure the model's bottom band but an aligned
+        # white stripe between brown shoulders remains visible below them.
+        frame[655:720, 590:690] = (45, 80, 130)
+        frame[640:700, 610:680] = (40, 50, 140)
+        frame[700:720, 630:650] = (215, 215, 215)
+        self.assertEqual(classify_low_angle_route_end(frame, view), "continuation")
+        frame[640:720, 550:730] = (30, 20, 20)
+        self.assertEqual(classify_low_angle_route_end(frame, view), "uncertain")
+
+    def test_route_end_probe_recovers_and_has_bounded_failure(self) -> None:
+        from maapetit.agent.action import tree_chopping_low_angle as mod
+        from maapetit.agent.network_recovery import NetworkOk
+
+        wl, soil, chop = _blank_masks()
+        wl[585:640, 630:650] = 255
+        soil[580:655, 590:690] = 255
+
+        def result(line, ground):
+            return ViewGenSegResult(
+                white_line_mask=line, soil_mask=ground, chop_tile_mask=chop,
+                water_mask=np.zeros_like(wl), white_line_px=int(np.count_nonzero(line)),
+                soil_px=int(np.count_nonzero(ground)), chop_tile_px=0, water_px=0,
+            )
+
+        end_seg = result(wl, soil)
+        through_wl, through_soil = wl.copy(), soil.copy()
+        through_wl[585:720, 630:650] = 255
+        through_soil[580:720, 590:690] = 255
+        through_seg = result(through_wl, through_soil)
+        lost_seg = result(chop, chop)
+
+        end = np.full((720, 1280, 3), (45, 150, 55), dtype=np.uint8)
+        end[580:655, 590:690] = (45, 80, 130)
+        end[585:640, 630:650] = (215, 215, 215)
+        through = end.copy()
+        through[580:720, 590:690] = (45, 80, 130)
+        through[585:720, 630:650] = (215, 215, 215)
+        blocked = through.copy()
+        blocked[640:700, 610:680] = (40, 50, 140)
+        ambiguous = end.copy()
+        ambiguous[640:720, 550:730] = (30, 20, 20)
+        lost = np.zeros_like(end)
+        observations = {id(through): through_seg, id(end): end_seg, id(blocked): end_seg,
+                        id(ambiguous): end_seg, id(lost): lost_seg}
+
+        class Segmenter:
+            ready = True
+            def segment(self, frame, *, low_angle_roi=True):
+                return observations[id(frame)]
+
+        class Runtime:
+            stopped = False
+            controller = object()
+            capture_horizontal_scale = 1.0
+            def __init__(self, frames):
+                self.frames = iter([through, through, *frames])
+                self.current = through
+                self.logs = []
+            def capture(self):
+                self.current = next(self.frames, self.current)
+                return self.current
+            def sleep(self, seconds):
+                pass
+            def log(self, message, **kwargs):
+                self.logs.append(message)
+
+        class NetGuard:
+            def check_and_recover(self, runtime, frame, **kwargs):
+                return NetworkOk(frame)
+
+        for frames, reason, expected_probes in (
+            ([blocked, through, end, end], "route_end", 1),
+            ([end, end], "route_end", 0),
+            ([ambiguous] * 5, "route_end_unconfirmed", 3),
+            ([blocked, lost, lost, through, end, end], "route_end", 3),
+            ([blocked] + [lost] * 5, "route_end_unconfirmed", 3),
+        ):
+            with self.subTest(reason=reason, expected_probes=expected_probes):
+                runtime = Runtime(frames)
+                adapter, sampler = Mock(), Mock()
+                taps = []
+                with (
+                    patch.object(mod, "ensure_axe_equipped", return_value=True),
+                    patch.object(mod, "_ensure_walk_mode"),
+                    patch.object(mod, "_ensure_stamina", side_effect=lambda r, a, v, fv, frame, **kw: (True, 0, frame)),
+                    patch.object(mod, "_hold_binding_timed",
+                                 side_effect=lambda a, key, duration: taps.append((key, duration))),
+                    patch.object(mod, "_trim_backward_yaw", return_value=0),
+                    patch.object(mod, "_recenter_on_rail", return_value=0),
+                    patch.object(mod.tc, "_save_trace_snapshot"),
+                ):
+                    res = mod.run_low_angle_backward_route(
+                        runtime, adapter, object(), pitch_u=0.0,
+                        food_vision=object(), pickup_detector=object(),
+                        reconnect_guard=NetGuard(), segmenter=Segmenter(), sample_collector=sampler,
+                    )
+                self.assertEqual(res.stop_reason, reason)
+                self.assertEqual(res.succeeded, reason == "route_end")
+                self.assertEqual(taps.count(("backward", 0.16)), expected_probes)
+                if expected_probes == 0:
+                    self.assertEqual(taps, [("backward", 0.12)])
+                if reason == "route_end_unconfirmed":
+                    self.assertEqual(len(taps), 4)  # startup nudge + at most three probe inputs
+                elif expected_probes:
+                    self.assertTrue(any("重新识别到白线" in message for message in runtime.logs))
 
     def test_observe_enables_low_angle_roi(self) -> None:
         wl, soil, chop = _blank_masks()
@@ -401,7 +522,10 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             capture_horizontal_scale = 1.0
 
             def capture(self) -> np.ndarray:
-                return np.zeros((720, 1280, 3), dtype=np.uint8)
+                frame = np.full((720, 1280, 3), (45, 150, 55), dtype=np.uint8)
+                frame[580:655, 590:690] = (45, 80, 130)
+                frame[585:640, 630:650] = (215, 215, 215)
+                return frame
 
             def sleep(self, _s: float) -> None:
                 pass

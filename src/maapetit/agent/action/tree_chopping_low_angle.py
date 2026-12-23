@@ -47,6 +47,7 @@ from maapetit.agent.tree_chopping_low_angle import (
     LowAngleRouteView,
     ViewGenSegmenterProtocol,
     backward_camera_turn_sign,
+    classify_low_angle_route_end,
     observe_low_angle_route,
 )
 from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
@@ -108,6 +109,9 @@ _MEM_SAME_ROW_ABSORB_DY_PX: float = 44.0
 _MEM_FORGET_Y: float = 420.0
 _STEP_BACKWARD_PROGRESS_PX: float = 62.0  # Approximate upward pixel shift per `walk_step_s` of `S`
 _MAX_CONSECUTIVE_LOST_FRAMES: int = 4
+_MAX_END_PROBES: int = 3
+_END_PROBE_STEP_S: float = 0.16
+_END_PROBE_MAX_YAW_DEG: float = 15.0
 _PICKUP_POST_CHOP_WAIT_S: float = 0.25
 
 
@@ -743,6 +747,7 @@ def run_low_angle_backward_route(
 
         lost_streak = 0
         dead_end_streak = 0
+        end_probe_count = 0
         yaw_trim_streak = 0
         last_yaw_sign = 0
         recenter_streak = 0
@@ -772,6 +777,8 @@ def run_low_angle_backward_route(
                 )
                 memories.clear()
                 pending_step_back = False
+                dead_end_streak = 0
+                end_probe_count = 0
                 continue
 
             if (
@@ -801,9 +808,20 @@ def run_low_angle_backward_route(
 
             view = _observe(frame)
             if view is None or not view.has_line:
+                dead_end_streak = 0
                 lost_streak += 1
                 max_lost_streak = max(max_lost_streak, lost_streak)
-                if lost_streak <= 2:
+                if 0 < end_probe_count < _MAX_END_PROBES:
+                    end_probe_count += 1
+                    runtime.log(f"探路中白线仍被遮挡，沿已确认方向继续短步探路（{end_probe_count}/{_MAX_END_PROBES}）。")
+                    step_dur = min(_END_PROBE_STEP_S, max(0.12, float(walk_step_s)))
+                    _hold_binding_timed(adapter, "backward", step_dur)
+                    grid_steps += 1
+                    pending_step_back = True
+                    pending_shift_px += _STEP_BACKWARD_PROGRESS_PX * (step_dur / max(0.12, float(walk_step_s)))
+                    runtime.sleep(0.14)
+                    continue
+                if lost_streak <= 2 and end_probe_count == 0:
                     runtime.log(f"脚下白线暂时被前景遮挡（第 {lost_streak} 次），小步倒走越过遮挡。", detail=True)
                     _hold_binding_timed(adapter, "backward", max(0.14, float(walk_step_s)))
                     grid_steps += 1
@@ -812,25 +830,36 @@ def run_low_angle_backward_route(
                     runtime.sleep(0.10)
                     continue
                 if lost_streak >= _MAX_CONSECUTIVE_LOST_FRAMES:
-                    tc._save_trace_snapshot("99_lowangle_lost", frame)
+                    reason = "route_end_unconfirmed" if end_probe_count else "line_lost"
+                    trace_name = "99_lowangle_end_unconfirmed" if end_probe_count else "99_lowangle_lost"
+                    tc._save_trace_snapshot(trace_name, frame)
                     sampler.submit(
                         frame,
                         "tree_line_lost",
                         meta={
                             **base_meta,
                             "frame_kind": "low_angle_patrol",
-                            "reason": "line_lost",
+                            "reason": reason,
+                            "end_probe_count": end_probe_count,
                             "grid_steps": grid_steps,
                             "trees_chopped": trees_chopped,
                         },
                         priority=True,
                     )
-                    runtime.log(f"连续 {lost_streak} 帧未在脚下 ROI 检测到白线，低俯角倒走砍树安全停止（共完成 {trees_chopped} 处）。")
-                    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "line_lost")
+                    if end_probe_count:
+                        runtime.log(f"疑似路线终点探路后仍未检测到白线，无法确认路线结束，自动砍树安全停止（共完成 {trees_chopped} 处）。")
+                    else:
+                        runtime.log(f"连续 {lost_streak} 帧未在脚下 ROI 检测到白线，低俯角倒走砍树安全停止（共完成 {trees_chopped} 处）。")
+                    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, reason)
                 runtime.sleep(0.12)
                 continue
 
             lost_streak = 0
+            if view.bottom_continues:
+                if end_probe_count:
+                    runtime.log("探路后重新识别到白线延伸，继续低俯角倒走。")
+                dead_end_streak = 0
+                end_probe_count = 0
             sampler.maybe_capture_lighting_shift(frame)
 
             if pickup_on_move and pending_step_back and not eaten_now:
@@ -867,6 +896,7 @@ def run_low_angle_backward_route(
             # 1. Check ready-to-chop side tiles strictly on the feet row (`y in [580, 614]`).
             ready_tile, approach_tile = _pick_ready_and_approach_tile(fresh_tiles)
             if ready_tile is not None:
+                dead_end_streak = 0
                 side_zh = "左侧 A" if ready_tile.side == "left" else "右侧 D"
                 runtime.log(
                     f"低俯角命中{side_zh}砍树点（dx={ready_tile.dx:+.0f}, cy={ready_tile.center_xy[1]:.0f}），进站砍树。",
@@ -920,6 +950,7 @@ def run_low_angle_backward_route(
                 trees_chopped += 1
                 report_tree_count(trees_chopped)
                 last_tree_step = grid_steps
+                end_probe_count = 0
                 runtime.log(f"已完成第 {trees_chopped} 处砍树点（低俯角{side_zh} 进站长按砍树）。")
                 if tree_cap > 0 and trees_chopped >= tree_cap:
                     runtime.log(f"已达到设定砍树上限（{trees_chopped} 处），自动砍树完成。")
@@ -947,6 +978,7 @@ def run_low_angle_backward_route(
                 corners_turned += 1
                 memories.clear()
                 dead_end_streak = 0
+                end_probe_count = 0
                 yaw_trim_streak = 0
                 last_yaw_sign = 0
                 recenter_streak = 0
@@ -959,13 +991,55 @@ def run_low_angle_backward_route(
                         _recenter_on_rail(runtime, adapter, v_post)
                 continue
 
-            # 3. Confirm route dead-end across 2 consecutive frames.
-            if view.dead_end_likely:
-                dead_end_streak += 1
-                if dead_end_streak >= 2:
-                    tc._save_trace_snapshot("03_lowangle_end", frame)
-                    runtime.log(f"已倒走至白线路线终点，自动砍树完成（共完成 {trees_chopped} 处砍树点）。")
-                    return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "route_end")
+            # 3. Confirm apparent endpoints using visible terrain or bounded probing.
+            if view.dead_end_likely or (end_probe_count > 0 and not view.bottom_continues):
+                evidence = classify_low_angle_route_end(frame, view)
+                if evidence == "clear_end":
+                    dead_end_streak += 1
+                    if dead_end_streak >= 2:
+                        tc._save_trace_snapshot("03_lowangle_end", frame)
+                        runtime.log(f"已倒走至白线路线终点，自动砍树完成（共完成 {trees_chopped} 处砍树点）。")
+                        return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "route_end")
+                    runtime.sleep(0.14)
+                    continue
+
+                dead_end_streak = 0
+                safely_aligned = (
+                    view.rail_x is not None
+                    and abs(view.rail_x - LOWANGLE_FEET_X) <= _OFF_ROAD_RECENTER_PX
+                    and abs(view.rail_angle_deg) <= _END_PROBE_MAX_YAW_DEG
+                )
+                if end_probe_count >= _MAX_END_PROBES or not safely_aligned:
+                    tc._save_trace_snapshot("99_lowangle_end_unconfirmed", frame)
+                    sampler.submit(
+                        frame,
+                        "tree_line_lost",
+                        meta={
+                            **base_meta,
+                            "frame_kind": "low_angle_patrol",
+                            "reason": "route_end_unconfirmed",
+                            "end_probe_count": end_probe_count,
+                            "end_evidence": evidence,
+                            "grid_steps": grid_steps,
+                            "trees_chopped": trees_chopped,
+                        },
+                        priority=True,
+                    )
+                    runtime.log(f"无法确认白线路线终点（探路 {end_probe_count} 次），自动砍树安全停止（共完成 {trees_chopped} 处），请检查白线遮挡。")
+                    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "route_end_unconfirmed")
+
+                end_probe_count += 1
+                if evidence == "continuation":
+                    runtime.log(f"疑似终点的原图仍可见白线，正在小步倒走越过遮挡（{end_probe_count}/{_MAX_END_PROBES}）。")
+                else:
+                    runtime.log(f"疑似终点但无法确认路面，小步倒走探路（{end_probe_count}/{_MAX_END_PROBES}）。")
+                step_dur = min(_END_PROBE_STEP_S, max(0.12, float(walk_step_s)))
+                _hold_binding_timed(adapter, "backward", step_dur)
+                grid_steps += 1
+                pending_step_back = True
+                pending_shift_px = _STEP_BACKWARD_PROGRESS_PX * (step_dur / max(0.12, float(walk_step_s)))
+                recenter_streak = 0
+                last_recenter_sign = 0
                 runtime.sleep(0.14)
                 continue
             dead_end_streak = 0
