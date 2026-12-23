@@ -16,8 +16,6 @@ export function InteractionCard() {
     setShowOptionPreview,
     confirmBeforeDelete,
     setConfirmBeforeDelete,
-    interfaceMotionEnabled,
-    setInterfaceMotionEnabled,
     setRightPanelWidth,
     setRightPanelCollapsed,
     setAddTaskPanelHeight,
@@ -27,8 +25,6 @@ export function InteractionCard() {
       setShowOptionPreview: state.setShowOptionPreview,
       confirmBeforeDelete: state.confirmBeforeDelete,
       setConfirmBeforeDelete: state.setConfirmBeforeDelete,
-      interfaceMotionEnabled: state.interfaceMotionEnabled,
-      setInterfaceMotionEnabled: state.setInterfaceMotionEnabled,
       setRightPanelWidth: state.setRightPanelWidth,
       setRightPanelCollapsed: state.setRightPanelCollapsed,
       setAddTaskPanelHeight: state.setAddTaskPanelHeight,
@@ -57,25 +53,9 @@ export function InteractionCard() {
     }
   }, [setRightPanelWidth, setRightPanelCollapsed, setAddTaskPanelHeight]);
 
-  if (!show('settings.interfaceMotionEnabled', 'settings.showOptionPreview', 'settings.confirmBeforeDelete', 'settings.resetWindowLayout')) return null;
+  if (!show('settings.showOptionPreview', 'settings.confirmBeforeDelete', 'settings.resetWindowLayout')) return null;
   return (
     <div className="mp-card">
-      <div hidden={!show('settings.interfaceMotionEnabled')} className="mp-set-row">
-        <div className="mp-set-row-left">
-          <div className="mp-set-row-label">
-            <span>{t('settings.interfaceMotionEnabled')}</span>
-            <HelpTip alwaysVisible content={t('settings.interfaceMotionEnabledHint')} />
-          </div>
-        </div>
-        <div className="mp-set-row-right">
-          <SwitchButton
-            value={interfaceMotionEnabled}
-            onChange={setInterfaceMotionEnabled}
-            ariaLabel={t('settings.interfaceMotionEnabled')}
-          />
-        </div>
-      </div>
-
       <div hidden={!show('settings.showOptionPreview')} className="mp-set-row">
         <div className="mp-set-row-left">
           <div className="mp-set-row-label">

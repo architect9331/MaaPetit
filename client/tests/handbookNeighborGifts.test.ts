@@ -6,8 +6,10 @@ import i18n, { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/FlowerBreedingChart', () => ({ FlowerBreedingChart: () => null }));
 // The real dropdown portals its menu, which the test DOM does not support: options become buttons.
-vi.mock('@/components/ui/SelectDropdown', () => ({
+vi.mock('@/components/ui/SelectDropdown', async original => ({
+  ...await original<typeof import('@/components/ui/SelectDropdown')>(),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement(
       'div',
@@ -25,6 +27,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { FLOWER_FAMILIES, getFamilyColorTiers } from '@/utils/flowerHybrid';
+import { defaultFlowerPlan, FLOWER_PLAN_KEY } from '@/utils/flowerPlan';
 import { creatures, type Creature } from '@/utils/handbookCreatures';
 import { creatureGiftReactions, flowerGiftReactions, usesWikiCreatures } from '@/utils/handbookNeighborGifts';
 
@@ -113,6 +116,35 @@ describe('the creature handbook filtered by neighbor', () => {
 });
 
 describe('the flower handbook filtered by neighbor', () => {
+  it.each(['page', 'modal'] as const)('clears filters only on the explicit inventory shortcut (%s)', async variant => {
+    const plan = { ...defaultFlowerPlan(), simFamily: 'winter_adonis', activeTargets: ['cream'] };
+    const values = new Map([[FLOWER_PLAN_KEY, JSON.stringify({ plan, showSimulator: false })]]);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: values.set.bind(values) });
+    Object.assign(dom.document.defaultView, { setTimeout, clearTimeout });
+    await React.act(async () => root.render(React.createElement(FlowerWorkbenchModal, { open: true, variant, onClose: vi.fn() })));
+    const search = () => dom.document.body.elements('input').find(el =>
+      el.getAttribute('placeholder') === i18n.t('flowerWorkbench.searchPlaceholder'))!;
+    const click = (key: string) => React.act(async () => dom.document.body.elements('button')
+      .find(el => el.textContent.trim().startsWith(i18n.t(`flowerWorkbench.${key}`)))!.click());
+    const filters = () => [search().value, select('handbook.progress')!.getAttribute('data-value'),
+      select('handbook.neighborFilter')!.getAttribute('data-value')];
+    await React.act(async () => search().input('百合'));
+    await choose('handbook.neighborFilter', 'manna');
+    await choose('handbook.progress', 'missing');
+    await click('tabSimulator');
+    await click('tabRecipes');
+    expect(filters()).toEqual(['百合', 'missing', 'manna']);
+    await click('tabSimulator');
+    await click('editInventory');
+    expect(filters()).toEqual(['', 'all', 'any']);
+    const cards = withAttribute('data-flower-card');
+    expect(cards.map(card => card.getAttribute('data-flower-card'))).toEqual(
+      getFamilyColorTiers('winter_adonis').map(({ color }) => color));
+    const orange = cards.find(card => card.getAttribute('data-flower-card') === 'orange')!;
+    await React.act(async () => orange.elements('button').find(el => el.getAttribute('data-flower-stock') !== null)!.click());
+    expect(withAttribute('data-flower-stock-input')).toHaveLength(1);
+  });
+
   it('keeps the families and colors the neighbor likes and moves to one of them', { timeout: 20_000 }, async () => {
     await React.act(async () => root.render(React.createElement(FlowerWorkbenchModal, { open: true, onClose: () => {} })));
     const families = () =>

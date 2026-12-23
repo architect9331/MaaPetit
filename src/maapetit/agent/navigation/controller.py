@@ -119,6 +119,20 @@ def is_win32_controller_info(info: object) -> bool:
     return _parse_win32_controller_info(info) is not None
 
 
+def _copies_desktop(capture_method: int) -> bool:
+    """Whether a Win32 screenshot method copies the desktop, with whatever is in front of the game."""
+    from maa.define import MaaWin32ScreencapMethodEnum
+
+    return bool(capture_method & int(MaaWin32ScreencapMethodEnum.Foreground
+                                     | MaaWin32ScreencapMethodEnum.DXGI_DesktopDup))
+
+
+def desktop_captured_window(info: object) -> int | None:
+    """The game window's handle when its screenshots also show the windows in front of it."""
+    parsed = _parse_win32_controller_info(info)
+    return parsed[0] if parsed is not None and _copies_desktop(parsed[1]) else None
+
+
 def is_macos_controller_info(info: object) -> bool:
     """Return True if `controller.info` points to a valid macOS window (native or SCStream proxy)."""
     if not isinstance(info, dict):
@@ -703,10 +717,7 @@ class Win32ForegroundInput(ForegroundInput):
             raise NavigationError("当前连接没有有效的 Windows 游戏窗口，导航已停止。")
         hwnd, capture_method = parsed
         self.hwnd = hwnd
-        from maa.define import MaaWin32ScreencapMethodEnum
-        screen_methods = int(MaaWin32ScreencapMethodEnum.Foreground
-                             | MaaWin32ScreencapMethodEnum.DXGI_DesktopDup)
-        self.capture_requires_foreground = bool(capture_method & screen_methods)
+        self.capture_requires_foreground = _copies_desktop(capture_method)
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self.kernel32.GetCurrentThreadId.argtypes = []

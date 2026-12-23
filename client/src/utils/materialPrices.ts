@@ -89,6 +89,11 @@ export function getMaterialSellPrice(
   return entry.sellPrices[0];
 }
 
+/** 做菜时一份食材值多少碎钱：肉、蛋、奶这类商店直售的按买价，其余按回收价 */
+export function getMaterialCookingCost(entry: MaterialPriceEntry, star: MaterialStar = 1): number {
+  return entry.buyPrice ?? getMaterialSellPrice(entry, star);
+}
+
 /** 不能放进榨汁机的食材标签（游戏内实测；荤菜里贝类、蛋能放，奶本来就有榨汁机菜谱在用） */
 export const JUICER_BANNED_TAGS: ReadonlySet<IngredientId> = new Set([
   'any_fish',

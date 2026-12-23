@@ -357,8 +357,24 @@ export interface TelegramNotificationConfig {
   messageThreadId: string;
 }
 
+export type BarkNotificationLevel = 'active' | 'timeSensitive' | 'passive' | 'critical';
+
+/**
+ * Bark：固定使用官方推送接口 https://api.day.app/push，Device Key 落盘加密，
+ * 支持可选分组与通知级别。
+ */
+export interface BarkNotificationConfig {
+  id: string;
+  enabled: boolean;
+  type: 'bark';
+  deviceKey: string;
+  group: string;
+  level: BarkNotificationLevel;
+}
+
 export type ExternalNotificationConfig =
   | TelegramNotificationConfig
+  | BarkNotificationConfig
   | CustomWebhookNotificationConfig
   | QqBotNotificationConfig
   | ServerChanMaxNotificationConfig;

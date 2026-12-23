@@ -124,7 +124,7 @@ export function FlowerWorkbenchModal({
     collectOwned(seen);
   });
 
-  const { handleSelectFamily } = filters;
+  const { resetForTarget } = filters;
   const stockControls = useMemo<StockControls>(() => {
     const { pending, exceedsStockLimit } = previewParentCounts(inventory, ledger, simFamily, inputs.editedCounts);
     return {
@@ -137,13 +137,13 @@ export function FlowerWorkbenchModal({
       },
       editStock: (notes, stock) => syncPlanStock(commitInventory(stock, notes)),
       editInventory: () => {
-        handleSelectFamily(simFamily);
+        resetForTarget(simFamily);
         openTab('recipes');
       },
     };
   }, [
     inventory, available, ledger, ledgerFailed, simFamily, inputs.editedCounts,
-    commitInventory, updatePlan, syncPlanStock, handleSelectFamily, openTab,
+    commitInventory, updatePlan, syncPlanStock, resetForTarget, openTab,
   ]);
 
   const solver = useFlowerOptimization(solveParams, spaceMode === 'custom' && manualCells !== null, open);

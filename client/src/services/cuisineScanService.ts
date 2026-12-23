@@ -44,7 +44,7 @@ interface CuisineScanState {
   stopping: boolean;
   message: string;
   /** The scan the message belongs to, so each button shows only its own result. */
-  messageKind: CuisineScanKind | null;
+  messageKind: CuisineScanKind | 'explore' | null;
 }
 
 export const useCuisineScan = create<CuisineScanState>((set) => ({
@@ -129,11 +129,17 @@ const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: s
 async function startScan(kind: CuisineScanKind, params: Record<string, unknown> = {}): Promise<void> {
   const shop = kind === 'foodScan' || kind === 'foodSelect';
   if (useCuisineScan.getState().active || !(shop ? dishScanAvailable() : cuisineScanAvailable())) return;
-  const scan = SCANS[kind];
+  const exploring = kind === 'autoCook' && params.explore === true;
+  const scan = exploring ? {
+    ...SCANS.autoCook,
+    label: 'cookingWorkbench.exploreStart',
+    running: 'cookingWorkbench.exploreRunning',
+    done: 'cookingWorkbench.exploreDone',
+  } : SCANS[kind];
   const active = new AbortController();
   let startedRecordTask = false;
   let reloaded = false;
-  useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: kind });
+  useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: exploring ? 'explore' : kind });
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
     if (shop) {

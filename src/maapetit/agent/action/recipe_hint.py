@@ -11,6 +11,7 @@ from typing import Any, cast
 import cv2
 from maa.custom_action import CustomAction
 
+from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, hud_x, panel_x, parse_game_frame
@@ -371,18 +372,18 @@ def recipe_overlay_text(text, japanese=False):
     return rx.sub(lambda match: translations[match.group(0)], text)
 
 
-def recipe_card(recipe: dict[str, Any]) -> str:
+def recipe_card(recipe: dict[str, Any], t: CookingText = CookingText()) -> str:
     appliance = APPLIANCES.get(recipe["appliance"])
-    header = recipe["name"] + (f"  ·  {appliance}" if appliance else "")
+    header = t(recipe["name"]) + (f"  ·  {t(appliance)}" if appliance else "")
     note = recipe.get("note") or ""
     if not recipe["ingredients"]:
-        return f"{header}\n{note or '暂无可确认的解锁资料'}"
+        return f"{header}\n{t(note or '暂无可确认的解锁资料')}"
     lines = [header]
     for slot in recipe["ingredients"]:
         quality = QUALITY.get(slot["quality"])
-        lines.append(f"{slot['label']} ×1" + (f"  {quality}" if quality else ""))
+        lines.append(f"{t(slot['label'])} ×1" + (f"  {t(quality)}" if quality else ""))
     if "获得" in note or "解锁" in note:
-        lines.append(note)
+        lines.append(t(note))
     return "\n".join(lines)
 
 
@@ -489,6 +490,7 @@ class RecipeHintAction(CustomAction):
             Overlay, configure_dpi, game_exists, game_is_foreground, restore_dpi, service_messages,
         )
 
+        t = CookingText.load()
         recipes_path = RESOURCE / "data" / "cuisine_recipes.json"
         data = json.loads(recipes_path.read_text(encoding="utf-8"))
         recipes = {recipe_key(recipe["name"]): recipe for recipe in data}
@@ -537,7 +539,7 @@ class RecipeHintAction(CustomAction):
                             or any(label in capability for label in ("烹饪能力", "料理スキル"))):
                         waiting = False
                     elif game_is_foreground(hwnd) and not runtime.stopped:
-                        overlay.display(hwnd, recipe_overlay_text("等待进入烹饪界面\n请打开烹饪界面并选择待掌握菜谱", japanese))
+                        overlay.display(hwnd, recipe_overlay_text(t("等待进入烹饪界面\n请打开烹饪界面并选择待掌握菜谱"), japanese))
                         runtime.sleep(0.5)
                         continue
                 if text:
@@ -545,7 +547,11 @@ class RecipeHintAction(CustomAction):
                 key = recipe_key(text)
                 if key and key == previous and game_is_foreground(hwnd) and not runtime.stopped:
                     recipe = recipes.get(key)
-                    overlay.display(hwnd, recipe_overlay_text(japanese_recipe_card(recipe, text) if recipe else f"{text}\n暂无匹配的本地配方", japanese))
+                    if recipe:
+                        card = japanese_recipe_card(recipe, text) if japanese else recipe_card(recipe, t)
+                    else:
+                        card = f"{text}\n{t('暂无匹配的本地配方')}"
+                    overlay.display(hwnd, recipe_overlay_text(card, japanese))
                 else:
                     overlay.hide()
                 previous = key

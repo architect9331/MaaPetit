@@ -20,21 +20,22 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
   const island = fishingOverlay.uiMode === 'dynamic-island';
   return {
     appearance: [
-      'settings.language', 'settings.theme', 'settings.accentColor', 'settings.backgroundImage',
+      'settings.theme', 'settings.accentColor', 'settings.backgroundImage',
       ...(inSeason ? ['settings.winterSnow'] : []),
-      'settings.interfaceMotionEnabled', 'settings.showOptionPreview', 'settings.confirmBeforeDelete',
-      ...(desktop ? ['settings.uiScale', 'settings.resetWindowLayout'] : []),
+      'settings.interfaceMotionEnabled',
+      ...(desktop ? ['settings.uiScale'] : []),
     ],
     startup: [
-      ...(desktop ? ['settings.autoStart', 'settings.minimizeToTray'] : []),
-      'settings.autoStartInstance', 'settings.autoRunOnLaunch', 'settings.multiAccountStats',
-      'settings.aggregatorSource.title',
+      'settings.language', 'settings.multiAccountStats',
+      ...(desktop ? ['settings.autoStart', 'settings.minimizeToTray', 'settings.resetWindowLayout'] : []),
+      'settings.autoStartInstance', 'settings.autoRunOnLaunch',
+      'settings.showOptionPreview', 'settings.confirmBeforeDelete',
     ],
     overlays: [
       'minimap.autoShowLabel',
       ...(windows ? ['settings.fishingOverlay'] : []),
       ...(windows && fishingOverlay.enabled ? [
-        'settings.fishingOverlayUiMode', 'settings.overlayAntiCapture', 'settings.fishingOverlayShowMode',
+        'settings.fishingOverlayUiMode', 'settings.fishingOverlayShowMode',
         'settings.fishingOverlayPlacementMode', 'settings.fishingOverlayPosition', 'settings.fishingOverlayClickThrough',
         ...(island ? ['settings.islandScene', 'settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode',
           'settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast', 'settings.fishingIslandOpacity',
@@ -46,7 +47,8 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
       'settings.cards.displayAndCapture', 'settings.cards.engineAndCompat', 'debug.tcpCompatMode',
       ...(windows ? ['settings.hdrCapture', 'settings.hdrBrightness', 'settings.releaseWindowWhenIdle'] : []),
     ],
-    'runtime-hotkeys': [
+    'task-runtime': [],
+    hotkeys: [
       'settings.hotkeys', 'settings.hotkeysStartTasks', 'settings.hotkeysStopTasks',
       'residentAssist.hotkeyToggleLabel', 'settings.hotkeysGlobal',
     ],
@@ -59,20 +61,34 @@ function settingsKeys(desktop: boolean, windows: boolean, inSeason: boolean): Re
     ],
     remote: [
       'webserver.devices', 'notification.botRemoteCardTitle', 'notification.botCommands', 'notification.botControl',
-      ...(desktop ? ['webserver.enabled', 'webserver.allowLanAccess', 'webserver.port',
-        'webserver.address', 'aiAssistantSection.title', 'aiAssistantSection.allowWrite'] : []),
+      ...(desktop ? ['webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.address'] : []),
     ],
-    'data-privacy': [
-      'transfer.title', 'transfer.import', 'transfer.export', 'transfer.backup', 'transfer.restore',
-      'settings.cards.storageAndLogs', 'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs', 'debug.clearLogFiles', 'debug.clearCache',
-      'debug.logRetention', 'settings.autoClearLogsOnLaunch', 'settings.helpImproveSoftware',
+    'ai-assistant': [
+      ...(desktop ? ['aiAssistantSection.title', 'aiAssistantSection.allowWrite'] : []),
+    ],
+    privacy: [
+      ...(windows ? ['settings.cards.screenPrivacy'] : []),
+      ...(desktop && windows ? ['settings.overlayAntiCapture', 'settings.debugOverlayAntiCapture'] : []),
+      'settings.helpImproveSoftware',
       'settings.helpImproveDiagnostics', 'settings.helpImproveUsageTelemetry', 'settings.helpImproveCoastalSamples',
+    ],
+    logs: [
+      'settings.cards.logsManagement', 'settings.cards.cacheCleanup', 'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs',
+      'debug.clearLogFiles', 'debug.clearCache', 'debug.logRetention', 'settings.autoClearLogsOnLaunch',
+    ],
+    backup: [
+      'transfer.title', 'transfer.import', 'transfer.export', 'transfer.backup', 'transfer.restore',
+    ],
+    network: [
+      'settings.aggregatorSource.title',
+      ...(desktop && !debugBuild ? ['extraSettings.customMirrorsTitle'] : []),
+      ...(!desktop || !debugBuild ? ['settings.cards.networkProxy',
+        'proxy.url', 'settings.cards.downloadAcceleration', 'mirrorChyan.cdk', 'mirrorChyan.githubToken'] : []),
     ],
     update: [
       'changelog.viewButton',
-      ...(desktop && !debugBuild ? ['silentUpdate.autoUpdate', 'mirrorChyan.checkUpdate', 'extraSettings.customMirrorsTitle'] : []),
-      ...(!desktop || !debugBuild ? ['mirrorChyan.channel', 'settings.cards.networkProxy',
-        'proxy.url', 'settings.cards.downloadAcceleration', 'mirrorChyan.cdk', 'mirrorChyan.githubToken'] : []),
+      ...(desktop && !debugBuild ? ['silentUpdate.autoUpdate', 'mirrorChyan.checkUpdate'] : []),
+      ...(!desktop || !debugBuild ? ['mirrorChyan.channel'] : []),
     ],
     debug: [
       'debug.devMode', 'debug.saveDraw', 'settings.cards.envDiagnostics',
@@ -112,14 +128,20 @@ function buildIndex(pages: TocItem[], t: (key: string) => string, inSeason: bool
       entries.push({ key, text: [title, ...aliases].map(searchable).join('\n') });
     };
     for (const key of labels[section] ?? []) add(t(key), key);
-    if (section !== 'game-engine' && section !== 'runtime-hotkeys' && section !== 'overlays') continue;
+    if (section !== 'game-engine' && section !== 'task-runtime' && section !== 'hotkeys' && section !== 'privacy') continue;
     for (const group of projectInterface?.setting ?? []) {
-      if (section === 'game-engine'
-        ? group.name !== 'game_engine' && !(group.name === 'macos_host' && controller === 'petit_macos')
-        : section === 'overlays'
-          ? group.name !== 'uid_cover'
-          : !['game_keys', 'task_behavior', 'pickup_assist'].includes(group.name)) continue;
+      if (section === 'game-engine') {
+        if (group.name !== 'game_engine' && !(group.name === 'macos_host' && controller === 'petit_macos')) continue;
+      } else if (section === 'privacy') {
+        if (group.name !== 'uid_cover') continue;
+      } else if (section === 'hotkeys') {
+        if (group.name !== 'game_keys') continue;
+      } else {
+        if (!['task_behavior', 'game_keys', 'pickup_assist', 'rhythm_assist'].includes(group.name)) continue;
+      }
       for (const key of group.option ?? []) {
+        if (section === 'hotkeys' && !key.startsWith('GameKey_')) continue;
+        if (section === 'task-runtime' && group.name === 'game_keys' && key.startsWith('GameKey_')) continue;
         if (!windows && (key === 'TaskKeepAwake' || key === 'TaskUidMask')) continue;
         const def = projectInterface?.option?.[key];
         if (def) add(stripInlineRichText(resolveI18nText(def.label, getInterfaceLangKey(language)) || key), key, key);

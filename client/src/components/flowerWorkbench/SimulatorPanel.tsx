@@ -385,6 +385,13 @@ export function SimulatorPanel({ model, garden, stock, solver }: SimulatorProps)
           disabled={trial || displayedParams.recipes.some(r => !!trialRecipe(r.id))}
           computing={computing || (insufficient && !isManualOverride)}
         />
+        {(displayRows !== solvedLayout.rows || displayCols !== solvedLayout.cols) && (
+          <p role="status" className="text-xs text-text-secondary">
+            {t('flowerWorkbench.placement.trimmed', {
+              originalRows: solvedLayout.rows, originalCols: solvedLayout.cols, rows: displayRows, cols: displayCols,
+            })}
+          </p>
+        )}
 
         <GardenDiagnostics garden={garden} />
         {/* 交互式花田网格 */}

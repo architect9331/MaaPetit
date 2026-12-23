@@ -4,7 +4,7 @@ import {
   evaluateGarden, trialRecipe,
   type FlowerColorId, type FlowerPlantCell, type FlowerRecipe, type SolveMultiRecipeParams, type SolveMultiRecipeResult,
 } from '@/utils/flowerHybrid';
-import { canEditFlowerLayout, CUSTOM_GARDEN_MAX_SIZE, type FlowerPlan } from '@/utils/flowerPlan';
+import { canEditFlowerLayout, CUSTOM_GARDEN_MAX_SIZE, flowerPlacementLayout, type FlowerPlan } from '@/utils/flowerPlan';
 
 interface GardenViewInput {
   open: boolean;
@@ -35,12 +35,14 @@ export function useGardenView({
   }, [open]);
 
   // 画布尺寸、障碍和花位取自同一次求解，避免调整地形时混用新旧网格。
+  const placement = useMemo(() => flowerPlacementLayout(displayedParams.spaceMode, solvedLayout),
+    [displayedParams.spaceMode, solvedLayout]);
   const {
     rows: displayRows, cols: displayCols, obstacles: displayObstacles, boundaryMode: displayBoundary,
-  } = solvedLayout;
+  } = placement;
   const canEdit = canEditFlowerLayout(plan, displayedParams) && (!computing || customTool === 'obstacle');
   const isManualOverride = canEdit && manualCells !== null && manualCells.length === solvedLayout.cells.length;
-  const displayCells = isManualOverride ? manualCells : solvedLayout.cells;
+  const displayCells = isManualOverride ? manualCells : placement.cells;
   const tooLargeToEdit = Math.max(displayRows, displayCols) > CUSTOM_GARDEN_MAX_SIZE;
 
   const evaluation = useMemo(

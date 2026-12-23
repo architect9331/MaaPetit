@@ -50,6 +50,8 @@ To interact with the window itself while click-through is on, **hold `Alt`** to 
 
 The bar covers only the UID text, its top clear of the key hints above it. It lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It goes away when the game closes.
 
+The bar does not stop the app from keeping records per account. On some PCs the app's screenshots include the bar. The app then reads the UID from a picture of the game window itself, and the bar stays on the screen.
+
 **Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, the first second after the game starts, or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
 
 ## Game Keybinds & Global Hotkeys

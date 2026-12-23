@@ -7,6 +7,7 @@
  */
 import { livingLabel } from '@/i18n/catalogLabels';
 import { marketItemName } from '@/components/aggregator/aggregatorLocale';
+import { craftProfit } from './craftProfit';
 import { localizedPackName, matchesHandbookQuery, matchesProgress } from './handbook';
 import { giftTagItems } from './handbookGiftTags';
 import { neighborById } from './handbookNeighbors';
@@ -116,8 +117,13 @@ export function livingMaterialName(name: string, language: string): string {
   return localizedPackName(name, language) ?? marketItemName(name, language);
 }
 
-export type LivingSort = 'default' | 'missingFirst' | 'qualityDesc' | 'priceAsc';
-export const LIVING_SORTS: readonly LivingSort[] = ['default', 'missingFirst', 'qualityDesc', 'priceAsc'];
+export type LivingSort = 'default' | 'missingFirst' | 'qualityDesc' | 'priceAsc' | 'profitDesc';
+
+/** 这份图鉴能用的排序：都不能自己做的（服饰）没有制作收益 */
+export function livingSorts(catalog: LivingCatalog): LivingSort[] {
+  const profit = catalog.items.some((item) => item.craft) ? ['profitDesc' as const] : [];
+  return ['default', 'missingFirst', 'qualityDesc', 'priceAsc', ...profit];
+}
 
 export interface LivingFilters {
   query: string;
@@ -128,7 +134,8 @@ export interface LivingFilters {
   color: string;
   style: string;
   quality: string;
-  progress: 'all' | 'missing' | 'owned';
+  /** 「bag」是背包里有 */
+  progress: 'all' | 'missing' | 'owned' | 'bag';
   sortBy: LivingSort;
 }
 
@@ -177,12 +184,19 @@ export function livingGiftReactions(catalog: LivingCatalog, item: LivingItem, ne
 /** 各处的货币不一样，比不了；只按碎钱排，没有碎钱价的放最后 */
 const coins = (item: LivingItem) => item.glenn ?? Number.POSITIVE_INFINITY;
 
+/** 做一件多得多少碎钱；算不出的放最后 */
+function profit(item: LivingItem): number {
+  const crafted = craftProfit(item);
+  return crafted ? crafted.sell - crafted.materials : Number.NEGATIVE_INFINITY;
+}
+
 export function filterLiving(
   catalog: LivingCatalog,
   filters: LivingFilters,
   owned: ReadonlySet<string>,
   language: string,
   gifts: NeighborGiftFilter,
+  bag: Readonly<Record<string, unknown>> = {},
 ): LivingItem[] {
   const kinds = filters.group === ANY ? null : new Set(catalog.groups.find((group) => group.id === filters.group)?.kinds);
   const query = filters.query.trim();
@@ -194,7 +208,7 @@ export function filterLiving(
     && (filters.color === ANY || (item.colors?.includes(filters.color) ?? false))
     && (filters.style === ANY || (item.styles?.includes(filters.style) ?? false))
     && (filters.quality === ANY || item.quality === Number(filters.quality))
-    && matchesProgress(filters.progress, owned.has(String(item.id)))
+    && (filters.progress === 'bag' ? String(item.id) in bag : matchesProgress(filters.progress, owned.has(String(item.id))))
     && matchesGiftFilter(gifts, (neighborId) => livingGiftReactions(catalog, item, neighborId))
     && (!query || matchesHandbookQuery(
       query, item.name, livingItemName(item, language), item.set, item.set && livingLabel(item.set, language), item.sub,
@@ -207,6 +221,8 @@ export function filterLiving(
       return found.sort((a, b) => b.quality - a.quality);
     case 'priceAsc':
       return found.sort((a, b) => (coins(a) === coins(b) ? 0 : coins(a) - coins(b)));
+    case 'profitDesc':
+      return found.sort((a, b) => (profit(a) === profit(b) ? 0 : profit(b) - profit(a)));
     default:
       return found;
   }

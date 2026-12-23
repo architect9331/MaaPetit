@@ -3,10 +3,30 @@ import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame
 import { Button } from '@/components/ui/Button';
 import { SettingsSearch, useSettingsSearch, useSettingsHighlights } from './settings/SettingsSearch';
 import { SettingFilter, showAllSettings, type SettingMatch } from './settings/settingFilter';
-import { settingsPages, resolveSettingsTarget } from './settings/navigation';
+import { settingsPages, resolveSettingsTarget, type SettingsNavIcon } from './settings/navigation';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft } from 'lucide-react';
+import {
+  Archive,
+  ArrowLeft,
+  Bell,
+  Bot,
+  FileText,
+  Gamepad2,
+  Globe,
+  Info,
+  Keyboard,
+  Layers,
+  MessageSquareWarning,
+  Monitor,
+  Palette,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Terminal,
+  type LucideIcon,
+} from 'lucide-react';
 import clsx from 'clsx';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useOptionalShell } from '@/components/shell/ShellContext';
@@ -15,7 +35,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { FailureFeedback } from '@/utils/taskFailureFeedback';
 import type { CustomAccent } from '@/themes';
-import { isTauri, isWindowsOS } from '@/utils/paths';
+import { isTauri } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -23,9 +43,14 @@ import {
   AppearanceSection,
   OverlaySection,
   GameEngineSection,
-  RuntimeHotkeysSection,
+  TaskRuntimeSection,
+  HotkeysPageSection,
   RemoteAccessSection,
-  DataPrivacySection,
+  AiAssistantSection,
+  PrivacySection,
+  LogsStorageSection,
+  BackupSection,
+  NetworkSection,
   GeneralSection,
   NotificationSection,
   UpdateSection,
@@ -35,6 +60,25 @@ import {
   CustomAccentModal,
 } from './settings';
 
+const SETTINGS_NAV_ICONS: Record<SettingsNavIcon, LucideIcon> = {
+  palette: Palette,
+  sliders: SlidersHorizontal,
+  layers: Layers,
+  monitor: Monitor,
+  gamepad: Gamepad2,
+  keyboard: Keyboard,
+  bell: Bell,
+  radio: Radio,
+  bot: Bot,
+  shield: ShieldCheck,
+  'file-text': FileText,
+  archive: Archive,
+  globe: Globe,
+  refresh: RefreshCw,
+  terminal: Terminal,
+  feedback: MessageSquareWarning,
+  info: Info,
+};
 interface SettingsPageProps {
   onClose?: () => void;
 }
@@ -46,7 +90,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   const {
     setCurrentPage,
     projectInterface,
-    backendOS,
     customAccents,
     addCustomAccent,
     updateCustomAccent,
@@ -60,7 +103,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     useShallow((state) => ({
       setCurrentPage: state.setCurrentPage,
       projectInterface: state.projectInterface,
-      backendOS: state.backendOS,
       customAccents: state.customAccents,
       addCustomAccent: state.addCustomAccent,
       updateCustomAccent: state.updateCustomAccent,
@@ -161,8 +203,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, []);
 
   const updates = Boolean(projectInterface?.mirrorchyan_rid || projectInterface?.github);
-  const hostOverlays = isWindowsOS(backendOS);
-  const tocItems = useMemo(() => settingsPages(tauriRuntime, updates, hostOverlays), [tauriRuntime, updates, hostOverlays]);
+  const tocItems = useMemo(() => settingsPages(tauriRuntime, updates), [tauriRuntime, updates]);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState('');
   const matches = useSettingsSearch(tocItems, query);
@@ -282,13 +323,18 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       />
     ),
     startup: <GeneralSection />,
-    notification: <NotificationSection />,
     overlays: <OverlaySection />,
     'game-engine': <GameEngineSection />,
-    'runtime-hotkeys': <RuntimeHotkeysSection />,
+    'task-runtime': <TaskRuntimeSection />,
+    hotkeys: <HotkeysPageSection />,
+    notification: <NotificationSection />,
     remote: <RemoteAccessSection />,
-    'data-privacy': <DataPrivacySection />,
-    update: <UpdateSection />,
+    'ai-assistant': <AiAssistantSection />,
+    privacy: <PrivacySection />,
+    logs: <LogsStorageSection />,
+    backup: <BackupSection />,
+    network: <NetworkSection />,
+    update: <UpdateSection mode="update" />,
     debug: <DebugSection />,
     feedback: <FeedbackSection failure={failure} />,
     about: <AboutSection />,
@@ -335,10 +381,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         {!isMobile && (
           <FloatingScroll
             as="nav"
-            frameClassName="w-[184px] shrink-0"
+            frameClassName="w-[204px] shrink-0 border-r border-border/60 bg-bg-secondary/55 backdrop-blur-md"
             ref={settingsNavRef}
             aria-label={t('settings.title')}
-            className="mp-pane-scroll relative flex flex-col gap-0.5 p-3"
+            className="mp-pane-scroll relative flex flex-col gap-0.5 px-2.5 py-2.5"
           >
             {!matches && <SelectionIndicator
               containerRef={settingsNavRef}
@@ -349,19 +395,23 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             />}
             {visiblePages.map((item, index) => {
               const isActive = effectiveSection === item.id;
+              const Icon = SETTINGS_NAV_ICONS[item.icon];
               return (
                 <Fragment key={item.id}>
-                  {visiblePages[index - 1]?.group !== item.group && (
-                    <div
-                      className={clsx(
-                        'px-3 pb-1 text-caption font-semibold text-text-muted',
-                        index ? 'pt-3' : 'pt-1',
-                        !matches && index > 0 && item.group === 'support' && 'mt-auto',
-                      )}
-                    >
-                      {t('settings.navGroups.' + item.group)}
-                    </div>
-                  )}
+                  {visiblePages[index - 1]?.group !== item.group && (() => {
+                    const pinSupportBottom = !matches && index > 0 && item.group === 'support';
+                    return (
+                      <div
+                        className={clsx(
+                          'px-2.5 pb-1 text-caption font-semibold tracking-wide text-text-muted/85 select-none',
+                          index ? 'pt-2.5 border-t border-border/50' : 'pt-0.5',
+                          pinSupportBottom ? 'mt-auto' : index > 0 && 'mt-1',
+                        )}
+                      >
+                        {t('settings.navGroups.' + item.group)}
+                      </div>
+                    );
+                  })()}
                   <button
                     aria-current={isActive ? 'page' : undefined}
                     data-mp-tooltip={t(item.labelKey)}
@@ -369,7 +419,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                     onClick={() => selectSection(item.id)}
                     data-selection-key={item.id}
                     className={clsx(
-                      'relative z-[1] w-full h-8 shrink-0 flex items-center px-3 rounded-md text-reading text-left',
+                      'relative z-[1] w-full h-[30px] shrink-0 flex items-center gap-2 px-2.5 rounded-md text-body text-left',
                       matches ? 'transition-none' : 'transition-colors',
                       isActive && matches && 'bg-[var(--mp-selected-bg)]',
                       isActive
@@ -377,9 +427,16 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                         : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                     )}
                   >
+                    <Icon
+                      className={clsx(
+                        'w-[15px] h-[15px] shrink-0',
+                        isActive ? 'text-accent' : 'text-text-muted',
+                      )}
+                      aria-hidden="true"
+                    />
                     <span className="truncate">{t(item.labelKey)}</span>
                     {!!matches?.get(item.id)?.size && (
-                      <span className="ml-auto pl-2 text-caption tabular-nums">{matches.get(item.id)?.size}</span>
+                      <span className="ml-auto pl-1.5 text-caption tabular-nums">{matches.get(item.id)?.size}</span>
                     )}
                   </button>
                 </Fragment>

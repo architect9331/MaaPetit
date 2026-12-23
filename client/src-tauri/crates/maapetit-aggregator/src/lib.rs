@@ -2,7 +2,7 @@
 
 //! Controlled aggregation. IPC and HTTP share this process-local cache host.
 use chrono::{DateTime, NaiveDateTime, Utc};
-use futures_util::future::{BoxFuture, FutureExt, Shared};
+use futures_util::{future::{BoxFuture, FutureExt, Shared}, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,9 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const SNAPSHOT_BYTES: usize = 1536 * 1024;
 const SNAPSHOT_ENTRIES: usize = 32;
 const ICON_BYTES: usize = 2 * 1024 * 1024;
+/// 成批下载时同时下的张数，比 `icon_semaphore` 少一张，页面上的图标不用等。
+const ICON_DOWNLOADS: usize = 3;
+const ICON_FAILURES: usize = 9;
 const ICON_ORIGIN: &str = "https://patchwiki.biligame.com/images/xbgd/";
 /// Upper bound per channel; batch publishes share one token, so this is rarely reached.
 const MY_POSTS_TOKENS_PER_GROUP: usize = 200;
@@ -1345,6 +1348,8 @@ fn icon_path(name: &str) -> Result<(&'static str, &'static str), AggregatorError
     let ext = rel.rsplit('.').next().ok_or_else(|| AggregatorError::invalid("Invalid icon extension"))?;
     Ok((rel, ext))
 }
+/// BWIKI 图标清单里有没有这个名字。
+pub fn has_wiki_icon(name: &str) -> bool { icon_path(name).is_ok() }
 fn icon_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some("image/png") }
     else if bytes.starts_with(b"\xff\xd8\xff") { Some("image/jpeg") }
@@ -1546,6 +1551,38 @@ impl AggregatorState {
             flights.insert(key, flight.clone()); flight
         };
         drop(flights); flight.await
+    }
+    /// 这些图标里有几张已经存在本机。
+    pub async fn count_saved_icons(&self, names: &'static [String]) -> usize {
+        let Some(directory) = self.directory.as_ref().map(|d| d.join("icons")) else { return 0 };
+        tokio::task::spawn_blocking(move || {
+            let saved: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(directory)
+                .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+                .unwrap_or_default();
+            names.iter()
+                .filter(|name| icon_path(name).is_ok_and(|(_, ext)| saved.contains(std::ffi::OsStr::new(&format!("{name}.{ext}")))))
+                .count()
+        }).await.unwrap_or(0)
+    }
+    /// 把这些图标都存到本机，已经有的不再下载。返回没拿到的张数；连着 `ICON_FAILURES` 张都拿不到时不再试剩下的。
+    pub async fn save_icons(self: &Arc<Self>, names: &'static [String]) -> Result<(), usize> {
+        let requests: Vec<_> = names.iter().map(|name| async move {
+            // 只在内存里、没能存到本机的不算数。
+            self.get_icon(name).await.is_ok() && self.has_saved_icon(name).await
+        }).collect();
+        let mut icons = futures_util::stream::iter(requests).buffer_unordered(ICON_DOWNLOADS);
+        let (mut saved, mut in_a_row) = (0, 0);
+        while let Some(icon) = icons.next().await {
+            if icon { saved += 1; in_a_row = 0; } else { in_a_row += 1; }
+            if in_a_row == ICON_FAILURES { break; }
+        }
+        if saved == names.len() { Ok(()) } else { Err(names.len() - saved) }
+    }
+    async fn has_saved_icon(&self, name: &str) -> bool {
+        let Some(directory) = &self.directory else { return false };
+        let Ok((_, ext)) = icon_path(name) else { return false };
+        let path = directory.join("icons").join(format!("{name}.{ext}"));
+        tokio::task::spawn_blocking(move || path.is_file()).await.unwrap_or(false)
     }
     async fn load_icon(&self, name: &str, rel: &str, ext: &str) -> Result<Arc<AggregatorIcon>, AggregatorError> {
         let path = self.directory.as_ref().map(|d| d.join("icons").join(format!("{name}.{ext}")));

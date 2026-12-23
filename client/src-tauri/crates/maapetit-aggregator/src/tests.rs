@@ -1201,6 +1201,30 @@ fn local_icon_cache_single_flight_disk_hit_and_traversal_rejection() {
         let local_hit = state.get_icon("塔法花树种子").await.unwrap();
         assert_eq!(local_hit.bytes, png);
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+        // A batch keeps what is there, fetches the rest, and gives up when nothing answers any more.
+        let few: &'static [String] = Vec::leak(["塔法花树种子", "花野栖居舞台", "三角簇眉"].map(String::from).to_vec());
+        assert_eq!(state.count_saved_icons(few).await, 1);
+        assert_eq!(state.save_icons(few).await, Err(2));
+        fail.store(false, Ordering::Relaxed);
+        assert_eq!(state.save_icons(few).await, Ok(()));
+        assert_eq!(state.count_saved_icons(few).await, 3);
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
+        fail.store(true, Ordering::Relaxed);
+        let many: &'static [String] = Vec::leak(icon_paths().keys().filter(|name| has_wiki_icon(name)).take(200).cloned().collect());
+        assert!(state.save_icons(many).await.is_err());
+        assert!(calls.load(Ordering::Relaxed) < 5 + 3 * ICON_FAILURES);
+        // Icons that arrive but cannot be written are not saved: it gives up as well.
+        fail.store(false, Ordering::Relaxed);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("icons"), b"in the way").unwrap();
+        let mut state = AggregatorState::new(Some(blocked)).unwrap();
+        state.icon_origin = format!("http://{addr}/");
+        state.client = reqwest::Client::builder().no_proxy().no_gzip().build().unwrap();
+        let state = Arc::new(state);
+        let before = calls.load(Ordering::Relaxed);
+        assert_eq!(state.save_icons(many).await, Err(many.len()));
+        assert!(calls.load(Ordering::Relaxed) - before < 3 * ICON_FAILURES);
         let _ = std::fs::remove_dir_all(dir);
     });
 }

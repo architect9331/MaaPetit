@@ -92,14 +92,21 @@ def active_account_key(root: Path | None = None) -> str | None:
     return None
 
 
+def _known_account_keys(root: Path | None) -> set[str]:
+    folders = (_root(root) / "config" / "accounts", cuisine_dir(root), backpack_dir(_root(root)))
+    return {key for folder in folders for key in _uid_files(folder / "CN")}
+
+
 def default_account_key(root: Path | None = None) -> str:
     """Pick the record the client opens by default: active, else a known UID, else default."""
-    active = active_account_key(root)
-    if active:
-        return active
-    folders = (_root(root) / "config" / "accounts", cuisine_dir(root), backpack_dir(_root(root)))
-    known = {key for folder in folders for key in _uid_files(folder / "CN")}
-    return min(known) if known else "default"
+    return active_account_key(root) or min(_known_account_keys(root), default="default")
+
+
+def certain_account_key(root: Path | None = None) -> str | None:
+    """``default_account_key``, or None when that would be a guess: no account is active and several are known."""
+    if active_account_key(root) is None and len(_known_account_keys(root)) > 1:
+        return None
+    return default_account_key(root)
 
 
 # Material categories that 万象收藏 covers; forage and basic materials are not in it.

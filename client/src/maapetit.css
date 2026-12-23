@@ -2460,7 +2460,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 .mp-cook-l1-head,
 .mp-cook-list-row {
   display: grid;
-  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px;
+  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px 118px;
   align-items: center;
   gap: 14px;
 }
@@ -2468,7 +2468,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   padding: 2px 16px 6px;
 }
 .mp-cook-list-row {
-  grid-template-areas: 'dish app ings buff stamina';
+  grid-template-areas: 'dish app ings buff stamina value';
   padding: 10px 16px;
 }
 .mp-cook-list-rows {
@@ -2538,10 +2538,15 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.mp-cook-row-value {
+  grid-area: value;
+  flex-direction: column;
+  align-items: flex-end;
+}
 @container cooklist (min-width: 1400px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px;
+    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px 130px;
     gap: 20px;
     padding-left: 20px;
     padding-right: 20px;
@@ -2554,7 +2559,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 @container cooklist (min-width: 940px) and (max-width: 1119px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 262px 112px minmax(0, 1fr) 106px 96px 118px 30px;
+    grid-template-columns: 262px 112px minmax(0, 1fr) 106px 96px 118px;
     gap: 12px;
     padding-left: 14px;
     padding-right: 14px;
@@ -2624,6 +2629,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     justify-content: flex-start;
     flex-shrink: 0;
   }
+  .mp-cook-row-value {
+    flex-direction: row;
+    align-items: baseline;
+  }
 }
 @container cooklist (max-width: 479px) {
   .mp-cook-l1-head {
@@ -2638,7 +2647,8 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     grid-template-areas:
       'dish dish'
       'app ings'
-      'benefit benefit';
+      'benefit benefit'
+      'value value';
     align-items: start;
     row-gap: 12px;
     column-gap: 16px;
@@ -2677,6 +2687,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     min-width: 72px;
     justify-content: flex-start;
     flex-shrink: 0;
+  }
+  .mp-cook-row-value {
+    flex-direction: row;
+    align-items: baseline;
   }
 }
 

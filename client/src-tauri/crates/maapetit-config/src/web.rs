@@ -396,6 +396,13 @@ impl AppConfigState {
                         return Null;
                     }
                     let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel["type"] == "bark" {
+                        if let Some(level) = channel["level"].as_str().filter(|v| {
+                            matches!(*v, "active" | "timeSensitive" | "passive" | "critical")
+                        }) {
+                            visible["level"] = json!(level);
+                        }
+                    }
                     if channel.get("id").is_none() || channel["id"] == "" {
                         visible["id"] = json!("");
                         visible["legacyChannelIndex"] = json!(index);
@@ -1114,6 +1121,60 @@ mod tests {
         edit["configs"][0]["botToken"] = json!("new-token");
         let replaced = notifications(&saved, &edit).unwrap();
         assert!(replaced["configs"][0].get("messageThreadId").is_none());
+    }
+
+    #[test]
+    fn bark_device_key_and_group_are_hidden_and_preserved_on_web_edits() {
+        let root = temp_dir().join(format!("maapetit-bark-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"bk","type":"bark","enabled":false,
+            "deviceKey":"SyntheticBarkDeviceKey22", "group":"MaaPetit", "level":"timeSensitive"}]});
+        let mut backup = json!({"settings":{"externalNotification":saved}});
+        let view = store.project_config(&backup);
+        crate::redact::strip_credential_fields(&mut backup);
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(
+            edit["configs"],
+            json!([{"id":"bk","type":"bark","enabled":false,"level":"timeSensitive"}])
+        );
+        assert!(!view.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert!(!view.to_string().contains("MaaPetit"));
+        assert!(!backup.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert_eq!(notifications(&saved, &edit).unwrap()["configs"], saved["configs"]);
+        edit["configs"][0]["level"] = json!("active");
+        edit["configs"][0]["enabled"] = json!(true);
+        let updated = notifications(&saved, &edit).unwrap();
+        assert_eq!(updated["configs"][0]["deviceKey"], "SyntheticBarkDeviceKey22");
+        assert_eq!(updated["configs"][0]["group"], "MaaPetit");
+        assert_eq!(updated["configs"][0]["level"], "active");
+        assert_eq!(updated["configs"][0]["enabled"], true);
+        for field in ["deviceKey", "group", "level"] {
+            for invalid in [Value::Null, json!(42)] {
+                let mut broken = saved.clone();
+                broken["configs"][0][field] = invalid;
+                assert!(notifications(&saved, &broken).is_err());
+            }
+        }
+        let mut bad_level = saved.clone();
+        bad_level["configs"][0]["level"] = json!("urgent");
+        assert!(notifications(&saved, &bad_level).is_err());
+        bad_level["configs"][0]["level"] = json!(" timeSensitive ");
+        assert!(notifications(&saved, &bad_level).is_err());
+        for bad_group in ["line1\nline2", &"组".repeat(65), &"🐟".repeat(49)] {
+            let mut broken = saved.clone();
+            broken["configs"][0]["group"] = json!(bad_group);
+            assert!(notifications(&saved, &broken).is_err(), "{bad_group}");
+        }
+        // Replacing Device Key on Web replaces the unit (clearing an omitted group unless re-entered).
+        let mut replace_without_group = edit.clone();
+        replace_without_group["configs"][0]["deviceKey"] = json!("ReplacementBarkKey2233");
+        let replaced = notifications(&saved, &replace_without_group).unwrap();
+        assert_eq!(replaced["configs"][0]["deviceKey"], "ReplacementBarkKey2233");
+        assert!(replaced["configs"][0].get("group").is_none());
+        let mut replace_with_group = replace_without_group;
+        replace_with_group["configs"][0]["group"] = json!("NewGroup");
+        let replaced = notifications(&saved, &replace_with_group).unwrap();
+        assert_eq!(replaced["configs"][0]["group"], "NewGroup");
     }
 
     #[test]

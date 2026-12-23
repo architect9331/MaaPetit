@@ -2,7 +2,7 @@
 //! permits and Weixin sessions belong to their runtime adapters.
 use serde_json::Value;
 
-pub(crate) const SECRET_FIELDS: [&str; 8] = [
+pub(crate) const SECRET_FIELDS: [&str; 9] = [
     "url",
     "headers",
     "body",
@@ -11,6 +11,7 @@ pub(crate) const SECRET_FIELDS: [&str; 8] = [
     "botToken",
     "chatId",
     "messageThreadId",
+    "deviceKey",
 ];
 
 /// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
@@ -51,6 +52,31 @@ pub(crate) fn validate(channel: &Value) -> Result<(), &'static str> {
             return Err("通知渠道凭据和目标必须为字符串");
         }
     }
+    if channel["type"].as_str() == Some("bark") {
+        for key in ["deviceKey", "group", "level"] {
+            if channel.get(key).is_some_and(|value| !value.is_string()) {
+                return Err("通知渠道凭据和目标必须为字符串");
+            }
+        }
+        if let Some(group) = channel.get("group").and_then(Value::as_str) {
+            let group = group.trim();
+            if !group.is_empty()
+                && (group.bytes().any(|b| b.is_ascii_control())
+                    || group.chars().count() > 64
+                    || group.len() > 192)
+            {
+                return Err("无效的 Bark 消息分组");
+            }
+        }
+        if let Some(level) = channel.get("level").and_then(Value::as_str) {
+            if !matches!(
+                level,
+                "" | "active" | "timeSensitive" | "passive" | "critical"
+            ) {
+                return Err("无效的 Bark 通知级别");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -76,6 +102,11 @@ pub(crate) fn stored(channel: &Value) -> Option<Fields> {
             replace_together: true,
             editable: &["botToken", "chatId", "messageThreadId"],
         },
+        "bark" => Fields {
+            primary: "deviceKey",
+            replace_together: false,
+            editable: &["deviceKey", "group", "level"],
+        },
         _ => return None,
     })
 }
@@ -96,7 +127,7 @@ mod tests {
 
     #[test]
     fn every_primary_credential_is_editable_and_protected() {
-        for kind in ["customWebhook", "qqBot", "serverChanMax", "telegram"] {
+        for kind in ["customWebhook", "qqBot", "serverChanMax", "telegram", "bark"] {
             let fields = stored(&json!({"type":kind})).unwrap();
             assert!(fields.editable.contains(&fields.primary));
             assert!(SECRET_FIELDS.contains(&fields.primary));

@@ -27,6 +27,7 @@ const settings = vi.hoisted(() => ({
   qqSecret: '',
   detailLevel: 'detailed' as 'detailed' | 'compact',
   telegram: false,
+  bark: false,
   serverchan: '' as '' | 'valid' | 'invalid',
 }));
 
@@ -81,9 +82,13 @@ vi.mock('@/stores/appStore', async () => {
           { id: 'constructor', type: 'customWebhook', url: '', headers: '', body: '{}' },
           { id: '__proto__', type: 'serverChanMax', sendKey: '' },
           { id: 'tg', type: 'telegram', enabled: false, botToken: '', chatId: '', messageThreadId: '' },
+          { id: 'bk', type: 'bark', enabled: false, deviceKey: '', group: '', level: 'active' },
         ] : settings.telegram ? [{
           id: 'tg', type: 'telegram', enabled: false,
           botToken: '123456:synthetic-test-token-only', chatId: '-987654321', messageThreadId: '72819',
+        }] : settings.bark ? [{
+          id: 'bk', type: 'bark', enabled: false,
+          deviceKey: 'SyntheticBarkDeviceKey22', group: 'PrivateGroup', level: 'timeSensitive',
         }] : settings.serverchan ? [{
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
@@ -154,7 +159,7 @@ it('keeps restored empty destinations editable without reopening their forms', (
   try {
     const html = renderToStaticMarkup(createElement(NotificationSection));
     const cards = html.match(/<article[\s\S]*?<\/article>/g) ?? [];
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(4);
     for (const card of cards) {
       expect(card).toContain(i18n.t('notification.edit'));
       expect(card).toContain('aria-expanded="false"');
@@ -408,6 +413,26 @@ it('validates Telegram IDs and keeps the collapsed target private', () => {
     expect(markup).not.toMatch(/synthetic|987654321|72819/);
   } finally {
     settings.telegram = false;
+  }
+});
+
+it('validates Bark fields and keeps the collapsed device key private', () => {
+  const target = { type: 'bark' as const, deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive' };
+  expect(inspectChannel(target)).toEqual({ summary: undefined });
+  expect(inspectChannel({ ...target, deviceKey: 'https://api.day.app/SyntheticBarkDeviceKey22' }).issue).toBe('badBarkDeviceKey');
+  expect(inspectChannel({ ...target, deviceKey: 'push' }).issue).toBe('badBarkDeviceKey');
+  expect(inspectChannel({ ...target, group: 'line1\nline2' }).issue).toBe('badBarkGroup');
+  expect(inspectChannel({ ...target, deviceKey: '', group: '🐟'.repeat(49) }).issue).toBe('badBarkGroup');
+  expect(inspectChannel({ ...target, level: 'urgent' }).issue).toBe('badBarkLevel');
+  expect(inspectChannel({ ...target, level: ' timeSensitive ' }).issue).toBe('badBarkLevel');
+  settings.bark = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain('Bark');
+    expect(markup).toContain(i18n.t('notification.channelConfigured'));
+    expect(markup).not.toMatch(/SyntheticBarkDeviceKey22|PrivateGroup/);
+  } finally {
+    settings.bark = false;
   }
 });
 

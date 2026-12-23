@@ -279,6 +279,27 @@ describe('external notification config migration and normalization', () => {
     expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
   });
 
+  it('normalizes Bark fields, defaults invalid levels to active and requires explicit opt-in', () => {
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: false },
+        configs: [
+          { type: 'bark', id: 'bk', deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive', url: 'https://invalid.test' },
+          { type: 'bark', id: 'bad', enabled: true, deviceKey: 'SyntheticBarkDeviceKey22', group: 99, level: 'urgent' },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(runtime.configs[0]).toEqual({
+      id: 'bk', type: 'bark', enabled: false,
+      deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive',
+    });
+    expect(runtime.configs[1]).toEqual({
+      id: 'bad', type: 'bark', enabled: true,
+      deviceKey: 'SyntheticBarkDeviceKey22', group: '', level: 'active',
+    });
+    expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
+  });
+
   it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
     const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
     const project = 'project';

@@ -83,3 +83,8 @@ it.each(Object.entries({ 'vi-VN': viVN }))(
     expect(differences).toEqual({});
   },
 );
+
+it('distinguishes cooking and exploration in Vietnamese', () => {
+  expect(viVN.cookingWorkbench.autoCookRunning).toBe('Đang nấu theo kế hoạch…');
+  expect(viVN.cookingWorkbench.exploreRunning).toBe('Đang khám phá món…');
+});

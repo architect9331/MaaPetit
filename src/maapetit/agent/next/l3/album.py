@@ -15,8 +15,10 @@ from maapetit.agent.next.l2 import (
     AlbumTitle,
     AlbumVision,
     DetectionFailed,
+    ItemPicture,
     Observation,
     album_items,
+    album_picture,
 )
 
 from .cooking import MacroFailed
@@ -38,6 +40,7 @@ class AlbumReading:
     names: list[str] = field(default_factory=list)
     missing: list[str] | None = None  # names of the items not collected; None when they were not read
     seen: int | None = None  # every item in the list, collected or not; None when the list hides them
+    pictures: dict[str, ItemPicture] = field(default_factory=dict)  # of collected 家具 and 服饰, by name
 
     @property
     def whole(self) -> bool:
@@ -152,6 +155,8 @@ class AlbumMacros:
             name = self._album.read_name(tab.key, item, page.observation.scales)
             if item.collected:
                 reading.names.append(name)
+                if name and item.icon is not None:
+                    reading.pictures[name] = album_picture(item.icon)
             elif reading.missing is not None:
                 reading.missing.append(name)
             if index % READ_STEP == 0:

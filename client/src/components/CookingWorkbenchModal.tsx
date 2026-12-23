@@ -12,6 +12,7 @@ import { matchesNeighborGift } from '@/utils/cookingNeighborGifts';
 import { EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
 import { useTranslation } from 'react-i18next';
 import { AlbumControls } from './handbook/AlbumControls';
@@ -49,8 +50,8 @@ import {
   type CuisineRecipe,
   type DishCategoryId,
   type DishQuality,
-  type RecipeSortMode,
 } from '@/utils/cuisineRecipes';
+import { sortRecipes, type RecipeSortMode } from '@/utils/recipeValue';
 import {
   CookingAccountBar,
   CookingCollectionPanel,
@@ -126,7 +127,7 @@ export function CookingWorkbenchModal({
   jumpSeq,
   onJumpToNeighbor,
 }: CookingWorkbenchModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isPage = variant === 'page';
   const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore'>('recipes');
   const body = useTabEntry(isPage ? tab : undefined);
@@ -243,9 +244,8 @@ export function CookingWorkbenchModal({
       buffFamily,
       quality,
       zeroRareOnly,
-      sortBy,
     });
-    return base.filter(
+    return sortRecipes(base.filter(
       (recipe) =>
         matchesStatusFilters(
           statusFilters,
@@ -258,7 +258,7 @@ export function CookingWorkbenchModal({
         matchesNeighborGift(neighborGift, recipe) &&
         (!exploreOnly || explorable(statusById.get(recipe.id), recipe, collectedOrUnknown(recipe.id))) &&
         (!itemId || recipeUsesItem(recipe, itemId)),
-    );
+    ), sortBy);
   }, [
     query,
     exploreOnly,
@@ -596,6 +596,8 @@ export function CookingWorkbenchModal({
                     options={[
                       { value: 'default', label: t('cookingWorkbench.sortDefault') },
                       { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                      { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                      { value: 'profit_desc', label: t('cookingWorkbench.sortProfit') },
                     ]}
                   />
 
@@ -841,7 +843,7 @@ export function CookingWorkbenchModal({
               {itemId && (
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => setItemId(null)} className="mp-dex-chip active">
-                    <span>{cookingItems[itemId]?.name} ×</span>
+                    <span>{cookingMaterialName(itemId, cookingItems[itemId]?.name ?? itemId, i18n.language)} ×</span>
                   </button>
                 </div>
               )}

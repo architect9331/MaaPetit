@@ -140,7 +140,7 @@ class RuntimeOps:
 
         return self._send(lambda: click_panel(self._rt, x, y, post_delay=post_delay), basis=basis)
 
-    def press(self, key: int, *, post_delay: float = 0.08) -> Command:
+    def press(self, key: int | str, *, post_delay: float = 0.08) -> Command:
         return self._send(lambda: self._rt.press_key(key, post_delay=post_delay))
 
     def _native(self, x: int, y: int, *, wheel: int = 0, basis: Observation | None = None) -> Command:

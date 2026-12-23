@@ -4,8 +4,10 @@ import { RotateCcw } from 'lucide-react';
 import { uiLanguage } from '@/i18n';
 import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { perfectSale, saleIngredients } from '@/utils/cookingSale';
+import { signed } from '@/utils/signed';
 import { getSlotLabel, type CuisineRecipe } from '@/utils/cuisineRecipes';
 import {
+  getMaterialCookingCost,
   getMaterialSellPrice,
   getSlotCandidateMaterials,
   type MaterialStar,
@@ -40,6 +42,7 @@ export function CookingSale({ recipe }: { recipe: CuisineRecipe }) {
   const prices = items.map((item, slot) => item && getMaterialSellPrice(item, starOf(slot)));
   const total = prices.reduce<number>((sum, price) => sum + (price ?? 0), 0);
   const { tenths, sale, adjustment } = perfectSale(total);
+  const cost = items.reduce((sum, item, slot) => sum + (item ? getMaterialCookingCost(item, starOf(slot)) : 0), 0);
   const pick = (slot: number, id: string | undefined) =>
     setSelections((previous) => {
       const next = { ...previous };
@@ -94,7 +97,8 @@ export function CookingSale({ recipe }: { recipe: CuisineRecipe }) {
           <div aria-live="polite" className="flex flex-wrap items-baseline gap-2 rounded-lg bg-bg-elevated p-2">
             <span>{total} × 1.2 = {tenths / 10} →</span>
             <strong className="text-sm text-accent">{t('cookingWorkbench.priceLabel', { price: sale })}</strong>
-            <span>{t('cookingWorkbench.saleRound', { delta: (adjustment > 0 ? '+' : '') + adjustment })}</span>
+            <span>{t('cookingWorkbench.saleRound', { delta: signed(adjustment) })}</span>
+            <span data-sale-profit>{t('cookingWorkbench.saleProfit', { cost, profit: signed(sale - cost) })}</span>
           </div>
           {items.length === 2 && items.some((item, i) => item?.cookingTags?.includes('any_fish') && prices[1 - i] === 2) && (
             <p>{t('cookingWorkbench.saleFish')}</p>

@@ -38,6 +38,7 @@ mod assets;
 mod credentials;
 mod diagnostics;
 mod frontend;
+pub mod living_icons;
 mod logs;
 mod notifications;
 mod project;
@@ -709,6 +710,12 @@ protected_routes! {
     get "/interface" => project::get_interface,
     get "/account-state" => account::get_account_state,
     get "/album-sync" => account::read_album_sync,
+    get "/bag-scan" => account::read_bag_scan,
+    get "/living-icons" => living_icons::get_status,
+    post "/living-icons/download" => living_icons::start,
+    post "/living-icons/stop" => living_icons::cancel,
+    get "/backpack" => account::get_backpack,
+    post "/backpack/scan" => account::save_backpack_scan,
     get "/redeem-codes" => account::get_redeem_codes_state,
     post "/redeem-codes/status" => account::set_redeem_code_status,
     get "/cuisine-record" => account::get_cuisine_record,
@@ -717,6 +724,8 @@ protected_routes! {
     post "/fertilizer-timer/clear" => account::clear_fertilizer_timer,
     get "/ingredient-groups" => account::get_ingredient_groups,
     post "/ingredient-groups" => account::update_ingredient_groups,
+    get "/wishlist" => account::get_wishlist,
+    post "/wishlist" => account::update_wishlist,
     get "/fishing-stats" => account::get_fishing_stats,
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     post "/fishing/flick-calibration/reset" => account::reset_flick_calibration,

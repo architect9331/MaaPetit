@@ -66,7 +66,7 @@ import { useIngredientGroups } from '@/hooks/useIngredientGroups';
 import { useIngredientGroupStore } from '@/stores/ingredientGroupStore';
 import { cookingItems } from '@/utils/handbookCooking';
 import { listGroups } from '@/utils/ingredientGroups';
-import { localizedItemName } from '@/utils/handbook';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel, type CuisineRecipe, type DishCategoryId } from '@/utils/cuisineRecipes';
 import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
 
@@ -94,7 +94,7 @@ function useItemName() {
   const language = i18n.resolvedLanguage ?? i18n.language;
   return (id: string) => {
     const item = cookingItems[id];
-    return item ? localizedItemName(item.name, item.enName, language) : id;
+    return item ? cookingMaterialName(id, item.name, language) : id;
   };
 }
 

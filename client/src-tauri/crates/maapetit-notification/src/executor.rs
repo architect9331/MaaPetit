@@ -2,6 +2,7 @@
 //! transport receives only its own fields and the shared submission permit.
 use super::submission::{before_deadline, Deadline, DeliveryProgress, Failure, Progress};
 use super::{
+    bark::Bark,
     qq::{send_qq_bot, Qq, QQ_SERVICE},
     serverchan_max::{send_server_chan_max, ServerChanMax},
     telegram::Telegram,
@@ -48,6 +49,7 @@ enum Target {
     Desktop(super::desktop::Permit),
     ServerChanMax(ServerChanMax),
     Telegram(Telegram),
+    Bark(Bark),
     Weixin(String, Option<weixin::Permit>),
 }
 
@@ -62,6 +64,9 @@ impl Target {
             Some(config.bot_token.as_str()),
             Some(config.chat_id.as_str()),
             Some(config.message_thread_id.as_str()),
+            Some(config.device_key.as_str()),
+            Some(config.group.as_str()),
+            Some(config.level.as_str()),
         ]
         .into_iter()
         .flatten()
@@ -80,6 +85,7 @@ impl Target {
                 .map(Self::Desktop)
                 .ok_or((DeliveryCode::InvalidConfig, "Missing desktop permit".into())),
             "telegram" => config.telegram().map(Self::Telegram),
+            "bark" => config.bark().map(Self::Bark),
             "serverChanMax" => Ok(Self::ServerChanMax(config.into())),
             "clawbotLive" => Ok(Self::Weixin(config.id, config.weixin)),
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
@@ -108,6 +114,7 @@ impl Target {
                 super::desktop::send(permit, title, content, *manual, deadline, progress).await
             }
             Self::Telegram(bot) => bot.send(title, content, deadline, progress).await,
+            Self::Bark(bark) => bark.send(title, content, deadline, progress).await,
             Self::ServerChanMax(scm) => {
                 send_server_chan_max(&scm, title, content, deadline, progress).await
             }
@@ -141,7 +148,7 @@ pub(super) async fn deliver_batch(
         let id = config.id.clone();
         let kind = config.kind.clone();
         // Direct IPC batches carry caller-supplied text and no host grant.
-        let target = if kind == "telegram" && !manual && guard.is_none() {
+        let target = if matches!(kind.as_str(), "telegram" | "bark") && !manual && guard.is_none() {
             Err(super::submission::interrupted())
         } else {
             Target::prepare(config)

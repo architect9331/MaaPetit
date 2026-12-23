@@ -84,6 +84,8 @@ describe('configService.sanitizeCredentialBackup', () => {
             { id: 'sealed', type: 'serverChanMax', sendKey: 'enc:v2:kept' },
             { id: 'empty', type: 'serverChanMax', sendKey: '' },
             { id: 'tg', type: 'telegram', botToken: 'secret', chatId: '-77777', messageThreadId: '33' },
+            { id: 'bk', type: 'bark', enabled: true, deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive' },
+            { id: 'bk-sealed', type: 'bark', enabled: false, deviceKey: 'enc:v2:kept', group: 'MaaPetit', level: 'active' },
           ],
         },
       },
@@ -96,6 +98,8 @@ describe('configService.sanitizeCredentialBackup', () => {
     expect(configs[1].sendKey).toBe('enc:v2:kept');
     expect(configs[2].sendKey).toBe('');
     expect(configs[3]).toEqual({ id: 'tg', type: 'telegram', enabled: false });
+    expect(configs[4]).toEqual({ id: 'bk', type: 'bark', enabled: true, group: 'MaaPetit', level: 'timeSensitive' });
+    expect(configs[5].deviceKey).toBe('enc:v2:kept');
   });
 
   it('pauses a Telegram backup if redaction would broaden the audience', () => {

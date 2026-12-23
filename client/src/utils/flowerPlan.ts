@@ -2,6 +2,7 @@ import {
   FLOWER_FAMILIES,
   CUSTOM_GARDEN_MAX_SIZE,
   MAX_PLACEMENT_SIDE,
+  canTrimForPlacement,
   getFamilyRecipes, flowerRoutes, trialRecipe,
   getFlowerIconName,
   getMultiRecipeTopology,
@@ -12,6 +13,7 @@ import {
   type FlowerRecipe,
   type QuantityMode,
   type SolveMultiRecipeParams,
+  type SolveMultiRecipeResult,
   type SolveObjective,
   type SpaceMode,
 } from './flowerHybrid';
@@ -24,6 +26,37 @@ export const MAX_MAX_FLOWER_COUNT = 999;
 
 export function exceedsPlacementLimit(rows: number, cols: number) {
   return rows > MAX_PLACEMENT_SIDE || cols > MAX_PLACEMENT_SIDE;
+}
+
+/** 只调整展示和摆放的矩形，保留原始搜索窗口及其逐格续算键。 */
+export function flowerPlacementLayout(
+  spaceMode: SpaceMode, layout: Pick<SolveMultiRecipeResult, 'rows' | 'cols' | 'cells' | 'obstacles' | 'boundaryMode'>,
+) {
+  const { rows, cols, cells, obstacles, boundaryMode } = layout;
+  if (!exceedsPlacementLimit(rows, cols) || spaceMode !== 'unbounded' ||
+      cells.length !== rows * cols || obstacles.length !== cells.length) return layout;
+
+  let top = rows, left = cols, bottom = -1, right = -1, obstacleCount = 0;
+  cells.forEach((cell, i) => {
+    if (obstacles[i]) obstacleCount++;
+    if (!cell) return;
+    const row = Math.floor(i / cols), col = i % cols;
+    top = Math.min(top, row);
+    bottom = Math.max(bottom, row);
+    left = Math.min(left, col);
+    right = Math.max(right, col);
+  });
+  const boundingBoxRows = bottom - top + 1, boundingBoxCols = right - left + 1;
+  if (!canTrimForPlacement(spaceMode, boundaryMode, { obstacleCount, boundingBoxRows, boundingBoxCols })) return layout;
+
+  // 窄阵尽量保留到手绘可恢复的最小边长，不扩大原阵。
+  const height = Math.min(rows, Math.max(CUSTOM_GARDEN_MIN_SIZE, boundingBoxRows));
+  const width = Math.min(cols, Math.max(CUSTOM_GARDEN_MIN_SIZE, boundingBoxCols));
+  top = Math.min(top, rows - height);
+  left = Math.min(left, cols - width);
+  const trimmed = Array.from({ length: height * width }, (_, i) =>
+    cells[(top + Math.floor(i / width)) * cols + left + i % width]);
+  return { rows: height, cols: width, cells: trimmed, obstacles: Array<boolean>(trimmed.length).fill(false), boundaryMode };
 }
 
 /** 转入手动微调时原样复制花位。尽量保留外围草地，不把可摆放的阵型扩成超限画布。 */

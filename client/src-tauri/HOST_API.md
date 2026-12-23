@@ -1,6 +1,6 @@
 # 桌面和浏览器的业务能力
 
-入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 155 个 IPC 命令、72 个 HTTP 方法与路径组合以及 23 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
+入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 163 个 IPC 命令、80 个 HTTP 方法与路径组合以及 23 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
 
 | 功能 | 客户端服务 | 宿主行为 |
 | --- | --- | --- |
@@ -47,8 +47,8 @@
 
 ### 账号与统计
 
-- IPC　`get_fertilizer_timer`、`clear_fertilizer_timer`、`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`
-- HTTP　`GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`
+- IPC　`get_fertilizer_timer`、`clear_fertilizer_timer`、`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`、`get_wishlist`、`update_wishlist`、`get_backpack`、`save_backpack_scan`、`living_icons_status`、`download_living_icons`、`stop_living_icons`、`read_bag_scan`
+- HTTP　`GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`、`GET /wishlist`、`POST /wishlist`、`GET /backpack`、`POST /backpack/scan`、`GET /living-icons`、`POST /living-icons/download`、`POST /living-icons/stop`、`GET /bag-scan`
 
 配肥计时查询返回当前记录或 `null`。`hostNow`、`startedAt` 和 `dueAt` 均为 Unix 毫秒时间戳。客户端按宿主时间显示倒计时，收到 `fertilizer-timer-changed` 后重新查询，只有 `handled` 为真时才直接清除完成记录。取消计时或清除记录均需传入对应的 `id`。
 

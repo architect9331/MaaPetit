@@ -21,6 +21,7 @@ import {
   customFlowerPlan,
   defaultFlowerPlan,
   defaultFlowerTrial,
+  flowerPlacementLayout,
   flowerPlanSettings,
   getTargetPriority,
   loadFlowerPlan,
@@ -57,6 +58,31 @@ function run(params: SolveMultiRecipeParams, mode: TargetPriority, order: Flower
   });
   return { priority, layout, result, checks, contributions };
 }
+
+describe('placement bounds', () => {
+  const flower = { family: winter.family, color: 'orange' as const };
+  function field(rows: number, cols: number, ...positions: number[]) {
+    const cells = Array.from({ length: rows * cols }, (_, i) => positions.includes(i) ? flower : null);
+    return { rows, cols, cells, obstacles: Array<boolean>(cells.length).fill(false), boundaryMode: winter.boundaryMode };
+  }
+
+  it('removes only outside rows and columns without closing gaps or changing the source', () => {
+    const padded = field(18, 20, 2 * 20 + 4, 16 * 20 + 18);
+    expect(flowerPlacementLayout('unbounded', padded)).toEqual(field(15, 15, 0, 224));
+    expect(padded).toEqual(field(18, 20, 2 * 20 + 4, 16 * 20 + 18));
+    expect(flowerPlacementLayout('unbounded', field(16, 3, 5, 47))).toEqual(field(15, 3, 2, 44));
+    expect(flowerPlacementLayout('unbounded', field(3, 16, 0, 14))).toEqual(field(3, 15, 0, 14));
+  });
+
+  it('keeps the original anchor for custom terrain, already valid, empty and truly oversized layouts', () => {
+    const padded = field(16, 3, 3, 4);
+    expect(flowerPlacementLayout('custom', padded)).toBe(padded);
+    for (const layout of [
+      field(15, 15, 40, 41), field(16, 3), field(16, 3, 0, 45), field(3, 16, 0, 15),
+      { ...padded, boundaryMode: 'walled' as const }, { ...padded, obstacles: [true, ...padded.obstacles.slice(1)] },
+    ]) expect(flowerPlacementLayout('unbounded', layout)).toBe(layout);
+  });
+});
 
 describe('editing calculated layouts', () => {
   it.each([[13, 13, 15, 15], [15, 14, 15, 15], [32, 31, 32, 32]])(

@@ -69,7 +69,7 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     iconSrc: GAME_ICONS.album,
     desktopOnly: true,
   },
-  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '地砖设计图', iconSrc: GAME_ICONS.tileArt },
+  { page: 'tileArt', labelKey: 'tileArt.title', fallback: '拼豆设计', iconSrc: GAME_ICONS.tileArt },
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
 
