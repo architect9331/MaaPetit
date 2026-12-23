@@ -416,6 +416,20 @@
     },
     "timeout": 3600000
   },
+  "MaaPetit_FlowerPicking": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.flower_picking",
+    "custom_action_param": {
+      "line_detector": "ai",
+      "sunrise": "07:00",
+      "sunset": "16:00",
+      "pickup_hold_s": 1.0,
+      "walk_step_s": 0.22,
+      "align_camera": true
+    },
+    "timeout": 3600000
+  },
   "MaaPetit_ShopBulkBuy": {
     "recognition": "DirectHit",
     "action": "Custom",

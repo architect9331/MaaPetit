@@ -122,6 +122,15 @@
               }
             },
             {
+              "slug": "manual/features/flower-picking",
+              "file": "manual/features/flower-picking.md",
+              "title": { "zh-cn": "自动摘花", "en-us": "Auto Flower Picking" },
+              "description": {
+                "zh-cn": "沿白线路线自动摘花：路线铺法、拾取提示触发方式、日照设置与注意事项。",
+                "en-us": "Line-route flower picking: route layout, pickup prompt handling, daylight setting, and notes."
+              }
+            },
+            {
               "slug": "manual/features/resident-assist",
               "file": "manual/features/resident-assist.md",
               "title": { "zh-cn": "常驻辅助（12 项）", "en-us": "Resident Assist (12 Items)" },

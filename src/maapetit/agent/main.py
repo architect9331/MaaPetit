@@ -38,6 +38,7 @@ import maapetit.agent.action.custom_movement
 import maapetit.agent.action.daily_config
 import maapetit.agent.action.daily_tasks
 import maapetit.agent.action.exploration
+import maapetit.agent.action.flower_picking
 import maapetit.agent.action.flower_placement
 import maapetit.agent.action.game_key
 import maapetit.agent.action.glenn_food
