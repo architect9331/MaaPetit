@@ -209,6 +209,8 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 
 ## Six-pond fishing (Windows)
 
+The [illustrated six-pond guide (PDF in Chinese, 11 MB)](../../../zh-cn/manual/features/six-pond-fishing-guide.pdf) includes a 32 × 20 layout, the starting view at a1, calibration steps and sample catches.
+
 Arrange six ponds in two rows of three around a closed path with four right-angle stops and no forks. Each corner needs a solid bank to stop the character. The route runs clockwise with a 90° right turn between stops. Equip a rod, return to the idle HUD and keep the game in the foreground.
 
 | Stop | Face | Fishing order |
