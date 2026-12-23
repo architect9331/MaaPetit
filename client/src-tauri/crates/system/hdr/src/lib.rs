@@ -1,8 +1,8 @@
-//! Windows HDR WGC FP16 采集与 GPU 色调映射模块（GitHub Issue #50）。
+//! Windows 控制器的 WGC 采集服务及跨平台控制器句柄。
 //!
-//! - 跨平台导出 `HdrCaptureMode`、`HdrRuntimeConfig` 与纯数学/像素处理函数，便于离线单测；
-//! - Windows 平台额外提供显示器 HDR/参考白探测（`display`）、WGC FP16 + D3D11 Compute Shader
-//!   采集（`wgc_capture`）与零 PNG 编解码 `CustomController` 代理（`controller_proxy`）。
+//! FramePool 控制器持有一个采集线程。普通截图返回原始尺寸 BGR，由 Maa 处理坐标与缩放。
+//! 共享帧流使用同一帧池，在 GPU 上按请求缩放，借助事件和共享内存返回带时间戳的 BGR。
+//! SDR 使用 BGRA8，HDR 使用 FP16 和色调映射。非 FramePool 方式保留原生截图能力。
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
@@ -58,7 +58,7 @@ pub enum HdrCaptureMode {
     Auto,
     /// 强制走 WGC FP16 + GPU 色调映射。
     Force,
-    /// 关闭兼容包装，直接使用原生 `Win32Controller` 8-bit 采集。
+    /// 关闭 HDR 色调映射。FramePool 仍使用 Rust WGC 的 SDR 路径。
     Off,
 }
 
@@ -79,7 +79,7 @@ impl HdrCaptureMode {
         }
     }
 
-    /// 是否需要启用外层 `CustomController` 代理（`Auto` / `Force` 共享同一池键，支持免重连热切）。
+    /// 非 FramePool 截图方式是否需要 HDR 代理（`Auto` / `Force` 共享同一池键，支持免重连热切）。
     pub fn uses_proxy(self) -> bool {
         !matches!(self, Self::Off)
     }
