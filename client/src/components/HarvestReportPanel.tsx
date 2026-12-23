@@ -550,6 +550,7 @@ export function HarvestReportPanel({
 
           {/* 当日场次明细 */}
           <HarvestSessionList
+            server={server}
             kind={kind}
             meta={meta}
             sessions={sessions}

@@ -2,6 +2,8 @@
  * 钓鱼数据悬浮窗前后端同步与事件定序辅助工具（纯逻辑，便于离线单测覆盖）。
  */
 
+import { parseGameServer } from '@/types/config';
+
 export interface OverlaySyncQueue<TPayload extends object> {
   enqueue: (payload: TPayload) => void;
   dispose: () => void;
@@ -168,7 +170,11 @@ export function applyIncomingOverlayConfig<T extends { configSeq?: number }>(
     return { nextConfig: current, nextSeq: lastConfigSeq, applied: false };
   }
   return {
-    nextConfig: { ...current, ...incoming },
+    nextConfig: {
+      ...current,
+      ...incoming,
+      ...('gameServer' in incoming && { gameServer: parseGameServer(incoming.gameServer) ?? 'cn' }),
+    },
     nextSeq: incomingSeq !== null ? incomingSeq : lastConfigSeq,
     applied: true,
   };
