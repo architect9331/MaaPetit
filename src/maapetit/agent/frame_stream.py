@@ -89,6 +89,9 @@ def _subscribe(
         wintypes.LPCWSTR,
     )
     kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.ReleaseMutex.argtypes = (wintypes.HANDLE,)
     kernel.SetEvent.argtypes = (wintypes.HANDLE,)
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
@@ -107,6 +110,24 @@ def _subscribe(
     if error == _ERROR_ALREADY_EXISTS:
         raise OSError("controller already has a frame subscriber")
 
+    # The entering thread owns the mutex until context exit. Windows also
+    # wakes the host on abandonment if the thread or process dies.
+    owner = kernel.CreateMutexW(None, True, name + "-owner")
+    error = ctypes.get_last_error()
+    if not owner:
+        raise ctypes.WinError(error)
+    stack.callback(kernel.CloseHandle, owner)
+    if error == _ERROR_ALREADY_EXISTS:
+        raise OSError("previous frame subscription is still closing")
+    attached = False
+
+    def release() -> None:
+        if not kernel.ReleaseMutex(owner):
+            _log.warning("Failed to release frame subscription")
+        elif attached and kernel.WaitForSingleObject(ready, 2000) != 0:
+            _log.warning("Frame host did not acknowledge unsubscribe")
+
+    stack.callback(release)
     width, height = target
     memory = stack.enter_context(
         mmap.mmap(-1, _HEADER.size + width * height * 3, tagname=name + "-image")
@@ -115,14 +136,20 @@ def _subscribe(
         (height, width, 3), dtype=np.uint8, buffer=memory, offset=_HEADER.size
     )
 
+    _HEADER.pack_into(memory, 0, *source, *target, 0, -2)
+
     def exchange(after: int) -> int:
-        _HEADER.pack_into(memory, 0, *source, *target, after, -1)
+        nonlocal attached
+        struct.pack_into("<qq", memory, 16, after, -2)
         if not kernel.SetEvent(request):
             raise ctypes.WinError(ctypes.get_last_error())
         # Bound a dead host, not the time between reads. SetEvent wakes us immediately.
         if kernel.WaitForSingleObject(ready, 2000) != 0:
+            attached = False
             raise OSError("frame host did not respond")
-        return int(_HEADER.unpack_from(memory)[-1])
+        stamp = int(_HEADER.unpack_from(memory)[-1])
+        attached = stamp != -2  # untouched if the host could not map the image
+        return stamp
 
     reader = ReadFrame(exchange, pixels)
     stack.callback(reader.close)
@@ -146,7 +173,7 @@ def frame_stream(
             ):
                 name = info.get("frame_stream")
                 if not isinstance(name, str) or not re.fullmatch(
-                    r"Local\\MaaPetitFrames-[0-9a-f]{32}", name
+                    r"Local\\MaaPetitFrames-v2-[0-9a-f]{32}", name
                 ):
                     raise OSError("controller advertised no compatible frame stream")
                 reader = _subscribe(stack, name, controller.resolution, target)

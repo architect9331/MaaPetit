@@ -74,37 +74,57 @@ def test_missing_subscription_uses_controller_and_propagates_task_error(monkeypa
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 kernel events")
 def test_event_handoff_exclusive_reader_and_reconnect():
-    name = "Local\\MaaPetitFrames-" + uuid4().hex
+    name = "Local\\MaaPetitFrames-v2-" + uuid4().hex
     k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateEventW.restype = k.OpenEventW.restype = wintypes.HANDLE
+    k.CreateEventW.restype = k.OpenEventW.restype = k.OpenMutexW.restype = (
+        wintypes.HANDLE
+    )
     k.CloseHandle.argtypes = k.SetEvent.argtypes = (wintypes.HANDLE,)
     k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k.ReleaseMutex.argtypes = (wintypes.HANDLE,)
     request = k.CreateEventW(None, False, False, name)
     assert request
 
-    def serve():
+    def serve(width):
         assert k.WaitForSingleObject(request, 3000) == 0
-        with mmap.mmap(-1, 50, tagname=name + "-image") as buf:
-            assert struct.unpack_from("<IIIIqq", buf) == (3840, 2160, 3, 2, 0, -1)
-            buf[32:35] = bytes([1, 2, 3])
-            struct.pack_into("<q", buf, 24, 17)
         ready = k.OpenEventW(2, False, name + "-ready")
-        assert ready and k.SetEvent(ready)
+        owner = k.OpenMutexW(0x100000, False, name + "-owner")
+        assert ready and owner
+        with mmap.mmap(-1, 32 + width * 6, tagname=name + "-image") as buf:
+            for after in (0, 17):
+                if after:
+                    assert k.WaitForSingleObject(request, 3000) == 0
+                assert struct.unpack_from("<IIIIqq", buf) == (
+                    3840,
+                    2160,
+                    width,
+                    2,
+                    after,
+                    -2,
+                )
+                buf[32:35] = bytes([1, 2, 3])
+                struct.pack_into("<q", buf, 24, after + 17)
+                assert k.SetEvent(ready)
+            assert k.WaitForSingleObject(owner, 3000) == 0
+        assert k.ReleaseMutex(owner)
+        k.CloseHandle(owner)
+        assert k.SetEvent(ready)
         k.CloseHandle(ready)
 
     try:
-        for _ in range(2):
+        for width in (3, 1024):
             ctypes.set_last_error(183)
-            with stream.frame_stream(controller(name), (3, 2)) as read:
+            with stream.frame_stream(controller(name), (width, 2)) as read:
                 assert read
                 with stream.frame_stream(controller(name), (3, 2)) as duplicate:
                     assert duplicate is None
-                worker = Thread(target=serve)
+                worker = Thread(target=serve, args=(width,))
                 worker.start()
-                image = read()
-                worker.join()
-                assert image.shape == (2, 3, 3)
-                assert image[0, 0].tolist() == [1, 2, 3]
+                for _ in range(2):
+                    image = read()
+                    assert image.shape == (2, width, 3)
+                    assert image[0, 0].tolist() == [1, 2, 3]
+            worker.join()
             assert read() is None
     finally:
         k.CloseHandle(request)
