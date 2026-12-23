@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyWriteError,
   FileLogWriter,
+  IncrementalSha256,
   type FileLogFsAdapter,
 } from '../src/utils/fileLogWriter';
 import { formatLocalDateTime } from '../src/utils/logFormatter';
@@ -506,5 +507,35 @@ describe('flush and error classification', () => {
     expect(classifyWriteError(errorWithCode('EBUSY'))).toBe('transient');
     expect(classifyWriteError(errorWithCode('ENOENT'))).toBe('transient');
     expect(classifyWriteError(new Error('mystery'))).toBe('transient');
+  });
+});
+
+describe('IncrementalSha256 and content anchors', () => {
+  it('matches standard SHA-256 vectors including empty, abc, and multi-block payloads', () => {
+    const encoder = new TextEncoder();
+    const cases: Array<[string, string]> = [
+      ['', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],
+      ['abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'],
+      ['a'.repeat(128), '6836cf13bac400e9105071cd6af47084df8eaf5abd24a3c202c3d23a3f03923e'],
+    ];
+    for (const [input, expected] of cases) {
+      const hasher = new IncrementalSha256();
+      hasher.update(encoder.encode(input));
+      expect(hasher.digestHex()).toBe(expected);
+    }
+  });
+
+  it('produces non-destructive digest snapshots across incremental updates', () => {
+    const encoder = new TextEncoder();
+    const hasher = new IncrementalSha256();
+    hasher.update(encoder.encode('hello '));
+    const snap1 = hasher.digestHex();
+    hasher.update(encoder.encode('world'));
+    const snap2 = hasher.digestHex();
+
+    const full = new IncrementalSha256();
+    full.update(encoder.encode('hello world'));
+    expect(snap1).not.toBe(snap2);
+    expect(snap2).toBe(full.digestHex());
   });
 });
