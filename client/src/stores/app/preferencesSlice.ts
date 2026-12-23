@@ -42,9 +42,9 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
     logRetentionConfigured: false,
     lastLogCleanupAt: 0,
     lastCacheCleanupAt: 0,
-    helpImproveSoftware: false,
-    helpImproveUsageTelemetry: false,
-    helpImproveCoastalSamples: false,
+    helpImproveSoftware: true,
+    helpImproveUsageTelemetry: true,
+    helpImproveCoastalSamples: true,
     customAccents: [],
     setTheme: (theme) => {
       set({ theme });
@@ -113,69 +113,25 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
       // 调试 / 开发版本强制关闭，忽略开启请求
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       const next = blocked ? false : enabled;
-      set((state) => ({
-        helpImproveSoftware: next,
-        ...(state.consentRecord
-          ? {
-              consentRecord: {
-                ...state.consentRecord,
-                telemetry: { ...state.consentRecord.telemetry, diagnostics: next },
-              },
-            }
-          : {}),
-      }));
+      set({ helpImproveSoftware: next });
       setTelemetryEnabled(next, false);
     },
     setHelpImproveUsageTelemetry: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
-      const next = blocked ? false : enabled;
-      set((state) => ({
-        helpImproveUsageTelemetry: next,
-        ...(state.consentRecord
-          ? {
-              consentRecord: {
-                ...state.consentRecord,
-                telemetry: { ...state.consentRecord.telemetry, usageTelemetry: next },
-              },
-            }
-          : {}),
-      }));
+      set({ helpImproveUsageTelemetry: blocked ? false : enabled });
     },
     setHelpImproveCoastalSamples: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
-      const next = blocked ? false : enabled;
-      set((state) => ({
-        helpImproveCoastalSamples: next,
-        ...(state.consentRecord
-          ? {
-              consentRecord: {
-                ...state.consentRecord,
-                telemetry: { ...state.consentRecord.telemetry, coastalSamples: next },
-              },
-            }
-          : {}),
-      }));
+      set({ helpImproveCoastalSamples: blocked ? false : enabled });
     },
     setAllHelpImprove: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       const next = blocked ? false : enabled;
-      set((state) => ({
+      set({
         helpImproveSoftware: next,
         helpImproveUsageTelemetry: next,
         helpImproveCoastalSamples: next,
-        ...(state.consentRecord
-          ? {
-              consentRecord: {
-                ...state.consentRecord,
-                telemetry: {
-                  diagnostics: next,
-                  usageTelemetry: next,
-                  coastalSamples: next,
-                },
-              },
-            }
-          : {}),
-      }));
+      });
       setTelemetryEnabled(next, false);
     },
     addCustomAccent: (accent) => {
@@ -382,16 +338,6 @@ export function createPreferencesSlice(set: AppStore['setState'], get: AppStore[
 
     setupVersion: 0,
     setSetupVersion: (version) => set({ setupVersion: version }),
-    consentRecord: undefined,
-    setConsentRecord: (record) => set({ consentRecord: record }),
-    acknowledgedAnnouncements: {},
-    acknowledgeAnnouncement: (id, record) =>
-      set((state) => ({
-        acknowledgedAnnouncements: {
-          ...state.acknowledgedAnnouncements,
-          [id]: record,
-        },
-      })),
     preflightAcks: [],
     acknowledgePreflight: (id) =>
       set((state) => ({

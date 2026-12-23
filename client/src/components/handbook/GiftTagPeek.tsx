@@ -78,6 +78,9 @@ export function GiftTagPeek({ tag, label, onClose, living, onOpenLiving }: Props
               <X size={16} />
             </button>
           </div>
+          {[...list.items, ...list.inferred].some((item) => living.has(item)) && (
+            <p className="text-xs text-text-secondary" data-gift-tag-hint>{t('handbook.giftTagItemsOpen')}</p>
+          )}
           <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
             <ItemGrid items={list.items} label={itemName} living={living} onOpenLiving={onOpenLiving} />
             {list.inferred.length > 0 && (
@@ -113,6 +116,7 @@ function ItemGrid({ items, label, living, onOpenLiving }: Pick<Props, 'label' | 
             {living.has(item) ? (
               <button type="button" onClick={() => onOpenLiving(item)} className={`${box} transition-colors hover:border-accent/60`}>
                 {content}
+                <span aria-hidden="true" className="ml-auto shrink-0 text-text-secondary">›</span>
               </button>
             ) : (
               <span className={box}>{content}</span>

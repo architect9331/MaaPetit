@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import task_time
+from maapetit.agent.passive_poll import poll_passive_frame
 
 from .models import EatDiagnostics, EatFailure, FoodBagGuard, FoodBagBackoff, PreEatTimeout
 from .vision import (
@@ -594,6 +595,8 @@ class _SafeEatSession:
                     if self.runtime.stopped:
                         return (False, 0, self.latest)
                     self.latest = self.runtime.capture()
+                    # Eating pauses the cast cycle; keep watching the visit capsule.
+                    poll_passive_frame(self.runtime, self.latest)
                     continue
             elif not expired:
                 previous = None
@@ -614,6 +617,7 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
+            poll_passive_frame(self.runtime, self.latest)
         return _PreEatBlocked(blocked)
 
     def _check_occluding_modal(
@@ -747,6 +751,9 @@ class _SafeEatSession:
                 if task_time.monotonic() >= deadline:
                     return (True, (False, 0, self.latest))
                 continue
+            # Eating animations take seconds; keep watching the top-right visit capsule
+            # only when the food bag is not open.
+            poll_passive_frame(self.runtime, curr)
             st = self.food_vision.inspect(curr)
             if self.eat_rejected_fn is not None and self.eat_rejected_fn(curr):
                 self.saw_animation = False

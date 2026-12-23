@@ -276,6 +276,5 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // 匿名遥测命令
         core_bridge::telemetry_init,
         core_bridge::telemetry_set_enabled,
-        core_bridge::get_telemetry_identifiers,
     ]
 }

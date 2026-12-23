@@ -2,6 +2,7 @@ import { useTabEntry } from '@/components/ui/useTabEntry';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { History, Loader2, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
@@ -15,7 +16,6 @@ import {
   type ChangelogEntry,
 } from '@/services/updateService';
 import { isTauri, loggers } from '@/utils';
-import { openAnnouncementExternalLink } from '@/components/announcement';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { TabRail } from '@/components/ui/TabRail';
 
@@ -124,7 +124,9 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
     const href = anchor?.getAttribute('href');
     if (href && /^https?:\/\//i.test(href)) {
       event.preventDefault();
-      openAnnouncementExternalLink(href);
+      void openUrl(href).catch((err) => {
+        loggers.ui.error('打开更新日志链接失败:', err);
+      });
     }
   }, []);
 

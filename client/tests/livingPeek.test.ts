@@ -72,6 +72,16 @@ describe('the furniture and clothing card on the friends page', () => {
     expect(JSON.parse(store.get(OWNED)!)).toEqual(['1101', String(item.id)]);
   });
 
+  it('tells players that gifts can be opened and lead to the market', async () => {
+    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose: vi.fn(), initialNeighborId: 'manna' }));
+    await React.act(async () => { await loadLivingEntries(); });
+    const hint = (name: string) => elements().find((element) => element.getAttribute(name) !== null);
+    expect(hint('data-gifts-hint')!.textContent).toContain('聚合站');
+    expect(hint('data-gift-tag-hint')).toBeUndefined();
+    await click(elements().find((element) => element.getAttribute('data-gift-tag') === '黑色')!);
+    expect(hint('data-gift-tag-hint')!.textContent).toContain('聚合站');
+  });
+
   it('opens from a named gift, an outfit and a tag list, and goes back to where it was', async () => {
     const onSearchAggregator = vi.fn();
     await render(React.createElement(NeighborWorkbenchModal, {
@@ -85,6 +95,7 @@ describe('the furniture and clothing card on the friends page', () => {
       expect(peek()).toBeUndefined();
     }
     await click(elements().find((element) => element.getAttribute('data-gift-tag') === '黑色')!);
+    expect(button('公园长凳')!.textContent).toContain('›');
     await click(button('公园长凳')!);
     expect(peek()).toBeDefined();
     await click(peek()!.elements('button').find((element) => element.getAttribute('aria-label') === '关闭')!);

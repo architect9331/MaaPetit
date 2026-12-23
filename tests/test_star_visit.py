@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
+from maapetit.agent import local_ocr
 from maapetit.agent import star_visit as star
 from maapetit.agent.daily.runtime import OCRHit, Runtime
 from maapetit.agent.navigation.controller import Win32ForegroundInput
@@ -365,7 +366,7 @@ def test_local_code_check_rejects_wrong_or_uncertain_characters():
     keys = list("_ABCD1234")
     scores = np.eye(len(keys), dtype=np.float32)[None, :, :]
     model.run.return_value = scores
-    with patch.object(star, "_local_ocr", return_value=(model, keys)):
+    with patch.object(local_ocr, "local_ocr_session", return_value=(model, keys)):
         assert star._matches_target(cells, "ABCD1234")
         assert not star._matches_target(cells, "ABCD1235")
         scores[0, 1, 1] = .4

@@ -35,6 +35,7 @@ import numpy.typing as npt
 from maa.custom_action import CustomAction
 
 from maapetit.agent import debug_hud, star_orders, video_annotations
+from maapetit.agent.visit_request import has_visit_whitelist
 from maapetit.agent.adaptive_flick import bank_offset, raw_size, scene_sample
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
@@ -389,6 +390,7 @@ from .inland.patrol import (
     _normalize_patrol_strategy,
     _timed_stop_label,
     _ContinuousLinePatrol,
+    _PatrolJump,
 )
 from .inland.aim import (
     _select_ready_inland_fishes,
@@ -406,6 +408,7 @@ from .inland.overlays import (
     _recover_stuck_hidden_hud,
     _clear_startup_blocking_popup,
     _guard_patrol_frame,
+    _handle_visit_request,
 )
 from .inland.school import _run_confirmed_school_session
 from .inland.telemetry import (
@@ -1048,6 +1051,8 @@ def _run_inland_session(
         knock_silence_seconds = KNOCK_SILENCE_SECONDS
     auto_eat = bool(params.get("auto_eat", True))
     record_harvest = bool(params.get("record_harvest", True))
+    auto_accept_visit = bool(params.get("auto_accept_visit", False))
+    visit_whitelist = str(params.get("visit_whitelist", "") or "")
     screenshot_dir: Path | None = None
     mask_screenshot_uid = params.get("radiant_screenshot_mask_uid") is not False
     if params.get("auto_radiant_screenshot") is True:
@@ -1135,6 +1140,18 @@ def _run_inland_session(
         return None
 
     popup_state = _PatrolPopupState()
+
+    def _visit_request_poll(frame: Frame) -> bool:
+        """Passive poll attached for this pond run only; True means it clicked."""
+        return _handle_visit_request(
+            runtime, frame, popup_state,
+            auto_accept_visit=auto_accept_visit, visit_whitelist=visit_whitelist,
+        ) == "clicked"
+
+    # Attach for this action only: other fishing modes and tests have no watcher.
+    runtime.passive_frame_poll = (
+        _visit_request_poll if auto_accept_visit and has_visit_whitelist(visit_whitelist) else None
+    )
     retried_line_loss = False
     budget: TimeBudget | None = None
     knock_gate: KnockGate | None = None
@@ -1211,6 +1228,9 @@ def _run_inland_session(
 
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
+        if effective_patrol_strategy == "white_line" and params.get("auto_jump", False):
+            patrol.jump = _PatrolJump(runtime)
+            runtime.log("已启用巡逻自动跳跃（实验性）。")
         runtime.log(
             _format_inland_startup_log(
                 stop_policy,
@@ -1267,9 +1287,13 @@ def _run_inland_session(
                     auto_eat=auto_eat,
                     popup_state=popup_state,
                     cast_strategy_key=cast_strategy.key,
+                    auto_accept_visit=auto_accept_visit,
+                    visit_whitelist=visit_whitelist,
                 )
             if frame is not frame_before_guard:
                 patrol_frame_at = task_time.monotonic()
+            if patrol.jump is not None and (guard_status == "continue" or frame is not frame_before_guard):
+                patrol.jump.interrupt()
             if guard_status == "continue":
                 continue
             if guard_status == "stop":
@@ -1280,6 +1304,12 @@ def _run_inland_session(
                 )
 
             now_t = task_time.monotonic()
+            jump_prompt = False
+            if patrol.jump is not None:
+                jump_prompt = patrol.jump.observe(runtime, adapter, frame, now_t)
+                if patrol.wait_for_landing(runtime, frame, now_t):
+                    continue
+
             if star_orders.pending() and is_idle_hud(f_vision, frame):
                 patrol.stop_walk(adapter)
                 patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
@@ -1617,8 +1647,12 @@ def _run_inland_session(
                     loop_at_end=(route_end_mode == "turnaround"),
                     has_fish_candidate=approaching_fish or bool(castable),
                     enable_sprint=enable_sprint and counters.range_retry is None,
+                    jump_prompt=jump_prompt,
                 )
-            if step_status == "moved":
+            if step_status == "jumped":
+                skip_zones.clear()
+                skip_fish_until = 0.0
+            elif step_status == "moved":
                 if plan.found:
                     retried_line_loss = False
                 skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
@@ -1707,6 +1741,8 @@ def _run_inland_session(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
+        if getattr(runtime, "passive_frame_poll", None) is _visit_request_poll:
+            runtime.passive_frame_poll = None
         if knock_monitor is not None:
             knock_monitor.stop()
         if budget is not None:

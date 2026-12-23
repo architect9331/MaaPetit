@@ -72,6 +72,7 @@ from typing import Any, NamedTuple, Protocol
 
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.ingredient_groups import IngredientGroup, IngredientGroupError
+from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
 from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.next.l3 import (
     INVENTORY_TABS,
@@ -214,6 +215,9 @@ class Recipes:
                    {material.name: material.cooking_tags for material in materials},
                    frozenset(material.name for material in materials if len(material.sell_prices) == len(STAR_LEVELS)),
                    quality)
+
+    def is_fish(self, name: str) -> bool:
+        return not {"any_fish", "freshwater_fish", "sea_fish"}.isdisjoint(self.tags.get(name, ()))
 
     def tab(self, name: str) -> int:
         """The slot list's tab (``INVENTORY_TABS`` index) an ingredient sits under; 0 (全部)
@@ -488,6 +492,11 @@ def _option_json(raw: Any) -> Any:
     return raw
 
 
+def _skip_dish(item: Any) -> bool:
+    """An explicit zero in the editor. Legacy numeric 0 still means until exhausted."""
+    return isinstance(item, Mapping) and isinstance(item.get("recipe"), str) and bool(item.get("portions") == "skip")
+
+
 def parse_plan(raw: Any, recipes: Recipes, default_portions: int, *, keep: Mapping[str, Reserve] | None = None,
                notes: list[str] | None = None, errors: list[str] | None = None,
                groups: Groups | None = None) -> tuple[list[PlanEntry], list[str]]:
@@ -495,7 +504,8 @@ def parse_plan(raw: Any, recipes: Recipes, default_portions: int, *, keep: Mappi
     "target"}]``, the option as JSON text), or plain text (``菜名*12（食材，2:食材），菜名``).
     Returns the entries and the names that are not recipes; whatever else was left out (an
     ingredient, a repeated dish, a value that cannot be read) is added to ``notes``, user-facing.
-    A dish whose portion count is there but wrong (negative, not a whole number) is left out and
+    A signed count of -1 cooks until exhausted (legacy 0). An explicit "skip" leaves the row
+    out. A dish whose portion count is otherwise invalid is left out and
     named in ``errors`` (in ``notes`` when not given): the task must not run with it.
     ``keep`` is the reserve by ingredient name, put on the chosen slots; ``groups`` are the
     ingredient groups its slots may name."""
@@ -511,9 +521,12 @@ def parse_plan(raw: Any, recipes: Recipes, default_portions: int, *, keep: Mappi
         for item in raw:
             if isinstance(item, Mapping) and isinstance(item.get("recipe"), str):
                 recipe = str(item["recipe"])
-                portions = _portions(item.get("portions"), default_portions)
+                count = item.get("portions")
+                if _skip_dish(item):
+                    continue
+                portions = 0 if count == -1 and item.get("target") != "unlock" else _portions(count, default_portions)
                 if portions is None:
-                    errors.append(f"菜谱清单里「{recipe}」的份数「{item.get('portions')}」不是 0 或正整数")
+                    errors.append(f"菜谱清单里「{recipe}」的份数「{count}」不是 0 或正整数，也不是表示用完为止的 -1")
                     continue
                 items.append((recipe, portions, item.get("materials"), recipe))
                 unlock.setdefault(recipe, item.get("target") == "unlock")
@@ -576,7 +589,7 @@ def _is_level(value: Any, levels: Sequence[int]) -> bool:
 def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserve | None:
     """One ingredient's reserve: per star level (``{"stars": [1], "keep": {"1": 4}}``), or the old
     format (a count of every level together). None, with what is wrong in ``errors``, for a value
-    that is there but wrong: a count that is not a whole number of 0 or more, a star level the
+    that is there but wrong: an invalid count (-1 keeps a whole level), a star level the
     ingredient does not have (1 to 3 with stars, ``"0"`` without), or an empty star range."""
     if not isinstance(value, Mapping):
         count = _keep_count(value)
@@ -611,11 +624,11 @@ def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserv
         if not _is_level(level, levels):
             errors.append(f"{where}的星级「{key}」不对，" + ("只能是 1、2、3" if starred else "没有星级的食材只用「0」"))
             return None
-        count = _keep_count(raw)
+        count = KEEP_ALL if raw in (KEEP_ALL, "-1") else _keep_count(raw)
         if count is None:
-            errors.append(f"{where}{_level(level)}的数量「{raw}」不是 0 或正整数")
+            errors.append(f"{where}{_level(level)}的数量「{raw}」不是 -1、0 或正整数")
             return None
-        keep[level] = count
+        keep[level] = higher_keep(keep[level], count)
     return Reserve((keep[0], keep[1], keep[2], keep[3]), stars)
 
 
@@ -636,14 +649,25 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
         raw = None
     if isinstance(raw, Mapping):
         unknown = 0
+        group = None
         for key, value in raw.items():
+            if key == "all_fish":
+                if not isinstance(value, Mapping) or "stars" in value:
+                    errors.append("所有鱼类只能按星级设置保留数量")
+                else:
+                    group = _reserve("单独保留里「所有鱼类」", value, True, errors)
+                continue
             name = recipes.materials.get(str(key)) or recipes.ingredient(str(key))
             if name is None:
                 unknown += 1
                 continue
             reserve = _reserve(f"单独保留里「{name}」", value, name in recipes.starred, errors)
             if reserve is not None and not reserve.empty:
-                keep[name] = reserve
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(reserve)
+        if group is not None and not group.empty:
+            for name in recipes.tags:
+                if recipes.is_fish(name):
+                    keep[name] = keep.get(name, NO_RESERVE).with_minimum(group)
         if unknown:
             notes.append(f"单独保留里有 {unknown} 种食材认不出，已忽略")
     elif isinstance(raw, str):
@@ -658,7 +682,7 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             elif name is None or match is None:
                 notes.append(f"单独保留里的「{part}」认不出是哪种食材，已忽略")
             elif count := _keep_count(match["count"]):
-                keep[name] = Reserve(total=count)
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(Reserve(total=count))
     return keep, notes
 
 
@@ -678,22 +702,26 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
           *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
           stage: Callable[[str], None] | None = None,
           bar_expected: bool | None = None, account: Account | None = None,
-          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0) -> CookRun:
+          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
+          selected: dict[str, Survey] | None = None) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
     record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
     ``StoveMacros.cook``."""
+    # A plan's portion count is an upper bound. Apply the stove's per-stack limit
+    # to a single choice too, even when there is no replacement to rotate to.
+    rotate = rotate or bool(choices)
     cook = partial(stove.cook, max_rounds=rounds, max_portions=portions, max_quality=settings.max_quality,
                    max_stars=settings.max_stars, auto_max=settings.auto_max,
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
-                   bar_expected=bar_expected, rotate=rotate, stage=stage)
+                   bar_expected=bar_expected, rotate=rotate, stage=stage, selected=selected, slot_names=slot_names)
     if account is None:
         return cook(progress=progress)
     noted = [0]
     total: dict[str, int] = {}
 
     def tracked(run: CookRun) -> None:
-        if not noted[0] and run.rounds == 1:
+        if not noted[0] and run.rounds == 1 and run.surveys:
             account.update_stock(run.surveys, stove.log)
         fresh = run.used[noted[0]:]
         noted[0] = len(run.used)
@@ -704,8 +732,8 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
         progress(run)
 
     try:
-        dish = cook(progress=tracked, slot_names=slot_names, track_use=True)
-        if not dish.rounds:
+        dish = cook(progress=tracked, track_use=True)
+        if not dish.rounds and dish.surveys:
             account.update_stock(dish.surveys, stove.log)
         return dish
     finally:
@@ -782,6 +810,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         result.lines = []
     lines = result.lines
     blocked = 0
+    selected: dict[str, Survey] = {}  # one execution only, never seeded from a previous run
     catalog.enter_catalog()
     for index, entry in enumerate(plan):
         if stove.stopped:
@@ -806,6 +835,9 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                 show(f"{title}\n{unlocked.text}")
             unlocked_now = unlocked.status == "unlocked"
             result.unlocked += unlocked_now
+            for unit in unlocked.used:
+                if unit.name in selected:
+                    selected[unit.name] = selected[unit.name].after(unit.stars, unit.rank, 1)
             if unlocked.used and account is not None:
                 used = [Used(unit.name, unit.rank, unit.stars, 1) for unit in unlocked.used]
                 taken = set(account.consume(used, stove.log))
@@ -833,6 +865,9 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                 max_stars=settings.max_stars, choices=entry.choices, keep=keep or {},
                 progress=lambda done, title=title, target=entry.portions: show(
                     f"{title}\n已做 {done}/{target} 份" if target else f"{title}\n已做 {done} 份"))
+            if free.portions:
+                # Free cooking returns portions, not the individual stacks it spent.
+                selected.clear()
             catalog.enter_catalog()  # every dish starts from the list
             if not free.stop_reason:
                 lines.append(f"{entry.recipe}：{free.note}，跳过")
@@ -881,7 +916,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         run, portions, refused = _cook_entry(
             stove, settings, entry, recipes, keep or {}, account,
             lambda run, target, title=title: show(f"{title}\n{_done(run, target)}"),
-            bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"))
+            bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"),
+            selected=selected)
         if refused is not None:
             lines.append(f"{entry.recipe}：{refused}")
             result.endings.append("ingredient_choice_failed")
@@ -907,7 +943,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
 
 def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipes: Recipes,
                 keep: Mapping[str, Reserve], account: Account | None, progress: Callable[[CookRun, int], None],
-                bar: bool | None, *, stage: Callable[[str], None] | None = None) -> tuple[CookRun, int, str | None]:
+                bar: bool | None, *, stage: Callable[[str], None] | None = None,
+                selected: dict[str, Survey] | None = None) -> tuple[CookRun, int, str | None]:
     """Cook one listed dish of the plan, selected at the stove: the run, the portions it was held to
     (0: until the ingredients run out), and why it was not cooked (None when it was).
 
@@ -917,37 +954,68 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
     ``guard_slots`` takes over from the game has only the ingredient it shows: the dish ends when that
     runs out."""
     slot_names = recipes.slots.get(entry.recipe)
+    selected = selected if selected is not None else {}
+    # Stock survives a recipe change. Evidence about the previous dish's slots does not.
+    for name, reading in selected.items():
+        if reading.badge is not None:
+            selected[name] = replace(reading, badge=None)
+    wanted = {name for choice in entry.choices for name in choice.names if name in recipes.starred}
+    missing = wanted - selected.keys()
+    if missing:
+        if stove.slots is None:
+            return CookRun(), entry.portions, "缺少食材图标，无法指定食材"
+        if stage is not None:
+            stage("检查所用食材的库存")
+        stove.log("检查所用食材的库存。")
+        try:
+            readings = stove.slots.survey_selected(entry.choices, missing)
+        except MacroFailed as error:
+            stove.log(f"检查所用食材的库存失败：{error}")
+            return CookRun(stop_reason="ingredient_picker_failed", notes=[str(error)]), entry.portions, None
+        # A hidden stack needs the slot's own survey after clearing the badge.
+        selected.update((name, reading) for name, reading in readings.items() if reading.complete)
+        if account is not None:
+            account.update_stock(readings, stove.log)
     if not any(choice.others for choice in entry.choices):
         choices, portions, refused = guard_slots(stove, entry, recipes, keep, account)
         if refused is not None:
             return CookRun(), portions, refused
         if len({choice.part for choice in choices}) == len({choice.name for choice in choices}):
             run = _cook(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
-                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage)
+                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage,
+                        selected=selected)
             if portions != entry.portions and run.stop_reason == "portions_reached":
                 run.stop_reason = "reserve_held"
             return run, portions, None
     max_rank = QUALITY_RANK.get(settings.max_quality, 1)
     accepts = [tuple(dict.fromkeys(slot)) for slot in slot_names or ()]
     caps = {choice.index: choice.caps for choice in entry.choices}
+
+    def units(choice: SlotChoice) -> tuple[Mapping[int, int], bool]:
+        if choice.name in selected:
+            return selected[choice.name].available(choice.reserve, max_rank, settings.max_stars), False
+        if account is None:
+            return dict[int, int](), False
+        counts, sure = account.units(choice.name, choice.reserve, max_rank, settings.max_stars)
+        # Treat the previous record as an estimate until every hidden stack has been checked.
+        return counts, sure and choice.name not in missing
+
     rotation = Rotation(
         entry.choices, max_rank=max_rank,
         choose=lambda index, name: recipes._choice(index, name, accepts[index], keep, caps=caps.get(index, ())),
         quality=lambda name: recipes.quality.get(name, 0),
-        units=lambda choice: ({}, False) if account is None else account.units(choice.name, choice.reserve, max_rank,
-                                                                              settings.max_stars),
+        units=units,
+        preferred={name for name in wanted if name in selected and selected[name].badge},
         max_stars=settings.max_stars)
     if rotation.out_of_range:
         stove.log(f"「{entry.recipe}」选的{listed(rotation.out_of_range)}超出「食材品质范围」，不用。")
     if rotation.current(entry.portions) is None:
         return CookRun(), entry.portions, "有一格选的食材都超出「食材品质范围」"
-    short = rotation.short(entry.portions)
-    if short:
-        return CookRun(), entry.portions, short
+    target = entry.portions
     total = CookRun()
     cap: int | None = None  # portions still allowed so as not to touch a reserve (``guard_slots``)
     while True:
-        left = entry.portions - total.portions if entry.portions else 0
+        left = target - total.portions if target else 0
         turn = rotation.current(left)
         if turn is None:
             total.stop_reason = "ingredients_exhausted" if total.rounds else "ingredient_choice_failed"
@@ -960,13 +1028,21 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             total.notes.append(why)
             stove.log(f"「{entry.recipe}」{why}（已完成 {total.rounds} 轮）。")
             break
+        if left and turn.available is not None and turn.available < left:
+            limit = f"按库存记录最多制作 {total.portions + turn.available} 份"
+            if not turn.available and not total.rounds:
+                return total, entry.portions, limit
+            stove.log(f"「{entry.recipe}」{limit}。")
+            if not turn.available:
+                total.stop_reason = "ingredients_exhausted"
+                break
+            left = turn.available
+            target = total.portions + left
         choices, portions, refused = guard_slots(stove, replace(entry, choices=turn.choices, portions=left), recipes,
                                                  keep, account)
         if refused is None and rotation.hold(choices):
-            # Slots taken over use what the others may use too: choose again with them.
-            refused = None if total.rounds else rotation.short(left) or None
-            if refused is None:
-                continue
+            # Recompute availability with the slots taken over from the game.
+            continue
         if refused is None and cap is not None:
             portions = min(portions, cap) if portions else cap
             refused = STOP_TEXT["reserve_held"] if portions <= 0 else None
@@ -984,9 +1060,9 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
         run = _cook(stove, settings, turn.most if part else portions,
                     lambda run, before=before: progress(replace(run, rounds=before.rounds + run.rounds,
                                                                 portions=before.portions + run.portions),
-                                                        entry.portions),
+                                                        target),
                     wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
-                    slot_names=slot_names, rotate=True, stage=stage)
+                    slot_names=slot_names, rotate=True, stage=stage, selected=selected)
         total.rounds += run.rounds
         total.portions += run.portions
         total.notes.extend(run.notes)
@@ -999,7 +1075,9 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             held = run.stop_reason == "portions_reached" and portions != left
             total.stop_reason = "reserve_held" if held else run.stop_reason
             break
-    return total, entry.portions or total.portions, None
+    if total.stop_reason == "portions_reached" and target != entry.portions:
+        total.stop_reason = "ingredients_exhausted"
+    return total, target or total.portions, None
 
 
 def guard_slots(stove: StoveMacros, entry: PlanEntry, recipes: Recipes, keep: Mapping[str, Reserve],
@@ -1073,9 +1151,13 @@ def log_reserve(log: Callable[[str], None], keep: Mapping[str, Reserve], plan: S
     again per level."""
     if not keep:
         return
+    grouped: dict[Reserve, list[str]] = {}
+    for name, reserve in keep.items():
+        grouped.setdefault(reserve, []).append(name)
     log("单独保留（指定了这种食材的槽位，以及游戏自动放了它的槽位）：" + "；".join(
-        f"{name}：{reserve.describe()}" for name, reserve in keep.items()) + "。")
-    old = [name for name, reserve in keep.items() if not reserve.by_star]
+        "、".join(names[:5]) + (f"等 {len(names)} 种" if len(names) > 5 else "") + f"：{reserve.describe()}"
+        for reserve, names in grouped.items()) + "。")
+    old = [name for name, reserve in keep.items() if reserve.total]
     if old:
         log("、".join(f"「{name}」" for name in old[:10]) + "的保留数量是旧格式（所有星级合计），照旧遵守；"
             "在编辑器里改一下就换成按星级填。")
@@ -1292,7 +1374,7 @@ class Account:
                 levels = [(stars, counts[stars - 1]) for stars in range(1, MAX_STARS + 1)
                           if reserve.allows(stars, max_stars)]
             else:
-                levels = [(0, sum(counts))]
+                levels = [(0, sum(counts))] if reserve.allows(0, max_stars) else []
             usable = {stars: max(0, count - reserve.kept(stars)) for stars, count in levels}
             if reserve.total:
                 usable = {0: max(0, min(sum(usable.values()), sum(counts) - reserve.total))}
@@ -1357,6 +1439,8 @@ class Account:
         totals: dict[tuple[str, int], int] = {}
         incomplete: set[tuple[str, int]] = set()
         for name, survey in surveys.items():
+            if not survey.complete:
+                continue
             for stars, rank, count in survey.stacks:
                 material = self._material(name, rank)
                 if material is None or (not stars and name in self._starred):
@@ -1495,6 +1579,13 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any],
         # A list was asked for but cannot be read: do not fall back to the selected dish.
         stove.log("菜谱清单的内容读不出来，没有做菜。请在任务选项里清空菜谱清单后重新添加。")
         return False
+    if isinstance(raw_plan, list) and raw_plan:
+        # A disabled row must not depend on a group that may since have been deleted.
+        active = [item for item in raw_plan if not _skip_dish(item)]
+        if not active and not errors:
+            stove.log("清单中的菜品均为 0 份，已全部跳过。")
+            return True
+        raw_plan = active
     try:
         stored = read_groups() if needs_stored(raw_plan) else {}
     except IngredientGroupError as error:

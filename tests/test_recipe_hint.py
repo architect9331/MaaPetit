@@ -31,6 +31,124 @@ from maapetit.agent.action.recipe_hint import read_dish, recipe_card, recipe_key
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class JapaneseRecipeRegressionTests(unittest.TestCase):
+    def test_names_and_first_craft_sentences(self):
+        from maapetit.agent.action.recipe_hint import JA_RECIPE_NAMES, JA_DISPLAY_NAMES, recipe_overlay_text
+        from maapetit.agent.recipe_result import result_page
+        recipes = {r["name"] for r in json.loads((ROOT / "resource/data/cuisine_recipes.json").read_bytes())}
+        self.assertEqual(len(JA_RECIPE_NAMES), 165)
+        self.assertEqual(set(JA_RECIPE_NAMES.values()), recipes)
+        vision = Mock()
+        for method in ("detect_reward", "detect_cook_button", "detect_explore_button"):
+            getattr(vision, method).return_value = None
+        def page(name, *lines):
+            return result_page(vision, None, lambda _f, roi: [recipe_key(line) for line in lines]
+                               if roi == (320, 504, 640, 57) else [], name)
+        for jp, cn in JA_RECIPE_NAMES.items():
+            self.assertEqual(recipe_key(jp), cn)
+            self.assertEqual(JA_DISPLAY_NAMES[cn], jp)
+            self.assertEqual(recipe_overlay_text(cn, True), jp)
+            self.assertEqual(recipe_overlay_text(cn, False), cn)
+            self.assertEqual(page(cn, "初めて", jp, "を作った！", "説明文"), ("初回制作", (640, 610), True))
+        self.assertEqual(recipe_key("スパイシーサルサラッフ"), "莎莎酱辣卷饼")
+        self.assertEqual(recipe_key("トマト入リハッシュドポテト"), "番茄烤薯饼")
+        self.assertEqual(page("禾夏米麦奶", "初めてへシャ米の小麦ミルクを作った！", "材料はへシャ特産のイネと小麦"),
+                         ("初回制作", (640, 610), True))
+        self.assertEqual(page("禾夏米麦奶", "初めて違う料理を作った！", "ヘシャ米の小麦ミルク"),
+                         ("初回制作", (640, 610), False))
+
+    def test_normalized_japanese_aliases_are_collision_free(self):
+        from maapetit.agent.action.recipe_hint import JA_RECIPE_NAMES, JA_RECIPE_OCR_ALIASES, _recipe_text_key
+        from maapetit.agent.zh_text import normalize_zh_recipe_name
+        known = {}
+        for title, canonical in (JA_RECIPE_NAMES | JA_RECIPE_OCR_ALIASES).items():
+            for key in (_recipe_text_key(title), normalize_zh_recipe_name(_recipe_text_key(title))):
+                self.assertEqual(known.setdefault(key, canonical), canonical)
+                self.assertEqual(recipe_key(key), canonical)
+        for canonical in JA_RECIPE_NAMES.values():
+            self.assertEqual(recipe_key(canonical), canonical)
+
+    def test_split_normalized_japanese_title_in_selection_and_result(self):
+        from maapetit.agent.recipe_result import result_page
+        # OCR can emit simplified glyphs in both lines of a Japanese title.
+        # Neither line alone is a recipe name.
+        title = "魚介と野菜の大盛りラーメン"
+        canonical = "鱼蔬大拉面"
+        lines = [recipe_key("魚介と野菜の"), recipe_key("大盛りラーメン")]
+        self.assertEqual(recipe_key(title), canonical)
+        self.assertEqual(recipe_key("".join(lines)), canonical)
+        hits = [SimpleNamespace(text=line, score=.99, box=(0, i*20, 100, 20))
+                for i, line in enumerate(lines)]
+        session = _ExploreSession(Mock(), {}, Mock())
+        session.recipes = {canonical: {}}
+        with patch("maapetit.agent.action.recipe_explore.ocr_roi", return_value=hits):
+            self.assertEqual(session.selected(None), canonical)
+        vision = Mock()
+        for method in ("detect_reward", "detect_cook_button", "detect_explore_button"):
+            getattr(vision, method).return_value = None
+        def texts(_frame, roi):
+            return {(28, 26, 190, 65): ["料理成功"],
+                    (129, 135, 105, 25): ["料理探求"],
+                    (129, 157, 325, 45): lines}.get(roi, [])
+        self.assertEqual(result_page(vision, None, texts, canonical), ("料理成功", (970, 420), True))
+        self.assertEqual(result_page(vision, None, texts, "其他菜"), ("料理成功", (970, 420), False))
+
+    @patch("maapetit.agent.action.recipe_explore.tray_remove_point", side_effect=lambda _f, center, _s: center)
+    def test_single_portion_requires_exact_count_and_safe_quality(self, badge):
+        from maapetit.agent.action.recipe_explore import japanese_unmastered_single_portion
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        slots = [IngredientSlotInspection((1204, y), "blue") for y in (278, 372, 464)]
+        button = SimpleNamespace(enabled=True, kind="start")
+        def ready(planned, selected, **kwargs):
+            opts = dict(picker=True, start_label=True, quantity_plus=None)
+            opts.update(kwargs)
+            return japanese_unmastered_single_portion(frame, [], button=button,
+                report=SimpleNamespace(allowed=True, slots=selected), planned=planned, **opts)
+        self.assertTrue(ready(2, slots[:2]))
+        self.assertTrue(ready(3, slots))
+        self.assertFalse(ready(2, slots))
+        self.assertFalse(ready(4, slots))
+        self.assertFalse(ready(3, [slots[0], slots[1], slots[1]]))
+        self.assertFalse(ready(3, [slots[0], slots[1], IngredientSlotInspection((1204, 464), "purple")]))
+        self.assertFalse(ready(3, slots, quantity_plus=(1, 2)))
+        self.assertFalse(ready(3, slots, picker=False))
+
+    @patch("maapetit.agent.action.recipe_explore.tray_remove_point", side_effect=lambda _f, center, _s: center)
+    def test_bare_context_checks_japanese_identity_start_quantity_and_quality(self, badge):
+        from maapetit.agent.action.recipe_explore import _JapaneseExploreVision
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = Mock(stopped=False, frame_viewport=None)
+        session = _ExploreSession(rt, {}, Mock())
+        session.vision = Mock(spec=_JapaneseExploreVision)
+        session.vision._label.return_value = object()
+        session.vision.detect_quantity_plus_button.return_value = None
+        name = "恬恬米果酿"
+        session.header_details = Mock(return_value=(name, recipe_key("料理探求")))
+        button = SimpleNamespace(enabled=True, kind="start")
+        slots = [IngredientSlotInspection((1204, y), "blue") for y in (278, 372)]
+        report = SimpleNamespace(allowed=True, slots=slots)
+        def context(lines=(), planned=2):
+            return session.bare_portion_context(frame, button, report, name, planned, lines)
+        self.assertEqual(context(), "ja")
+        self.assertIsNone(context(["y"]))
+        self.assertIsNone(context(planned=3))
+        session.vision._label.return_value = None
+        self.assertIsNone(context())
+        session.vision._label.return_value = object()
+        session.vision.detect_quantity_plus_button.return_value = object()
+        self.assertIsNone(context())
+        session.vision.detect_quantity_plus_button.return_value = None
+        report.slots = [slots[0], IngredientSlotInspection((1204, 372), "purple")]
+        self.assertIsNone(context())
+        report.slots = slots
+        session.header_details.return_value = ("其他菜", recipe_key("料理探求"))
+        self.assertIsNone(context())
+        session.header_details.return_value = (name, "")
+        self.assertIsNone(context())
+        session.header_details.return_value = (name, recipe_key("探索菜肴"))
+        self.assertEqual(context(), "zh")
+
+
 class RecipeHintTests(unittest.TestCase):
     def test_batch_summary_visible_for_five_seconds_and_interruptible(self):
         rt, show = Mock(stopped=False), Mock()
@@ -206,7 +324,7 @@ class RecipeHintTests(unittest.TestCase):
         vision.detect_quantity_plus_button.return_value = object()
         self.assertTrue(batch_controls_shown(frame, vision, button))
 
-    def reread(self, *readings, controls=False, buttons=None, inspect=None, free=None):
+    def reread(self, *readings, controls=False, buttons=None, inspect=None, free=None, bare_context=None):
         """What ``checked_portions`` ends with when each picture's count reads as given: the lines, or None
         when it refuses. ``controls``: whether each picture shows a batch control."""
         frame, button = self.cook_screen()
@@ -217,7 +335,7 @@ class RecipeHintTests(unittest.TestCase):
         shown = {"side_effect": controls} if isinstance(controls, list) else {"return_value": controls}
         with patch.object(session, "portions", side_effect=[list(lines) for lines in readings]) as self.portions, \
                 patch("maapetit.agent.action.recipe_explore.batch_controls_shown", **shown):
-            checked = session.checked_portions(frame.copy, inspect or (lambda _: (button, object())))
+            checked = session.checked_portions(frame.copy, inspect or (lambda _: (button, object())), bare_context=bare_context)
         return None if checked is None else checked[2]
 
     def test_a_dish_without_batch_control_makes_one(self):
@@ -226,6 +344,24 @@ class RecipeHintTests(unittest.TestCase):
         self.assertEqual(self.reread(["y"], [""]), ["可烹饪1份"])  # noise where nothing is written
         self.assertEqual(self.reread([""], ["可烹饪1份"]), ["可烹饪1份"])  # the bubble opened late
         self.assertEqual(self.reread(["可烹"], ["可烹饪1份"]), ["可烹饪1份"])
+
+    def test_bare_context_must_be_verified_on_two_consecutive_frames(self):
+        verified = Mock(side_effect=["ja", "ja"])
+        self.assertEqual(self.reread([""], [""], bare_context=verified), ["可烹饪1份"])
+        self.assertEqual(verified.call_count, 2)
+        self.assertIsNot(verified.call_args_list[0].args[0], verified.call_args_list[1].args[0])
+        for contexts in ([None] * 4, ["ja", None, "ja", None], ["ja", "zh", "ja", "zh"]):
+            with self.subTest(contexts=contexts):
+                self.assertFalse(single_portion(self.reread(
+                    *[[""]] * 5, bare_context=Mock(side_effect=contexts))))
+        self.assertEqual(self.reread([""], [""], [""], bare_context=Mock(
+            side_effect=["ja", "zh", "zh"])), ["可烹饪1份"])
+
+    def test_batch_control_seen_once_blocks_even_verified_bare_context(self):
+        verified = Mock(return_value="ja")
+        self.assertFalse(single_portion(self.reread(
+            *[[""]] * 5, controls=[True, False, False, False], bare_context=verified)))
+        verified.assert_not_called()
 
     def test_an_unread_batch_control_is_never_taken_for_one(self):
         self.assertFalse(single_portion(self.reread(*[[""]] * 5, controls=True)))
@@ -347,8 +483,11 @@ class RecipeHintTests(unittest.TestCase):
         vision = Mock()
         vision.detect_explore_button.return_value = None
         vision.detect_cook_button.return_value = None
+        vision.hud_roi.side_effect = lambda roi, **_: roi
+        runtime.ocr.return_value = []
         self.assertEqual(read_dish(runtime, vision, frame), "")
         runtime.ocr.assert_not_called()
+        runtime.ocr.reset_mock()
 
         vision.detect_explore_button.return_value = object()
         runtime.ocr.return_value = [SimpleNamespace(score=0.99, text="番茄烤薯饼")]
@@ -363,14 +502,49 @@ class RecipeHintTests(unittest.TestCase):
         vision = Mock()
         vision.detect_explore_button.return_value = None
         vision.detect_cook_button.return_value = object()
+        vision.hud_roi.side_effect = lambda roi, **_: roi
         runtime.ocr.side_effect = [
             [SimpleNamespace(score=0.99, text="探索菜肴")],
             [SimpleNamespace(score=0.99, text="恬恬米果酿")],
             [],
         ]
         self.assertEqual(read_dish(runtime, vision, frame), "恬恬米果酿")
+        runtime.ocr.reset_mock()
         self.assertEqual(read_dish(runtime, vision, frame), "")
+        runtime.ocr.assert_called_once()
+
+    def test_teal_japanese_exploration_card_requires_labels(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[632:704, 1030:1260] = (170, 170, 60)
+        runtime = Mock()
+        vision = Mock()
+        vision.detect_explore_button.return_value = None
+        vision.detect_cook_button.return_value = None
+        vision.hud_roi.side_effect = lambda roi, **_: roi
+        def hit(text):
+            return [SimpleNamespace(score=.99, text=text)]
+        runtime.ocr.side_effect = [hit("料理スキル"), hit("調理してみる"), hit("魚のトマト煮")]
+        self.assertEqual(read_dish(runtime, vision, frame), "魚のトマト煮")
         self.assertEqual(runtime.ocr.call_count, 3)
+        runtime.ocr.reset_mock()
+        runtime.ocr.side_effect = [hit("別画面")]
+        self.assertEqual(read_dish(runtime, vision, frame), "")
+        runtime.ocr.assert_called_once()
+
+    def test_teal_japanese_picker_with_disabled_start_button(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[10:37, 129:227] = (170, 170, 60)
+        runtime = Mock()
+        vision = Mock()
+        vision.detect_explore_button.return_value = None
+        vision.detect_cook_button.return_value = None
+        vision.hud_roi.side_effect = lambda roi, **_: roi
+        runtime.ocr.side_effect = [
+            [SimpleNamespace(score=.99, text="料理探求")],
+            [SimpleNamespace(score=.99, text="魚のトマト煮")],
+        ]
+        self.assertEqual(read_dish(runtime, vision, frame), "魚のトマト煮")
+        self.assertEqual(runtime.ocr.call_count, 2)
 
     def test_shared_recipe_retains_ingredient_quality(self):
         recipes = json.loads((ROOT / "resource/data/cuisine_recipes.json").read_text(encoding="utf-8"))
@@ -549,7 +723,7 @@ class RecipeHintTests(unittest.TestCase):
         rt.capture.side_effect = ["reward", "catalog", "catalog"]
         vision.detect_high_quality_warning.return_value = vision.detect_skip.return_value = None
         vision.detect_reward.side_effect = [SimpleNamespace(click_point=(640,659)), None, None]
-        self.assertTrue(finish_cooking(rt, vision, "汤", Mock(), Mock(), lambda f: f == "catalog", False))
+        self.assertTrue(finish_cooking(rt, vision, "汤", Mock(return_value=[]), Mock(), lambda f: f == "catalog", False))
         rt.click.assert_not_called()
 
     @patch("maapetit.agent.action.recipe_explore.progress_overlay")
@@ -618,7 +792,7 @@ class RecipeHintTests(unittest.TestCase):
         rt.click.assert_not_called()
         vision.detect_high_quality_warning.side_effect = [warning, warning, None]
         vision.detect_skip.return_value = vision.detect_reward.return_value = None
-        self.assertTrue(finish_cooking(rt, vision, "汤", Mock(), Mock(), lambda _: True, False, allow_rare=True))
+        self.assertTrue(finish_cooking(rt, vision, "汤", Mock(return_value=[]), Mock(), lambda _: True, False, allow_rare=True))
         rt.click.assert_called_once_with(813,540)
 
     def test_selected_wheat_stack_stays_available(self):

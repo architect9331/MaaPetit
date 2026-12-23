@@ -189,6 +189,8 @@ export default {
     "dislike": "Không thích",
     "itemCount": "{{count}} vật phẩm",
     "giftTags": "Thẻ # áp dụng cho các vật phẩm thuộc danh mục đó.",
+    "giftsOpen": "Mục có dấu › có thể mở: món ăn hiện công thức, nội thất và trang phục hiện cách nhận. Với món bán ở Tiệm Của Glenn, bạn có thể tìm người bán ngay trong Chợ cộng đồng.",
+    "giftTagItemsOpen": "Mở vật phẩm có dấu › để xem cách nhận. Với món bán ở Tiệm Của Glenn, bạn có thể tìm người bán ngay trong Chợ cộng đồng.",
     "giftTagsOpen": "Thẻ # áp dụng cho các vật phẩm thuộc danh mục đó. Thẻ có danh sách có thể mở để xem.",
     "giftTagShowAll": "Xem tất cả",
     "giftTagWiki": "Danh sách người chơi BWIKI cùng các bản xem trước trong dữ liệu hàng xóm: {{count}} vật phẩm; dữ liệu hàng xóm ghi {{total}}. Không chính thức, có thể thiếu.",
@@ -963,16 +965,6 @@ export default {
     helpImproveEnableAll: "Bật tất cả",
     helpImproveSoftwareDisabledHint:
       'Báo cáo dữ liệu ẩn danh bị tắt trong bản debug / phát triển.',
-    telemetryIdentifiers: 'Mã định danh đo từ xa ẩn danh cục bộ',
-    telemetryIdentifiersHint:
-      'Dùng các mã này khi liên hệ nhóm phát triển theo Mục 6 Chính sách quyền riêng tư để yêu cầu xóa sớm dữ liệu trong thời hạn lưu 1 tháng.',
-    copyTelemetryIdentifiers: 'Sao chép mã định danh đo từ xa',
-    copyTelemetryIdentifiersDone: 'Đã sao chép mã định danh đo từ xa',
-    copyTelemetryIdentifiersFailed: 'Sao chép thất bại, vui lòng chép thủ công',
-    telemetryClientIdNotGenerated: 'Chưa được tạo (sẽ tạo sau khi bật và gửi dữ liệu)',
-    viewLegalPolicies: 'Xem thỏa thuận & chính sách quyền riêng tư',
-    viewLegalPoliciesHint:
-      'Xem ngoại tuyến Thỏa thuận người dùng, Tuyên bố rủi ro và Chính sách quyền riêng tư (v{{version}}) bất cứ lúc nào',
     maxLogsPerInstance: 'Số nhật ký tối đa mỗi phiên bản',
     maxLogsPerInstanceHint:
       'Nhật ký cũ nhất sẽ bị loại bỏ khi vượt giới hạn (khuyến nghị 500–2000)',
@@ -1324,9 +1316,10 @@ export default {
   cookingPlanOption: {
     summaryDishes: '{{count}} món',
     summaryEmpty: 'Danh sách trống',
+    summarySkipped: "Bỏ qua tất cả",
     summaryReserve: 'Giữ lại {{count}} loại',
     planEmpty: 'Chưa có món nào. Mở danh sách ở trên để thêm món, rồi đặt số phần cần nấu. Khi danh sách trống, nhiệm vụ nấu món đang được chọn trên màn hình nấu ăn.',
-    planHint: 'Đặt số phần là 0 để nấu đến khi hết nguyên liệu. Ô không chọn nguyên liệu sẽ do trò chơi tự đặt. Nếu có bản ghi kho của tài khoản hiện tại, số phần được ước tính theo bản ghi.',
+    planHint: "Nhập 0 để bỏ qua món, -1 hoặc inf để nấu đến khi hết nguyên liệu có thể dùng. Ô không chọn nguyên liệu sẽ do trò chơi tự đặt. Nếu có bản ghi kho của tài khoản hiện tại, số phần được ước tính theo bản ghi.",
     reserveEmpty: 'Hãy thêm món vào danh sách công thức trước, rồi chọn nguyên liệu cần giữ lại trong số nguyên liệu các món đó dùng.',
     clear: 'Xóa và thêm lại',
   },
@@ -1532,7 +1525,7 @@ export default {
     collapse: 'Thu gọn các bảng phía trên',
     scrollToLogs: 'Xem nhật ký',
     freeOpenSourceNotice:
-      '[Tuyên bố miễn phí & chống bán lại] MaaPetit là dự án mã nguồn mở do cộng đồng đóng góp phát triển và duy trì hoàn toàn miễn phí (AGPL-3.0-only). Mã nguồn, bộ cài và bản cập nhật chỉ phát hành miễn phí qua GitHub và nhóm chính thức, tuyệt đối không bán trên bất kỳ nền tảng nào. Mọi hành vi bán lại phần mềm miễn phí này để trục lợi đều đi ngược tinh thần mã nguồn mở, xâm phạm công sức đóng góp của cộng đồng và quyền lợi người chơi. Nếu bạn đã trả tiền mua, hãy yêu cầu hoàn tiền và tố cáo người bán ngay! Kho mã: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
+      '[Thông báo miễn phí & mã nguồn mở] MaaPetit hoàn toàn miễn phí, mã nguồn mở và không bao giờ được tác giả bán. Nếu bạn đã trả tiền để có nó, hãy yêu cầu hoàn tiền và báo cáo người bán ngay lập tức! Repo: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // Log messages
     messages: {
       // Connection messages
@@ -1606,7 +1599,7 @@ export default {
     supportProjectHint: 'Gắn sao cho {{projectName}} trên GitHub',
     freeNoticeTitle: 'Tuyên bố miễn phí & mã nguồn mở',
     freeNoticeBody:
-      'MaaPetit là dự án mã nguồn mở do cộng đồng đóng góp phát triển và duy trì hoàn toàn miễn phí (AGPL-3.0-only). Tác giả không bao giờ bán phần mềm hay khóa kích hoạt. Việc trục lợi từ công sức miễn phí của cộng đồng bằng cách bán lại phần mềm là hành vi vi phạm tinh thần mã nguồn mở và gây hại cho người chơi. Nếu bạn đã trả tiền mua, vui lòng yêu cầu hoàn tiền và tố cáo người bán ngay!',
+      'MaaPetit hoàn toàn miễn phí và mã nguồn mở. Tác giả không bao giờ bán phần mềm trên bất kỳ sàn thương mại nào hay qua mã kích hoạt trả phí. Nếu bạn đã trả tiền để có phần mềm này, hãy yêu cầu hoàn tiền và tố cáo người bán ngay lập tức!',
     freeNoticeChannels: 'Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · Kho mã chính thức:',
     freeNoticeMirrorNote:
       'Lưu ý: MirrorChyan chỉ là kênh tải tốc độ cao tùy chọn của bên thứ ba. Bản thân MaaPetit hoàn toàn miễn phí và không liên quan đến bất kỳ người bán lại nào.',
@@ -2629,7 +2622,7 @@ export default {
     stepPrepare: 'Chuẩn bị game',
     freeNoticeTitle: 'Tuyên bố miễn phí & mã nguồn mở',
     freeNoticeBody:
-      'MaaPetit là dự án mã nguồn mở do cộng đồng đóng góp phát triển và duy trì hoàn toàn miễn phí (AGPL-3.0-only). Tác giả không bao giờ bán phần mềm hay khóa kích hoạt. Việc trục lợi từ công sức miễn phí của cộng đồng bằng cách bán lại phần mềm là hành vi vi phạm tinh thần mã nguồn mở và gây hại cho người chơi. Nếu bạn đã trả tiền mua, vui lòng yêu cầu hoàn tiền và tố cáo người bán ngay!',
+      'MaaPetit hoàn toàn miễn phí và mã nguồn mở 100%. Tác giả không bao giờ bán phần mềm trên bất kỳ sàn nào hay qua mã kích hoạt trả phí. Nếu bạn đã trả tiền để có phần mềm này, hãy yêu cầu hoàn tiền và tố cáo người bán ngay!',
     freeNoticeChannels:
       'Kho mã chính thức: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
@@ -2638,52 +2631,6 @@ export default {
       'MaaPetit là công cụ mã nguồn mở không chính thức, không liên kết với nhà phát triển game. Công cụ chỉ tương tác với Petit Planet qua ảnh chụp màn hình và mô phỏng thao tác, không sửa tệp game hay đọc/ghi bộ nhớ, tuy nhiên công cụ bên thứ ba vẫn có thể vi phạm điều khoản game. ',
     disclaimerRisk: 'Bạn tự chịu rủi ro khi sử dụng.',
     acceptNotice: 'Tôi hiểu MaaPetit hoàn toàn miễn phí, mã nguồn mở và chấp nhận thông báo trên',
-    stepConsent: 'Thỏa thuận & Rủi ro',
-    stepTelemetry: 'Ủy quyền đo từ xa',
-    consentHeroTitle: 'Vui lòng xác nhận trước khi dùng MaaPetit',
-    consentHeroSubtitle:
-      'MaaPetit là công cụ mã nguồn mở miễn phí do cộng đồng duy trì. Tự động hóa có thể dẫn đến khóa tài khoản, tiêu hao vật phẩm nhầm hoặc thay đổi không thể hoàn tác.',
-    consentVersionBadge: 'Chính sách v{{version}}',
-    consentReadingProgress: 'Vui lòng đọc kỹ thông báo & chính sách (còn {{seconds}}s)',
-    consentReadingReady: 'Đã hoàn tất thời gian đọc bắt buộc',
-    consentTabAgreement: 'Thỏa thuận người dùng',
-    consentTabRisk: 'Tuyên bố rủi ro',
-    consentTabPrivacy: 'Chính sách quyền riêng tư',
-    consentCheckAgreement: 'Tôi đã đọc và đồng ý với Thỏa thuận người dùng MaaPetit.',
-    consentCheckRisk:
-      'Tôi đã đọc và đồng ý với Tuyên bố rủi ro & Miễn trừ trách nhiệm của MaaPetit, hiểu rõ nguy cơ khóa tài khoản, thao tác nhầm và tổn thất không thể hoàn tác.',
-    consentCheckPrivacy:
-      'Tôi đã đọc Chính sách quyền riêng tư & Thu thập đo từ xa của MaaPetit. (Chỉ xác nhận đã đọc, không bật đo từ xa tùy chọn.)',
-    consentPledgePhrase: 'I voluntarily accept the user agreement and assume all risks including account bans',
-    consentPledgePrompt: 'Vui lòng nhập thủ công câu cam kết bên dưới (không cho dán):',
-    consentConfirmContinue: 'Xác nhận & Tiếp tục',
-    consentDeclineExit: 'Từ chối & Thoát',
-    consentDeclineWebHint: 'Không thể tự động đóng tab trình duyệt; vui lòng đóng tab thủ công. Tự động hóa vẫn tắt cho đến khi bạn xác nhận.',
-    consentContactTeam: 'Liên hệ nhóm phát triển',
-    consentCompleteHint: 'Cần cuộn đọc hết cả 3 tài liệu đến cuối và tích cả 3 ô để tiếp tục',
-    consentScrollProgress: 'Vui lòng cuộn đọc cả 3 tài liệu đến cuối (đã xong {{done}}/{{total}})',
-    consentScrollReady: 'Đã cuộn đọc hết cả 3 tài liệu đến cuối',
-    consentScrollTabHint: 'Cuộn xuống cuối trang tài liệu này để đánh dấu đã đọc',
-    consentTabRead: 'Đã đọc',
-    telemetryTitle: 'Bạn có muốn giúp cải thiện MaaPetit?',
-    telemetrySubtitle:
-      'Cả 3 mục bên dưới đều hoàn toàn tự nguyện và mặc định TẮT. Từ chối tất cả không ảnh hưởng đến tính năng tự động hóa cục bộ hay cẩm nang.',
-    telemetryRetentionNote:
-      'Dữ liệu đo từ xa được lưu trên máy chủ tại Trung Quốc đại lục tối đa 1 tháng. Mục 1 dùng machine_id; mục 2 & 3 dùng client_id 12 ký tự.',
-    telemetryDiagTitle: 'Chẩn đoán lỗi & sự cố',
-    telemetryDiagDesc:
-      'Gửi trạng thái phiên, mẫu dấu vết tác vụ, tóm tắt phần cứng, nhật ký lỗi và ảnh chụp sự cố (đã che UID) để khắc phục lỗi.',
-    telemetryUsageTitle: 'Thống kê sử dụng & hiệu năng ẩn danh',
-    telemetryUsageDesc:
-      'Gửi thống kê JSON nhẹ về hệ thống, backend suy luận, kết quả tác vụ (tối đa 40/ngày mỗi phiên bản), không chứa ảnh chụp hay UID.',
-    telemetrySamplesTitle: 'Lấy mẫu khung hình thị giác',
-    telemetrySamplesDesc:
-      'Tải lên tần suất thấp ảnh chụp câu cá/đường kẻ trắng đã che UID (tối đa 8 ảnh/ngày mỗi phiên bản) để huấn luyện mô hình nhận diện.',
-    telemetrySpecialHint:
-      'Lưu ý: Hạn mức 8 mẫu/ngày không bao gồm ảnh chẩn đoán lỗi ở Mục 1. Hãy tắt cả Mục 1 và Mục 3 nếu không muốn tự động gửi ảnh chụp.',
-    telemetryDeclineAll: 'Từ chối tất cả & Tiếp tục',
-    telemetrySaveSelected: 'Lưu lựa chọn & Tiếp tục',
-    telemetryBackToNotice: 'Quay lại thỏa thuận',
     goalsPrompt:
       'Chọn những việc bạn muốn MaaPetit đảm nhận. Bạn có thể thêm, bớt hoặc điều chỉnh tác vụ bất cứ lúc nào.',
     groupDailyTitle: 'Hằng ngày trọn gói (T0 + T1)',
@@ -3364,11 +3311,20 @@ export default {
     autoCookReserveLevelCount: "Số {{name}} {{level}} cần giữ",
     autoCookReserveNoStars: "Không sao",
     autoCookReserveHave: "Kho {{count}}",
-    autoCookReserveNote: "Nhập số lượng giữ lại cho từng cấp sao; nhập inf hoặc -1 sẽ hiện ∞: giữ lại tất cả, không dùng cấp sao đó.",
-    autoCookReserveLevelHint: "0 đến 999; nhập inf hoặc -1 sẽ hiện ∞, giữ lại tất cả và không dùng",
-    autoCookReserveAllKept: "Không dùng {{name}} {{level}}: giữ lại tất cả. Nhập số lượng để dùng lại",
-    autoCookReserveByDefault: "Theo cài đặt sao chung, không dùng {{level}}, giữ lại tất cả. Nhập số lượng để cho phép {{name}} {{level}}",
-    autoCookReserveNoneLeft: "Không thể đặt tất cả là ∞: sẽ không còn {{name}} nào để dùng",
+    autoCookAllFish: "Tất cả các loài cá",
+    autoCookFollowPrevious: "Giống lựa chọn trước ({{material}})",
+    autoCookReserveCountHint: "Nhập số lượng cần giữ lại. 0 cho phép dùng hết. -1 hoặc inf hiển thị là ∞ và giữ lại tất cả.\nNếu các quy tắc trùng hoặc mâu thuẫn, ưu tiên giá trị giữ lại nhiều nguyên liệu nhất.",
+    autoCookPortions: "Số phần",
+    autoCookPortionsLabel: "phần",
+    autoCookPortionsUnit: "({{rounds}} lượt)",
+    autoCookPortionsAll: "(đến khi hết)",
+    autoCookPortionsSkip: "(bỏ qua)",
+    autoCookPortionsHint: "Nhập tổng số phần muốn nấu. 0 để bỏ qua. -1 hoặc inf hiển thị là ∞ và nấu đến khi hết nguyên liệu có thể dùng.\nKhi đã chọn nguyên liệu, số phần tối đa phụ thuộc vào lượng nguyên liệu có thể dùng.",
+    autoCookMaterialShort: "Có thể dùng khoảng {{have}} {{name}}, cần {{need}}. Nấu được tối đa {{portions}} phần.",
+    autoCookNote: "1. Kế hoạch này độc lập với tính năng tự nấu trong quy trình tự động.\n2. Số phần ước tính dựa trên kho đã ghi nhận, giới hạn phẩm chất và cấp sao sau khi trừ lượng giữ lại ở mỗi cấp.\n3. Nguyên liệu đã chọn cũng tuân theo giới hạn phẩm chất và số lượng.\n4. Với từng loài cá ở mỗi cấp sao, dùng số lượng giữ lại lớn hơn. Đặt tất cả cá là 10 và cá rô phi là 1 thì vẫn giữ 10 cá rô phi ở cấp sao đó.\n5. Cài đặt sao riêng được ưu tiên hơn mặc định. Nếu mặc định chỉ dùng 1★, nhập 0 cho cá rô phi 2★ sẽ cho phép dùng thêm loại 2★. Số lượng giữ lại cho tất cả cá vẫn có hiệu lực.",
+    autoCookReserveLevelHint: "Nhập số lượng cần giữ từ 0 đến 999. Nhập -1 hoặc inf hay nhấn mũi tên xuống khi số lượng là 0 để hiển thị ∞ và giữ lại tất cả.",
+    autoCookReserveAllKept: "∞ nghĩa là giữ lại toàn bộ {{name}} {{level}}. Nhập từ 0 đến 999 để đặt số lượng cần giữ.",
+    autoCookReserveByDefault: "Mức sao mặc định không bao gồm {{level}} nên ô này hiển thị ∞ (giữ lại tất cả). Nhập từ 0 đến 999 để cho phép dùng {{name}} {{level}} và đặt số lượng cần giữ.",
     autoCookReserveUsable: "Còn dùng được {{count}}",
     autoCookClearConfirm: "Xóa toàn bộ {{count}} món trong kế hoạch nấu ăn?",
     exploreClearConfirm: "Xóa toàn bộ {{count}} món trong danh sách khám phá?",
@@ -4651,27 +4607,5 @@ export default {
     faq: 'Câu hỏi thường gặp',
     openFaqHint: 'Mở phần Câu hỏi thường gặp trong trung tâm tài liệu',
     openFailed: 'Không thể mở liên kết tài liệu',
-  },
-  // Mô-đun thông báo cục bộ dùng chung
-  announcement: {
-    types: {
-      info: 'Thông báo',
-      update: 'Cập nhật',
-      important: 'Thông báo quan trọng',
-      risk: 'Cảnh báo rủi ro',
-    },
-    defaultConfirm: 'Đã hiểu',
-    countdownConfirm: '{{label}} ({{seconds}}s)',
-    countdownHint: 'Vui lòng đọc kỹ nội dung. Có thể xác nhận sau {{seconds}}s.',
-    readingComplete: 'Đã đủ thời gian đọc. Bạn có thể xác nhận tiếp tục.',
-    scrollToBottomHint: 'Vui lòng cuộn xuống cuối nội dung trước khi xác nhận.',
-    scrollComplete: 'Đã đọc đến cuối. Bạn có thể xác nhận tiếp tục.',
-    pledgeLabel: 'Vui lòng nhập thủ công câu xác nhận bên dưới (không cho dán)',
-    pledgePlaceholder: 'Nhập chính xác câu xác nhận ở trên...',
-    pledgePasteBlocked: 'Vui lòng nhập thủ công, không hỗ trợ dán.',
-    pledgeMismatch: 'Nội dung nhập chưa khớp với câu xác nhận yêu cầu.',
-    pledgeMatched: 'Câu xác nhận đã khớp',
-    blockingHint: 'Thông báo quan trọng cần hoàn tất xác nhận trước khi đóng.',
-    close: 'Đóng',
   },
 };

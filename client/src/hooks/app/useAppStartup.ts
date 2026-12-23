@@ -39,7 +39,6 @@ import { loadLastPage } from '@/utils/pageMemory';
 import {
   defaultConfig,
   defaultWindowSize,
-  hasValidConsentRecord,
   isValidMxuConfig,
   parseGameServer,
   serverForSource,
@@ -141,16 +140,12 @@ export function useAppStartup(
 
       pendingLockedBannerRef.current = loaded.lockedSecrets.length;
 
-      // 应用配置（含空实例但存在锁定项/外部通知/全局选项/已完成引导或协议确认记录的场景）
+      // 应用配置（含空实例但存在锁定项/外部通知/全局选项的场景）
       const delivery = config.settings.externalNotification?.delivery;
       const shouldImport =
         config.instances.length > 0 ||
         (config.recentlyClosed?.length ?? 0) > 0 ||
         loaded.lockedSecrets.length > 0 ||
-        (config.settings.setupVersion ?? 0) > 0 ||
-        config.settings.onboardingCompleted === true ||
-        Boolean(config.settings.consentRecord) ||
-        Object.keys(config.settings.acknowledgedAnnouncements ?? {}).length > 0 ||
         // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
         delivery?.enable === true ||
         (delivery?.botCommands ?? delivery?.qqCommands) === true ||
@@ -168,17 +163,16 @@ export function useAppStartup(
       }
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
-      // 未落盘有效协议同意记录前强制传入 enabled: false，阻断首启抢跑上报；同时缓存 DSN 供用户后续显式开启。
+      // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启
       const sentryCfg = result.interface.telemetry?.sentry;
       if (sentryCfg?.dsn && !isTelemetryBlockedByBuild(result.interface)) {
         const mxuVersion = typeof __MXU_VERSION__ !== 'undefined' ? __MXU_VERSION__ : '0.0.0';
         const appName = result.interface.name;
         const appVersion = result.interface.version ?? '0.0.0';
         const channel = config.settings.mirrorChyan?.channel ?? 'production';
-        const hasConsent = hasValidConsentRecord(config.settings.consentRecord);
         void initTelemetry({
           dsn: sentryCfg.dsn,
-          enabled: hasConsent && config.settings.helpImproveSoftware === true,
+          enabled: config.settings.helpImproveSoftware ?? true,
           routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,

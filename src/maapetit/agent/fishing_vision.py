@@ -25,6 +25,7 @@ from maapetit.agent.time_budget import timed_fn
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE, capture_original_frame
 from maapetit.agent import debug_hud
 from maapetit.agent.diagnostics import save_image
+from maapetit.agent.passive_poll import poll_passive_frame
 from maapetit.agent.creature_catalog import is_known_non_creature_name
 from maapetit.agent.fish_rarity import (
     ALL_KNOWN_FISH_NAMES,
@@ -1127,6 +1128,7 @@ def recognize_catch_info(
 
     if live_fallback and best_name is None:
         live = runtime.capture()
+        poll_passive_frame(runtime, live)
         if not is_friend_catch_toast(live, horizontal_scale=h_scale):
             l_hits = ocr_roi(runtime.ocr, roi=CATCH_TOAST_ROI, frame=live, anchor="hud")
             if not has_friend_subline_in_toast_slot(
@@ -1194,6 +1196,7 @@ def wait_for_catch_dialogue_settle(
             break
         runtime.sleep(poll_s)
         newer = runtime.capture()
+        poll_passive_frame(runtime, newer)
         newer_hit = detect_dialogue(newer)
         if newer_hit is None:
             # Dialogue vanished while waiting (e.g. user dismissed it); keep the last bubble frame.
@@ -1251,10 +1254,12 @@ def finish_catch_dialogue(
         if runtime.stopped:
             break
         frame = runtime.capture()
+        poll_passive_frame(runtime, frame)
         hit = detect_dialogue(frame)
         if hit is None and not is_idle_hud(vision, frame):
             runtime.sleep(0.35)
             frame = runtime.capture()
+            poll_passive_frame(runtime, frame)
             hit = detect_dialogue(frame)
         if hit is None:
             break
@@ -2514,6 +2519,9 @@ def retract_cast_and_wait(
                         if vision.is_tool_visible(settle_frame):
                             break
                 return True
+            # LMB has just been released, so a whitelisted visit request may be approved
+            # while the line retracts; the accept click does not alter the idle HUD.
+            poll_passive_frame(runtime, frame)
     return False
 
 

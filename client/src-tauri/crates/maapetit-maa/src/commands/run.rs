@@ -54,24 +54,49 @@ pub fn reset_cast_aim_calibration(state: &MaaState, mode: &str, confirmed: bool)
     clear_cast_aim_files(&root, mode).map_err(|e| e.to_string())
 }
 
-fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
-    use std::{fs, io};
+/// Windows file attribute bit for reparse points (symlinks and directory junctions).
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+fn calibration_dir(root: &std::path::Path, subdir: &str) -> std::io::Result<Option<std::path::PathBuf>> {
+    use std::{io, path::{Component, Path}};
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid calibration directory");
+    let mut parts = Path::new(subdir).components();
+    if subdir.contains('\\') || !matches!((parts.next(), parts.next()), (Some(Component::Normal(s)), None) if s == subdir) {
+        return Err(invalid());
+    }
     let mut dir = root.to_path_buf();
-    for part in ["config", "cast_aim_v2"] {
+    for part in ["config", subdir] {
         dir.push(part);
         let metadata = match dir.symlink_metadata() {
             Ok(metadata) => metadata,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
         #[cfg(windows)]
-        let redirected = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x400 != 0;
+        let redirected = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & FILE_ATTRIBUTE_REPARSE_POINT != 0;
         #[cfg(not(windows))]
         let redirected = metadata.is_symlink();
         if redirected || !metadata.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid calibration directory"));
+            return Err(invalid());
         }
     }
+    Ok(Some(dir))
+}
+
+fn is_dimension(value: &str) -> bool {
+    !value.is_empty() && matches!(value.as_bytes()[0], b'1'..=b'9') && value.bytes().skip(1).all(|b| b.is_ascii_digit())
+}
+
+fn is_resolution(value: &str) -> bool {
+    value.split_once('x').is_some_and(|(w, h)| is_dimension(w) && is_dimension(h))
+}
+
+fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
+    use std::fs;
+    let Some(dir) = calibration_dir(root, "cast_aim_v2")? else {
+        return Ok(0);
+    };
     let prefixes = [
         format!("{mode}-"),
         format!("local-{mode}-"),
@@ -89,7 +114,6 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         "right", "down_right", "down", "down_left",
         "left", "up_left", "up", "up_right",
     ];
-    let is_dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let mut removed = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -112,8 +136,7 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
                     if require_sector && sector.is_none() {
                         return None;
                     }
-                    let (width, height) = dimensions.split_once('x')?;
-                    if !(is_dimension(width) && is_dimension(height)) {
+                    if !is_resolution(dimensions) {
                         return None;
                     }
                     if let Some(sector) = sector {
@@ -131,8 +154,7 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         }
         for prefix in &prefixes {
             let Some(rest) = name.strip_prefix(prefix.as_str()) else { continue };
-            let Some((width, height)) = rest.strip_suffix(".json").and_then(|s| s.split_once('x')) else { continue };
-            if is_dimension(width) && is_dimension(height) && entry.file_type()?.is_file() {
+            if rest.strip_suffix(".json").is_some_and(is_resolution) && entry.file_type()?.is_file() {
                 fs::remove_file(entry.path())?;
                 removed += 1;
             }
@@ -143,34 +165,21 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
 }
 
 fn clear_flick_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
-    use std::{fs, io};
-    let mut dir = root.to_path_buf();
-    for part in ["config", "flick_calibration"] {
-        dir.push(part);
-        let metadata = match dir.symlink_metadata() {
-            Ok(metadata) => metadata,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(e),
-        };
-        #[cfg(windows)]
-        let redirected = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x400 != 0;
-        #[cfg(not(windows))]
-        let redirected = metadata.is_symlink();
-        if redirected || !metadata.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid calibration directory"));
-        }
-    }
+    use std::fs;
+    let Some(dir) = calibration_dir(root, "flick_calibration")? else {
+        return Ok(0);
+    };
     let prefix = format!("{mode}-");
     let mut removed = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        let Some((width, height)) = name.to_str()
+        let is_match = name
+            .to_str()
             .and_then(|s| s.strip_prefix(prefix.as_str()))
             .and_then(|s| s.strip_suffix(".json"))
-            .and_then(|s| s.split_once('x')) else { continue };
-        let dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        if dimension(width) && dimension(height) && entry.file_type()?.is_file() {
+            .is_some_and(is_resolution);
+        if is_match && entry.file_type()?.is_file() {
             fs::remove_file(entry.path())?;
             removed += 1;
         }
@@ -272,6 +281,63 @@ fn reset_only_selected_cast_aim_mode() {
     assert!(dir.join("pond-800x600.json").is_dir());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), decoys.len() + 1);
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn validate_calibration_dir_and_dimensions() {
+    use std::{fs, io::ErrorKind, path::Path};
+    struct TempRoot(std::path::PathBuf);
+    impl Drop for TempRoot {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"]).arg(link).arg(target)
+                .output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    for s in ["1", "1920"] {
+        assert!(is_dimension(s), "{s}");
+    }
+    for s in ["", "0", "01280", "-1", " 1280", "1280 ", "１２８０"] {
+        assert!(!is_dimension(s), "{s}");
+    }
+    assert!(is_resolution("1280x720") && !is_resolution("01280x720") && !is_resolution("1280x720x60"));
+
+    let tmp = TempRoot(std::env::temp_dir().join(format!("cal-guard-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let root = &tmp.0;
+    fs::create_dir_all(root.join("config")).unwrap();
+    assert_eq!(calibration_dir(root, "cast_aim_v2").unwrap(), None);
+    for bad in ["", ".", "..", "config/cast_aim_v2", "cast_aim_v2/", "/cast_aim_v2", r"config\cast_aim_v2"] {
+        assert_eq!(calibration_dir(root, bad).unwrap_err().kind(), ErrorKind::InvalidInput, "{bad}");
+    }
+
+    fs::write(root.join("config").join("cast_aim_v2"), "{}").unwrap();
+    assert_eq!(calibration_dir(root, "cast_aim_v2").unwrap_err().kind(), ErrorKind::InvalidInput);
+    fs::remove_dir_all(root.join("config")).unwrap();
+    fs::write(root.join("config"), "{}").unwrap();
+    assert_eq!(calibration_dir(root, "cast_aim_v2").unwrap_err().kind(), ErrorKind::InvalidInput);
+
+    let (r1, r2, outside) = (root.join("r1"), root.join("r2"), root.join("outside"));
+    let outside_sub = outside.join("cast_aim_v2");
+    fs::create_dir_all(&r1).unwrap();
+    fs::create_dir_all(r2.join("config")).unwrap();
+    fs::create_dir_all(&outside_sub).unwrap();
+    let victim = outside_sub.join("pond-1280x720.json");
+    fs::write(&victim, "{}").unwrap();
+    link_dir(&outside, &r1.join("config"));
+    assert_eq!(clear_cast_aim_files(&r1, "pond").unwrap_err().kind(), ErrorKind::InvalidInput);
+    link_dir(&outside_sub, &r2.join("config").join("flick_calibration"));
+    assert_eq!(clear_flick_files(&r2, "pond").unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert!(victim.is_file());
 }
 
 /// Own the active run from admission through collection of the last appended task.
