@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Timer, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
@@ -42,34 +42,39 @@ function ScanTime({ food }: { food: DishScan }) {
   );
 }
 
+function StopButton() {
+  const { t } = useTranslation();
+  const { kind, stopping, message } = useCuisineScan();
+  const scanning = kind === 'foodScan';
+  return (
+    <button className={scanning ? 'mp-btn mp-btn-sm mp-btn-danger' : 'mp-btn mp-btn-danger'}
+      disabled={stopping} onClick={stopCuisineScan} data-mp-tooltip={message}>
+      <Square size={scanning ? 14 : 16} /> {t(scanning ? 'cookingWorkbench.inventoryScanStop' : 'dishShop.stopSelecting')}
+    </button>
+  );
+}
+
 export function DishShopPanel() {
   const { t } = useTranslation();
-  const { food, kind, messageKind, message, stopping } = useCuisineScan();
+  const { food, kind } = useCuisineScan();
   const available = dishScanAvailable();
-  const active = kind === 'foodScan' || kind === 'foodSelect';
-  const scan = active ? (
-    <button className="mp-btn mp-btn-sm mp-btn-danger" disabled={stopping} onClick={stopCuisineScan}>
-      <Square size={14} /> {t('cookingWorkbench.inventoryScanStop')}
-    </button>
-  ) : (
+  const scanning = kind === 'foodScan';
+  const scan = scanning ? <StopButton /> : (
     <button className="mp-btn mp-btn-sm" disabled={!available || !!kind}
       data-mp-tooltip={t('dishShop.hint')} onClick={event => void scanDishes(event.timeStamp)}>
       {food ? <RefreshCw size={15} /> : <ScanLine size={16} />} {t(food ? 'dishShop.rescan' : 'dishShop.scan')}
     </button>
   );
-  const status = !available ? t('dishShop.windows')
-    : messageKind === 'foodSelect' || messageKind === 'foodScan' ? message : '';
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-3 text-sm text-text-primary">
-      {status && <p role="status" className="text-text-secondary">{status}</p>}
+    <section className="@container flex shrink-0 flex-col gap-3 text-sm text-text-primary">
       {food?.dishes.length ? (
         <Planner key={food.scan} food={food} disabled={!available || !!kind} scan={scan} />
       ) : <div className="flex flex-col items-center gap-4 py-16 text-center">
         <ScanLine size={36} className="text-accent" />
         <p className="max-w-md leading-relaxed text-text-secondary">
-          {food ? t('dishShop.empty') : stopping ? t('dishShop.stopped') : t('dishShop.hint')}
+          {!available ? t('dishShop.windows') : t(food ? 'dishShop.empty' : 'dishShop.hint')}
         </p>
-        {food && !active && <ScanTime food={food} />}
+        {food && !scanning && <ScanTime food={food} />}
         {scan}
       </div>}
     </section>
@@ -78,8 +83,7 @@ export function DishShopPanel() {
 
 function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; scan: React.ReactNode }) {
   const { t } = useTranslation();
-  const [onlySale, setOnlySale] = useState(false);
-  const { draft: { mode, values, buff, miracle, edits }, editPlan } = useCuisineScan();
+  const { kind, draft: { mode, values, buff, miracle, edits }, editPlan } = useCuisineScan();
   const protection = useMemo(() => {
     const reasons = new Map<number, string>();
     for (const dish of food.dishes) {
@@ -129,21 +133,19 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
           </div>)}
         {short && <span role="alert">{t('dishShop.shortage')}</span>}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <button type="button" role="switch" aria-checked={onlySale} className="inline-flex items-center gap-2"
-            onClick={() => setOnlySale(!onlySale)}>
-            <SwitchTrack compact checked={onlySale} /> {t('dishShop.onlySale')}
-          </button>
           {edits.size > 0 && <button aria-label={t('dishShop.reset')} data-mp-tooltip={t('dishShop.reset')}
             className="mp-btn mp-btn-sm mp-btn-ghost" disabled={disabled} onClick={() => editPlan({ edits: new Map() })}>
             <RotateCcw size={14} />
           </button>}
-          <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
-            onClick={() => void selectDishes(food.scan, plan.sell, mode === 'reserve' ? Math.ceil(value) : 0)}>
-            <CheckCheck size={16} /> {t('dishShop.select')}
-          </button>
+          {kind === 'foodSelect' ? <StopButton /> : (
+            <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
+              onClick={() => void selectDishes(food.scan, plan.sell, mode === 'reserve' ? Math.ceil(value) : 0)}>
+              <CheckCheck size={16} /> {t('dishShop.select')}
+            </button>
+          )}
         </div>
       </div>
-      <DishTable {...{ plan, onlySale, protection, disabled }}
+      <DishTable {...{ plan, protection, disabled }}
         threshold={valid && mode === 'ratio' ? value : undefined} />
     </>
   );

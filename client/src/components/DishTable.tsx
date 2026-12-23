@@ -105,8 +105,8 @@ function Quantity({ levels, name, disabled, lock }: {
   );
 }
 
-export function DishTable({ plan, threshold, onlySale, protection, disabled }: {
-  plan: Plan; threshold?: number; onlySale: boolean; protection: ReadonlyMap<number, string>; disabled: boolean;
+export function DishTable({ plan, threshold, protection, disabled }: {
+  plan: Plan; threshold?: number; protection: ReadonlyMap<number, string>; disabled: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [editingOrder, setEditingOrder] = useState<Map<string, number> | null>(null);
@@ -123,15 +123,15 @@ export function DishTable({ plan, threshold, onlySale, protection, disabled }: {
   const { column, ascending } = sort;
   // Keep the active editor in place even when its count reaches zero.
   const visible = editingOrder
-    ? rows.filter(row => editingOrder.has(row.key)).sort((a, b) => editingOrder.get(a.key)! - editingOrder.get(b.key)!)
-    : rows.filter(row => !onlySale || row.sell).sort((a, b) => {
+    ? rows.slice().sort((a, b) => editingOrder.get(a.key)! - editingOrder.get(b.key)!)
+    : rows.slice().sort((a, b) => {
       const diff = column === 'name' ? a.name.localeCompare(b.name, i18n.language) : a[column] - b[column];
       return (ascending ? diff : -diff) || b.owned - a.owned;
     });
   return (
-    <div className="min-h-36 overflow-auto rounded-lg bg-bg-elevated/35">
+    <div className="overflow-x-auto @min-[62rem]:overflow-visible rounded-lg bg-bg-elevated/35">
       <table className="mp-table mp-table-compact whitespace-nowrap tabular-nums">
-        <thead className="sticky top-0 z-10 bg-bg-secondary"><tr>
+        <thead className="@min-[62rem]:sticky top-[var(--mp-page-inset,0px)] z-10 bg-bg-secondary"><tr>
           {columns.map(key => (
             <th key={key} className={key === 'name' ? '' : 'r'}
               aria-sort={key === column ? ascending ? 'ascending' : 'descending' : undefined}>
@@ -153,7 +153,6 @@ export function DishTable({ plan, threshold, onlySale, protection, disabled }: {
         }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setEditingOrder(null);
         }}>
-          {!visible.length && <tr><td colSpan={columns.length} className="text-center">{t('dishShop.noSale')}</td></tr>}
           {visible.map(({ key, dish, name, first, last, levels, coins }) => {
             const open = expanded === key;
             const multiple = levels.length > 1;

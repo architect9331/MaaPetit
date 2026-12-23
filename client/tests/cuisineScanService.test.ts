@@ -16,7 +16,7 @@ vi.mock('@/utils/paths', () => ({
   isTauri: () => true, isWindowsOS: () => host.windows, getConfigDir: () => 'config', joinPath: (...s: string[]) => s.join('/'),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: host.read }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@/services/cuisineCollectedSync', () => ({
   syncCollectedIngredients: () => (host.sync ? host.sync() : Promise.resolve(true)),
 }));

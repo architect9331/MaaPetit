@@ -14,7 +14,7 @@ import { getConfigDir, joinPath, isTauri, isWindowsOS } from '@/utils/paths';
 const INSTANCE_ID = 'maapetit-cuisine-scan';
 
 // Load the toast library lazily so that importing the workbench stays cheap.
-function notifyToast(kind: 'success' | 'error', message: string): void {
+function notifyToast(kind: 'success' | 'error' | 'info', message: string): void {
   void import('sonner').then(({ toast }) => {
     toast[kind](message);
   });
@@ -206,7 +206,8 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       },
       onError: (message, aborted) => {
         completed = true;
-        useCuisineScan.setState({ message: aborted ? (shop ? i18n.t('dishShop.stopped') : '') : message });
+        if (aborted && shop) notifyToast('info', i18n.t('dishShop.stopped'));
+        useCuisineScan.setState({ message: aborted ? '' : message });
       },
     });
   } catch (error) {

@@ -536,7 +536,7 @@ export function CookingWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div className={clsx(isPage && tab !== 'food' ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
+      <div className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
         {!isPage && detailRecipe ? <div key={detailRecipe.id}>
           <HandbookBack onBack={() => setDetailId(null)} />
           <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}
