@@ -57,6 +57,42 @@ class JapaneseRecipeRegressionTests(unittest.TestCase):
         self.assertEqual(page("禾夏米麦奶", "初めて違う料理を作った！", "ヘシャ米の小麦ミルク"),
                          ("初回制作", (640, 610), False))
 
+    def test_normalized_japanese_aliases_are_collision_free(self):
+        from maapetit.agent.action.recipe_hint import JA_RECIPE_NAMES, JA_RECIPE_OCR_ALIASES, _recipe_text_key
+        from maapetit.agent.zh_text import normalize_zh_recipe_name
+        known = {}
+        for title, canonical in (JA_RECIPE_NAMES | JA_RECIPE_OCR_ALIASES).items():
+            for key in (_recipe_text_key(title), normalize_zh_recipe_name(_recipe_text_key(title))):
+                self.assertEqual(known.setdefault(key, canonical), canonical)
+                self.assertEqual(recipe_key(key), canonical)
+        for canonical in JA_RECIPE_NAMES.values():
+            self.assertEqual(recipe_key(canonical), canonical)
+
+    def test_split_normalized_japanese_title_in_selection_and_result(self):
+        from maapetit.agent.recipe_result import result_page
+        # OCR can emit simplified glyphs in both lines of a Japanese title.
+        # Neither line alone is a recipe name.
+        title = "魚介と野菜の大盛りラーメン"
+        canonical = "鱼蔬大拉面"
+        lines = [recipe_key("魚介と野菜の"), recipe_key("大盛りラーメン")]
+        self.assertEqual(recipe_key(title), canonical)
+        self.assertEqual(recipe_key("".join(lines)), canonical)
+        hits = [SimpleNamespace(text=line, score=.99, box=(0, i*20, 100, 20))
+                for i, line in enumerate(lines)]
+        session = _ExploreSession(Mock(), {}, Mock())
+        session.recipes = {canonical: {}}
+        with patch("maapetit.agent.action.recipe_explore.ocr_roi", return_value=hits):
+            self.assertEqual(session.selected(None), canonical)
+        vision = Mock()
+        for method in ("detect_reward", "detect_cook_button", "detect_explore_button"):
+            getattr(vision, method).return_value = None
+        def texts(_frame, roi):
+            return {(28, 26, 190, 65): ["料理成功"],
+                    (129, 135, 105, 25): ["料理探求"],
+                    (129, 157, 325, 45): lines}.get(roi, [])
+        self.assertEqual(result_page(vision, None, texts, canonical), ("料理成功", (970, 420), True))
+        self.assertEqual(result_page(vision, None, texts, "其他菜"), ("料理成功", (970, 420), False))
+
     @patch("maapetit.agent.action.recipe_explore.tray_remove_point", side_effect=lambda _f, center, _s: center)
     def test_single_portion_requires_exact_count_and_safe_quality(self, badge):
         from maapetit.agent.action.recipe_explore import japanese_unmastered_single_portion
@@ -322,7 +358,7 @@ class RecipeHintTests(unittest.TestCase):
         vision.hud_roi.side_effect = lambda roi, **_: roi
         runtime.ocr.return_value = []
         self.assertEqual(read_dish(runtime, vision, frame), "")
-        self.assertEqual(runtime.ocr.call_count, 2)
+        runtime.ocr.assert_not_called()
         runtime.ocr.reset_mock()
 
         vision.detect_explore_button.return_value = object()
@@ -342,11 +378,45 @@ class RecipeHintTests(unittest.TestCase):
         runtime.ocr.side_effect = [
             [SimpleNamespace(score=0.99, text="探索菜肴")],
             [SimpleNamespace(score=0.99, text="恬恬米果酿")],
-            [], [], [],
+            [],
         ]
         self.assertEqual(read_dish(runtime, vision, frame), "恬恬米果酿")
+        runtime.ocr.reset_mock()
         self.assertEqual(read_dish(runtime, vision, frame), "")
-        self.assertEqual(runtime.ocr.call_count, 5)
+        runtime.ocr.assert_called_once()
+
+    def test_teal_japanese_exploration_card_requires_labels(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[632:704, 1030:1260] = (170, 170, 60)
+        runtime = Mock()
+        vision = Mock()
+        vision.detect_explore_button.return_value = None
+        vision.detect_cook_button.return_value = None
+        vision.hud_roi.side_effect = lambda roi, **_: roi
+        def hit(text):
+            return [SimpleNamespace(score=.99, text=text)]
+        runtime.ocr.side_effect = [hit("料理スキル"), hit("調理してみる"), hit("魚のトマト煮")]
+        self.assertEqual(read_dish(runtime, vision, frame), "魚のトマト煮")
+        self.assertEqual(runtime.ocr.call_count, 3)
+        runtime.ocr.reset_mock()
+        runtime.ocr.side_effect = [hit("別画面")]
+        self.assertEqual(read_dish(runtime, vision, frame), "")
+        runtime.ocr.assert_called_once()
+
+    def test_teal_japanese_picker_with_disabled_start_button(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[10:37, 129:227] = (170, 170, 60)
+        runtime = Mock()
+        vision = Mock()
+        vision.detect_explore_button.return_value = None
+        vision.detect_cook_button.return_value = None
+        vision.hud_roi.side_effect = lambda roi, **_: roi
+        runtime.ocr.side_effect = [
+            [SimpleNamespace(score=.99, text="料理探求")],
+            [SimpleNamespace(score=.99, text="魚のトマト煮")],
+        ]
+        self.assertEqual(read_dish(runtime, vision, frame), "魚のトマト煮")
+        self.assertEqual(runtime.ocr.call_count, 2)
 
     def test_shared_recipe_retains_ingredient_quality(self):
         recipes = json.loads((ROOT / "resource/data/cuisine_recipes.json").read_text(encoding="utf-8"))

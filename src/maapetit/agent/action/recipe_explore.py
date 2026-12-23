@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
-from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key, recipe_title_from_hits, recipe_overlay_text, recipe_overlay_japanese
+from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key, recipe_title_from_hits, recipe_overlay_text, recipe_overlay_japanese, exploration_teal_ratio
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingHit, CookingVision, normalize_cook_max_quality
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
@@ -1117,9 +1117,7 @@ class _JapaneseExploreVision(CookingVision):
         x, y, w, h = self.hud_roi(roi, vertical_anchors=(720,))
         if not (0 <= x < x+w <= frame.shape[1] and 0 <= y < y+h <= frame.shape[0]):
             return None
-        hsv = cv2.cvtColor(frame[y:y+h, x:x+w], cv2.COLOR_BGR2HSV)
-        teal = ((hsv[:,:,0] >= 80) & (hsv[:,:,0] <= 105) & (hsv[:,:,1] >= 80) & (hsv[:,:,2] >= 120))
-        ratio = float(teal.mean())
+        ratio = exploration_teal_ratio(frame, self, roi, 720)
         if ratio < .20:
             return None
         hit = self._label(frame, roi, "調理してみる", 720)

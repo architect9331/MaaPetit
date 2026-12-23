@@ -209,7 +209,11 @@ JA_RECIPE_OCR_ALIASES = {
     "へシャ米の小麦ミルク": "禾夏米麦奶",
     "スパイシーサルサラッフ": "莎莎酱辣卷饼",
 }
-JA_RECIPE_ALIASES = {_recipe_text_key(k): v for k, v in (JA_RECIPE_NAMES | JA_RECIPE_OCR_ALIASES).items()}
+JA_RECIPE_ALIASES = {
+    key: canonical
+    for title, canonical in (JA_RECIPE_NAMES | JA_RECIPE_OCR_ALIASES).items()
+    for key in (_recipe_text_key(title), normalize_zh_recipe_name(_recipe_text_key(title)))
+}
 JA_DISPLAY_NAMES = {v: k for k, v in JA_RECIPE_NAMES.items()}
 
 
@@ -410,6 +414,17 @@ def dish_title_roi(roi, sx, sy, *, picker=False):
     return left, top, round(w*sx), bottom-top
 
 
+def exploration_teal_ratio(frame, vision: CookingVision, roi, anchor: int) -> float:
+    """Cheap visual prefilter; an OCR label is still required for recognition."""
+    x, y, w, h = vision.hud_roi(roi, vertical_anchors=(anchor,))
+    if not (frame.ndim == 3 and 0 <= x < x + w <= frame.shape[1] and 0 <= y < y + h <= frame.shape[0]):
+        return 0.0
+    hsv = cv2.cvtColor(frame[y:y+h, x:x+w], cv2.COLOR_BGR2HSV)
+    teal = ((hsv[:, :, 0] >= 80) & (hsv[:, :, 0] <= 105)
+            & (hsv[:, :, 1] >= 80) & (hsv[:, :, 2] >= 120))
+    return float(teal.mean())
+
+
 def read_dish(
     runtime: Runtime, vision: CookingVision, frame, *, horizontal_scale: float = 1.0, vertical_scale: float = 1.0,
 ) -> str:
@@ -432,11 +447,15 @@ def read_dish(
         if dish:
             return cast(str, dish)
 
-    # Japanese text templates are not yet available. For the read-only hint,
-    # corroborate the exact menu labels instead of weakening any cook detector.
-    dish = read_exploration_picker(read_roi, japanese_only=True)
-    if dish:
-        return cast(str, dish)
+    elif exploration_teal_ratio(normalized, vision, (129, 10, 98, 27), 0) >= .20:
+        # The picker banner stays teal even when the start button is disabled.
+        dish = read_exploration_picker(read_roi, japanese_only=True)
+        if dish:
+            return cast(str, dish)
+
+    # Avoid OCR on every non-cooking poll: the exploration button is teal.
+    if exploration_teal_ratio(normalized, vision, (1030, 632, 230, 72), 720) < .20:
+        return ""
 
     def hud_has_label(roi, label, anchor):
         x, y, width, height = vision.hud_roi(roi, vertical_anchors=(anchor,))
