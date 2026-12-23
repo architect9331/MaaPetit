@@ -27,8 +27,10 @@ export async function exportDiagnosticLogs() {
     : undefined;
   const activeIdx = activeInstanceId ? (instanceCurrentTaskIndex?.[activeInstanceId] ?? 0) : 0;
   const activeTask = activeInstance?.selectedTasks?.[activeIdx];
-  const taskId = activeTask?.id ?? activeTask?.taskName;
-  const runId = activeInstanceId ?? undefined;
+  // Run-ID 用框架真实运行 id；Task-ID 用任务名——前端拿不到 MaaFW 的数字 task id，
+  // 任务名是日志与遥测里唯一能检索到的稳定标识。
+  const runId = activeInstance?.activeRunId;
+  const taskId = activeTask?.taskName;
   // 先刷盘，保证导出包包含本次会话最新的前端日志。
   await flushFileLogs(1500);
   const anchor = getFileLogContentAnchor();

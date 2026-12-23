@@ -118,12 +118,6 @@ pub fn copy_and_hash<R: Read, W: Write>(
     Ok((total, encode_hex(&hasher.finalize())))
 }
 
-/// 流式计算本地文件的 `(字节数, SHA-256)`（64 KiB 分块）。
-pub fn hash_file_streaming(path: &Path) -> io::Result<(u64, String)> {
-    let mut file = std::fs::File::open(path)?;
-    copy_and_hash(&mut file, &mut io::sink())
-}
-
 /// 确定性逐条目指纹（与服务端 `feedback/attestation.py` 严格一致）：
 /// - 仅计普通文件条目，跳过以 `/` 结尾的目录条目与 `attestation.json`；
 /// - 路径统一 `/` 分隔符，按条目名 UTF-8 字节序升序排列；
@@ -184,10 +178,6 @@ fn snapshot_runtime_anchors() -> HashMap<String, ContentAnchor> {
         .unwrap_or_default()
 }
 
-/// 在导出时刻核对本次导出的原始日志文件与进程内写入锚点：
-/// - 命中锚点且 `(bytes, sha256)` 完全一致 -> `"ok"`
-/// - 命中锚点但不一致 -> `"externally_modified"`
-/// - 无锚点（如外部组件 `maafw.log` 或上一会话遗留日志）-> `"unmanaged"`
 /// 对文件前 `max_bytes` 字节做流式 SHA-256。
 /// 返回 `(是否读满 max_bytes, sha256_hex)`，避免导出期间前台继续追加日志导致误报。
 fn hash_file_prefix_streaming(path: &Path, max_bytes: u64) -> io::Result<(bool, String)> {
@@ -216,9 +206,12 @@ fn is_valid_attest_code(code: &str) -> bool {
         && b[10..15].iter().all(|c| c.is_ascii_hexdigit())
 }
 
+/// 在导出时刻核对本次导出的条目与进程内写入锚点：
+/// - 命中锚点且 `(bytes, sha256)` 一致 -> `"ok"`
+/// - 命中锚点但不一致（截断/替换/追加）-> `"externally_modified"`
+/// - 无锚点（MaaFW 组件日志、截图、配置摘要等）-> `"unmanaged"`
 pub fn evaluate_content_anchors(
     source_map: &[(String, PathBuf)],
-    data_dir: &Path,
     frontend_anchors: &[ContentAnchor],
 ) -> Vec<(String, &'static str)> {
     let mut anchors: HashMap<String, ContentAnchor> = snapshot_runtime_anchors();
@@ -230,14 +223,12 @@ pub fn evaluate_content_anchors(
             && norm_sha.len() == 64
             && norm_sha.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            anchors.insert(
-                norm_name.clone(),
-                ContentAnchor {
-                    filename: norm_name,
-                    bytes: a.bytes,
-                    sha256: norm_sha,
-                },
-            );
+            // Rust 进程内锚点优先：前端只补空缺，不能用 WebView 覆盖本机记录。
+            anchors.entry(norm_name.clone()).or_insert(ContentAnchor {
+                filename: norm_name,
+                bytes: a.bytes,
+                sha256: norm_sha,
+            });
         }
     }
 
@@ -250,14 +241,15 @@ pub fn evaluate_content_anchors(
     };
 
     let mut checked = Vec::new();
-    let mut seen_archive_names = std::collections::HashSet::new();
 
     for (archive_name, raw_path) in source_map {
         let lower = archive_name.to_ascii_lowercase();
         if !(lower.ends_with(".log") || lower.ends_with(".jsonl")) {
+            // 截图、on_error 与配置摘要不是本进程写入的原始字节（或由导出器重新编码），
+            // 没有写入锚点可比对，按规格统一标 `unmanaged`。
+            checked.push((archive_name.clone(), "unmanaged"));
             continue;
         }
-        seen_archive_names.insert(archive_name.clone());
         let raw_basename = raw_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -268,27 +260,6 @@ pub fn evaluate_content_anchors(
             Some(expected) => check_path(raw_path, expected),
         };
         checked.push((archive_name.clone(), status));
-    }
-
-    // C5: 补充核对 debug-island-errors/*.jsonl 事件文件锚点
-    let incidents_dir = data_dir.join("debug-island-errors");
-    if let Ok(entries) = std::fs::read_dir(&incidents_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let display_name = format!("debug-island-errors/{}", fname);
-            if seen_archive_names.contains(&display_name) {
-                continue;
-            }
-            if let Some(expected) = anchors.get(fname) {
-                checked.push((display_name, check_path(&path, expected)));
-            }
-        }
     }
 
     checked.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
@@ -517,7 +488,7 @@ mod tests {
             ("maafw-2.log".to_string(), tmp.join("maafw.log")),
             ("screenshots/0.png".to_string(), tmp.join("screenshot.png")),
         ];
-        let results = evaluate_content_anchors(&source_map, &tmp, &frontend);
+        let results = evaluate_content_anchors(&source_map, &frontend);
 
         assert_eq!(
             results,
@@ -525,14 +496,15 @@ mod tests {
                 ("logs/0.log".to_string(), "ok"),
                 ("logs/1.jsonl".to_string(), "externally_modified"),
                 ("maafw-2.log".to_string(), "unmanaged"),
+                ("screenshots/0.png".to_string(), "unmanaged"),
             ]
         );
 
         let section = format_content_anchors_section(&results);
         assert!(section.contains("[Content Anchors]"));
-        assert!(section.contains("  client-main.log: ok\n"));
-        assert!(section.contains("  incident-1.jsonl: externally_modified\n"));
-        assert!(section.contains("  maafw.log: unmanaged\n"));
+        assert!(section.contains("  logs/0.log: ok\n"));
+        assert!(section.contains("  logs/1.jsonl: externally_modified\n"));
+        assert!(section.contains("  maafw-2.log: unmanaged\n"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

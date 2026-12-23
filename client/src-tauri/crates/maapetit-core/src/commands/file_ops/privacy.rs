@@ -86,7 +86,7 @@ impl PublicExport {
     fn stage(&self, path: &Path, name: String) -> io::Result<ExportEntry> {
         let dest = self.temp.0.join(name.replace('/', "_"));
         let file = fs::File::create_new(&dest)?;
-        if has_extension(path, &["log"]) {
+        if has_extension(path, &["log", "jsonl"]) {
             let source = fs::File::open(path)?;
             let size = source.metadata()?.len();
             self.filter
@@ -159,6 +159,22 @@ impl PublicExport {
                 });
             }
         }
+        if !data.join("debug-island-errors").is_symlink() {
+            if let Ok(entries) = fs::read_dir(data.join("debug-island-errors")) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_symlink() || !path.is_file() || !has_extension(&path, &["jsonl"]) {
+                        continue;
+                    }
+                    if let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) {
+                        files.push(Candidate {
+                            source_path: path,
+                            relative_name: format!("debug-island-errors/{name}"),
+                        });
+                    }
+                }
+            }
+        }
         if !data.join("logs").is_symlink() {
             files.extend(collect_recent_collection_files(data)?);
         }
@@ -188,6 +204,10 @@ impl PublicExport {
                 (format!("logs/{i}.log"), &mut context)
             } else if src.relative_name.starts_with("on_error/") && has_extension(path, &["json"]) {
                 (format!("on_error/{i}.json"), &mut context)
+            } else if src.relative_name.starts_with("debug-island-errors/")
+                && has_extension(path, &["jsonl"])
+            {
+                (src.relative_name.clone(), &mut context)
             } else {
                 if has_extension(path, &["png", "jpg", "jpeg"]) {
                     self.screenshots.consider(src);

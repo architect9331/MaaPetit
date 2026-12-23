@@ -227,6 +227,7 @@ MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码�
 3. **三项独立用户开关**：用户在设置中可随时分别开关 `helpImproveSoftware`（错误与崩溃诊断，含失败日志与遮罩 UID 的失败现场截图包）、`helpImproveUsageTelemetry`（匿名功能与性能统计，每日最多 40 条结构化 JSON，不含 UID 与路径）和 `helpImproveCoastalSamples`（视觉场景采样，覆盖钓鱼与白线路线任务，每日最多 8 张，优先异常与暗光场景）。
 4. **自由文本折叠脱敏**：前端 `summarizeInputValue` 在上报任务配置摘要时，会将所有自由文本输入字段（如官方启动器本地路径、自定义兑换码、过滤关键词、Webhook 地址）统一脱敏为 `'filled'` 或 `'empty'` 两个枚举状态，原始字符串绝不出本机。
 5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `coastal_samples.py` 的钓鱼与白线路线视觉采样，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)` 将画面右下角玩家 UID 区域涂黑遮挡。
+6. **导出日志来源校验及其上限**：每次生成诊断包会向反馈站申请一次性短码并写入包内 `attestation.json`，同时把本进程写入日志的字节哈希写进清单的 `[Content Anchors]` 段；反馈站按短码与逐条目指纹核对，分诊后台把「来源」与「内容」两列并排展示。客户端开源，改客户端或改本地日志后重新导出都能伪造，因此该机制只用于拦掉随手伪造与导出后改包，**不宣称日志正文绝对为真**。
 
 ## 聚合站发布的授权边界
 

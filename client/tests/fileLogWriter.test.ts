@@ -516,7 +516,7 @@ describe('IncrementalSha256 and content anchors', () => {
     const cases: Array<[string, string]> = [
       ['', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],
       ['abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'],
-      ['a'.repeat(128), '6836cf13bac400e9105071cd6af47084df8eaf5abd24a3c202c3d23a3f03923e'],
+      ['a'.repeat(128), '6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e'],
     ];
     for (const [input, expected] of cases) {
       const hasher = new IncrementalSha256();

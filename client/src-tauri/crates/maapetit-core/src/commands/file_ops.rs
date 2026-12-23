@@ -25,6 +25,8 @@ const IMAGE_BUDGET_BYTES: u64 = 10_000_000;
 const MIN_LOG_TAIL_BYTES: u64 = 256 * 1024;
 /// 为清单预留的字节数。
 const MANIFEST_RESERVE_BYTES: u64 = 128 * 1024;
+/// 反馈站对控制条目的硬上限，必须与反馈站实现保持一致。
+const MAX_MANIFEST_TEXT_BYTES: usize = 64 * 1024;
 
 /// 前端诊断快照最多写入的行数。
 const MAX_MANIFEST_SUMMARY_LINES: usize = 200;
@@ -410,6 +412,7 @@ impl<W: Write + Seek> BudgetedZip<W> {
 
     /// 写入 `export-manifest.txt` 并将其纳入逐条目指纹，返回整包确定性 SHA-256 指纹。
     fn write_manifest(&mut self, manifest: &str) -> Result<String, String> {
+        let manifest = clamp_manifest_text(manifest);
         let bytes = manifest.as_bytes();
         self.zip
             .start_file("export-manifest.txt", self.options)
@@ -426,11 +429,16 @@ impl<W: Write + Seek> BudgetedZip<W> {
     fn finalize(mut self, attestation_json: Option<&[u8]>) -> Result<(), String> {
         if let Some(bytes) = attestation_json {
             if bytes.len() <= attestation::ATTESTATION_RESERVE_BYTES as usize {
-                if let Err(error) = self
+                let written = self
                     .zip
                     .start_file(attestation::ATTESTATION_FILENAME, self.options)
-                    .and_then(|()| self.zip.write_all(bytes))
-                {
+                    .map_err(|error| error.to_string())
+                    .and_then(|()| {
+                        self.zip
+                            .write_all(bytes)
+                            .map_err(|error| error.to_string())
+                    });
+                if let Err(error) = written {
                     log::warn!("写入 attestation.json 失败，降级为无凭证导出: {}", error);
                 }
             } else {
@@ -461,6 +469,21 @@ fn tail_archive_name(archive_name: &str) -> String {
 /// `value * numerator / denominator`，中间结果放大到 u128 防溢出。
 fn scale_bytes(value: u64, numerator: u64, denominator: u64) -> u64 {
     (u128::from(value) * u128::from(numerator) / u128::from(denominator.max(1))) as u64
+}
+
+fn clamp_manifest_text(manifest: &str) -> &str {
+    if manifest.len() <= MAX_MANIFEST_TEXT_BYTES {
+        return manifest;
+    }
+    let mut end = MAX_MANIFEST_TEXT_BYTES;
+    while end > 0 && !manifest.is_char_boundary(end) {
+        end -= 1;
+    }
+    log::warn!(
+        "导出清单超过 {} KiB，已截断以符合反馈站控制条目上限",
+        MAX_MANIFEST_TEXT_BYTES / 1024
+    );
+    &manifest[..end]
 }
 
 fn normalize_archive_path(path: &Path) -> String {
@@ -1362,7 +1385,7 @@ fn prepare_export_logs_blocking(
         .and_then(|c| c.content_anchors.as_deref())
         .unwrap_or(&[]);
     let content_anchors =
-        attestation::evaluate_content_anchors(&privacy.raw_source_map, &data_dir, frontend_anchors);
+        attestation::evaluate_content_anchors(&privacy.raw_source_map, frontend_anchors);
 
     let manifest = build_export_manifest(
         &now,
