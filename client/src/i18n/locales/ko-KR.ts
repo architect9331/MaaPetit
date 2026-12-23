@@ -692,6 +692,8 @@ export default {
     "soldOutRule": "3명이 품절로 표시하면 판매 글이 자동으로 내려갑니다.",
     "matchesTitle": "일치하는 판매 물품을 찾았습니다",
     "matchesHint": "구매 희망 글을 게시했습니다. 아래 코드를 복사해 판매자에게 연락하세요.",
+    "matchesSearchHint": "구매 희망 글을 게시했습니다. 일치하는 물품에 별하늘 코드가 포함되어 있지 않으므로 해당 채널에서 검색해 판매자 코드를 확인하세요.",
+    "matchesViewInChannel": "{{channel}}에서 보기",
     "noOwnerToken": "이 기기에는 이 게시물의 관리 정보가 없습니다.",
     "noHelpers": "아직 도움 신청자가 없습니다",
     "confirmHelper": "도움 제공자 확정",

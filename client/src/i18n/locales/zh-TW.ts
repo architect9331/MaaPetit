@@ -692,6 +692,8 @@ export default {
     "soldOutRule": "累計 3 人標記售完後，寄售物品將自動下架。",
     "matchesTitle": "發現站內在售配對",
     "matchesHint": "求購已發佈，下列物品正在出售，可複製星空碼直接聯絡。",
+    "matchesSearchHint": "求購已發佈，下列物品正在出售。目前配對未附帶星空碼，可前往對應頻道搜尋並複製賣家星空碼。",
+    "matchesViewInChannel": "去{{channel}}查看",
     "noOwnerToken": "此裝置沒有該發佈的管理憑證。",
     "noHelpers": "還沒有人報名幫忙",
     "confirmHelper": "確認這位幫手",

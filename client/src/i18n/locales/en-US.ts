@@ -692,6 +692,8 @@ export default {
     "soldOutRule": "The listing is removed automatically once 3 people mark it as sold out.",
     "matchesTitle": "Matching listings found",
     "matchesHint": "Your request was published. Copy a star code below to contact a matching seller.",
+    "matchesSearchHint": "Your request was published. These matching listings do not include a star code yet—open the matching channel to search and copy the seller's star code.",
+    "matchesViewInChannel": "View in {{channel}}",
     "noOwnerToken": "This device has no ownership credential for this post.",
     "noHelpers": "No helpers have offered yet",
     "confirmHelper": "Confirm helper",

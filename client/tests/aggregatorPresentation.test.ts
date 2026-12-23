@@ -4,7 +4,8 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import AggregatorPage from '../src/components/AggregatorPage';
+import AggregatorPage, { WantedMatchesDialog } from '../src/components/AggregatorPage';
+vi.mock('@/components/ui/Modal', () => ({ ModalPortal: ({ children }: { children: unknown }) => children, useModalFocusTrap: vi.fn() }));
 import { marketItemName } from '../src/components/aggregator/aggregatorLocale';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import { getItemDisplayPrice, getVegetableReportTarget } from '../src/components/aggregator/aggregatorUtils';
@@ -263,6 +264,60 @@ describe('Market theme integration', () => {
       fixture.channel = 'shop';
       fixture.source = 'cn';
       fixture.response = null;
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+});
+
+describe('wanted matches dialog', () => {
+  const renderDialog = (items: AggregatorItem[]) => renderToStaticMarkup(createElement(WantedMatchesDialog, {
+    items,
+    onClose: () => {},
+    itemName: item => String(item.item_name ?? ''),
+    renderCode: (code, options) => createElement('button', { type: 'button', 'data-testid': 'match-code', 'data-active': String(options.active ?? true) }, code),
+    renderUid: uid => createElement('span', { 'data-testid': 'match-uid' }, `UID ${uid}`),
+    onOpenInChannel: () => {},
+  }));
+
+  it('shows match summary and channel jump actions when upstream matches omit star codes', async () => {
+    const prevLang = i18n.language;
+    try {
+      await i18n.changeLanguage('zh-CN');
+      const html = renderDialog([
+        { id: 1, item_name: '苹果', author_name: 'Alice', author_uid: '10001', price: 120, sourceType: 'shop' },
+        { id: 2, item_name: '草莓', author_name: 'Bob', author_uid: '10002', price: 80, sourceType: 'consignment' },
+      ]);
+      expect(html).toContain(i18n.t('aggregator.matchesSearchHint'));
+      expect(html).not.toContain(i18n.t('aggregator.matchesHint'));
+      expect(html).toContain('格连商店');
+      expect(html).toContain('寄售物品');
+      expect(html).toContain('Alice');
+      expect(html).toContain(`120 ${i18n.t('aggregator.currency')}`);
+      expect(html).toContain('Bob');
+      expect(html).toContain(`80 ${i18n.t('aggregator.currency')}`);
+      expect(html).toContain('去格连商店查看');
+      expect(html).toContain('去寄售物品查看');
+      expect(html).toContain('UID 10001');
+      expect(html).toContain('UID 10002');
+      expect(html).not.toContain(i18n.t('aggregator.noCode'));
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+
+  it('shows matchesHint and star-code controls when a match carries starCode', async () => {
+    const prevLang = i18n.language;
+    try {
+      await i18n.changeLanguage('zh-CN');
+      const html = renderDialog([
+        { id: 3, item_name: '苹果', author_name: 'Carol', price: 90, sourceType: 'shop', star_code: '', starCode: 'AB12CD34' },
+      ]);
+      expect(html).toContain(i18n.t('aggregator.matchesHint'));
+      expect(html).not.toContain(i18n.t('aggregator.matchesSearchHint'));
+      expect(html).toContain('AB12CD34');
+      expect(html).toContain('data-testid="match-code"');
+      expect(html).not.toContain('去格连商店查看');
+    } finally {
       await i18n.changeLanguage(prevLang);
     }
   });

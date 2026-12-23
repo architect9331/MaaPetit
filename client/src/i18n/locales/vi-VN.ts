@@ -693,6 +693,8 @@ export default {
     "soldOutRule": "Tin đăng sẽ tự động được gỡ khi có 3 người đánh dấu hết hàng.",
     "matchesTitle": "Đã tìm thấy tin phù hợp",
     "matchesHint": "Yêu cầu của bạn đã được đăng. Sao chép mã sao bên dưới để liên hệ người bán phù hợp.",
+    "matchesSearchHint": "Yêu cầu của bạn đã được đăng. Các tin phù hợp chưa kèm mã sao, hãy mở kênh tương ứng để tìm và sao chép mã sao của người bán.",
+    "matchesViewInChannel": "Xem tại {{channel}}",
     "noOwnerToken": "Thiết bị này không có thông tin xác thực quyền sở hữu bài đăng này.",
     "noHelpers": "Chưa có ai đề nghị hỗ trợ",
     "confirmHelper": "Xác nhận người hỗ trợ",

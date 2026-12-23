@@ -19,6 +19,13 @@ export function aggregatorWindowStartMs(endpoint: AggregatorEndpoint, now = Date
 }
 
 export const normalizeStarCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+/** Prefer snake_case star_code, but fall back to starCode when the former is missing or blank. */
+export function pickItemStarCode(item: { star_code?: unknown; starCode?: unknown }): string {
+  for (const raw of [item.star_code, item.starCode]) {
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  }
+  return '';
+}
 export const isValidStarCode = (value: string) => /^[A-Z0-9]{8}$/.test(value) && /[A-Z]/.test(value);
 
 const INTERNATIONAL_STAR_CODE_RE = /^[A-Z]{2,6}-[A-Z0-9]{6,16}$/;

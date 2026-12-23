@@ -692,6 +692,8 @@ export default {
     "soldOutRule": "3人が売り切れと報告すると、出品は自動で取り下げられます。",
     "matchesTitle": "一致する出品が見つかりました",
     "matchesHint": "募集を投稿しました。星空コードをコピーして出品者に連絡できます。",
+    "matchesSearchHint": "募集を投稿しました。一致する出品に星空コードが含まれていないため、該当チャンネルで検索して出品者の星空コードを確認できます。",
+    "matchesViewInChannel": "{{channel}}で見る",
     "noOwnerToken": "この端末にはこの投稿の管理情報がありません。",
     "noHelpers": "応募者はまだいません",
     "confirmHelper": "この応募者を確定",

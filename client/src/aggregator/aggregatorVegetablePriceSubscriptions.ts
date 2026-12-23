@@ -1,6 +1,6 @@
 import { uiLanguage } from '@/i18n';
 import type { AggregatorFetchRequest, AggregatorItem } from '@/market/contract';
-import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
+import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData, pickItemStarCode } from '@/market/listingRules';
 import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorVegetablePriceSubscription {
@@ -168,9 +168,7 @@ export function removeAggregatorVegetablePriceSubscription(
 }
 
 function itemStarCode(item: AggregatorItem): string {
-  const raw = item.star_code ?? item.starCode;
-  if (typeof raw !== 'string') return '';
-  return normalizeAlertStarCode(raw);
+  return normalizeAlertStarCode(pickItemStarCode(item));
 }
 
 interface PriceObservation { crop: string; price: number; starCode: string }

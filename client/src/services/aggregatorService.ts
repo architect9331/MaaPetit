@@ -1,10 +1,10 @@
 import {
   aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice, isValidStarCode,
-  normalizeStarCode, parseCropsData, type CropPrice,
+  normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
 } from '@/market/listingRules';
 export {
   aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice,
-  isValidStarCode, normalizeStarCode, parseCropsData, type CropPrice,
+  isValidStarCode, normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
 } from '@/market/listingRules';
 import { getAggregatorClientToken } from './publicationStore';
 import { invoke } from '@tauri-apps/api/core';
@@ -695,14 +695,6 @@ export function vegetablePrices(item: AggregatorItem): CropPrice[] {
   const match = /^(\S+)\s+(\d+)碎钱$/.exec(typeof item.title === 'string' ? item.title.trim() : '');
   if (!match || !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, match[1]) || !isValidCropPrice(match[1], Number(match[2]))) return [];
   return [{ crop: match[1], price: Number(match[2]) }];
-}
-
-/** Prefer snake_case star_code, but fall back to starCode when the former is missing or blank. */
-export function pickItemStarCode(item: { star_code?: unknown; starCode?: unknown }): string {
-  for (const raw of [item.star_code, item.starCode]) {
-    if (typeof raw === 'string' && raw.trim()) return raw.trim();
-  }
-  return '';
 }
 
 export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }

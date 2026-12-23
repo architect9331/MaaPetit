@@ -1,7 +1,7 @@
 import { useTabEntry } from '@/components/ui/useTabEntry';
 import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { marketSource, serverForSource, AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
-import { aggregatorWindowStartMs } from '@/market/listingRules';
+import { aggregatorWindowStartMs, pickItemStarCode } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings, cropLayout } from './aggregator/CropPriceListings';
 import { VirtualMarketRows } from './aggregator/VirtualMarketRows';
@@ -21,11 +21,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe, Search } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
-import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, getWantedMatchChannel, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
@@ -669,6 +669,19 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     return <div className={channel === 'vegetable_price' ? 'flex flex-wrap justify-center items-center' : 'flex flex-wrap items-center gap-1.5 min-w-0'}>{actions}</div>;
   };
   const localName = (name: string) => marketItemName(name, i18n.language);
+  const openMatchInChannel = (item: AggregatorItem) => {
+    const targetChannel = getWantedMatchChannel(item) ?? 'shop';
+    const rawName = String(item.item_name ?? item.flower ?? item.title ?? '').trim();
+    const displayQuery = rawName ? localName(rawName) : '';
+    switchChannel(targetChannel);
+    if (targetChannel === 'shop') {
+      setHabitat(false);
+      clearShopFiltersOnly();
+      setShopFilterOpen(false);
+    }
+    setOverlay(null);
+    if (displayQuery) applySearchImmediate(displayQuery, targetChannel === 'shop' ? rawName : undefined);
+  };
   const itemName = (item: AggregatorItem) => {
     const raw = item.item_name ?? item.flower ?? item.title;
     return raw == null ? t('aggregator.unnamed') : localName(String(raw));
@@ -1297,9 +1310,64 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     )}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
-    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), { targetLabel: getItemAuthorName(item) || itemName(item), active: activeStatus(item) }) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}
+    {overlay?.type === 'matches' && <WantedMatchesDialog items={overlay.items} onClose={() => setOverlay(null)} itemName={itemName} renderCode={codeControl} renderUid={copyUid} onOpenInChannel={openMatchInChannel} />}
   </PageFrame>;
 });
+
+export function WantedMatchesDialog({
+  items,
+  onClose,
+  itemName,
+  renderCode,
+  renderUid,
+  onOpenInChannel,
+}: {
+  items: AggregatorItem[];
+  onClose: () => void;
+  itemName: (item: AggregatorItem) => string;
+  renderCode: (code: string, options: { targetLabel?: string; active?: boolean }) => ReactNode;
+  renderUid: (uid: string) => ReactNode;
+  onOpenInChannel: (item: AggregatorItem) => void;
+}) {
+  const { t } = useTranslation();
+  const hasCode = items.some(item => Boolean(getItemStarCode(item)));
+  return (
+    <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={onClose}>
+      <p className="text-sm text-text-secondary">{t(hasCode ? 'aggregator.matchesHint' : 'aggregator.matchesSearchHint')}</p>
+      {items.map((item, index) => {
+        const matchChannel = getWantedMatchChannel(item);
+        const name = itemName(item);
+        const author = getItemAuthorName(item);
+        const price = getItemDisplayPrice(item);
+        const meta = [author, price !== null ? `${price} ${t('aggregator.currency')}` : ''].filter(Boolean).join(' · ');
+        const code = getItemStarCode(item);
+        const uid = getItemAuthorUid(item);
+        return (
+          <div key={`${matchChannel ?? 'match'}-${String(item.id)}-${index}`} className="py-3 border-b border-border flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {matchChannel && <span className="shrink-0 rounded px-1.5 py-0.5 text-caption font-medium bg-[var(--mp-accent-soft)] text-accent">{t(`aggregator.channels.${matchChannel}`)}</span>}
+                <span className="text-sm font-medium min-w-0 truncate">{name}</span>
+              </div>
+              {meta && <p className="text-xs text-text-secondary truncate">{meta}</p>}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {code ? renderCode(code, { targetLabel: author || name, active: activeStatus(item) }) : (
+                <>
+                  {uid && renderUid(uid)}
+                  <button type="button" className={`${buttonClass} mp-btn-sm`} onClick={() => onOpenInChannel(item)}>
+                    <Search className="size-3.5 shrink-0" />
+                    <span>{t('aggregator.matchesViewInChannel', { channel: t(`aggregator.channels.${matchChannel ?? 'shop'}`) })}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </AggregatorDialog>
+  );
+}
 
 function HelpDialog({ item, onClose, onSuccess }: { item: AggregatorItem; onClose: () => void; onSuccess: (id: string) => void }) {
   const { t } = useTranslation(); const [identityStore] = useState(getAggregatorIdentityStore); const [identity, setIdentity] = useState(getAggregatorIdentity), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''); const lock = useRef(false);
@@ -1371,7 +1439,8 @@ function OffersDialog({ item, ownerToken, starVisit, starVisitAvailability, onCl
   return <AggregatorDialog title={t('aggregator.viewHelpers')} onClose={onClose} busy={busy} footer={claimId ? <><button className={buttonClass} disabled={busy} onClick={() => setClaimId(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} onClick={() => void claim()}><Check className="w-4 h-4" />{t('aggregator.confirmHelper')}</button></> : undefined}>
     {loading ? <p role="status">{t('common.loading')}</p> : !offers.length ? <p className="text-sm text-text-muted">{t('aggregator.noHelpers')}</p> : offers.map(offer => {
       const offerName = String(offer.name ?? offer.author_name ?? t('aggregator.anonymous'));
-      return <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{offerName}</p><div className="flex flex-wrap items-center gap-1.5 mt-0.5"><span className="font-mono text-sm text-accent">{String(offer.star_code ?? offer.starCode ?? '').trim() || maskUid(String(offer.uid ?? ''))}</span><StarVisitButton rawCode={offer.star_code ?? offer.starCode} targetLabel={offerName} starVisit={starVisit} availability={starVisitAvailability} stopPropagation /></div><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>;
+      const offerCode = pickItemStarCode(offer);
+      return <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{offerName}</p><div className="flex flex-wrap items-center gap-1.5 mt-0.5"><span className="font-mono text-sm text-accent">{offerCode || maskUid(String(offer.uid ?? ''))}</span><StarVisitButton rawCode={offerCode} targetLabel={offerName} starVisit={starVisit} availability={starVisitAvailability} stopPropagation /></div><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>;
     })}
     {claimId && <p className="text-sm text-text-secondary">{t('aggregator.confirmHelperHint')}</p>}{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;

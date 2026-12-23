@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, resetDuration, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
+import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, resetDuration, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getWantedMatchChannel, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
 import { responseBelongsToWindow } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import en from '../src/i18n/locales/en-US';
@@ -303,6 +303,11 @@ describe('response ownership, helper and view persistence', () => {
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_shop_items_batch', upstreamStatus: 200, ownerToken: 'fixture-owner', data: { items: [{ id: 1 }, { id: 'safe', ownerToken: 'per-item' }, { id: '../invalid' }] } })).toEqual([{ id: '1', ownerToken: 'fixture-owner' }, { id: 'safe', ownerToken: 'per-item' }]);
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_vegetable_price', upstreamStatus: 200, ownerToken: null, data: { ticket: { id: 'ticket', ownerToken: 'fixture' } } })).toEqual([{ id: 'ticket', ownerToken: 'fixture' }]);
     expect(extractWantedMatches({ matches: [{ id: 1 }, null] })).toEqual([{ id: 1 }]);
+    expect(extractWantedMatches({ data: { matches: [{ id: 2 }, null] } })).toEqual([{ id: 2 }]);
+    expect(getWantedMatchChannel({ id: 1, sourceType: 'shop' })).toBe('shop');
+    expect(getWantedMatchChannel({ id: 1, sourceType: 'gelian_shop' })).toBe('shop');
+    expect(getWantedMatchChannel({ id: 1, source_type: 'consignment' })).toBe('consignment');
+    expect(getWantedMatchChannel({ id: 1 })).toBeNull();
     expect(getItemLikes({ id: 1, likes: -1 })).toBe(0); expect(getItemOfferCount({ id: 1, offer_count: 2 })).toBe(2);
   });
   it('persists only valid local helper IDs and view selection', () => {

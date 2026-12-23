@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { aggregatorFetch, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens } from '@/services/aggregatorService';
+import { aggregatorFetch, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens, pickItemStarCode } from '@/services/aggregatorService';
 import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, VegetablePresetData } from '@/market/contract';
 import { isGametaSource } from './aggregatorUtils';
 import { scheduleResetReload } from './resetScheduler';
@@ -30,7 +30,7 @@ function nextBatch(batch: ListingBatch | null) {
 }
 
 function appendPage(previous: ListingBatch, batch: ListingBatch): ListingBatch {
-  const key = (item: AggregatorItem) => batch.data.grouped ? item.item_name : JSON.stringify([item.id, item.star_code, item.item_name]);
+  const key = (item: AggregatorItem) => batch.data.grouped ? item.item_name : JSON.stringify([item.id, pickItemStarCode(item), item.item_name]);
   const seen = new Set(previous.data.items.map(key));
   const items = [...previous.data.items];
   for (const item of batch.data.items) {

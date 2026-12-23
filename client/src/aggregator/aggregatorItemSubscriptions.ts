@@ -1,5 +1,5 @@
 import type { AggregatorItem } from '@/market/contract';
-import { normalizeAlertStarCode } from '@/market/listingRules';
+import { normalizeAlertStarCode, pickItemStarCode } from '@/market/listingRules';
 import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorItemSubscription {
@@ -214,9 +214,7 @@ export function listingMatchesSubscription(
 }
 
 function starCode(item: AggregatorItem): string {
-  const value = item.star_code ?? item.starCode;
-  if (typeof value !== 'string') return '';
-  return normalizeAlertStarCode(value);
+  return normalizeAlertStarCode(pickItemStarCode(item));
 }
 
 export interface AggregatorReminderTextLabels {

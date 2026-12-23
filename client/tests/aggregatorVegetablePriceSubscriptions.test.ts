@@ -73,6 +73,15 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(MAX_STAR_CODES_PER_PRICE_ALERT).toBe(3);
   });
 
+  it('falls back to starCode when star_code is empty', () => {
+    const alerts = findAggregatorVegetablePriceAlerts(
+      [{ id: 'wheat', crop: '小麦', target: 18 }],
+      [{ id: 1, star_code: '', starCode: 'AB12CD34', crops_data: '小麦:24' }] as never,
+      Date.parse('2026-12-14T13:00:00+08:00'),
+    );
+    expect(alerts[0]?.starCodes).toEqual(['AB12CD34']);
+  });
+
   it('sends once per window and waits for the target again in the next window', () => {
     const now = Date.parse('2026-12-14T13:00:00+08:00');
     const subscription = { id: 'wheat', crop: '小麦', target: 18, lastNotifiedWindow: aggregatorWindowKey('vegetable_prices', now), lastNotifiedPrice: 18 };

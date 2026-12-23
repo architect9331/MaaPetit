@@ -692,6 +692,8 @@ export default {
     "soldOutRule": "累计 3 人标记卖完后，寄售将自动下架。",
     "matchesTitle": "发现站内在售匹配",
     "matchesHint": "求购已发布，以下物品正在出售，可复制星空码直接联系。",
+    "matchesSearchHint": "求购已发布，以下物品正在出售。当前匹配未附带星空码，可前往对应频道搜索并复制卖家星空码。",
+    "matchesViewInChannel": "去{{channel}}查看",
     "noOwnerToken": "此设备没有该发布的管理凭证。",
     "noHelpers": "还没有人报名帮忙",
     "confirmHelper": "确认这位帮手",

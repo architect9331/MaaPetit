@@ -325,6 +325,12 @@ export function getItemAuthorName(item: AggregatorItem): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+export function getWantedMatchChannel(item: AggregatorItem): 'shop' | 'consignment' | null {
+  const raw = String(item.sourceType ?? item.source_type ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  return raw === 'shop' || raw === 'gelian_shop' ? 'shop' : 'consignment';
+}
+
 export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
   return channel === 'vegetable_price' || channel === 'featured_flower';
 }

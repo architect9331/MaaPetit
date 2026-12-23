@@ -98,6 +98,14 @@ describe('aggregator item subscriptions', () => {
       .toContain('没有查到在售记录');
   });
 
+  it('falls back to starCode when star_code is blank', () => {
+    const text = buildAggregatorReminderItemText('小麦', [
+      { id: 1, item_name: '小麦', star_code: '  ', starCode: 'AB12CD34', status: 'active' },
+    ]);
+    expect(text).toContain('AB12CD34');
+    expect(text).not.toContain('没有可用星空码');
+  });
+
   it('limits each reminder to five unique star codes and explains missing stock or codes', async () => {
     const subscription = { id: 'due', itemName: '小麦', remindAt: 10 };
     const listings = Array.from({ length: 120 }, (_, index) => ({
