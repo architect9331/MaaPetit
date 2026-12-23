@@ -15,7 +15,7 @@ use std::{
 pub(crate) static REVISION: AtomicU64 = AtomicU64::new(0);
 
 fn read(scene: &str, run: Option<&str>, server: Option<&str>) -> Result<Value, String> {
-    let day = data::game_day(Utc::now(), server);
+    let day = maapetit_game_time::game_day(Utc::now(), server);
     if scene == "beachcombing" {
         let keys = maapetit_account::island_harvest_keys()?;
         let single = keys.len() == 1;

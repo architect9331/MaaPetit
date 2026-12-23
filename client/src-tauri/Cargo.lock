@@ -3088,6 +3088,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "log",
+ "maapetit-game-time",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -3205,6 +3206,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-game-time"
+version = "2.7.1-maapetit.35"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "maapetit-hdr"
 version = "2.7.1-maapetit.35"
 dependencies = [
@@ -3221,6 +3229,7 @@ name = "maapetit-island"
 version = "2.7.1-maapetit.35"
 dependencies = [
  "chrono",
+ "maapetit-game-time",
  "serde",
  "serde_json",
  "windows 0.61.3",
@@ -3559,6 +3568,7 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-game-time",
  "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",

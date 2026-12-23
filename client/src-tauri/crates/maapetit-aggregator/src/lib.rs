@@ -537,11 +537,7 @@ pub fn publication_window(endpoint: AggregatorEndpoint) -> String {
 }
 // Window labels are server-local. The CN publication clock uses UTC+8.
 fn market_window(source: AggregatorSource, endpoint: AggregatorEndpoint, now: i64) -> String {
-    let hours = match source {
-        AggregatorSource::GametaUs => -5,
-        AggregatorSource::GametaEu => 1,
-        _ => 8,
-    };
+    let hours = maapetit_game_time::server_hours(source.gameta_server());
     window_key(endpoint, now + (hours - 8) * 3_600_000)
 }
 

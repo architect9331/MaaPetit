@@ -2,7 +2,7 @@
 //! can only refresh that scene within the selected run and instance.
 use super::super::fishing::FishingOverlayOptions;
 use chrono::{DateTime, Utc};
-use maapetit_island::data::game_day;
+use maapetit_game_time::game_day;
 use maapetit_maa::{HarvestSessionEvent, EXPLORATION_INSTANCE_ID};
 use serde_json::{json, Value};
 use std::{

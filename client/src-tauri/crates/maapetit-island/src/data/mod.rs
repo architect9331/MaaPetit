@@ -1,4 +1,5 @@
 //! Read-only projection. No account identifiers or ledger documents in the output.
+use maapetit_game_time::{game_day, server_hours};
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde_json::{json, Value};
 mod analysis;
@@ -64,17 +65,6 @@ fn version(row: &Value) -> String {
     } else {
         format!("v{raw}")
     }
-}
-fn server_hours(server: Option<&str>) -> i64 {
-    match server {
-        Some("us") => -5,
-        Some("eu") => 1,
-        _ => 8,
-    }
-}
-
-pub fn game_day(now: DateTime<Utc>, server: Option<&str>) -> String {
-    (now + Duration::hours(server_hours(server) - 6)).format("%Y-%m-%d").to_string()
 }
 pub fn owned<'a>(doc: &'a Value, run: &str) -> Option<&'a Value> {
     let rows = doc["sessions"].as_array()?;
