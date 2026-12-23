@@ -225,6 +225,8 @@
   "option.GameKey_Backpack.label": "背包键",
   "option.GameKey_Backpack.case.e": "E（推荐）",
   "option.GameKey_Interact.label": "交互键",
+  "option.Bazaar_ReturnHome.label": "领奖后自动返回星球（日语游戏界面）",
+  "option.Bazaar_ReturnHome.description": "每日交游领奖后返回自己的星球。仅支持日语游戏界面。",
   "option.Mail_DeleteRead.label": "领完后删除已读飞件",
   "option.Mail_DeleteRead.description": "默认仅点击「领取全部」保留记录；开启后会在领完后顺带点击「删除已读」。",
   "option.Mail_DeleteRead.case.keep": "保留已读飞件（推荐）",

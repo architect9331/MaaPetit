@@ -221,6 +221,8 @@
   "option.GameKey_Backpack.label": "Phím ba lô",
   "option.GameKey_Backpack.case.e": "E (Khuyến nghị)",
   "option.GameKey_Interact.label": "Phím tương tác",
+  "option.Bazaar_ReturnHome.label": "Tự về hành tinh sau khi nhận thưởng (giao diện Nhật)",
+  "option.Bazaar_ReturnHome.description": "Về hành tinh của bạn sau khi nhận thưởng giao lưu hằng ngày. Chỉ hỗ trợ giao diện game tiếng Nhật.",
   "option.Mail_DeleteRead.label": "Xóa thư đã đọc sau khi nhận",
   "option.Mail_DeleteRead.description": "Mặc định chỉ nhấn Nhận tất cả để giữ lại thư; khi bật, sẽ nhấn thêm Xóa thư đã đọc sau đó.",
   "option.Mail_DeleteRead.case.keep": "Giữ thư đã đọc (Khuyến nghị)",

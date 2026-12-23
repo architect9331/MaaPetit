@@ -216,6 +216,8 @@
   "option.GameKey_Backpack.label": "가방 키",
   "option.GameKey_Backpack.case.e": "E(권장)",
   "option.GameKey_Interact.label": "상호작용 키",
+  "option.Bazaar_ReturnHome.label": "보상 수령 후 자동 귀환 (일본어 게임 UI)",
+  "option.Bazaar_ReturnHome.description": "일일 교류 보상 수령 후 자신의 행성으로 돌아갑니다. 일본어 게임 UI만 지원합니다.",
   "option.Mail_DeleteRead.label": "수령 후 읽은 우편 삭제",
   "option.Mail_DeleteRead.description": "기본값은 모두 수령만 수행합니다. 켜면 수령 후 '읽은 우편 삭제'도 클릭합니다.",
   "option.Mail_DeleteRead.case.keep": "읽은 우편 유지(권장)",
