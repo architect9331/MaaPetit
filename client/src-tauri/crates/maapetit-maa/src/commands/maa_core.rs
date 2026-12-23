@@ -31,7 +31,6 @@ use maa_framework::{
 use maapetit_config::reject_sealed_payload;
 use maapetit_hdr::{
     global_config as hdr_config, HdrCaptureMode, ManagedController,
-    ManagedController::Native as NativeController,
 };
 #[cfg(windows)]
 use maapetit_hdr::{HdrControllerHandle, ManagedController::HdrCustom};
@@ -418,6 +417,40 @@ fn win32_screencap_method_name(method: u64) -> &'static str {
 /// Shared callback for Maa connection and resource events (message, details).
 pub type MaaCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
+/// FramePool uses Maa for input only. A second Maa frame pool would run its
+/// own capture benchmark on connect and keep capturing behind the Rust worker.
+pub(super) fn win32_controller(
+    hwnd: u64,
+    method: u64,
+    mouse: u64,
+    keyboard: u64,
+    hdr_proxy: bool,
+) -> Result<ManagedController, String> {
+    let native = |capture| {
+        Controller::new_win32(
+            hwnd as *mut c_void,
+            Win32ScreencapMethod::from_bits_truncate(capture).bits(),
+            Win32InputMethod::from_bits_truncate(mouse).bits(),
+            Win32InputMethod::from_bits_truncate(keyboard).bits(),
+        )
+        .map_err(|e| e.to_string())
+    };
+    #[cfg(windows)]
+    {
+        let frame_pool = method == Win32ScreencapMethod::FRAME_POOL.bits();
+        if frame_pool || hdr_proxy {
+            let capture = if frame_pool { 0 } else { method };
+            match native(capture).and_then(|inner| HdrControllerHandle::wrap(inner, hwnd, method)) {
+                Ok(controller) => return Ok(HdrCustom(controller)),
+                Err(err) => warn!("Rust capture unavailable, using native Win32: {err}"),
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = hdr_proxy;
+    native(method).map(ManagedController::Native)
+}
+
 /// Try configured window captures in order, publishing one connection result.
 fn connect_win32_ordered(
     ticket: &Arc<()>,
@@ -459,11 +492,8 @@ fn connect_win32_ordered(
         info!("Trying Win32 screenshot method {name} ({method})");
         // Native bitmask selection chooses the fastest candidate. Separate
         // controllers preserve the configured preference instead.
-        let controller = match Controller::new_win32(
-            *handle as *mut c_void,
-            Win32ScreencapMethod::from_bits_truncate(method).bits(),
-            Win32InputMethod::from_bits_truncate(*mouse_method).bits(),
-            Win32InputMethod::from_bits_truncate(*keyboard_method).bits(),
+        let controller = match win32_controller(
+            *handle, method, *mouse_method, *keyboard_method, use_hdr_proxy,
         ) {
             Ok(controller) => controller,
             Err(error) => {
@@ -471,16 +501,7 @@ fn connect_win32_ordered(
                 continue;
             }
         };
-        if use_hdr_proxy || method == Win32ScreencapMethod::FRAME_POOL.bits() {
-            // HDR 代理模式下内层保持原生 1:1 客户区坐标，仅由外层 CustomController 执行短边缩放。
-            controller
-                .set_screenshot_use_raw_size(true)
-                .map_err(|e| e.to_string())?;
-        } else {
-            controller
-                .set_screenshot_target_short_side(target_short_side)
-                .map_err(|e| e.to_string())?;
-        }
+        controller.set_screenshot_target_short_side(target_short_side)?;
         let connected = match controller.post_connection() {
             Ok(id) => controller.wait(id).succeeded() && controller.connected(),
             Err(error) => {
@@ -498,7 +519,7 @@ fn connect_win32_ordered(
         warn!("Win32 screenshot method {name} failed to connect");
         failures.push(format!("{name}: connection failed"));
     }
-    let Some((native_controller, method)) = selected else {
+    let Some((controller, method)) = selected else {
         warn!(
             "All Win32 screenshot methods failed: {}",
             failures.join("; ")
@@ -507,40 +528,6 @@ fn connect_win32_ordered(
         details["error"] = error.into();
         on_event("Controller.Action.Failed", &details.to_string());
         return Err(error.into());
-    };
-    #[cfg(windows)]
-    let controller: ManagedController = if use_hdr_proxy || method == Win32ScreencapMethod::FRAME_POOL.bits() {
-        match HdrControllerHandle::wrap(native_controller.clone(), *handle, method) {
-            Ok(hdr_ctrl) => {
-                let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
-                let outer_ok = hdr_ctrl
-                    .post_connection()
-                    .map(|id| hdr_ctrl.wait(id).succeeded() && hdr_ctrl.connected())
-                    .unwrap_or(false);
-                if outer_ok {
-                    info!("HDR CustomController proxy attached (target_short_side={target_short_side})");
-                    HdrCustom(hdr_ctrl)
-                } else {
-                    warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
-                    let _ = native_controller.set_screenshot_use_raw_size(false);
-                    let _ = native_controller.set_screenshot_target_short_side(target_short_side);
-                    NativeController(native_controller)
-                }
-            }
-            Err(err) => {
-                warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
-                let _ = native_controller.set_screenshot_use_raw_size(false);
-                let _ = native_controller.set_screenshot_target_short_side(target_short_side);
-                NativeController(native_controller)
-            }
-        }
-    } else {
-        NativeController(native_controller)
-    };
-    #[cfg(not(windows))]
-    let controller = {
-        let _ = method;
-        NativeController(native_controller)
     };
     // Internal connection failures are hidden until the fallback chain ends.
     // Register the normal sink only after all connection work has completed.
@@ -657,43 +644,10 @@ pub async fn connect_controller(
                 hdr_proxy,
                 ..
             } => {
-                let hwnd = *handle as *mut c_void;
-                let native = Controller::new_win32(
-                    hwnd,
-                    Win32ScreencapMethod::from_bits_truncate(
-                        *screencap_method,
-                    )
-                    .bits(),
-                    Win32InputMethod::from_bits_truncate(*mouse_method)
-                        .bits(),
-                    Win32InputMethod::from_bits_truncate(*keyboard_method)
-                        .bits(),
-                )
-                .map_err(|e| e.to_string())?;
-                #[cfg(windows)]
-                {
-                    if hdr_proxy.unwrap_or(false) || *screencap_method == Win32ScreencapMethod::FRAME_POOL.bits() {
-                        match HdrControllerHandle::wrap(
-                            native.clone(),
-                            *handle,
-                            *screencap_method,
-                        ) {
-                            Ok(h) => HdrCustom(h),
-                            Err(err) => {
-                                warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
-                                let _ = native.set_screenshot_use_raw_size(false);
-                                native.into()
-                            }
-                        }
-                    } else {
-                        native.into()
-                    }
-                }
-                #[cfg(not(windows))]
-                {
-                    let _ = hdr_proxy;
-                    native.into()
-                }
+                win32_controller(
+                    *handle, *screencap_method, *mouse_method, *keyboard_method,
+                    hdr_proxy.unwrap_or(false),
+                )?
             }
             MacOS {
                 handle,

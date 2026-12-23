@@ -348,12 +348,21 @@ impl ProxyContext {
             screencap_method == Win32ScreencapMethod::FRAME_POOL.bits(),
         )
         .map_err(|e| format!("WGC capture service: {e}"))?;
+        // Validate the selected backend before publishing it. The input-only
+        // inner controller cannot serve as a fallback for a broken WGC session.
+        if server.name.is_some() && !server.snapshot(|_, _| true) {
+            return Err("WGC failed to capture the initial frame".into());
+        }
         Ok(Self {
             inner,
             screencap_method,
             state,
             server,
         })
+    }
+
+    pub(super) fn input_only(&self) -> bool {
+        self.server.name.is_some()
     }
 
     pub(super) fn screencap_into(&self, out_buf: *mut sys::MaaImageBuffer) -> bool {
@@ -373,7 +382,7 @@ impl ProxyContext {
                         CV_8UC3,
                     ) != 0
                 }
-        }) || self.screencap_inner_raw(out_buf)
+        }) || (!self.input_only() && self.screencap_inner_raw(out_buf))
     }
 
     /// 零 PNG 编解码透传内层原生 `Win32Controller` 截屏裸像素。

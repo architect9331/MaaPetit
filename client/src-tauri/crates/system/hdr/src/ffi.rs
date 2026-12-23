@@ -54,6 +54,10 @@ unsafe extern "C" fn cb_connect(arg: *mut c_void) -> sys::MaaBool {
         if !ctx.inner.connected() {
             return false;
         }
+        // Maa advertises NoScalingTouchPoints when screencap_method is None.
+        if ctx.input_only() {
+            return true;
+        }
         // 预热检查内层原生分辨率，确保后续 1:1 透传点击/滑动前句柄与客户区尺寸已就绪。
         if ctx
             .inner
