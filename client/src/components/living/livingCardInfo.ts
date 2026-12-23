@@ -1,3 +1,4 @@
+import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { craftProfit } from '@/utils/craftProfit';
 import { CRAFT_WAY, GLENN_WAY, livingLabel, livingWays, UNKNOWN_WAY, type LivingItem } from '@/utils/livingCatalog';
@@ -45,3 +46,11 @@ export function livingWaySummary(item: LivingItem, language: string, t: TFunctio
   const text = [livingWayLabel(way, language, t), price].filter(Boolean).join(' · ');
   return rest.length ? t('handbook.living.moreWays', { way: text, count: rest.length }) : text;
 }
+
+/** 卡片上「想要」「自动制作」这样的开关按钮，`on` 是已经加上的样子。大小和旁边的「聚合站」按钮一样 */
+export const livingButton = (on: boolean) => clsx(
+  'relative z-10 inline-flex items-center gap-1 h-6 px-2 rounded-sm border text-xs font-semibold hover:brightness-95 transition-all whitespace-nowrap shrink-0',
+  on
+    ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent'
+    : 'border-border bg-bg-panel text-text-secondary',
+);

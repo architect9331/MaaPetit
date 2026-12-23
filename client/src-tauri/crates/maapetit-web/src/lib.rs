@@ -711,6 +711,7 @@ protected_routes! {
     get "/account-state" => account::get_account_state,
     get "/album-sync" => account::read_album_sync,
     get "/bag-scan" => account::read_bag_scan,
+    get "/craft-queue" => account::read_craft_queue,
     get "/living-icons" => living_icons::get_status,
     post "/living-icons/download" => living_icons::start,
     post "/living-icons/stop" => living_icons::cancel,

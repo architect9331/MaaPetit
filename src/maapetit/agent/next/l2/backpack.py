@@ -1,9 +1,10 @@
-"""L2 for the backpack (背包): which tab is open, the grid of items, their numbers, and single
-closed-loop actions.
+"""L2 for the backpack (背包): which tab is open, what one cell and the card of an item say, and single
+closed-loop actions. The grid of items is in ``bag_grid``, the number on a cell in ``bag_numbers``.
 
 The panel slides in from the right: the open tab's name at the top, tab icons down the right edge,
 and four columns of discs that follow a shallow curve. Items have no names there. A stack shows its
-number at the lower right of the disc, one item shows none, and 服装 never stacks.
+number at the lower right of the disc, one item shows none, and 服装 never stacks. In 生物 one to
+three small stars at the upper left are the creature's own.
 
 A click on a cell only selects it: a bright ring goes round it, and a card left of the grid shows
 its name. Nothing is worn, placed or used by that, only by the buttons further down the card, which
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import re
 
 import cv2
 import numpy as np
@@ -27,9 +29,11 @@ from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.zh_text import normalize_zh_ocr
 
 from .album import uniform_picture
-from .cooking_ingredients import quantity_has_digit
-from .cooking_inventory import DetectionFailed, StaleBudget, shown_count
-from .item_pictures import CELL
+from .bag_grid import PANEL, ROW_PITCH, SAME_CELL, BagRow, bag_rows, cell_difference, rest_at_end, stands_still
+from .bag_numbers import read_number
+from .cooking_ingredients import star_mask
+from .cooking_inventory import DetectionFailed, StaleBudget
+from .item_pictures import CELL, cell_disc
 
 
 @dataclass(frozen=True)
@@ -38,9 +42,17 @@ class BagTab:
     title: str    # its name in the game's title
     y: int        # its icon on a 720 px high picture
     stacks: bool  # an item takes one cell and a number, not a cell for every piece
+    stars: bool = False  # its items have stars
 
 
-BAG_TABS = (BagTab("furniture", "家具", 447, True), BagTab("clothing", "服装", 389, False))
+BAG_TABS = (  # from the top
+    BagTab("consumables", "消耗品", 215, True),
+    BagTab("planting", "种植及材料", 273, True),
+    BagTab("creatures", "生物", 331, True, stars=True),
+    BagTab("clothing", "服装", 389, False),
+    BagTab("furniture", "家具", 447, True),
+    BagTab("others", "其他", 505, True),
+)
 TAB_X = 1222
 
 HEADER_ROI = (840, 0, 270, 82)
@@ -53,24 +65,6 @@ ENTRY = "背包"
 OPEN_TRIES = 4
 TAB_TRIES = 4
 
-# The grid.
-COLUMNS = (919.1, 988.1, 1058.1, 1128.4)  # disc centres halfway down
-CURVE, SLANT = 2.03e-4, -0.0123           # how they move with the height, from halfway down
-GRID = (850, 1190)                        # left and right
-GRID_TOP, GRID_FOOT = 45, 80              # from the top, from the bottom
-# Where the first row rests with the list at its top, and the last one, from the bottom, with a
-# longer list at its end. The list fades out at both edges: nearer to them than ``FADES`` (from the
-# top, from the bottom) a disc has lost some of its height.
-REST_TOP, REST_FOOT = 102, 112.4
-REST_DELTA = 2.5
-FADES = 71, 98
-WHOLE_TOP, WHOLE_FOOT = 96, 106  # centres of discs that can be read
-ROW_PITCH = 68.8
-DISC_SIZE = (52, 68)
-PANEL = (205, 225, 230)
-PANEL_DELTA = 9
-STABLE_DELTA = 1.2
-
 # Drags end in a hold, so the list does not run on. Four of its seven or eight rows at a time.
 DRAG_X = 1030
 DRAG_ROWS = 4
@@ -79,266 +73,22 @@ DRAG_UP = (220, 540)
 WHEEL_TICKS = 2
 # The card: its name and the kind of item below it. The ring round a selected cell, on the cell.
 CARD_ROI = (590, 200, 270, 78)
+CARD_KIND = 245  # the name is above, the kind of the item below
 CARD_LOOKS, CARD_TRIES = 8, 2
 RING_COLOUR, RING_DELTA = (226, 254, 254), 14
 RING_SHOWN = 0.6  # of it; the cursor may cover some
 PARK = (700, 360)  # beside the panel, where the cursor covers no item
-# One cell in two pictures, both softened (a cell moves by parts of a pixel): the middle difference
-# was 6 at most, of two different cells 26 or more.
-SOFTEN = 2.0
-SAME_CELL = 12.0
-MIN_SHARED = 5  # cells two pages must share
-MIN_AGREE = 0.7
-SPRING = 2       # rows a page may start above the one before
+_off = np.hypot(*np.mgrid[-34:35, -34:35])
+_SELECTED = (_off > 30.5) & (_off < 32.5)
+_ringed = np.hypot(*np.mgrid[-CELL // 2:CELL // 2, -CELL // 2:CELL // 2])
+_SELECTED_CELL = (_ringed > 30.5) & (_ringed < 32.0)  # what a cell's picture shows of the ring
+# The stars of a creature, from the first on, and how many of the 25 pixels there are cream when one
+# is: 11 or more for 517 stars on a recording, 2 at most without one. They may stand a little off.
+STARS = ((-17, -23), (-23, -17), (-10, -26))
+STAR_STEPS = (-1.0, -0.5, 0.0, 0.5, 1.0)
+MIN_STAR = 7
 
-_y, _x = np.mgrid[-CELL // 2:CELL // 2, -CELL // 2:CELL // 2]
-_far = _x ** 2 + _y ** 2
-_DISC = _far < 26 ** 2
-_RING = (_far < 28 ** 2) & (_far > 24 ** 2)
-_around = np.hypot(*np.mgrid[-34:35, -34:35])
-_SELECTED = (_around > 30.5) & (_around < 32.5)
-
-# Digits as the game draws them on a stack: 9x13 px in 16 shades, 0 darkest.
-GLYPHS = {
-    "0": "ccccccccdcc988acceda31129dfc505505cfa13ab22bf905bc30ae805bc40ae914bb31afb317704cfd811119efdc9669dffdeeeeefffeffffffff",
-    "1": "ccccddcccccca9cdcdc85239ddab52019dd9ca9319dcaddb419dc9cdb419dc9cdb419dcccdb419ddacdb529ddacdc99bddccdddddddeccccccdef",
-    "2": "789bcccccaa878bcdda63215bdba767318dacbcc717dcdddb628ddcdb725cdddb625adddb50269bdd9201337cdb88888adddddddddeeccccccdef",
-    "3": "accccccccccbaabddcc73225addb655307dccbcc716dbddb733addcca4139deddcb824cfc9ab813bea423216dfc85457cefddccddeffcccefffff",
-    "4": "bbcdccddcbccca9cddccc922bddcca401adddb6332bddc93752bdda448529de7124204ae9655315becccc63aefdddda9cefccddddeffcccefffff",
-    "5": "78abbbbaaaa88889bcc810115bcc803779ddc80489bddc812216cddb898219ecccdc508ec979711aec721106cfcb9779cefcddddefffcccefffff",
-    "6": "b7788abaaa8bba9bcc8a95349ceba3368bdfc616abdefb325449dfa214404cfa229a21beb428922bfc822216dfcc9667cefbddddefffcefffffff",
-    "7": "dddddcddddaaaaaacec633324bec877404cfddcd717dfdcdc32befccd915dffcdc529effcda24cfffdd617dfffdd97cefffdeedeffffeffffffff",
-    "8": "cccccccccdc9768cdcc910106ceb506602bec615714cfca20107dfb624524bfb22ac518eb3067208ec711105cfdca879dffcceeeffffcefffffff",
-    "9": "ccccccccdccb9abdddc93114adeb305405cea12aa22aea217600aec601201aedc97614cfdcb9418efc94216cffda669cfffddddeffffeffffffff",
-}
-GLYPH_SIZE = (9, 13)
-DIGIT_Y, SINGLE_X, PAIR_X = 16.5, 19.5, (14.5, 21.8)  # from the disc's centre
-# Of 594 digits on recordings every one fitted its own shape best; numbers read right scored 0.79
-# or more (a 1 beside another 1, 0.75), artwork alone 0.70 at most: below ``NO_GLYPH`` there is none.
-MIN_GLYPH, NO_GLYPH = 0.75, 0.73
-CLEAR_NUMBER = 0.95  # OCR's score, on two looks, of a number that is not quite in its place
-DOUBTFUL_NUMBER = 0.9, 0.7  # of one that may be artwork; the second where something looks like a digit
-# The best fit of any digit that near: 0.73 or more for all but one of 498 numbers, less than 0.72
-# for nearly all artwork.
-NEAR, NEAR_GLYPH = 4, 0.72
 SHEET_COLUMNS, SHEET_ROWS = 10, 5  # of the picture kept of cells that could not be named
-
-
-def _glyph(shades: str) -> Frame:
-    width, height = GLYPH_SIZE
-    return np.array([int(shade, 16) for shade in shades], np.float32).reshape(height, width)
-
-
-_GLYPHS = {digit: _glyph(shades) for digit, shades in GLYPHS.items()}
-
-
-@dataclass(frozen=True, eq=False)
-class BagRow:
-    """One row of the grid as one picture shows it."""
-
-    y: float
-    cells: dict[int, Frame]  # column -> 64x64 picture with the disc in the middle
-    centres: dict[int, tuple[int, int]]  # column -> its place on the uniform picture
-
-
-# ── pictures ────────────────────────────────────────────────────────────
-def column_x(column: int, y: float, size: tuple[int, int]) -> float:
-    """The centre of a column at the height ``y`` of a uniform picture of ``size`` (height, width)."""
-    height, width = size
-    down = y - height / 2
-    return width - 1280 + COLUMNS[column] + CURVE * down * down + SLANT * down
-
-
-def _discs(picture: Frame) -> tuple[list[tuple[float, float]], Frame]:
-    """The centres of the discs that stand apart, and the colour of the panel behind them."""
-    height, width = picture.shape[:2]
-    left, top = GRID[0] + width - 1280, GRID_TOP
-    area = picture[top:height - GRID_FOOT, left:GRID[1] + width - 1280].astype(np.int16)
-    sample = area[::7, ::7].reshape(-1, 3)
-    near = sample[np.abs(sample - np.array(PANEL, np.int16)).max(axis=1) < 14]
-    panel = np.median(near, axis=0) if len(near) else np.array(PANEL, np.float64)
-    other = (np.abs(area - panel).max(axis=2) > PANEL_DELTA).astype(np.uint8)
-    other = cv2.morphologyEx(other, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    found = []
-    for outline in cv2.findContours(other, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        x, y, w, h = cv2.boundingRect(outline)
-        if DISC_SIZE[0] <= w <= DISC_SIZE[1] and DISC_SIZE[0] <= h <= DISC_SIZE[1]:
-            middle = top + y + h / 2
-            if top + y + h > height - FADES[1]:  # placed by its upper edge
-                middle = top + y + w / 2
-            elif top + y < FADES[0]:             # by its lower one
-                middle = top + y + h - w / 2
-            found.append((left + x + w / 2, middle))
-    return found, panel
-
-
-def bag_rows(picture: Frame) -> list[BagRow]:
-    """The rows that show whole, top to bottom.
-
-    Discs that stand apart place the rows. The other cells of a row follow from its height, so a
-    badge or the cursor over the edge of a disc does not lose it."""
-    size = picture.shape[0], picture.shape[1]
-    discs, panel = _discs(picture)
-    known: list[tuple[float, float, int]] = []
-    for x, y in discs:
-        offsets = [x - column_x(column, y, size) for column in range(len(COLUMNS))]
-        column = min(range(len(offsets)), key=lambda index: abs(offsets[index]))
-        if abs(offsets[column]) <= 12:
-            known.append((x, y, column))
-    if not known:
-        return []
-    slip = float(np.median([x - column_x(column, y, size) for x, y, column in known]))
-    heights: list[list[float]] = []
-    for y in sorted(y for _, y, _ in known):
-        if heights and y - heights[-1][-1] < 14:
-            heights[-1].append(y)
-        else:
-            heights.append([y])
-    rows = [float(np.mean(group)) for group in heights]
-    for above, below in zip(rows[:], rows[1:]):
-        missed = round((below - above) / ROW_PITCH) - 1
-        rows += [above + (below - above) * step / (missed + 1) for step in range(1, missed + 1)]
-
-    half = CELL // 2
-    result = []
-    for row in sorted(rows):
-        if not WHOLE_TOP <= row <= size[0] - WHOLE_FOOT:
-            continue
-        cells, centres = {}, {}
-        for column in range(len(COLUMNS)):
-            own = [(x, y) for x, y, at in known if at == column and abs(y - row) < 14]
-            x, y = own[0] if own else (column_x(column, row, size) + slip, row)
-            cx, cy = round(x), round(y)
-            cell = picture[cy - half:cy + half, cx - half:cx + half]
-            if cell.shape[:2] != (CELL, CELL):
-                continue
-            if not own and np.mean(np.abs(cell[_RING] - panel).max(axis=1) > PANEL_DELTA) < 0.6:
-                continue  # nothing but the panel: the list ends before this cell
-            cells[column], centres[column] = cell.copy(), (cx, cy)
-        if cells:
-            result.append(BagRow(row, cells, centres))
-    return result
-
-
-def cell_difference(a: Frame, b: Frame) -> float:
-    soft = [cv2.GaussianBlur(cell, (0, 0), SOFTEN)[_DISC].astype(np.int16) for cell in (a, b)]
-    return float(np.abs(soft[0] - soft[1]).mean())
-
-
-def same_place(before: Sequence[BagRow], after: Sequence[BagRow]) -> bool:
-    """Whether the grid did not move between two pictures."""
-    if len(before) != len(after) or any(abs(a.y - b.y) > 3 for a, b in zip(before, after)):
-        return False
-    agree = _agreement([row.cells for row in before], [row.cells for row in after])
-    return agree is None or agree[0] >= MIN_AGREE
-
-
-def _agreement(a: Sequence[dict[int, Frame]], b: Sequence[dict[int, Frame]]) -> tuple[float, float, int] | None:
-    """How many of the cells two runs of rows share look the same, how different the middle one
-    is, and how many they share. None when they share none."""
-    differences = [cell_difference(one[column], other[column])
-                   for one, other in zip(a, b) for column in one.keys() & other.keys()]
-    if not differences:
-        return None
-    return float(np.mean(np.array(differences) <= SAME_CELL)), float(np.median(differences)), len(differences)
-
-
-class BagList:
-    """The rows of one tab, joined from its pages top to bottom; every cell keeps each picture of it."""
-
-    def __init__(self) -> None:
-        self._rows: list[dict[int, list[Frame]]] = []
-        self._top = 0  # the row the last page started with
-
-    def __len__(self) -> int:
-        return sum(len(row) for row in self._rows)
-
-    def add(self, page: Sequence[BagRow]) -> None:
-        """Add the next page further down. The rows it shares with the ones before place it; a page
-        may start a little above the last one, when the list springs back."""
-        if not page:
-            return
-        start = self._place(page, max(0, self._top - SPRING), len(self._rows)) if self._rows else 0
-        self._top = start
-        for index, row in enumerate(page):
-            if start + index == len(self._rows):
-                self._rows.append({})
-            for column, cell in row.cells.items():
-                self._rows[start + index].setdefault(column, []).append(cell)
-
-    def _place(self, page: Sequence[BagRow], first: int, end: int) -> int:
-        """The row, from ``first`` up to ``end``, that ``page`` starts with."""
-        latest = [{column: views[-1] for column, views in row.items()} for row in self._rows]
-        cells = [row.cells for row in page]
-        fits = []
-        for offset in range(first, end):
-            agree = _agreement(latest[offset:], cells)
-            if agree is not None and agree[2] >= min(MIN_SHARED, len(self)) and agree[0] >= MIN_AGREE:
-                fits.append((agree[1], offset))
-        if not fits:
-            raise DetectionFailed("背包两屏之间接不上，请不要操作游戏，保持窗口大小不变后重试。")
-        return min(fits)[1]
-
-    def find_above(self, page: Sequence[BagRow]) -> int:
-        """The row ``page`` starts with, on the way back up the list."""
-        self._top = self._place(page, max(0, self._top - len(page)), min(self._top + SPRING, len(self._rows)))
-        return self._top
-
-    def views(self, place: tuple[int, int]) -> list[Frame]:
-        """Every picture taken of the cell at (row, column)."""
-        row, column = place
-        return self._rows[row][column]
-
-    def cells(self) -> dict[tuple[int, int], Frame]:
-        """One picture per cell by its (row, column), in the order of the list: the middle of those
-        taken of it."""
-        return {(index, column): np.median(np.stack(row[column]), axis=0).astype(np.uint8)
-                for index, row in enumerate(self._rows) for column in sorted(row)}
-
-
-# ── numbers ─────────────────────────────────────────────────────────────
-def glyph_score(gray: Frame, digit: str, x: float) -> float:
-    """How much the place ``x`` right of the disc's centre looks like ``digit`` (-1 to 1)."""
-    glyph = _GLYPHS[digit] - _GLYPHS[digit].mean()
-    best = -1.0
-    steps = np.arange(-1.5, 2.0, 0.5)
-    for dx in steps:
-        for dy in steps:
-            patch = cv2.getRectSubPix(gray, GLYPH_SIZE, (CELL // 2 + x + dx, CELL // 2 + DIGIT_Y + dy))
-            patch = patch - patch.mean()
-            best = max(best, float((patch * glyph).sum() / (np.linalg.norm(patch) * np.linalg.norm(glyph) + 1e-6)))
-    return best
-
-
-def looks_like(cell: Frame, number: str) -> bool | None:
-    """Whether every digit of ``number`` shows where the game draws it, and no other fits better
-    there. False when another one does show there, None when nothing is certain."""
-    gray = cv2.cvtColor(cell, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    certain = True
-    for digit, x in zip(number, (SINGLE_X,) if len(number) == 1 else PAIR_X):
-        scores = {other: glyph_score(gray, other, x) for other in GLYPHS}
-        best = max(scores.values())
-        if best >= MIN_GLYPH and scores[digit] < best:
-            return False
-        certain = certain and best >= MIN_GLYPH
-    return certain or None
-
-
-def shows_no_digit(cell: Frame) -> bool:
-    """Whether nothing where the last digit of a number would be looks like a digit."""
-    gray = cv2.cvtColor(cell, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    return max(glyph_score(gray, digit, x) for digit in GLYPHS for x in (SINGLE_X, PAIR_X[1])) < NO_GLYPH
-
-
-def digit_near(cell: Frame) -> bool:
-    """Whether something up to ``NEAR`` px off the last digit's place looks like a digit. A selected
-    item is drawn larger, and its number is not where ``looks_like`` and ``shows_no_digit`` look."""
-    width, height = GLYPH_SIZE
-    left, top = round(CELL // 2 + SINGLE_X) - width // 2 - NEAR, round(CELL // 2 + DIGIT_Y) - height // 2 - NEAR
-    right = round(CELL // 2 + PAIR_X[1]) + width // 2 + 1 + NEAR
-    around = cv2.cvtColor(cell, cv2.COLOR_BGR2GRAY)[top:top + height + 2 * NEAR, left:right].astype(np.float32)
-    return max(float(cv2.matchTemplate(around, glyph, cv2.TM_CCOEFF_NORMED).max())
-               for glyph in _GLYPHS.values()) >= NEAR_GLYPH
 
 
 class BagVision:
@@ -378,7 +128,8 @@ class BagVision:
         return normalize_zh_ocr("".join(hit.text for hit in hits)).replace(" ", "")
 
     def is_open(self, observation: Observation) -> bool:
-        if any(tab.title in self._text(observation, HEADER_ROI) for tab in BAG_TABS):
+        title = re.sub(r"[^\u4e00-\u9fff]", "", self._text(observation, HEADER_ROI))
+        if any(tab.title == title for tab in BAG_TABS):  # other pages show such words among others
             return True
         foot = self._text(observation, FOOTER_ROI)
         return any(word in foot for word in SORT_WORDS)
@@ -394,50 +145,45 @@ class BagVision:
         return bag_rows(uniform_picture(observation.frame, observation.scales))
 
     def at_rest(self, observation: Observation, rows: Sequence[BagRow], *, top: bool) -> bool:
-        """Whether ``rows`` stand as they do with the list at its top, or at its end. A list in the
-        middle can stand so by chance, and a short one never does at its end."""
-        if not rows:
-            return False
-        if top:
-            return abs(rows[0].y - REST_TOP) <= REST_DELTA
-        height = uniform_picture(observation.frame, observation.scales).shape[0]
-        return abs(height - rows[-1].y - REST_FOOT) <= REST_DELTA
+        return rest_at_end(rows, uniform_picture(observation.frame, observation.scales).shape[0], top=top)
 
     def count(self, cell: Frame, views: Sequence[Frame] = ()) -> int | None:
-        """How many the cell says there are, or None when that is not certain. ``views``, other
-        pictures of the same cell, decide when ``cell`` does not and those that say a number agree.
-        Two of them must show none for a single item: the cursor may cover the number in one."""
-        count = self._number(cell)
-        if count is None:
-            said = [number for number in map(self._number, views) if number is not None]
-            if len(set(said)) == 1 and (said[0] > 1 or len(said) > 1):
-                count = said[0]
-        return count
+        """How many the cell says there are, or None when that is not certain. ``views``, all pictures
+        taken of the cell, have to agree. One that shows a number counts more than one that shows
+        none, where the cursor may cover it; two must show none for a single item, or ``cell`` itself."""
+        own = self._number(cell)
+        said = [own] if not views else [number for number in map(self._number, views) if number is not None]
+        numbers = {number for number in said if number is not None and number > 1}
+        if numbers:
+            return numbers.pop() if len(numbers) == 1 else None
+        return 1 if own == 1 or len(said) > 1 else None
 
     def _number(self, cell: Frame) -> int | None:
-        middle = CELL // 2
-        near = digit_near(cell)
-        if not near and quantity_has_digit(cell, (middle, middle)) is False:
-            return 1
-        wide = cv2.copyMakeBorder(cell, 8, 8, 8, 8, cv2.BORDER_REPLICATE)
+        def read(picture: Frame, part: tuple[int, int, int, int]) -> tuple[str, float]:
+            hits = self._ops.read(picture, part, zoom=2.0, min_score=0.0)
+            return (hits[0].text.strip(), hits[0].score) if hits else ("", 0.0)
 
-        def read(roi: tuple[int, int, int, int]) -> tuple[str, float]:
-            hits = self._ops.read(wide, roi, zoom=2.0, min_score=0.0)
-            text = hits[0].text.strip() if hits else ""
-            return text, hits[0].score if text.isdigit() else 0.0
+        return read_number(cell, read)
 
-        number, score = read((middle + 18, middle + 16, 23, 18))
-        count = shown_count(number)
-        fits = looks_like(cell, number) if count is not None else None
-        if fits:
-            return count
-        again, sure = read((middle + 16, middle + 14, 27, 22))
-        if count is not None and fits is None and again == number and min(score, sure) >= CLEAR_NUMBER:
-            return count
-        # A digit read clearly is one, "1" as well: the game shows no number for a single item.
-        if max(score, sure) >= DOUBTFUL_NUMBER[near]:
-            return None
-        return 1 if shows_no_digit(cell) else None
+    @staticmethod
+    def quality(cell: Frame) -> int:
+        """The quality the disc of the cell shows, 1 to 5."""
+        return cell_disc(cell)[0]
+
+    @staticmethod
+    def stars(cell: Frame) -> int:
+        """How many stars the cell shows, 1 to 3; 0 when that is not certain, as for a selected cell,
+        whose ring has the colour of the stars and passes through them."""
+        if star_mask(cell)[_SELECTED_CELL].mean() >= 255 * RING_SHOWN:
+            return 0
+        pixels, middle = cell.astype(np.float32), CELL // 2
+        for count, (x, y) in enumerate(STARS):
+            shown = max(cv2.countNonZero(star_mask(
+                cv2.getRectSubPix(pixels, (5, 5), (middle + x + dx, middle + y + dy)).round().astype(np.uint8)))
+                for dx in STAR_STEPS for dy in STAR_STEPS)
+            if shown < MIN_STAR:
+                return count
+        return len(STARS)
 
     def keep_cells(self, reason: str, cells: Sequence[Frame], details: dict[str, object]) -> None:
         """Keep a picture of ``cells``, twice as large and row by row, for a later look at them."""
@@ -459,15 +205,17 @@ class BagVision:
         return bool(np.mean(np.abs(around[_SELECTED] - RING_COLOUR).max(axis=1) < RING_DELTA) >= RING_SHOWN)
 
     def card(self, observation: Observation, zoom: float = 2.0) -> tuple[str, ...]:
-        """What the top of the card says, from above: the item's name, then its kind. A rare
-        character in a name scores low, and a name has to be a known one anyway."""
+        """What the top of the card says, from above: the item's name, "" when it was not read, then
+        its kind. A rare character in a name scores low."""
         x, y, w, h = CARD_ROI
         (left, top), (right, bottom) = self._aim(observation, x, y), self._aim(observation, x + w, y + h)
         # The picture is squeezed: L1 undoes the width of ultrawide screens itself, not the height of 16:10.
         hits = self._ops.read(observation.frame, (left, top, right - left, bottom - top), zoom=zoom,
                               width_scale=observation.scales[1], min_score=0.3)
-        placed = sorted((hit.box[1], normalize_zh_ocr(hit.text).strip()) for hit in hits if hit.box is not None)
-        return tuple(text for _, text in placed if text)
+        placed = sorted((hit.box[1], text) for hit in hits
+                        if hit.box is not None and (text := normalize_zh_ocr(hit.text).strip()))
+        texts = tuple(text for _, text in placed)
+        return ("", *texts) if placed and placed[0][0] >= self._aim(observation, x, CARD_KIND)[1] else texts
 
     # ── closed-loop actions ─────────────────────────────────────────────
     def read_card(self, centre: tuple[int, int], cell: Frame, zoom: float = 2.0) -> tuple[str, ...]:
@@ -591,15 +339,13 @@ class BagVision:
             self.check()
             self._ops.wait(0.12)
             latest = self._ops.observe()
-            if self._grid_change(observation, latest) < STABLE_DELTA:
+            if self._still(observation, latest):
                 return latest
             observation = latest
         return observation
 
-    def _grid_change(self, before: Observation, after: Observation) -> float:
+    def _still(self, before: Observation, after: Observation) -> bool:
         a, b = (uniform_picture(seen.frame, seen.scales) for seen in (before, after))
         if a.shape != b.shape:
             raise DetectionFailed("扫描期间游戏窗口尺寸发生变化，请保持窗口大小稳定后重试。")
-        right = a.shape[1] - 1280
-        area = slice(GRID_TOP, a.shape[0] - GRID_FOOT), slice(GRID[0] + 30 + right, GRID[1] + right)
-        return float(cv2.absdiff(a[area], b[area]).mean())
+        return stands_still(a, b)

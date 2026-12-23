@@ -4,26 +4,30 @@ import type { TFunction } from 'i18next';
 import clsx from 'clsx';
 import { Backpack, Play, RefreshCw, Square } from 'lucide-react';
 import { presetBagSection, startBagScan, stopBagScan, toggleBagSection, useBag } from '@/services/bagService';
-import { BAG_SECTIONS, bagEntry, type BagShelf } from '@/utils/bagLiving';
-import type { LivingCatalogId } from '@/utils/livingCatalog';
+import { BAG_SECTIONS, findInBag, type BagEntry, type BagSectionId, type BagShelf, type BagShelves } from '@/utils/bagLiving';
 import { Button } from '../ui/Button';
 import { DialogFrame } from '../ui/DialogFrame';
 import { LivingIconDownloads } from './LivingIconDownloads';
 
 /** 按游戏背包的页签叫：那里是「服装」，图鉴和万象收藏里是「服饰」 */
-const SECTION_LABELS: Readonly<Record<LivingCatalogId, string>> = {
-  furniture: 'bag.tabFurniture',
+const SECTION_LABELS: Readonly<Record<keyof BagShelves, string>> = {
+  ingredients: 'bag.ingredients',
+  consumables: 'bag.tabConsumables',
+  planting: 'bag.tabPlanting',
+  creatures: 'bag.tabCreatures',
   clothing: 'bag.tabClothing',
+  furniture: 'bag.tabFurniture',
+  others: 'bag.tabOthers',
 };
 
 /** 「扫描背包」按钮和窗口；`section` 是所在的页面，默认只扫那一类 */
-export function BagControls({ section }: { section: LivingCatalogId }) {
+export function BagControls({ section }: { section: BagSectionId }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const { busy, stopping, sections, lines, shelves, loadFailed } = useBag();
   const label = t(busy ? 'bag.running' : 'bag.trigger');
 
-  const summary = (key: LivingCatalogId, shelf: BagShelf) => {
+  const summary = (key: keyof BagShelves, shelf: BagShelf) => {
     const counts = Object.values(shelf.counts);
     const unread = counts.filter((count) => count === null).length;
     const carried = Object.keys(shelf.carried?.counts ?? {}).length;
@@ -42,6 +46,8 @@ export function BagControls({ section }: { section: LivingCatalogId }) {
     );
   };
   const scanned = BAG_SECTIONS.flatMap((key) => (shelves[key] ? [summary(key, shelves[key])] : []));
+  // 食材也可能是扫描库存读到的；扫过背包才列在这里
+  if (scanned.length && shelves.ingredients) scanned.unshift(summary('ingredients', shelves.ingredients));
 
   return (
     <>
@@ -117,6 +123,7 @@ export function BagControls({ section }: { section: LivingCatalogId }) {
           <ul className="list-disc space-y-1 pl-4 leading-relaxed text-text-secondary">
             <li>{t('bag.iconNote')}</li>
             <li>{t('bag.countNote')}</li>
+            <li>{t('bag.ingredientNote')}</li>
           </ul>
           <LivingIconDownloads />
           {loadFailed && <p className="text-error" data-bag-load-failed>{t('bag.loadFailed')}</p>}
@@ -141,15 +148,14 @@ export function bagTime(at: number, language: string): string {
 }
 
 /** 「背包 ×2」；没看清数量时只说在背包里，沿用的旧数后面标明 */
-export function bagCountText({ count, old }: { count: number | null; old: boolean }, t: TFunction): string {
+export function bagCountText({ count, old }: Pick<BagEntry, 'count' | 'old'>, t: TFunction): string {
   if (count === null) return t(old ? 'bag.inBagOld' : 'bag.inBag');
   return t(old ? 'bag.countOld' : 'bag.count', { count });
 }
 
 /** 卡片上的件数；不在背包里什么都不显示 */
-export function BagCount({ shelf, id }: { shelf: BagShelf | undefined; id: string }) {
+export function BagCount({ entry }: { entry: BagEntry | null }) {
   const { t } = useTranslation();
-  const entry = bagEntry(shelf, id);
   if (!entry) return null;
   return (
     <span
@@ -159,4 +165,22 @@ export function BagCount({ shelf, id }: { shelf: BagShelf | undefined; id: strin
       {bagCountText(entry, t)}
     </span>
   );
+}
+
+/** 详情里的一行：件数、什么时候读到的，沿用旧数时说明原因 */
+export function BagLine({ entry }: { entry: BagEntry | null }) {
+  const { t, i18n } = useTranslation();
+  if (!entry) return null;
+  return (
+    <p className="text-xs text-text-secondary" data-living-bag>
+      {`${bagCountText(entry, t)} · ${t('bag.scannedAt', { time: bagTime(entry.at, i18n.resolvedLanguage ?? i18n.language) })}`}
+      {entry.old && <span className="block">{t('bag.oldNote')}</span>}
+    </p>
+  );
+}
+
+/** 按物品 id 在整个背包里找。页面打开时要先 `loadBagShelves` */
+export function useBagEntry(id: string | null): BagEntry | null {
+  const shelves = useBag((state) => state.shelves);
+  return id === null ? null : findInBag(shelves, id);
 }

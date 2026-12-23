@@ -11,6 +11,7 @@ import { craftProfit } from './craftProfit';
 import { localizedPackName, matchesHandbookQuery, matchesProgress } from './handbook';
 import { giftTagItems } from './handbookGiftTags';
 import { neighborById } from './handbookNeighbors';
+import { getMaterialById } from './materialPrices';
 import { GIFT_REACTIONS, matchesGiftFilter, type GiftReaction, type NeighborGiftFilter } from './neighborGifts';
 
 export type LivingCatalogId = 'furniture' | 'clothing';
@@ -64,6 +65,7 @@ export interface LivingCatalog {
   kindName: (kind: string) => string;
   /** 有物品的套组，按资料里的顺序 */
   sets: ReadonlyMap<string, readonly LivingItem[]>;
+  /** 材料在游戏里的中文名（材料价格表里的），那里没有的用资料里的 */
   materialName: (material: string) => string;
   /** 本机存收集状态用的键 */
   progressKey: string;
@@ -100,7 +102,7 @@ export function createLivingCatalog(id: LivingCatalogId, data: LivingCatalogData
     groups,
     kindName: (kind) => data.kinds[kind]?.name ?? kind,
     sets,
-    materialName: (material) => data.materials?.[material] ?? material,
+    materialName: (material) => getMaterialById(Number(material))?.name ?? data.materials?.[material] ?? material,
     progressKey: `maapetit-${id}-owned-v1`,
   };
 }

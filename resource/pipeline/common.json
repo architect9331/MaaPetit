@@ -370,6 +370,13 @@
     "custom_action_param": {},
     "timeout": 900000
   },
+  "MaaPetit_CraftQueue": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.craft_queue",
+    "custom_action_param": {},
+    "timeout": 7200000
+  },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",

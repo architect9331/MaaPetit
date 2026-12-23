@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
+import furnitureData from '@/data/handbook/furniture.json';
 import { clothingCatalog } from '@/utils/clothingCatalog';
 import { craftProfit } from '@/utils/craftProfit';
 import { furnitureCatalog } from '@/utils/furnitureCatalog';
@@ -92,6 +93,11 @@ describe('where an item comes from', () => {
     expect(livingWays(byName(furnitureCatalog, '自然草坡'))).toEqual([UNKNOWN_WAY]);
     // A material too new to have a number is still named.
     expect(Object.keys(byName(furnitureCatalog, '人和家顺红包塔').craft!).map(furnitureCatalog.materialName)).toEqual(['新春红包封面']);
+  });
+
+  it('calls a material what the game calls it, also where the data has another name', () => {
+    const [id] = Object.entries(furnitureData.materials).find(([, name]) => name === '石制')!;
+    expect(furnitureCatalog.materialName(id)).toBe('碎石');
   });
 
   it('translates every crafting material', () => {

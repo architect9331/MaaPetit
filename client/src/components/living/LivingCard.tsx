@@ -1,16 +1,17 @@
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import type { BagShelf } from '@/utils/bagLiving';
+import { bagEntry, type BagShelf } from '@/utils/bagLiving';
 import { livingItemName, livingLabel, type LivingCatalog, type LivingItem } from '@/utils/livingCatalog';
 import { ShopSearchButton } from '../aggregator/ShopSearchButton';
 import { CollectIcon } from '../handbook/CollectIcon';
 import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
 import type { HandbookLayout } from '../handbook/HandbookUI';
 import { BagCount } from './BagControls';
+import { CraftButton } from './CraftButton';
 import { livingQualityClass, livingWaySummary } from './livingCardInfo';
 import { WishButton } from './WishButton';
 
-/** 家具和服饰图鉴共用的卡片：图标兼收集开关，下面是品质、种类、套组和怎么获得，最后是「想要」和「聚合站」 */
+/** 家具和服饰图鉴共用的卡片：图标兼收集开关，下面是品质、种类、套组和怎么获得，最后是「想要」「自动制作」和「聚合站」 */
 export function LivingCard({ catalog, item, checked, bag, layout, onOpen, onToggle, onSearchAggregator }: {
   catalog: LivingCatalog;
   item: LivingItem;
@@ -69,13 +70,14 @@ export function LivingCard({ catalog, item, checked, bag, layout, onOpen, onTogg
               {livingLabel(item.set, language)}
             </span>
           )}
-          <BagCount shelf={bag} id={id} />
+          <BagCount entry={bagEntry(bag, id)} />
         </span>
         <span className={clsx('text-caption text-text-secondary', list ? 'ml-auto' : 'line-clamp-2')} data-living-way>
           {livingWaySummary(item, language, t)}
         </span>
         <span className={clsx('flex flex-wrap items-center gap-1.5', !list && 'mt-0.5')}>
           <WishButton id={id} name={name} />
+          <CraftButton item={item} name={name} />
           {item.glenn !== undefined && onSearchAggregator && (
             <ShopSearchButton name={item.name} onSearch={onSearchAggregator} />
           )}
