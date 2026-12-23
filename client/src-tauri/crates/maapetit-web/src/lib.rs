@@ -39,6 +39,7 @@ mod credentials;
 mod diagnostics;
 mod frontend;
 mod logs;
+pub mod music_library;
 mod notifications;
 mod project;
 mod server;
@@ -757,6 +758,7 @@ protected_routes! {
     post "/logs/:id" => logs::push_log,
     delete "/logs/:id" => logs::clear_instance_logs,
     get "/heartbeat" => session::browser_heartbeat,
+    get "/music/bugu-tunes/songs" => music_library::get_bugu_tunes_songs,
     get "/system/is-elevated" => handle_is_elevated,
     get "/assets/project" => assets::project_asset,
     get "/sessions" => session::list,

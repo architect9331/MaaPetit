@@ -22,6 +22,8 @@
 /.venv/
 /venv/
 /client/src-tauri/gen/schemas/
+# Large local vocal-separation weights are bundled into release artifacts, not the source archive.
+/client/public/models/
 
 # Development logs and caches
 *.log

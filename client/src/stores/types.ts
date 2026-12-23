@@ -83,6 +83,7 @@ export const PAGE_VIEWS = [
   'assist',
   'minigames',
   'album',
+  'music',
 ] as const;
 
 export type PageView = (typeof PAGE_VIEWS)[number];
