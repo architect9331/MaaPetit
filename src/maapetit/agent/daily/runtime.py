@@ -176,6 +176,7 @@ def _wheel_tick(runtime: Runtime, adapter: Win32ForegroundInput, x: int, y: int,
 
 class Runtime:
     retry_empty_capture = False
+    capture_during_activation = False
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
@@ -278,7 +279,7 @@ class Runtime:
         session = active_session()
         if session is not None:
             session.set_allow_background(self.allow_background)
-            session.wait(allow_background=self.allow_background)
+            session.wait(allow_background=self.allow_background, capture_only=self.capture_during_activation)
         self.frame_viewport = None
         t0 = _wall_time.perf_counter()
         frame = reader() if reader else None

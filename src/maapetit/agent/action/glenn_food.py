@@ -203,6 +203,7 @@ def register(prepared: OCRWorker | None) -> None:
             # is verified. The message itself needs no UI settling delays.
             context.override_pipeline({"MaaPetit_Daily_Message": {"pre_delay": 0, "post_delay": 0}})
             runtime = Runtime(context, allow_background=False)
+            runtime.capture_during_activation = True
             params = parse_custom_param(argv.custom_action_param)
             try:
                 run_shop(runtime, params, prepared)
