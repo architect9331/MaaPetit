@@ -572,6 +572,9 @@ fn shutdown_telemetry_client() {
     // 用户主动关闭后不得再发送排队中的事件或附件。
     pending_failure_workers().cancel_all();
     close_telemetry_client();
+    if let Ok(mut last) = LAST_RUN_IDS.lock() {
+        last.clear();
+    }
     // 清理进行中的运行状态，避免悬挂事务
     if let Ok(mut runs) = RUNS.lock() {
         runs.clear();
@@ -886,6 +889,9 @@ pub fn on_run_start(instance_id: &str, task_names: &[String], controller: Option
 
 /// 当前实例整批运行的遥测关联 ID（写入 GlitchTip 的 run.id），供导出清单对账使用。
 pub fn current_run_id(instance_id: &str) -> Option<String> {
+    if !is_active() {
+        return None;
+    }
     if let Ok(runs) = RUNS.lock() {
         if let Some(run) = runs.get(instance_id) {
             return Some(run.run_id.clone());

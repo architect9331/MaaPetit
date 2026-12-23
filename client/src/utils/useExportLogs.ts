@@ -40,8 +40,9 @@ export async function exportDiagnosticLogs() {
   // 先刷盘，再立刻冻结写入：后续任何 await 期间都不允许日志继续落盘。
   await flushFileLogs(1500);
   try {
-    await suspendFileLogs();
-    const anchor = getFileLogContentAnchor();
+    const drained = await suspendFileLogs();
+    // 没能在超时内停稳就放弃锚点，避免把仍在增长的日志误标成被外部改动。
+    const anchor = drained ? getFileLogContentAnchor() : null;
     const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext(), {
       instanceId,
       taskId,

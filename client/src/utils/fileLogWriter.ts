@@ -574,13 +574,22 @@ export class FileLogWriter {
   }
 
   /** 导出期间暂停刷盘：队列继续积压但不写文件。
-   *  等待在途 drain 收尾后才 resolve，保证调用方取的锚点与磁盘一致。 */
-  async suspendFlush(): Promise<void> {
+   *  返回 true 表示在途 drain 已收尾（可取锚点）；超时返回 false，调用方应放弃锚点。 */
+  async suspendFlush(timeoutMs = 1500): Promise<boolean> {
     this.suspendCount += 1;
     this.cancelFlushTimer();
     this.cancelRetryWait();
-    if (this.activeDrain) {
-      await this.activeDrain.catch(() => undefined);
+    const drain = this.activeDrain;
+    if (!drain) return true;
+    const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), waitMs);
+    });
+    try {
+      return await Promise.race([drain.then(() => true, () => true), timeout]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
   }
 
@@ -672,7 +681,15 @@ export class FileLogWriter {
       } finally {
         this.inFlightLines -= batch.length;
       }
-      if (!ok) return;
+      if (!ok) {
+        if (this.suspendCount > 0) {
+          // 冻结打断：本批放回队首，恢复后按原顺序重写，避免丢日志。
+          this.queue.unshift(...batch);
+          this.queueBytes += batchBytes;
+          if (dropped > 0) this.pendingDroppedNotice += dropped;
+        }
+        return;
+      }
 
       this.writtenLines += batch.length;
       this.writtenBatches += 1;
@@ -727,9 +744,7 @@ export class FileLogWriter {
             }
           }
           await this.waitRetryDelay(this.retryAttempt);
-          while (this.suspendCount > 0) {
-            await this.waitRetryDelay(this.retryAttempt);
-          }
+          if (this.suspendCount > 0) return false;
           if (this.state !== 'ready') return false;
           continue;
         }

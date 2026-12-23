@@ -97,7 +97,7 @@ export function flushFileLogs(timeoutMs = 1500): Promise<FlushFileLogsResult> {
   return fileWriter.flush(timeoutMs);
 }
 
-export function suspendFileLogs(): Promise<void> {
+export function suspendFileLogs(): Promise<boolean> {
   return fileWriter.suspendFlush();
 }
 
