@@ -10,8 +10,9 @@
 //! 4. **零 FFI panic UB**：所有 `extern "C"` trampoline 均用 `catch_unwind` 兜底。
 
 use super::display::{query_window_hdr_info, window_monitor_handle, MonitorHdrInfo};
-use super::wgc_capture::{CaptureError, WgcHdrCapturer};
+use super::wgc_capture::{CaptureError, WgcCapturer};
 use super::{compute_exposure_scale, global_config, HdrCaptureMode};
+use maa_framework::common::Win32ScreencapMethod;
 use maa_framework::controller::Controller;
 use maa_framework::sys;
 use std::ffi::c_void;
@@ -241,7 +242,7 @@ impl SplitCaptureState<CaptureState> {
         }
     }
 
-    fn capture_hdr(&self, out_buf: *mut sys::MaaImageBuffer) -> bool {
+    fn capture(&self, frame_pool: bool, out_buf: *mut sys::MaaImageBuffer) -> bool {
         let mode = global_config().mode();
         let brightness = global_config().brightness();
 
@@ -254,21 +255,20 @@ impl SplitCaptureState<CaptureState> {
                     info.monitor_handle
                 );
             }
-            if !mode.needs_tonemap(info.is_hdr) {
-                if st.capturer.take().is_some() {
-                    log::info!(
-                        "HDR WGC: 切回 SDR 透传，已释放 FP16 帧池 (mode={})",
-                        mode.as_str()
-                    );
-                }
-                st.bgr_buf.clear();
-                st.backoff.transient_streak = 0;
-            } else if !st.backoff.is_blocked(Instant::now()) {
+            let tonemap = mode.needs_tonemap(info.is_hdr);
+            if st
+                .capturer
+                .as_ref()
+                .is_some_and(|cap| cap.is_sdr() == tonemap)
+            {
+                st.capturer = None;
+            }
+            if (tonemap || frame_pool) && !st.backoff.is_blocked(Instant::now()) {
                 let exposure = compute_exposure_scale(info.white_nits, brightness);
-                match self.try_wgc_capture(&mut st, exposure, out_buf) {
+                match self.try_wgc_capture(&mut st, tonemap, exposure, out_buf) {
                     Ok(()) => {
                         st.backoff.on_success();
-                        self.hdr_tonemap_active.store(true, Ordering::Relaxed);
+                        self.hdr_tonemap_active.store(tonemap, Ordering::Relaxed);
                         return true;
                     }
                     Err(err) => {
@@ -291,13 +291,14 @@ impl SplitCaptureState<CaptureState> {
     fn try_wgc_capture(
         &self,
         st: &mut CaptureState,
+        tonemap: bool,
         exposure: f32,
         out_buf: *mut sys::MaaImageBuffer,
     ) -> Result<(), CaptureError> {
         if st.capturer.is_none() {
-            let cap = WgcHdrCapturer::new(self.hwnd as isize)?;
+            let cap = WgcCapturer::new(self.hwnd as isize, !tonemap)?;
             log::info!(
-                "HDR WGC FP16 帧池已就绪: hwnd=0x{:X}, white_nits={:.1}, exposure={:.3}",
+                "WGC 帧池已就绪 (tonemap={tonemap}): hwnd=0x{:X}, white_nits={:.1}, exposure={:.3}",
                 self.hwnd,
                 st.cached_info.white_nits,
                 exposure
@@ -333,7 +334,7 @@ impl SplitCaptureState<CaptureState> {
 }
 
 struct CaptureState {
-    capturer: Option<WgcHdrCapturer>,
+    capturer: Option<WgcCapturer>,
     bgr_buf: Vec<u8>,
     cached_info: MonitorHdrInfo,
     last_info_at: Option<Instant>,
@@ -372,7 +373,10 @@ impl ProxyContext {
         if out_buf.is_null() {
             return false;
         }
-        self.state.capture_hdr(out_buf) || self.screencap_inner_raw(out_buf)
+        self.state.capture(
+            self.screencap_method == Win32ScreencapMethod::FRAME_POOL.bits(),
+            out_buf,
+        ) || self.screencap_inner_raw(out_buf)
     }
 
     /// 零 PNG 编解码透传内层原生 `Win32Controller` 截屏裸像素。

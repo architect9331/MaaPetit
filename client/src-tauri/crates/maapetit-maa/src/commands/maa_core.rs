@@ -471,7 +471,7 @@ fn connect_win32_ordered(
                 continue;
             }
         };
-        if use_hdr_proxy {
+        if use_hdr_proxy || method == Win32ScreencapMethod::FRAME_POOL.bits() {
             // HDR 代理模式下内层保持原生 1:1 客户区坐标，仅由外层 CustomController 执行短边缩放。
             controller
                 .set_screenshot_use_raw_size(true)
@@ -509,7 +509,7 @@ fn connect_win32_ordered(
         return Err(error.into());
     };
     #[cfg(windows)]
-    let controller: ManagedController = if use_hdr_proxy {
+    let controller: ManagedController = if use_hdr_proxy || method == Win32ScreencapMethod::FRAME_POOL.bits() {
         match HdrControllerHandle::wrap(native_controller.clone(), *handle, method) {
             Ok(hdr_ctrl) => {
                 let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
@@ -672,7 +672,7 @@ pub async fn connect_controller(
                 .map_err(|e| e.to_string())?;
                 #[cfg(windows)]
                 {
-                    if hdr_proxy.unwrap_or(false) {
+                    if hdr_proxy.unwrap_or(false) || *screencap_method == Win32ScreencapMethod::FRAME_POOL.bits() {
                         match HdrControllerHandle::wrap(
                             native.clone(),
                             *handle,

@@ -3,7 +3,7 @@
 use super::{
     compute_exposure_scale,
     display::query_window_hdr_info,
-    wgc_capture::{StreamSize, WgcHdrCapturer},
+    wgc_capture::{StreamSize, WgcCapturer},
     HdrCaptureMode,
 };
 use std::io::{self, Read, Write};
@@ -83,8 +83,7 @@ fn serve() -> io::Result<()> {
     let mapping = ImageMapping::open(id, (w * h * 3) as usize)?;
     let size = StreamSize { source, target };
     let open = |tonemap: bool| {
-        WgcHdrCapturer::open(hwnd, Some(size), !tonemap)
-            .map_err(|e| io::Error::other(format!("{e:?}")))
+        WgcCapturer::new(hwnd, !tonemap).map_err(|e| io::Error::other(format!("{e:?}")))
     };
     let mut tonemap = mode.needs_tonemap(query_window_hdr_info(hwnd).is_hdr);
     let mut capture = open(tonemap)?;
@@ -102,7 +101,7 @@ fn serve() -> io::Result<()> {
         }
         let exposure = compute_exposure_scale(display.white_nits, brightness);
         let stamp = capture
-            .next_bgr(i64::from_le_bytes(request), exposure, &mut pixels)
+            .next_bgr(size, i64::from_le_bytes(request), exposure, &mut pixels)
             .map_err(|e| io::Error::other(format!("{e:?}")))?;
         // A quiet window may not present for a whole request. Zero grants
         // no pixels and keeps the pool alive for the next request.
