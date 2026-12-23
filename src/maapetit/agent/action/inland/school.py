@@ -26,19 +26,16 @@ from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegResult
 from maapetit.agent.inland_fishing_vision import (
-    SKIP_ZONE_TTL_S,
     SkipZone,
     filter_castable_inland_fishes,
     inland_cancel_cooldown_s,
     within_pond_cast_reach,
 )
-from maapetit.agent.inland_turn_view import TurnResult
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
 from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan, position_ring_cast
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.network_recovery import NetworkReconnectGuard
-from maapetit.agent.task_control import task_time
 from maapetit.agent.time_budget import timed
 from .settings import (
     SHORE_APPROACH_CLOSE_FISH_PX,
@@ -48,11 +45,6 @@ from .settings import (
 from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
-
-
-def _fresh_frame_or(fallback: Any, fresh: Any) -> Any:
-    """Pick a fresh frame by identity; numpy arrays reject truth tests."""
-    return fallback if fresh is None else fresh
 
 
 @dataclass
@@ -213,7 +205,6 @@ def _run_confirmed_school_session(
     adaptive_predict: bool = False,
     initial_water_mask_ready: bool = False,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
-    preaim_recenter: Callable[[FishShadow, Frame], TurnResult | None] | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     from .. import inland_lake_fishing as action
@@ -356,45 +347,6 @@ def _run_confirmed_school_session(
             pair = ring.sightings.pair
             partner = pair[1] if pair is not None and pair[0] is cur_target else None
             wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
-        if ring is None and preaim_recenter is not None:
-            recentered = preaim_recenter(cur_target, cur_frame)
-            if recentered is not None:
-                recentered_status = getattr(recentered, "status", "")
-                recentered_reason = getattr(recentered, "reason", "")
-                recentered_target = getattr(recentered, "target", None)
-                recentered_frame = getattr(recentered, "frame", None)
-                recentered_water = getattr(recentered, "water_mask", None)
-                recentered_elapsed = float(getattr(recentered, "elapsed_s", 0.0) or 0.0)
-                if recentered_status == "aligned":
-                    if recentered_target is not None:
-                        cur_target = recentered_target
-                    cur_frame = _fresh_frame_or(cur_frame, recentered_frame)
-                    cur_water = recentered_water
-                    cur_water_frame = cur_frame if cur_water is not None else None
-                    runtime.log(
-                        "抛竿前重新对焦完成：目标已回到正前方"
-                        f"（{cur_target.cx:.0f},{cur_target.cy:.0f}），"
-                        f"耗时 {recentered_elapsed:.2f}s。",
-                        detail=True,
-                    )
-                elif recentered_status == "deferred":
-                    if recentered_reason == "stopped" or runtime.stopped:
-                        return ("stopped", next_skip_until)
-                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.12))
-                else:
-                    runtime.log(
-                        f"抛竿前重新对焦失败（{recentered_reason}），放弃当前鱼影并继续巡逻。",
-                        detail=True,
-                    )
-                    lost = recentered_target or cur_target
-                    skip_zones.append(
-                        (
-                            lost.cx,
-                            lost.cy,
-                            task_time.monotonic() + SKIP_ZONE_TTL_S,
-                        )
-                    )
-                    return ("continue", max(next_skip_until, task_time.monotonic() + 0.5))
         last_standing_frame = None
         last_standing_seg = None
         outcome = action._fish_confirmed_target(

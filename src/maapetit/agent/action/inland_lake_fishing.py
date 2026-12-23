@@ -151,11 +151,6 @@ from maapetit.agent.inland_fishing_vision import (
     shift_skip_zones,
     within_pond_cast_reach,
 )
-from maapetit.agent.inland_turn_view import (
-    fresh_turn_scan,
-    recenter_for_aim,
-    turn_to_forward_view,
-)
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import (
     ForegroundInput,
@@ -1215,13 +1210,6 @@ def _run_inland_session(
         if water_edge_patrol:
             _init_water_edge_direction(runtime, start_frame, segment_frame, water_dir)
 
-        def _scan_turn_view():
-            return fresh_turn_scan(
-                runtime,
-                segment_water_only=segment_water_only,
-                detect_patrol_fish=detect_patrol_fish,
-            )
-
         stall_guard = PatrolStallGuard()
         stall_guard.note_progress(task_time.monotonic())
         stop_ctrl.start(maa_task_id)
@@ -1566,21 +1554,6 @@ def _run_inland_session(
                             initial_frame=confirmed[1],
                             water_mask=confirmed_water,
                             initial_water_mask_ready=confirmed_water_ready,
-                            preaim_recenter=(
-                                (
-                                    lambda target, frame: recenter_for_aim(
-                                        runtime,
-                                        f_vision,
-                                        target,
-                                        frame,
-                                        guard_status=guard_status,
-                                        scan_view=_scan_turn_view,
-                                        turn_fn=turn_to_forward_view,
-                                    )
-                                )
-                                if (approach_shore or water_edge_patrol)
-                                else None
-                            ),
                             approach_shore=(
                                 approach_shore and not water_edge_patrol and not direct_escape
                             ),
