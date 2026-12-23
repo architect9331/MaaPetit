@@ -154,7 +154,13 @@ def _match_template(
 
 def is_in_bazaar(runtime: Runtime, frame: Frame) -> bool:
     """True when top-right HUD shows `[F5] 街市导览` (inside 星空街市)."""
-    return runtime.find_text("街市导览", roi=BAZAAR_HUD_ROI, frame=frame) is not None
+    if runtime.find_text(("街市导览", "マーケガイド"), roi=BAZAAR_HUD_ROI, frame=frame) is not None:
+        return True
+    # Observed OCR typo in Japanese HUD. Require the adjacent F5 key as corroboration.
+    return (
+        runtime.find_text("マーケガイト", roi=BAZAAR_HUD_ROI, frame=frame) is not None
+        and runtime.find_text("F5", roi=BAZAAR_HUD_ROI, frame=frame, exact=True) is not None
+    )
 
 
 def _is_map_open(runtime: RuntimeProtocol, frame: Frame) -> bool:
@@ -1304,6 +1310,23 @@ def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
             runtime.log("已到达星空街市。")
             return True
 
+        # Japanese menu has another travel choice ABOVE the market. Select exact text only.
+        jp_opt = runtime.find_text(
+            ("スターマーケットへGO！", "スターマーケットへGO!", "スターマーケットへGO", "スターマーケットヘGO！", "スターマーケットヘGO!", "スターマーケットヘGO"),
+            roi=DIALOGUE_CHOICE_ROI, frame=frame, exact=True,
+        )
+        if jp_opt is not None:
+            if not runtime.click_box(jp_opt.box, post_delay=0.95):
+                return False
+            selected_bazaar = True
+            continue
+        if runtime.find_text(
+            ("星の海の旅へ出発", "他にも用があるんだけど", "もう大丈夫、またね"),
+            roi=DIALOGUE_CHOICE_ROI, frame=frame,
+        ) is not None:
+            runtime.log("スターマーケットへGO！を確認できないため、別の選択肢を押さずに中止します。")
+            return False
+
         # Look for the top bazaar teleport option first.
         opt = runtime.find_text(("去星空街市", "星空街市", "逛街"), roi=DIALOGUE_CHOICE_ROI, frame=frame)
         if opt is not None:
@@ -1325,7 +1348,7 @@ def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
 
         if selected_bazaar:
             # Waiting for teleport cutscene / loading screen to finish.
-            if runtime.wait_for_text("街市导览", roi=BAZAAR_HUD_ROI, timeout=22.0) is not None:
+            if runtime.wait_for_text(("街市导览", "マーケガイド"), roi=BAZAAR_HUD_ROI, timeout=22.0) is not None:
                 runtime.log("已成功传送到达星空街市。")
                 return True
             break

@@ -589,39 +589,55 @@ class ClaimEventsAction(CustomAction):
         return True
 
 
+def _claim_japanese_bazaar_card(runtime, hit) -> bool:
+    """Claim only the matched reward button; verify the same card changes to 完了."""
+    x, y, w, h = map(int, hit.box)
+    left, top = max(0, x - 20), max(0, y - 10)
+    roi = (left, top, min(1280, x + w + 20) - left, min(720, y + h + 10) - top)
+    if not runtime.click_box(hit.box, post_delay=0.8):
+        return False
+    if runtime.wait_for_text("完了", roi=roi, timeout=2.5, exact=True) is None:
+        return False
+    frame = runtime.capture()
+    return (
+        runtime.find_text("マーケットガイド", roi=(20, 15, 420, 85), frame=frame) is not None
+        and runtime.find_text("受け取る", roi=roi, frame=frame, exact=True) is None
+    )
+
+
 @agent_action("maapetit.claim_bazaar_daily")
 class ClaimBazaarDailyAction(CustomAction):
     """Claim completed 每日交游 rewards inside 星空街市 -> 街市导览."""
 
     def run(self, context, argv):
+        from maapetit.agent.navigation.beacon_nav import is_in_bazaar, travel_to_bazaar
+
         runtime = Runtime(context, allow_background=True)
         runtime.log("开始执行【星空街市 · 每日交游领奖】……")
 
         frame = runtime.capture()
-        in_guide = runtime.find_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260), frame=frame) is not None
+        in_guide = runtime.find_text(("街市导览", "每日交游", "マーケットガイド", "デイリー交流"), roi=(20, 15, 420, 260), frame=frame) is not None
         if not in_guide:
             # If a previous task left Phone open for relay, close it in background to reveal 3D HUD.
             if _is_phone_open(runtime, frame):
                 _return_to_main_hud(runtime)
                 frame = runtime.capture()
             # In 星空街市, 街市导览 is on the top-right HUD ([F5] 街市导览).
-            hud_hit = runtime.find_text("街市导览", roi=(1060, 0, 180, 100), frame=frame)
-            if hud_hit is None:
+            in_bazaar = is_in_bazaar(runtime, frame)
+            if not in_bazaar:
                 # Not in 星空街市 yet: auto-navigate to 艾莎莎尼 and teleport to 星空街市.
-                from maapetit.agent.navigation.beacon_nav import travel_to_bazaar
-
                 nav_runtime = Runtime(context, allow_background=False)
                 if travel_to_bazaar(nav_runtime):
                     frame = runtime.capture()
-                    hud_hit = runtime.find_text("街市导览", roi=(1060, 0, 180, 100), frame=frame)
-            if hud_hit is not None:
+                    in_bazaar = is_in_bazaar(runtime, frame)
+            if in_bazaar:
                 if runtime._use_background_input():
                     runtime.press_key(116, post_delay=0.35)
-                    if runtime.find_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260)) is None:
+                    if runtime.find_text(("街市导览", "每日交游", "マーケットガイド", "デイリー交流"), roi=(20, 15, 420, 260)) is None:
                         runtime.press_key(116, post_delay=0.85, allow_brief_focus=True)
                 else:
                     runtime.press_key(116, post_delay=0.9)  # F5
-                if runtime.wait_for_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260), timeout=3.5) is not None:
+                if runtime.wait_for_text(("街市导览", "每日交游", "マーケットガイド", "デイリー交流"), roi=(20, 15, 420, 260), timeout=3.5) is not None:
                     frame = runtime.capture()
                     in_guide = True
         if not in_guide:
@@ -629,9 +645,15 @@ class ClaimBazaarDailyAction(CustomAction):
             return False
 
         # Ensure first tab (每日交游) is active
-        if runtime.find_text("每日交游", roi=(170, 130, 260, 100), frame=frame) is None:
+        if runtime.find_text(("每日交游", "デイリー交流"), roi=(170, 130, 260, 100), frame=frame) is None:
             click_panel(runtime, *BAZAAR_TAB_DAILY, post_delay=0.6)
             frame = runtime.capture()
+
+        # The Japanese guide's first card becomes 完了 after a verified claim, without a modal.
+        japanese = runtime.find_text("マーケットガイド", roi=(20, 15, 420, 85), frame=frame) is not None
+        if japanese and runtime.find_text("デイリー交流", roi=(170, 130, 310, 100), frame=frame) is None:
+            runtime.log("デイリー交流タブを確認できません。誤操作防止のため中止します。")
+            return False
 
         cap_hit = runtime.find_text("上限", roi=BAZAAR_CAP_ROI, frame=frame)
         cap_before = cap_hit.text if cap_hit else ""
@@ -641,11 +663,21 @@ class ClaimBazaarDailyAction(CustomAction):
             if runtime.stopped:
                 return False
             frame = runtime.capture()
-            hit = runtime.find_text("领取", roi=BAZAAR_CARDS_ROI, frame=frame, exact=True)
+            if japanese and (
+                runtime.find_text("マーケットガイド", roi=(20, 15, 420, 85), frame=frame) is None
+                or runtime.find_text("デイリー交流", roi=(170, 130, 310, 100), frame=frame) is None
+            ):
+                return False
+            hit = runtime.find_text("受け取る" if japanese else "领取", roi=BAZAAR_CARDS_ROI, frame=frame, exact=True)
             if hit is None:
                 break
-            runtime.click_box(hit.box, post_delay=0.8)
-            dismiss_reward_popup(runtime, ("街市导览", "每日交游"), (20, 15, 420, 260))
+            if japanese:
+                if not _claim_japanese_bazaar_card(runtime, hit):
+                    runtime.log("受取後にカードの完了表示を確認できません。再クリックせず中止します。")
+                    return False
+            else:
+                runtime.click_box(hit.box, post_delay=0.8)
+                dismiss_reward_popup(runtime, ("街市导览", "每日交游", "マーケットガイド", "デイリー交流"), (20, 15, 420, 260))
             claimed += 1
 
         after_frame = runtime.capture()
