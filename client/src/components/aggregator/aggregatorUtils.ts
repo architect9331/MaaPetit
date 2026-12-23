@@ -11,6 +11,7 @@ import {
   nextVegetableResetMs,
   normalizeStarCode,
   parseCropsData,
+  pickItemStarCode,
   splitShopItemNames,
   type CropPrice,
 } from '@/services/aggregatorService';
@@ -287,8 +288,7 @@ export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder):
 }
 
 export function getItemStarCode(item: AggregatorItem): string {
-  const raw = item.star_code ?? item.starCode;
-  return typeof raw === 'string' ? raw.trim() : '';
+  return pickItemStarCode(item);
 }
 
 export function getItemAuthorUid(item: AggregatorItem): string {

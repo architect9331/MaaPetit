@@ -667,12 +667,21 @@ export function setConsignmentHidden(id: string, hidden: boolean): void {
   validateAggregatorId(id); const ids = new Set(getHiddenConsignmentIds()); if (hidden) ids.add(id); else ids.delete(id); writeLocal('hiddenConsignmentIds', [...ids]);
 }
 
+/** Prefer snake_case star_code, but fall back to starCode when the former is missing or blank. */
+export function pickItemStarCode(item: { star_code?: unknown; starCode?: unknown }): string {
+  for (const raw of [item.star_code, item.starCode]) {
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  }
+  return '';
+}
+
 export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }
 export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetablePlayer[] {
   const groups = new Map<string, MergedVegetablePlayer>();
   for (const item of items) {
-    const key = item.author_uid ? `uid:${item.author_uid}` : item.star_code ? `star:${item.star_code}` : `item:${item.id}`;
-    const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode: item.star_code ?? '', crops: [], items: [] };
+    const starCode = pickItemStarCode(item);
+    const key = item.author_uid ? `uid:${item.author_uid}` : starCode ? `star:${starCode}` : `item:${item.id}`;
+    const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode, crops: [], items: [] };
     const prices = parseCropsData(item.crops_data);
     if (!prices.length && item.related_name && Number.isFinite(Number(item.related_value))) prices.push({ crop: item.related_name, price: Number(item.related_value) });
     // Input is sorted by the selected server ordering; preserve its first observation.
