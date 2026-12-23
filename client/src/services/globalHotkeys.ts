@@ -13,22 +13,22 @@ const mouseKeys = new Map([
 // 原生注册由主窗口独占。React 不会等待 effect 的异步清理，改键时必须先释放旧绑定。
 let pending = Promise.resolve();
 const registered = new Set<string>();
+const registeredSprint = new Set<string>();
 
 export function isGlobalHotkeyActive(combo: string) {
-  return registered.has(combo);
+  return registered.has(combo) || registeredSprint.has(combo);
 }
 
 // Sprint holds Shift across frames. Restrict aliases to function keys so
 // ordinary typing and explicitly assigned chords retain their meaning.
 export function sprintShortcut(combo: string) {
-  return /^F(?:[1-9]|1[0-9]|2[0-4])$/i.test(combo) ? `Shift+${combo}` : undefined;
+  return /^F(?:[1-9]|1[0-9]|2[0-4])$/i.test(combo) ? `Shift+${combo.toUpperCase()}` : undefined;
 }
 
 export function bindGlobalHotkeys(
   keys: Partial<Record<Action, string>>,
   trigger: (action: Action) => void,
   setError: (error: GlobalHotkeyError | null) => void,
-  running = false,
 ) {
   let disposed = false;
   const shortcuts: string[] = [];
@@ -70,29 +70,6 @@ export function bindGlobalHotkeys(
         if (!disposed) registered.add(combo);
       } catch (err) {
         report(combo, err);
-      }
-    }
-
-    // Register aliases last so explicit shortcuts (including minimap) win.
-    if (running) {
-      for (const action of actions) {
-        if (disposed) return;
-        const key = keys[action];
-        if (!key || !registered.has(key)) continue;
-        const alias = sprintShortcut(key);
-        if (!alias || seen.has(alias.toLowerCase())) continue;
-        seen.add(alias.toLowerCase());
-        try {
-          const plugin = await import('@tauri-apps/plugin-global-shortcut');
-          if (disposed) return;
-          await plugin.register(alias, ({ state }) => {
-            if (!disposed && state === 'Pressed') trigger(action);
-          });
-          shortcuts.push(alias);
-          if (!disposed) registered.add(alias);
-        } catch (err) {
-          loggers.app.warn('奔跑期间的备用快捷键不可用:', alias, err);
-        }
       }
     }
 
@@ -140,5 +117,61 @@ export function bindGlobalHotkeys(
     disposed = true;
     registered.clear();
     pending = pending.then(cleanup).catch((err) => loggers.app.error('清理全局快捷键失败:', err));
+  };
+}
+
+// Register Shift+Fn aliases incrementally while tasks run, without cycling primary bindings.
+export function bindSprintHotkeys(
+  keys: Partial<Record<Action, string>>,
+  trigger: (action: Action) => void,
+) {
+  let disposed = false;
+  const shortcuts: string[] = [];
+
+  async function register() {
+    const seen = new Set<string>();
+    for (const action of actions) {
+      const combo = keys[action];
+      if (!combo) continue;
+      seen.add(combo.replace(/^Ctrl\+/i, 'CommandOrControl+').toLowerCase());
+    }
+    for (const action of actions) {
+      if (disposed) return;
+      const key = keys[action];
+      if (!key || !registered.has(key)) continue;
+      const alias = sprintShortcut(key);
+      if (!alias || seen.has(alias.toLowerCase())) continue;
+      seen.add(alias.toLowerCase());
+      try {
+        const plugin = await import('@tauri-apps/plugin-global-shortcut');
+        if (disposed) return;
+        await plugin.register(alias, ({ state }) => {
+          if (!disposed && state === 'Pressed') trigger(action);
+        });
+        shortcuts.push(alias);
+        if (!disposed) registeredSprint.add(alias);
+      } catch (err) {
+        loggers.app.warn('奔跑期间的备用快捷键不可用:', alias, err);
+      }
+    }
+  }
+
+  async function cleanup() {
+    if (!shortcuts.length) return;
+    const { unregister } = await import('@tauri-apps/plugin-global-shortcut');
+    for (const shortcut of shortcuts) {
+      await unregister(shortcut).catch((err) =>
+        loggers.app.error('注销奔跑备用快捷键失败:', shortcut, err),
+      );
+    }
+  }
+
+  pending = pending.then(register).catch((err) => loggers.app.error('注册奔跑备用快捷键失败:', err));
+  return () => {
+    disposed = true;
+    for (const shortcut of shortcuts) {
+      registeredSprint.delete(shortcut);
+    }
+    pending = pending.then(cleanup).catch((err) => loggers.app.error('清理奔跑备用快捷键失败:', err));
   };
 }
