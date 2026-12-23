@@ -236,11 +236,12 @@ def _recover_stuck_hidden_hud(
             assert_never(unreachable)
     if callable(getattr(runtime, "diagnostic", None)):
         runtime.diagnostic("inland_hidden_hud_stuck", "主界面工具栏持续被未知界面遮挡")
+    jump = getattr(patrol, "jump", None)
     recovered = recover_unknown_fishing_overlay(
         runtime,
         frame,
         is_blocked=lambda img: (
-            ((patrol.jump is not None and patrol.jump.recovering) or not is_cast_line_active(f_vision, img))
+            ((jump is not None and jump.recovering) or not is_cast_line_active(f_vision, img))
             and (
                 not action.is_idle_hud(f_vision, img)
                 or (include_blurred_occlusion and action._is_blurred_rod_occluded(f_vision, img))
@@ -513,7 +514,7 @@ def _guard_patrol_frame(
     hud_hidden = hud_checkable and not action.is_idle_hud(f_vision, frame)
     # Jumping can hide Tab and shift the rod into the active slot. No cast has
     # been issued since takeoff, so wait for the idle HUD before trusting it.
-    jump = patrol.jump
+    jump = getattr(patrol, "jump", None)
     if (
         hud_hidden and not popup_hint and jump is not None and jump.recovering
         and now - jump.throttle.last_jump_at < JUMP_REJOIN_TIMEOUT_S

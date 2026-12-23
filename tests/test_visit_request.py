@@ -272,6 +272,7 @@ class PatrolVisitApprovalGuardTests(unittest.TestCase):
         adapter = _AdapterStub()
         patrol = SimpleNamespace(
             walking=True,
+            jump=None,
             stop_walk=lambda _ad: None,
             sync_sprint=lambda *_a, **_kw: False,
             restore_pitch_quick=lambda *_a, **_kw: None,
