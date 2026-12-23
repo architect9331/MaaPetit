@@ -19,6 +19,7 @@ import { NumberInput } from '../FormControls';
 import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
 import { HandbookLink, HandbookSection } from '../handbook/HandbookUI';
 import { SelectDropdown } from '../ui/SelectDropdown';
+import { CraftButton } from './CraftButton';
 import { livingWaySummary } from './livingCardInfo';
 import { WishShops } from './WishShops';
 
@@ -102,6 +103,7 @@ export function Wishlist({ catalog, browseLabel, owned, onOpen, onSearchAggregat
             options={(['craft', 'glenn'] as const).map((value) => ({ value, label: titles[value] }))}
           />
         )}
+        {section === 'craft' && <CraftButton item={item} name={name} />}
         {section === 'glenn' && onSearchAggregator && <ShopSearchButton name={item.name} onSearch={onSearchAggregator} />}
         <div className="inline-flex items-center gap-1">
           <button type="button" className={STEP_CLASS} disabled={count <= 1} onClick={() => set(count - 1)}
@@ -152,7 +154,7 @@ export function Wishlist({ catalog, browseLabel, owned, onOpen, onSearchAggregat
         </HandbookSection>
       ))}
       {materials.length > 0 && (
-        <HandbookSection title={`${t('handbook.living.wishMaterials')} · ${materials.length}`}>
+        <HandbookSection title={t('handbook.living.wishMaterials')}>
           <div className="flex flex-wrap gap-2" data-wish-materials>
             {materials.map(({ name, count }) => (
               <HandbookLink key={name} icon={name}>{livingMaterialName(name, language)} ×{count}</HandbookLink>

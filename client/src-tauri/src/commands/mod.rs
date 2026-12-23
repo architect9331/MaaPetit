@@ -28,6 +28,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::get_account_state,
         core_bridge::read_album_sync,
         core_bridge::read_bag_scan,
+        core_bridge::read_craft_queue,
         core_bridge::living_icons_status,
         core_bridge::download_living_icons,
         core_bridge::stop_living_icons,

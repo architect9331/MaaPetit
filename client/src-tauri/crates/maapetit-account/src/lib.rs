@@ -17,7 +17,9 @@ mod sessions;
 mod stats_query;
 mod wishlist;
 
-pub use account_state::{ScanReportError, get_account_state, read_album_sync, read_bag_scan};
+pub use account_state::{
+    ScanReportError, get_account_state, read_album_sync, read_bag_scan, read_craft_queue,
+};
 pub use backpack_counts::{get_backpack, save_backpack_scan};
 pub use bot_stats::{resolve_bot_stats_account, BotStatsAccount};
 pub use cuisine::{get_cuisine_record, update_cuisine_record};

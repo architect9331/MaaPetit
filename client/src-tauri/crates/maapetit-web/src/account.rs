@@ -110,6 +110,7 @@ pub(super) struct BackpackScanPayload {
     #[serde(rename = "accountKey")]
     account_key: String,
     sections: serde_json::Map<String, serde_json::Value>,
+    ingredients: Option<serde_json::Value>,
 }
 
 pub(super) async fn save_backpack_scan(
@@ -124,6 +125,7 @@ pub(super) async fn save_backpack_scan(
         },
         payload.account_key,
         payload.sections,
+        payload.ingredients,
     )
     .await
     .map(Json)
@@ -312,6 +314,15 @@ pub(super) async fn read_album_sync(Query(query): Query<ScanReportQuery>) -> Sca
 
 pub(super) async fn read_bag_scan(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
     maapetit_account::read_bag_scan(query.session)
+        .await
+        .map(Json)
+        .map_err(scan_report_error)
+}
+
+pub(super) async fn read_craft_queue(
+    Query(query): Query<ScanReportQuery>,
+) -> ScanReportResponse {
+    maapetit_account::read_craft_queue(query.session)
         .await
         .map(Json)
         .map_err(scan_report_error)

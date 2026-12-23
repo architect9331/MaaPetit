@@ -74,7 +74,8 @@ export interface LivingPageProps {
 export interface LivingTab {
   id: string;
   label: string;
-  content: ReactNode;
+  /** `onOpen` 打开一件物品的详情 */
+  content: (onOpen: (id: string) => void) => ReactNode;
 }
 
 const BROWSE = 'browse';
@@ -163,7 +164,7 @@ export function LivingHandbook({
           onSearchAggregator={onSearchAggregator}
         />
       ) : (
-        extraTabs.find(({ id }) => id === tab)?.content ?? (
+        extraTabs.find(({ id }) => id === tab)?.content(setItemId) ?? (
           <LivingBrowser
             catalog={catalog}
             owned={owned}
