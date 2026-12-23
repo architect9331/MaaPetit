@@ -3052,7 +3052,7 @@ html[data-system-backdrop="blur"] {
 }
 
 .dish-scale {
-  width: clamp(8rem, 32cqi - 10rem, 24rem);
+  width: 100%;
+  min-width: clamp(12rem, 36cqi - 5rem, 36rem);
   padding-inline: 8px;
-  flex-shrink: 0;
 }

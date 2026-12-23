@@ -1,6 +1,6 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronRight, LockKeyhole, RotateCcw } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, LockKeyhole, RotateCcw } from 'lucide-react';
 import { useCuisineScan } from '@/services/cuisineScanService';
 import { dishRows, editDishLevels, type DishLevel, type planDishes } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
@@ -30,6 +30,8 @@ function Distribution({ levels, control, max }: {
   levels: DishLevel[]; control: PolicyControl; max: number;
 }) {
   const threshold = control.mode === 'ratio' ? control.value : undefined;
+  const split = useId();
+  const partial = levels.filter(level => level.sell > 0 && level.sell < level.owned);
   const x = (ratio: number) => fraction(ratio, max) * 100 + '%';
   return (
     <div className="dish-scale">
@@ -40,10 +42,20 @@ function Distribution({ levels, control, max }: {
             <line x1={x(threshold)} x2={x(threshold)} y1="-10" y2="34"
               className="stroke-text-muted" strokeDasharray="2 3" />
           )}
-          {levels.map(level => (
-            <circle key={level.price} cx={x(level.ratio)} cy="12" r={Math.min(5, 2 + Math.log2(level.owned) / 2)}
-              className={threshold === undefined ? 'fill-accent' :
-                level.ratio < threshold ? 'fill-warning' : 'fill-success'} />
+          {partial.length > 0 && (
+            <defs>
+              <linearGradient id={split}>
+                <stop offset="50%" stopColor="var(--color-warning)" />
+                <stop offset="50%" stopColor="var(--color-success)" />
+              </linearGradient>
+            </defs>
+          )}
+          {levels.map(({ price, ratio, owned, sell }) => (sell === 0 || sell === owned) && (
+            <circle key={price} cx={x(ratio)} cy="12" r={Math.min(5, 2 + Math.log2(owned) / 2)}
+              className={sell ? 'fill-warning' : 'fill-success'} />
+          ))}
+          {partial.map(({ price, ratio }) => (
+            <circle key={price} cx={x(ratio)} cy="12" r="5" fill={`url(#${split})`} className="stroke-bg-secondary" />
           ))}
         </svg>
         {threshold !== undefined && threshold <= max && !control.disabled && <Cutoff control={control} max={max} />}
@@ -119,19 +131,21 @@ export function DishTable({ plan, baseline, control, protection }: {
   return (
     <div className="overflow-x-auto @min-[62rem]:overflow-visible rounded-lg bg-bg-elevated/35">
       <table className="mp-table mp-table-compact whitespace-nowrap tabular-nums">
-        <thead className="@min-[62rem]:sticky top-[var(--mp-page-inset,0px)] z-10 bg-bg-secondary"><tr>
+        <thead className="@min-[62rem]:sticky top-[var(--mp-page-inset,0px)] z-10 bg-[var(--color-bg-secondary)]"><tr>
           {columns.map(key => (
             <th key={key} className={key === 'name' ? '' : 'r'}
               aria-sort={key === column ? ascending ? 'ascending' : 'descending' : undefined}>
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-1">
                 {key === 'ratio' && <RatioScale control={control} max={max}
                   stamina={plan.stamina - baseline.stamina} coins={plan.coins - baseline.coins} />}
-                <button type="button" className={'inline-flex grow items-center gap-1 hover:text-text-primary ' +
-                  (key === 'name' ? '' : 'justify-end')}
+                <button type="button" className={'inline-flex items-center gap-1 hover:text-text-primary ' +
+                  (key === 'ratio' ? 'size-6 shrink-0 justify-center' : key === 'name' ? 'grow' : 'grow justify-end')}
+                  aria-label={key === 'ratio' ? t('dishShop.lowest') : undefined}
                   data-mp-tooltip={key === 'ratio' ? t('dishShop.lowest') : undefined}
                   onClick={() => setSort({ column: key, ascending: key === column ? !ascending : key === 'name' })}>
                   {key === column && (ascending ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
-                  {t('dishShop.' + key)}{key === 'sale' && ' / ' + t('dishShop.owned')}
+                  {key === 'ratio' ? key !== column && <ArrowUpDown size={14} /> : t('dishShop.' + key)}
+                  {key === 'sale' && ' / ' + t('dishShop.owned')}
                 </button>
               </div>
             </th>
@@ -172,9 +186,8 @@ export function DishTable({ plan, baseline, control, protection }: {
                   <td className="r">{dish.stamina}</td>
                   <td className="r">{range(first.price, last.price)}</td>
                   <td className="r">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="pr-7" data-mp-tooltip={t('dishShop.ratio') + '  ' + range(last.ratio, first.ratio, threshold ?? 0)}>
                       <Distribution levels={levels} control={control} max={max} />
-                      {range(last.ratio, first.ratio, threshold ?? 0)}
                     </div>
                   </td>
                   <td className="r"><Quantity {...{ levels, name, disabled, lock }} /></td>
@@ -193,7 +206,7 @@ export function DishTable({ plan, baseline, control, protection }: {
                         </div>
                       </td>
                       <td className="r">{level.price}</td>
-                      <td className="r">{range(level.ratio, level.ratio, threshold ?? 0)}</td>
+                      <td className="r"><span className="pr-7">{range(level.ratio, level.ratio, threshold ?? 0)}</span></td>
                       <td className="r"><Quantity levels={[level]} {...{ name, disabled, lock }} /></td>
                       <td className="r">{level.sell ? (level.sell * level.price).toLocaleString() : '—'}</td>
                     </tr>

@@ -1,6 +1,9 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { autoUpdate, computePosition, offset, shift } from '@floating-ui/dom';
+import { createPortal } from 'react-dom';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronsLeftRight, Coins, Zap } from 'lucide-react';
+import { tooltipSurface } from '@/utils/textTooltip';
 import type { Policy } from '@/utils/dishPlan';
 
 export interface PolicyControl extends Policy {
@@ -146,6 +149,33 @@ export function Cutoff({ control, max }: { control: PolicyControl; max: number }
   );
 }
 
+function SaleDelta({ stamina, coins }: { stamina: number; coins: number }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const marker = anchor.current!;
+    const bubble = tip.current!;
+    return autoUpdate(marker, bubble, () => {
+      void computePosition(marker, bubble, {
+        placement: 'top', strategy: 'fixed', middleware: [offset(8), shift({ padding: 4, crossAxis: true })],
+      }).then(({ x, y }) => {
+        bubble.style.left = x + 'px';
+        bubble.style.top = y + 'px';
+      });
+    }, { animationFrame: true });
+  }, []);
+  const delta = (n: number) => n.toLocaleString(undefined, { signDisplay: 'exceptZero' });
+  return (
+    <span ref={anchor} className="absolute left-1/2 top-0">
+      {createPortal(
+        <span ref={tip} aria-hidden className={tooltipSurface + ' fixed pointer-events-none flex w-max items-center gap-1.5 tabular-nums'}>
+          <Zap size={14} className="text-success" />{delta(stamina)}
+          <Coins size={14} className="ml-1 text-warning" />{delta(coins)}
+        </span>, document.body)}
+    </span>
+  );
+}
+
 export function RatioScale({ control, max, stamina, coins }: {
   control: PolicyControl; max: number; stamina: number; coins: number;
 }) {
@@ -155,8 +185,7 @@ export function RatioScale({ control, max, stamina, coins }: {
   const x = (n: number) => fraction(n, max) * 100;
   const cutoff = enabled ? Math.min(100, x(control.value)) : undefined;
   const ticks = [0, 1, 2, 5, 10, 20, 50].filter(tick => tick <= max &&
-    (cutoff === undefined || Math.abs(x(tick) - cutoff) > 21));
-  const delta = (n: number) => n.toLocaleString(undefined, { signDisplay: 'exceptZero' });
+    (cutoff === undefined || Math.abs(x(tick) - cutoff) > 13));
   return (
     <div className={'dish-scale relative flex h-7 items-center select-none focus:not-focus-visible:outline-none ' +
       (enabled && !control.disabled ? 'cursor-ew-resize touch-none' : '')}
@@ -178,10 +207,7 @@ export function RatioScale({ control, max, stamina, coins }: {
               {control.value > max ? '›' : Number(control.value.toFixed(3))}
             </span>
             <span className="absolute top-full border-x-4 border-t-4 border-x-transparent border-t-accent" />
-            {drag.active && <span className="absolute top-9 flex items-center gap-1.5 rounded-lg bg-bg-elevated px-3 py-2 text-text-primary shadow-lg">
-              <Zap size={14} className="text-success" />{delta(stamina)}
-              <Coins size={14} className="ml-1 text-warning" />{delta(coins)}
-            </span>}
+            {drag.active && <SaleDelta stamina={stamina} coins={coins} />}
           </span>
         )}
       </div>
