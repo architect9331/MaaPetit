@@ -98,6 +98,9 @@ export interface MaaCallbackEvent {
 
 /** 回调消息详情（通用字段） */
 export interface MaaCallbackDetails {
+  request?: string;
+  current?: number;
+  completed?: number;
   screencap_method?: string;
   screencap_fallback?: boolean;
   error?: string;

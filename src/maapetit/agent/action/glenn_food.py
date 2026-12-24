@@ -11,6 +11,7 @@ from typing import Any
 from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.client_events import emit_task_progress
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.frame_stream import frame_stream
@@ -75,11 +76,11 @@ def selection(
     return targets
 
 
-def report(params: dict[str, Any], **details: object) -> None:
-    path = data_directory(app_root()) / "config" / "glenn-food-progress.json"
-    # Progress only lives for this request. Publish atomically without waiting
-    # for disk durability on every slot. The final inventory still uses fsync.
-    write_json(path, {"request": params.get("request"), **details}, sync=False)
+def report_error(params: dict[str, Any], message: str) -> None:
+    # The task callback can arrive before stdout drains. Persist the failure
+    # before returning, so the client can always retrieve its explanation.
+    path = data_directory(app_root()) / "config" / "glenn-food-error.json"
+    write_json(path, {"request": params.get("request"), "error": message}, sync=False)
 
 
 def _strip_uid(rt: ShopView, frame: Frame) -> str | None:
@@ -174,7 +175,7 @@ def _scan(
     for index, slot, upcoming in grid(rt, cursor, targets if selecting else None):
         if cursor:
             cursor.upcoming = upcoming
-        report(params, slot=index + 1, checked=len(dishes))
+        emit_task_progress(params.get("request"), index + 1, len(dishes))
         for attempt in range(2):
             try:
                 operation = cursor if cursor is not None else Selection(rt.worker, *targets[index], upcoming)
@@ -220,5 +221,5 @@ def register(prepared: OCRWorker | None) -> None:
                 runtime.check_stopped()
                 message = f"料理扫描已中止，{error}。请检查待售列表。"
                 runtime.log(message, kind="failure")
-                report(params, error=message)
+                report_error(params, message)
                 return False

@@ -194,6 +194,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
     done: 'cookingWorkbench.exploreDone',
   } : SCANS[kind];
   const active = new AbortController();
+  let unsubscribe: (() => void) | undefined;
   let startedRecordTask = false;
   let reloaded = false;
   useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: exploring ? 'explore' : kind });
@@ -219,16 +220,24 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       }
     }
     let completed = false;
-    async function readProgress() {
-      const { readTextFile } = await import('@tauri-apps/plugin-fs');
-      const path = joinPath(await getConfigDir(), 'glenn-food-progress.json');
-      const raw = await readTextFile(path).catch(() => '');
-      if (!raw) return;
-      const state = JSON.parse(raw);
-      if (state?.request === params.request) return state;
+    if (shop) {
+      const { maaService } = await import('@/services/maaService');
+      unsubscribe = await maaService.onCallback((message, data, instanceId) => {
+        if (message !== 'MaaPetit.Task.Progress' || instanceId !== INSTANCE_ID ||
+            data.request !== params.request || !data.current || data.completed === undefined ||
+            completed || active.signal.aborted || useCuisineScan.getState().active !== active) return;
+        const counts = i18n.t('dishShop.progress', { slot: data.current, checked: data.completed });
+        useCuisineScan.setState({ message: i18n.t(scan.running) + ' ' + counts });
+      }).catch(() => undefined);
     }
-    // Progress is optional, including while the agent is replacing the file.
-    const progress = () => readProgress().catch(() => undefined);
+    async function failureDetail() {
+      const { readTextFile } = await import('@tauri-apps/plugin-fs');
+      const path = joinPath(await getConfigDir(), 'glenn-food-error.json');
+      const raw = await readTextFile(path).catch(() => '');
+      if (!raw) return '';
+      const state = JSON.parse(raw);
+      return state?.request === params.request ? state.error : '';
+    }
     const { runWorkbenchTask } = await import('./workbenchTask');
     startedRecordTask = !shop;
     await runWorkbenchTask({
@@ -240,16 +249,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       inference: shop ? 'cpu' : undefined,
       params,
       signal: active.signal,
-      pollIntervalMs: 1000,
-      poll: shop ? async () => {
-        if (completed) return;
-        const state = await progress();
-        if (state?.slot && !completed && useCuisineScan.getState().active === active) {
-          const counts = i18n.t('dishShop.progress', { slot: state.slot, checked: state.checked });
-          useCuisineScan.setState({ message: i18n.t(scan.running) + ' ' + counts });
-        }
-      } : undefined,
-      failureDetail: shop ? async () => (await progress())?.error ?? '' : undefined,
+      failureDetail: shop ? () => failureDetail().catch(() => '') : undefined,
       onSuccess: async () => {
         completed = true;
         if (kind === 'foodScan') {
@@ -276,6 +276,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
     useCuisineScan.setState({ message });
     notifyToast('error', message);
   } finally {
+    unsubscribe?.();
     document.removeEventListener('mxu-stop-tasks', stopCuisineScan);
     useCuisineScan.setState({ active: null, kind: null, stopping: false });
     // 停止或出错时，智能体已经写进记录的（比如探索成功的菜）也要显示出来；看的账号不变

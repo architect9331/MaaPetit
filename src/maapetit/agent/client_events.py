@@ -67,6 +67,12 @@ class FishingCatchWatch:
         _write_event_line("__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(data))
 
 
+def emit_task_progress(request: object, current: int, completed: int) -> None:
+    if isinstance(request, str) and request:
+        data = {"request": request, "current": current, "completed": completed}
+        _write_event_line("__MAAPETIT_PROGRESS_V1__" + json.dumps(data))
+
+
 def emit_fertilizer_start(started_at: int, bags: int, minutes: int) -> None:
     data = {
         "kind": "fertilizer.started", "id": uuid4().hex, "startedAt": started_at,

@@ -4,6 +4,7 @@ const host = vi.hoisted(() => ({
   sync: null as null | (() => Promise<boolean>),
   windows: false,
   read: vi.fn(),
+  listen: vi.fn(),
   run: vi.fn(),
   load: vi.fn(async () => {}),
 }));
@@ -13,7 +14,7 @@ vi.stubGlobal('document', new EventTarget());
 
 // Any desktop system: Linux and macOS clients scan and cook too.
 vi.mock('@/utils/paths', () => ({
-  isTauri: () => true, isWindowsOS: () => host.windows, getConfigDir: () => 'config', joinPath: (...s: string[]) => s.join('/'),
+  isTauri: () => true, isWindowsOS: () => host.windows, getConfigDir: () => 'config', getDebugDir: () => 'debug', joinPath: (...s: string[]) => s.join('/'),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: host.read }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -30,6 +31,7 @@ vi.mock('@/stores/cuisineRecordStore', async () => {
 
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 import i18n from '@/i18n';
+vi.mock('@/services/maaService', () => ({ maaService: { onCallback: host.listen } }));
 import { restoreDishPlan, scanDishes, startAutoCook, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 
 type RunOptions = { signal: AbortSignal; onSuccess: () => Promise<void>; onError: (message: string, aborted: boolean) => void };
@@ -38,6 +40,7 @@ beforeEach(() => {
   useCuisineScan.setState(useCuisineScan.getInitialState());
   host.windows = false;
   host.read.mockReset();
+  host.listen.mockReset().mockResolvedValue(() => {});
   host.sync = null;
   host.run.mockReset();
   host.load.mockClear();
@@ -88,6 +91,31 @@ describe('cuisine scans from the workbench', () => {
     expect(useCuisineScan.getState().foodElapsedMs).toBeNull();
     expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ inference: 'cpu' }));
     expect(useCuisineScan.getState().draft).toEqual({ ...submitted, miracle: true, edits: new Map() });
+  });
+
+  it('routes live counts only to the running shop request and releases the listener', async () => {
+    host.windows = true;
+    const dispose = vi.fn();
+    host.listen.mockResolvedValue(dispose);
+    host.run.mockImplementation(async ({ instanceId, params, onError }) => {
+      const notify = host.listen.mock.calls[0][0];
+      const tick = (id: string, request: string) =>
+        notify('MaaPetit.Task.Progress', { request, current: 37, completed: 21 }, id);
+      const message = () => useCuisineScan.getState().message;
+      const initial = message();
+      tick(instanceId, 'old');
+      tick('other', params.request);
+      expect(message()).toBe(initial);
+      tick(instanceId, params.request);
+      expect(message()).toContain('37');
+      expect(message()).toContain('21');
+      expect(host.read).not.toHaveBeenCalled();
+      onError('', true);
+      tick(instanceId, params.request);
+      expect(message()).toBe('');
+    });
+    await scanDishes();
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it('keeps the plan after an aborted rescan and ignores incomplete progress', async () => {

@@ -307,7 +307,6 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
         patch.object(action, "read_json", return_value=[{"name": "料理", "id": "料理"}]),
         patch.object(action, "filter_food"),
         patch.object(action, "ocr_worker", return_value=nullcontext((Mock(), Mock()))),
-        patch.object(action, "report"),
         patch.object(action, "grid", return_value=[(0, Mock(), None)]),
         patch.object(action, "inspect", side_effect=Unreadable("滚动失败")) as inspect,
         patch.object(action, "write_json") as write_scan,
@@ -689,7 +688,6 @@ def test_exhausted_page_retry_does_not_publish_incomplete_inventory():
     view = ShopView(Mock(), Mock())
     with (
         patch.object(action, "filter_food"),
-        patch.object(action, "report"),
         patch.object(action, "grid", return_value=[(0, Mock(), None), (1, Mock(), None)]),
         patch.object(action, "inspect", side_effect=Unreadable("逐份列表未能确认翻页")) as inspect,
         patch.object(action, "picker_open", return_value=False),
