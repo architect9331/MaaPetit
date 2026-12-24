@@ -91,6 +91,7 @@ fn build_linux_controller_config(
     LinuxControllerConfig {
         screencap_method,
         input_method,
+        weston_socket_path: None,
         wlr_socket_path: wlr_socket_path.map(str::to_owned),
         pw_socket_fd,
         pw_node_id,
