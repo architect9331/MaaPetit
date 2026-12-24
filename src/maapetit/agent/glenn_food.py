@@ -321,7 +321,8 @@ def scan_prices(
             else:
                 rt.after_input()
                 require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
-            frame = next_picker_page(rt, bounds, remaining - 14, read_only=not keep)
+            # The next iteration reads this frame after the previous binding was deleted.
+            frame = next_picker_page(rt, bounds, remaining - 14, read_only=not keep)  # noqa: F841
         prices = [price for page in pages for price in page.result()]
     return verified_prices(prices, count, total)
 
