@@ -242,12 +242,14 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]], frame: Frame) -> 
             # Moving to the next cell before Unity sees button-up drags the list.
             # Advance on the checkmark itself, not a fixed click/settling delay.
             require(safe_click(rt, cell.x, cell.y - 49, post_delay=0), "调整勾选失败")
+            del frame
             changed = wait_frame(rt, lambda img, cell=cell, wanted=wanted: checked(img, cell) == wanted, 0.18)
             if changed is None:
                 frame = rt.capture()
                 break
-            require(picker_open(changed), "逐份选择已关闭")
             frame = changed
+            del changed
+            require(picker_open(frame), "逐份选择已关闭")
         if all(checked(frame, c) == wanted for c, wanted in cells):
             return
     raise Unreadable("个别份数未按方案勾选")
@@ -463,6 +465,7 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
         rows = grid_rows(frame)
         if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(before, frame):
             return frame, True
+        del frame
     raise Unreadable("未能确认背包滚动")
 
 
