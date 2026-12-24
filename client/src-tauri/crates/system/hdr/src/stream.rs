@@ -239,6 +239,8 @@ impl Subscription {
 }
 
 struct SharedImage {
+    #[cfg(feature = "profile-frames")]
+    recording: Option<super::recording::Recording>,
     header: View,
     view: View,
     size: StreamSize,
@@ -269,6 +271,8 @@ impl SharedImage {
         let pixels = own(unsafe { OpenFileMappingW(FILE_MAP_WRITE.0, false, &images)? });
         let view = View::map(&pixels, SLOTS * bytes)?;
         Ok(Self {
+            #[cfg(feature = "profile-frames")]
+            recording: super::recording::Recording::start(id, size.target),
             header,
             view,
             size,
@@ -296,7 +300,13 @@ impl SharedImage {
             std::slice::from_raw_parts_mut(data, self.bytes)
         };
         let stamp = match read(self.size, after, pixels) {
-            Reply::Frame(t) if t > after => t,
+            Reply::Frame(t) if t > after => {
+                #[cfg(feature = "profile-frames")]
+                if let Some(recorder) = &mut self.recording {
+                    recorder.submit(t, pixels);
+                }
+                t
+            }
             Reply::Quiet => 0,
             _ => -1,
         };

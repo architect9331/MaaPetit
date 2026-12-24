@@ -16,6 +16,8 @@ mod ffi;
 #[cfg(target_os = "macos")]
 pub mod macos_capture;
 mod managed;
+#[cfg(all(windows, feature = "profile-frames"))]
+mod recording;
 #[cfg(windows)]
 mod shader;
 #[cfg(windows)]

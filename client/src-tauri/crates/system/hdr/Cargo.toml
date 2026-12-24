@@ -11,6 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+jpeg-encoder = { version = "0.6", default-features = false, features = ["std", "simd"], optional = true }
 libloading = "=0.8.9"
 windows = { workspace = true, features = [
     "Foundation",
@@ -34,3 +35,6 @@ windows = { workspace = true, features = [
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[features]
+profile-frames = ["dep:jpeg-encoder", "windows/Win32_System_Performance"]
