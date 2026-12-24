@@ -406,6 +406,8 @@ export default {
       opened: "開封済み",
       mark: "開封済みにする",
       unopenedOnly: "宝箱が未開封",
+      card: "アイデアカード：{{name}}",
+      noCard: "アイデアカードなし",
     },
     "collectIconHint": "アイコンが明るいと「{{state}}」、灰色だとまだです。アイコンをクリックで切り替えます。",
     "visitedCount": "訪問済み {{count}}/{{total}}",

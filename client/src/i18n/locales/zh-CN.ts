@@ -406,6 +406,8 @@ export default {
       opened: "开过箱",
       mark: "标记开过箱",
       unopenedOnly: "没开过箱的",
+      card: "创想卡：{{name}}",
+      noCard: "无创想卡",
     },
     "collectIconHint": "图标亮着表示{{state}}，灰色表示还没有，点图标切换。",
     "visitedCount": "去过 {{count}}/{{total}}",

@@ -282,6 +282,8 @@ export default {
       opened: "Đã mở rương",
       mark: "Đánh dấu đã mở",
       unopenedOnly: "Chưa mở rương",
+      card: "Thẻ ý tưởng: {{name}}",
+      noCard: "Không có thẻ ý tưởng",
     },
     "collectIconHint": "Biểu tượng sáng: {{state}}; màu xám: chưa. Bấm biểu tượng để đổi.",
     "visitedCount": "Đã ghé {{count}}/{{total}}",
