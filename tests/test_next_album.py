@@ -302,17 +302,6 @@ def test_reads_every_kind_of_list_on_every_screen(report, view):
     }
 
 
-def test_missing_names_are_read_only_where_the_list_shows_them(report):
-    game = Album({"fish": items(12, {3}), "clothing-hair": items(23, {1, 2, 20}, 50),
-                  "clothing-brows": items(8, set(), 90)})
-    assert scan(game, game.tabs, missing_names=True) is True
-    results = report()["results"]
-    assert "missing" not in results["fish"]
-    assert results["clothing-hair"]["names"] == collected(game, "clothing-hair")
-    assert results["clothing-hair"]["missing"] == [name for name, owned in game.tabs["clothing-hair"] if not owned]
-    assert results["clothing-brows"] == {"count": 0, "names": [], "missing": [word(90 + i) for i in range(8)]}
-
-
 def test_the_tab_bar_is_dragged_to_a_tab_beyond_its_edge(report):
     game = Album({"clothing-tools": items(8, {5}), "clothing-one-pieces": items(9, {0}, 20)})
     assert scan(game, ["clothing-tools"]) is True
@@ -374,7 +363,7 @@ def test_a_title_is_read_until_its_count_is_clear(report, readings, count):
 
 def test_pictures_of_collected_furniture_and_clothing_are_kept(report, tmp_path):
     game = Album({"furniture-decor": items(23, {0, 7, 20}), "fish": items(9, {2}, 40)})
-    assert scan(game, game.tabs, missing_names=True) is True
+    assert scan(game, game.tabs) is True
     assert [path.name for path in (tmp_path / "pictures").iterdir()] == ["furniture-decor.npz"]
     path = tmp_path / "pictures" / "furniture-decor.npz"
     kept = load_pictures(path)
@@ -511,32 +500,24 @@ def test_more_collected_items_than_the_title_says_are_not_reported(report):
 def test_a_living_tab_whose_count_stays_unclear_is_left_alone_too(report):
     game = Album({"furniture-other": items(7, {0, 1}), "furniture-plants": items(7, {4}, 30)})
     game.extra["furniture-other"] = ["0/7"]
-    assert scan(game, game.tabs, missing_names=True) is True
+    assert scan(game, game.tabs) is True
     assert set(report()["results"]) == {"furniture-plants"}
     assert any("没有同步，本地进度不变" in line for line in report()["lines"][-2:])
-
-
-def test_items_not_seen_leave_out_the_missing_names(report):
-    game = Album({"furniture-other": items(7, {0, 1})})
-    game.counts["furniture-other"] = (2, 9)
-    assert scan(game, game.tabs, missing_names=True) is True
-    assert report()["results"]["furniture-other"] == {"count": 2, "names": [word(0), word(1)]}
 
 
 @pytest.mark.parametrize("view", [(1920, 1080), (2560, 1600), (3440, 1440)])
 @pytest.mark.parametrize("count", [13, 25, 32])
 def test_the_last_row_under_the_foot_of_the_page_is_read(report, view, count):
     game = Album({"furniture-living": items(count, {0, count - 1})}, view=view)
-    assert scan(game, game.tabs, missing_names=True) is True
+    assert scan(game, game.tabs) is True
     result = report()["results"]["furniture-living"]
     assert result["names"] == collected(game, "furniture-living")
-    assert len(result["missing"]) == count - 2
 
 
 def test_a_last_row_that_never_shows_is_reported_as_not_seen(report):
     game = Album({"furniture-living": items(25, {0, 24}), "furniture-other": items(7, {4}, 30)})
     game.springs = False
-    assert scan(game, game.tabs, missing_names=True) is True
+    assert scan(game, game.tabs) is True
     assert report()["results"]["furniture-living"] == {"count": 2, "names": [word(0)]}
     assert report()["results"]["furniture-other"]["names"] == [word(34)]
     assert any("列表里数到 24 件，标题写着 25 件" in line for line in report()["lines"])
@@ -582,7 +563,7 @@ def test_parameters_are_brought_into_range():
     plan = AlbumPlan.parse({"session": SESSION, "tabs": ["land", "furniture-decor", "x"], "speed": 9,
                             "known_counts": {"land": {"owned": 3, "total": 9}, "fish": {"owned": 9, "total": 3},
                                              "star": {"owned": True, "total": 3}, "crop": 4}})
-    assert plan.speed == 3 and not plan.missing_names and plan.known == {"land": (3, 9)}
+    assert plan.speed == 3 and plan.known == {"land": (3, 9)}
     assert [(section.key, [tab.key for tab in tabs]) for section, tabs in plan.sections()] == [
         ("creature", ["land"]), ("furniture", ["furniture-decor"])]
     assert AlbumPlan.parse({"session": SESSION, "tabs": list(ALL_TABS), "speed": "fast"}).speed == 1

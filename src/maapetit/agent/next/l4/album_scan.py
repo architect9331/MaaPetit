@@ -53,7 +53,6 @@ class AlbumPlan:
     session: str
     tabs: frozenset[str]
     speed: int = 1  # 0 slowest to 3 fastest
-    missing_names: bool = False  # also name what is not collected, where the list shows it (家具, 服饰)
     # Collected and total per tab in the client: a tab whose title says the same is not read.
     known: Mapping[str, tuple[int, int]] = field(default_factory=dict)
 
@@ -73,8 +72,7 @@ class AlbumPlan:
             owned, total = (value.get("owned"), value.get("total")) if isinstance(value, dict) else (None, None)
             if type(owned) is int and type(total) is int and 0 <= owned <= total and total > 0:
                 known[tab] = owned, total
-        return cls(session, chosen, max(0, min(3, speed)) if type(speed) is int else 1,
-                   params.get("missing_names") is True, known)
+        return cls(session, chosen, max(0, min(3, speed)) if type(speed) is int else 1, known)
 
     def sections(self) -> list[tuple[AlbumSection, list[AlbumTab]]]:
         picked = ((section, [tab for tab in section.tabs if tab.key in self.tabs]) for section in ALBUM_SECTIONS)
@@ -102,10 +100,7 @@ class AlbumReport(ScanReport):
         return {"results": self._results, "skipped": self._skipped}
 
     def read(self, tab: AlbumTab, reading: AlbumReading, text: str) -> None:
-        result: dict[str, Any] = {"count": reading.count, "names": reading.names}
-        if reading.missing is not None and reading.whole:
-            result["missing"] = reading.missing
-        self._results[tab.key] = result
+        self._results[tab.key] = {"count": reading.count, "names": reading.names}
         self.publish(text, required=True)
 
     def skip(self, tab: AlbumTab, count: int, text: str) -> None:
@@ -136,7 +131,6 @@ def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, section
     """Read one tab into the report. False when its count stays unclear, or more names were read than
     it says: then nothing is reported, for a count taken for 0 would clear what the user has, and one
     too low would hide a miss."""
-    missing_names = plan.missing_names and not section.grouped
     title = macros.open_tab(tab)
     if plan.unchanged(tab, title) and (section.grouped or pictures_for(pictures_path(tab.key)) == title.collected):
         title = macros.read_title_again()  # nothing is skipped on one reading alone
@@ -153,11 +147,11 @@ def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, section
     else:
         report.note(f"{tab.title} · 标题里的收集数量认不清（{title.text}），跳过，本地进度不变")
         return False
-    if title.collected == 0 and not missing_names:
+    if title.collected == 0:
         report.read(tab, AlbumReading(0, title.total), f"{tab.title} · 当前未收集，已跳过滚动。")
         return True
     report.note(f"开始扫描 {tab.title} · 已收集 {title.collected}")
-    reading = macros.read_tab(plan.speed, report.note, missing_names=missing_names)
+    reading = macros.read_tab(plan.speed, report.note)
     if reading.overcounted:
         report.note(f"{tab.title} · 认出 {len(reading.names)} 件已收集，标题写着 {reading.count} 件，这一栏没有采用，请重新同步")
         return False

@@ -13,11 +13,10 @@ import {
 import {
   applyAlbumChoices,
   type AlbumReview,
-  cancelPendingAlbumOverwrite,
-  confirmPendingAlbumOverwrite,
+  confirmStale,
+  keepStale,
   presetAlbumSections,
   retryAlbum,
-  setAlbumOverwrite,
   startAlbum,
   stopAlbum,
   toggleAlbumSection,
@@ -41,19 +40,18 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
   const [open, setOpen] = useState(false);
   const [memoryError, setMemoryError] = useState(false);
   const saved = open ? correctionCount() : 0;
-  const overwriteConfirmRef = useRef<HTMLDivElement>(null);
+  const staleRef = useRef<HTMLDivElement>(null);
   const {
     busy,
     retrying,
     stopping,
     speed,
-    overwrite,
     sections,
     creatureTabs,
     skipUnchanged,
     lines,
     lastPlan,
-    pendingPlan,
+    pendingStale,
     review,
     saving,
   } = useAlbum();
@@ -66,38 +64,33 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
     furniture: t('album.sectionFurniture'),
     clothing: t('album.sectionClothing'),
   };
-  const living = sections.includes('furniture') || sections.includes('clothing');
 
   useEffect(() => {
     if (!open) setMemoryError(false);
   }, [open]);
 
   useEffect(() => {
-    if (open && pendingPlan) {
-      overwriteConfirmRef.current?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [open, pendingPlan]);
+    if (open && pendingStale) staleRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, pendingStale]);
 
-  const summaryPlan = pendingPlan ?? lastPlan;
-  const allUnmatched = summaryPlan ? summaryPlan.summaries.flatMap((s) => s.unmatched) : [];
-  const missingCount = summaryPlan ? summaryPlan.totalMissing : 0;
-  const summaryIsWarning = Boolean(
-    pendingPlan || (summaryPlan && summaryPlan.totalMatched === 0 && missingCount > 0),
-  );
-  const controlsLocked = busy || saving || !!pendingPlan;
+  const allUnmatched = lastPlan ? lastPlan.summaries.flatMap((s) => s.unmatched) : [];
+  const missingCount = lastPlan ? lastPlan.totalMissing : 0;
+  const summaryIsWarning = Boolean(lastPlan && lastPlan.totalMatched === 0 && missingCount > 0);
+  const staleNames = pendingStale ? pendingStale.stale.flatMap(({ names }) => names) : [];
+  const controlsLocked = busy || saving || !!pendingStale;
 
   const triggerLabel = busy
     ? retrying
       ? t('album.retrying')
       : t('album.running')
-    : pendingPlan
+    : pendingStale
       ? t('album.pendingTrigger')
       : t('album.trigger');
 
   return (
     <>
       <Button
-        variant={pendingPlan ? 'warning' : 'quiet'}
+        variant={pendingStale ? 'warning' : 'quiet'}
         data-testid="album-sync-trigger"
         className={clsx(busy && '!text-accent')}
         tooltip={t('album.tip')}
@@ -105,7 +98,7 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
         icon={
           busy ? (
             <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-          ) : pendingPlan ? (
+          ) : pendingStale ? (
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           ) : (
             <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
@@ -161,7 +154,7 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
                   type="button"
                   data-testid="album-sync-start"
                   className="mp-btn mp-btn-sm mp-btn-primary"
-                  disabled={!sections.length || !!pendingPlan || saving}
+                  disabled={!sections.length || !!pendingStale || saving}
                   onClick={() => void startAlbum()}
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -223,16 +216,13 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
                 <label className="flex items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
-                    checked={!overwrite && skipUnchanged}
-                    disabled={controlsLocked || overwrite}
+                    checked={skipUnchanged}
+                    disabled={controlsLocked}
                     onChange={(event) => useAlbum.setState({ skipUnchanged: event.target.checked })}
                   />
                   {t('album.skipUnchanged')}
                 </label>
                 <p className="text-text-muted leading-relaxed">{t('album.skipHint')}</p>
-                {overwrite && creatureTabs.length < CREATURE_TABS.length && (
-                  <p className="text-warning">{t('album.partialHint')}</p>
-                )}
               </div>
             )}
           </div>
@@ -260,23 +250,6 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
             </div>
           </div>
 
-          <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-1.5">
-            <label className="flex items-start gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={overwrite}
-                disabled={controlsLocked}
-                onChange={(event) => setAlbumOverwrite(event.target.checked)}
-                className="mt-0.5"
-              />
-              <span className="font-medium text-text-primary">{t('album.replace')}</span>
-            </label>
-            <p className="text-text-muted leading-relaxed pl-5">{t('album.warning')}</p>
-            {overwrite && living && (
-              <p className="text-text-muted leading-relaxed pl-5">{t('album.livingOverwriteHint')}</p>
-            )}
-          </div>
-
           {saved > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary">
               <span>{t('album.memoryCount', { count: saved })}</span>
@@ -296,42 +269,38 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
             </div>
           )}
 
-          {review && !busy && !pendingPlan && <AlbumReviewPanel review={review} />}
+          {review && !busy && !pendingStale && <AlbumReviewPanel review={review} />}
 
-          {pendingPlan && (
+          {pendingStale && (
             <div
-              ref={overwriteConfirmRef}
+              ref={staleRef}
               role="alert"
-              data-testid="album-overwrite-confirm"
+              data-testid="album-stale"
               className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2.5"
             >
               <div className="flex items-start gap-2 text-warning font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{t('album.confirm', { removed: pendingPlan.totalRemoved })}</span>
+                <span>{t('album.stale', { count: staleNames.length })}</span>
               </div>
+              <p className="max-h-32 overflow-y-auto break-words leading-relaxed" data-album-stale-names>{staleNames.join('、')}</p>
               <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  className="mp-btn mp-btn-sm"
-                  disabled={saving}
-                  onClick={cancelPendingAlbumOverwrite}
-                >
-                  {t('common.cancel')}
+                <button type="button" className="mp-btn mp-btn-sm" disabled={saving} onClick={keepStale}>
+                  {t('album.staleKeep')}
                 </button>
                 <button
                   type="button"
-                  data-testid="album-overwrite-confirm-btn"
+                  data-testid="album-stale-confirm"
                   className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
                   disabled={saving}
-                  onClick={() => void confirmPendingAlbumOverwrite()}
+                  onClick={() => void confirmStale()}
                 >
-                  {t('album.confirmOverwrite')}
+                  {t('album.staleUnmark')}
                 </button>
               </div>
             </div>
           )}
 
-          {summaryPlan && summaryPlan.summaries.length > 0 && (
+          {lastPlan && lastPlan.summaries.length > 0 && (
             <div
               data-testid="album-sync-summary"
               className="rounded-md border border-border bg-bg-canvas p-3 space-y-2"
@@ -342,10 +311,10 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                 )}
-                <span>{pendingPlan ? t('album.pendingSummaryTitle') : t('album.summaryTitle')}</span>
+                <span>{t('album.summaryTitle')}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {summaryPlan.summaries.map((item) => (
+                {lastPlan.summaries.map((item) => (
                   <span
                     key={item.tab}
                     className={clsx(
@@ -418,7 +387,7 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
         </button>
       </div>
       <p className="text-text-muted leading-relaxed">{t(review.report.status === 'failed' ? 'album.reviewFailedHint' : 'album.reviewHint')}</p>
-      {!review.overwrite && review.report.status === 'succeeded' && (
+      {review.report.status === 'succeeded' && (
         <label className="flex items-start gap-2 cursor-pointer select-none">
           <input type="checkbox" className="mt-0.5" checked={remember}
             onChange={(event) => setRemember(event.target.checked)} />

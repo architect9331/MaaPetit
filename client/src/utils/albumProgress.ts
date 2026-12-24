@@ -25,8 +25,8 @@ export const CLOTHING_TABS = [
 export type AlbumTab = CreatureTab | 'crop' | 'flower' | 'dishes'
   | (typeof FURNITURE_TABS)[number] | (typeof CLOTHING_TABS)[number];
 export type AlbumSectionKey = 'creature' | 'plant' | 'dishes' | LivingCatalogId;
-/** `missing`：明确没收集的物品名。只有家具、服饰有，而且要求过、整页都看全了才有 */
-export type AlbumResults = Partial<Record<AlbumTab, { count: number; names: string[]; missing?: string[] }>>;
+/** 每个页签读到的已收集物品，`count` 是标题里写的件数 */
+export type AlbumResults = Partial<Record<AlbumTab, { count: number; names: string[] }>>;
 
 export const ALBUM_SECTIONS: readonly { key: AlbumSectionKey; tabs: readonly AlbumTab[] }[] = [
   { key: 'creature', tabs: CREATURE_TABS },
@@ -82,20 +82,6 @@ export interface AlbumTabSummary {
   blankCount: number;
 }
 
-export class AlbumMismatchError extends Error {
-  readonly mismatches: AlbumTabSummary[];
-
-  constructor(mismatches: AlbumTabSummary[]) {
-    const first = mismatches[0];
-    super(i18n.t('album.mismatch', {
-      tab: i18n.t(`album.${first.tab}`),
-      found: first.matched,
-      expected: first.expected,
-    }));
-    this.mismatches = mismatches;
-  }
-}
-
 /** 菜品收集存在游戏当前账号的料理记录里，由料理记录 store 提供读写；值是菜谱 id 数组的 JSON */
 export interface DishProgressStorage {
   /** 同步前调用：对齐到游戏当前账号并读到最新的记录，返回这个账号；记录读不到时为 null */
@@ -113,8 +99,7 @@ export function setDishProgressStorage(storage: DishProgressStorage | null): voi
   dishStorage = storage;
 }
 
-/** 读一组收集进度的原始值（用于同步前后比对） */
-export function readAlbumProgress(key: string): string | null {
+function readAlbumProgress(key: string): string | null {
   if (key === DISH_PROGRESS_KEY) return dishStorage?.getItem(key) ?? null;
   return localStorage.getItem(key);
 }
@@ -124,32 +109,35 @@ export async function prepareDishProgress(): Promise<string | null> {
   return (await dishStorage?.prepare?.()) ?? null;
 }
 
+type AlbumGroup = 'creature' | 'crop' | 'flower' | 'cuisine' | LivingCatalogId;
+
 export interface AlbumStorageChange {
-  group: 'creature' | 'crop' | 'flower' | 'cuisine' | LivingCatalogId;
+  group: AlbumGroup;
   key: string;
   before: string | null;
   next: Id[];
   added: number;
-  removed: number;
 }
 
-export interface AlbumStorageSnapshot {
-  key: string;
-  before: string | null;
+/** 本机标着已收集，而游戏里那一类整个读全了、没有这些 */
+export interface AlbumStale {
+  group: AlbumGroup;
+  ids: Id[];
+  names: string[];
 }
 
 export interface AlbumSyncPlan {
+  /** 要补上的 */
   changes: AlbumStorageChange[];
-  groupSnapshots: AlbumStorageSnapshot[];
+  /** 该取消的，问过再取消（`unmarkStale`） */
+  stale: AlbumStale[];
   summaries: AlbumTabSummary[];
   completedTabs: AlbumTab[];
   totalMatched: number;
   totalAdded: number;
-  totalRemoved: number;
   totalUnmatched: number;
   totalShortfall: number;
   totalMissing: number;
-  overwrite: boolean;
   partial: boolean;
 }
 
@@ -165,7 +153,7 @@ const OCR_ALIASES = new Map<string, string>([
   ['三角簇眉', '三角眉'],
 ]);
 
-// Only character variants found in album names. Keep lookalike guesses out of overwrite mode.
+// Only character variants found in album names.
 const ALBUM_TRAD_TO_SIMP: Readonly<Record<string, string>> = {
   ...FISH_TRAD_TO_SIMP,
   叢: '丛', 絲: '丝', 兩: '两', 豐: '丰', 鄉: '乡', 亞: '亚', 優: '优', 偽: '伪',
@@ -189,7 +177,7 @@ const ALBUM_TRAD_TO_SIMP: Readonly<Record<string, string>> = {
   鮮: '鲜', 鳥: '鸟', 鵝: '鹅', 鶴: '鹤', 鷹: '鹰', 麥: '麦', 龜: '龟', 麵: '面',
   蔔: '卜', 穀: '谷', 捲: '卷', 醃: '腌', 鬆: '松', 蹟: '迹', 鯗: '鲞', 遊: '游',
   // 看起来几乎一样、经常认错的字：「向日葵」「假日」系列，「嘭嘭」系列；鬓只有一件
-  曰: '日', 膨: '嘭', 鬢: '鬓',
+  曰: '日', 膨: '嘭', 鬢: '鬓', 帯: '带',
   餘: '余', 薑: '姜', 乾: '干', 祕: '秘', 後: '后', 醜: '丑', 穫: '获',
 };
 
@@ -261,16 +249,11 @@ function suggestNames(
   return [...options.values()].sort((a, b) => a.rank - b.rank).slice(0, 6).map(({ label }) => label);
 }
 
-type ExactMatch = (raw: string) => Id | null | undefined;
-
 /**
- * Looks names up in a catalog. `exact` allows only character variants; `resolve` also takes known
- * misreadings and, with `allowFuzzy`, a unique name one edit away that is not in `excluded`.
+ * Looks names up in a catalog: as written, with character variants and known misreadings, and at last
+ * a unique name one edit away, which is `guessed`.
  */
-function nameLookup(tab: AlbumTab, entries: readonly [string, Id][], allowFuzzy: boolean): {
-  exact: ExactMatch;
-  resolve: (raw: string, excluded?: ReadonlySet<Id>) => Id | null | undefined;
-} {
+function nameLookup(tab: AlbumTab, entries: readonly [string, Id][]): (raw: string) => { id: Id; guessed: boolean } | null {
   const byNormalized = new Map<string, Id>();
   // A folded name shared by distinct IDs must not fall through to fuzzy matching.
   const byVariant = new Map<string, Id | null>();
@@ -284,33 +267,27 @@ function nameLookup(tab: AlbumTab, entries: readonly [string, Id][], allowFuzzy:
     byVariant.set(folded, previous === undefined || previous === id ? id : null);
     normalizedEntries.push([norm, id]);
   }
-  const exact: ExactMatch = (raw) => {
+  return (raw) => {
     const clean = normalizeName(raw);
-    return clean ? byNormalized.get(clean) ?? byVariant.get(foldVariants(clean)) : undefined;
-  };
-  const resolve = (raw: string, excluded?: ReadonlySet<Id>): Id | null | undefined => {
-    const clean = normalizeName(raw);
-    if (!clean) return undefined;
+    if (!clean) return null;
     const folded = foldVariants(clean);
     const alias = OCR_ALIASES.get(clean) ?? OCR_ALIASES.get(folded);
-    let matchedId =
+    const known =
       byNormalized.get(clean) ??
       (alias ? (byNormalized.get(alias) ?? byVariant.get(foldVariants(alias))) : undefined) ??
       byVariant.get(folded);
-    // Fishing lookalikes (e.g. 赤紅 → 赤魟) are only safe for incremental scans.
-    if (tab === 'fish' && allowFuzzy && matchedId === undefined) {
-      matchedId = findFishCreatureId(clean);
-    }
-    if (allowFuzzy && matchedId === undefined && [...clean].length >= 3) {
+    if (known !== undefined) return known === null ? null : { id: known, guessed: false };
+    let matchedId: Id | null | undefined;
+    // Fishing lookalikes (e.g. 赤紅 → 赤魟).
+    if (tab === 'fish') matchedId = findFishCreatureId(clean);
+    if (matchedId === undefined && [...clean].length >= 3) {
       // Allow short names only for one extra edge letter (z香鱼), not an interior edit.
       // Include longer competing names in the same uniqueness check before accepting it.
       const edge = /^(?:[a-zA-Z](\p{Script=Han}{2,})|(\p{Script=Han}{2,})[a-zA-Z])$/u.exec(folded);
-      const edgeId = edge ? byVariant.get(edge[1] ?? edge[2]) : undefined;
-      // 多出一个字母的短名字正好是「没收集」的那件时，不去猜是不是别的物品，留给用户核对
-      let fuzzyMatch = edgeId != null && excluded?.has(edgeId) ? null : edgeId;
+      let fuzzyMatch = edge ? byVariant.get(edge[1] ?? edge[2]) : undefined;
       for (const [candidate, candidateId] of fuzzyMatch === null ? [] : normalizedEntries) {
         if ([...candidate].length < 3 || candidateId === fuzzyMatch) continue;
-        if (excluded?.has(candidateId) || !isEditDistanceOne(folded, foldVariants(candidate))) continue;
+        if (!isEditDistanceOne(folded, foldVariants(candidate))) continue;
         if (fuzzyMatch !== undefined) {
           fuzzyMatch = null;
           break;
@@ -319,15 +296,14 @@ function nameLookup(tab: AlbumTab, entries: readonly [string, Id][], allowFuzzy:
       }
       matchedId = fuzzyMatch;
     }
-    return matchedId;
+    return matchedId == null ? null : { id: matchedId, guessed: true };
   };
-  return { exact, resolve };
 }
 
 interface ResolvedTab {
   ids: Id[];
-  /** 名字明确读成「没收集」的物品 */
-  missing: Id[];
+  /** 每个名字都认准了（不是猜的），件数也和标题一样：没读到的就是没收集 */
+  whole: boolean;
   summary: AlbumTabSummary;
 }
 
@@ -335,7 +311,6 @@ function resolveTab(
   tab: AlbumTab,
   results: AlbumResults,
   entries: readonly [string, Id][],
-  allowFuzzy: boolean,
 ): ResolvedTab | null {
   if (!Object.prototype.hasOwnProperty.call(results, tab) || results[tab] === undefined) {
     return null;
@@ -344,36 +319,29 @@ function resolveTab(
   if (!result || typeof result !== 'object') {
     throw new Error(i18n.t('album.invalid'));
   }
-  const { names, count, missing: missingNames = [] } = result;
-  for (const list of [names, missingNames]) {
-    if (!Array.isArray(list) || list.some((name) => typeof name !== 'string')) {
-      throw new Error(i18n.t('album.invalid'));
-    }
+  const { names, count } = result;
+  if (!Array.isArray(names) || names.some((name) => typeof name !== 'string')) {
+    throw new Error(i18n.t('album.invalid'));
   }
   if (!Number.isSafeInteger(count) || count < 0) {
     throw new Error(i18n.t('album.invalid'));
   }
 
-  const lookup = nameLookup(tab, entries, allowFuzzy);
-  // 一字不差地读成「没收集」的物品，不会是另一个读错的已收集名字
-  const notCollected = new Set<Id>();
-  for (const raw of missingNames) {
-    const id = lookup.exact(raw);
-    if (id != null) notCollected.add(id);
-  }
-
+  const lookup = nameLookup(tab, entries);
   const ids = new Set<Id>();
   const unmatched: string[] = [];
   const missing: number[] = [];
   let blankCount = 0;
+  let guessed = false;
   for (const [index, raw] of names.entries()) {
     if (!normalizeName(raw)) {
       blankCount++;
       continue;
     }
-    const matchedId = lookup.resolve(raw, notCollected);
-    if (matchedId != null) {
-      ids.add(matchedId);
+    const match = lookup(raw);
+    if (match) {
+      ids.add(match.id);
+      guessed ||= match.guessed;
     } else {
       unmatched.push(raw.trim());
       missing.push(index);
@@ -382,7 +350,7 @@ function resolveTab(
 
   return {
     ids: [...ids],
-    missing: [...notCollected].filter((id) => !ids.has(id)),
+    whole: !guessed && ids.size === count && names.length === count,
     summary: {
       tab,
       matched: ids.size,
@@ -390,13 +358,15 @@ function resolveTab(
       unmatched,
       suggestions: missing.flatMap((index) => {
         const raw = names[index];
-        const candidates = suggestNames(tab, raw, entries, new Set([...ids, ...notCollected]));
+        const candidates = suggestNames(tab, raw, entries, ids);
         return candidates.length ? [{ tab, index, raw, candidates }] : [];
       }),
       blankCount,
     },
   };
 }
+
+const progressKeyOf = (group: AlbumGroup) => `maapetit-${group}-owned-v1`;
 
 const KNOWN_CREATURE_IDS = new Set(creatures.map((c) => c.id));
 
@@ -416,8 +386,18 @@ const KNOWN_FLOWER_IDS = new Set<Id>(
 );
 const KNOWN_CUISINE_IDS = new Set<Id>(CUISINE_RECIPES.map((r) => r.id));
 
+function knownIdsOf(group: AlbumGroup): ReadonlySet<Id> {
+  switch (group) {
+    case 'creature': return KNOWN_CREATURE_IDS;
+    case 'crop': return KNOWN_CROP_IDS;
+    case 'flower': return KNOWN_FLOWER_IDS;
+    case 'cuisine': return KNOWN_CUISINE_IDS;
+    default: return livingCatalogs.get(group)?.ids ?? new Set();
+  }
+}
+
 function defaultOwnedIds(
-  group: AlbumStorageChange['group'],
+  group: AlbumGroup,
   knownIds: ReadonlySet<Id>,
 ): Set<Id> {
   if (group === 'flower') {
@@ -429,10 +409,10 @@ function defaultOwnedIds(
 
 /** Read and normalize existing workbench progress, matching legacy ID migration and corrupt-JSON tolerance. */
 function readStoredOwnedIds(
-  group: AlbumStorageChange['group'],
+  group: AlbumGroup,
   raw: string | null,
-  knownIds: ReadonlySet<Id>,
 ): { ids: Set<Id>; validStorage: boolean } {
+  const knownIds = knownIdsOf(group);
   if (raw === null) return { ids: defaultOwnedIds(group, knownIds), validStorage: true };
   let parsed: unknown;
   try {
@@ -498,10 +478,10 @@ function catalogEntriesForTab(tab: AlbumTab): [string, Id][] {
 /** 把扫描读到的物品名换成家具图鉴或服饰图鉴里的 id，和同步万象收藏用同一套规则；找不到时为 null。先调用 `loadLivingCatalogs` */
 export function livingIdResolver(section: LivingCatalogId): (name: string) => string | null {
   const tab = section === 'furniture' ? FURNITURE_TABS[0] : CLOTHING_TABS[0];
-  const { resolve } = nameLookup(tab, catalogEntriesForTab(tab), true);
+  const resolve = nameLookup(tab, catalogEntriesForTab(tab));
   return (name) => {
-    const id = resolve(name);
-    return id == null ? null : String(id);
+    const match = resolve(name);
+    return match && String(match.id);
   };
 }
 
@@ -516,25 +496,25 @@ export type CollectedCategory = 'aquatic' | 'coastal' | 'crop' | 'flower';
 export function collectedIngredients(): { items: string[]; categories: CollectedCategory[] } {
   const names = new Set<string>();
   const categories: CollectedCategory[] = [];
-  const stored = (group: 'creature' | 'crop' | 'flower', knownIds: ReadonlySet<Id>) => {
+  const stored = (group: 'creature' | 'crop' | 'flower') => {
     const raw = localStorage.getItem(`maapetit-${group}-owned-v1`);
     if (raw === null) return null;
-    const { ids, validStorage } = readStoredOwnedIds(group, raw, knownIds);
+    const { ids, validStorage } = readStoredOwnedIds(group, raw);
     return validStorage ? ids : null;
   };
-  const creatureIds = stored('creature', KNOWN_CREATURE_IDS);
+  const creatureIds = stored('creature');
   if (creatureIds) {
     categories.push('aquatic', 'coastal');
     for (const creature of creatures) {
       if (creature.kind !== CREATURE_KINDS.land && creatureIds.has(creature.id)) names.add(creature.names['zh-CN']);
     }
   }
-  const cropIds = stored('crop', KNOWN_CROP_IDS);
+  const cropIds = stored('crop');
   if (cropIds) {
     categories.push('crop');
     for (const crop of CROP_CATALOG) for (const fruit of crop.fruits) if (cropIds.has(fruit.id)) names.add(fruit.name);
   }
-  const flowerIds = stored('flower', KNOWN_FLOWER_IDS);
+  const flowerIds = stored('flower');
   if (flowerIds) {
     categories.push('flower');
     for (const { family, color } of flowerTargets.values()) {
@@ -567,98 +547,55 @@ export function resolveAlbumItemId(tab: AlbumTab, label: string): Id | null {
 }
 
 /**
- * Compute an album sync plan without mutating `localStorage` or the cooking record.
+ * Compute an album sync plan without mutating `localStorage` or the cooking record. Call
+ * `loadLivingNames(results)` first.
  *
- * - Incremental mode (`overwrite = false`): merges matched IDs even if individual names fail OCR,
- *   allowing unique edit-distance-1 recovery and returning unmatched diagnostics in `summaries`.
- * - Overwrite mode (`overwrite = true`): disables fuzzy edit-distance matching and requires exact
- *   count match on every scanned tab before allowing deletions, protecting manual progress.
- * - Furniture and clothing: the game's list also names what is not collected, so overwriting only
- *   unticks items read that way. Nothing else is removed, and a misread name blocks nothing.
- *
- * Call `loadLivingNames(results)` first.
+ * What was read is added even when other names fail OCR; those are in `summaries`. A tab of which every
+ * name was told without a guess, as many as its title says, settles what is not collected as well: marks
+ * the client has beyond that are `stale`. The tabs of furniture and clothing do not correspond to the handbook's own
+ * kinds, so there it takes all of them.
  */
-export function planAlbumSync(results: AlbumResults, overwrite: boolean): AlbumSyncPlan {
+export function planAlbumSync(results: AlbumResults): AlbumSyncPlan {
   const completedTabs = ALBUM_TABS.filter((tab) => results[tab] !== undefined);
   if (!completedTabs.length) throw new Error(i18n.t('album.empty'));
 
   const resolved: Partial<Record<AlbumTab, ResolvedTab>> = {};
   for (const tab of completedTabs) {
-    const allowFuzzy = !overwrite || livingSectionOf(tab) !== null;
-    const item = resolveTab(tab, results, catalogEntriesForTab(tab), allowFuzzy);
+    const item = resolveTab(tab, results, catalogEntriesForTab(tab));
     if (item) resolved[tab] = item;
   }
+  const summaries = completedTabs.flatMap((tab) => (resolved[tab] ? [resolved[tab].summary] : []));
 
-  const summaries: AlbumTabSummary[] = [];
-  for (const tab of completedTabs) {
-    const item = resolved[tab];
-    if (item) summaries.push(item.summary);
-  }
-
-  // Overwrite safety: verify exact match on every scanned tab before allowing destructive replace.
-  if (overwrite) {
-    const mismatches = summaries.filter((summary) =>
-      livingSectionOf(summary.tab) === null && summary.matched !== summary.expected);
-    if (mismatches.length) throw new AlbumMismatchError(mismatches);
-  }
-
-  const groupSpecs: {
-    group: AlbumStorageChange['group'];
-    tabs: readonly AlbumTab[];
-    knownIds: ReadonlySet<Id>;
-    /** 覆盖时只取消读成「没收集」的，不整组替换 */
-    keepUnseen?: boolean;
-  }[] = [
-    { group: 'creature', tabs: CREATURE_TABS, knownIds: KNOWN_CREATURE_IDS },
-    { group: 'crop', tabs: ['crop'], knownIds: KNOWN_CROP_IDS },
-    { group: 'flower', tabs: ['flower'], knownIds: KNOWN_FLOWER_IDS },
-    { group: 'cuisine', tabs: ['dishes'], knownIds: KNOWN_CUISINE_IDS },
-    ...(['furniture', 'clothing'] as const).flatMap((group) => {
-      const catalog = livingCatalogs.get(group);
-      const tabs = group === 'furniture' ? FURNITURE_TABS : CLOTHING_TABS;
-      return catalog ? [{ group, tabs, knownIds: catalog.ids, keepUnseen: true }] : [];
-    }),
+  /** 每组有哪些页签；放在一起的要都读全了，才知道哪些没收集 */
+  const groups: { group: AlbumGroup; scopes: readonly (readonly AlbumTab[])[] }[] = [
+    { group: 'creature', scopes: CREATURE_TABS.map((tab) => [tab]) },
+    { group: 'crop', scopes: [['crop']] },
+    { group: 'flower', scopes: [['flower']] },
+    { group: 'cuisine', scopes: [['dishes']] },
+    { group: 'furniture', scopes: [FURNITURE_TABS] },
+    { group: 'clothing', scopes: [CLOTHING_TABS] },
   ];
 
   const changes: AlbumStorageChange[] = [];
-  const groupSnapshots: AlbumStorageSnapshot[] = [];
-  for (const spec of groupSpecs) {
-    const present = spec.tabs.filter((tab) => resolved[tab] !== undefined);
+  const stale: AlbumStale[] = [];
+  for (const { group, scopes } of groups) {
+    const present = scopes.flat().filter((tab) => resolved[tab] !== undefined);
     if (!present.length) continue;
-    const allGroupTabsPresent = present.length === spec.tabs.length;
-    const replaceGroup = overwrite && allGroupTabsPresent && !spec.keepUnseen;
-    const droppedIds = overwrite && spec.keepUnseen ? present.flatMap((tab) => resolved[tab]!.missing) : [];
-    const mergedIds = present.flatMap((tab) => resolved[tab]!.ids);
-    const key = `maapetit-${spec.group}-owned-v1`;
+    const read = new Set(present.flatMap((tab) => resolved[tab]!.ids));
+    const settled = scopes.filter((tabs) => tabs.every((tab) => resolved[tab]?.whole));
+    const names = new Map(settled.flatMap((tabs) => catalogEntriesForTab(tabs[0])).reverse().map(([name, id]) => [id, name]));
+    const key = progressKeyOf(group);
     const before = readAlbumProgress(key);
-    groupSnapshots.push({ key, before });
-    if (!replaceGroup && mergedIds.length === 0 && droppedIds.length === 0) continue;
-
-    const { ids: oldSet, validStorage } = readStoredOwnedIds(spec.group, before, spec.knownIds);
-    const nextSet = new Set<Id>(replaceGroup ? mergedIds : oldSet);
-    for (const id of droppedIds) nextSet.delete(id);
-    for (const id of mergedIds) nextSet.add(id);
-    let added = 0;
-    let removed = 0;
-    for (const id of nextSet) if (!oldSet.has(id)) added++;
-    for (const id of oldSet) if (!nextSet.has(id)) removed++;
-
-    const needsWrite =
-      added > 0 ||
-      removed > 0 ||
-      !validStorage ||
-      (replaceGroup && spec.group === 'flower' && before === null && nextSet.size === 0);
-
-    if (needsWrite) {
-      changes.push({
-        group: spec.group,
-        key,
-        before,
-        next: [...nextSet],
-        added,
-        removed,
-      });
+    const stored = readStoredOwnedIds(group, before);
+    // 没标过的花默认算有基础花色，那不是玩家标的：读全了就以读到的为准
+    const guessed = before === null || !stored.validStorage;
+    const old = guessed && settled.length === scopes.length ? new Set<Id>() : stored.ids;
+    const next = new Set([...old, ...read]);
+    if (next.size > old.size || !stored.validStorage || (before === null && old !== stored.ids && stored.ids.size > 0)) {
+      changes.push({ group, key, before, next: [...next], added: next.size - old.size });
     }
+    const gone = [...old].filter((id) => names.has(id) && !read.has(id));
+    if (gone.length) stale.push({ group, ids: gone, names: gone.map((id) => names.get(id)!) });
   }
 
   const totalUnmatched = summaries.reduce((sum, s) => sum + s.unmatched.length, 0);
@@ -670,31 +607,29 @@ export function planAlbumSync(results: AlbumResults, overwrite: boolean): AlbumS
 
   return {
     changes,
-    groupSnapshots,
+    stale,
     summaries,
     completedTabs,
     totalMatched: summaries.reduce((sum, s) => sum + s.matched, 0),
     totalAdded: changes.reduce((sum, c) => sum + c.added, 0),
-    totalRemoved: changes.reduce((sum, c) => sum + c.removed, 0),
     totalUnmatched,
     totalShortfall,
     totalMissing,
-    overwrite,
     partial: completedTabs.length !== DEFAULT_TABS.length || completedTabs.some((tab) => !DEFAULT_TABS.includes(tab)),
   };
 }
 
 /**
- * Commit a computed `AlbumSyncPlan` atomically and notify all workbenches. The `localStorage`
- * groups are written first; the dishes go to the cooking record last and are awaited, so a refused
- * or failed record write rolls the `localStorage` groups back and rejects without notifying anyone.
+ * Save changes atomically and notify all workbenches. The `localStorage` groups are written first; the
+ * dishes go to the cooking record last and are awaited, so a refused or failed record write rolls the
+ * `localStorage` groups back and rejects without notifying anyone.
  */
-export async function commitAlbumSync(plan: AlbumSyncPlan): Promise<string> {
-  const dish = plan.changes.find((change) => change.key === DISH_PROGRESS_KEY);
-  const written: AlbumStorageChange[] = [];
+async function commitChanges(changes: readonly Pick<AlbumStorageChange, 'key' | 'before' | 'next'>[]): Promise<void> {
+  const dish = changes.find((change) => change.key === DISH_PROGRESS_KEY);
+  const written: Pick<AlbumStorageChange, 'key' | 'before'>[] = [];
   try {
     if (dish && !dishStorage) throw new Error(i18n.t('album.dishRecordUnavailable'));
-    for (const change of plan.changes) {
+    for (const change of changes) {
       if (change === dish) continue;
       localStorage.setItem(change.key, JSON.stringify(change.next));
       written.push(change);
@@ -708,11 +643,26 @@ export async function commitAlbumSync(plan: AlbumSyncPlan): Promise<string> {
     throw error;
   }
 
-  for (const { key } of plan.changes) {
+  for (const { key } of changes) {
     dispatchWorkbenchProgressReload(key);
   }
+}
 
+/** Save what the plan adds. */
+export async function commitAlbumSync(plan: AlbumSyncPlan): Promise<string> {
+  await commitChanges(plan.changes);
   return formatAlbumSyncMessage(plan);
+}
+
+/** 取消这些标记。按现在存着的取消，确认之前手动改过的其他标记不受影响 */
+export async function unmarkStale(stale: readonly AlbumStale[]): Promise<void> {
+  await commitChanges(stale.flatMap(({ group, ids }) => {
+    const key = progressKeyOf(group);
+    const before = readAlbumProgress(key);
+    const owned = readStoredOwnedIds(group, before).ids;
+    const kept = [...owned].filter((id) => !ids.includes(id));
+    return kept.length < owned.size ? [{ key, before, next: kept }] : [];
+  }));
 }
 
 export function formatAlbumSyncMessage(plan: AlbumSyncPlan): string {
@@ -744,14 +694,3 @@ export function formatAlbumSyncMessage(plan: AlbumSyncPlan): string {
 }
 
 /** Direct helper for non-interactive callers/tests; refuses unconfirmed destructive removals. */
-export async function saveAlbum(
-  results: AlbumResults,
-  overwrite: boolean,
-  allowRemovals = false,
-): Promise<string> {
-  const plan = planAlbumSync(results, overwrite);
-  if (plan.totalRemoved > 0 && !allowRemovals) {
-    throw new Error(i18n.t('album.cancelled'));
-  }
-  return commitAlbumSync(plan);
-}

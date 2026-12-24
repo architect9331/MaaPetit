@@ -38,15 +38,8 @@ class AlbumReading:
     count: int  # collected, from the title
     total: int
     names: list[str] = field(default_factory=list)
-    missing: list[str] | None = None  # names of the items not collected; None when they were not read
     seen: int | None = None  # every item in the list, collected or not; None when the list hides them
     pictures: dict[str, ItemPicture] = field(default_factory=dict)  # of collected 家具 and 服饰, by name
-
-    @property
-    def whole(self) -> bool:
-        """Every item was seen, and as many are collected as the title says. Only then is an item
-        that reads as not collected certain not to be."""
-        return self.seen == self.total and len(self.names) == self.count
 
     @property
     def overcounted(self) -> bool:
@@ -125,10 +118,8 @@ class AlbumMacros:
         self._page = _Page(page.section, page.tab, observation, title)
         return title
 
-    def read_tab(self, speed: int, note: Callable[[str], None], *, missing_names: bool = False) -> AlbumReading:
-        """Read the open tab: to its top, down to its end joining the pages, then every name.
-
-        ``missing_names`` also reads the names of the items not collected, where the list shows them."""
+    def read_tab(self, speed: int, note: Callable[[str], None]) -> AlbumReading:
+        """Read the open tab: to its top, down to its end joining the pages, then every name of what is collected."""
         page = self._open_page()
         assert page.tab is not None
         section, tab = page.section, page.tab
@@ -147,18 +138,14 @@ class AlbumMacros:
             del strip
         except DetectionFailed as error:
             raise MacroFailed(str(error)) from error
-        reading = AlbumReading(page.title.collected, page.title.total, missing=[] if missing_names else None,
-                               seen=None if section.grouped else len(items))
-        wanted = [item for item in items if item.collected or missing_names]
+        reading = AlbumReading(page.title.collected, page.title.total, seen=None if section.grouped else len(items))
+        wanted = [item for item in items if item.collected]
         for index, item in enumerate(wanted, start=1):
             self._album.check()
             name = self._album.read_name(tab.key, item, page.observation.scales)
-            if item.collected:
-                reading.names.append(name)
-                if name and item.icon is not None:
-                    reading.pictures[name] = album_picture(item.icon)
-            elif reading.missing is not None:
-                reading.missing.append(name)
+            reading.names.append(name)
+            if name and item.icon is not None:
+                reading.pictures[name] = album_picture(item.icon)
             if index % READ_STEP == 0:
                 note(f"{tab.title} · 正在识别 {index}/{len(wanted)}")
         self._album.check()

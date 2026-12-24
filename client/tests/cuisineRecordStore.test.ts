@@ -40,7 +40,7 @@ vi.mock('@/services/cuisineRecordService', async () => {
 import { applyPatch, cuisineDishProgressStorage, useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 // 放在 store 后面：mock 工厂里要先拿到 store 的 applyPatch
 import { fetchCuisineRecord, updateCuisineRecord } from '@/services/cuisineRecordService';
-import { commitAlbumSync, planAlbumSync, setDishProgressStorage } from '@/utils/albumProgress';
+import { commitAlbumSync, planAlbumSync, setDishProgressStorage, unmarkStale } from '@/utils/albumProgress';
 import {
   LEGACY_OWNED_STORAGE_KEY,
   OWNED_MIGRATED_STORAGE_KEY,
@@ -728,25 +728,25 @@ describe('save and load serialization race conditions', () => {
 });
 
 describe('album sync writes dishes into the record', () => {
-  it('merges and replaces with one-dish changes on the game account', async () => {
+  it('adds and unmarks with one-dish changes on the game account', async () => {
     backend.records.set('CN:100001', record({ collected_recipes: { items: [dishA.id], updated_at: null } }));
     setDishProgressStorage(cuisineDishProgressStorage);
     await useCuisineRecordStore.getState().load();
 
-    const merge = planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }, false);
+    const merge = planAlbumSync({ dishes: { count: 1, names: [dishB.name] } });
     expect(merge.totalAdded).toBe(1);
     await commitAlbumSync(merge);
     expect(ownedRecipeIds(useCuisineRecordStore.getState().view!.record)).toEqual(new Set([dishA.id, dishB.id]));
     expect(backend.patches).toHaveLength(1);
     expect(backend.patches[0]).toEqual({ key: 'CN:100001', patch: { collected_recipes: { [dishB.id]: true } } });
 
-    const replace = planAlbumSync({ dishes: { count: 1, names: [dishC.name] } }, true);
-    expect(replace.totalRemoved).toBe(2);
-    await commitAlbumSync(replace);
-    expect(backend.patches).toHaveLength(2);
-    expect(backend.patches[1].patch).toEqual({
-      collected_recipes: { [dishC.id]: true, [dishA.id]: false, [dishB.id]: false },
-    });
+    const next = planAlbumSync({ dishes: { count: 1, names: [dishC.name] } });
+    await commitAlbumSync(next);
+    await unmarkStale(next.stale);
+    expect(backend.patches.slice(1).map(({ patch }) => patch)).toEqual([
+      { collected_recipes: { [dishC.id]: true } },
+      { collected_recipes: { [dishA.id]: false, [dishB.id]: false } },
+    ]);
     expect(backend.records.get('CN:100001')!.collected_recipes!.items).toEqual([dishC.id]);
   });
 
@@ -757,7 +757,7 @@ describe('album sync writes dishes into the record', () => {
     expect(await cuisineDishProgressStorage.prepare!()).toBe('CN:100001');
     expect(useCuisineRecordStore.getState().chosenKey).toBeNull();
     expect(useCuisineRecordStore.getState().view!.selected_key).toBe('CN:100001');
-    await commitAlbumSync(planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }, false));
+    await commitAlbumSync(planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }));
     expect(backend.patches).toHaveLength(1);
     expect(backend.patches[0].key).toBe('CN:100001');
     expect(backend.records.get('CN:100002')!.collected_recipes!.items).toEqual([dishA.id]);
@@ -765,7 +765,7 @@ describe('album sync writes dishes into the record', () => {
 
   it('refuses to save dishes before the record is loaded, rolling back the other groups', async () => {
     setDishProgressStorage(cuisineDishProgressStorage);
-    const plan = planAlbumSync({ crop: { count: 1, names: ['小麦'] }, dishes: { count: 1, names: [dishA.name] } }, false);
+    const plan = planAlbumSync({ crop: { count: 1, names: ['小麦'] }, dishes: { count: 1, names: [dishA.name] } });
     await expect(commitAlbumSync(plan)).rejects.toThrow();
     expect(storage.getItem('maapetit-crop-owned-v1')).toBeNull();
     expect(backend.patches).toEqual([]);
@@ -776,7 +776,7 @@ describe('album sync writes dishes into the record', () => {
     setDishProgressStorage(cuisineDishProgressStorage);
     await cuisineDishProgressStorage.prepare!();
     vi.mocked(updateCuisineRecord).mockRejectedValueOnce(new Error('connection lost'));
-    const plan = planAlbumSync({ crop: { count: 1, names: ['小麦'] }, dishes: { count: 1, names: [dishB.name] } }, false);
+    const plan = planAlbumSync({ crop: { count: 1, names: ['小麦'] }, dishes: { count: 1, names: [dishB.name] } });
     await expect(commitAlbumSync(plan)).rejects.toThrow('connection lost');
     expect(storage.getItem('maapetit-crop-owned-v1')).toBeNull();
     expect(ownedRecipeIds(useCuisineRecordStore.getState().view!.record)).toEqual(new Set([dishA.id]));
@@ -786,7 +786,7 @@ describe('album sync writes dishes into the record', () => {
   it('does not write dishes into an account picked by hand after aligning', async () => {
     setDishProgressStorage(cuisineDishProgressStorage);
     await cuisineDishProgressStorage.prepare!();
-    const plan = planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }, false);
+    const plan = planAlbumSync({ dishes: { count: 1, names: [dishB.name] } });
     await useCuisineRecordStore.getState().selectAccount('CN:100002');
     await expect(commitAlbumSync(plan)).rejects.toThrow();
     expect(backend.patches).toEqual([]);
@@ -798,7 +798,7 @@ describe('album sync writes dishes into the record', () => {
     expect(await cuisineDishProgressStorage.prepare!()).toBeNull();
     expect(useCuisineRecordStore.getState().view!.selected_key).toBe('CN:100002');
     setDishProgressStorage(cuisineDishProgressStorage);
-    await expect(commitAlbumSync(planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }, false))).rejects.toThrow();
+    await expect(commitAlbumSync(planAlbumSync({ dishes: { count: 1, names: [dishB.name] } }))).rejects.toThrow();
     expect(backend.patches).toEqual([]);
   });
 });
