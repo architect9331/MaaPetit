@@ -28,6 +28,7 @@ export interface MinimapRenderInput {
   targetPoint?: [number, number] | null;
   draftRect: { kind: 'include' | 'exclude'; rect: RectTuple } | null;
   pulsePhase: number;
+  viewport?: ViewportTransform;
 }
 
 /** 计算正北局部跟随或全岛自适应总览的仿射视口参数。 */
@@ -360,7 +361,7 @@ export function renderMinimapCanvas(input: MinimapRenderInput): ViewportTransfor
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
-  const vp = computeViewportTransform(cssW, cssH, worldW, worldH, viewMode, zoom, displayPose);
+  const vp = input.viewport ?? computeViewportTransform(cssW, cssH, worldW, worldH, viewMode, zoom, displayPose);
 
   if (panoImg && panoImg.complete && panoImg.naturalWidth > 0) {
     ctx.drawImage(panoImg, vp.offsetX, vp.offsetY, vp.worldW * vp.scale, vp.worldH * vp.scale);
@@ -444,16 +445,18 @@ export function renderMinimapCanvas(input: MinimapRenderInput): ViewportTransfor
     drawPlayerPose(ctx, displayPose, vp);
   }
 
-  // 右上角正北指北徽章。
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-  ctx.beginPath();
-  ctx.arc(cssW - 14, 14, 9, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 10px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('N', cssW - 14, 14.5);
+  // 编辑器自带视口，不叠导航指北针。
+  if (!input.viewport) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.beginPath();
+    ctx.arc(cssW - 14, 14, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', cssW - 14, 14.5);
+  }
 
   ctx.restore();
   return vp;

@@ -1,3 +1,4 @@
+import { MapEditor } from './mapEditor/MapEditor';
 import { Slider } from '@/components/ui/Slider';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 /** Tauri v2 独立透明置顶悬浮小地图子窗口（运行态鼠标穿透 / 编辑态点选排除与矩形框选）。 */
@@ -58,6 +59,7 @@ export const MinimapOverlay: React.FC = () => {
   const { t, i18n } = useTranslation();
   const stored = useMemo(() => loadStoredPrefs(), []);
 
+  const [designing, setDesigning] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [tool, setTool] = useState<MinimapEditTool>('toggle');
   const [opacity, setOpacity] = useState<number>(stored.opacity ?? DEFAULT_MINIMAP_SETTINGS.opacity);
@@ -390,6 +392,7 @@ export const MinimapOverlay: React.FC = () => {
       if (rafId === null) rafId = window.requestAnimationFrame(draw);
     };
     const draw = (ts: number) => {
+      if (designing) return;
       rafId = null;
       const canvas = canvasRef.current;
       const box = containerRef.current;
@@ -459,7 +462,7 @@ export const MinimapOverlay: React.FC = () => {
       requestDrawRef.current = null;
       cancel();
     };
-  }, [panoImg, snapshot, activeIslandId, activeIslandMeta, viewMode, zoom, trees, overrides, draftRect, pendingTarget]);
+  }, [panoImg, snapshot, activeIslandId, activeIslandMeta, viewMode, zoom, trees, overrides, draftRect, pendingTarget, designing]);
 
   // 工具栏显隐也会改变画布的可用高度；避免在每次任务快照到达时重绑监听。
   useEffect(() => {
@@ -505,6 +508,7 @@ export const MinimapOverlay: React.FC = () => {
 
   const isWindowed = windowMode === 'windowed';
   const interactive = editMode || isWindowed;
+  useEffect(() => { if (!interactive) setDesigning(false); }, [interactive]);
 
   const showNotice = useCallback((msg: string) => {
     setCaptureNotice(msg);
@@ -661,9 +665,9 @@ export const MinimapOverlay: React.FC = () => {
 
   return (
     <div
-      className={`w-full h-full flex flex-col overflow-hidden select-none text-slate-100 ${isWindowed ? 'rounded-none' : 'rounded-xl'}`}
+      className={designing ? "me-root" : `w-full h-full flex flex-col overflow-hidden select-none text-slate-100 ${isWindowed ? 'rounded-none' : 'rounded-xl'}`}
       style={{
-        opacity: isWindowed ? 1.0 : Math.max(0.3, Math.min(1.0, opacity)),
+        opacity: designing || isWindowed ? 1.0 : Math.max(0.3, Math.min(1.0, opacity)),
         backgroundColor: isWindowed ? 'rgba(15, 23, 42, 0.96)' : (editMode ? 'rgba(15, 23, 42, 0.86)' : 'rgba(15, 23, 42, 0.62)'),
         backdropFilter: isWindowed ? undefined : 'blur(6px)',
         border: isWindowed
@@ -671,13 +675,17 @@ export const MinimapOverlay: React.FC = () => {
           : (editMode ? '2px dashed rgba(250, 204, 21, 0.95)' : '1px solid rgba(255, 255, 255, 0.22)'),
       }}
     >
-      {interactive && (
+      {designing && <MapEditor canvas={canvasRef} back={() => setDesigning(false)} />}
+      {interactive && !designing && (
         <div
           data-tauri-drag-region
           className={`flex flex-wrap items-center gap-1 px-1.5 py-1 bg-slate-900/95 text-[11px] shrink-0 ${
             isWindowed ? 'border-b border-slate-700/80' : 'border-b border-amber-400/40'
           }`}
         >
+          <button className="px-2 py-1 rounded bg-teal-300 text-slate-950 font-semibold" onClick={() => setDesigning(true)}>
+            {i18n.language.startsWith('vi') ? 'Thiết kế đảo' : i18n.language.startsWith('zh') ? '岛屿编辑器' : 'Map Editor'}
+          </button>
           {!isWindowed && (
             <button
               onClick={() => void invoke('set_minimap_edit_mode', { editing: false })}
@@ -797,20 +805,20 @@ export const MinimapOverlay: React.FC = () => {
       <div ref={containerRef} className="relative flex-1 min-h-0">
         <canvas
           ref={canvasRef}
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handleCanvasPointerMove}
-          onPointerUp={handleCanvasPointerUp}
-          onWheel={handleWheel}
+          onPointerDown={designing ? undefined : handleCanvasPointerDown}
+          onPointerMove={designing ? undefined : handleCanvasPointerMove}
+          onPointerUp={designing ? undefined : handleCanvasPointerUp}
+          onWheel={designing ? undefined : handleWheel}
           className={`w-full h-full block ${interactive ? (tool === 'toggle' ? 'cursor-pointer' : 'cursor-crosshair') : ''}`}
         />
-        {!activeIslandId && (
+        {!designing && !activeIslandId && (
           <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-300/90 px-3 text-center pointer-events-none">
             {t('minimap.noCache')}
           </div>
         )}
       </div>
 
-      {poseDisplay && (
+      {!designing && poseDisplay && (
         <div
           data-mp-tooltip={poseDisplay.tooltip}
           className="flex items-center justify-between gap-2 px-2 py-0.5 bg-slate-950/85 border-t border-slate-800/70 text-[10px] leading-tight shrink-0"
@@ -826,7 +834,7 @@ export const MinimapOverlay: React.FC = () => {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2 px-2 py-0.5 bg-slate-950/75 text-[10px] leading-tight shrink-0">
+      <div hidden={designing} className="flex items-center justify-between gap-2 px-2 py-0.5 bg-slate-950/75 text-[10px] leading-tight shrink-0">
         <span className="font-mono font-semibold text-amber-300">{done}/{total}</span>
         <span className="truncate text-slate-200/90 flex-1">{statusLabel}</span>
         <span className="px-1 rounded bg-slate-700/80 text-slate-100 uppercase">

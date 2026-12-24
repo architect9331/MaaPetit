@@ -14,6 +14,7 @@ import maapetit.mcp.shared as shared
 import maapetit.mcp.task_schema as task_schema
 from .shared import PROTOCOL_VERSION, ToolError, InvalidParamsError
 from .manual import read_manual
+from . import map_editor
 from .queries import get_setup_status, list_tasks, list_presets, get_task_options
 from .mutations import (
     set_task_enabled,
@@ -114,7 +115,8 @@ WRITE_TOOLS = {
 
 
 def tools():
-    return {**READ_TOOLS, **(WRITE_TOOLS if shared.ALLOW_WRITE else {})}
+    return {**READ_TOOLS, **(WRITE_TOOLS if shared.ALLOW_WRITE else {}),
+            **(map_editor.TOOLS if map_editor.ENABLED else {})}
 
 
 def schema(name, entry):
@@ -186,7 +188,10 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-write", action="store_true", help="允许修改配置；默认只读")
-    shared.ALLOW_WRITE = parser.parse_args().allow_write
+    parser.add_argument("--map-editor", action="store_true", help="Read and propose minimap designs, independently of --allow-write")
+    args = parser.parse_args()
+    shared.ALLOW_WRITE = args.allow_write
+    map_editor.ENABLED = args.map_editor
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:

@@ -8,6 +8,7 @@ mod mac_update;
 mod photo_album;
 mod recording_files;
 pub(crate) mod task_video;
+mod map_editor;
 pub(crate) mod minimap;
 mod minimap_logic;
 pub(crate) mod overlay;
@@ -259,6 +260,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::wx_restore,
         core_bridge::wx_set_automatic,
         core_bridge::wx_unlink,
+        map_editor::map_editor_request,
         minimap::open_minimap_window,
         minimap::close_minimap_window,
         minimap::set_minimap_edit_mode,

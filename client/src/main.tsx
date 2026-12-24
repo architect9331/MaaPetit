@@ -28,6 +28,7 @@ import i18n from './i18n';
 import { useTranslation } from 'react-i18next';
 import './index.css';
 import './maapetit.css';
+import { MapEditorPreview } from './windows/mapEditor/MapEditor';
 
 // The overlay WebViews share this entry but never mount the desktop workspace.
 // Keep its page modules and their data out of the overlay startup graph.
@@ -352,7 +353,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <FishingOverlayApp />
     ) : isMinimapWindow ? (
       <MinimapErrorBoundary>
-        <MinimapOverlay />
+        {!isTauri() && location.hash ? <MapEditorPreview /> : <MinimapOverlay />}
       </MinimapErrorBoundary>
     ) : isDebugOverlay ? (
       <DebugOverlayApp />
