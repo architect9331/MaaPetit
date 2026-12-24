@@ -4,6 +4,7 @@ const host = vi.hoisted(() => ({
   sync: null as null | (() => Promise<boolean>),
   windows: false,
   read: vi.fn(),
+  listen: vi.fn(),
   run: vi.fn(),
   load: vi.fn(async () => {}),
 }));
@@ -13,10 +14,10 @@ vi.stubGlobal('document', new EventTarget());
 
 // Any desktop system: Linux and macOS clients scan and cook too.
 vi.mock('@/utils/paths', () => ({
-  isTauri: () => true, isWindowsOS: () => host.windows, getConfigDir: () => 'config', joinPath: (...s: string[]) => s.join('/'),
+  isTauri: () => true, isWindowsOS: () => host.windows, getConfigDir: () => 'config', getDebugDir: () => 'debug', joinPath: (...s: string[]) => s.join('/'),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: host.read }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@/services/cuisineCollectedSync', () => ({
   syncCollectedIngredients: () => (host.sync ? host.sync() : Promise.resolve(true)),
 }));
@@ -30,7 +31,8 @@ vi.mock('@/stores/cuisineRecordStore', async () => {
 
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 import i18n from '@/i18n';
-import { scanDishes, startAutoCook, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+vi.mock('@/services/maaService', () => ({ maaService: { onCallback: host.listen } }));
+import { restoreDishPlan, scanDishes, startAutoCook, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 
 type RunOptions = { signal: AbortSignal; onSuccess: () => Promise<void>; onError: (message: string, aborted: boolean) => void };
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   useCuisineScan.setState(useCuisineScan.getInitialState());
   host.windows = false;
   host.read.mockReset();
+  host.listen.mockReset().mockResolvedValue(() => {});
   host.sync = null;
   host.run.mockReset();
   host.load.mockClear();
@@ -45,6 +48,28 @@ beforeEach(() => {
 });
 
 describe('cuisine scans from the workbench', () => {
+  it('restores only the matching scan edits and timing, but keeps preferences across scans', async () => {
+    host.windows = true;
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', { setItem: storage.set.bind(storage), getItem: storage.get.bind(storage) });
+    const food = { scan: 'a', time: new Date().toISOString(), skipped: 0, dishes: [
+      { name: 'soup', slot: 1, prices: [53, 53], stamina: 70, buff: false, perfect: false },
+    ] };
+    const initial = useCuisineScan.getInitialState();
+    useCuisineScan.setState({ food, foodElapsedMs: 840 });
+    useCuisineScan.getState().editPlan({ miracle: true, edits: new Map([['1/53', 1]]) });
+    for (const scan of ['a', 'b']) {
+      useCuisineScan.setState(initial);
+      host.read.mockResolvedValue(JSON.stringify({ ...food, scan }));
+      await restoreDishPlan();
+      const state = useCuisineScan.getState();
+      expect(state.food?.scan).toBe(scan);
+      expect(state.draft.miracle).toBe(true);
+      expect(state.draft.edits.get('1/53')).toBe(scan === 'a' ? 1 : undefined);
+      expect(state.foodElapsedMs).toEqual(scan === 'a' ? 840 : null);
+    }
+  });
+
   it('freezes the submitted dish plan and drops only per-stack edits on rescan', async () => {
     host.windows = true;
     host.run.mockImplementation(async ({ onSuccess, params }) => {
@@ -58,17 +83,45 @@ describe('cuisine scans from the workbench', () => {
     editPlan({ mode: 'ratio', buff: false, edits: new Map() });
     expect(useCuisineScan.getState().draft).toBe(submitted);
     useCuisineScan.setState({ active: null, kind: null, messageKind: 'foodSelect', message: 'selected' });
-    editPlan({ perfect: true });
+    editPlan({ miracle: true });
     expect(useCuisineScan.getState().message).toBe('');
+    useCuisineScan.setState({ foodElapsedMs: 4200 });
+    await scanDishes('rescan');
+    expect(useCuisineScan.getState().food?.scan).toBe('rescan');
+    expect(useCuisineScan.getState().foodElapsedMs).toBeNull();
+    expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ inference: 'cpu' }));
+    expect(useCuisineScan.getState().draft).toEqual({ ...submitted, miracle: true, edits: new Map() });
+  });
+
+  it('routes live counts only to the running shop request and releases the listener', async () => {
+    host.windows = true;
+    const dispose = vi.fn();
+    host.listen.mockResolvedValue(dispose);
+    host.run.mockImplementation(async ({ instanceId, params, onError }) => {
+      const notify = host.listen.mock.calls[0][0];
+      const tick = (id: string, request: string) =>
+        notify('MaaPetit.Task.Progress', { request, current: 37, completed: 21 }, id);
+      const message = () => useCuisineScan.getState().message;
+      const initial = message();
+      tick(instanceId, 'old');
+      tick('other', params.request);
+      expect(message()).toBe(initial);
+      tick(instanceId, params.request);
+      expect(message()).toContain('37');
+      expect(message()).toContain('21');
+      expect(host.read).not.toHaveBeenCalled();
+      onError('', true);
+      tick(instanceId, params.request);
+      expect(message()).toBe('');
+    });
     await scanDishes();
-    expect(host.run).toHaveBeenCalledOnce();
-    expect(useCuisineScan.getState().draft).toEqual({ ...submitted, perfect: true, edits: new Map() });
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it('keeps the plan after an aborted rescan and ignores incomplete progress', async () => {
     host.windows = true;
     const food = { scan: 'last', time: new Date().toISOString(), dishes: [], skipped: 0 };
-    useCuisineScan.setState({ food });
+    useCuisineScan.setState({ food, foodElapsedMs: 4200 });
     const edits = new Map([['1/53', 2]]);
     useCuisineScan.getState().editPlan({ edits });
     host.read.mockResolvedValue('{');
@@ -80,6 +133,7 @@ describe('cuisine scans from the workbench', () => {
     await scanDishes();
     expect(failure).toHaveBeenCalledWith('');
     expect(useCuisineScan.getState().food).toBe(food);
+    expect(useCuisineScan.getState().foodElapsedMs).toEqual(4200);
     expect(useCuisineScan.getState().draft.edits).toBe(edits);
   });
 

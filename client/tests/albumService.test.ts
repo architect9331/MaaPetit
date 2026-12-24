@@ -409,6 +409,7 @@ describe('albumService lifecycle', () => {
       'maapetit-album-sync',
       ['resource'],
       'run-album-42',
+      undefined,
     );
     expect(mocks.maaService.startTasks).toHaveBeenCalledWith(
       'maapetit-album-sync',

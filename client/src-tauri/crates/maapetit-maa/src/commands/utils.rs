@@ -35,6 +35,20 @@ pub fn emit_state_changed(events: &EventBus, instance_id: &str, kind: &str) {
     });
 }
 
+/// Maa 6.0 still emits the legacy terminal name for a cancelled task.
+pub(crate) fn task_message<'a>(message: &'a str, details: &str) -> &'a str {
+    if matches!(message, "Tasker.Task.Succeeded" | "Tasker.Task.Failed")
+        && serde_json::from_str::<serde_json::Value>(details)
+            .ok()
+            .and_then(|v| v["status"].as_i64())
+            == Some(i64::from(maa_framework::MaaStatus::CANCELLED.0))
+    {
+        "Tasker.Task.Cancelled"
+    } else {
+        message
+    }
+}
+
 /// 处理 MaaFramework 任务回调，在 Rust 侧更新 TaskRunState（单一真相来源）
 ///
 /// 应在 tasker sink 中调用，在 `emit_callback_event` 之前处理任务状态变更。
@@ -51,7 +65,8 @@ pub fn handle_task_callback(
     let is_succeeded = message == "Tasker.Task.Succeeded";
     let is_failed = message == "Tasker.Task.Failed";
 
-    if !is_started && !is_succeeded && !is_failed {
+    let cancelled = message == "Tasker.Task.Cancelled";
+    if !is_started && !is_succeeded && !is_failed && !cancelled {
         return;
     }
 
@@ -79,7 +94,16 @@ pub fn handle_task_callback(
         if !state.pending_task_ids.contains(&task_id) {
             return;
         }
-        if is_started {
+        if cancelled {
+            for status in state.statuses.values_mut() {
+                if matches!(status.as_str(), "running" | "pending") {
+                    *status = "idle".into();
+                }
+            }
+            state.overall_status = None;
+            state.pending_task_ids.clear();
+            true
+        } else if is_started {
             // 任务开始：定位该任务在队列中的索引，更新当前索引和状态
             if let Some(idx) = state.pending_task_ids.iter().position(|&id| id == task_id) {
                 state.current_task_index = idx;
@@ -127,7 +151,9 @@ pub fn handle_task_callback(
         // A scan task may have written the account's cooking record.
         events.emit(CoreEvent::CuisineRecordChanged);
     }
-    if all_done {
+    if cancelled {
+        maapetit_telemetry::on_run_cancelled(instance_id);
+    } else if all_done {
         maapetit_telemetry::on_run_finished(instance_id);
     }
 
@@ -148,6 +174,26 @@ pub fn emit_config_changed(events: &EventBus, revision: u64, change: Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_task_resets_unfinished_items_even_with_a_legacy_success_message() {
+        let state = Arc::new(MaaState::default());
+        let events = EventBus::new(16);
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let run = &mut instances.entry("inst".into()).or_default().task_run_state;
+            run.register(1, Some("first"));
+            run.register(2, Some("next"));
+        }
+        let details = r#"{"task_id":1,"status":6000}"#;
+        let msg = task_message("Tasker.Task.Succeeded", details);
+        assert_eq!(msg, task_message("Tasker.Task.Failed", details));
+        handle_task_callback(&state, &events, "inst", msg, details);
+        let instances = state.instances.lock().unwrap();
+        let run = &instances["inst"].task_run_state;
+        assert!(run.statuses.values().all(|s| s == "idle"));
+        assert!(run.overall_status.is_none());
+    }
 
     #[test]
     fn intermediate_segment_completion_does_not_emit_tasks_completed() {

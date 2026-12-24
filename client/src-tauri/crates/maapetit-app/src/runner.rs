@@ -189,6 +189,7 @@ impl Runner {
                 &self.maa,
                 id,
                 &paths,
+                maa::InferenceDevice::Auto,
                 Some(run_id),
                 callback,
                 Some(&self.events),

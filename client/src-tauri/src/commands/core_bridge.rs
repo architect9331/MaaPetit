@@ -560,6 +560,7 @@ pub fn maa_load_resource(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
     paths: Vec<String>,
+    inference: Option<maapetit_maa::InferenceDevice>,
     run_id: Option<String>,
 ) -> Result<Vec<i64>, String> {
     let events_for_cb = events.inner().clone();
@@ -567,6 +568,7 @@ pub fn maa_load_resource(
         &state,
         &instance_id,
         &paths,
+        inference.unwrap_or_default(),
         run_id.as_deref(),
         Arc::new(move |msg, detail| emit_callback_event(&events_for_cb, msg, detail)),
         Some(events.inner()),

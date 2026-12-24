@@ -3001,3 +3001,21 @@ html[data-system-backdrop="blur"] {
   .mp-wallpaper-help { text-align: center; }
   .mp-wallpaper-help > div { justify-content: center; }
 }
+
+.dish-quantity {
+  height: 1.65rem;
+  padding-inline: .25rem;
+  border: 1px solid transparent;
+  appearance: textfield;
+}
+.dish-quantity::-webkit-inner-spin-button { appearance: none; }
+.dish-quantity:enabled:is(:hover, :focus) {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-elevated);
+}
+
+.dish-scale {
+  width: 100%;
+  min-width: clamp(12rem, 36cqi - 5rem, 36rem);
+  padding-inline: 8px;
+}

@@ -19,6 +19,7 @@ import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import {
   BookOpen,
+  Coins,
   Compass,
   Flame,
   Plus,
@@ -60,6 +61,7 @@ import {
   StatusFilterRow,
   SyncCookingStationButton,
 } from './CookingRecipeStatus';
+import { DishShopPanel } from './DishShopPanel';
 import { CookingInventoryPanel } from './CookingInventoryPanel';
 import { CookingAutoCookPanel, PlanButton } from './CookingAutoCookPanel';
 import { useAutoCookPlanStore, useExplorePlanStore } from '@/stores/cookingAutoCookPlanStore';
@@ -129,7 +131,7 @@ export function CookingWorkbenchModal({
 }: CookingWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
   const isPage = variant === 'page';
-  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore'>('recipes');
+  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore' | 'food'>('recipes');
   const body = useTabEntry(isPage ? tab : undefined);
 
   const dialog = useRef<HTMLDivElement>(null);
@@ -425,6 +427,7 @@ export function CookingWorkbenchModal({
       badge: exploreCount > 0 ? `${exploreCount}` : undefined,
       icon: Compass,
     },
+    { id: 'food', label: t('dishShop.tab'), icon: Coins },
   ] as const;
 
   // 食谱收集进度，点击展开收集明细（页面放在页头，弹窗放在菜谱页顶部）
@@ -467,8 +470,8 @@ export function CookingWorkbenchModal({
               }}
             />
           }
-          context={collectionPill}
-          actions={<AlbumControls />}
+          context={tab === 'food' ? null : collectionPill}
+          actions={tab === 'food' ? null : <AlbumControls />}
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
@@ -927,6 +930,7 @@ export function CookingWorkbenchModal({
           )}
 
           {/* ── Tab 2: 库存（只列库存材料） ── */}
+          {tab === 'food' && <DishShopPanel />}
           {tab === 'inventory' && <CookingInventoryPanel inventory={cuisineRecord?.inventory ?? null} />}
 
           {/* ── Tab 3: 自动做菜（只在这里发起时用这里的方案） ── */}
