@@ -681,7 +681,7 @@ class LinuxForegroundInput(ForegroundInput):
         if button not in (0, 1, 2, 3, 4):
             raise NavigationError("鼠标按键未登记。")
         if button in (3, 4):
-            # MaaFramework 5.14.2 UInput 把 X1/X2 映射成 BTN_LEFT，静默降级会误触发主键。
+            # MaaFramework 6.0.0 UInput 把 X1/X2 映射成 BTN_LEFT，静默降级会误触发主键。
             raise NavigationError("Linux 输入不支持鼠标侧键。")
         self.check()
         if verify_position is not None:
