@@ -406,6 +406,8 @@ export default {
       opened: "Chest opened",
       mark: "Mark chest opened",
       unopenedOnly: "Chest not opened",
+      card: "Idea card: {{name}}",
+      noCard: "No idea card",
     },
     "collectIconHint": "Bright icon: {{state}}. Grey icon: not yet. Click the icon to switch.",
     "visitedCount": "Visited {{count}}/{{total}}",

@@ -406,6 +406,8 @@ export default {
       opened: "상자 개봉함",
       mark: "개봉으로 표시",
       unopenedOnly: "상자 미개봉",
+      card: "아이디어 카드: {{name}}",
+      noCard: "아이디어 카드 없음",
     },
     "collectIconHint": "아이콘이 밝으면 '{{state}}', 회색이면 아직입니다. 아이콘을 클릭해 전환하세요.",
     "visitedCount": "방문 {{count}}/{{total}}",

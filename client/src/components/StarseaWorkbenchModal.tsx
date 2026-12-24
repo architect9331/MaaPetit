@@ -18,6 +18,7 @@ import {
   chestIsletIds,
   filterIslets,
   galaxies,
+  getIsletChestCard,
   getIsletCreatureCount,
   getIsletCreatureGroups,
   getIsletCreatureIds,
@@ -787,7 +788,9 @@ export function StarseaWorkbenchModal({
   const chests = useHandbookProgress('maapetit-starsea-chest-v1', chestIsletIds, open);
   const [unopenedOnly, setUnopenedOnly] = useState(false);
   const chestOf = (id: string): ChestMark | undefined =>
-    chestIsletIds.has(id) ? { opened: chests.owned.has(id), onToggle: () => chests.toggle(id) } : undefined;
+    chestIsletIds.has(id)
+      ? { opened: chests.owned.has(id), onToggle: () => chests.toggle(id), card: getIsletChestCard(id) }
+      : undefined;
   /** 卡片上岛上生物收集了几种（按生物图鉴的记录，同一种只算一次） */
   const caughtLabel = (item: Islet) => {
     const progress = caughtProgress(getIsletCreatureIds(item), caught);
@@ -1014,6 +1017,7 @@ export function StarseaWorkbenchModal({
                     const iconName = starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN'];
                     const isVisited = owned.has(item.id);
                     const isHl = highlighted.has(item.id);
+                    const chestCard = getIsletChestCard(item.id);
                     const typeLabel = isHl
                       ? t('handbook.highlightMap')
                       : t(`handbook.labels.${item.type}`, { defaultValue: item.type });
@@ -1093,6 +1097,15 @@ export function StarseaWorkbenchModal({
                                   </span>
                                 )}
                               </div>
+                              {chestCard && (
+                                <span
+                                  className="text-caption text-text-secondary truncate"
+                                  data-islet-chest-card={chestCard}
+                                  title={t('handbook.chest.card', { name: chestCard })}
+                                >
+                                  {t('handbook.chest.card', { name: chestCard })}
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -1144,6 +1157,7 @@ export function StarseaWorkbenchModal({
                       const iconName = starItems[item.specialties[0]?.itemId]?.['zh-CN'] ?? item.names['zh-CN'];
                       const isVisited = owned.has(item.id);
                       const isHl = highlighted.has(item.id);
+                      const chestCard = getIsletChestCard(item.id);
                       const typeLabel = isHl
                         ? t('handbook.highlightMap')
                         : t(`handbook.labels.${item.type}`, { defaultValue: item.type });
@@ -1202,6 +1216,15 @@ export function StarseaWorkbenchModal({
                                 )}
                                 {chests.owned.has(item.id) && <IsletChestBadge />}
                               </div>
+                              {chestCard && (
+                                <span
+                                  className="text-caption text-text-secondary truncate"
+                                  data-islet-chest-card={chestCard}
+                                  title={t('handbook.chest.card', { name: chestCard })}
+                                >
+                                  {t('handbook.chest.card', { name: chestCard })}
+                                </span>
+                              )}
                               {specialtyNames.length > 0 && (
                                 <div
                                   data-starsea-l2-specs={item.id}
