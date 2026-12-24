@@ -88,7 +88,7 @@ def report_error(params: dict[str, Any], message: str) -> None:
 
 
 def _strip_uid(rt: ShopView, frame: Frame) -> str | None:
-    hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
+    hits = rt.ocr(frame=frame[-720:, -1280:], roi=(1120, 695, 160, 25))
     return extract_uid_from_texts(
         h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
     )
@@ -130,7 +130,8 @@ def run_shop(runtime: Runtime, params: dict[str, Any], prepared: OCRWorker | Non
         # Maa establishes the actual viewport. Start WGC while the recognition
         # process loads its models, before requesting the second UID sample.
         first = rt.capture()
-        rt.reader = stack.enter_context(frame_stream(runtime.controller, runtime.viewport.frame_size))
+        rt.controller_viewport = runtime.viewport
+        rt.reader = stack.enter_context(frame_stream(runtime.controller, runtime.viewport.stream_size))
         ready.result()
         uid = shop_uid(rt, first)
         del first

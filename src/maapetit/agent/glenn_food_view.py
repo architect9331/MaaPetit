@@ -10,7 +10,7 @@ import cv2
 from maapetit.agent import video_annotations
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.frame_stream import ReadFrame
-from maapetit.agent.game_view import desquash_frame
+from maapetit.agent.game_view import GameViewport, desquash_frame
 from maapetit.agent.glenn_goods import safe_point
 from maapetit.agent.image_ocr import worker_ocr
 from maapetit.agent.img_types import Frame, OCRHit
@@ -21,6 +21,22 @@ def _read_crop(crop: Frame) -> list[OCRHit]:
     return worker_ocr().ocr(roi=(0, 0, width, height), frame=crop)
 
 
+def inventory(frame: Frame) -> Frame:
+    """Inventory coordinates are relative to the right edge, including extra rows."""
+    return frame[:, -1280:] if frame.ndim == 3 and frame.shape[1] > 1280 else frame
+
+
+def detail(frame: Frame) -> Frame:
+    top = (frame.shape[0] - 720) // 2
+    return frame[top : top + 720, -1280:]
+
+
+def centered(frame: Frame) -> Frame:
+    top = (frame.shape[0] - 720) // 2
+    left = (frame.shape[1] - 1280) // 2
+    return frame[top : top + 720, left : left + 1280]
+
+
 @dataclass
 class ShopView:
     runtime: Runtime
@@ -28,38 +44,29 @@ class ShopView:
     panel: Literal["shop", "picker", "filter"] = "shop"
     picker_closed: bool = False
     reader: ReadFrame | None = None
+    controller_viewport: GameViewport | None = None
 
     @property
     def stopped(self) -> bool:
         return self.runtime.stopped
 
     def capture(self) -> Frame:
-        return self.arrange(self.runtime.capture(reader=self.reader))
+        if self.controller_viewport is None:
+            return self.arrange(self.runtime.capture(reader=self.reader))
+        frame = self.runtime.capture_natural(self.controller_viewport, self.reader)
+        if self.panel == "picker":
+            return centered(frame)
+        if self.panel == "filter":
+            return frame[-720:, -1280:]
+        return frame
 
     def arrange(self, raw: Frame) -> Frame:
-        """The panel's parts of a `Runtime.capture` picture, moved to their reference places."""
+        """Restore UI scale for the initial controller screenshot or an uncovered UID sample."""
         rt = self.runtime
         frame = desquash_frame(raw, rt.capture_horizontal_scale)
         if rt.capture_vertical_scale < 1:
             frame = cv2.resize(frame, (1280, round(720 / rt.capture_vertical_scale)))
-        height, width = frame.shape[:2]
-        if (width, height) == (1280, 720):
-            return frame
-        top = (height - 720) // 2
-        if self.panel == "picker":
-            left = (width - 1280) // 2
-            return frame[top : top + 720, left : left + 1280].copy()
-        if self.panel == "filter":
-            return frame[-720:, -1280:].copy()
-        # Keep all inventory rows on taller screens. The item details are
-        # vertically centered, the header and Buy switch stay on the left.
-        shop = frame[:, -1280:].copy()
-        shop[:70, :250] = frame[:70, :250]
-        shop[630:720, :250] = frame[-90:, :250]
-        shop[600:720, 600:870] = frame[-120:, -680:-410]
-        # Keep the centered refusal toast intact across the edge of the detail panel.
-        shop[100:600, 340:880] = frame[100 + top : 600 + top, -940:-400]
-        return shop
+        return frame
 
     def point(self, x: int, y: int) -> tuple[int, int]:
         ax = 640 if self.panel == "picker" else 1280
@@ -95,6 +102,9 @@ class ShopView:
         x, y, w, h = roi
         # Transfer only the natural-size panel region. Keep hit coordinates
         # in the caller's frame for filter clicks and video annotations.
+        if self.panel == "shop" and y >= 600:
+            # The Buy switch is bottom-left. The Sell button is bottom-right.
+            source = source[-720:, :1280] if x < 250 else source[-720:, -1280:]
         crop = source[y : y + h, x : x + w].copy()
         hits = self.worker.submit(_read_crop, crop).result()
         mapped = []

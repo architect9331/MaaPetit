@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.frame_stream import WorkerFrame
-from maapetit.agent.glenn_food_view import ShopView
+from maapetit.agent.glenn_food_view import ShopView, centered, detail, inventory
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
     GridSlot,
@@ -71,6 +71,7 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> None:
 
 
 def picker_open(frame: Frame) -> bool:
+    frame = centered(frame)
     # Sample both footer buttons away from the pointer left at (829, 531)
     # by the opening click. It can cover the right end of Confirm.
     # Confirm is grey while the last check is off and the total is zero.
@@ -365,6 +366,7 @@ def filter_food(rt: ShopView) -> None:
 
     def consumables(img: Frame) -> bool:
         # The selected category has a dark circular background behind the icon.
+        img = inventory(img)
         y = img.shape[0] // 2 - 145
         return float((img[y - 22 : y + 22, 1196:1244, 1] < 100).mean()) > 0.35
 
@@ -392,20 +394,19 @@ def filter_food(rt: ShopView) -> None:
     require_frame(rt, lambda img: not menu_open(img), "筛选未关闭")
     rt.panel = "shop"
     # Choosing the active filter again preserves the previous scroll offset.
+    before = rt.capture()
     for _ in range(20):
-        before = rt.capture()
         frame, at_top = scroll_grid(rt, before, 10)
         if at_top or same_grid(before, frame):
-            break
-        del frame
-    else:
-        raise Unreadable("背包未回到顶部")
-    require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
+            require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
+            return
+        before = frame
+    raise Unreadable("背包未回到顶部")
 
 
 def grid_rows(frame: Frame) -> list[list[GridSlot]]:
     rows: dict[int, list[GridSlot]] = {}
-    for s in detect_grid_slots(frame):
+    for s in detect_grid_slots(inventory(frame)):
         rows.setdefault(s.row, []).append(s)
     return [
         row
@@ -415,12 +416,13 @@ def grid_rows(frame: Frame) -> list[list[GridSlot]]:
 
 
 def same_grid(before: Frame, after: Frame) -> bool:
-    return grid_frames_similar(compute_grid_fingerprint(before), compute_grid_fingerprint(after))
+    return grid_frames_similar(compute_grid_fingerprint(inventory(before)), compute_grid_fingerprint(inventory(after)))
 
 
 def blank_edge(frame: Frame, ticks: int) -> bool:
     # A whole row of bare panel is exposed only beyond the ends of the list.
     # Even unoccupied inventory slots have a visible ring on the resting grid.
+    frame = inventory(frame)
     band = frame[68:137] if ticks > 0 else frame[-172:-105]
     green = band[:, 907:1167, 1]
     return bool(green.min() > 190 and np.ptp(green) < 5)
@@ -429,7 +431,7 @@ def blank_edge(frame: Frame, ticks: int) -> bool:
 def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
     # At either end Unity overscrolls and springs back. An unchanged first
     # capture means nothing until we have actually seen the list move.
-    initial = compute_grid_fingerprint(before)
+    initial = compute_grid_fingerprint(inventory(before))
     for _ in range(2):
         wheel(rt, 1035, 350, ticks)
         frame = rt.capture()
@@ -440,7 +442,7 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
         deadline = task_time.monotonic() + 1.2
         while task_time.monotonic() < deadline:
             rt.runtime.check_stopped()
-            current = compute_grid_fingerprint(frame)
+            current = compute_grid_fingerprint(inventory(frame))
             moving |= not grid_frames_similar(initial, current)
             bounced |= moving and blank_edge(frame, ticks)
             if moving and grid_frames_similar(previous, current, max_mad=1.0):
@@ -474,6 +476,7 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
 def icon_error(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> float:
     # The inventory follows a curve. Align the icon locally inside its own
     # tile so a raised quantity badge cannot shift the comparison crop.
+    before, after = inventory(before), inventory(after)
     icon = before[a.cy - 16 : a.cy + 16, a.cx - 16 : a.cx + 16]
     area = after[b.cy - 28 : b.cy + 28, b.cx - 28 : b.cx + 28]
     distance = cv2.matchTemplate(area, icon, cv2.TM_SQDIFF)
@@ -635,6 +638,7 @@ class Dish:
 
 
 def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
+    frame = inventory(frame)
     x, y = slot.cx, slot.cy
     hsv = cv2.cvtColor(frame[y - 31 : y - 10, x - 31 : x - 10], cv2.COLOR_BGR2HSV)
     buff = cv2.inRange(hsv, np.array([33, 85, 125], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
@@ -655,6 +659,7 @@ def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
 def selected(frame: Frame, slot: GridSlot) -> bool:
     # Orange fruit on a dark plate can satisfy the fish detector. Check the
     # actual cancel badge above the icon, including its width.
+    frame = inventory(frame)
     x, y = slot.cx, slot.cy
     b, g, r = cv2.split(frame[y - 35 : y - 9, x - 2 : x + 33])
     orange = (r > 195) & (g < 157) & (b < 109)
@@ -871,7 +876,7 @@ def read_label(
 
 
 def _read_details(source: WorkerFrame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
-    frame = source.image
+    frame = detail(source.image)
     rt = worker_ocr()
     label = read_label(rt, frame, names)
     if label is None:
@@ -889,15 +894,14 @@ def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
         # icon starts enlarging as soon as the grid receives hover events.
         rt.picker_closed = False
         x, y = slot.cx, slot.cy
-        icon = before[y - 25 : y + 25, x - 25 : x + 25]
+        icon = inventory(before)[y - 25 : y + 25, x - 25 : x + 25]
         require(rt.move(x, y), "定位背包格子失败")
-        wait_frame(rt, lambda img: cv2.absdiff(icon, img[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
+        wait_frame(rt, lambda img: cv2.absdiff(icon, inventory(img)[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
 
 
 def market_refusal(rt: ShopView, frame: Frame) -> bool:
     """The shop explicitly refused a crop bought by Today's Greenmarket."""
-    center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
-    toast = frame[111:236, center - 270 : center + 270].copy()
+    toast = centered(frame)[111:236, 370:910].copy()
     text = normalize("".join(h.text for h in rt.ocr(frame=toast, roi=(0, 0, 540, 125)) if h.score >= 0.9))
     return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
         "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可", "暂不收购"))
@@ -906,7 +910,7 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
 
 def _slider_reduced(source: WorkerFrame, slot: GridSlot, original: int) -> bool:
     frame = source.image
-    count = read_selected_quantity(worker_ocr(), frame, slot)
+    count = read_selected_quantity(worker_ocr(), detail(frame), slot)
     return count is not None and 1 <= count <= min(7, original - 1)
 
 
@@ -916,7 +920,7 @@ def _matches_selection(source: WorkerFrame, slot: GridSlot, count: int, total: i
         return False
     rt = worker_ocr()
     try:
-        return stack_numbers(rt, frame, slot) == (count, total)
+        return stack_numbers(rt, detail(frame), slot) == (count, total)
     except Unreadable:
         return False
 
@@ -926,7 +930,7 @@ def details_visible(frame: Frame) -> bool:
     # left margin, which slides into place only after the title is visible.
     # A white marking on a moving character can cover a small bright patch.
     # The settled panel has a continuous, uniform margin beside the text.
-    margin = frame[250:324, 578:585]
+    margin = detail(frame)[250:324, 578:585]
     return bool(margin.min() > 170 and np.ptp(margin[:, :, 1]) < 16)
 
 
@@ -972,7 +976,7 @@ def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selec
         reduced = count - len(keep) + 2 < len(keep)
         # Only opening the picker is speculative. No slider or check changes
         # until the original panel has been recognized and matched.
-        adjust_visible = details_visible(frame) and frame[531, 812, 1] < 110
+        adjust_visible = details_visible(frame) and detail(frame)[531, 812, 1] < 110
         if count > 1 and len(keep) < count and not reduced and adjust_visible:
             with pending_read(target.worker, partial(_read_details, WorkerFrame(frame), slot, names)) as details:
                 del frame
@@ -1018,11 +1022,10 @@ def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selec
 def click_slot(rt: ShopView, slot: GridSlot, before: Frame, cursor: ScanCursor | None) -> Frame | None:
     # A rejected crop never acquires a badge. A new toast changes the
     # central text band. Only a positive OCR match may skip the slot.
-    center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
-    band = np.s_[155:190, center - 120 : center + 120]
+    band = np.s_[155:190, 520:760]
     background = cursor.toast_background if cursor else None
-    cleared = background is None or cv2.absdiff(before[band], background).mean() < 10
-    reference = before[band].copy() if cleared else background
+    cleared = background is None or cv2.absdiff(centered(before)[band], background).mean() < 10
+    reference = centered(before)[band].copy() if cleared else background
     assert reference is not None
     attempted = False
 
@@ -1044,7 +1047,7 @@ def click_slot(rt: ShopView, slot: GridSlot, before: Frame, cursor: ScanCursor |
             return False
         # Consecutive crops can show exactly the same message. Require
         # the old toast to disappear before accepting another OCR match.
-        change = cv2.absdiff(reference, img[band]).mean()
+        change = cv2.absdiff(reference, centered(img)[band]).mean()
         if not cleared:
             cleared = change < 10
         elif change > 45:

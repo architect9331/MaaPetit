@@ -876,6 +876,29 @@ def test_picker_cancels_provisional_checks_when_equal_total_prices_move(target):
     assert view.panel == "shop"
 
 
+@pytest.mark.parametrize(
+    ("size", "natural"),
+    [((1280, 720), (1280, 720)), ((1152, 720), (1280, 800)), ((1720, 720), (1720, 720))],
+)
+def test_shop_uses_views_at_natural_ui_scale(size, natural):
+    from maapetit.agent.game_view import GameViewport
+    from maapetit.agent.glenn_food_view import centered, detail, inventory
+
+    viewport = GameViewport(size, 0, size[1])
+    assert viewport.stream_size == natural
+    w, h = natural
+    frame = np.zeros((h, w, 3), np.uint8)
+    assert GameViewport(natural, 0, h).natural(frame) is frame
+    frame[h // 2, w // 2] = 11
+    frame[h // 2, w - 20] = 22
+    frame[100, w - 20] = 33
+    for region in (centered(frame), detail(frame), inventory(frame)):
+        assert np.shares_memory(region, frame)
+    assert centered(frame)[360, 640, 0] == 11
+    assert detail(frame)[360, 1260, 0] == 22
+    assert inventory(frame)[100, 1260, 0] == 33
+
+
 def test_preselection_looks_ahead_only_to_targets_on_this_page():
     from maapetit.agent import glenn_food as food
 
