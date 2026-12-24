@@ -279,8 +279,14 @@ class Runtime:
         with _budget_timed("capture"):
             return self._capture_inner(stop_on_bad_frame=stop_on_bad_frame, reader=reader)
 
+    def capture_natural(self, controller_viewport: GameViewport, reader: Callable[[], Frame | None] | None) -> Frame:
+        """Read at UI scale while keeping input in the controller's coordinate space."""
+        with _budget_timed("capture"):
+            return self._capture_inner(stop_on_bad_frame=True, reader=reader, natural=controller_viewport)
+
     def _capture_inner(
-        self, *, stop_on_bad_frame: bool, reader: Callable[[], Frame | None] | None = None
+        self, *, stop_on_bad_frame: bool, reader: Callable[[], Frame | None] | None = None,
+        natural: GameViewport | None = None,
     ) -> Frame:
         session = active_session()
         if session is not None:
@@ -289,6 +295,7 @@ class Runtime:
         self.frame_viewport = None
         t0 = _wall_time.perf_counter()
         frame = reader() if reader else None
+        streamed = frame is not None and frame.size > 0
         if frame is None:
             job = self.controller.post_screencap()
             job.wait()
@@ -306,12 +313,14 @@ class Runtime:
             viewport, valid_frame = session.parse_frame(frame)
         else:
             viewport, valid_frame = parse_game_frame(frame, self.display_profile)
-        normalized = viewport.normalize(valid_frame)
+        normalized = viewport.natural(valid_frame) if natural else viewport.normalize(valid_frame)
         generation = session.generation if session is not None else None
         if session is not None:
             session.evidence.remember_frame(normalized, generation)
         video_annotations.publish("keys", self._held_inputs())
-        self.frame_viewport = viewport
+        # The controller continues accepting its original short-side coordinates
+        # even when a separate stream renders at a different output size.
+        self.frame_viewport = natural if streamed and natural and viewport.frame_size != natural.frame_size else viewport
         self._viewport_generation = generation
         record_perf_sample("capture", elapsed_ms, frame_wh=viewport.frame_size)
         return normalized
