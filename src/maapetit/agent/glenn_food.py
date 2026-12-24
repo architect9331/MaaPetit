@@ -575,6 +575,10 @@ def grid(
         snapshot = GridSnapshot.capture(before, rows)
         frame, bottom = scroll_grid(rt, snapshot.fingerprint, -5)
         new = grid_rows(frame)
+        # A clipped top row can leave isolated badge detections. Omit it
+        # only on scroll: overlap must still prove the next row was visited.
+        if len(new) > 1 and len(new[0]) < 4:
+            new = new[1:]
         skip = overlap(snapshot, frame, rows, new)
         if cursor and carry:
             # Remap by the verified row correspondence, not by the wheel delta.

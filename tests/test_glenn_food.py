@@ -1145,3 +1145,34 @@ def test_borrowed_frame_can_be_overwritten_while_ocr_and_scroll_are_pending():
     assert np.all(grid.icons[950, 120][16, 16] == 20)
     assert np.all(label[0, 0] == 30)
     assert np.all(stack.panel[0, 0] == 40)
+
+
+def test_partial_row_after_scroll_still_requires_proven_overlap():
+    from maapetit.agent import glenn_food as food
+
+    old = [Mock() for _ in range(4)]
+    clipped = [Mock(), Mock()]
+    fresh = [Mock()]
+    with (
+        patch.object(food, "grid_rows", side_effect=[[old], [clipped, old, fresh]]),
+        patch.object(food.GridSnapshot, "capture"),
+        patch.object(food, "scroll_grid", return_value=(Mock(), True)),
+        patch.object(food, "overlap", return_value=1) as match,
+        patch.object(food, "same_grid", return_value=False),
+    ):
+        assert [slot for _, slot, _ in food.grid(Mock(picker_closed=False))] == old + fresh
+        assert match.call_args.args[-1] == [old, fresh]
+
+
+def test_clipped_badges_do_not_split_the_first_complete_inventory_row():
+    from maapetit.agent import glenn_sell_vision as vision
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    x, y, w, h = vision.GRID_REGION_ROI
+    # Peaks from a 4K scroll with two partial tiles above the first full row.
+    response = np.zeros((h, w), np.float32)
+    for cx, cy in [(1079, 86), (1149, 86), (922, 124), (1001, 119), (1078, 134), (1142, 130)]:
+        response[cy - y, cx - x] = 0.75
+    with patch.object(vision.cv2, "filter2D", return_value=response):
+        slots = vision.detect_grid_slots(frame)
+    assert [(s.row, s.cx) for s in slots] == [(0, 1079), (0, 1149), (1, 922), (1, 1001), (1, 1078), (1, 1142)]

@@ -250,7 +250,8 @@ def detect_grid_slots(
             continue
         kept.append((score, cx, cy))
 
-    kept.sort(key=lambda item: (item[2] // 40, item[1]))
+    # Cluster by height before ordering columns. A tile can cross a bucket boundary.
+    kept.sort(key=lambda item: item[2])
     rows: list[list[tuple[float, int, int]]] = []
     for item in kept:
         if not rows or abs(item[2] - rows[-1][0][2]) > 30:
