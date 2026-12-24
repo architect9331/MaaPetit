@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { SegmentedButton } from '../ui/Segmented';
@@ -104,6 +105,7 @@ export function HandbookModal({
   context,
   actions,
   backBanner,
+  tabKey,
   noBodyPadding = false,
 }: {
   open: boolean;
@@ -118,9 +120,11 @@ export function HandbookModal({
   context?: ReactNode;
   actions?: ReactNode;
   backBanner?: ReactNode;
+  tabKey?: string;
   noBodyPadding?: boolean;
 }) {
   const { t } = useTranslation();
+  const tabBody = useTabEntry(tabKey);
   const titleId = useId();
   const dialog = useRef<HTMLDivElement>(null);
   const isPage = variant === 'page';
@@ -151,6 +155,7 @@ export function HandbookModal({
           </p>
         )}
         <div
+          ref={tabBody}
           className={clsx(
             'grow shrink-0 flex flex-col',
             !noBodyPadding && 'px-3 py-3 md:px-6 md:py-5',

@@ -2,7 +2,7 @@
 
 全部 JSON 复用 `file_io.read_json` / `write_json` 原子写；PNG 采用同目录临时文件
 `fsync` + Win32 退避 `os.replace` 原子写（经 `cv2.imencode`/`imdecode` 兼容中文路径）。
-每日进度复用 `daily.clock.server_day_key()`（UTC+8 06:00 服务端日重置）。
+每日进度复用 `daily.clock.server_day_key()`（server 06:00 服务端日重置）。
 """
 from __future__ import annotations
 
@@ -394,7 +394,7 @@ class IslandCacheStore:
         *,
         now: _dt.datetime | None = None,
     ) -> dict[str, Any]:
-        """读取当日砍树/摇果进度；跨过 UTC+8 06:00 自动归零返回新日键结构。"""
+        """读取当日砍树/摇果进度；跨过 server 06:00 自动归零返回新日键结构。"""
         today = server_day_key(now)
         raw = read_json(self.island_dir(island_id) / "daily_progress.json", default=None)
         if not isinstance(raw, dict) or str(raw.get("day_key", "")) != today:

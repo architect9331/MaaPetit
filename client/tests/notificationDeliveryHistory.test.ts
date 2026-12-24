@@ -100,6 +100,31 @@ it.each(['botToken', 'chatId', 'messageThreadId'])('discards a late Telegram res
   expect(finishDelivery(reverted, 1, [result], 'test', 10).manual.size).toBe(0);
 });
 
+it.each([
+  ['deviceKey', 'ReplacedBarkDeviceKey22'],
+  ['group', 'OtherGroup'],
+  ['level', 'passive'],
+] as const)('discards a late Bark result after editing %s and reverting', (field, nextValue) => {
+  const bark = {
+    id: 'bk', type: 'bark' as const, enabled: false,
+    deviceKey: 'SyntheticBarkDeviceKey22', group: 'MaaPetit', level: 'timeSensitive' as const,
+  };
+  const settings = (target: typeof bark) => ({
+    externalNotification: {
+      delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+      configs: [target],
+    },
+    lockedSecrets: [],
+  });
+  const original = settings(bark);
+  const changed = settings({ ...bark, [field]: nextValue });
+  const result = { ...accepted(bark.id), type: bark.type };
+  const started = beginDelivery(initial, [result], 'test', 0);
+  const edited = reconcileTests(started, original, changed);
+  const reverted = reconcileTests(edited, changed, original);
+  expect(finishDelivery(reverted, 1, [result], 'test', 10).manual.size).toBe(0);
+});
+
 it('revokes a ServerChan Max manual receipt when its SendKey changes', () => {
   const keyA = `scx-475415-${'Ab3'.repeat(8)}`;
   const keyB = `scx-475415-${'Cd4'.repeat(8)}`;

@@ -2,7 +2,7 @@ import iconPaths from '@/data/aggregatorWikiIcons.json';
 import type { AggregatorChannel } from '@/market/contract';
 import { getApiBase } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@tauri-apps/api/core';
 
 export interface AggregatorItemIcon { label: string; url: string; fallbackUrl: string }
 export type AggregatorIconInput = string | {
@@ -18,7 +18,8 @@ export function iconPathVersion(path: string): string {
   return file.split('.')[0].slice(0, 8);
 }
 export function buildAggregatorIconUrl(base: string, label: string, path: string): string {
-  return `${base}/aggregator/icon?name=${encodeURIComponent(label)}&v=${iconPathVersion(path)}`;
+  const endpoint = isTauri() ? convertFileSrc('item', 'mp-icon') : `${base}/aggregator/icon`;
+  return `${endpoint}?name=${encodeURIComponent(label)}&v=${iconPathVersion(path)}`;
 }
 const paths: Readonly<Record<string, string>> = iconPaths;
 const genericNames = new Set(['种子', '家具', '服饰', '物品', '围栏', '连衣裙', '连体裤', '材料', '菜品', '菜谱', '秘方', '图纸', '商品', '食物']);
@@ -66,14 +67,14 @@ export function resolveExactItemIcon(rawName: string): AggregatorItemIcon | unde
   return undefined;
 }
 /** Invoked only after the local HTTP image fails. No work happens during matching. */
-export async function aggregatorIconFallback(icon: AggregatorItemIcon): Promise<string> {
-  if (isTauri()) {
-    const result = await invoke<{ mimeType: string; dataBase64: string }>('aggregator_get_icon', { name: icon.label });
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(result.mimeType) || !/^[A-Za-z0-9+/=]+$/.test(result.dataBase64) || result.dataBase64.length > 2_800_000) throw new Error('Invalid icon response');
-    return `data:${result.mimeType};base64,${result.dataBase64}`;
-  }
-  return icon.fallbackUrl;
+export function tryIconFallback(image: HTMLImageElement, icon: AggregatorItemIcon): boolean {
+  // The native protocol already tries both the disk cache and the Wiki.
+  if (isTauri() || image.dataset.fallbackAttempted) return false;
+  image.dataset.fallbackAttempted = 'true';
+  image.src = icon.fallbackUrl;
+  return true;
 }
+
 function clean(name: string): string {
   return name
     .replace(/\([^)]*\)|（[^）]*）|【[^】]*】|\[[^\]]*\]/g, '')

@@ -1,5 +1,6 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod market_region;
 mod channel_fields;
 mod channel_index;
 pub use channel_index::{ChannelGrant, NotificationChannels};
@@ -83,3 +84,23 @@ impl AppConfigState {
 
 #[cfg(test)]
 mod credential_boundaries;
+
+/// Resolve older profiles that only stored the community provider.
+fn configured_server(config: &serde_json::Value) -> Option<&str> {
+    let settings = &config["settings"];
+    match settings["gameServer"].as_str() {
+        Some(server @ ("cn" | "asia" | "us" | "eu" | "cht")) => Some(server),
+        _ => match settings["aggregatorSource"].as_str() {
+            Some("cn") => Some("cn"),
+            Some("gameta_asia") => Some("asia"),
+            Some("gameta_us") => Some("us"),
+            Some("gameta_eu") => Some("eu"),
+            Some("gameta_cht") => Some("cht"),
+            _ => None,
+        },
+    }
+}
+
+pub fn game_server(config: &serde_json::Value) -> &str {
+    configured_server(config).unwrap_or("cn")
+}

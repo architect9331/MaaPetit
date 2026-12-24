@@ -48,7 +48,11 @@ const livingCatalogs = new Map<LivingCatalogId, LivingCatalog>();
 
 /** 按扫描结果加载要用的物品表；规划同步和核对名字之前调用 */
 export async function loadLivingNames(results: AlbumResults | null | undefined): Promise<void> {
-  const needed = new Set((Object.keys(results ?? {}) as AlbumTab[]).map(livingSectionOf));
+  await loadLivingCatalogs((Object.keys(results ?? {}) as AlbumTab[]).map(livingSectionOf));
+}
+
+export async function loadLivingCatalogs(sections: readonly (LivingCatalogId | null)[]): Promise<void> {
+  const needed = new Set(sections);
   if (needed.has('furniture') && !livingCatalogs.has('furniture')) {
     livingCatalogs.set('furniture', (await import('./furnitureCatalog')).furnitureCatalog);
   }
@@ -257,6 +261,69 @@ function suggestNames(
   return [...options.values()].sort((a, b) => a.rank - b.rank).slice(0, 6).map(({ label }) => label);
 }
 
+type ExactMatch = (raw: string) => Id | null | undefined;
+
+/**
+ * Looks names up in a catalog. `exact` allows only character variants; `resolve` also takes known
+ * misreadings and, with `allowFuzzy`, a unique name one edit away that is not in `excluded`.
+ */
+function nameLookup(tab: AlbumTab, entries: readonly [string, Id][], allowFuzzy: boolean): {
+  exact: ExactMatch;
+  resolve: (raw: string, excluded?: ReadonlySet<Id>) => Id | null | undefined;
+} {
+  const byNormalized = new Map<string, Id>();
+  // A folded name shared by distinct IDs must not fall through to fuzzy matching.
+  const byVariant = new Map<string, Id | null>();
+  const normalizedEntries: [string, Id][] = [];
+  for (const [label, id] of entries) {
+    const norm = normalizeName(label);
+    if (!norm) continue;
+    byNormalized.set(norm, id);
+    const folded = foldVariants(norm);
+    const previous = byVariant.get(folded);
+    byVariant.set(folded, previous === undefined || previous === id ? id : null);
+    normalizedEntries.push([norm, id]);
+  }
+  const exact: ExactMatch = (raw) => {
+    const clean = normalizeName(raw);
+    return clean ? byNormalized.get(clean) ?? byVariant.get(foldVariants(clean)) : undefined;
+  };
+  const resolve = (raw: string, excluded?: ReadonlySet<Id>): Id | null | undefined => {
+    const clean = normalizeName(raw);
+    if (!clean) return undefined;
+    const folded = foldVariants(clean);
+    const alias = OCR_ALIASES.get(clean) ?? OCR_ALIASES.get(folded);
+    let matchedId =
+      byNormalized.get(clean) ??
+      (alias ? (byNormalized.get(alias) ?? byVariant.get(foldVariants(alias))) : undefined) ??
+      byVariant.get(folded);
+    // Fishing lookalikes (e.g. 赤紅 → 赤魟) are only safe for incremental scans.
+    if (tab === 'fish' && allowFuzzy && matchedId === undefined) {
+      matchedId = findFishCreatureId(clean);
+    }
+    if (allowFuzzy && matchedId === undefined && [...clean].length >= 3) {
+      // Allow short names only for one extra edge letter (z香鱼), not an interior edit.
+      // Include longer competing names in the same uniqueness check before accepting it.
+      const edge = /^(?:[a-zA-Z](\p{Script=Han}{2,})|(\p{Script=Han}{2,})[a-zA-Z])$/u.exec(folded);
+      const edgeId = edge ? byVariant.get(edge[1] ?? edge[2]) : undefined;
+      // 多出一个字母的短名字正好是「没收集」的那件时，不去猜是不是别的物品，留给用户核对
+      let fuzzyMatch = edgeId != null && excluded?.has(edgeId) ? null : edgeId;
+      for (const [candidate, candidateId] of fuzzyMatch === null ? [] : normalizedEntries) {
+        if ([...candidate].length < 3 || candidateId === fuzzyMatch) continue;
+        if (excluded?.has(candidateId) || !isEditDistanceOne(folded, foldVariants(candidate))) continue;
+        if (fuzzyMatch !== undefined) {
+          fuzzyMatch = null;
+          break;
+        }
+        fuzzyMatch = candidateId;
+      }
+      matchedId = fuzzyMatch;
+    }
+    return matchedId;
+  };
+  return { exact, resolve };
+}
+
 interface ResolvedTab {
   ids: Id[];
   /** 名字明确读成「没收集」的物品 */
@@ -287,28 +354,11 @@ function resolveTab(
     throw new Error(i18n.t('album.invalid'));
   }
 
-  const byNormalized = new Map<string, Id>();
-  // A folded name shared by distinct IDs must not fall through to fuzzy matching.
-  const byVariant = new Map<string, Id | null>();
-  const normalizedEntries: [string, Id][] = [];
-  for (const [label, id] of entries) {
-    const norm = normalizeName(label);
-    if (!norm) continue;
-    byNormalized.set(norm, id);
-    const folded = foldVariants(norm);
-    const previous = byVariant.get(folded);
-    byVariant.set(folded, previous === undefined || previous === id ? id : null);
-    normalizedEntries.push([norm, id]);
-  }
-
-  const exactId = (raw: string): Id | null | undefined => {
-    const clean = normalizeName(raw);
-    return clean ? byNormalized.get(clean) ?? byVariant.get(foldVariants(clean)) : undefined;
-  };
+  const lookup = nameLookup(tab, entries, allowFuzzy);
   // 一字不差地读成「没收集」的物品，不会是另一个读错的已收集名字
   const notCollected = new Set<Id>();
   for (const raw of missingNames) {
-    const id = exactId(raw);
+    const id = lookup.exact(raw);
     if (id != null) notCollected.add(id);
   }
 
@@ -317,39 +367,11 @@ function resolveTab(
   const missing: number[] = [];
   let blankCount = 0;
   for (const [index, raw] of names.entries()) {
-    const clean = normalizeName(raw);
-    if (!clean) {
+    if (!normalizeName(raw)) {
       blankCount++;
       continue;
     }
-    const folded = foldVariants(clean);
-    const alias = OCR_ALIASES.get(clean) ?? OCR_ALIASES.get(folded);
-    let matchedId =
-      byNormalized.get(clean) ??
-      (alias ? (byNormalized.get(alias) ?? byVariant.get(foldVariants(alias))) : undefined) ??
-      byVariant.get(folded);
-    // Fishing lookalikes (e.g. 赤紅 → 赤魟) are only safe for incremental scans.
-    if (tab === 'fish' && allowFuzzy && matchedId === undefined) {
-      matchedId = findFishCreatureId(clean);
-    }
-    if (allowFuzzy && matchedId === undefined && [...clean].length >= 3) {
-      // Allow short names only for one extra edge letter (z香鱼), not an interior edit.
-      // Include longer competing names in the same uniqueness check before accepting it.
-      const edge = /^(?:[a-zA-Z](\p{Script=Han}{2,})|(\p{Script=Han}{2,})[a-zA-Z])$/u.exec(folded);
-      const edgeId = edge ? byVariant.get(edge[1] ?? edge[2]) : undefined;
-      // 多出一个字母的短名字正好是「没收集」的那件时，不去猜是不是别的物品，留给用户核对
-      let fuzzyMatch = edgeId != null && notCollected.has(edgeId) ? null : edgeId;
-      for (const [candidate, candidateId] of fuzzyMatch === null ? [] : normalizedEntries) {
-        if ([...candidate].length < 3 || candidateId === fuzzyMatch) continue;
-        if (notCollected.has(candidateId) || !isEditDistanceOne(folded, foldVariants(candidate))) continue;
-        if (fuzzyMatch !== undefined) {
-          fuzzyMatch = null;
-          break;
-        }
-        fuzzyMatch = candidateId;
-      }
-      matchedId = fuzzyMatch;
-    }
+    const matchedId = lookup.resolve(raw, notCollected);
     if (matchedId != null) {
       ids.add(matchedId);
     } else {
@@ -471,6 +493,16 @@ function catalogEntriesForTab(tab: AlbumTab): [string, Id][] {
     });
   }
   return CUISINE_RECIPES.map((r) => [r.name, r.id]);
+}
+
+/** 把扫描读到的物品名换成家具图鉴或服饰图鉴里的 id，和同步万象收藏用同一套规则；找不到时为 null。先调用 `loadLivingCatalogs` */
+export function livingIdResolver(section: LivingCatalogId): (name: string) => string | null {
+  const tab = section === 'furniture' ? FURNITURE_TABS[0] : CLOTHING_TABS[0];
+  const { resolve } = nameLookup(tab, catalogEntriesForTab(tab), true);
+  return (name) => {
+    const id = resolve(name);
+    return id == null ? null : String(id);
+  };
 }
 
 /** Material categories that 万象收藏 covers; forage and basic materials are not in it. */

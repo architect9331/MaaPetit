@@ -1,8 +1,11 @@
+import type { AggregatorSource } from '@/types/config';
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import AggregatorPage from '../src/components/AggregatorPage';
+import AggregatorPage, { WantedMatchesDialog } from '../src/components/AggregatorPage';
+vi.mock('@/components/ui/Modal', () => ({ ModalPortal: ({ children }: { children: unknown }) => children, useModalFocusTrap: vi.fn() }));
 import { marketItemName } from '../src/components/aggregator/aggregatorLocale';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import { getItemDisplayPrice, getVegetableReportTarget } from '../src/components/aggregator/aggregatorUtils';
@@ -10,12 +13,12 @@ import { mergeVegetablePlayers } from '../src/services/aggregatorService';
 import type { AggregatorItem } from '../src/market/contract';
 
 const htmlText = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn', reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
+const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn' as AggregatorSource, reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
 vi.mock('../src/stores/appStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/stores/appStore')>();
   const mockStore = Object.assign(
     (selector?: (state: Record<string, unknown>) => unknown) => {
-      const state = { ...actual.useAppStore.getState(), aggregatorSource: fixture.source };
+      const state = { ...actual.useAppStore.getState(), gameServer: fixture.source?.replace("gameta_", "") };
       return selector ? selector(state) : state;
     },
     actual.useAppStore,
@@ -31,7 +34,7 @@ vi.mock('react', async importOriginal => {
 });
 vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
-  return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
+  return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, aggregated: fixture.channel === 'vegetable_price' || fixture.source !== 'cn', loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
 });
 vi.mock('../src/services/aggregatorService', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/services/aggregatorService')>();
@@ -42,16 +45,16 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
   return { ...actual, loadSavedViewMode: () => fixture.view };
 });
 function response(endpoint: string, items: AggregatorItem[]) {
-  return { endpoint, windowKey: aggregatorWindowKey(endpoint as 'shop_items', fixture.now), cooldownUntil: 0, source: 'network_fresh', stale: false, data: { items, pagination: { total: items.length } } };
+  return { endpoint, windowKey: aggregatorWindowKey(endpoint as 'shop_items', fixture.now, fixture.source), cooldownUntil: 0, source: 'network_fresh', stale: false, data: { items, pagination: { total: items.length } } };
 }
 beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
 describe('F-01 reset wording', () => {
-  it('renders one reset notice and current periodic footer with no response', () => {
+  it('renders one reset notice without exposing the internal cache window', () => {
     fixture.channel = 'vegetable_price'; fixture.reset = true;
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     const resetNotice = i18n.t('aggregator.resetNotice').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     expect(html.match(new RegExp(resetNotice, 'g'))).toHaveLength(1);
-    expect(html).toContain('2026-12-08#12'); expect(html).not.toContain(i18n.t('aggregator.rolling'));
+    expect(html).not.toContain('2026-12-08#12');
   });
   it('shows the accepted current-window data without the reset notice', () => {
     fixture.channel = 'vegetable_price'; fixture.response = response('vegetable_prices', [{ id: 'new', crops_data: '小麦:24' }]);
@@ -63,7 +66,7 @@ describe('F-02 catalog price and metadata', () => {
   it.each(['card', 'list'])('renders catalog fallback and category in %s without null or fabricated zero', view => {
     fixture.view = view; fixture.response = response('shop_items', [{ id: 'catalog', item_name: 'fixture', price: null, catalog_price: 540, catalog_category: '家具', notes: null }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('540'); expect(html).toContain(i18n.t('aggregator.currency')); expect(html).toContain(i18n.t('aggregator.catalogCategory.furniture')); expect(html).not.toContain('null');
+    expect(html).toContain('540'); expect(html).toContain(i18n.t('aggregator.currency')); expect(html).toContain(catalogTagLabel('家具', i18n.language)); expect(html).not.toContain('null');
     fixture.response = response('shop_items', [{ id: 'no-price', item_name: 'fixture', price: null, catalog_price: null, notes: null }]);
     expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain(i18n.t('aggregator.price'));
   });
@@ -87,12 +90,14 @@ describe('F-02 catalog price and metadata', () => {
     }]);
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-testid="aggregator-shop-filter-bar"');
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogCategory.clothing'));
+    expect(shopHtml).toContain('data-testid="shop-filter-uncollected"');
+    expect(shopHtml).toContain('data-testid="shop-filter-clear-all"');
+    expect(shopHtml).toContain(catalogTagLabel('服饰', i18n.language));
     expect(shopHtml).toContain('data-shop-item-attrs="true"');
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.blue'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.pink'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogMaterial.fabric'));
-    expect(shopHtml).toContain(i18n.t('aggregator.catalogStyle.romantic'));
+    expect(shopHtml).toContain(catalogTagLabel('蓝色', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('粉色', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('布艺', i18n.language));
+    expect(shopHtml).toContain(catalogTagLabel('浪漫', i18n.language));
 
     fixture.channel = 'wanted';
     fixture.response = response('wanted_items', [{ id: 'w-1', item_name: '求购木材' }]);
@@ -105,7 +110,7 @@ describe('F-03 player grouping retains all original interactions', () => {
   it.each(['card', 'list'])('merges the same player in %s and keeps both per-item likes and own deletes', view => {
     fixture.channel = 'vegetable_price'; fixture.view = view; fixture.owners = { a: 'fixture-a', b: 'fixture-b' }; fixture.response = response('vegetable_prices', rows);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html.match(view === 'card' ? /<article/g : /<tr class=/g)).toHaveLength(2);
+    expect(html.match(/<article/g)).toHaveLength(2);
     expect(html).toContain(marketItemName('小麦', i18n.language));
     expect(html).toContain(marketItemName('辣椒', i18n.language));
     expect(html).toContain(marketItemName('水稻', i18n.language));
@@ -116,23 +121,75 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html.match(new RegExp(`aria-label="${likeLabel}`, 'g'))).toHaveLength(3);
     expect(html).not.toContain('fixture-a'); expect(html).not.toContain('fixture-b');
   });
+  it('keeps each repeated price next to its own ticket actions', () => {
+    fixture.channel = 'vegetable_price';
+    fixture.response = response('vegetable_prices', [
+      { id: 'first', star_code: 'AB12CD34', crops_data: '辣椒:9' },
+      { id: 'second', star_code: 'AB12CD34', crops_data: '辣椒:8' },
+    ]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html).toContain('>9</strong><div data-vegetable-record="first"');
+    expect(html).toContain('>8</strong><div data-vegetable-record="second"');
+  });
+  it.each(['card', 'list'])('keeps the same crop price layout for both sources in %s', view => {
+    fixture.channel = 'vegetable_price';
+    fixture.view = view;
+    fixture.response = response('vegetable_prices', rows);
+    const domestic = renderToStaticMarkup(createElement(AggregatorPage));
+    fixture.source = 'gameta_asia';
+    const international = renderToStaticMarkup(createElement(AggregatorPage));
+    // Compare crop labels and prices independently of CN-only action controls.
+    const prices = (html: string) => Array.from(html.matchAll(/<dl[^>]*>(.*?)<\/dl>/g),
+      ([, content]) => content.match(/<dt[^>]*>.*?<\/dt><dd[^>]*>.*?<\/dd>/g));
+    const columns = prices(domestic);
+    expect(columns).toHaveLength(2);
+    expect(columns[0]).toHaveLength(3);
+    expect(columns[1]).toHaveLength(3);
+    expect(prices(international)).toEqual(columns);
+    expect(international).not.toContain('data-vegetable-record=');
+  });
   it('preserves server order and all original record IDs after filtering/grouping', () => {
     const groups = mergeVegetablePlayers([...rows].reverse());
     expect(groups.map(g => g.key)).toEqual(['star:CD34EF56', 'uid:123456789']);
     expect(groups[1].items.map(i => i.id)).toEqual(['b', 'a']);
     expect(groups[1].crops.map(c => c.price)).toEqual([19, 24]);
   });
-  it('uses crop names as vegetable card title and hides redundant upstream star-code/UID content notes', () => {
+  it('keeps each market percentage with its own price and omits absent percentages', () => {
+    fixture.channel = 'vegetable_price';
+    fixture.source = 'gameta_us';
+    fixture.response = response('vegetable_prices', [{
+      id: 'us', star_code: 'USA-ABCD1234', crops_data: JSON.stringify([
+        { crop: '土豆', price: 40, pct: 67 }, { crop: '辣椒', price: 6, pct: -50 }, { crop: '草莓', price: 31 },
+      ]),
+    }]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    const prices = Array.from(html.matchAll(/<dd[^>]*>(.*?)<\/dd>/g), match => ({
+      price: match[1].match(/<strong[^>]*>(\d+)/)?.[1],
+      pct: match[1].match(/[+-]?\d+%/)?.[0],
+    }));
+    expect(prices).toEqual([
+      { price: '40', pct: '+67%' },
+      { price: '6', pct: '-50%' },
+      { price: '31', pct: undefined },
+    ]);
+  });
+  it('pairs crop names with prices and hides redundant upstream star-code/UID content notes', () => {
     fixture.channel = 'vegetable_price';
     fixture.view = 'card';
     fixture.response = response('vegetable_prices', [
+      { id: 'v5', star_code: 'ABCD1235', crops_data: '土豆:42', content: '星空码: ABCD1235 | UID: 100123456' },
+      { id: 'v3', star_code: 'ABCD1234', crops_data: '辣椒:35', content: '辣椒：35' },
+      { id: 'v4', star_code: 'ABCD1235', crops_data: '辣椒:36', content: '今日菜价' },
       { id: 'v1', author_name: 'Millet', star_code: 'NQHY2P8G', crops_data: '辣椒:24', content: '星空码: NQHY2P8G' },
       { id: 'v2', author_name: 'Alice', star_code: 'AB12CD34', crops_data: '番茄:46', content: '开岛到晚市前' },
     ]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('辣椒', i18n.language)}</h3>`));
-    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('番茄', i18n.language)}</h3>`));
+    expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('辣椒', i18n.language)}</span>`));
+    expect(html).toMatch(new RegExp(`<span[^>]*>${marketItemName('番茄', i18n.language)}</span>`));
     expect(html).not.toContain('星空码: NQHY2P8G');
+    expect(html).not.toContain('星空码: ABCD1235 | UID: 100123456');
+    expect(html).not.toContain('辣椒：35');
+    expect(html).not.toContain('今日菜价');
     expect(html).toContain('开岛到晚市前');
   });
 });
@@ -156,8 +213,8 @@ describe('Market theme integration', () => {
       expect(externalHtml).not.toContain(i18n.t('aggregator.channels.featured_flower'));
       expect(externalHtml).not.toContain('06:00 ·');
       expect(externalHtml).toContain(htmlText(i18n.t('aggregator.publishExternalHint')));
-      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogPlanets')));
-      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogSelectHint')));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.planetCount', { count: 14 })));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.viewSellers')));
       expect(externalHtml).not.toContain(htmlText(i18n.t('aggregator.noCode')));
 
       fixture.channel = 'vegetable_price';
@@ -165,10 +222,10 @@ describe('Market theme integration', () => {
         { id: 'gm-p1', star_code: 'AA11BB22', crops_data: '番茄:45' },
       ]);
       const externalVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(externalVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
+      expect(externalVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportPriceCheck')));
       fixture.source = 'cn';
       const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(cnVegHtml).toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
+      expect(cnVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportPriceCheck')));
 
       // Non-zh-CN locales must localize both crop titles and swap notes (e.g. "丰硕玉米 ×1").
       fixture.source = 'gameta_asia';
@@ -188,18 +245,18 @@ describe('Market theme integration', () => {
         { id: 'gm-p2', star_code: 'AA11BB22', crops_data: '小麦:6,番茄:20,胡萝卜:48' },
       ]);
       const enVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(enVegHtml).toContain('Wheat / Tomato / Carrot');
+      expect(enVegHtml).toMatch(/>Wheat<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>Tomato<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>Carrot<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(enVegHtml).not.toContain('小麦');
 
       await i18n.changeLanguage('ja-JP');
       const jaVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(jaVegHtml).toContain('小麦 / トマト / ニンジン');
+      expect(jaVegHtml).toMatch(/>小麦<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>トマト<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>ニンジン<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(jaVegHtml).not.toContain('番茄');
       expect(jaVegHtml).not.toContain('胡萝卜');
 
       await i18n.changeLanguage('ko-KR');
       const koVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(koVegHtml).toContain('밀 / 토마토 / 당근');
+      expect(koVegHtml).toMatch(/>밀<\/span>.*?<dd[^>]*><strong[^>]*>6<\/strong>.*>토마토<\/span>.*?<dd[^>]*><strong[^>]*>20<\/strong>.*>당근<\/span>.*?<dd[^>]*><strong[^>]*>48<\/strong>/);
       expect(koVegHtml).not.toContain('小麦');
       expect(koVegHtml).not.toContain('番茄');
       expect(koVegHtml).not.toContain('胡萝卜');
@@ -212,8 +269,62 @@ describe('Market theme integration', () => {
   });
 });
 
+describe('wanted matches dialog', () => {
+  const renderDialog = (items: AggregatorItem[]) => renderToStaticMarkup(createElement(WantedMatchesDialog, {
+    items,
+    onClose: () => {},
+    itemName: item => String(item.item_name ?? ''),
+    renderCode: (code, options) => createElement('button', { type: 'button', 'data-testid': 'match-code', 'data-active': String(options.active ?? true) }, code),
+    renderUid: uid => createElement('span', { 'data-testid': 'match-uid' }, `UID ${uid}`),
+    onOpenInChannel: () => {},
+  }));
+
+  it('shows match summary and channel jump actions when upstream matches omit star codes', async () => {
+    const prevLang = i18n.language;
+    try {
+      await i18n.changeLanguage('zh-CN');
+      const html = renderDialog([
+        { id: 1, item_name: '苹果', author_name: 'Alice', author_uid: '10001', price: 120, sourceType: 'shop' },
+        { id: 2, item_name: '草莓', author_name: 'Bob', author_uid: '10002', price: 80, sourceType: 'consignment' },
+      ]);
+      expect(html).toContain(i18n.t('aggregator.matchesSearchHint'));
+      expect(html).not.toContain(i18n.t('aggregator.matchesHint'));
+      expect(html).toContain('格连商店');
+      expect(html).toContain('寄售物品');
+      expect(html).toContain('Alice');
+      expect(html).toContain(`120 ${i18n.t('aggregator.currency')}`);
+      expect(html).toContain('Bob');
+      expect(html).toContain(`80 ${i18n.t('aggregator.currency')}`);
+      expect(html).toContain('去格连商店查看');
+      expect(html).toContain('去寄售物品查看');
+      expect(html).toContain('UID 10001');
+      expect(html).toContain('UID 10002');
+      expect(html).not.toContain(i18n.t('aggregator.noCode'));
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+
+  it('shows matchesHint and star-code controls when a match carries starCode', async () => {
+    const prevLang = i18n.language;
+    try {
+      await i18n.changeLanguage('zh-CN');
+      const html = renderDialog([
+        { id: 3, item_name: '苹果', author_name: 'Carol', price: 90, sourceType: 'shop', star_code: '', starCode: 'AB12CD34' },
+      ]);
+      expect(html).toContain(i18n.t('aggregator.matchesHint'));
+      expect(html).not.toContain(i18n.t('aggregator.matchesSearchHint'));
+      expect(html).toContain('AB12CD34');
+      expect(html).toContain('data-testid="match-code"');
+      expect(html).not.toContain('去格连商店查看');
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+});
+
 it('names vegetable listings using crops_data with related_name and caller fallback', () => {
-  expect(getVegetableReportTarget({ id: '1', crops_data: '[{"crop":"草莓","price":150},{"crop":"水稻","price":10}]' }, '未命名')).toBe('草莓、水稻');
+  expect(getVegetableReportTarget({ id: '1', crops_data: '[{"crop":"草莓","price":150},{"crop":"水稻","price":10}]' }, '未命名')).toBe('草莓 150、水稻 10');
   expect(getVegetableReportTarget({ id: '2', related_name: '胡萝卜' }, '未命名')).toBe('胡萝卜');
   expect(getVegetableReportTarget({ id: '3', crops_data: 'invalid' }, '未命名')).toBe('未命名');
 });

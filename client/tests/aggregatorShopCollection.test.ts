@@ -112,7 +112,7 @@ describe('AggregatorShopFilterBar switch', () => {
       onToggleTag: vi.fn(),
       onClearGroup: vi.fn(),
       onRemoveChip: vi.fn(),
-      onClearAll: vi.fn(),
+      extraChips: [],
       ...props,
     } as never));
 
@@ -127,7 +127,6 @@ describe('AggregatorShopFilterBar switch', () => {
     const html = render({ uncollectedOnly: true, unmarkedCatalogs: ['clothing'] });
     expect(html).toContain('data-testid="shop-filter-uncollected" aria-pressed="true"');
     expect(html).toContain('data-shop-active-chip="uncollected"');
-    expect(html).toContain('data-testid="shop-filter-clear-all"');
     expect(html).toContain(i18n.t('aggregator.itemFilter.scopeExact', { matched: 3 }));
     expect(html).toContain('data-shop-unmarked="clothing"');
     expect(html).not.toContain('data-shop-unmarked="furniture"');

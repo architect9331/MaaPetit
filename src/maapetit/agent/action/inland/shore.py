@@ -20,6 +20,7 @@ from maapetit.agent.inland_fishing_vision import (
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.tree_chopping.vision import PLAYER_TILE_CENTER_XY
+from maapetit.agent.passive_poll import poll_passive_frame
 from .settings import (
     SHORE_APPROACH_MAX_PULSES,
     SHORE_APPROACH_FIRST_PULSE_S,
@@ -347,6 +348,9 @@ def _approach_water_bank_side(
         cur_frame = runtime.capture()
         if cur_frame is None:
             break
+        # Walking keys were released before the capture; approve a whitelisted
+        # visit request now instead of missing it during the approach walk.
+        poll_passive_frame(runtime, cur_frame)
         sdx, sdy = action._measure_ground_shift_px(prev_frame, cur_frame)
         step_dist = math.hypot(sdx, sdy)
         prev_frame = cur_frame.copy()
@@ -507,6 +511,7 @@ def _approach_shore_airwall(
         cur_frame = runtime.capture()
         if cur_frame is None:
             break
+        poll_passive_frame(runtime, cur_frame)
         sdx, sdy = action._measure_ground_shift_px(prev_frame, cur_frame)
         step_dist = math.hypot(sdx, sdy)
         forward_shift = sdx * exp_ux + sdy * exp_uy / _SHORE_FORESHORTENING_Y
@@ -707,6 +712,7 @@ def _return_to_white_line(
         nxt = runtime.capture()
         if nxt is None:
             break
+        poll_passive_frame(runtime, nxt)
         sdx, sdy = action._measure_ground_shift_px(prev_frame, nxt)
         prev_frame = nxt.copy()
         cum_dx += sdx

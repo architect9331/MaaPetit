@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 
 use super::account_rules::{normalize_account_key, valid_account_key};
 use super::backpack::{backpack_dir, backpack_path, read_backpack, write_section, INGREDIENTS};
+use super::lock::lock_file;
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const SCHEMA_VERSION: u64 = 1;
@@ -475,7 +476,7 @@ fn load_record(root: &Path, key: &str) -> Result<(Value, bool), String> {
     Ok((record, moving))
 }
 
-fn active_key(root: &Path) -> Option<String> {
+pub(crate) fn active_key(root: &Path) -> Option<String> {
     let from_index = read_json(&root.join("config/accounts/index.json"))
         .ok()
         .flatten()
@@ -536,7 +537,10 @@ fn listed_accounts(root: &Path, active: Option<&str>, selected: &str) -> Vec<Str
     keys
 }
 
-fn select_key(root: &Path, requested: Option<&str>) -> Result<(String, Option<String>), String> {
+pub(crate) fn select_key(
+    root: &Path,
+    requested: Option<&str>,
+) -> Result<(String, Option<String>), String> {
     let active = active_key(root);
     let selected = match requested.map(str::trim).filter(|k| !k.is_empty()) {
         Some(key) if key == "default" || valid_account_key(key) => key.to_string(),
@@ -561,15 +565,7 @@ fn response(selected: &str, active: Option<&str>, keys: &[String], record: Value
 pub(crate) fn lock_store(root: &Path) -> Result<std::fs::File, String> {
     let dir = cuisine_dir(root);
     std::fs::create_dir_all(&dir).map_err(|_| "无法创建料理记录目录。")?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-        .map_err(|_| "无法打开料理记录锁文件。")?;
-    lock.lock().map_err(|_| "无法锁定料理记录。")?;
-    Ok(lock)
+    lock_file(&dir.join("store.lock"), "料理记录")
 }
 
 pub(crate) fn read_cuisine_record_in(

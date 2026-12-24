@@ -1501,72 +1501,17 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect((h.saved[0].config.settings as Record<string, unknown>).theme).toBe('light');
   });
 
-  it.each([true, false])('persists auto and allows pinning the same source (desktop %s)', async (desktop) => {
-    setTauriEnv(desktop);
-    const store = useAppStore.getState();
-    store.importConfig(makeConfig(), {
-      aggregatorRecommendation: { source: 'gameta_cht', reason: 'timezone' },
-    });
-    expect(useAppStore.getState()).toMatchObject({
-      aggregatorSourcePreference: 'auto', aggregatorSource: 'gameta_cht', gameServer: undefined,
-    });
-    store.setConfigPersistenceReady(true);
-    await vi.advanceTimersByTimeAsync(1000);
-    h.saved.length = 0;
-    store.setAggregatorSource('gameta_cht');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(h.saved[0].config.settings).toMatchObject({ aggregatorSource: 'gameta_cht' });
-    store.setGameServer('asia');
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_cht');
-    store.setAggregatorSource('auto');
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_asia');
-    store.setGameServer('us');
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_us');
-    await vi.advanceTimersByTimeAsync(1000);
-    const saved = h.saved.at(-1)!.config as unknown as MxuConfig;
-    expect(saved.settings).toMatchObject({ gameServer: 'us', aggregatorSource: 'auto' });
-    store.importConfig(saved, { preserveLocalState: true });
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_us');
-    store.importConfig(makeConfig({ instances: [] }), { preserveLocalState: true });
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_cht');
-  });
-
-  it('falls back safely if the host returns a malformed market hint', () => {
-    const store = useAppStore.getState();
-    store.importConfig(makeConfig(), {
-      aggregatorRecommendation: { source: 'gameta_eu', reason: 'unknown' as never },
-    });
-    expect(useAppStore.getState()).toMatchObject({
-      aggregatorSourcePreference: 'auto',
-      aggregatorSource: 'cn',
-      aggregatorRecommendation: { source: 'cn', reason: 'fallback' },
-    });
-  });
-
-  it('keeps legacy CN fixed and treats an invalid selection as auto', () => {
-    const store = useAppStore.getState();
-    const config = makeConfig({ instances: [], settings: { aggregatorSource: 'cn', gameServer: 'eu' } });
-    store.importConfig(config);
-    expect(useAppStore.getState().aggregatorSourcePreference).toBe('cn');
-    expect(useAppStore.getState().aggregatorSource).toBe('cn');
-    config.settings.aggregatorSource = 'bad' as never;
-    store.importConfig(config);
-    expect(useAppStore.getState().aggregatorSourcePreference).toBe('auto');
-    expect(useAppStore.getState().aggregatorSource).toBe('gameta_eu');
-    store.setGameServer('cn');
-    expect(useAppStore.getState().aggregatorSource).toBe('cn');
-  });
-
-  it('keeps the game clock independent of the market source across saves', async () => {
+  it('migrates the legacy market source and persists only the game server', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig({ settings: { aggregatorSource: 'gameta_eu' } }));
-    expect(useAppStore.getState().gameServer).toBeUndefined();
+    expect(useAppStore.getState().gameServer).toBe('eu');
     useAppStore.getState().setConfigPersistenceReady(true);
     await vi.advanceTimersByTimeAsync(1000);
     h.saved.length = 0;
     useAppStore.getState().setGameServer('us');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.saved[0].config.settings).toMatchObject({ gameServer: 'us', aggregatorSource: 'gameta_eu' });
+    expect(h.saved[0].config.settings).toMatchObject({ gameServer: 'us' });
+    expect(h.saved[0].config.settings).not.toHaveProperty('aggregatorSource');
     useAppStore.getState().importConfig(h.saved[0].config as unknown as MxuConfig);
     expect(useAppStore.getState().gameServer).toBe('us');
   });

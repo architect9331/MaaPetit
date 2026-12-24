@@ -37,6 +37,8 @@ from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, PopupCooldowns
 from maapetit.agent.fishing_shared import CastCaught, CastEscaped, CastMiss, StaminaReady
 from maapetit.agent.fishing_stats import VALID_MODES, FishingSessionTracker
 from maapetit.agent.fishing_stop import parse_fishing_stop_policy
+from maapetit.agent.game_keys import GameKeys
+from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.fishing_vision import (
     BLOCKING_MODAL_ROI,
     BLOCKING_PROMPT_ROI,
@@ -1080,6 +1082,7 @@ def _run_world(
     aim_side_effect,
     reel_side_effect=None,
     on_camera: Callable[[int], None] | None = None,
+    plan_line_fn=plan_white_line_contour_2d,
 ):
     def _rot_cam(_ctrl, dx: int, dy: int = 0, **_kw):
         del dy
@@ -1113,8 +1116,281 @@ def _run_world(
                 dialogue_detector=_DummyDialogueDetector(),
                 network_guard=_DummyNetworkGuard(),
                 fish_detector_fn=fish_detector_fn,
+                plan_line_fn=plan_line_fn,
                 stats_tracker=tracker,
             )
+
+
+def test_patrol_jump_option_defaults_off():
+    fishing = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
+    options = next(t["option"] for t in fishing["task"] if t["name"] == "fishing_inland_lake")
+    assert options[options.index("InlandLakeFishing_EnableSprint") + 1] == "InlandLakeFishing_AutoJump"
+    option = fishing["option"]["InlandLakeFishing_AutoJump"]
+    assert option["default_case"] == "No"
+    assert {
+        case["name"]: case["pipeline_override"]["MaaPetit_InlandLakeFishing"]["custom_action_param"]["auto_jump"]
+        for case in option["cases"]
+    } == {"Yes": True, "No": False}
+
+
+def _jump_world():
+    world = _TimedPatrolWorld(
+        {(0, y): "path" for y in range(0, -10, -1)}, start_xy=(0.0, -1.0),
+        axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
+    )
+    world.bindings = GameKeys(values={"jump": "J"})
+    return world
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"auto_jump": False}, {"auto_jump": True, "patrol_strategy": "white_line_legacy"},
+    {"auto_jump": True, "patrol_strategy": "water_edge"},
+])
+def test_patrol_jump_skips_detector_unless_enabled_on_white_line(params):
+    with patch("maapetit.agent.action.inland.patrol.has_jump_prompt") as detector:
+        result = _run_world(
+            _jump_world(), params={"max_grid_steps": 2, **params},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError,
+        )
+    assert result.succeeded
+    detector.assert_not_called()
+
+
+@pytest.mark.parametrize("rejoin", [True, False])
+def test_patrol_jump_at_dead_end_resumes_or_falls_back_to_stop(rejoin):
+    from .test_jump_vision import _add_prompt
+
+    world = _jump_world()
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    end = LineContour2DPlan(found=False, at_dead_end=True)
+    capture = world.capture
+    original_down = world._down
+    jumps = []
+    fish_scans = []
+    route_scans = []
+
+    def frame_with_prompt():
+        frame = capture()
+        _add_prompt(frame)
+        return frame
+
+    def press(binding):
+        if binding.code == ord("J"):
+            assert ord("W") in world._active_key_codes
+            jumps.append(world.elapsed_s)
+        original_down(binding)
+
+    def plan(_frame):
+        route_scans.append(world.elapsed_s)
+        if len(route_scans) == 1:  # Lock the route at startup, then encounter a ledge.
+            return straight
+        if jumps and rejoin and world.elapsed_s - jumps[0] < 2.2:
+            return straight
+        return end
+
+    def detect(_frame):
+        fish_scans.append(world.elapsed_s)
+        return []
+
+    with patch.object(world, "capture", frame_with_prompt), patch.object(world, "_down", press):
+        result = _run_world(
+            world, params={"auto_jump": True, "route_end_mode": "stop", "max_grid_steps": 30},
+            fish_detector_fn=detect, aim_side_effect=AssertionError, plan_line_fn=plan,
+        )
+    assert result.succeeded and result.stop_reason == "到达路线终点"
+    assert len(jumps) == 1
+    assert route_scans[2] - jumps[0] >= 1.0
+    assert fish_scans[1] - jumps[0] >= (1.0 if rejoin else 2.5)
+    assert any("已重新识别前方白线" in msg for msg in world.logs) == rejoin
+    assert any("未能接续白线" in msg for msg in world.logs) != rejoin
+    assert not world._active_key_codes
+
+
+@pytest.mark.parametrize("reach_px", [267.02, 180.0])
+def test_patrol_jump_retries_once_per_persistent_prompt_on_straight_line(reach_px):
+    world = _jump_world()
+    straight = LineContour2DPlan(
+        found=True, at_dead_end=False, bearing_deg=-4.92, preview_bearing_deg=-3.79,
+        line_heading_deg=-0.51, signed_lateral_px=-21.38, reach_px=reach_px,
+    )
+    original_down = world._down
+    jumps = []
+
+    def press(binding):
+        if binding.code == ord("J"):
+            assert ord("W") in world._active_key_codes
+            jumps.append(world.elapsed_s)
+        original_down(binding)
+
+    def visible(_frame, **_kwargs):
+        return not 7.0 <= world.elapsed_s < 8.0
+
+    with patch("maapetit.agent.action.inland.patrol.has_jump_prompt", visible), patch.object(world, "_down", press):
+        result = _run_world(
+            world, params={"auto_jump": True, "max_grid_steps": 55},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError, plan_line_fn=lambda _: straight,
+        )
+    assert result.succeeded
+    assert len(jumps) == 4
+    assert jumps[1] < 7.0 and jumps[2] >= 8.0
+    assert jumps[1] - jumps[0] >= 2.5 and jumps[3] - jumps[2] >= 2.5
+    assert sum("已补跳一次" in msg for msg in world.logs) == 2
+    assert not world._active_key_codes
+
+
+@pytest.mark.parametrize("end_mode", ["stop", "turnaround"])
+def test_patrol_jump_flicker_during_failed_rejoin_preserves_end_action(end_mode):
+    world = _jump_world()
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    end = LineContour2DPlan(found=False, at_dead_end=True)
+    jumps = []
+    original_down = world._down
+
+    def press(binding):
+        if binding.code == ord("J"):
+            jumps.append(world.elapsed_s)
+        original_down(binding)
+
+    def turned():
+        return any("180°" in msg for msg in world.logs)
+
+    def visible(_frame, **_kwargs):
+        return not turned() and not (jumps and 1.0 < world.elapsed_s - jumps[-1] < 1.5)
+
+    def plan(_frame):
+        return straight if not jumps or turned() else end
+
+    with patch("maapetit.agent.action.inland.patrol.has_jump_prompt", visible), patch.object(world, "_down", press):
+        result = _run_world(
+            world, params={"auto_jump": True, "max_grid_steps": 12, "route_end_mode": end_mode},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError, plan_line_fn=plan,
+        )
+    assert result.succeeded and len(jumps) == 1
+    assert turned() == (end_mode == "turnaround")
+    assert result.stop_reason == ("到达路线终点" if end_mode == "stop" else "max_steps_reached")
+    assert not world._active_key_codes
+
+
+def test_patrol_jump_finishes_landing_before_pending_star_order():
+    world = _jump_world()
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    checks = []
+
+    def pending():
+        return not checks and any("已尝试跳跃" in msg for msg in world.logs)
+
+    def check(*_args):
+        assert any("已重新识别前方白线" in msg for msg in world.logs)
+        assert not world._active_key_codes
+        checks.append(world.elapsed_s)
+        return False
+
+    with (
+        patch("maapetit.agent.action.inland.patrol.has_jump_prompt", return_value=True),
+        patch.object(ilf.star_orders, "pending", pending),
+        patch.object(ilf.star_orders, "check", check),
+        patch.object(ilf, "is_idle_hud", return_value=True),
+    ):
+        result = _run_world(
+            world, params={"auto_jump": True, "max_grid_steps": 5},
+            fish_detector_fn=lambda _: [], aim_side_effect=AssertionError, plan_line_fn=lambda _: straight,
+        )
+    assert result.succeeded and len(checks) == 1
+
+
+def test_patrol_jump_prompt_rearms_only_after_consecutive_misses_and_cooldown():
+    world = _jump_world()
+    world.capture_horizontal_scale = 0.95
+    world.capture_vertical_scale = 0.9
+    jump = ilf._PatrolJump(world)
+    frame = world.capture()
+    with patch("maapetit.agent.action.inland.patrol.has_jump_prompt") as detector:
+        detector.return_value = True
+        assert jump.observe(world, world, frame, 0.0)
+        detector.assert_called_once_with(frame, vertical_scale=0.9, horizontal_scale=0.95)
+        jump.consumed = True
+        jump.recovering = True
+        jump.throttle.last_jump_at = 0.0
+        detector.return_value = False
+        for t in (0.5, 0.8, 1.0, 1.1):
+            assert not jump.observe(world, world, frame, t)
+        assert jump.consumed
+        jump.recovering = False
+        jump.last_advance_at = 1.1
+        world.generation += 1
+        jump.observe(world, world, frame, 1.2)
+        assert jump.consumed
+        jump.last_advance_at = 1.2
+        jump.observe(world, world, frame, 1.3)
+        jump.interrupt()
+        jump.last_advance_at = 1.3
+        jump.observe(world, world, frame, 1.4)
+        assert jump.consumed
+        jump.last_advance_at = 1.4
+        jump.observe(world, world, frame, 1.5)
+        assert not jump.consumed
+        assert not jump.throttle.can_jump(1.4)
+        assert jump.throttle.can_jump(1.5)
+
+
+@pytest.mark.parametrize("at_dead_end", [True, False], ids=["dead-end", "lost-line"])
+def test_patrol_jump_after_corner_at_ledge(at_dead_end):
+    world = _jump_world()
+    patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda *_args: True)
+    patrol.jump = ilf._PatrolJump(world)
+    frame = world.capture()
+
+    def step(plan, now):
+        status, _ = patrol.step(
+            world, world, frame, plan, now=now, align_camera=True, loop_at_end=True,
+            has_fish_candidate=False, enable_sprint=False, jump_prompt=True,
+        )
+        return status
+
+    assert step(_corner_plan(10), 0.0) == "pivoted"
+    assert patrol.at_corner and patrol._corner_turn_deg is not None
+    assert step(LineContour2DPlan(found=False, at_dead_end=at_dead_end), 0.2) == "pivoted"
+    assert not patrol.at_corner and patrol._corner_turn_deg is None
+    assert step(LineContour2DPlan(found=False, at_dead_end=True), 0.4) == "jumped"
+    assert not world._active_key_codes
+
+
+def test_patrol_jump_prioritizes_fish_and_only_crosses_short_straight_gaps():
+    world = _jump_world()
+    patrol = ilf._ContinuousLinePatrol()
+    patrol.jump = ilf._PatrolJump(world)
+    straight = LineContour2DPlan(found=True, at_dead_end=False, reach_px=350)
+    lost = LineContour2DPlan(found=False, at_dead_end=False)
+    assert not patrol._can_jump_on_route(lost)
+    assert not patrol._can_jump_on_route(_corner_plan(120))
+    assert patrol._can_jump_on_route(straight)
+    patrol.pivoting = True
+    assert not patrol._can_jump_on_route(straight)
+    patrol.pivoting = False
+    kwargs = dict(align_camera=False, loop_at_end=True, enable_sprint=False, jump_prompt=True)
+    status, _ = patrol.step(world, world, world.capture(), straight, now=0, has_fish_candidate=True, **kwargs)
+    assert status == "moved"
+    patrol.missing_ticks = ilf.BLIND_WALK_TICKS
+    assert not patrol._can_jump_on_route(lost)
+    patrol.missing_ticks = 0
+    status, _ = patrol.step(world, world, world.capture(), lost, now=0.2, has_fish_candidate=False, **kwargs)
+    assert status == "jumped"
+    assert not world._active_key_codes
+
+
+@pytest.mark.parametrize("interruption", ["sleep", "wait"])
+def test_patrol_jump_releases_keys_when_stopped(interruption):
+    world = _jump_world()
+    patrol = ilf._ContinuousLinePatrol()
+    with patch.object(world, interruption, side_effect=TaskStopped("stop")):
+        patrol.jump = ilf._PatrolJump(world)
+        with pytest.raises(TaskStopped):
+            patrol.step(
+                world, world, world.capture(), LineContour2DPlan(found=True, at_dead_end=False, reach_px=350),
+                now=0, align_camera=True, loop_at_end=True, has_fish_candidate=False,
+                enable_sprint=False, jump_prompt=True,
+            )
+    assert not world._active_key_codes
 
 
 def _fish_on_short_route(
@@ -3714,6 +3990,61 @@ class _PopupAdapterStub:
 
 
 class InlandLakeBlockingPopupTests(unittest.TestCase):
+    def test_patrol_jump_waits_for_idle_hud_before_allowing_retraction(self) -> None:
+        # During a ledge jump the Tab badge can vanish and the rod can match its cast slot.
+        hidden = np.zeros((720, 1280, 3), dtype=np.uint8)
+        idle = hidden.copy()
+        runtime = _PopupReplayRuntime(lambda: hidden, lambda **_kw: [])
+        adapter = _PopupAdapterStub()
+        vision = _PopupVisionStub(idle_frames={id(idle)})
+        patrol = self._make_patrol([])
+        patrol.walking = False
+        patrol.jump = ilf._PatrolJump(runtime)
+        patrol.jump.throttle.last_jump_at = 0.0
+        patrol.jump.recovering = True
+        state = ilf._PatrolPopupState()
+
+        def guard(frame):
+            return ilf._guard_patrol_frame(
+                runtime, adapter, patrol, frame, f_vision=vision, fd_vision=_DummyFoodVision(),
+                detector=_DummyDialogueDetector(), net_guard=_DummyNetworkGuard(),
+                counters=ilf._SessionCounters(), skip_zones=[], auto_eat=False, popup_state=state,
+            )[0]
+
+        with (
+            patch.object(ilf.task_time, "monotonic") as clock,
+            patch.object(vision, "is_fishing_rod_active", return_value=True),
+            patch.object(ilf, "has_fishing_blocking_popup_cue", return_value=False) as popup,
+            patch.object(ilf, "dismiss_fishing_blocking_popup", return_value=(False, hidden)),
+            patch("maapetit.agent.action.inland.overlays.retract_cast_and_wait") as retract,
+        ):
+            for elapsed in (0.45, 1.5, 1.7):
+                clock.return_value = elapsed
+                self.assertEqual(guard(hidden), "continue")
+                retract.assert_not_called()
+            popup.return_value = True
+            self.assertEqual(guard(hidden), "continue")
+            retract.assert_not_called()
+            popup.return_value = False
+            for elapsed in (1.9, 2.1):
+                clock.return_value = elapsed
+                self.assertEqual(guard(idle), "ok")
+                self.assertTrue(patrol.wait_for_landing(runtime, idle, elapsed))
+            self.assertFalse(patrol.jump.recovering)
+            self.assertEqual(guard(hidden), "continue")
+            retract.assert_called_once()
+
+            # A second jump with a persistently missing HUD must reach bounded overlay recovery.
+            patrol.jump.throttle.last_jump_at = 3.0
+            patrol.jump.recovering = True
+            clock.return_value = 6.0
+            with patch("maapetit.agent.action.inland.overlays.recover_unknown_fishing_overlay",
+                       side_effect=lambda _rt, img, *, is_blocked: not is_blocked(img)):
+                for _ in range(11):
+                    self.assertEqual(guard(hidden), "continue")
+                self.assertEqual(guard(hidden), "overlay_blocked")
+            retract.assert_called_once()
+
     def _make_patrol(self, pitch_calls: list[int]) -> ilf._ContinuousLinePatrol:
         patrol = ilf._ContinuousLinePatrol(
             plan_fn=lambda _img: LineContour2DPlan(

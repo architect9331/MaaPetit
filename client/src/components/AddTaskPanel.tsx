@@ -966,12 +966,12 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     );
 
     return (
-      <div
+      <FloatingScroll
         id="add-task-panel"
-        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 rounded-panel bg-bg-canvas overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col px-5 pb-5 lg:px-8 lg:pb-6 mp-pane-scroll"
       >
-        <div className="mp-flow-content w-full flex-1 min-h-0 flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3 shrink-0">
+        <div className="mp-flow-content w-full shrink-0 flex flex-col gap-1">
+          <div className="mp-pane-heading flex items-center justify-between gap-3 pt-5 lg:pt-6 pb-3">
             <h2 className="text-title font-semibold text-text-primary shrink-0">
               {t('taskList.addTask')}
             </h2>
@@ -992,7 +992,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
             </button>
           </div>
 
-          <FloatingScroll className="pr-1 space-y-3">
+          <div className="pr-1 space-y-3">
             {hasGroups ? (
               <>
                 {sortedGroups.map((group) => {
@@ -1068,9 +1068,9 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
                 {t('addTaskPanel.noResults')}
               </div>
             )}
-          </FloatingScroll>
+          </div>
         </div>
-      </div>
+      </FloatingScroll>
     );
   }
 

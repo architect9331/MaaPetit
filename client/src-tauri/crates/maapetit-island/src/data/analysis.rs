@@ -99,7 +99,7 @@ pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
                 continue;
             }
             let seconds = n(row, "duration_secs");
-            let (at, title) = stamp(row, day);
+            let (at, title) = stamp(row, day, super::server_hours(c["gameServer"].as_str()));
             let (gold, purple) = if tab == 3 {
                 (0., 0.)
             } else {
@@ -231,6 +231,7 @@ fn strategy(items: &[Sample], sel: Selection) -> Value {
                 "white_line_legacy" => "白线寻路（旧版）",
                 "water_edge" => "水岸寻路（白线保底）",
                 "inner_bank" => "分段环塘内岸",
+                "six_ponds" => "双排六池塘",
                 _ => "",
             }
         } else {
@@ -377,7 +378,7 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
             if (mode != 0 && filter != m) || (catches == 0. && attempts == 0. && seconds < 30.) {
                 continue;
             }
-            let (at, title) = stamp(row, day);
+            let (at, title) = stamp(row, day, super::server_hours(c["gameServer"].as_str()));
             let (gold, purple) = if tab == 3 {
                 (0., 0.)
             } else {

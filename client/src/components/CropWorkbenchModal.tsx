@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Sprout, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -51,7 +52,6 @@ export function CropWorkbenchModal({
   const { t, cropName } = useCropLabels();
   const isPage = variant === 'page';
   const dialog = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
   const [detailSeed, setDetailSeed] = useState(initialCropSeedId ?? null);
   const detailCrop = detailSeed == null ? undefined : CROP_BY_SEED.get(detailSeed);
   useModalFocusTrap({
@@ -60,6 +60,7 @@ export function CropWorkbenchModal({
     onEscape: detailCrop ? () => setDetailSeed(null) : navigationBack ?? onClose,
   });
   const [tab, setTab] = useState<CropWorkbenchTab>(detailCrop ? 'handbook' : initialTab);
+  const body = useTabEntry(isPage ? tab : undefined);
   // 切换页签或跳到其他工作台时只保留输入，面板及其浮层随视图卸载。
   const filters = useCatalogFilters();
   const radiant = useRadiantInputs();

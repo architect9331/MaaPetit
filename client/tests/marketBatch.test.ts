@@ -1,23 +1,25 @@
+import { CROP_PRICE_RANGES } from '@/market/listingRules';
 import { afterEach, expect, it, vi } from 'vitest';
 import { captureMarketBatch } from '@/components/app/subscriptionNotifications/marketBatch';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorVegetablePriceSubscriptionNotifier';
+import { marketSource, type GameServer } from '@/types/config';
 import { aggregatorWindowKey } from '@/market/listingRules';
 
 const store = vi.hoisted(() => {
-  const listeners = new Set<(state: { aggregatorSource: string }) => void>();
-  let aggregatorSource = 'cn';
+  const listeners = new Set<(state: { gameServer: string }) => void>();
+  let gameServer = 'cn';
   return {
     configPersistenceReady: true,
-    getState: () => ({ aggregatorSource }),
+    getState: () => ({ gameServer }),
     listeners: () => listeners.size,
-    subscribe(fn: (state: { aggregatorSource: string }) => void) {
+    subscribe(fn: (state: { gameServer: string }) => void) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
     change(source: string) {
-      aggregatorSource = source;
-      listeners.forEach(fn => fn({ aggregatorSource }));
+      gameServer = source.replace('gameta_', '');
+      listeners.forEach(fn => fn({ gameServer }));
     },
   };
 });
@@ -81,7 +83,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
   vi.setSystemTime(boundary - 1000);
   const initial = shopping
     ? { id: 'due', itemName: '小麦', remindAt: boundary - 2000 }
-    : { id: 'due', crop: '小麦' };
+    : { id: 'due', crop: '小麦', target: 12 };
   const key = 'maapetit.aggregator.' + (shopping ? 'itemSubscriptions' : 'vegetablePriceSubscriptions');
   let saved = JSON.stringify([initial]);
   const write = vi.fn();
@@ -121,7 +123,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
     cross: () => vi.setSystemTime(boundary + 1000),
     run: shopping ? useAggregatorItemSubscriptionNotifier : useAggregatorVegetablePriceSubscriptionNotifier,
     response: (price = 18) => ({
-      stale: false, windowKey: aggregatorWindowKey(endpoint),
+      endpoint, stale: false, windowKey: aggregatorWindowKey(endpoint, Date.now(), marketSource(store.getState().gameServer as GameServer)),
       data: { items: [{ id: 1, item_name: '小麦', crops_data: '小麦:' + price, star_code: 'AA11BB22' }] },
     }),
   };
@@ -294,7 +296,9 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     await flush();
     const original = m.read();
     expect(original.pendingRequestId).toBe('request-1');
-    if (endpoint === 'shop_items') m.replace([{ ...m.initial, id: 'new' }, original]);
+    // A second check in the same window needs a new price target subscription.
+    const replacement = { ...m.initial, id: 'new' };
+    m.replace(endpoint === 'shop_items' ? [replacement, original] : [replacement]);
     await vi.advanceTimersByTimeAsync(119_999);
     m.focus();
     await flush();
@@ -381,10 +385,11 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     const m = market(endpoint);
     const first = endpoint === 'shop_items'
       ? { ...m.initial, id: 'other', itemName: '土豆' }
-      : { ...m.initial, id: 'other', crop: null };
+      : { ...m.initial, id: 'other', crop: '土豆' };
     m.replace([m.initial, first]);
     const late = Promise.withResolvers<ReturnType<typeof m.response>>();
-    host.fetch.mockResolvedValueOnce(m.response(24)).mockReturnValueOnce(late.promise)
+    const firstPage = m.response(24);
+    host.fetch.mockResolvedValueOnce({ ...firstPage, data: { ...firstPage.data, pagination: { totalPages: 2 } } }).mockReturnValueOnce(late.promise)
       .mockResolvedValue({ stale: true, data: {} });
     m.run();
     await flush();
@@ -392,7 +397,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     m.cross();
     late.resolve(m.response(12));
     await flush();
-    expect(host.fetch).toHaveBeenCalledTimes(4);
+    expect(host.fetch).toHaveBeenCalledTimes(endpoint === 'shop_items' ? 4 : 3);
     expect(m.submit).not.toHaveBeenCalled();
     expect(m.write).not.toHaveBeenCalled();
   });
@@ -403,7 +408,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     host.fetch.mockReturnValueOnce(late.promise);
     m.run();
     await flush();
-    const edited = endpoint === 'shop_items' ? { itemName: '土豆' } : { crop: null };
+    const edited = endpoint === 'shop_items' ? { itemName: '土豆' } : { crop: '土豆' };
     m.replace(action === 'delete' ? [] : [{ ...m.initial, ...edited }]);
     late.resolve(m.response());
     await flush();
@@ -444,7 +449,7 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
   it(endpoint + ' settles a submitted request under its original source', async () => {
     const m = market(endpoint);
     const receipt = Promise.withResolvers<typeof accepted>();
-    host.fetch.mockResolvedValueOnce(m.response(24)).mockResolvedValueOnce(m.response(12));
+    host.fetch.mockResolvedValueOnce(m.response(24)).mockImplementationOnce(async () => m.response(12));
     m.submit.mockReturnValueOnce(receipt.promise);
     m.run();
     await flush();
@@ -487,4 +492,35 @@ it('price wake throttling survives focus bursts but does not suppress a new wind
   await flush();
   expect(m.begins()).toHaveLength(3);
   expect(m.submit).toHaveBeenCalledTimes(2);
+});
+
+it.each([1, 10, 17])('reads the same two quote pages for %i crop subscriptions', async count => {
+  const m = market('vegetable_prices');
+  m.replace(Object.keys(CROP_PRICE_RANGES).slice(0, count).map(crop => ({ id: crop, crop })));
+  host.fetch.mockImplementation(async ({ page }) => ({
+    ...m.response(), data: {
+      items: [{ id: page, crops_data: page === 1 ? '小麦:18' : '小麦:24' }],
+      pagination: { page, limit: 100, total: 168 },
+    },
+  }));
+  m.run();
+  await flush();
+  expect(host.fetch.mock.calls.map(([q]) => [q.page, q.limit, q.crop])).toEqual([[1, 100, undefined], [2, 100, undefined]]);
+  expect(m.submit).toHaveBeenCalledTimes(1);
+  expect(m.read().lastNotifiedPrice).toBe(24);
+});
+
+it('checks the missing crop directly when the market exceeds the page budget', async () => {
+  const m = market('vegetable_prices');
+  host.fetch.mockImplementation(async ({ page, crop }) => ({
+    ...m.response(), data: {
+      items: [{ id: page, crops_data: crop ? '小麦:24' : '番茄:48' }],
+      pagination: { page, limit: 100, total: 4001 },
+    },
+  }));
+  m.run();
+  await flush();
+  expect(host.fetch).toHaveBeenCalledTimes(41);
+  expect(host.fetch.mock.calls[40][0]).toMatchObject({ page: 1, crop: '小麦', sort: 'price', order: 'desc' });
+  expect(m.read().lastNotifiedPrice).toBe(24);
 });

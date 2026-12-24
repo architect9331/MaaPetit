@@ -111,9 +111,8 @@ describe('workbench detail navigation', () => {
     const tab = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.tabRecipes'));
     const sort = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.sortDefault'));
     expect(tab?.className).toContain('text-choice');
-    expect(sort?.className).toContain('mp-seg-item');
-    expect(sort?.className).toContain('is-active');
-    expect(sort?.className).toContain('text-text-primary');
+    expect(sort?.getAttribute('role')).toBe('combobox');
+    expect(sort?.getAttribute('aria-label')).toContain(i18n.t('handbook.sortBy'));
     for (const label of [
       i18n.t('cookingWorkbench.category'),
     ]) {

@@ -1,144 +1,33 @@
 import { useTranslation } from 'react-i18next';
-import { Globe, Check, ExternalLink } from 'lucide-react';
-import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
-import { useShallow } from 'zustand/react/shallow';
-import { AGGREGATOR_SOURCES, type AggregatorSource, type AggregatorSourcePreference } from '@/types/config';
+import { GAME_SERVERS, marketSource, parseGameServer } from '@/types/config';
+import { SERVER_UTC_HOURS } from '@/stores/accountStateStore';
+import { HelpTip } from '@/components/ui/HelpTip';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 
-const choices: readonly AggregatorSourcePreference[] = ['auto', ...AGGREGATOR_SOURCES];
-
-const SOURCE_META: Readonly<
-  Record<
-    AggregatorSource,
-    {
-      host: string;
-      badge: string;
-      externalPublish: boolean;
-    }
-  >
-> = {
-  cn: { host: 'xbgd.sanha2333.cn', badge: 'CN', externalPublish: false },
-  gameta_asia: { host: 'gameta.gg · Asia', badge: 'ASIA', externalPublish: true },
-  gameta_us: { host: 'gameta.gg · America', badge: 'US', externalPublish: true },
-  gameta_eu: { host: 'gameta.gg · Europe', badge: 'EU', externalPublish: true },
-  gameta_cht: { host: 'gameta.gg · TW / HK / MO', badge: 'CHT', externalPublish: true },
-};
-
-export function AggregatorSection({ embedded = false }: { embedded?: boolean } = {}) {
+export function AggregatorSection() {
   const { t } = useTranslation();
-  const { preference, aggregatorSource, setAggregatorSource, reason } = useAppStore(
-    useShallow((state) => ({
-      preference: state.aggregatorSourcePreference,
-      reason: state.gameServer ? 'gameServer' : state.aggregatorRecommendation.reason,
-      aggregatorSource: state.aggregatorSource,
-      setAggregatorSource: state.setAggregatorSource,
-    })),
-  );
-
-  const autoStatus = t('settings.aggregatorSource.autoStatus', {
-    server: t(`settings.aggregatorSource.short.${aggregatorSource}`),
-    reason: t(`settings.aggregatorSource.reason.${reason}`),
-  });
-
-  const content = (
-    <div id="card-aggregator-source" className="mp-card divide-y divide-border">
-      {embedded && (
-        <div className="mp-card-head">
-          <div>
-            <h3 className="mp-card-title">{t('settings.aggregatorSource.title')}</h3>
-            <p className="text-xs text-text-secondary">{t('settings.aggregatorSource.subtitle')}</p>
-          </div>
-        </div>
-      )}
-      <div className="p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-          <Globe className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
-          <span>{t('settings.aggregatorSource.serverLabel')}</span>
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-label={t('settings.aggregatorSource.serverLabel')}
-          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-        >
-          {choices.map((source) => {
-            const selected = preference === source;
-            const meta = source === 'auto' ? undefined : SOURCE_META[source];
-            return (
-              <button
-                key={source}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => setAggregatorSource(source)}
-                className={clsx(
-                  'flex items-start justify-between gap-3 rounded-panel border p-3 text-left transition-all',
-                  selected
-                    ? 'border-transparent bg-[var(--mp-selected-bg)]'
-                    : 'border-border bg-bg-canvas hover:border-border-strong hover:bg-bg-hover/60',
-                )}
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-text-primary">
-                      {t(`settings.aggregatorSource.options.${source}.name`)}
-                    </span>
-                    <span
-                      className={clsx(
-                        'inline-flex items-center rounded px-1.5 py-0.5 text-micro font-bold tracking-wide',
-                        selected
-                          ? 'bg-cta-bg text-cta-text'
-                          : 'bg-bg-tertiary text-text-secondary',
-                      )}
-                    >
-                      {meta?.badge ?? t('settings.aggregatorSource.recommended')}
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-secondary leading-relaxed">
-                    {t(`settings.aggregatorSource.options.${source}.desc`)}
-                  </p>
-                  {meta ? (
-                    <div className="flex items-center gap-1.5 text-caption font-mono text-text-muted">
-                      <span>{meta.host}</span>
-                      {meta.externalPublish && (
-                        <span className="inline-flex items-center gap-0.5 text-accent">
-                          · <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                        </span>
-                      )}
-                    </div>
-                  ) : selected && (
-                    <p className="text-caption font-medium text-accent">{autoStatus}</p>
-                  )}
-                </div>
-                <span
-                  className={clsx(
-                    'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
-                    selected
-                      ? 'mp-checkbox-checked'
-                      : 'border-border-strong bg-bg-elevated',
-                  )}
-                >
-                  {selected && <Check className="w-3 h-3" aria-hidden="true" />}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-  if (embedded) return content;
+  const server = useAppStore(state => state.gameServer);
+  const setServer = useAppStore(state => state.setGameServer);
+  const title = t('settings.aggregatorSource.title');
   return (
-    <section id="section-aggregator" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5">
-          <h2 className="text-base font-bold text-text-primary">
-            {t('settings.aggregatorSource.title')}
-          </h2>
-          <p className="text-xs text-text-secondary">{t('settings.aggregatorSource.subtitle')}</p>
-        </div>
+    <div id="card-aggregator-source" className="mp-card flex flex-wrap items-center gap-4 p-4">
+      <div className="min-w-0 flex flex-1 items-center gap-2">
+        <h3 className="mp-card-title">{title}</h3>
+        <HelpTip alwaysVisible content={t('settings.aggregatorSource.subtitle')} />
       </div>
-      {content}
-    </section>
+      <SelectDropdown
+        ariaLabel={title} value={server} className="w-52 max-w-full"
+        options={GAME_SERVERS.map(value => {
+          const hours = SERVER_UTC_HOURS[value];
+          const name = t(`settings.aggregatorSource.short.${marketSource(value)}`);
+          return { value, label: `${name} (UTC${hours > 0 ? '+' : ''}${hours})` };
+        })}
+        onChange={value => {
+          const selected = parseGameServer(value);
+          if (selected) setServer(selected);
+        }}
+      />
+    </div>
   );
 }

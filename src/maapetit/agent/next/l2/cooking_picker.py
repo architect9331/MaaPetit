@@ -30,8 +30,9 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, STALE, BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
 
-from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars, star_mask
+from .cooking_ingredients import INVENTORY_TABS, SWATCHES, stack_stars, star_mask
 from .cooking_inventory import (
+    DETAIL_NAME_AREA,
     FREE_LIST,
     MIN_THUMB_DRAG,
     RING_RADIUS,
@@ -40,6 +41,7 @@ from .cooking_inventory import (
     DetectionFailed,
     ListLayout,
     StaleBudget,
+    badges,
     cell_centers,
     identify,
     thumb_step,
@@ -69,8 +71,6 @@ TWIN_COLOUR_GAP = 12.0
 SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from its centre
 EMPTY_SLOT_RADIUS = 25  # an empty slot is a dark disc with the category's outline and no count
 EMPTY_SLOT_DARK = 0.5
-BADGE_TO_CELL = (-13, 24)  # a stack's centre from its minus badge
-DETAIL_NAME_AREA = (422, 193, 655, 231)  # panel corners of the name on the selected card
 DETAIL_STARS_AREA = (403, 91, 466, 139)  # stars at the top left of the card
 POPUP_AREA = (520, 90, 760, 700)  # where the "− n +" bar opens, right of the list
 POPUP_SPAN = 221  # from its "−" to its "+"
@@ -411,20 +411,12 @@ class IngredientPicker:
 
     def _badged(self, panel: Frame) -> list[tuple[int, int]]:
         """The centres of the stacks in use (under a minus badge), in panel coordinates."""
-        left, top, right, bottom = self._list.list_area
-        return [(left + 20 + x + BADGE_TO_CELL[0], top + y + BADGE_TO_CELL[1])
-                for x, y in minus_centers(panel[top:bottom, left + 20:right + 1])]
+        return [stack for _, stack in badges(panel, self._list)]
 
     def badges(self, observation: Observation) -> list[tuple[tuple[int, int], tuple[int, int]]]:
         """(minus button, its stack's centre) for every stack in use, in frame coordinates."""
-        panel = observation.panel()
-        left, top, right, bottom = self._list.list_area
-        found = []
-        for x, y in minus_centers(panel[top:bottom, left + 20:right + 1]):
-            px, py = left + 20 + x, top + y
-            found.append((observation.panel_point(px, py),
-                          observation.panel_point(px + BADGE_TO_CELL[0], py + BADGE_TO_CELL[1])))
-        return found
+        return [(observation.panel_point(*minus), observation.panel_point(*stack))
+                for minus, stack in badges(observation.panel(), self._list)]
 
     def badge_count(self, observation: Observation, minus: tuple[int, int]) -> int | None:
         """Total units taken from this stack across all slots, left of its orange minus."""

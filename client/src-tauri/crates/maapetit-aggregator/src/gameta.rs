@@ -6,7 +6,7 @@
 //! normalizes them into the `AggregatorListData` / `AggregatorItem` contract.
 
 use super::{
-    bounded_text, window_key, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
+    bounded_text, market_window, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
     AggregatorFetchResponse, AggregatorState, Normalized,
 };
 use futures_util::future::{join_all, BoxFuture, Shared};
@@ -50,7 +50,6 @@ pub(super) struct GametaRawEntry {
     pub(super) fetched_at: i64,
     pub(super) expires_at: i64,
     pub(super) cooldown_until: i64,
-    pub(super) window_key: String,
     pub(super) value: Value,
 }
 
@@ -76,12 +75,11 @@ impl GametaRawCache {
         &mut self,
         key: &str,
         now: i64,
-        current_window: &str,
     ) -> Option<GametaRawEntry> {
         let valid = self
             .entries
             .get(key)
-            .is_some_and(|e| now < e.expires_at && e.window_key == current_window);
+            .is_some_and(|e| now < e.expires_at);
         if !valid {
             return None;
         }
@@ -90,11 +88,8 @@ impl GametaRawCache {
         self.entries.get(key).cloned()
     }
 
-    pub(super) fn get_stale(&self, key: &str, current_window: &str) -> Option<GametaRawEntry> {
-        self.entries
-            .get(key)
-            .filter(|e| e.window_key == current_window)
-            .cloned()
+    pub(super) fn get_stale(&self, key: &str) -> Option<GametaRawEntry> {
+        self.entries.get(key).cloned()
     }
 
     pub(super) fn insert(&mut self, key: String, entry: GametaRawEntry, now: i64) {
@@ -125,11 +120,6 @@ impl GametaRawCache {
         self.lru.retain(|k| self.entries.contains_key(k));
     }
 
-    pub(super) fn purge_window(&mut self, endpoint: AggregatorEndpoint, current_window: &str) {
-        self.entries
-            .retain(|_, v| !v.kind.matches_endpoint(endpoint) || v.window_key == current_window);
-        self.lru.retain(|k| self.entries.contains_key(k));
-    }
 }
 
 pub(super) struct GametaRawRequest<'a> {
@@ -381,20 +371,20 @@ pub(super) fn extract_market_rows(
         }
 
         let mut best_coin = 0_i64;
-        let mut best_pct: Option<i64> = None;
         let mut best_name = String::new();
         let mut crops_json = Vec::with_capacity(filtered.len());
         let mut search_blob = format!("{code} {planet_name}");
         for (cname, coin, pct) in &filtered {
-            crops_json.push(json!({ "crop": cname, "price": coin }));
+            let mut crop = json!({ "crop": cname, "price": coin });
+            if let Some(pct) = pct {
+                crop["pct"] = json!(pct);
+            }
+            crops_json.push(crop);
             search_blob.push(' ');
             search_blob.push_str(cname);
             if *coin > best_coin {
                 best_coin = *coin;
                 best_name = cname.clone();
-            }
-            if let Some(p) = *pct {
-                best_pct = Some(best_pct.map_or(p, |cur| cur.max(p)));
             }
         }
 
@@ -403,12 +393,6 @@ pub(super) fn extract_market_rows(
         }
 
         let crops_data = serde_json::to_string(&crops_json).unwrap_or_else(|_| "[]".into());
-        let note = match best_pct {
-            Some(p) if p >= 0 => format!("+{p}%"),
-            Some(p) => format!("{p}%"),
-            None => String::new(),
-        };
-
         rows.push((
             best_coin,
             json!({
@@ -419,7 +403,6 @@ pub(super) fn extract_market_rows(
                 "related_value": best_coin,
                 "price": best_coin,
                 "crops_data": crops_data,
-                "notes": note,
                 "status": "active",
             }),
         ));
@@ -757,7 +740,12 @@ async fn fetch_shop_items(
         ));
     }
 
-    let matched = match_glenn_catalog_items(glenn_items, &ctx.search);
+    let mut matched = match_glenn_catalog_items(glenn_items, &ctx.search);
+    // A catalog drill-down requests one exact item and pages through all its sellers.
+    let exact_id = ctx.search.strip_prefix('#').and_then(|s| s.parse::<u64>().ok());
+    if let Some(id) = exact_id {
+        matched.retain(|entry| entry.0 == id);
+    }
     let mut seller_cards: Vec<Value> = Vec::new();
     let mut all_from_cache = catalog_raw.from_cache;
     let mut any_stale = catalog_raw.stale;
@@ -818,7 +806,8 @@ async fn fetch_shop_items(
                     .get("sellers")
                     .and_then(|v| v.as_array())
                 {
-                    for (idx, seller) in sellers.iter().take(30).enumerate() {
+                    let limit = if exact_id.is_some() { sellers.len() } else { 30 };
+                    for (idx, seller) in sellers.iter().take(limit).enumerate() {
                         let code = seller
                             .get("code")
                             .and_then(|v| v.as_str())
@@ -921,7 +910,7 @@ pub(super) async fn fetch_gameta(
         crop: bounded_text(&request.crop, 32),
         sort_asc: request.order.as_deref() == Some("asc"),
         force: request.force_refresh == Some(true),
-        window: window_key(endpoint, now),
+        window: market_window(n.source, endpoint, now),
         n,
     };
 

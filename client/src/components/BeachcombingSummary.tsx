@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import { useState } from 'react';
 import { Clock3, Shell } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -69,8 +70,9 @@ export function BeachcombingSummary({ sessions, now, day }: {
 export function BeachcombingTaskSummary() {
   const snapshot = useBeachcombingStats(true);
   const { t } = useTranslation();
+  const server = useAppStore(state => state.gameServer);
   if (!snapshot) return null;
-  const day = petitServerDayKey();
+  const day = petitServerDayKey(Date.now(), server);
   const sessions = snapshot.data?.stats?.kinds?.shore?.days?.[day]?.sessions ?? [];
   if (!autoShoreSessions(sessions).length) {
     return <div className="mp-card p-4 text-xs text-text-secondary">

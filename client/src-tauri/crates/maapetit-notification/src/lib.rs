@@ -14,6 +14,7 @@
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
 pub mod desktop;
+mod bark;
 mod executor;
 mod qq;
 mod qq_binding;
@@ -58,6 +59,7 @@ enum NotificationOperation {
     CustomWebhook,
     ServerChanMax,
     Telegram,
+    Bark,
 }
 
 impl NotificationOperation {
@@ -69,6 +71,7 @@ impl NotificationOperation {
             Self::QqSend => "qq_send",
             Self::CustomWebhook => "custom_webhook",
             Self::Telegram => "telegram",
+            Self::Bark => "bark",
             Self::ServerChanMax => "serverchan_max",
         }
     }
@@ -291,6 +294,13 @@ pub struct NotificationConfig {
     pub chat_id: String,
     #[serde(default, rename = "messageThreadId")]
     pub message_thread_id: String,
+    // bark（固定官方端点 https://api.day.app/push，Device Key 落盘加密）
+    #[serde(default, rename = "deviceKey")]
+    pub device_key: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub level: String,
 }
 
 /// 单个渠道的发送结果
@@ -350,6 +360,10 @@ impl NotificationConfig {
         telegram::Telegram::parse(&self.bot_token, &self.chat_id, &self.message_thread_id)
     }
 
+    fn bark(&self) -> Result<bark::Bark, submission::Failure> {
+        bark::Bark::parse(&self.device_key, &self.group, &self.level)
+    }
+
     pub fn valid_automatic_destination(&self) -> bool {
         match self.kind.as_str() {
             "customWebhook" => webhook::valid_destination(
@@ -359,6 +373,7 @@ impl NotificationConfig {
             ),
             "qqBot" => self.has_qq_credentials(),
             "telegram" => self.telegram().is_ok(),
+            "bark" => self.bark().is_ok(),
             "serverChanMax" => {
                 serverchan_max::server_chan_max_uid(self.send_key.as_deref().unwrap_or("")).is_ok()
             }
@@ -706,6 +721,10 @@ enum DeliveryCode {
     TelegramRejected,
     TelegramRateLimited,
     TelegramUnconfirmed,
+    BarkRejected,
+    BarkRateLimited,
+    BarkUnavailable,
+    BarkUnconfirmed,
     ServerChanMaxRejected,
     ServerChanMaxRateLimited,
     ServerChanMaxUnavailable,
@@ -946,6 +965,9 @@ pub async fn test_external_notification(
     // Only V2 generates the fixed sample for these channels.
     if config.kind == "telegram" {
         return Err("请使用 Telegram 渠道的发送测试按钮。".into());
+    }
+    if config.kind == "bark" {
+        return Err("请使用 Bark 渠道的发送测试按钮。".into());
     }
     if config.kind == "clawbotLive" {
         return Err("请使用微信渠道的发送测试按钮。".into());

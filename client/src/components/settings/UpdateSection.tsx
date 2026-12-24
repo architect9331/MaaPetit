@@ -45,8 +45,11 @@ import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { ChangelogModal } from '../ChangelogModal';
 import { GithubTokenGuideDialog } from './system/GithubTokenGuideDialog';
+import { SettingsLinkBanner } from './SettingsLinkBanner';
 
-export function UpdateSection() {
+export function UpdateSection({ mode = 'full' }: { mode?: 'full' | 'update' | 'network' } = {}) {
+  const showUpdatePart = mode === 'full' || mode === 'update';
+  const showNetworkPart = mode === 'full' || mode === 'network';
   const show = useSettingMatch();
   const { t } = useTranslation();
   const {
@@ -331,7 +334,11 @@ export function UpdateSection() {
 
   // 慢速下载引导：本身已在更新分区内，把 CDK 输入框滚进视野即可，不抢焦点
   const handleScrollToCdkInput = useCallback(() => {
-    cdkInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (cdkInputRef.current) {
+      cdkInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      useAppStore.getState().setSettingsTargetSection('network');
+    }
   }, []);
 
   // 获取错误码对应的翻译文本
@@ -379,7 +386,10 @@ export function UpdateSection() {
     void checkForUpdateNow(() => setCheckFailed(true));
   };
 
-  if (!(projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
+  if (showUpdatePart && !showNetworkPart && !(projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
+    return null;
+  }
+  if (mode === 'full' && !(projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
     return null;
   }
 
@@ -393,21 +403,33 @@ export function UpdateSection() {
     percent: Math.round(downloadProgress?.progress ?? 0),
   });
 
+  const Wrapper = mode === 'network' ? 'div' : 'section';
   return (
-    <section id="section-update" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-text-primary">{t('settings.nav.updateAndNetwork')}</h2>
-        <button
-          type="button"
-          hidden={!show('changelog.viewButton')}
-          data-testid="open-changelog-from-update"
-          onClick={() => setShowChangelogModal(true)}
-          className="mp-btn mp-btn-sm"
-        >
-          <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
-          {t('changelog.viewButton')}
-        </button>
-      </div>
+    <Wrapper id={mode === 'network' ? undefined : 'section-update'} className="space-y-4">
+      {showUpdatePart && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-text-primary">
+              {t(mode === 'update' ? 'settings.nav.update' : 'settings.nav.updateAndNetwork')}
+            </h2>
+            <button
+              type="button"
+              hidden={!show('changelog.viewButton')}
+              data-testid="open-changelog-from-update"
+              onClick={() => setShowChangelogModal(true)}
+              className="mp-btn mp-btn-sm"
+            >
+              <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('changelog.viewButton')}
+            </button>
+          </div>
+          {mode === 'update' && show() && (
+            <SettingsLinkBanner
+              text={t('settings.banners.updateToNetwork')}
+              actionLabel={t('settings.nav.network')}
+              targetSection="network"
+            />
+          )}
 
       {/* macOS 需用户主动安装完整应用包 */}
       {isDesktop && !platformCanInstall && (
@@ -689,9 +711,11 @@ export function UpdateSection() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* 下载加速、凭据与自定义镜像站 */}
-      {(!isDebugMode || !isDesktop) && (
+      {showNetworkPart && (!isDebugMode || !isDesktop) && (
         <>
           {/* 代理设置 */}
           {!isProxyDisabled && (
@@ -983,7 +1007,7 @@ export function UpdateSection() {
 
       <GithubTokenGuideDialog open={showGithubGuide} onClose={() => setShowGithubGuide(false)} />
       {showChangelogModal && <ChangelogModal onClose={closeChangelogModal} />}
-    </section>
+    </Wrapper>
   );
 }
 

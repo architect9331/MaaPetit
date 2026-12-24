@@ -53,13 +53,15 @@ export function useCatalogFilters() {
     if (rarest) setSelectedTargetColor(rarest.color);
   }, []);
 
-  const resetForTarget = useCallback((family: FlowerFamilyId, color: FlowerColorId) => {
+  const resetForTarget = useCallback((family: FlowerFamilyId, color?: FlowerColorId) => {
     setQuery('');
     setProgressFilter('all');
     setNeighborGift(EMPTY_NEIGHBOR_GIFT_FILTER);
+    // 从排阵进入时只指定花系，沿用手动选花系时的默认反查花色。
+    if (color === undefined) return handleSelectFamily(family);
     setSelectedFamily(family);
     setSelectedTargetColor(color);
-  }, []);
+  }, [handleSelectFamily]);
 
   return {
     selectedFamily, handleSelectFamily, selectedTargetColor, setSelectedTargetColor, resetForTarget,

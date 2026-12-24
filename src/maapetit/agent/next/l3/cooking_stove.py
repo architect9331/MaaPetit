@@ -40,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cooking_vision import CookStartButton, HighQualityWarningHit, normalize_cook_max_quality
 from maapetit.agent.next.l2 import CookingStoveVision, Observation
 from maapetit.agent.next.l2.cooking_stove import BarState, Command
@@ -141,6 +142,7 @@ class CookRun:
     escape_fallbacks: int = 0
     portions: int = 0  # dishes made, read off the batch bar (only when the batch is limited)
     notes: list[str] = field(default_factory=list)
+    text: CookingText = field(default_factory=CookingText, repr=False, compare=False, kw_only=True)
     stage: Callable[[str], None] | None = field(default=None, repr=False, compare=False, kw_only=True)
     used: list[Used] = field(default_factory=list)  # what the rounds took from the stock (``track_use``)
     surveys: dict[str, Survey] = field(default_factory=dict)  # first readings, before any round is spent
@@ -893,7 +895,7 @@ class StoveMacros:
              auto_max: bool = True,
              stop_when_daily_full: bool = False, screenshots: Path | None = None, mask_uid: bool = True,
              progress: Callable[[CookRun], None] | None = None, wait_for_menu: bool = True,
-             stage: Callable[[str], None] | None = None,
+             stage: Callable[[str], None] | None = None, text: CookingText = CookingText(),
              choices: Sequence[SlotChoice] = (), bar_expected: bool | None = None,
              slot_names: Sequence[Sequence[str]] | None = None, track_use: bool = False,
              rotate: bool = False, selected: dict[str, Survey] | None = None) -> CookRun:
@@ -919,7 +921,7 @@ class StoveMacros:
         to cook, not what the stock must hold: the chosen ingredients are cooked as far as they go,
         and ``run.spent`` says which slots need another one."""
         stove = self._stove
-        run = CookRun(stage=stage)
+        run = CookRun(stage=stage, text=text)
         use_names: list[Sequence[str]] | None = list(slot_names) if slot_names is not None else None
         expected_slots = len(slot_names) if slot_names else 0
         if not stove.ready:
@@ -958,7 +960,7 @@ class StoveMacros:
                     stock_limit = _stock_limit(plans)
             else:
                 if stage is not None:
-                    stage("正在核对食材和份数")
+                    stage(run.text("正在核对食材和份数"))
                 ready = self._prepare(run, tier, auto_max, stop_when_daily_full, want, bar_expected=bar_expected,
                                       expected_slots=expected_slots)
             if not run.rounds:
@@ -988,7 +990,7 @@ class StoveMacros:
                 continue
             stale = 0
             if stage is not None:
-                stage(f"正在烹饪第 {run.rounds + 1} 轮")
+                stage(run.text("正在烹饪第 {n} 轮", n=run.rounds + 1))
             if not self._round(run, ready, command, screenshots, mask_uid):
                 break
             # The batch read off the bar on the last picture before the click; None: not limited.
@@ -1134,13 +1136,14 @@ class StoveMacros:
             plan.survey = surveys.get(plan.choice.name)
             slots = self.slots
             if run.stage is not None:
-                run.stage(f"正在为第 {plan.choice.index + 1} 格检查「{plan.choice.name}」")
+                run.stage(run.text("正在为第 {slot} 格{action}「{name}」", slot=plan.choice.index + 1,
+                                   action=run.text("检查"), name=run.text(plan.choice.name)))
             if slots is None:
                 placed, problem = 0, "缺少食材图标，无法指定食材"
             else:
                 try:
                     placed, problem = slots.prepare(
-                        plan, want, max_rank, need, max_stars, uses=uses, budget=budget, stage=run.stage
+                        plan, want, max_rank, need, max_stars, uses=uses, budget=budget, stage=run.stage, t=run.text
                     )
                 except MacroFailed as error:
                     run.stop_reason = "ingredient_picker_failed"
@@ -1171,7 +1174,7 @@ class StoveMacros:
             run.stop_reason = "ingredients_exhausted"
             return None
         if run.stage is not None:
-            run.stage("正在核对食材和份数")
+            run.stage(run.text("正在核对食材和份数"))
         return self._prepare(run, tier, False, daily_full_stops, batch, plans, bar_expected,
                              expected_slots=expected_slots)
 

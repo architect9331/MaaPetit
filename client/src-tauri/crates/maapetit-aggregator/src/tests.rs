@@ -1201,6 +1201,30 @@ fn local_icon_cache_single_flight_disk_hit_and_traversal_rejection() {
         let local_hit = state.get_icon("塔法花树种子").await.unwrap();
         assert_eq!(local_hit.bytes, png);
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+        // A batch keeps what is there, fetches the rest, and gives up when nothing answers any more.
+        let few: &'static [String] = Vec::leak(["塔法花树种子", "花野栖居舞台", "三角簇眉"].map(String::from).to_vec());
+        assert_eq!(state.count_saved_icons(few).await, 1);
+        assert_eq!(state.save_icons(few).await, Err(2));
+        fail.store(false, Ordering::Relaxed);
+        assert_eq!(state.save_icons(few).await, Ok(()));
+        assert_eq!(state.count_saved_icons(few).await, 3);
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
+        fail.store(true, Ordering::Relaxed);
+        let many: &'static [String] = Vec::leak(icon_paths().keys().filter(|name| has_wiki_icon(name)).take(200).cloned().collect());
+        assert!(state.save_icons(many).await.is_err());
+        assert!(calls.load(Ordering::Relaxed) < 5 + 3 * ICON_FAILURES);
+        // Icons that arrive but cannot be written are not saved: it gives up as well.
+        fail.store(false, Ordering::Relaxed);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("icons"), b"in the way").unwrap();
+        let mut state = AggregatorState::new(Some(blocked)).unwrap();
+        state.icon_origin = format!("http://{addr}/");
+        state.client = reqwest::Client::builder().no_proxy().no_gzip().build().unwrap();
+        let state = Arc::new(state);
+        let before = calls.load(Ordering::Relaxed);
+        assert_eq!(state.save_icons(many).await, Err(many.len()));
+        assert!(calls.load(Ordering::Relaxed) - before < 3 * ICON_FAILURES);
         let _ = std::fs::remove_dir_all(dir);
     });
 }
@@ -1354,11 +1378,15 @@ fn gameta_source_enum_validation_and_normalization() {
         endpoint: AggregatorEndpoint::VegetablePrices,
         source: Some(AggregatorSource::GametaAsia),
         search: Some("瓜".repeat(80)),
+        limit: Some(1200),
         ..Default::default()
     };
     let normalized = normalize(&req).unwrap();
     assert!(normalized.key.starts_with("gameta_asia:vegetable_prices:"));
     assert_eq!(normalized.query["search"].chars().count(), 64);
+    assert_eq!(normalized.limit, 1000);
+    let cn = AggregatorFetchRequest { source: None, ..req };
+    assert_eq!(normalize(&cn).unwrap().limit, 100);
 
     let entry = CacheEntry {
         response: AggregatorFetchResponse {
@@ -1414,7 +1442,7 @@ fn gameta_extract_market_rows_filters_sorts_and_searches() {
     assert_eq!(desc_rows.len(), 2);
     assert_eq!(desc_rows[0]["star_code"], "AAAA1111");
     assert_eq!(desc_rows[0]["price"], 45);
-    assert_eq!(desc_rows[0]["notes"], "+180%");
+    assert!(desc_rows[0].get("notes").is_none());
     assert_eq!(desc_rows[1]["star_code"], "BBBB2222");
 
     let (_, asc_rows) = gameta::extract_market_rows(&market, "番茄", "", true);
@@ -1425,11 +1453,16 @@ fn gameta_extract_market_rows_filters_sorts_and_searches() {
     let (_, multi_search) = gameta::extract_market_rows(&market, "", "不存在|辣椒", false);
     assert_eq!(multi_search.len(), 1);
     assert_eq!(multi_search[0]["star_code"], "BBBB2222");
-    assert_eq!(multi_search[0]["notes"], "+130%");
+    let crops: Value = serde_json::from_str(multi_search[0]["crops_data"].as_str().unwrap()).unwrap();
+    assert_eq!(crops, json!([
+        { "crop": "番茄", "price": 32, "pct": 130 },
+        { "crop": "辣椒", "price": 22, "pct": -10 }
+    ]));
 
     let (_, pepper_only) = gameta::extract_market_rows(&market, "辣椒", "", false);
     assert_eq!(pepper_only.len(), 1);
-    assert_eq!(pepper_only[0]["notes"], "-10%");
+    let filtered: Value = serde_json::from_str(pepper_only[0]["crops_data"].as_str().unwrap()).unwrap();
+    assert_eq!(filtered, json!([crops[1]]));
 }
 
 #[test]
@@ -1532,6 +1565,13 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
                 m.calls.lock().unwrap().push(full.clone());
                 let path = uri.path();
                 let query = uri.query().unwrap_or("");
+                if path == "/api/shop/shop/items" {
+                    return Json(json!({
+                        "items": [{"item_name": "小麦种子", "codes": []}],
+                        "grouped": true,
+                        "pagination": {"total": 1, "page": 1, "limit": 100}
+                    })).into_response();
+                }
                 if path == "/petit-planet/api/planets/glenn" {
                     return Json(json!({
                         "items": [
@@ -1554,6 +1594,12 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
                         .split('&')
                         .find_map(|kv| kv.strip_prefix("id="))
                         .unwrap_or("0");
+                    if id == "50260" {
+                        let sellers: Vec<_> = (0..68)
+                            .map(|i| json!({"id": i, "code": format!("CD{i:06}")}))
+                            .collect();
+                        return Json(json!({"sellers": sellers})).into_response();
+                    }
                     return Json(json!({
                         "sellers": [{"id": format!("s-{id}"), "code": format!("CD{id}AA"), "price": 125}]
                     }))
@@ -1582,6 +1628,7 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
         axum::serve(listener, app).await.unwrap();
     });
     let mut s = AggregatorState::new(None).unwrap();
+    s.origin = origin.clone();
     s.gameta_origin = origin;
     s.client = reqwest::Client::builder()
         .no_proxy()
@@ -1594,6 +1641,84 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
         Ordering::Relaxed,
     );
     (Arc::new(s), mock)
+}
+
+#[test]
+fn switching_shop_regions_reuses_each_regions_cache() {
+    use AggregatorSource::{Cn, GametaAsia, GametaUs};
+    runtime(async {
+        let (s, mock) = gameta_mock_fixture().await;
+        for (source, expected) in [
+            (Cn, "network_fresh"),
+            (GametaUs, "network_fresh"),
+            (Cn, "memory_cache"),
+            (GametaAsia, "network_fresh"),
+            (GametaUs, "memory_cache"),
+            (GametaAsia, "memory_cache"),
+        ] {
+            let response = s
+                .fetch(AggregatorFetchRequest {
+                    endpoint: AggregatorEndpoint::ShopItems,
+                    source: Some(source),
+                    shop: (source == Cn).then_some(ShopQuery::Products { filters: Default::default() }),
+                    limit: Some(if source == Cn { 100 } else { 1000 }),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(response.source, expected, "{source:?}");
+            advance(&s, 10_000);
+        }
+        assert_eq!(mock.calls.lock().unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn cn_shop_reset_preserves_in_flight_us_results() {
+    runtime(async {
+        let (s, _) = gameta_mock_fixture().await;
+        let boundary = DateTime::parse_from_rfc3339("2026-12-08T22:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        s.clock.store(boundary - 1, Ordering::Relaxed);
+        let permits = s.upstream_semaphore.acquire_many(2).await.unwrap();
+        let mut req = request(AggregatorEndpoint::ShopItems);
+        req.source = Some(AggregatorSource::GametaUs);
+        let host = s.clone();
+        let first = req.clone();
+        let task = tokio::spawn(async move { host.fetch(first).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while s.inner.lock().await.gameta_raw_flights.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        s.clock.store(boundary, Ordering::Relaxed);
+        s.status().await;
+        drop(permits);
+        let result = task.await.unwrap().unwrap();
+        assert_eq!(s.fetch(req.clone()).await.unwrap().source, "memory_cache");
+        // 06:00 US server time starts a new day for both the page and raw cache.
+        s.clock.store(boundary + 13 * 3_600_000, Ordering::Relaxed);
+        let fresh = s.fetch(req).await.unwrap();
+        assert_ne!(fresh.window_key, result.window_key);
+        assert_eq!(fresh.source, "network_fresh");
+    });
+}
+
+#[test]
+fn snapshot_skips_seller_offsets_even_on_the_first_page() {
+    runtime(async {
+        let (s, _) = fixture(None).await;
+        let mut req = request(AggregatorEndpoint::ShopItems);
+        req.shop = Some(ShopQuery::Products { filters: Default::default() });
+        let products = s.fetch(req.clone()).await.unwrap();
+        assert!(persistable(&CacheEntry { response: products, disk: false }));
+        for offset in [0, 12] {
+            req.shop = Some(ShopQuery::Sellers { name: "apple".into(), offset });
+            let sellers = s.fetch(req.clone()).await.unwrap();
+            assert!(!persistable(&CacheEntry { response: sellers, disk: false }));
+        }
+    });
 }
 
 #[test]
@@ -1686,6 +1811,26 @@ fn gameta_state_cache_cooldown_dedup_clear_and_stats() {
             .await
             .unwrap();
         assert_eq!(after_clear_market.source, "memory_cache");
+    });
+}
+
+#[test]
+fn gameta_glenn_item_pages_include_sellers_beyond_the_search_preview() {
+    runtime(async {
+        let (s, _mock) = gameta_mock_fixture().await;
+        let page = s
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::ShopItems,
+                source: Some(AggregatorSource::GametaAsia),
+                search: Some("#50260".into()),
+                page: Some(2),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.data["pagination"]["total"], 68);
+        assert_eq!(page.data["items"][17]["star_code"], "CD000067");
     });
 }
 
@@ -1881,6 +2026,37 @@ fn gameta_shop_item_catalog_searches_embedded_names_without_network() {
 }
 
 #[test]
+fn shop_products_and_sellers_share_reset_and_invalidation_but_not_cached_pages() {
+    let mut r = request(AggregatorEndpoint::ShopItems);
+    let raw = normalize(&r).unwrap();
+    r.limit = Some(1000);
+    r.shop = Some(ShopQuery::Products { filters: Default::default() });
+    let products = normalize(&r).unwrap();
+    assert_eq!(products.query["groupBy"], "item");
+    assert_eq!(products.query["limit"], "100");
+    assert_ne!(raw.key, products.key);
+    r.shop = Some(ShopQuery::Products { filters: [("cat".into(), "家具".into())].into() });
+    let filtered = normalize(&r).unwrap();
+    assert_eq!(filtered.query["cat"], "家具");
+    assert_ne!(filtered.key, products.key);
+    r.shop = Some(ShopQuery::Products { filters: [("limit".into(), "500".into())].into() });
+    assert!(normalize(&r).is_err());
+    r.shop = Some(ShopQuery::Sellers { name: "灌木围栏".into(), offset: 12 });
+    r.limit = Some(20);
+    let sellers = normalize(&r).unwrap();
+    assert_eq!(sellers.path, "/api/shop/shop/items/star-codes");
+    assert_eq!(sellers.query["offset"], "12");
+    assert_eq!(sellers.query["name"], "灌木围栏");
+    assert!(!sellers.query.contains_key("page"));
+    assert_ne!(products.key, sellers.key);
+    let mut deep = r.clone();
+    deep.shop = Some(ShopQuery::Sellers { name: "apple".into(), offset: u32::MAX });
+    assert!(normalize(&deep).is_err());
+    r.source = Some(AggregatorSource::GametaUs);
+    assert!(normalize(&r).is_err());
+}
+
+#[test]
 fn queued_mutate_authorized_aborts_after_revocation_without_upstream_call() {
     runtime(async {
         let (s, m) = fixture(None).await;
@@ -1916,4 +2092,28 @@ fn queued_mutate_authorized_aborts_after_revocation_without_upstream_call() {
         assert!(err.message.contains("expired"));
         assert_eq!(m.calls.load(Ordering::Relaxed), 0);
     });
+}
+
+#[tokio::test]
+async fn disconnected_market_does_not_expose_request_parameters() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    let failure = reqwest::Client::builder().no_proxy().build().unwrap()
+        .get(format!("http://{address}/?search=private"))
+        .send().await.unwrap_err();
+    let error = AggregatorError::transport(failure);
+    assert_eq!(error.code, "UPSTREAM_UNAVAILABLE");
+    assert_eq!(error.message, "NETWORK_REFUSED");
+}
+
+#[test]
+fn server_windows_follow_each_regions_reset() {
+    let time = DateTime::parse_from_rfc3339("2026-12-08T11:00:00Z").unwrap().timestamp_millis();
+    let us = AggregatorSource::GametaUs;
+    let eu = AggregatorSource::GametaEu;
+    assert_eq!(market_window(us, AggregatorEndpoint::ShopItems, time - 1), "2026-12-07");
+    assert_eq!(market_window(us, AggregatorEndpoint::ShopItems, time), "2026-12-08");
+    assert_eq!(market_window(us, AggregatorEndpoint::VegetablePrices, time), "2026-12-07#20");
+    assert_eq!(market_window(eu, AggregatorEndpoint::VegetablePrices, time), "2026-12-08#12");
 }

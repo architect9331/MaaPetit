@@ -287,6 +287,14 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
                         mcp_server.save_config({})
                     self.assertEqual(list(backups.iterdir()), [])
                     telegram[field] = "enc:v2:sealed"
+                bark = {"type": "bark", "id": "bk"}
+                previous["settings"]["externalNotification"]["configs"].append(bark)
+                bark["deviceKey"] = "SyntheticBarkDeviceKey22"
+                cfg.write_text(json.dumps(previous), encoding="utf-8")
+                with self.assertRaises(mcp_server.ToolError):
+                    mcp_server.save_config({})
+                self.assertEqual(list(backups.iterdir()), [])
+                bark["deviceKey"] = "enc:v2:sealed"
                 cfg.write_text(json.dumps(previous), encoding="utf-8")
                 mcp_server.save_config({})
                 backup, = backups.glob("*.json")

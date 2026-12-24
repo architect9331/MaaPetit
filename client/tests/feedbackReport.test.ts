@@ -84,9 +84,10 @@ describe('feedback report', () => {
       hook,
       { id: 'q', type: 'qqBot', appId: '', userOpenid: '', appSecret: 'probeBot' },
       { id: 'tg', type: 'telegram', enabled: false, botToken: 'probeTelegram', chatId: 'probeChat', messageThreadId: 'probeTopic' },
+      { id: 'bk', type: 'bark', enabled: false, deviceKey: 'probeBarkKey', group: 'MaaPetit', level: 'active' },
       { id: 'm', type: 'serverChanMax', sendKey: 'probeMax' },
     ] as const;
-    const messages = [hook.url, hook.headers, hook.body, 'probeRoute probeBot probeMax probeTelegram probeChat probeTopic', JSON.stringify(configs)];
+    const messages = [hook.url, hook.headers, hook.body, 'probeRoute probeBot probeMax probeTelegram probeChat probeTopic probeBarkKey', JSON.stringify(configs)];
     const snapshot = captureFeedback({
       ...state,
       externalNotification: { ...defaultExternalNotificationSettings, configs: [...configs] },

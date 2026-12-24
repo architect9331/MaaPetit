@@ -837,7 +837,7 @@ export function evaluateCropMarketPlan(params: {
       adviceKind = 'high_friend';
       adviceZh = `好友/街市报价已达高利润区（${friendPricePct}%），建议优先串门出货 ${sellFriendCount} 颗，比本星多赚 ${friendExtraGain} 碎钱！`;
       adviceEn = `Friend/Bazaar price hit high-profit tier (${friendPricePct}%): sell ${sellFriendCount} there first for +${friendExtraGain} extra coins!`;
-      adviceVi = `Giá ở đảo bạn bè/Chợ đã vào vùng lãi cao (${friendPricePct}%): nên sang đó bán trước ${sellFriendCount} quả, lãi hơn đảo nhà +${friendExtraGain} Xu Vụn!`;
+      adviceVi = `Giá ở đảo bạn bè/Chợ đã vào vùng lãi cao (${friendPricePct}%): nên sang đó bán trước ${sellFriendCount} quả, lãi hơn đảo nhà +${friendExtraGain} Xu!`;
     } else {
       adviceKind = 'high_own';
       adviceZh = `本星报价已达高利润区（${ownPricePct}%），直接在本星出货 ${sellOwnCount} 颗落袋为安！`;

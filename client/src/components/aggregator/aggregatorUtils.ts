@@ -10,7 +10,8 @@ import {
   mergeVegetablePlayers,
   nextVegetableResetMs,
   normalizeStarCode,
-  parseCropsData,
+  pickItemStarCode,
+  vegetablePrices,
   splitShopItemNames,
   type CropPrice,
 } from '@/services/aggregatorService';
@@ -41,7 +42,7 @@ export function getVegetableReportTarget(
   formatName: (name: string) => string = (name) => name,
   separator = '、',
 ): string {
-  const crops = parseCropsData(item.crops_data).map(entry => formatName(entry.crop));
+  const crops = vegetablePrices(item).map(entry => `${formatName(entry.crop)} ${entry.price}`);
   if (crops.length) return [...new Set(crops)].join(separator);
   const related = String(item.related_name ?? '').trim();
   return related ? formatName(related) : fallback;
@@ -122,8 +123,10 @@ export const FEATURED_FLOWER_TYPES = [
 
 export const DEFAULT_VEGETABLE_CROPS: readonly string[] = Object.keys(CROP_PRICE_RANGES);
 
-export const PAGE_SIZE_OPTIONS = [12, 24, 36, 48] as const;
 
+export const marketCardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(min(var(--card-min,288px),100%),1fr))] gap-3 content-start';
+// Leave room for a pair of visit controls and the seller menu before adding a column.
+export const shopCardGrid = marketCardGrid + ' [--card-min:332px]';
 export type AggregatorViewMode = 'card' | 'list';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -161,6 +164,24 @@ export function getAggregatorErrorKey(error: unknown): string {
   return 'aggregator.operationFailed';
 }
 
+// Match only known transport categories and HTTP status codes. Raw failures can contain URLs and tokens.
+export function feedFailureDetail(error: string, translate: (key: string) => string): string {
+  const reasons: [RegExp, string][] = [
+    [/NETWORK_TIMEOUT|TimeoutError|timed? ?out|ERR_TIMED_OUT/i, 'timeout'],
+    [/NETWORK_DNS|ERR_NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN/i, 'dns'],
+    [/NETWORK_REFUSED|ECONNREFUSED|ERR_CONNECTION_REFUSED/i, 'refused'],
+    [/NETWORK_TLS|ERR_CERT_|ERR_SSL_/i, 'tls'],
+    [/NETWORK_INTERRUPTED|ECONNRESET|ERR_CONNECTION_RESET/i, 'interrupted'],
+    [/NETWORK_CONNECT|Failed to fetch|NetworkError|ERR_INTERNET_DISCONNECTED/i, 'connect'],
+  ];
+  const reason = reasons.find(([pattern]) => pattern.test(error));
+  if (reason) return translate('aggregator.errors.' + reason[1]);
+  const status = error.match(/Aggregator upstream unavailable \(([45]\d\d)\)/i)
+    ?? error.match(/(?:HTTP\s+|failed \()([45]\d\d)\b/i);
+  if (status) return 'HTTP ' + status[1];
+  return translate(getAggregatorErrorKey(error));
+}
+
 /** Next UTC+8 06:00 reset absolute Unix ms. */
 export function nextShopResetMs(now = Date.now()): number {
   return aggregatorWindowStartMs('shop_items', now) + 86_400_000;
@@ -173,18 +194,15 @@ export function nextChannelResetMs(channel: AggregatorChannel, now = Date.now())
   return null;
 }
 
-/** Format remaining milliseconds as compact HH:MM:SS (or MM:SS when < 1 hour). */
-export function formatCountdownHMS(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const hours = Math.floor(totalSec / 3600);
-  const minutes = Math.floor((totalSec % 3600) / 60);
-  const seconds = totalSec % 60;
-  const mm = String(minutes).padStart(2, '0');
-  const ss = String(seconds).padStart(2, '0');
-  if (hours > 0) {
-    return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
-  }
-  return `${mm}:${ss}`;
+export function resetDuration(ms: number, language: string): string {
+  const unit = (value: number, name: string) => new Intl.NumberFormat(language, {
+    style: 'unit', unit: name, unitDisplay: 'narrow',
+  }).format(value);
+  if (ms < 60_000) return unit(Math.max(0, Math.ceil(ms / 1000)), 'second');
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return unit(minutes, 'minute');
+  const hours = unit(Math.floor(minutes / 60), 'hour');
+  return minutes % 60 ? hours + ' ' + unit(minutes % 60, 'minute') : hours;
 }
 
 export function detectWindowRollover(
@@ -266,20 +284,35 @@ export function getItemDisplayPrice(item: AggregatorItem): number | null {
   const price = Number(value);
   return Number.isFinite(price) && price >= 0 ? price : null;
 }
-export type LocalItemOrder = 'recent' | 'oldest' | 'name' | 'likes';
+export type LocalItemOrder = 'nameDesc' | 'likesAsc' | 'planetsAsc' | 'planetsDesc' | 'priceAsc' | 'priceDesc' | 'recent' | 'oldest' | 'name' | 'likes';
 /** Sort the loaded page only; the proxy contract does not expose global sorting. */
 export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder): AggregatorItem[] {
   return [...items].sort((a, b) => {
-    if (order === 'likes') return getItemLikes(b) - getItemLikes(a);
-    if (order === 'name') return String(a.item_name ?? a.flower ?? a.title ?? '').localeCompare(String(b.item_name ?? b.flower ?? b.title ?? ''), uiLanguage());
+    if (order === 'planetsAsc' || order === 'planetsDesc') {
+      const delta = (a.seller_count ?? a.item_count ?? 0) - (b.seller_count ?? b.item_count ?? 0);
+      return order === 'planetsAsc' ? delta : -delta;
+    }
+    if (order === 'priceAsc' || order === 'priceDesc') {
+      const left = getItemDisplayPrice(a);
+      const right = getItemDisplayPrice(b);
+      if (left === null || right === null) return Number(left === null) - Number(right === null);
+      return order === 'priceAsc' ? left - right : right - left;
+    }
+    if (order === 'likes' || order === 'likesAsc') {
+      const delta = getItemLikes(a) - getItemLikes(b);
+      return order === 'likesAsc' ? delta : -delta;
+    }
+    if (order === 'name' || order === 'nameDesc') {
+      const delta = String(a.item_name ?? a.flower ?? a.title ?? '').localeCompare(String(b.item_name ?? b.flower ?? b.title ?? ''), uiLanguage());
+      return order === 'name' ? delta : -delta;
+    }
     const time = (item: AggregatorItem) => { const value = Date.parse(String(item.published_at ?? item.created_at ?? '')); return Number.isFinite(value) ? value : 0; };
     return order === 'oldest' ? time(a) - time(b) : time(b) - time(a);
   });
 }
 
 export function getItemStarCode(item: AggregatorItem): string {
-  const raw = item.star_code ?? item.starCode;
-  return typeof raw === 'string' ? raw.trim() : '';
+  return pickItemStarCode(item);
 }
 
 export function getItemAuthorUid(item: AggregatorItem): string {
@@ -290,6 +323,12 @@ export function getItemAuthorUid(item: AggregatorItem): string {
 export function getItemAuthorName(item: AggregatorItem): string {
   const raw = item.author_name ?? item.authorName;
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+export function getWantedMatchChannel(item: AggregatorItem): 'shop' | 'consignment' | null {
+  const raw = String(item.sourceType ?? item.source_type ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  return raw === 'shop' || raw === 'gelian_shop' ? 'shop' : 'consignment';
 }
 
 export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
@@ -303,7 +342,17 @@ export interface AggregatorListing {
   crops: CropPrice[] | null;
 }
 
+export function formatPagePrices(listings: readonly AggregatorListing[], localName: (name: string) => string): string[] {
+  return listings.flatMap(({ item, crops }) => {
+    if (!crops?.length) return [];
+    const player = getItemStarCode(item) || getItemAuthorUid(item) || getItemAuthorName(item);
+    const prices = crops.map(({ crop, price }) => localName(crop) + ' ' + price);
+    return [[player, ...prices].filter(Boolean).map(value => value.replace(/\s+/g, ' ')).join('  ')];
+  });
+}
+
 export interface AggregatorPageView {
+  isProductCatalog: boolean;
   baseItems: AggregatorItem[];
   items: AggregatorItem[];
   listings: AggregatorListing[];
@@ -318,9 +367,9 @@ export function filterClientItems(
   items: AggregatorItem[],
   options: {
     search?: string;
-    hiddenConsignmentIds?: ReadonlySet<string>;
     now?: number;
     language?: string;
+    source?: AggregatorSource;
   } = {},
 ): AggregatorItem[] {
   const endpoint = CHANNEL_ENDPOINT_MAP[channel];
@@ -330,13 +379,9 @@ export function filterClientItems(
     const guarded = filterAggregatorWindowItems(
       endpoint,
       { items, pagination: { page: 1, limit: items.length || 1, total: items.length } },
-      options.now ?? Date.now(),
+      options.now ?? Date.now(), options.source,
     ) as { items?: AggregatorItem[] };
     list = Array.isArray(guarded?.items) ? guarded.items : items;
-  }
-
-  if (channel === 'consignment' && options.hiddenConsignmentIds && options.hiddenConsignmentIds.size > 0) {
-    list = list.filter((item) => !options.hiddenConsignmentIds!.has(String(item.id)));
   }
 
   const keyword = (options.search ?? '').trim();
@@ -344,7 +389,10 @@ export function filterClientItems(
   const usePinyin = !language || language.toLowerCase().startsWith('zh');
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
-      const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
+      if (item.gameta_catalog_item && /^#?\d+$/.test(keyword)) {
+        return String(item.id) === 'glenn-cat-' + keyword.replace(/^#/, '');
+      }
+      const parsedCropList = channel === 'vegetable_price' ? vegetablePrices(item) : [];
       const parsedCrops = parsedCropList.map((entry) => `${entry.crop}:${entry.price}`).join(' ');
       const localizedCrops = language
         ? parsedCropList.map((entry) => marketItemName(entry.crop, language)).join(' ')
@@ -411,25 +459,30 @@ export function buildAggregatorPageView(
     shopFilters?: AggregatorShopFilters;
     /** 有值时只留图鉴里还没收集的 */
     shopCollection?: ShopCollection | null;
-    hiddenConsignmentIds?: ReadonlySet<string>;
     localOrder: LocalItemOrder;
-    page: number;
-    limit: number;
+    cropOrder?: { crop: string; ascending: boolean };
+    page?: number;
+    limit?: number;
     localSearchPaginated: boolean;
+    continuous?: boolean;
     now: number;
     language?: string;
+    source?: AggregatorSource;
   },
 ): AggregatorPageView {
-  const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
-  const rawItems = response?.data.items ?? [];
-  // The CN shop supplies shopFilters even when no tag is selected. Enrich before
+  const safeLimit = Math.max(1, Math.trunc(options.limit ?? 24) || 24);
+  const data = response?.data;
+  const isProductCatalog = channel === 'shop' && Boolean(data?.grouped || data?.items[0]?.codes || data?.items[0]?.gameta_catalog_item);
+  const rawItems = data?.grouped && channel === 'shop'
+    ? data.items.map(item => ({ ...item, id: `product:${item.item_name}`, codes: item.codes ?? [] }))
+    : data?.items ?? [];
+  // Both shop sources supply shopFilters even when no tag is selected. Enrich before
   // keyword matching so cards, facets, filtered totals and pagination agree.
   const viewItems = channel === 'shop' && options.shopFilters ? rawItems.map(fillShopCatalogTags) : rawItems;
   const baseItems = filterClientItems(channel, viewItems, {
     search: options.search,
-    hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,
-    language: options.language,
+    language: options.language, source: options.source,
   });
   const taggedItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)
@@ -438,9 +491,19 @@ export function buildAggregatorPageView(
   const filteredItems = channel === 'shop' && shopCollection
     ? taggedItems.filter((item) => isUncollected(item, shopCollection))
     : taggedItems;
+  // Keep the original per-page sort so new batches cannot displace already visible rows.
+  const batchSize = options.continuous && !options.localSearchPaginated ? Number(data?.pagination?.limit) : 0;
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
-    : sortClientItems(filteredItems, options.localOrder);
+    : batchSize > 0 && batchSize < filteredItems.length
+      ? Array.from({ length: Math.ceil(filteredItems.length / batchSize) }, (_, i) =>
+        sortClientItems(filteredItems.slice(i * batchSize, (i + 1) * batchSize), options.localOrder)).flat()
+      : sortClientItems(filteredItems, options.localOrder);
+  if (isProductCatalog) {
+    // Products have their own virtual viewport. Do not slice twice or allocate ticket listings.
+    const total = options.localSearchPaginated ? orderedItems.length : Number(data?.pagination?.total ?? orderedItems.length);
+    return { isProductCatalog, baseItems, items: orderedItems, listings: [], total, totalPages: 1, page: 1 };
+  }
   const seenListingKeys = new Map<string, number>();
   const uniqueListingKey = (raw: string) => {
     const count = seenListingKeys.get(raw) ?? 0;
@@ -461,12 +524,33 @@ export function buildAggregatorPageView(
       crops: null as CropPrice[] | null,
     }));
 
+  if (channel === 'vegetable_price' && options.cropOrder) {
+    const { crop, ascending } = options.cropOrder;
+    const extreme = ascending ? Math.min : Math.max;
+    const prices = new Map<AggregatorListing, number>();
+    for (const listing of allListings) {
+      for (const quote of listing.crops ?? []) {
+        if (quote.crop === crop) prices.set(listing, extreme(prices.get(listing) ?? quote.price, quote.price));
+      }
+    }
+    allListings.sort((left, right) => {
+      const a = prices.get(left), b = prices.get(right);
+      if (a === undefined || b === undefined) return Number(a === undefined) - Number(b === undefined);
+      return ascending ? a - b : b - a;
+    });
+  }
+
+  if (options.continuous) {
+    const total = options.localSearchPaginated ? orderedItems.length : Number(data?.pagination?.total ?? orderedItems.length);
+    return { isProductCatalog, baseItems, items: orderedItems, listings: allListings, total, totalPages: 1, page: 1 };
+  }
   if (options.localSearchPaginated) {
     const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));
-    const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+    const page = Math.max(1, Math.min(Math.trunc(options.page ?? 1) || 1, totalPages));
     const start = (page - 1) * safeLimit;
     const listings = allListings.slice(start, start + safeLimit);
     return {
+      isProductCatalog,
       baseItems,
       items: listings.flatMap((entry) => entry.records),
       listings,
@@ -478,8 +562,9 @@ export function buildAggregatorPageView(
 
   const total = Number(response?.data.pagination?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
-  const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+  const page = Math.max(1, Math.min(Math.trunc(options.page ?? 1) || 1, totalPages));
   return {
+    isProductCatalog,
     baseItems,
     items: orderedItems,
     listings: allListings,

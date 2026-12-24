@@ -1,10 +1,10 @@
 import {
-  aggregatorWindowKey, aggregatorWindowStartMs, isValidCropPrice, isValidStarCode,
-  normalizeStarCode, parseCropsData, type CropPrice,
+  aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice, isValidStarCode,
+  normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
 } from '@/market/listingRules';
 export {
   aggregatorWindowKey, aggregatorWindowStartMs, CROP_PRICE_RANGES, isValidCropPrice,
-  isValidStarCode, normalizeStarCode, parseCropsData, type CropPrice,
+  isValidStarCode, normalizeStarCode, parseCropsData, pickItemStarCode, type CropPrice,
 } from '@/market/listingRules';
 import { getAggregatorClientToken } from './publicationStore';
 import { invoke } from '@tauri-apps/api/core';
@@ -54,11 +54,14 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   if (!(AGGREGATOR_SOURCES as readonly string[]).includes(source)) throw new Error('Invalid aggregator source');
   const e = r.endpoint;
   const page = clamp(r.page, 1, 1000);
-  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, e === 'shop_hot' || e === 'shop_item_catalog' ? 20 : 50);
+  const maxLimit = e === 'shop_hot' || e === 'shop_item_catalog' ? 20
+    : source !== 'cn' && (e === 'shop_items' || e === 'vegetable_prices') ? 1000
+    : r.shop?.kind === 'products' || e === 'vegetable_prices' ? 100 : 50;
+  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, maxLimit);
   const habitat = e === 'shop_items' && r.habitat === true;
   const query: Record<string, string> = {};
   if (!['vegetable_preset', 'shop_hot', 'shop_item_catalog', 'vegetable_export', 'wanted_offers', 'my_posts'].includes(e)) {
-    query.page = String(habitat ? 1 : page); query.limit = String(habitat ? 50 : limit);
+    query.page = String(habitat ? 1 : page); query.limit = String(habitat ? maxLimit : limit);
   }
   if (!habitat && ['shop_items', 'wanted_items', 'consignment_items'].includes(e) && text(r.search, 64)) query.search = text(r.search, 64);
   if (e === 'shop_item_catalog') {
@@ -77,6 +80,28 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     if (text(r.crop, 32)) query.crop = text(r.crop, 32);
     if (source !== 'cn' && text(r.search, 64)) query.search = text(r.search, 64);
   }
+  let path: string = paths[e];
+  if (r.shop) {
+    if (source !== 'cn' || e !== 'shop_items') throw new Error('Expected CN shop request');
+    if (r.shop.kind === 'products') {
+      query.groupBy = 'item';
+      for (const [key, value] of Object.entries(r.shop.filters ?? {})) {
+        if (!['cat', 'sub', 'type', 'color', 'material', 'style', 'quality'].includes(key)
+          || !value.trim() || Array.from(value).length > 64) throw new Error('Invalid shop filter');
+        query[key] = value.trim();
+      }
+    } else {
+      const { name, offset } = r.shop;
+      if (habitat || !name.trim() || Array.from(name.trim()).length > 64 || !Number.isInteger(offset) || offset < 0 || offset > 0xffffffff) {
+        throw new Error('Invalid seller lookup');
+      }
+      path += '/star-codes';
+      delete query.page;
+      delete query.search;
+      query.name = name.trim();
+      query.offset = String(offset);
+    }
+  }
   const sorted = Object.fromEntries(Object.entries(query).sort(([a], [b]) => a.localeCompare(b)));
   const ttl = e === 'wanted_offers' || e === 'my_posts' ? 0 : e === 'vegetable_export' ? 30_000 : e === 'vegetable_preset' ? 900_000 : e === 'shop_hot' ? 600_000 : e === 'shop_item_catalog' ? 300_000 : habitat ? 300_000 : e === 'shop_items' ? 120_000 : e === 'vegetable_prices' ? 90_000 : 180_000;
   if (e === 'wanted_offers') {
@@ -88,7 +113,7 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     return { endpoint: e, path: paths[e], query: {}, key: 'my_posts', page, limit, habitat, ttl, search: '', body: { tokens: normalizeAggregatorOwnerTokens(r.ownerTokens) } };
   }
   const sourcePrefix = source !== 'cn' ? `${source}:` : '';
-  return { endpoint: e, path: paths[e], query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
+  return { endpoint: e, path, query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
 }
 
 /** Absolute Unix ms of the next 12:00/20:00 reset, not a duration. */
@@ -134,11 +159,11 @@ function parseItemTime(value: unknown): number | null {
   const timestamp = Date.parse(normalized); return Number.isFinite(timestamp) ? timestamp : null;
 }
 /** Also exported for UI-side filtering before rendering responses received near reset. */
-export function filterAggregatorWindowItems(endpoint: AggregatorEndpoint, data: unknown, now = Date.now()): unknown {
+export function filterAggregatorWindowItems(endpoint: AggregatorEndpoint, data: unknown, now = Date.now(), source?: AggregatorSource): unknown {
   if (!['vegetable_prices', 'shop_items'].includes(endpoint) || !data || typeof data !== 'object') return data;
   const record = data as Record<string, unknown>;
   if (!Array.isArray(record.items)) return data;
-  const start = aggregatorWindowStartMs(endpoint, now);
+  const start = aggregatorWindowStartMs(endpoint, now, source);
   const items = record.items.filter(item => {
     const timestamp = parseItemTime(item?.published_at) ?? parseItemTime(item?.created_at);
     return timestamp === null || timestamp >= start;
@@ -659,24 +684,27 @@ export function setAggregatorIdentity(identity: AggregatorIdentity): AggregatorI
   }
   writeLocal('identity', normalized); return normalized;
 }
-export function getHiddenConsignmentIds(): string[] {
-  const values = readLocal<unknown>('hiddenConsignmentIds', []);
-  return Array.isArray(values) ? values.filter(v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v)) : [];
-}
-export function setConsignmentHidden(id: string, hidden: boolean): void {
-  validateAggregatorId(id); const ids = new Set(getHiddenConsignmentIds()); if (hidden) ids.add(id); else ids.delete(id); writeLocal('hiddenConsignmentIds', [...ids]);
+
+export function vegetablePrices(item: AggregatorItem): CropPrice[] {
+  const prices = parseCropsData(item.crops_data);
+  if (prices.length) return prices;
+  const price = Number(item.related_value);
+  if (item.related_name && Number.isFinite(price) && price > 0) return [{ crop: item.related_name, price }];
+
+  // Some CN tickets retain only the generated title. Never infer a price from free-form notes.
+  const match = /^(\S+)\s+(\d+)碎钱$/.exec(typeof item.title === 'string' ? item.title.trim() : '');
+  if (!match || !Object.prototype.hasOwnProperty.call(CROP_PRICE_RANGES, match[1]) || !isValidCropPrice(match[1], Number(match[2]))) return [];
+  return [{ crop: match[1], price: Number(match[2]) }];
 }
 
 export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }
 export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetablePlayer[] {
   const groups = new Map<string, MergedVegetablePlayer>();
   for (const item of items) {
-    const key = item.author_uid ? `uid:${item.author_uid}` : item.star_code ? `star:${item.star_code}` : `item:${item.id}`;
-    const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode: item.star_code ?? '', crops: [], items: [] };
-    const prices = parseCropsData(item.crops_data);
-    if (!prices.length && item.related_name && Number.isFinite(Number(item.related_value))) prices.push({ crop: item.related_name, price: Number(item.related_value) });
-    // Input is sorted by the selected server ordering; preserve its first observation.
-    for (const price of prices) if (!group.crops.some(c => c.crop === price.crop)) group.crops.push(price);
+    const starCode = pickItemStarCode(item);
+    const key = item.author_uid ? `uid:${item.author_uid}` : starCode ? `star:${starCode}` : `item:${item.id}`;
+    const group = groups.get(key) ?? { key, authorName: item.author_name ?? '', authorUid: item.author_uid ?? '', starCode, crops: [], items: [] };
+    group.crops.push(...vegetablePrices(item));
     group.items.push(item); groups.set(key, group);
   }
   return [...groups.values()];

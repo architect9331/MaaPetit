@@ -20,7 +20,12 @@ from maapetit.agent.daily.exploration import (
 )
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import write_json
-from maapetit.agent.fishing_stats import UID_OCR_MIN_SCORE, compute_uid_ocr_roi, extract_uid_from_texts
+from maapetit.agent.stats_accounts import (
+    UID_OCR_MIN_SCORE,
+    compute_uid_ocr_roi,
+    extract_uid_from_texts,
+    uncovered_frame,
+)
 from maapetit.agent.stamina import EatFailure, FoodVision
 from maapetit.agent.game_view import (
     RATIO_TOLERANCE,
@@ -213,6 +218,12 @@ class Controller:
         return "".join(hit.text for hit in parts)
 
     def read_uid(self, frame: Frame) -> str | None:
+        uid = self._labelled_uid(frame)
+        if uid is None and (uncovered := uncovered_frame(self.rt)) is not None:
+            uid = self._labelled_uid(uncovered)
+        return uid
+
+    def _labelled_uid(self, frame: Frame) -> str | None:
         text = self._uid_strip(frame, compute_uid_ocr_roi(frame.shape))
         if text.isdecimal():
             # 夜间快捷栏会遮住标签。只在同一帧的小区域读到标签且数字一致时采信。

@@ -190,13 +190,27 @@ def quantity_has_digit(frame, center):
     ink = np.count_nonzero(np.max(digits[1:11, 3:11], axis=2) < 140)
     if ink >= 5:
         return True
-    if ink:
-        return None
-    if (cv2.countNonZero(color_mask(digits, (170, 215, 215), (245, 255, 255))) >= 20
+    # The tip of a tail or a claw can leave a few dark pixels there. The thinnest number leaves
+    # more, so they mean nothing as long as the panel and the disc show clearly around them.
+    panel_seen, disc_seen = (80, 50) if ink else (20, 15)
+    if (cv2.countNonZero(color_mask(digits, (170, 215, 215), (245, 255, 255))) >= panel_seen
             and any(cv2.countNonZero(color_mask(digits, tuple(v-22 for v in c),
-                                                  tuple(v+22 for v in c))) >= 15 for c in SWATCHES)):
+                                                  tuple(v+22 for v in c))) >= disc_seen for c in SWATCHES)):
         return False
     return None
+
+
+def quantity_ink_end(frame, center):
+    """How far right of the centre the count's dark ink reaches, or None when there is none.
+
+    A single digit ends 21 or 22 px right of the centre. Two digits end at 23 or more, except
+    that a narrow final 1 can end at 22."""
+    x, y = center
+    area = frame[y+10:y+24, x+10:x+34]
+    if area.shape[:2] != (14, 24):
+        return None
+    columns = np.flatnonzero(np.count_nonzero(np.max(area, axis=2) < 140, axis=0) >= 2)
+    return int(columns[-1]) + 10 if len(columns) else None
 
 
 def category_index(text):

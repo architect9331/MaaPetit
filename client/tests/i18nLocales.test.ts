@@ -27,7 +27,7 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
   (_language, locale) => {
     const messages = locale as unknown as Record<string, Record<string, string>>;
     const required = {
-      aggregator: ['reportRiskAction', 'reportRiskBannerTitle', 'reportRiskBannerBody', 'reportRiskDialogTitle', 'reportRiskDialogBody', 'reportRiskTarget', 'reportRiskOpenSite', 'reportRiskAcknowledge'],
+      aggregator: ['reportRiskAction', 'reportPriceCheck', 'reportRiskDialogBody', 'reportRiskOpenSite'],
       handbook: [
         'advancedIslet',
         'notVisited',
@@ -83,3 +83,8 @@ it.each(Object.entries({ 'vi-VN': viVN }))(
     expect(differences).toEqual({});
   },
 );
+
+it('distinguishes cooking and exploration in Vietnamese', () => {
+  expect(viVN.cookingWorkbench.autoCookRunning).toBe('Đang nấu theo kế hoạch…');
+  expect(viVN.cookingWorkbench.exploreRunning).toBe('Đang khám phá món…');
+});

@@ -1,6 +1,7 @@
 //! Release discovery, download integrity and installation.
 mod download;
 mod installer;
+mod living_icons;
 mod mirrorchyan;
 mod project_patch;
 mod types;
@@ -10,6 +11,9 @@ mod update_mirrors;
 pub use download::{
     cancel_download, download_file, get_github_release_by_version, get_github_releases,
     GitHubFetchError,
+};
+pub use living_icons::{
+    install_living_icon_pack, living_icon_pack, living_icon_pack_bytes, LivingIconPack,
 };
 pub use mirrorchyan::check_mirrorchyan_update;
 pub use project_patch::apply_project_patch;

@@ -118,6 +118,9 @@ pub enum WsEvent {
     /// Per-account cooking records changed.
     #[serde(rename = "cuisine-record-changed")]
     CuisineRecordChanged,
+    /// Per-account wishlists changed.
+    #[serde(rename = "wishlist-changed")]
+    WishlistChanged,
     /// Local runtime integrity status changed.
     #[serde(rename = "integrity-changed")]
     IntegrityChanged,
@@ -169,6 +172,8 @@ pub enum CoreEvent {
     FertilizerTimerChanged,
     /// 按账号的料理记录更新。
     CuisineRecordChanged,
+    /// 按账号的愿望单更新。
+    WishlistChanged,
     /// 客户端完整性校验状态更新。
     IntegrityChanged,
     /// 全局鼠标快捷键触发。
@@ -206,6 +211,7 @@ impl CoreEvent {
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
             Self::FertilizerTimerChanged => Some(WsEvent::FertilizerTimerChanged),
             Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
+            Self::WishlistChanged => Some(WsEvent::WishlistChanged),
             Self::IntegrityChanged => Some(WsEvent::IntegrityChanged),
             Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
         }
@@ -343,6 +349,7 @@ mod tests {
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
                 CoreEvent::FertilizerTimerChanged => "fertilizer".to_string(),
                 CoreEvent::CuisineRecordChanged => "cuisine".to_string(),
+                CoreEvent::WishlistChanged => "wishlist".to_string(),
                 CoreEvent::IntegrityChanged => "integrity".to_string(),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),
             };

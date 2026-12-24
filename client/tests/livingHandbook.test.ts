@@ -10,6 +10,15 @@ import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 const lag = vi.hoisted(() => ({ shown: undefined as string | undefined }));
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toastMock }));
+/** The filters, by label: their menus need a real page to open. */
+const dropdowns = vi.hoisted(() => new Map<string, { value: string; onChange: (value: string) => void }>());
+vi.mock('@/components/ui/SelectDropdown', async (original) => ({
+  ...(await original<object>()),
+  SelectDropdown: (props: { ariaLabel: string; value: string; onChange: (value: string) => void }) => {
+    dropdowns.set(props.ariaLabel, props);
+    return null;
+  },
+}));
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useDeferredValue: (value: unknown) => lag.shown ?? value,
@@ -20,6 +29,13 @@ vi.mock('react-i18next', () => ({
       params ? `${key}(${Object.entries(params).map(([k, v]) => `${k}=${String(v)}`).join(',')})` : key,
     i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
   }),
+}));
+vi.mock('@/services/backpackService', () => ({
+  fetchBackpack: async () => ({ selected_key: 'default', active_key: null, sections: {} }),
+}));
+vi.mock('@/services/hostClient', async (original) => ({
+  ...(await original<typeof import('@/services/hostClient')>()),
+  watchJournal: () => () => undefined,
 }));
 vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
@@ -72,6 +88,17 @@ describe('the detail of an item', () => {
     expect(calls.onToggle).toHaveBeenCalledWith(String(chair.id));
   });
 
+  it('says what crafting it earns, or that this cannot be worked out', async () => {
+    await detail(furnitureCatalog, '绿意铁桥');
+    expect(dom.document.body.textContent).toContain('handbook.living.profitValue(profit=+120,sell=720,materials=600)');
+    await detail(furnitureCatalog, '红橡木软垫单人椅');
+    expect(dom.document.body.textContent).toContain('(profit=-70,sell=80,materials=150)');
+    await detail(furnitureCatalog, '人和家顺红包塔');
+    expect(dom.document.body.textContent).toContain('handbook.living.profitUnknown');
+    await detail(furnitureCatalog, '布艺小方凳');
+    expect(dom.document.body.textContent).not.toContain('handbook.living.profit');
+  });
+
   it('searches the aggregator for what the shop sells, by its Chinese name', async () => {
     const calls = await detail(furnitureCatalog, '布艺小方凳');
     expect(dom.document.body.textContent).toContain('handbook.coinsAmount(price=220)');
@@ -102,6 +129,20 @@ it('marks nothing in bulk while the list has not caught up with the search box',
   expect(batch().getAttribute('disabled')).toBeNull();
 });
 
+it('shows everything again when the account open now has no scanned backpack', async () => {
+  const stool = String(byName(furnitureCatalog, '布艺小方凳').id);
+  const cards = () => elements().filter((element) => element.getAttribute('data-living-card') !== null).length;
+  const { useBag } = await import('@/services/bagService');
+  await render(React.createElement(LivingHandbook, { catalog: furnitureCatalog, title: '家具', browseLabel: '图鉴', pillLabel: '家具', open: true, variant: 'page' }));
+  const all = cards();
+  await React.act(async () => useBag.setState({ shelves: { furniture: { at: 1, unknown: 0, counts: { [stool]: 2 } } } }));
+  await React.act(async () => dropdowns.get('handbook.progress')!.onChange('bag'));
+  expect(cards()).toBe(1);
+  await React.act(async () => useBag.setState({ shelves: {} }));
+  expect(cards()).toBe(all);
+  expect(dropdowns.get('handbook.progress')!.value).toBe('all');
+});
+
 it('a card toggles by its icon and opens by its name', async () => {
   const item = byName(clothingCatalog, '露草农服');
   const calls = { onOpen: vi.fn(), onToggle: vi.fn() };
@@ -111,4 +152,29 @@ it('a card toggles by its icon and opens by its name', async () => {
   expect(calls.onOpen).not.toHaveBeenCalled();
   await click(button('露草农服'));
   expect(calls.onOpen).toHaveBeenCalledWith(String(item.id));
+});
+
+it('says on the card and in the detail how many are in the backpack', async () => {
+  const item = byName(furnitureCatalog, '布艺小方凳');
+  const id = String(item.id);
+  const props = { catalog: furnitureCatalog, item, onOpen: vi.fn(), onToggle: vi.fn() };
+  type Counts = Record<string, number | null>;
+  const shown = async (counts?: Counts, carried?: Counts) => {
+    const bag = counts && { at: 0, unknown: 0, counts, ...(carried && { carried: { at: 0, counts: carried } }) };
+    await render(React.createElement(React.Fragment, null,
+      React.createElement(LivingCard, { ...props, bag, checked: true, layout: 'grid' }),
+      React.createElement(LivingDetail, { ...props, bag, owned: new Set<string>() })));
+    return [
+      elements().find((element) => element.getAttribute('data-bag-count') !== null)?.textContent,
+      elements().find((element) => element.getAttribute('data-living-bag') !== null)?.textContent.split(' · ')[0],
+    ];
+  };
+  expect(await shown({ [id]: 26 })).toEqual(['bag.count(count=26)', 'bag.count(count=26)']);
+  expect(await shown({ [id]: null })).toEqual(['bag.inBag', 'bag.inBag']);
+  expect(await shown({}, { [id]: 26 })).toEqual(['bag.countOld(count=26)', 'bag.countOld(count=26)']);
+  expect(dom.document.body.textContent).toContain('bag.oldNote');
+  expect(await shown({ [id]: 3 }, {})).toEqual(['bag.count(count=3)', 'bag.count(count=3)']);
+  expect(dom.document.body.textContent).not.toContain('bag.oldNote');
+  expect(await shown({})).toEqual([undefined, undefined]);
+  expect(await shown()).toEqual([undefined, undefined]);
 });

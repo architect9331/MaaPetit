@@ -2,35 +2,6 @@
 
 import type { ActionConfig, OptionValue } from './interface';
 import type { AccentColor, CustomAccent } from '@/themes/types';
-import type { AnnouncementAckRecord } from './announcement';
-
-export const CURRENT_CONSENT_POLICY_VERSION = '1.0';
-
-export interface ConsentTelemetryChoices {
-  diagnostics: boolean;
-  usageTelemetry: boolean;
-  coastalSamples: boolean;
-}
-
-/** 本地持久化的协议确认与遥测授权记录（缺省或版本不匹配时强制禁用全部遥测）。 */
-export interface ConsentRecord {
-  policyVersion: string;
-  confirmedAt: string;
-  typedPledge?: string;
-  telemetry: ConsentTelemetryChoices;
-}
-
-export function hasValidConsentRecord(
-  record: ConsentRecord | undefined | null,
-  expectedPolicyVersion: string = CURRENT_CONSENT_POLICY_VERSION,
-): boolean {
-  return Boolean(
-    record &&
-      record.policyVersion === expectedPolicyVersion &&
-      typeof record.confirmedAt === 'string' &&
-      record.confirmedAt.trim().length > 0,
-  );
-}
 
 export const DEFAULT_MAX_LOGS_PER_INSTANCE = 500;
 
@@ -136,59 +107,35 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
-// The game clock can guide the market. Market choices never change the clock.
+// Shared by the game clock, task statistics and community market.
 export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
 export type GameServer = typeof GAME_SERVERS[number];
+
+// Fixed UTC offsets from the in-game Weather Clock, independent of host DST.
+export const SERVER_UTC_HOURS: Record<GameServer, number> = {
+  cn: 8, asia: 8, us: -5, eu: 1, cht: 8,
+};
+
+// Use UTC accessors on this shifted date to read the game's wall clock.
+export function toServerDate(ms: number, server: GameServer = 'cn'): Date {
+  return new Date(ms + SERVER_UTC_HOURS[server] * 3_600_000);
+}
 
 export function parseGameServer(value: unknown): GameServer | undefined {
   return GAME_SERVERS.find((server) => server === value);
 }
 
-// 社区市场（聚合站）数据源
-export type AggregatorSource = 'cn' | 'gameta_asia' | 'gameta_us' | 'gameta_eu' | 'gameta_cht';
+// Market providers are a consequence of the game server, never a second preference.
+export type AggregatorSource = 'cn' | `gameta_${Exclude<GameServer, 'cn'>}`;
 
-export const AGGREGATOR_SOURCES: readonly AggregatorSource[] = [
-  'cn',
-  'gameta_asia',
-  'gameta_us',
-  'gameta_eu',
-  'gameta_cht',
-];
-
-export type AggregatorSourcePreference = 'auto' | AggregatorSource;
-
-const recommendationReasons = ['timezone', 'region', 'language', 'fallback'] as const;
-
-export interface AggregatorRecommendation {
-  source: AggregatorSource;
-  reason: typeof recommendationReasons[number];
-}
-
-export const fallbackRecommendation: AggregatorRecommendation = { source: 'cn', reason: 'fallback' };
-
-export function normalizeAggregatorPreference(value: unknown): AggregatorSourcePreference {
-  return AGGREGATOR_SOURCES.find((source) => source === value) ?? 'auto';
-}
-
-export function marketSourceForServer(server: GameServer): AggregatorSource {
+export function marketSource(server: GameServer = 'cn'): AggregatorSource {
   return server === 'cn' ? 'cn' : `gameta_${server}`;
 }
 
-export function resolveMarketSettings(
-  preference: unknown,
-  gameServer: GameServer | undefined,
-  hint: AggregatorRecommendation | undefined,
-) {
-  const recommendation = hint && AGGREGATOR_SOURCES.includes(hint.source) && recommendationReasons.includes(hint.reason)
-    ? hint : fallbackRecommendation;
-  const aggregatorSourcePreference = normalizeAggregatorPreference(preference);
-  const automaticSource = gameServer ? marketSourceForServer(gameServer) : recommendation.source;
-  return {
-    gameServer,
-    aggregatorRecommendation: recommendation,
-    aggregatorSourcePreference,
-    aggregatorSource: aggregatorSourcePreference === 'auto' ? automaticSource : aggregatorSourcePreference,
-  };
+export const AGGREGATOR_SOURCES = GAME_SERVERS.map(marketSource);
+
+export function serverForSource(source: unknown): GameServer {
+  return GAME_SERVERS.find(server => marketSource(server) === source) ?? 'cn';
 }
 
 // 截图帧率类型
@@ -410,8 +357,24 @@ export interface TelegramNotificationConfig {
   messageThreadId: string;
 }
 
+export type BarkNotificationLevel = 'active' | 'timeSensitive' | 'passive' | 'critical';
+
+/**
+ * Bark：固定使用官方推送接口 https://api.day.app/push，Device Key 落盘加密，
+ * 支持可选分组与通知级别。
+ */
+export interface BarkNotificationConfig {
+  id: string;
+  enabled: boolean;
+  type: 'bark';
+  deviceKey: string;
+  group: string;
+  level: BarkNotificationLevel;
+}
+
 export type ExternalNotificationConfig =
   | TelegramNotificationConfig
+  | BarkNotificationConfig
   | CustomWebhookNotificationConfig
   | QqBotNotificationConfig
   | ServerChanMaxNotificationConfig;
@@ -605,10 +568,6 @@ export interface AppSettings {
   devMode?: boolean; // 开发模式：显示开发者任务并允许 F5 刷新 UI
   onboardingCompleted?: boolean; // 新用户引导是否已完成
   setupVersion?: number; // 已完成的首次设置和使用须知版本
-  /** 协议阅读确认与分项遥测授权记录（缺省或版本不匹配时强制禁用遥测并触发确认） */
-  consentRecord?: ConsentRecord;
-  /** 本地已确认公告记录（按公告 ID 索引，支持按内容版本/应用版本控制重复展示） */
-  acknowledgedAnnouncements?: Record<string, AnnouncementAckRecord>;
   preflightAcks?: string[]; // 运行前检查中选择不再提示的项目
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
@@ -624,9 +583,9 @@ export interface AppSettings {
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec?: number;
-  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 false；需用户显式授权且调试 / 开发版本强制关闭 */
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveSoftware?: boolean;
-  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 false；需用户显式授权且调试 / 开发版本强制关闭 */
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveUsageTelemetry?: boolean;
   /** Windows HDR 画面兼容模式：自动识别 / 强制浮点采集 / 关闭（默认 auto） */
   hdrCaptureMode?: HdrCaptureMode;
@@ -638,12 +597,12 @@ export interface AppSettings {
   windowPinClickThrough?: boolean;
   /** 仅记录手动选择的不透明度，不保存自动值。 */
   windowPinOpacity?: number;
-  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 false；需用户显式授权且调试 / 开发版本强制关闭 */
+  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 true；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
-  /** 持久化选区偏好，自动模式下由主机和游戏区服决定实际数据源。 */
-  aggregatorSource?: AggregatorSourcePreference;
+  /** Legacy import only. */
+  aggregatorSource?: AggregatorSource;
   gameServer?: GameServer;
 }
 
@@ -734,10 +693,10 @@ export const defaultConfig: MxuConfig = {
     lastCacheCleanupAt: 0,
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
-    aggregatorSource: 'auto',
-    helpImproveSoftware: false,
-    helpImproveUsageTelemetry: false,
-    helpImproveCoastalSamples: false,
+    gameServer: 'cn',
+    helpImproveSoftware: true,
+    helpImproveUsageTelemetry: true,
+    helpImproveCoastalSamples: true,
   },
 };
 

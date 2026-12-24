@@ -22,8 +22,8 @@ from maapetit.agent.next.l1 import Observation
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.next.l2 import album
 from maapetit.agent.next.l2 import ALBUM_SECTIONS, AlbumStrip, AlbumTitle, AlbumVision, DetectionFailed
-from maapetit.agent.next.l3 import AlbumMacros
-from maapetit.agent.next.l4 import album_scan
+from maapetit.agent.next.l3 import AlbumMacros, load_pictures, pictures_for
+from maapetit.agent.next.l4 import album_scan, scan_report
 from maapetit.agent.next.l4.album_scan import ALL_TABS, AlbumPlan, AlbumReport, album_scan_task
 from maapetit.agent.task_control import TaskStopped
 
@@ -276,7 +276,8 @@ def collected(game: Album, tab: str) -> list[str]:
 def report(tmp_path, monkeypatch):
     path = tmp_path / "cache" / "album-sync.json"
     monkeypatch.setattr(album_scan, "report_path", lambda: path)
-    monkeypatch.setattr(album_scan, "write_message", lambda *_: None)
+    monkeypatch.setattr(album_scan, "pictures_path", lambda tab: tmp_path / "pictures" / f"{tab}.npz")
+    monkeypatch.setattr(scan_report, "write_message", lambda *_: None)
     return lambda: json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -369,6 +370,36 @@ def test_a_title_is_read_until_its_count_is_clear(report, readings, count):
     assert scan(game, ["crop"]) is True
     assert report()["results"] == {"crop": {"count": count, "names": collected(game, "crop")}}
     assert (game.drags == 0) is (count == 0)
+
+
+def test_pictures_of_collected_furniture_and_clothing_are_kept(report, tmp_path):
+    game = Album({"furniture-decor": items(23, {0, 7, 20}), "fish": items(9, {2}, 40)})
+    assert scan(game, game.tabs, missing_names=True) is True
+    assert [path.name for path in (tmp_path / "pictures").iterdir()] == ["furniture-decor.npz"]
+    path = tmp_path / "pictures" / "furniture-decor.npz"
+    kept = load_pictures(path)
+    assert list(kept) == collected(game, "furniture-decor") and pictures_for(path) == 3
+    assert all(picture.cover.max() > 0.9 and picture.cover[4, 4] == 0 for picture in kept.values())
+
+    # Counts that match the client's skip a tab only when its pictures were kept with the same count.
+    known = {tab: {"owned": len(collected(game, tab)), "total": len(game.tabs[tab])} for tab in game.tabs}
+    game.page = "home"
+    assert scan(game, game.tabs, known_counts=known) is True
+    assert report()["skipped"] == {"furniture-decor": 3, "fish": 1}
+    path.unlink()
+    game.page = "home"
+    assert scan(game, game.tabs, known_counts=known) is True
+    assert report()["skipped"] == {"fish": 1} and list(load_pictures(path)) == list(kept)
+
+
+def test_pictures_that_cannot_be_kept_do_not_fail_the_scan(report, monkeypatch):
+    def refuse(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(album_scan, "save_pictures", refuse)
+    monkeypatch.setattr(album_scan, "write_message", lambda *_: None)
+    game = Album({"clothing-hair": items(8, {1})})
+    assert scan(game, game.tabs) is True and report()["results"]["clothing-hair"]["names"] == [word(1)]
 
 
 # ── getting there ───────────────────────────────────────────────────────
@@ -558,14 +589,13 @@ def test_parameters_are_brought_into_range():
 
 
 def test_a_note_the_client_blocks_is_dropped_but_a_result_is_not(tmp_path, monkeypatch):
-    monkeypatch.setattr(album_scan, "write_message", lambda *_: None)
+    monkeypatch.setattr(scan_report, "write_message", lambda *_: None)
 
     def refuse(*_):
         raise PermissionError("in use")
 
-    monkeypatch.setattr(album_scan, "write_json", refuse)
-    plan = AlbumPlan(SESSION, frozenset({"fish"}))
-    report = AlbumReport(plan, AlbumMacros(AlbumVision(RuntimeOps(Album({})))), tmp_path / "report.json")
+    monkeypatch.setattr(scan_report, "write_json", refuse)
+    report = AlbumReport(AlbumPlan(SESSION, frozenset({"fish"})), tmp_path / "report.json")
     report.note("进行中")
     with pytest.raises(PermissionError):
         report.finish("succeeded", "完成")

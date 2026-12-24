@@ -37,8 +37,11 @@ export function useFlowerScan(
 ) {
   const { t, i18n } = useTranslation();
   const scan = usePlacement(state => state.scan);
+  // 重开时库存、预留和收集状态在同一轮 effect 中重载。等它们提交后再合并待处理的扫描。
+  const [wasOpen, setWasOpen] = useState(open);
+  useEffect(() => { setWasOpen(open); }, [open]);
   useEffect(() => {
-    if (!open || !scan) return;
+    if (!open || !wasOpen || !scan || usePlacement.getState().scan !== scan) return;
     const { next, seen, capped } = mergeFlowerScan(inventory, scan);
     usePlacement.setState({ scan: null });
     if (!seen.length) {
@@ -53,7 +56,7 @@ export function useFlowerScan(
       const names = new Intl.ListFormat(uiLanguage(i18n.language), { type: 'unit' }).format(capped);
       toast.warning(t('flowerWorkbench.placement.capped', { names }));
     }
-  }, [open, inventory, apply, scan, t, i18n.language]);
+  }, [open, wasOpen, inventory, apply, scan, t, i18n.language]);
 }
 
 async function startTask(label: string, params: Record<string, unknown>, onSuccess?: () => Promise<void>) {

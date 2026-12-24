@@ -14,12 +14,6 @@ use serde_json::{
 };
 use std::{collections::HashSet, io::Result as IoResult};
 
-fn market_preference(value: &Value) -> Option<&str> {
-    value.as_str().filter(|source| {
-        matches!(*source, "auto" | "cn" | "gameta_asia" | "gameta_us" | "gameta_eu" | "gameta_cht")
-    })
-}
-
 /// Copy only fields owned by this view.
 fn select(source: &Value, fields: &[&str]) -> Value {
     Object(
@@ -40,11 +34,6 @@ const DISPLAY: &[&str] = &[
 const SETTINGS: &[&str] = &[
     "screenshotFrameRate",
     "setupVersion",
-    "consentRecord",
-    "acknowledgedAnnouncements",
-    "helpImproveSoftware",
-    "helpImproveUsageTelemetry",
-    "helpImproveCoastalSamples",
     "onboardingCompleted",
     "welcomeShownHash",
     "confirmBeforeDelete",
@@ -381,8 +370,6 @@ impl AppConfigState {
             settings.remove("backgroundImage");
             settings.remove("externalNotification");
             settings.remove("mirrorChyan");
-            settings.remove("consentRecord");
-            settings.remove("acknowledgedAnnouncements");
         }
         for instance in view["instances"].as_array_mut().into_iter().flatten() {
             if let Some(fields) = instance.as_object_mut() {
@@ -397,12 +384,7 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
-        if let Some(source) = data["settings"].get("aggregatorSource") {
-            view["settings"]["aggregatorSource"] = json!(market_preference(source).unwrap_or("auto"));
-        }
-        if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
-            view["settings"]["gameServer"] = json!(server);
-        }
+        view["settings"]["gameServer"] = json!(crate::game_server(data));
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -414,6 +396,13 @@ impl AppConfigState {
                         return Null;
                     }
                     let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel["type"] == "bark" {
+                        if let Some(level) = channel["level"].as_str().filter(|v| {
+                            matches!(*v, "active" | "timeSensitive" | "passive" | "critical")
+                        }) {
+                            visible["level"] = json!(level);
+                        }
+                    }
                     if channel.get("id").is_none() || channel["id"] == "" {
                         visible["id"] = json!("");
                         visible["legacyChannelIndex"] = json!(index);
@@ -488,27 +477,13 @@ impl AppConfigState {
 
     /// Merge a complete ordered instance selection against exactly its base revision.
     pub fn apply_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
-        self.apply_web_inner(change, true, false)
+        self.apply_web_with_access(change, true)
     }
 
     pub fn apply_web_with_access(
         &self,
-        change: ConfigChange,
-        manage: bool,
-    ) -> Result<CommitReceipt, CommitError> {
-        self.apply_web_inner(change, manage, false)
-    }
-
-    /// Import a portable configuration while preserving this device's local consent & notice records.
-    pub fn import_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
-        self.apply_web_inner(change, true, true)
-    }
-
-    fn apply_web_inner(
-        &self,
         mut change: ConfigChange,
         manage: bool,
-        preserve_local_consent: bool,
     ) -> Result<CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
         if change.revision != snapshot.revision {
@@ -518,7 +493,7 @@ impl AppConfigState {
         }
         // A file or a client may be older than this version.
         crate::renamed_tasks::migrate(&mut change.config);
-        let config = change.merge(&snapshot.value, self.interface(), manage, preserve_local_consent)?;
+        let config = change.merge(&snapshot.value, self.interface(), manage)?;
         let mut receipt = self.write_revision(change.revision, Replace(config))?;
         receipt
             .status
@@ -536,117 +511,22 @@ impl ConfigChange {
         previous_config: &Value,
         project: Option<&Value>,
         manage: bool,
-        preserve_local_consent: bool,
     ) -> Result<Value, CommitError> {
         let incoming = &self.config;
         if !incoming["settings"].is_object() {
             return Err(Invalid("缺少设置"));
         }
-        let incoming_settings = &incoming["settings"];
-        for key in [
-            "helpImproveSoftware",
-            "helpImproveUsageTelemetry",
-            "helpImproveCoastalSamples",
-        ] {
-            if let Some(val) = incoming_settings.get(key) {
-                if !val.is_boolean() {
-                    return Err(Invalid("遥测开关必须为布尔值"));
-                }
-            }
-        }
-        if !preserve_local_consent {
-            if let Some(consent) = incoming_settings.get("consentRecord") {
-                validate_consent_record(consent)?;
-            }
-            if let Some(acks) = incoming_settings.get("acknowledgedAnnouncements") {
-                validate_acknowledged_announcements(acks)?;
-            }
-        }
         let mut config = previous_config.clone();
-        let previous_consent = config["settings"].get("consentRecord").cloned();
-        let previous_acks = config["settings"].get("acknowledgedAnnouncements").cloned();
-        let previous_setup_version = config["settings"].get("setupVersion").cloned();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
-        // Older clients can omit either preference. Keep the host's selection in that case.
-        if let Some(source) = incoming["settings"].get("aggregatorSource") {
-            let preference = market_preference(source).ok_or(Invalid("未知市场数据源"))?;
-            // Old Web builds re-send cn for auto on unrelated edits. Explicit imports
-            // have no change ID and must still be able to restore a fixed CN selection.
-            let legacy_default = preference == "cn"
-                && self.change.is_some()
-                && incoming["supportsAutoMarket"] != true
-                && matches!(
-                    market_preference(&config["settings"]["aggregatorSource"]),
-                    None | Some("auto")
-                );
-            if !legacy_default {
-                config["settings"]["aggregatorSource"] = json!(preference);
-            }
-        }
-        if preserve_local_consent {
-            if let Some(settings_obj) = config["settings"].as_object_mut() {
-                match previous_consent {
-                    Some(v) => {
-                        settings_obj.insert("consentRecord".to_owned(), v);
-                    }
-                    None => {
-                        settings_obj.remove("consentRecord");
-                    }
-                }
-                match previous_acks {
-                    Some(v) => {
-                        settings_obj.insert("acknowledgedAnnouncements".to_owned(), v);
-                    }
-                    None => {
-                        settings_obj.remove("acknowledgedAnnouncements");
-                    }
-                }
-                if let Some(prev_ver) = previous_setup_version {
-                    settings_obj.insert("setupVersion".to_owned(), prev_ver);
-                }
-            }
-            // Importing a config must never enable telemetry without valid local consent.
-            let local_consent = config["settings"].get("consentRecord").cloned();
-            if local_consent.as_ref().and_then(|v| validate_consent_record(v).ok()).is_none() {
-                config["settings"]["helpImproveSoftware"] = json!(false);
-                config["settings"]["helpImproveUsageTelemetry"] = json!(false);
-                config["settings"]["helpImproveCoastalSamples"] = json!(false);
-            } else if let Some(telemetry) = local_consent
-                .as_ref()
-                .and_then(|v| v.get("telemetry"))
-            {
-                let d = config["settings"]["helpImproveSoftware"].as_bool().unwrap_or(false)
-                    && telemetry["diagnostics"].as_bool().unwrap_or(false);
-                let u = config["settings"]["helpImproveUsageTelemetry"].as_bool().unwrap_or(false)
-                    && telemetry["usageTelemetry"].as_bool().unwrap_or(false);
-                let c = config["settings"]["helpImproveCoastalSamples"].as_bool().unwrap_or(false)
-                    && telemetry["coastalSamples"].as_bool().unwrap_or(false);
-                config["settings"]["helpImproveSoftware"] = json!(d);
-                config["settings"]["helpImproveUsageTelemetry"] = json!(u);
-                config["settings"]["helpImproveCoastalSamples"] = json!(c);
-            }
-        } else if let Some(telemetry) = incoming_settings
-            .get("consentRecord")
-            .and_then(|v| v.get("telemetry"))
-        {
-            // Keep top-level helpImprove* switches aligned with submitted consent choices
-            // so legacy `true` values are explicitly cleared when the user declines via WebUI.
-            if let Some(d) = telemetry.get("diagnostics").and_then(Value::as_bool) {
-                config["settings"]["helpImproveSoftware"] = json!(d);
-            }
-            if let Some(u) = telemetry.get("usageTelemetry").and_then(Value::as_bool) {
-                config["settings"]["helpImproveUsageTelemetry"] = json!(u);
-            }
-            if let Some(c) = telemetry.get("coastalSamples").and_then(Value::as_bool) {
-                config["settings"]["helpImproveCoastalSamples"] = json!(c);
-            }
-        }
         // Older clients omit the clock setting. Keep the host's selection in that case.
         if let Some(server) = incoming["settings"].get("gameServer") {
             match server.as_str() {
                 Some("cn" | "asia" | "us" | "eu" | "cht") => {
                     config["settings"]["gameServer"] = server.clone();
+                    if let Some(settings) = config["settings"].as_object_mut() {
+                        settings.remove("aggregatorSource");
+                    }
                 }
                 _ => return Err(Invalid("未知游戏区服")),
             }
@@ -768,63 +648,6 @@ impl ConfigChange {
     }
 }
 
-fn validate_consent_record(value: &Value) -> Result<(), CommitError> {
-    let Some(obj) = value.as_object() else {
-        return Err(Invalid("协议确认记录格式无效"));
-    };
-    let version_ok = obj
-        .get("policyVersion")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 32);
-    let confirmed_ok = obj
-        .get("confirmedAt")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 64);
-    let telemetry_ok = obj
-        .get("telemetry")
-        .and_then(Value::as_object)
-        .is_some_and(|t| {
-            t.get("diagnostics").and_then(Value::as_bool).is_some()
-                && t.get("usageTelemetry").and_then(Value::as_bool).is_some()
-                && t.get("coastalSamples").and_then(Value::as_bool).is_some()
-        });
-    if !(version_ok && confirmed_ok && telemetry_ok) {
-        return Err(Invalid("协议确认记录字段无效"));
-    }
-    Ok(())
-}
-
-fn validate_acknowledged_announcements(value: &Value) -> Result<(), CommitError> {
-    let Some(map) = value.as_object() else {
-        return Err(Invalid("公告已读记录格式无效"));
-    };
-    if map.len() > 256 {
-        return Err(Invalid("公告已读记录数量过多"));
-    }
-    for (id, entry) in map {
-        if id.trim().is_empty() || id.len() > 128 {
-            return Err(Invalid("公告标识无效"));
-        }
-        let Some(obj) = entry.as_object() else {
-            return Err(Invalid("公告已读条目格式无效"));
-        };
-        let version_ok = obj.get("version").is_some_and(|v| {
-            v.is_number() || v.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 64)
-        });
-        let ack_ok = obj
-            .get("acknowledgedAt")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty() && s.len() <= 64);
-        let app_ver_ok = obj.get("appVersion").is_none_or(|v| {
-            v.is_null() || v.as_str().is_some_and(|s| s.len() <= 64)
-        });
-        if !(version_ok && ack_ok && app_ver_ok) {
-            return Err(Invalid("公告已读条目字段无效"));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -913,43 +736,41 @@ mod tests {
         remove_dir_all(dir).unwrap();
     }
 
-    /// The settings page imports a configuration file through `import_web`, a browser saves
-    /// through `apply_web` (review of #1459).
+    /// Both settings-page configuration import and browser saves go through `apply_web`
+    /// (review of #1459).
     #[test]
     fn an_older_file_keeps_its_renamed_tasks_and_their_options() {
-        for save in [AppConfigState::import_web, AppConfigState::apply_web] {
-            let dir = temp_dir().join(format!(
-                "maapetit-import-renamed-{}-{}",
-                process_id(),
-                Local::now().timestamp_micros()
-            ));
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
-            let store = AppConfigState::open(&root, &dir);
-            store
-                .save_config(0, json!({"version":"1.0", "instances":[], "settings":{}}))
-                .unwrap();
-            let plan = r#"[{"recipe":"时鱼汤","portions":8}]"#;
-            let mut config = store.web_config()["config"].take();
-            config["instances"] = json!([{"id":"i", "name":"做菜", "tasks":[{"id":"t",
-                "taskName":"auto_cook_next", "customName":"晚饭", "enabled":true, "optionValues":{
-                    "AutoCookNext_Scope":{"type":"select","caseName":"plan"},
-                    "AutoCookNext_Plan":{"type":"input","values":{"plan":plan}},
-                    "AutoCookNext_SelectedPortions":{"type":"input","values":{"portions":"-1"}}}}]}]);
-            let change = ConfigChange {
-                _locks: None,
-                revision: 1,
-                config,
-                change: None,
-            };
-            save(&store, change).unwrap();
-            let saved = &store.snapshot().value["instances"][0]["tasks"][0];
-            assert_eq!((&saved["taskName"], &saved["customName"]), (&json!("auto_cook"), &json!("晚饭")));
-            assert_eq!(saved["optionValues"]["AutoCook_Scope"]["caseName"], "plan");
-            assert_eq!(saved["optionValues"]["AutoCook_Plan"]["values"]["plan"], plan);
-            assert_eq!(saved["optionValues"]["AutoCook_MaxRounds"]["caseName"], "portions");
-            assert_eq!(saved["optionValues"]["AutoCook_SelectedPortions"]["values"]["portions"], "-1");
-            remove_dir_all(dir).unwrap();
-        }
+        let dir = temp_dir().join(format!(
+            "maapetit-import-renamed-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let store = AppConfigState::open(&root, &dir);
+        store
+            .save_config(0, json!({"version":"1.0", "instances":[], "settings":{}}))
+            .unwrap();
+        let plan = r#"[{"recipe":"时鱼汤","portions":8}]"#;
+        let mut config = store.web_config()["config"].take();
+        config["instances"] = json!([{"id":"i", "name":"做菜", "tasks":[{"id":"t",
+            "taskName":"auto_cook_next", "customName":"晚饭", "enabled":true, "optionValues":{
+                "AutoCookNext_Scope":{"type":"select","caseName":"plan"},
+                "AutoCookNext_Plan":{"type":"input","values":{"plan":plan}},
+                "AutoCookNext_SelectedPortions":{"type":"input","values":{"portions":"-1"}}}}]}]);
+        let change = ConfigChange {
+            _locks: None,
+            revision: 1,
+            config,
+            change: None,
+        };
+        store.apply_web(change).unwrap();
+        let saved = &store.snapshot().value["instances"][0]["tasks"][0];
+        assert_eq!((&saved["taskName"], &saved["customName"]), (&json!("auto_cook"), &json!("晚饭")));
+        assert_eq!(saved["optionValues"]["AutoCook_Scope"]["caseName"], "plan");
+        assert_eq!(saved["optionValues"]["AutoCook_Plan"]["values"]["plan"], plan);
+        assert_eq!(saved["optionValues"]["AutoCook_MaxRounds"]["caseName"], "portions");
+        assert_eq!(saved["optionValues"]["AutoCook_SelectedPortions"]["values"]["portions"], "-1");
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1111,6 +932,14 @@ mod tests {
     }
 
     #[test]
+    fn legacy_market_selection_is_visible_as_a_game_server() {
+        let mut config = json!({"settings":{"aggregatorSource":"gameta_us"}});
+        assert_eq!(crate::game_server(&config), "us");
+        config["settings"]["gameServer"] = json!("cn");
+        assert_eq!(crate::game_server(&config), "cn");
+    }
+
+    #[test]
     fn internal_fields_never_round_trip() {
         let dir = temp_dir().join(format!(
             "maapetit-view-{}-{}",
@@ -1127,50 +956,6 @@ mod tests {
         let saved = store.snapshot().value;
         assert_eq!(saved["settings"]["proxy"]["url"], "secret");
         assert_eq!(saved["instances"][0]["tasks"][0]["enabled"], true);
-        remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn legacy_web_edits_do_not_pin_an_automatic_market_to_cn() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = AppConfigState::open(dir.path(), dir.path());
-        let mut edit = store.web_config();
-        edit["change"] = json!("abcd:1");
-        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
-        edit["config"]["settings"]["gameServer"] = json!("us");
-        store.apply_web(from_value(edit).unwrap()).unwrap();
-        let saved = store.snapshot().value;
-        assert_eq!(saved["settings"]["gameServer"], "us");
-        assert!(saved["settings"].get("aggregatorSource").is_none());
-
-        let mut edit = store.web_config();
-        edit["config"]["settings"]["aggregatorSource"] = json!("auto");
-        store.apply_web(from_value(edit).unwrap()).unwrap();
-        let mut edit = store.web_config();
-        edit["change"] = json!("abcd:2");
-        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
-        store.apply_web(from_value(edit).unwrap()).unwrap();
-        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
-
-        let mut edit = store.web_config();
-        edit["change"] = json!("abcd:3");
-        edit["config"]["supportsAutoMarket"] = json!(true);
-        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
-        store.apply_web(from_value(edit).unwrap()).unwrap();
-        let saved = store.snapshot().value;
-        assert_eq!(saved["settings"]["aggregatorSource"], "cn");
-        assert!(saved.get("supportsAutoMarket").is_none());
-    }
-
-    #[test]
-    fn invalid_market_preference_is_repaired_in_portable_views() {
-        let dir = temp_dir().join(format!("maapetit-market-{}", process_id()));
-        let store = AppConfigState::open(&dir, &dir);
-        store.save_config(0, json!({
-            "version": "1.0", "instances": [], "settings": {"aggregatorSource": "unknown"}
-        })).unwrap();
-        assert_eq!(store.web_config()["config"]["settings"]["aggregatorSource"], "auto");
-        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
         remove_dir_all(dir).unwrap();
     }
 
@@ -1193,7 +978,6 @@ mod tests {
         ));
         let mut config = config;
         config["settings"]["gameServer"] = json!("us");
-        config["settings"]["aggregatorSource"] = json!("auto");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -1205,11 +989,6 @@ mod tests {
         ));
         let mut read = store.web_config()["config"].take();
         assert_eq!(read["settings"]["gameServer"], "us");
-        assert_eq!(read["settings"]["aggregatorSource"], "auto");
-        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
-        read["settings"]["aggregatorSource"] = json!("invalid");
-        assert!(matches!(store.apply_web(change(1, read.clone())), Err(Invalid(_))));
-        read["settings"].as_object_mut().unwrap().remove("aggregatorSource");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -1227,7 +1006,6 @@ mod tests {
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
-        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }
@@ -1343,6 +1121,60 @@ mod tests {
         edit["configs"][0]["botToken"] = json!("new-token");
         let replaced = notifications(&saved, &edit).unwrap();
         assert!(replaced["configs"][0].get("messageThreadId").is_none());
+    }
+
+    #[test]
+    fn bark_device_key_and_group_are_hidden_and_preserved_on_web_edits() {
+        let root = temp_dir().join(format!("maapetit-bark-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"bk","type":"bark","enabled":false,
+            "deviceKey":"SyntheticBarkDeviceKey22", "group":"MaaPetit", "level":"timeSensitive"}]});
+        let mut backup = json!({"settings":{"externalNotification":saved}});
+        let view = store.project_config(&backup);
+        crate::redact::strip_credential_fields(&mut backup);
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(
+            edit["configs"],
+            json!([{"id":"bk","type":"bark","enabled":false,"level":"timeSensitive"}])
+        );
+        assert!(!view.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert!(!view.to_string().contains("MaaPetit"));
+        assert!(!backup.to_string().contains("SyntheticBarkDeviceKey22"));
+        assert_eq!(notifications(&saved, &edit).unwrap()["configs"], saved["configs"]);
+        edit["configs"][0]["level"] = json!("active");
+        edit["configs"][0]["enabled"] = json!(true);
+        let updated = notifications(&saved, &edit).unwrap();
+        assert_eq!(updated["configs"][0]["deviceKey"], "SyntheticBarkDeviceKey22");
+        assert_eq!(updated["configs"][0]["group"], "MaaPetit");
+        assert_eq!(updated["configs"][0]["level"], "active");
+        assert_eq!(updated["configs"][0]["enabled"], true);
+        for field in ["deviceKey", "group", "level"] {
+            for invalid in [Value::Null, json!(42)] {
+                let mut broken = saved.clone();
+                broken["configs"][0][field] = invalid;
+                assert!(notifications(&saved, &broken).is_err());
+            }
+        }
+        let mut bad_level = saved.clone();
+        bad_level["configs"][0]["level"] = json!("urgent");
+        assert!(notifications(&saved, &bad_level).is_err());
+        bad_level["configs"][0]["level"] = json!(" timeSensitive ");
+        assert!(notifications(&saved, &bad_level).is_err());
+        for bad_group in ["line1\nline2", &"组".repeat(65), &"🐟".repeat(49)] {
+            let mut broken = saved.clone();
+            broken["configs"][0]["group"] = json!(bad_group);
+            assert!(notifications(&saved, &broken).is_err(), "{bad_group}");
+        }
+        // Replacing Device Key on Web replaces the unit (clearing an omitted group unless re-entered).
+        let mut replace_without_group = edit.clone();
+        replace_without_group["configs"][0]["deviceKey"] = json!("ReplacementBarkKey2233");
+        let replaced = notifications(&saved, &replace_without_group).unwrap();
+        assert_eq!(replaced["configs"][0]["deviceKey"], "ReplacementBarkKey2233");
+        assert!(replaced["configs"][0].get("group").is_none());
+        let mut replace_with_group = replace_without_group;
+        replace_with_group["configs"][0]["group"] = json!("NewGroup");
+        let replaced = notifications(&saved, &replace_with_group).unwrap();
+        assert_eq!(replaced["configs"][0]["group"], "NewGroup");
     }
 
     #[test]
@@ -1565,130 +1397,5 @@ mod tests {
             "300"
         );
         remove_dir_all(data).unwrap();
-    }
-
-    #[test]
-    fn export_strips_consent_import_preserves_local_and_web_decline_clears_legacy_true() {
-        let dir = temp_dir().join(format!(
-            "maapetit-consent-web-{}-{}",
-            process_id(),
-            Local::now().timestamp_micros()
-        ));
-        let store = AppConfigState::open(&dir, &dir);
-        // Simulate legacy user config with old default-on telemetry and no consentRecord.
-        store
-            .save_config(
-                0,
-                json!({
-                    "version": "1.0",
-                    "instances": [],
-                    "settings": {
-                        "setupVersion": 1,
-                        "helpImproveSoftware": true,
-                        "helpImproveUsageTelemetry": true,
-                        "helpImproveCoastalSamples": true
-                    }
-                }),
-            )
-            .unwrap();
-
-        // Malformed consentRecord is rejected by apply_web.
-        assert!(store
-            .apply_web(
-                from_value(json!({
-                    "revision": 1,
-                    "config": {
-                        "settings": {
-                            "consentRecord": {"policyVersion": "1.0"}
-                        },
-                        "instances": []
-                    }
-                }))
-                .unwrap(),
-            )
-            .is_err());
-
-        // WebUI user clicks "Decline All": even if top-level helpImprove* were omitted,
-        // apply_web aligns them with consentRecord.telemetry (all false) so legacy true is cleared!
-        store
-            .apply_web(
-                from_value(json!({
-                    "revision": 1,
-                    "config": {
-                        "settings": {
-                            "setupVersion": 2,
-                            "consentRecord": {
-                                "policyVersion": "1.0",
-                                "confirmedAt": "2026-12-22T04:00:00.000Z",
-                                "telemetry": {
-                                    "diagnostics": false,
-                                    "usageTelemetry": false,
-                                    "coastalSamples": false
-                                }
-                            },
-                            "acknowledgedAnnouncements": {
-                                "notice-1": {
-                                    "version": 1,
-                                    "acknowledgedAt": "2026-12-22T04:00:00.000Z"
-                                }
-                            }
-                        },
-                        "instances": []
-                    }
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-
-        let after_decline = store.snapshot();
-        assert_eq!(after_decline.value["settings"]["helpImproveSoftware"], false);
-        assert_eq!(after_decline.value["settings"]["helpImproveUsageTelemetry"], false);
-        assert_eq!(after_decline.value["settings"]["helpImproveCoastalSamples"], false);
-
-        // export_config MUST NOT leak consentRecord or acknowledgedAnnouncements.
-        let exported = store.export_config(None).unwrap();
-        assert!(exported["settings"].get("consentRecord").is_none());
-        assert!(exported["settings"].get("acknowledgedAnnouncements").is_none());
-
-        // import_web from a backup/third-party file MUST preserve local consentRecord & acks
-        // and MUST NOT flip telemetry back on against local refusal.
-        store
-            .import_web(
-                from_value(json!({
-                    "revision": after_decline.revision,
-                    "config": {
-                        "settings": {
-                            "setupVersion": 1,
-                            "helpImproveSoftware": true,
-                            "helpImproveUsageTelemetry": true,
-                            "helpImproveCoastalSamples": true,
-                            "consentRecord": {
-                                "policyVersion": "1.0",
-                                "confirmedAt": "1999-01-01T00:00:00.000Z",
-                                "telemetry": {
-                                    "diagnostics": true,
-                                    "usageTelemetry": true,
-                                    "coastalSamples": true
-                                }
-                            }
-                        },
-                        "instances": []
-                    }
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-
-        let after_import = store.snapshot();
-        assert_eq!(
-            after_import.value["settings"]["consentRecord"]["confirmedAt"],
-            "2026-12-22T04:00:00.000Z"
-        );
-        assert!(after_import.value["settings"]["acknowledgedAnnouncements"]["notice-1"].is_object());
-        assert_eq!(after_import.value["settings"]["helpImproveSoftware"], false);
-        assert_eq!(after_import.value["settings"]["helpImproveUsageTelemetry"], false);
-        assert_eq!(after_import.value["settings"]["helpImproveCoastalSamples"], false);
-
-        remove_dir_all(dir).unwrap();
     }
 }

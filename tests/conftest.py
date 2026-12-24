@@ -29,3 +29,14 @@ def pytest_configure(config: pytest.Config) -> None:
     for method in ("register_custom_action", "register_custom_recognition"):
         offline = create_autospec(getattr(AgentServer, method), return_value=True)
         overrides.setattr(AgentServer, method, staticmethod(offline))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_clock_root(tmp_path_factory):
+    """Keep the developer's saved game server out of offline ledger fixtures."""
+    from maapetit.agent.daily import clock
+
+    root = tmp_path_factory.mktemp("game-clock")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(clock, "app_root", lambda: root)
+        yield

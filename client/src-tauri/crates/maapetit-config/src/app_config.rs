@@ -491,6 +491,12 @@ impl AppConfigState {
         self.key.migrate(project, self.interface(), config)
     }
 
+    fn initialize_game_server(&self, config: &mut Value) {
+        if self._writer.is_some() {
+            initialize_game_server(config, crate::market_region::detect);
+        }
+    }
+
     /// Read configuration during construction.
     fn load_config(&mut self, data_dir: &Path) {
         let project_name = &self.project_name;
@@ -512,6 +518,7 @@ impl AppConfigState {
                                     self.blocked = true;
                                     return;
                                 }
+                                self.initialize_game_server(&mut config);
                                 if config != original && self._writer.is_some() {
                                     if let Err(error) = to_string_pretty(&config)
                                         .map_err(|e| e.to_string())
@@ -556,9 +563,15 @@ impl AppConfigState {
             );
         }
 
-        // 默认配置（第一次使用时）
-        *self.config.lock().unwrap_or_else(PoisonError::into_inner) =
-            Snapshot::from(default_config());
+        let mut config = default_config();
+        // Never overwrite a damaged or inaccessible profile with first-run defaults.
+        if self._writer.is_some() && matches!(config_path.try_exists(), Ok(false)) {
+            self.initialize_game_server(&mut config);
+            if let Err(error) = atomic_write_config(&config_path, &config.to_string()) {
+                log::warn!("Cannot persist initial game server: {error}");
+            }
+        }
+        *self.config.lock().unwrap_or_else(PoisonError::into_inner) = Snapshot::from(config);
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -622,6 +635,7 @@ impl AppConfigState {
                 self.blocked = true;
                 return None;
             }
+            self.initialize_game_server(&mut parsed);
             let content = to_string_pretty(&parsed).ok()?;
             // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
             if let Err(e) = atomic_write_config(config_path, &content) {
@@ -750,6 +764,12 @@ impl AppConfigState {
         } = self
             .key
             .prepare(project, self.interface(), &current.value, change)?;
+        // Older clients can save unrelated edits without either region field.
+        if crate::configured_server(&config).is_none() {
+            if let Some(server) = crate::configured_server(&current.value) {
+                config["settings"]["gameServer"] = Value::from(server);
+            }
+        }
         let next = revision.checked_add(1).ok_or(Invalid("版本已耗尽"))?;
         let data_path = &self.data;
         let project_name = &self.project_name;
@@ -901,6 +921,12 @@ impl AppConfigState {
 /// 与前端 configService.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
 fn atomic_write_config(config_path: &Path, content: &str) -> Result<(), String> {
     write_atomic(config_path, content).map_err(|e| format!("写入配置文件失败: {}", e))
+}
+
+fn initialize_game_server(config: &mut Value, detect: impl FnOnce() -> &'static str) {
+    if crate::configured_server(config).is_none() {
+        config["settings"]["gameServer"] = Value::from(detect());
+    }
 }
 
 fn default_config() -> Value {
@@ -1291,6 +1317,68 @@ fn strip_jsonc_comments(content: &str) -> String {
     }
 
     result
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn configured_profiles_skip_host_detection() {
+        for (settings, expected) in [
+            (json!({"gameServer":"cn","aggregatorSource":"gameta_us"}), "cn"),
+            (json!({"gameServer":"eu","aggregatorSource":"auto"}), "eu"),
+            (json!({"aggregatorSource":"cn"}), "cn"),
+            (json!({"gameServer":"bad","aggregatorSource":"gameta_us"}), "us"),
+        ] {
+            let mut config = default_config();
+            config["settings"] = settings;
+            initialize_game_server(&mut config, || panic!("unexpected host detection"));
+            assert_eq!(crate::game_server(&config), expected);
+        }
+    }
+
+    #[test]
+    fn automatic_market_becomes_a_single_host_choice() {
+        for source in [None, Some("auto"), Some("unknown")] {
+            let mut config = default_config();
+            if let Some(source) = source {
+                config["settings"]["aggregatorSource"] = Value::from(source);
+            }
+            initialize_game_server(&mut config, || "cht");
+            initialize_game_server(&mut config, || panic!("detected twice"));
+            assert_eq!(config["settings"]["gameServer"], "cht");
+        }
+    }
+
+    #[test]
+    fn legacy_saves_preserve_the_clock_but_can_supply_a_market() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppConfigState::acquire(dir.path(), dir.path()).unwrap();
+        let mut explicit = default_config();
+        explicit["settings"]["gameServer"] = json!("eu");
+        store.commit(0, explicit).unwrap();
+        store.commit(1, default_config()).unwrap();
+        assert_eq!(crate::game_server(&store.snapshot().value), "eu");
+        let mut legacy = default_config();
+        legacy["settings"]["aggregatorSource"] = json!("gameta_asia");
+        store.commit(2, legacy).unwrap();
+        assert_eq!(crate::game_server(&store.snapshot().value), "asia");
+    }
+
+    #[test]
+    fn fresh_profile_persists_the_same_server_for_desktop_and_web() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = AppConfigState::acquire(root, root).unwrap();
+        let server = store.snapshot().value["settings"]["gameServer"].clone();
+        assert!(server.is_string());
+        assert_eq!(store.web_config()["config"]["settings"]["gameServer"], server);
+        drop(store);
+        let reopened = AppConfigState::open(root, root);
+        assert_eq!(reopened.snapshot().value["settings"]["gameServer"], server);
+    }
 }
 
 #[cfg(test)]

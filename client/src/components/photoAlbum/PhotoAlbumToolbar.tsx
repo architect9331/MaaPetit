@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -132,16 +133,11 @@ export function PhotoAlbumToolbar({
             />
           )}
 
-          <Segmented
-            semantic="toggle"
-            size="sm"
+          <SortControl
             ariaLabel={t('photoAlbum.sortLabel')}
             value={sortOrder}
             onChange={onSortOrderChange}
-            options={[
-              { value: 'newest', label: t('photoAlbum.sortNewest') },
-              { value: 'oldest', label: t('photoAlbum.sortOldest') },
-            ]}
+            options={[{ value: 'newest', reverse: 'oldest', direction: 'desc', label: t('sorting.date') }]}
           />
         </div>
 

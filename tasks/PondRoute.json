@@ -1,0 +1,381 @@
+{
+  "task": [
+    {
+      "name": "six_fishing",
+      "label": "$task.six_fishing.label",
+      "description": "$task.six_fishing.description",
+      "entry": "MaaPetit_SixFishing",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_windows"
+      ],
+      "default_check": false,
+      "option": [
+        "SixFishing_RouteOnly",
+        "SixFishing_Settings",
+        "SixFishing_Eat",
+        "SixFishing_TravelFood",
+        "SixFishing_Strategy",
+        "SixFishing_FastBite",
+        "SixFishing_Debug"
+      ]
+    },
+    {
+      "name": "six_calibration",
+      "label": "$task.six_calibration.label",
+      "description": "$task.six_calibration.description",
+      "entry": "MaaPetit_SixCalibration",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_windows"
+      ],
+      "default_check": false,
+      "option": [
+        "SixCalibration_Mode",
+        "SixCalibration_Debug"
+      ]
+    }
+  ],
+  "option": {
+    "SixFishing_RouteOnly": {
+      "type": "switch",
+      "label": "$option.SixFishing_RouteOnly.label",
+      "description": "$option.SixFishing_RouteOnly.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixFishing_RouteOnly.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "route_only": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixFishing_RouteOnly.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "route_only": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_Settings": {
+      "type": "input",
+      "label": "$option.SixFishing_Settings.label",
+      "description": "$option.SixFishing_Settings.description",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "$option.SixFishing_Settings.input.max_catches.label",
+          "default": "0",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]?|[1-4][0-9]{2}|500)$",
+          "pattern_msg": "$option.SixFishing_Settings.input.max_catches.pattern_msg"
+        },
+        {
+          "name": "laps",
+          "label": "$option.SixFishing_Settings.input.laps.label",
+          "default": "0",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]{0,3})$",
+          "pattern_msg": "$option.SixFishing_Settings.input.laps.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_SixFishing": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}",
+            "laps": "{laps}"
+          }
+        }
+      }
+    },
+    "SixFishing_Eat": {
+      "type": "switch",
+      "label": "$option.SixFishing_Eat.label",
+      "description": "$option.SixFishing_Eat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixFishing_Eat.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixFishing_Eat.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_TravelFood": {
+      "type": "switch",
+      "label": "$option.SixFishing_TravelFood.label",
+      "description": "$option.SixFishing_TravelFood.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixFishing_TravelFood.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "travel_food": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixFishing_TravelFood.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "travel_food": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_Strategy": {
+      "type": "select",
+      "label": "$option.SixFishing_Strategy.label",
+      "default_case": "flick_cast",
+      "cases": [
+        {
+          "name": "flick_cast",
+          "label": "$option.SixFishing_Strategy.case.flick_cast.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "cast_strategy": "predictive_flick"
+              }
+            }
+          }
+        },
+        {
+          "name": "center_recheck",
+          "label": "$option.SixFishing_Strategy.case.center_recheck.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "cast_strategy": "center_recheck"
+              }
+            }
+          }
+        },
+        {
+          "name": "adaptive_flick",
+          "label": "$option.SixFishing_Strategy.case.adaptive_flick.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "cast_strategy": "adaptive_flick"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_FastBite": {
+      "type": "switch",
+      "label": "$option.SixFishing_FastBite.label",
+      "description": "$option.SixFishing_FastBite.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixFishing_FastBite.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "fast_bite": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixFishing_FastBite.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "fast_bite": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixFishing_Debug": {
+      "type": "switch",
+      "label": "$option.SixFishing_Debug.label",
+      "description": "$option.SixFishing_Debug.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixFishing_Debug.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "six_debug": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixFishing_Debug.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixFishing": {
+              "custom_action_param": {
+                "six_debug": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixCalibration_Mode": {
+      "type": "select",
+      "label": "$option.SixCalibration_Mode.label",
+      "description": "$option.SixCalibration_Mode.description",
+      "default_case": "auto_all",
+      "cases": [
+        {
+          "name": "auto_all",
+          "label": "$option.SixCalibration_Mode.case.auto_all.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "auto_all"
+              }
+            }
+          }
+        },
+        {
+          "name": "both",
+          "label": "$option.SixCalibration_Mode.case.both.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "both"
+              }
+            }
+          }
+        },
+        {
+          "name": "camera",
+          "label": "$option.SixCalibration_Mode.case.camera.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "camera"
+              }
+            }
+          }
+        },
+        {
+          "name": "aim",
+          "label": "$option.SixCalibration_Mode.case.aim.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "aim"
+              }
+            }
+          }
+        },
+        {
+          "name": "pool1",
+          "label": "$option.SixCalibration_Mode.case.pool1.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "pool1"
+              }
+            }
+          }
+        },
+        {
+          "name": "pool2",
+          "label": "$option.SixCalibration_Mode.case.pool2.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "pool2"
+              }
+            }
+          }
+        },
+        {
+          "name": "pool3",
+          "label": "$option.SixCalibration_Mode.case.pool3.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "calibration": "pool3"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SixCalibration_Debug": {
+      "type": "switch",
+      "label": "$option.SixCalibration_Debug.label",
+      "description": "$option.SixCalibration_Debug.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.SixCalibration_Debug.case.Yes.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "six_debug": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.SixCalibration_Debug.case.No.label",
+          "pipeline_override": {
+            "MaaPetit_SixCalibration": {
+              "custom_action_param": {
+                "six_debug": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -6,6 +6,7 @@ const storedLabels = {
   customWebhook: 'notification.channelCustomWebhook',
   qqBot: 'notification.channelQqBot',
   telegram: 'notification.channelTelegram',
+  bark: 'notification.channelBark',
   serverChanMax: 'notification.channelServerChanMax',
 } as const satisfies Record<ExternalNotificationConfig['type'], string>;
 
@@ -37,7 +38,9 @@ export function availableChannels(t: (key: string) => string, desktop: boolean, 
         ? ['BotKey', 'AppID', 'AppSecret']
         : kind === 'telegram'
           ? ['Tele', 'TG', 'Bot Token']
-          : [],
+          : kind === 'bark'
+            ? ['Bark', 'iOS', 'APNs', 'Device Key']
+            : [],
     })),
   ];
 }

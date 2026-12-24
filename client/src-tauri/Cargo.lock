@@ -3068,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-account"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "chrono",
  "log",
@@ -3081,13 +3081,14 @@ dependencies = [
 
 [[package]]
 name = "maapetit-aggregator"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "axum",
  "chrono",
  "flate2",
  "futures-util",
  "log",
+ "maapetit-game-time",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -3097,15 +3098,13 @@ dependencies = [
 
 [[package]]
 name = "maapetit-app"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "axum",
  "chrono",
  "futures-util",
- "iana-time-zone",
  "log",
  "maapetit-account",
- "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",
@@ -3119,12 +3118,11 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
- "windows 0.61.3",
 ]
 
 [[package]]
 name = "maapetit-assets"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "image",
  "sha2",
@@ -3132,12 +3130,13 @@ dependencies = [
 
 [[package]]
 name = "maapetit-config"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "iana-time-zone",
  "indexmap 2.13.0",
  "log",
  "maapetit-credentials",
@@ -3145,12 +3144,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sys-locale",
  "tempfile",
+ "windows 0.61.3",
 ]
 
 [[package]]
 name = "maapetit-core"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3179,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-credentials"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "security-framework 3.5.1",
  "windows 0.61.3",
@@ -3188,7 +3189,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-daemon"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "chrono",
  "clap",
@@ -3208,8 +3209,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-game-time"
+version = "2.7.1-maapetit.36"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "maapetit-hdr"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "libloading 0.8.9",
  "log",
@@ -3221,9 +3229,10 @@ dependencies = [
 
 [[package]]
 name = "maapetit-island"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "chrono",
+ "maapetit-game-time",
  "serde",
  "serde_json",
  "windows 0.61.3",
@@ -3231,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-maa"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3262,7 +3271,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-notification"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3283,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-platform"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "log",
  "winsafe",
@@ -3291,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-routes"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "maapetit-storage",
  "serde_json",
@@ -3299,14 +3308,14 @@ dependencies = [
 
 [[package]]
 name = "maapetit-storage"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "maapetit-telemetry"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "image",
  "log",
@@ -3329,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-update"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "bytes",
  "flate2",
@@ -3353,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "maapetit-web"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3548,7 +3557,7 @@ dependencies = [
 
 [[package]]
 name = "mxu"
-version = "2.7.1-maapetit.35"
+version = "2.7.1-maapetit.36"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3562,6 +3571,7 @@ dependencies = [
  "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-game-time",
  "maapetit-island",
  "maapetit-maa",
  "maapetit-notification",

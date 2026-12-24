@@ -36,6 +36,7 @@ from tests.cooking_stove_screens import FakeStoveRuntime, StoveScreens, cook_loo
 
 ROOT = Path(__file__).resolve().parents[1]
 SENT = Command(Sent.SENT)
+BADGES = "maapetit.agent.next.l2.cooking_inventory.minus_centers"
 NORMAL = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
 
 
@@ -830,6 +831,29 @@ class RunPlanTest(unittest.TestCase):
 
         catalog.select_dish = select
         return run_plan(catalog, stove, lambda *args: None, settings, plan, self.RECIPES)
+
+    def test_overlay_keeps_per_dish_details_separate_from_the_log(self):
+        from dataclasses import replace
+        from maapetit.agent.cooking_text import CookingText
+
+        text = CookingText({"甲": "Soup", "食材不足": "Low stock", "跳过": "Skipped"})
+        result = self.run_plan([PlanEntry("甲", 3)], FakeCatalog(), FakeStove({"甲": "no_ingredients"}, {}),
+                               replace(self.SETTINGS, text=text))
+        self.assertEqual(result.overlay_lines, ["Soup · Low stock · Skipped"])
+        self.assertEqual(result.lines, ["甲：食材不足，跳过"])
+
+    def test_blocked_slots_use_the_locale_separator_and_sentence(self):
+        from dataclasses import replace
+        from maapetit.agent.cooking_text import CookingText
+
+        plan = [PlanEntry("甲", 3, blocked=(0, 2))]
+        shown = []
+        result = run_plan(FakeCatalog(), FakeStove({}, {}), shown.append, self.SETTINGS, plan, self.RECIPES)
+        self.assertEqual(shown[-1].splitlines()[-1], "第 1 格、第 3 格没有能用的食材，跳过")
+        text = CookingText({"、": ", ", "第 {n} 格": "Slot {n}", "{slots}没有能用的食材，跳过": "Skipped: {slots}"})
+        localized = self.run_plan(plan, FakeCatalog(), FakeStove({}, {}), replace(self.SETTINGS, text=text))
+        self.assertEqual(localized.overlay_lines, ["甲 · Skipped: Slot 1, Slot 3"])
+        self.assertEqual(localized.lines, result.lines)
 
     def test_skips_what_cannot_be_cooked_and_cooks_the_rest(self):
         catalog = FakeCatalog(missing={"乙"})
@@ -2772,7 +2796,7 @@ class PickerDetectorsTest(unittest.TestCase):
         observation = Observation(frame)
         picker = self.picker()
         with patch(base + "cell_centers", return_value=[(0, (340, 171), None)]), \
-                patch(base + "minus_centers", return_value=[(135 + 13 - 79 - 20, 172 - 24 - 136)]), \
+                patch(BADGES, return_value=[(135 + 13 - 79 - 20, 172 - 24 - 136)]), \
                 patch(base + "identify", side_effect=lambda panel, atlas, center, rank:
                       "苹果" if center == (135, 172) else None), \
                 patch(base + "stack_stars", return_value=0), \
@@ -2789,7 +2813,7 @@ class PickerDetectorsTest(unittest.TestCase):
         picker = self.picker()
         badge = lambda x, y: (x + 13 - 79 - 20, y - 24 - 136)  # noqa: E731 - the badge over a stack at (x, y)
         with patch(base + "cell_centers", return_value=[(0, (135, 590), "bottom")]), \
-                patch(base + "minus_centers", return_value=[badge(135, 590), badge(204, 595)]), \
+                patch(BADGES, return_value=[badge(135, 590), badge(204, 595)]), \
                 patch(base + "identify", return_value="苹果"), patch(base + "stack_stars", return_value=0):
             cells = picker.cells(observation, {"苹果"}, ())
         self.assertEqual(cells, [])  # its cut ring was found; the other one crosses the edge

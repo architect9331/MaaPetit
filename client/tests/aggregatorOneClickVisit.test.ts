@@ -1,8 +1,10 @@
+import { shuffleCodes } from '../src/components/aggregator/SellerCodes';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import AggregatorPage, { StarVisitButton } from '../src/components/AggregatorPage';
+import AggregatorPage from '../src/components/AggregatorPage';
+import { StarVisitButton } from '../src/components/aggregator/StarVisitButton';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import { useAppStore } from '../src/stores/appStore';
 import { useStarVisitStore } from '../src/services/starVisitService';
@@ -11,11 +13,16 @@ import type { ProjectInterface } from '../src/types/interface';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  panel: 'channel' as 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions',
+  panel: 'channel' as 'channel' | 'shoppingList' | 'priceSubscriptions',
   view: 'card' as 'card' | 'list',
   isTauri: true,
   response: null as unknown,
   now: Date.parse('2026-12-15T14:00:00+08:00'),
+}));
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
+  convertFileSrc: (path: string, scheme: string) => `${scheme}://localhost/${path}`,
 }));
 
 vi.mock('zustand', async importOriginal => {
@@ -63,6 +70,7 @@ vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal =
     ...actual,
     useAggregatorFeed: () => ({
       response: fixture.response,
+      aggregated: fixture.channel === 'vegetable_price',
       responseMatchesRequest: true,
       loading: false,
       error: '',
@@ -189,7 +197,7 @@ describe('AggregatorPage one-click star visit button and status', () => {
     expect(busyHtml).toContain(i18n.t('aggregator.starVisit.unavailableTaskRunning'));
   });
 
-  it('renders live visiting status banner, active cancel button, disabled sibling buttons, and error alerts', () => {
+  it('keeps visit feedback inline and leaves errors to the toast', () => {
     fixture.response = makeResponse('shop_items', [
       { id: 's1', item_name: '复古风衣', price: 600, star_code: 'AB12CD34' },
       { id: 's2', item_name: '原木桌椅', price: 300, star_code: 'CD56EF78' },
@@ -203,8 +211,8 @@ describe('AggregatorPage one-click star visit button and status', () => {
       lastError: '',
     });
     const visitingHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(visitingHtml).toContain('data-testid="star-visit-status"');
-    expect(visitingHtml).toContain('星空码拜访：请求已发出，等待对方回应。');
+    expect(visitingHtml).not.toContain('data-testid="star-visit-status"');
+    expect(visitingHtml).not.toContain('星空码拜访：请求已发出，等待对方回应。');
     expect(visitingHtml).toContain(i18n.t('aggregator.starVisit.waitingShort'));
     expect(visitingHtml).toContain('data-aggregator-visit-btn="CD56EF78" disabled=""');
 
@@ -216,12 +224,12 @@ describe('AggregatorPage one-click star visit button and status', () => {
       lastError: '星空码拜访失败：目标星球人数已满，不重复请求。',
     });
     const errorHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(errorHtml).toContain('data-testid="star-visit-error"');
-    expect(errorHtml).toContain('星空码拜访失败：目标星球人数已满，不重复请求。');
+    expect(errorHtml).not.toContain('data-testid="star-visit-error"');
+    expect(errorHtml).not.toContain('星空码拜访失败：目标星球人数已满，不重复请求。');
   });
 
-  it('keeps the visit status and error banners visible across non-channel tabs like favorites', () => {
-    fixture.panel = 'favorites';
+  it('does not shift the shopping list during a visit or on failure', () => {
+    fixture.panel = 'shoppingList';
 
     useStarVisitStore.setState({
       phase: 'waiting_response',
@@ -231,8 +239,8 @@ describe('AggregatorPage one-click star visit button and status', () => {
       lastError: '',
     });
     const favStatusHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(favStatusHtml).toContain('data-testid="star-visit-status"');
-    expect(favStatusHtml).toContain(i18n.t('aggregator.starVisit.cancelAction'));
+    expect(favStatusHtml).not.toContain('data-testid="star-visit-status"');
+    expect(favStatusHtml).not.toContain(i18n.t('aggregator.starVisit.cancelAction'));
 
     useStarVisitStore.setState({
       phase: 'idle',
@@ -242,8 +250,8 @@ describe('AggregatorPage one-click star visit button and status', () => {
       lastError: '星空码拜访未完成，请检查游戏内提示后重试。',
     });
     const favErrorHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(favErrorHtml).toContain('data-testid="star-visit-error"');
-    expect(favErrorHtml).toContain('星空码拜访未完成，请检查游戏内提示后重试。');
+    expect(favErrorHtml).not.toContain('data-testid="star-visit-error"');
+    expect(favErrorHtml).not.toContain('星空码拜访未完成，请检查游戏内提示后重试。');
   });
 
   it('renders shared StarVisitButton waiting_response and stopping states consistently', () => {
@@ -286,4 +294,16 @@ describe('AggregatorPage one-click star visit button and status', () => {
     expect(stoppingHtml).toContain(`data-mp-tooltip="${i18n.t('aggregator.starVisit.statusStopping')}"`);
     expect(stoppingHtml).toContain('disabled=""');
   });
+});
+
+it('shuffles all distinct codes without changing the original seller order', () => {
+  const items = ['ab12cd34', 'AB12CD34', '', 'EF56GH78', 'JKLM9012'].map((star_code, id) => ({ id, star_code }));
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+  try {
+    expect(shuffleCodes(items)).toEqual(['EF56GH78', 'JKLM9012', 'AB12CD34']);
+    expect(shuffleCodes(items.slice(0, 3))).toEqual(['AB12CD34']);
+    expect(items[0].star_code).toBe('ab12cd34');
+  } finally {
+    random.mockRestore();
+  }
 });

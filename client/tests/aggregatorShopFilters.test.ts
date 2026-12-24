@@ -1,3 +1,4 @@
+import { catalogTagLabel } from '@/i18n/catalogLabels';
 import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -410,11 +411,11 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
       onToggleTag: vi.fn(),
       onClearGroup: vi.fn(),
       onRemoveChip: vi.fn(),
-      onClearAll: vi.fn(),
+      extraChips: [{ key: 'habitat', label: '仅看小栖地', remove: vi.fn() }],
     }));
 
     expect(html).toContain('data-testid="aggregator-shop-filter-bar"');
-    expect(html).toContain(i18n.t('aggregator.catalogCategory.furniture'));
+    expect(html).toContain(catalogTagLabel('家具', i18n.language));
     expect(html).toContain('data-shop-filter-row="subcategories"');
     expect(html).toContain('data-shop-filter-row="itemTypes"');
     expect(html).toContain('data-shop-filter-row="colors"');
@@ -423,7 +424,7 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
     expect(html).not.toContain('data-shop-filter-row="styles"');
     expect(html).toContain('data-shop-active-chip="categories:家具"');
     expect(html).toContain('data-shop-active-chip="colors:橙色"');
-    expect(html).toContain('data-testid="shop-filter-clear-all"');
+    expect(html).toContain('data-shop-active-chip="habitat"');
     expect(html).toContain(i18n.t('aggregator.itemFilter.scopeHint', { scanned: 300, total: 5000 }));
   });
 });
@@ -464,14 +465,34 @@ describe("CN Glenn's Goods catalog recovery", () => {
     expect(view.items.find(i => i.id === 2)?.catalog_category).toBeUndefined();
   });
 
-  it('keeps external and non-shop views untouched and never guesses unknown attributes', () => {
+  it('uses the same offline filters for GameTA and grouped CN products', () => {
+    const view = buildAggregatorPageView('shop', response(
+      { id: 1, item_name: '天蓝翻袖t恤', codes: [] },
+      { id: 2, item_name: '撞色翻袖T恤', gameta_catalog_item: true },
+      { id: 3, item_name: '灌木围栏', gameta_catalog_item: true },
+    ), { ...options, shopFilters: { ...EMPTY_SHOP_FILTERS, categories: ['服饰'], materials: ['布艺'] } });
+    expect(view.total).toBe(2);
+    expect(view.items.map(item => item.catalog_item_type)).toEqual(['T恤', 'T恤']);
+  });
+
+  it('keeps non-shop views untouched and never guesses unknown attributes', () => {
     const raw = { id: 1, item_name: '医用输液架' };
     const resp = response(raw);
     expect(buildAggregatorPageView('shop', resp, options).items[0]).toBe(raw);
     const cn = { ...options, shopFilters: EMPTY_SHOP_FILTERS };
     expect(buildAggregatorPageView('wanted', resp, cn).items[0]).toBe(raw);
     expect(extractShopItemMetadata(buildAggregatorPageView('shop', resp, cn).items[0])).toMatchObject({
-      category: '家具', colors: [], materials: [], quality: '',
+      category: '家具', colors: [], materials: [], quality: '蓝色',
     });
   });
+});
+
+it('pushes single values to CN and keeps OR groups local within that scope', async () => {
+  const { planShopFilters } = await import('../src/components/aggregator/useMarketFeed');
+  const filters = { ...EMPTY_SHOP_FILTERS, categories: ['家具'], colors: ['蓝色', '白色'], materials: ['木制'] };
+  const plan = planShopFilters(filters);
+  expect(plan.remote).toEqual({ cat: '家具', material: '木制' });
+  expect(plan.local).toEqual({ ...EMPTY_SHOP_FILTERS, colors: filters.colors });
+  expect(plan.multi).toBe(true);
+  expect(planShopFilters({ ...filters, colors: ['白色'] }).multi).toBe(false);
 });

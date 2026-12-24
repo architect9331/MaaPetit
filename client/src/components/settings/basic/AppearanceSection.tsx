@@ -2,7 +2,6 @@ import { useSettingMatch } from '@/components/settings/settingFilter';
 import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
 import { Check } from 'lucide-react';
-import { InteractionCard } from './InteractionCard';
 import { useWinterSnowSeason } from '@/utils/winterSnow';
 import { useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,11 +20,11 @@ import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { UiScaleControl } from './UiScaleControl';
 import { SortableAccentTile } from './SortableAccentTile';
-import { SelectDropdown } from '../../ui/SelectDropdown';
 import { Segmented } from '../../ui/Segmented';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
 import { SwitchButton } from '@/components/FormControls';
+import { HelpTip } from '@/components/ui/HelpTip';
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -48,11 +47,12 @@ export function AppearanceSection({
     customAccents,
     reorderCustomAccents,
     language,
-    setLanguage,
     backgroundImage,
     setBackgroundImage,
     winterSnowEnabled,
     setWinterSnowEnabled,
+    interfaceMotionEnabled,
+    setInterfaceMotionEnabled,
   } = useAppStore(
     useShallow((state) => ({
       theme: state.theme,
@@ -62,11 +62,12 @@ export function AppearanceSection({
       customAccents: state.customAccents,
       reorderCustomAccents: state.reorderCustomAccents,
       language: state.language,
-      setLanguage: state.setLanguage,
       backgroundImage: state.backgroundImage,
       setBackgroundImage: state.setBackgroundImage,
       winterSnowEnabled: state.winterSnowEnabled,
       setWinterSnowEnabled: state.setWinterSnowEnabled,
+      interfaceMotionEnabled: state.interfaceMotionEnabled,
+      setInterfaceMotionEnabled: state.setInterfaceMotionEnabled,
     })),
   );
 
@@ -92,16 +93,6 @@ export function AppearanceSection({
     },
     [customAccentIds, reorderCustomAccents],
   );
-
-  const languages = [
-    { value: 'system', label: t('settings.languageSystem') },
-    { value: 'zh-CN', label: '简体中文' },
-    { value: 'zh-TW', label: '繁體中文' },
-    { value: 'en-US', label: 'English' },
-    { value: 'ja-JP', label: '日本語' },
-    { value: 'ko-KR', label: '한국어' },
-    { value: 'vi-VN', label: 'Tiếng Việt' },
-  ] as const;
 
   const importSequence = useRef(0);
   const chooseBackground = async () => {
@@ -157,22 +148,6 @@ export function AppearanceSection({
       >
         {t('settings.nav.appearance')}
       </h2>
-
-      <div hidden={!show('settings.language')} className="mp-card">
-        <div className="mp-set-row">
-          <div className="mp-set-row-label">{t('settings.language')}</div>
-          <SelectDropdown
-            ariaLabel={t('settings.language')}
-            className="w-40 max-w-full"
-            value={language}
-            options={languages}
-            onChange={value => {
-              const option = languages.find(item => item.value === value);
-              if (option) setLanguage(option.value);
-            }}
-          />
-        </div>
-      </div>
 
       <div hidden={!show('settings.theme', 'settings.accentColor')} className="mp-card space-y-4 p-4">
         <div hidden={!show('settings.theme')} className="flex flex-wrap items-center justify-between gap-2">
@@ -261,16 +236,30 @@ export function AppearanceSection({
           setBackgroundImage(undefined);
         }}
       />}
-      <div hidden={!inSeason || !show('settings.winterSnow')} className="mp-card">
-        <div className="mp-set-row">
+      <div hidden={(!inSeason || !show('settings.winterSnow')) && !show('settings.interfaceMotionEnabled')} className="mp-card">
+        <div hidden={!inSeason || !show('settings.winterSnow')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">{t('settings.winterSnow')}</div>
             <div className="text-xs text-text-muted">{t('settings.winterSnowHint')}</div>
           </div>
           <SwitchButton value={winterSnowEnabled} onChange={setWinterSnowEnabled} ariaLabel={t('settings.winterSnow')} />
         </div>
+        <div hidden={!show('settings.interfaceMotionEnabled')} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.interfaceMotionEnabled')}</span>
+              <HelpTip alwaysVisible content={t('settings.interfaceMotionEnabledHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={interfaceMotionEnabled}
+              onChange={setInterfaceMotionEnabled}
+              ariaLabel={t('settings.interfaceMotionEnabled')}
+            />
+          </div>
+        </div>
       </div>
-      <InteractionCard />
     </section>
   );
 }

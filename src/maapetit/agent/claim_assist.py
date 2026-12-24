@@ -2205,7 +2205,7 @@ def format_footprints_claim_time(hour: int, minute: int) -> str:
 
 
 def scheduled_claim_trigger_at(hour: int, minute: int, now: datetime | None = None) -> datetime:
-    """Map `(hour, minute)` onto the active `[06:00, next 06:00)` UTC+8 game day."""
+    """Map `(hour, minute)` onto the active `[06:00, next 06:00)` server game day."""
     day_start = server_day_start(now)
     target_day = day_start + timedelta(days=1) if hour < DAILY_RESET_HOUR else day_start
     return target_day.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -2222,7 +2222,7 @@ def _pre_reset_slot_for_day(day_start: datetime) -> datetime:
 
 
 def format_periodic_slot_key(slot_dt: datetime) -> str:
-    """Format a periodic slot timestamp as a lexicographically ordered UTC+8 key (`YYYY-MM-DDTHH:MM`)."""
+    """Format a periodic slot timestamp as a lexicographically ordered server time key (`YYYY-MM-DDTHH:MM`)."""
     return server_now(slot_dt).strftime("%Y-%m-%dT%H:%M")
 
 
@@ -2236,7 +2236,7 @@ def periodic_latest_slot_at(
     now: datetime | None = None,
     interval_minutes: int = DEFAULT_FOOTPRINTS_PERIODIC_INTERVAL_MINUTES,
 ) -> datetime:
-    """Return the latest natural periodic boundary `<= now` in the active UTC+8 game day.
+    """Return the latest natural periodic boundary `<= now` in the active server game day.
 
     Within each `[06:00, next 06:00)` game day, the ordered slots are every `interval_minutes`
     (`60` -> on the hour, `30` -> on the hour and half-hour) plus the `05:50` pre-reset catch-up slot.
@@ -2917,11 +2917,11 @@ def maybe_claim_hud_footprints(
     Supports three strategies via `state.mode`:
     - `'realtime'` (default): Zero-OCR pre-screen on the top-right HUD gift badge; opens and
       claims whenever a badge appears, with anti-loop cooldowns.
-    - `'scheduled'`: Batch-claims once per 06:00-reset UTC+8 game day after `state.scheduled_time`
+    - `'scheduled'`: Batch-claims once per 06:00-reset server game day after `state.scheduled_time`
       (default `05:50`), persisted per account in `account_state.json`. Opens Footprints directly
       when due even if the orange badge was transiently missed, and distinguishes clean completion
       (including confirmed 0 claimable rewards) from open/close failures with bounded retries.
-    - `'periodic'`: Aligns to natural UTC+8 hourly (`60`m) or half-hourly (`30`m) boundaries plus
+    - `'periodic'`: Aligns to natural server-time hourly (`60`m) or half-hourly (`30`m) boundaries plus
       a `05:50` pre-reset final catch-up slot. Skips opening Footprints when `badge_template` is
       available and no gift badge is visible, coalesces multiple missed boundaries into a single
       run, and persists the latest processed slot per account in `account_state.json`.

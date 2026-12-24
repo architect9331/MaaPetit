@@ -136,6 +136,16 @@ fn record_channels(bindings: &mut Bindings, channels: &Value) {
         if let Some(fields) = stored.as_object_mut() {
             fields.remove("enabled");
             fields.remove("format");
+            if fields.get("type").and_then(Value::as_str) == Some("bark")
+                && matches!(
+                    fields.get("level"),
+                    Some(Value::String(level)) if matches!(level.as_str(), "" | "active")
+                )
+            {
+                // Omitted, empty and explicit "active" are identical Bark defaults;
+                // canonicalize so LAN saves are not blocked after client normalization.
+                fields.remove("level");
+            }
         }
         let id = channel["id"]
             .as_str()
@@ -227,6 +237,115 @@ mod tests {
             assert_ne!(original, protected_settings(&changed, None));
         }
         assert_ne!(original, protected_settings(&json!({}), None));
+    }
+
+    #[test]
+    fn lan_can_toggle_bark_but_not_change_key_group_or_level() {
+        let mut state = json!({"settings":{"externalNotification":{"configs":[{
+            "type":"bark","id":"bk","enabled":true,
+            "deviceKey":"SyntheticBarkDeviceKey22","group":"MaaPetit","level":"active"
+        }]}}});
+        let original = protected_settings(&state, None);
+        let path = "/settings/externalNotification/configs/0";
+        state.pointer_mut(path).unwrap()["enabled"] = json!(false);
+        assert_eq!(original, protected_settings(&state, None));
+        for (key, value) in [
+            ("deviceKey", "ReplacementBarkKey2233"),
+            ("group", "Other"),
+            ("level", "critical"),
+        ] {
+            let mut changed = state.clone();
+            changed.pointer_mut(path).unwrap()[key] = json!(value);
+            assert_ne!(original, protected_settings(&changed, None), "{key}");
+        }
+    }
+
+    #[test]
+    fn lan_allows_bark_default_level_normalization_without_allowing_level_changes() {
+        for initial_level in [None, Some(""), Some("active")] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::AppConfigState::open(dir.path(), dir.path());
+            let mut channel = json!({
+                "type": "bark",
+                "id": "bk",
+                "enabled": true,
+                "deviceKey": "SyntheticBarkDeviceKey22",
+                "group": "MaaPetit"
+            });
+            if let Some(level) = initial_level {
+                channel["level"] = json!(level);
+            }
+            store
+                .save_config(
+                    0,
+                    json!({
+                        "version": "1.0",
+                        "instances": [],
+                        "settings": { "externalNotification": { "configs": [channel] } }
+                    }),
+                )
+                .unwrap();
+
+            // Simulate frontend normalization filling omitted/empty level with "active"
+            // during an unrelated LAN edit (toggling enabled / changing a setting).
+            let mut view = store.web_config();
+            view["config"]["settings"]["screenshotFrameRate"] = json!(15);
+            view["config"]["settings"]["externalNotification"]["configs"][0]["enabled"] =
+                json!(false);
+            view["config"]["settings"]["externalNotification"]["configs"][0]["level"] =
+                json!("active");
+            store
+                .apply_web_with_access(serde_json::from_value(view).unwrap(), false)
+                .unwrap();
+            assert_eq!(
+                store.snapshot().value["settings"]["screenshotFrameRate"],
+                15
+            );
+            assert_eq!(
+                store.snapshot().value["settings"]["externalNotification"]["configs"][0]["enabled"],
+                false
+            );
+
+            // LAN must still reject escalating to a non-default level.
+            let mut escalated = store.web_config();
+            escalated["config"]["settings"]["externalNotification"]["configs"][0]["level"] =
+                json!("critical");
+            assert!(matches!(
+                store.apply_web_with_access(serde_json::from_value(escalated).unwrap(), false),
+                Err(crate::CommitError::Invalid(
+                    "请在宿主或通过本机回环管理凭证"
+                ))
+            ));
+        }
+
+        // LAN must also reject downgrading a non-default level back to "active".
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::AppConfigState::open(dir.path(), dir.path());
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": { "externalNotification": { "configs": [{
+                        "type": "bark",
+                        "id": "bk",
+                        "enabled": true,
+                        "deviceKey": "SyntheticBarkDeviceKey22",
+                        "level": "timeSensitive"
+                    }] } }
+                }),
+            )
+            .unwrap();
+        let mut downgraded = store.web_config();
+        downgraded["config"]["settings"]["externalNotification"]["configs"][0]["level"] =
+            json!("active");
+        assert!(matches!(
+            store.apply_web_with_access(serde_json::from_value(downgraded).unwrap(), false),
+            Err(crate::CommitError::Invalid(
+                "请在宿主或通过本机回环管理凭证"
+            ))
+        ));
     }
 
     #[test]

@@ -1,6 +1,8 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { History, Loader2, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
@@ -14,7 +16,6 @@ import {
   type ChangelogEntry,
 } from '@/services/updateService';
 import { isTauri, loggers } from '@/utils';
-import { openAnnouncementExternalLink } from '@/components/announcement';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { TabRail } from '@/components/ui/TabRail';
 
@@ -77,6 +78,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
   const normalizedCurrent = normalizeChangelogVersion(currentVersion);
 
   const [tab, setTab] = useState<ChangelogTab>(initialTab);
+  const tabBody = useTabEntry(tab);
   const [selectedHistoryVersion, setSelectedHistoryVersion] = useState('');
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading', entries: [] });
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -122,7 +124,9 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
     const href = anchor?.getAttribute('href');
     if (href && /^https?:\/\//i.test(href)) {
       event.preventDefault();
-      openAnnouncementExternalLink(href);
+      void openUrl(href).catch((err) => {
+        loggers.ui.error('打开更新日志链接失败:', err);
+      });
     }
   }, []);
 
@@ -215,7 +219,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
           )}
 
           {/* 主体内容 */}
-          <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+          <div ref={tabBody} className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
             {loadState.status === 'loading' ? (
               <div className="flex-1 min-h-48 flex items-center justify-center gap-2 text-text-secondary p-6">
                 <Loader2 className="w-5 h-5 animate-spin text-accent" />

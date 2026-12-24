@@ -1,4 +1,5 @@
 """Cooking exploration: recipe result."""
+from .cooking_text import CookingText
 from .action.recipe_hint import JA_DISPLAY_NAMES, JA_RECIPE_OCR_ALIASES, recipe_key
 
 
@@ -85,7 +86,7 @@ def rejected_ingredient(message, appliance, plan):
 
 
 def finish_cooking(rt, vision, name, texts, show, returned, free, *, allow_rare=False,
-                   check_rejection=None):
+                   check_rejection=None, t=CookingText()):
     sent_escape = verified = confirmed_rare = False
     clicks = {}
     last = -10
@@ -131,7 +132,7 @@ def finish_cooking(rt, vision, name, texts, show, returned, free, *, allow_rare=
                     rt.log(f"结算页面「{label}」复核仍未确认「{name}」，停止制作。")
                     return False
                 if mismatches == 1:
-                    show(f"{name} · 正在复核结算菜名")
+                    show(f"{t(name)} · {t('正在复核结算菜名')}")
                     rt.log("结算菜名尚未匹配，等待画面稳定后复核。")
                 rt.sleep(.3)
                 continue
@@ -142,7 +143,7 @@ def finish_cooking(rt, vision, name, texts, show, returned, free, *, allow_rare=
                 if (not rt.stopped and not vision.detect_high_quality_warning(fresh)
                         and result_page(vision, fresh, texts, name) == page):
                     verified |= matched
-                    show(f"{name} · {label}\n正在自动继续")
+                    show(f"{t(name)} · {t(label)}\n{t('正在自动继续')}")
                     if rt.click(*point):
                         rt.log(f"已点击「{label}」继续。")
                         clicks[label] = clicks.get(label, 0) + 1

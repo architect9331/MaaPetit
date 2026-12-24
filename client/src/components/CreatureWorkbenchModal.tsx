@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -549,6 +550,7 @@ export function CreatureWorkbenchModal({
       onBack={!isPage && creature ? () => setId(null) : undefined}
       title={t('handbook.creatures')}
       saveFailed={saveFailed}
+      tabKey={mode}
       navigation={isPage ? modeNavigation : undefined}
       context={
         isPage ? (
@@ -787,13 +789,10 @@ export function CreatureWorkbenchModal({
                   />
 
                   {!inAlbum && (
-                    <SelectDropdown
+                    <SortControl
                       ariaLabel={t('handbook.sortBy')}
                       value={filters.sortBy ?? 'default'}
-                      onChange={(val) => change('sortBy', val as CreatureSortMode)}
-                      align="start"
-                      minMenuWidth={140}
-                      triggerClassName={SELECT_CLASS}
+                      onChange={(val) => change('sortBy', val)}
                       options={SORT_OPTIONS.map((value) => ({
                         value,
                         label: t(

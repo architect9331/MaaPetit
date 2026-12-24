@@ -64,6 +64,17 @@ Ruff 使用默认阈值。评审时先看调用者需要了解多少细节，再
 uvx ruff@0.17.8 check --select C901,PLR0911,PLR0912,PLR0913,PLR0915
 ```
 
+### Python 条件判断
+
+Python & Manifest Checks 在常规 `ty check` 通过后单独报告两类警告（[#358](https://github.com/architect9331/MaaPetit/issues/358)）。摘要按规则计数，展开 Report Python condition warnings 可查看文件和行号。可在命令末尾追加文件路径，只看正在修改的模块。
+
+```sh
+uv run --frozen ty check --warn redundant-condition-strict --warn truthiness-test-of-none-union --exit-zero-on-warning --output-format concise
+```
+
+- `redundant-condition-strict` 提示条件恒真或恒假。删除分支前先确认状态能否在两次读取之间变化。例如，截图期间用户可以停止任务，应保留截图后的 `runtime.stopped` 检查。
+- `truthiness-test-of-none-union` 提示布尔判断可能混淆 `None` 与其他假值。例如，超时参数为 `0` 表示立即超时、为 `None` 表示使用默认值时，应显式判断 `is None`。
+
 ### deslop-please
 
 Errors flagged by `deslop-please` must be fixed from first principles, don't do mechanical moves to hide them.

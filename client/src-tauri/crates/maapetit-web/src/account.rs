@@ -96,6 +96,40 @@ pub(super) async fn update_cuisine_record(
     .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+pub(super) async fn get_backpack(
+    Query(query): Query<CuisineRecordQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_backpack(query.account_key)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct BackpackScanPayload {
+    #[serde(rename = "accountKey")]
+    account_key: String,
+    sections: serde_json::Map<String, serde_json::Value>,
+}
+
+pub(super) async fn save_backpack_scan(
+    State(state): State<WebState>,
+    Json(payload): Json<BackpackScanPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::save_backpack_scan(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        payload.account_key,
+        payload.sections,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct IngredientGroupsPayload {
     groups: serde_json::Map<String, serde_json::Value>,
@@ -120,6 +154,39 @@ pub(super) async fn update_ingredient_groups(
                 .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
         },
         payload.groups,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct WishlistPayload {
+    #[serde(rename = "accountKey")]
+    account_key: String,
+    changes: serde_json::Map<String, serde_json::Value>,
+}
+
+pub(super) async fn get_wishlist()
+-> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_wishlist()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+pub(super) async fn update_wishlist(
+    State(state): State<WebState>,
+    Json(payload): Json<WishlistPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_wishlist(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::WishlistChanged);
+        },
+        payload.account_key,
+        payload.changes,
     )
     .await
     .map(Json)
@@ -221,26 +288,33 @@ pub(super) async fn get_harvest_stats(
 }
 
 #[derive(serde::Deserialize)]
-pub(super) struct AlbumSyncQuery {
+pub(super) struct ScanReportQuery {
     session: String,
 }
 
-pub(super) async fn read_album_sync(
-    Query(query): Query<AlbumSyncQuery>,
-) -> Result<Json<Option<serde_json::Value>>, (StatusCode, String)> {
+type ScanReportResponse = Result<Json<Option<serde_json::Value>>, (StatusCode, String)>;
+
+fn scan_report_error(error: maapetit_account::ScanReportError) -> (StatusCode, String) {
+    let status = match error {
+        maapetit_account::ScanReportError::InvalidSession => StatusCode::BAD_REQUEST,
+        maapetit_account::ScanReportError::Io(_)
+        | maapetit_account::ScanReportError::InvalidData(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, error.to_string())
+}
+
+pub(super) async fn read_album_sync(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
     maapetit_account::read_album_sync(query.session)
         .await
         .map(Json)
-        .map_err(|e| {
-            let status = match e {
-                maapetit_account::AlbumSyncError::InvalidSession => StatusCode::BAD_REQUEST,
-                maapetit_account::AlbumSyncError::Io(_)
-                | maapetit_account::AlbumSyncError::InvalidData(_) => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-            };
-            (status, e.to_string())
-        })
+        .map_err(scan_report_error)
+}
+
+pub(super) async fn read_bag_scan(Query(query): Query<ScanReportQuery>) -> ScanReportResponse {
+    maapetit_account::read_bag_scan(query.session)
+        .await
+        .map(Json)
+        .map_err(scan_report_error)
 }
 
 pub(super) async fn clear_harvest_stats(

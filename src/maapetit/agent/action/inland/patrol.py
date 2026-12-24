@@ -16,6 +16,7 @@ from maapetit.agent.inland_fishing_vision import (
     SkipZone,
     shift_skip_zones,
 )
+from maapetit.agent.jump_vision import has_jump_prompt
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
@@ -32,7 +33,9 @@ from maapetit.agent.navigation.line_contour import (
     white_line_steer_step,
 )
 from maapetit.agent.navigation.line_route import light_zh
+from maapetit.agent.navigation.motion import JumpThrottler
 from maapetit.agent.navigation.water_edge import WATER_EDGE_STANDOFF_PX
+from maapetit.agent.task_control import task_time
 from maapetit.agent.time_budget import timed
 from maapetit.agent.tree_chopping.line import (
     GAME_DEFAULT_SUNRISE_H,
@@ -181,6 +184,93 @@ def _timed_stop_label(stop_ctrl: FishingStopController) -> str:
     return stop_ctrl.duration_reason_label()
 
 
+JUMP_COOLDOWN_S = 1.5
+JUMP_FORWARD_S = 0.35
+JUMP_LANDING_S = 1.0
+JUMP_REJOIN_TIMEOUT_S = 2.5
+JUMP_RETRY_DELAY_S = 2.5
+JUMP_PROMPT_MISSES = 2
+JUMP_REJOIN_FRAMES = 2
+JUMP_REJOIN_BEARING_DEG = 40.0
+
+
+class _PatrolJump:
+    """Track one prompt episode and the subsequent white-line recovery per patrol."""
+
+    def __init__(self, runtime: Runtime) -> None:
+        self.throttle = JumpThrottler(cooldown_s=JUMP_COOLDOWN_S, sleep_fn=runtime.sleep)
+        self.consumed = False
+        self.retried = False
+        self.recovering = False
+        self.last_advance_at: float | None = None
+        self._generation: int | None = None
+        self._missing = 0
+        self._visible = 0
+        self._aligned = 0
+
+    def interrupt(self) -> None:
+        # A pause or overlay breaks consecutive observations, but cannot re-arm a held prompt.
+        self.last_advance_at = None
+        self._missing = 0
+        self._visible = 0
+        self._aligned = 0
+
+    def observe(self, runtime: Runtime, adapter: ForegroundInput, frame: Frame, now: float) -> bool:
+        generation = adapter.generation
+        if generation != self._generation:
+            self.interrupt()
+            self._generation = generation
+        if runtime.stopped or not adapter.foreground():
+            self.interrupt()
+            return False
+        # Consume one completed straight step per observation, including short walking pulses.
+        # Neither animation flicker nor waiting at a dead end counts as leaving a ledge.
+        advanced_at, self.last_advance_at = self.last_advance_at, None
+        if self.recovering:
+            return False
+        if self.consumed and (advanced_at is None or now - advanced_at > CORNER_PAUSE_S):
+            self._missing = self._visible = 0
+            return False
+        visible = has_jump_prompt(
+            frame,
+            vertical_scale=getattr(runtime, "capture_vertical_scale", 1.0),
+            horizontal_scale=getattr(runtime, "capture_horizontal_scale", 1.0),
+        )
+        if visible:
+            self._missing = 0
+            if not self.consumed:
+                return True
+            # Adjacent ledges can share a prompt, or the game may have missed the first press.
+            if self.retried:
+                return False
+            self._visible += 1
+            return self._visible >= 2 and now - self.throttle.last_jump_at >= JUMP_RETRY_DELAY_S
+        self._visible = 0
+        if self.consumed:
+            self._missing += 1
+            if self._missing >= JUMP_PROMPT_MISSES:
+                self.consumed = False
+                self.retried = False
+        return False
+
+    def wait_for_line(self, runtime: Runtime, frame: Frame, now: float, plan_fn: PlanLineFn) -> None:
+        """Keep the normal patrol guard running while suppressing casts and turns in midair."""
+        elapsed = now - self.throttle.last_jump_at
+        if elapsed >= JUMP_REJOIN_TIMEOUT_S:
+            runtime.log("跳跃后未能接续白线，恢复原有路线处理。", detail=True)
+        else:
+            if elapsed >= JUMP_LANDING_S:
+                plan = plan_fn(frame)
+                aligned = plan.found and not plan.at_dead_end and abs(plan.bearing_deg) <= JUMP_REJOIN_BEARING_DEG
+                self._aligned = self._aligned + 1 if aligned else 0
+            if self._aligned < JUMP_REJOIN_FRAMES:
+                runtime.sleep(PATROL_TICK_S)
+                return
+            runtime.log("跳跃后已重新识别前方白线，继续巡逻。", detail=True)
+        self.recovering = False
+        self._aligned = 0
+
+
 class _ContinuousLinePatrol:
     """Continuous `W` + Pure Pursuit + smart `Shift` sprint controller for white-line routes."""
 
@@ -196,6 +286,7 @@ class _ContinuousLinePatrol:
         from .. import inland_lake_fishing as action
 
         self.inner_bank: InnerBankRoute | None = None
+        self.jump: _PatrolJump | None = None
         self._plan_fn = plan_fn
         self._cam = (lambda *a, **kw: action.relative_camera(*a, **kw)) if camera_move_fn is None else camera_move_fn
         self._sunrise_h: float = float(sunrise_h)
@@ -275,6 +366,12 @@ class _ContinuousLinePatrol:
     def seed_cam_calibration(self, px_per_deg: float) -> None:
         """Seed the camera calibration with a saved turn rate; replaces any samples learned so far."""
         self._cam_px_per_deg_samples = [px_per_deg] * CAM_CALIBRATION_MIN_SAMPLES
+
+    def wait_for_landing(self, runtime: Runtime, frame: Frame, now: float) -> bool:
+        if self.jump is None or not self.jump.recovering:
+            return False
+        self.jump.wait_for_line(runtime, frame, now, self._plan_fn)
+        return True
 
     @property
     def grid_steps(self) -> int:
@@ -389,6 +486,12 @@ class _ContinuousLinePatrol:
         self.pivot_lock_sign = 0
         self._pivot_lock_ticks = 0
         self._pivot_cum_dx = 0
+
+    def _reset_corner_approach(self) -> None:
+        self.at_corner = False
+        self._corner_turn_deg = None
+        self._corner_last_tap = None
+        self._corner_slopes.clear()
 
     def _approach_corner(
         self,
@@ -862,6 +965,49 @@ class _ContinuousLinePatrol:
         self.last_bearing_deg = plan.bearing_deg
         return (True, "", frame, light)
 
+    def _can_jump_on_route(self, plan: LineContour2DPlan) -> bool:
+        if self.pivoting or self.at_corner or self._corner_last_tap is not None or self._missing_search_step:
+            return False
+        if plan.at_dead_end:
+            return True
+        if not plan.found:
+            return self._last_seen_straight and self.missing_ticks < BLIND_WALK_TICKS and not self._after_pause
+        heading = plan.line_heading_deg if plan.line_heading_deg is not None else plan.bearing_deg
+        return abs(heading) <= 12.0 and abs(plan.preview_bearing_deg) <= 18.0 and not _plan_upcoming_turn_deg(plan)
+
+    def _jump_forward(self, runtime: Runtime, adapter: ForegroundInput, frame: Frame, jump: _PatrolJump) -> bool:
+        now = task_time.monotonic()
+        if not jump.throttle.can_jump(now) or runtime.stopped or not adapter.foreground():
+            return False
+        self.sync_sprint(runtime, adapter, frame, now, want=False)
+        self.start_walk(adapter)
+        try:
+            if not jump.throttle.try_jump(adapter, adapter.bindings.get("jump"), now=task_time.monotonic()):
+                return False
+            jump.retried = jump.consumed
+            jump.consumed = True
+            jump.recovering = True
+            jump.interrupt()
+            adapter.wait(JUMP_FORWARD_S, restore=False)
+            self.walk_seconds += JUMP_FORWARD_S
+        finally:
+            self.stop_walk(adapter)
+
+        self.reset_line_search()
+        self._reset_pivot_lock()
+        self.dead_end_ticks = self.straight_ticks = 0
+        self._dead_end_creep_ticks = 0
+        self._last_seen_straight = False
+        self.turn_hint_sign = self._turn_hint_ticks = 0
+        self.last_bearing_deg = 0.0
+        self._reset_corner_approach()
+        self._corner_skip = False
+        if jump.retried:
+            runtime.log("沿白线前进时黄色跳跃提示持续显示，已补跳一次，等待提示消失。", detail=True)
+        else:
+            runtime.log("检测到黄色跳跃提示，已尝试跳跃接续白线。", detail=True)
+        return True
+
     def step(
         self,
         runtime: Runtime,
@@ -874,8 +1020,9 @@ class _ContinuousLinePatrol:
         loop_at_end: bool,
         has_fish_candidate: bool,
         enable_sprint: bool,
+        jump_prompt: bool = False,
         tick_s: float = PATROL_TICK_S,
-    ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
+    ) -> tuple[Literal["moved", "pivoted", "jumped", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         last_pivot, self._last_pivot = self._last_pivot, None
         last_pivot_mode, self._last_pivot_mode = self._last_pivot_mode, "bearing"
@@ -894,9 +1041,12 @@ class _ContinuousLinePatrol:
             self._pivot_ticks = 0
             self._pivot_flip_streak = 0
             self._pivot_last_sign = 0
+        if jump_prompt and self.jump is not None and not has_fish_candidate and self._can_jump_on_route(plan):
+            if not self.jump.consumed or (plan.found and not plan.at_dead_end and not self._after_pause):
+                if self._jump_forward(runtime, adapter, frame, self.jump):
+                    return ("jumped", 0.0)
         if plan.at_dead_end:
-            self._corner_last_tap = None
-            self._corner_slopes = []
+            self._reset_corner_approach()
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
@@ -942,8 +1092,7 @@ class _ContinuousLinePatrol:
 
         self.dead_end_ticks = 0
         if not plan.found:
-            self._corner_last_tap = None
-            self._corner_slopes = []
+            self._reset_corner_approach()
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
@@ -1321,6 +1470,8 @@ class _ContinuousLinePatrol:
         if careful:
             self.stop_walk(adapter)
         self.walk_seconds += dur
+        if self.jump is not None and self.jump.consumed and not has_fish_candidate and self._can_jump_on_route(plan):
+            self.jump.last_advance_at = task_time.monotonic()
         approx_px = 52.0 if self.currently_sprinting else 30.0
         return ("moved", approx_px)
 

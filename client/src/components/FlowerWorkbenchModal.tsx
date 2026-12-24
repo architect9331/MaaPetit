@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -61,6 +62,7 @@ export function FlowerWorkbenchModal({
   const [initial] = useState(loadInitialFlowerPlan);
   const [tab, setTab] = useState<WorkbenchTab>(initial.showSimulator ? 'simulator' : 'recipes');
   const filters = useCatalogFilters();
+  const body = useTabEntry(isPage ? tab : undefined);
   const dialog = useRef<HTMLDivElement>(null);
   // Details can belong to a different family than the current recipe search.
   const [detail, setDetail] = useState<FlowerTarget | null>(initialTarget?.openDetail ? initialTarget : null);
@@ -122,7 +124,7 @@ export function FlowerWorkbenchModal({
     collectOwned(seen);
   });
 
-  const { handleSelectFamily } = filters;
+  const { resetForTarget } = filters;
   const stockControls = useMemo<StockControls>(() => {
     const { pending, exceedsStockLimit } = previewParentCounts(inventory, ledger, simFamily, inputs.editedCounts);
     return {
@@ -135,13 +137,13 @@ export function FlowerWorkbenchModal({
       },
       editStock: (notes, stock) => syncPlanStock(commitInventory(stock, notes)),
       editInventory: () => {
-        handleSelectFamily(simFamily);
+        resetForTarget(simFamily);
         openTab('recipes');
       },
     };
   }, [
     inventory, available, ledger, ledgerFailed, simFamily, inputs.editedCounts,
-    commitInventory, updatePlan, syncPlanStock, handleSelectFamily, openTab,
+    commitInventory, updatePlan, syncPlanStock, resetForTarget, openTab,
   ]);
 
   const solver = useFlowerOptimization(solveParams, spaceMode === 'custom' && manualCells !== null, open);
@@ -284,7 +286,7 @@ export function FlowerWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
+      <div ref={body} key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
         {tab === 'dye' && <div hidden={!isPage && !!detail}>{dye.panel}</div>}
         {!isPage && detail ? (
           <div key={flowerKey(detail.family, detail.color)} className="space-y-4">

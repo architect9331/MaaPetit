@@ -13,7 +13,8 @@
 - Nothing in the new package takes a ``Command``'s truth value: callers decide on its state.
 - Every input L2 aims at a place names the observation it was aimed from (``basis=``), so L1
   can refuse it once that picture is out of date.
-- Picture atlases are opened only by ``l2.cooking_resources``, once per process.
+- Picture atlases are opened only by ``l2.cooking_resources``, once per process. The pictures a
+  scan keeps for a later task change between tasks, so ``l2.item_pictures`` reads them per task.
 """
 
 import ast
@@ -132,6 +133,8 @@ L1_COMMANDS = {"click", "click_repeat", "click_panel", "press", "native_click", 
 AIMED = {"click", "click_repeat", "click_panel", "native_click", "wheel", "native_wheel", "drag", "move"}
 # Picture resources are opened only here (once per process, read-only arrays).
 RESOURCES = NEXT / "l2" / "cooking_resources.py"
+# Pictures one task keeps on this computer for another: read per task, never shipped.
+KEPT = NEXT / "l2" / "item_pictures.py"
 OPENERS = {"np.load", "numpy.load", "cv2.imread", "IngredientAtlas"}
 
 
@@ -341,7 +344,7 @@ class NextLayerImportTest(unittest.TestCase):
         # for every callback, and its arrays could be changed under another task.
         problems = []
         for path in NEXT.rglob("*.py"):
-            if path == RESOURCES:
+            if path in (RESOURCES, KEPT):
                 continue
             tree, _ = _parse(path)
             problems += [f"{path.relative_to(ROOT)}:{line}" for line in _opens_pictures(tree)]

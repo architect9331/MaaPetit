@@ -161,6 +161,18 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Scan Items at Glenn's Goods",
     },
     BuiltinTask {
+        key: "six_fishing",
+        entry: "MaaPetit_SixFishing",
+        zh: "双排六池钓鱼（顺时针）",
+        en: "Clockwise fishing in six ponds",
+    },
+    BuiltinTask {
+        key: "six_calibration",
+        entry: "MaaPetit_SixCalibration",
+        zh: "双排六池校准（一键 / 原地）",
+        en: "Six-pond calibration (automatic or stationary)",
+    },
+    BuiltinTask {
         key: "glen_auto_select_daily_fish",
         entry: "MaaPetit_GlenAutoSelectDailyFish",
         zh: "格连自动勾选当日钓获鱼",

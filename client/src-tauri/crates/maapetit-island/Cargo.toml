@@ -8,6 +8,7 @@ publish = false
 island-replay = []
 
 [dependencies]
+maapetit-game-time.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

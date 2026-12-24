@@ -2,7 +2,7 @@ import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
-import { defaultConfig, isValidMxuConfig, normalizeAggregatorPreference } from '@/types/config';
+import { defaultConfig, isValidMxuConfig } from '@/types/config';
 import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
@@ -49,12 +49,7 @@ function acceptSnapshot(snapshot: OpenConfigResponse & { revision: number }) {
 /** Shared by regular saves and the page-unload beacon. */
 export function configChange(config: MxuConfig) {
   client ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  return {
-    revision,
-    // Web-only transport metadata. Older clients silently convert auto to cn on save.
-    config: isTauri() ? config : { ...config, supportsAutoMarket: true },
-    change: client + ':' + (++sequence).toString(16),
-  };
+  return { revision, config, change: client + ':' + (++sequence).toString(16) };
 }
 /**
  * 备份池保留份数。
@@ -98,7 +93,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'deviceKey', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -299,6 +294,7 @@ async function saveConfigInternal(
         case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
         case 'serverChanMax': return !!channel.sendKey;
         case 'telegram': return !!(channel.botToken || channel.chatId || channel.messageThreadId);
+        case 'bark': return !!channel.deviceKey;
       }
     });
     if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
@@ -316,7 +312,7 @@ async function saveConfigInternal(
     }
     // Development preview storage is plaintext. A channel save needs the host vault.
     if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
-      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram')) {
+      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram' || c?.type === 'bark')) {
         return { ok: false };
       }
       try {
@@ -496,13 +492,7 @@ export async function backupConfigBeforeUpdate(
 /** The host applies the portable subset, then broadcasts the new snapshot revision. */
 export async function importConfiguration(config: unknown): Promise<void> {
   if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
-  // An explicit restore of a pre-market backup should reset the preference to auto.
-  // An ordinary save from an older Web client can omit the field to preserve it.
-  const aggregatorSource = normalizeAggregatorPreference(config.settings.aggregatorSource);
-  await importHostConfig({
-    revision,
-    config: { ...config, settings: { ...config.settings, aggregatorSource } },
-  });
+  await importHostConfig({ revision, config });
 }
 
 async function fetchSnapshot() {

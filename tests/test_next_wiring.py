@@ -24,7 +24,7 @@ from maapetit.agent.next.l2 import CatalogCard, CatalogPage, CookingCatalogVisio
 from maapetit.agent.next.l2 import cooking_resources
 from maapetit.agent.next.l3.checkpoint import Requirement, checkpoint
 from maapetit.agent.next.l3.cooking_stove import PREPARE_REQUIRES
-from maapetit.agent.next.wiring import cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan
+from maapetit.agent.next.wiring import album_scan, bag_scan, cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan
 from maapetit.agent.task_control import TaskStopped
 
 FRAME = np.zeros((720, 1280, 3), np.uint8)
@@ -109,6 +109,8 @@ class AssemblyTest(unittest.TestCase):
         "inventory scan": cooking_inventory_scan.assemble,
         "recipe scan": cooking_recipe_scan.assemble,
         "auto cook": cooking_auto_cook.assemble,
+        "album scan": album_scan.assemble,
+        "backpack scan": bag_scan.assemble,
     }
 
     def test_each_callback_builds_one_adapter_and_uses_nothing_while_assembling(self):

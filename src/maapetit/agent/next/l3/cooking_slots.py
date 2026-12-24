@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cooking_vision import CookStartButton, SlotSafetyReport
 from maapetit.agent.next.l2 import Batch, DetectionFailed, Observation
 from maapetit.agent.next.l2.cooking_inventory import (
@@ -441,7 +442,7 @@ class SlotMacros:
     def prepare(self, plan: SlotPlan, want: int, max_rank: int = 3,
                 need: tuple[int, int] | None = None, max_stars: int = 3, *,
                 uses: int = 1, budget: dict[BudgetKey, int] | None = None,
-                stage: Callable[[str], None] | None = None) -> tuple[int, str | None]:
+                stage: Callable[[str], None] | None = None, t: CookingText = CookingText()) -> tuple[int, str | None]:
         """Make the slot of ``plan`` hold ``want`` units of its chosen ingredient, from the cooking
         screen back to it. Returns (units in the slot, None) or (0, why not, user-facing).
 
@@ -464,14 +465,14 @@ class SlotMacros:
         try:
             if budget is None:
                 plan.survey = None
-            return self._prepare(plan, want, max_rank, need, max_stars, uses=uses, budget=budget, stage=stage)
+            return self._prepare(plan, want, max_rank, need, max_stars, uses=uses, budget=budget, stage=stage, t=t)
         except DetectionFailed as error:  # the picture kept going out of date: nothing old was clicked
             return 0, str(error)
 
     def _prepare(self, plan: SlotPlan, want: int, max_rank: int = 3,
                  need: tuple[int, int] | None = None, max_stars: int = 3, *,
                  uses: int = 1, budget: dict[BudgetKey, int] | None = None,
-                 stage: Callable[[str], None] | None = None) -> tuple[int, str | None]:
+                 stage: Callable[[str], None] | None = None, t: CookingText = CookingText()) -> tuple[int, str | None]:
         """The steps of ``prepare``."""
         stove, picker = self._stove, self._picker
         choice = plan.choice
@@ -499,7 +500,7 @@ class SlotMacros:
         started, pages = picker.now(), picker.pages
         try:
             problem, units = self._swap(plan, center, others, held.name if placed > 0 else None, want, max_rank,
-                                        need, max_stars, uses=uses, budget=budget, holding=placed, hold=hold, stage=stage)
+                                        need, max_stars, uses=uses, budget=budget, holding=placed, hold=hold, stage=stage, t=t)
         except DetectionFailed as error:
             # A step in the list could not confirm its result: the list still gets its record and is closed.
             problem, units = str(error), 0
@@ -729,7 +730,7 @@ class SlotMacros:
     def _swap(self, plan: SlotPlan, center: tuple[int, int], others: Sequence[tuple[int, int]], held: str | None,
               want: int, max_rank: int, need: tuple[int, int] | None,
               max_stars: int = 3, *, uses: int = 1, budget: dict[BudgetKey, int] | None = None,
-              holding: int = 0, hold: int = 0, stage: Callable[[str], None] | None = None) -> tuple[str | None, int]:
+              holding: int = 0, hold: int = 0, stage: Callable[[str], None] | None = None, t: CookingText = CookingText()) -> tuple[str | None, int]:
         """In the slot's list: survey, refuse a short stock, take the game's choice out, fill.
         Each step works under the ingredient's own tab (shorter than 全部), and falls back to
         全部 when the tab does not show it. ``holding`` is the units the slot holds (of ``held``).
@@ -761,16 +762,16 @@ class SlotMacros:
                 return True
             return tab != 0 and show(0)
 
-        def report(text: str) -> None:
+        def report(text: str, display: str) -> None:
             self._stove.log(text + "。")
             if stage is not None:
-                stage(text)
+                stage(display)
 
         tab = plan.survey.tab if plan.survey is not None else choice.tab(choice.name)
         if not show(tab):
             return "食材列表没能切换分类", 0
         if plan.survey is None:
-            report("检查所用食材的库存")
+            report("检查所用食材的库存", t("检查所用食材的库存"))
             tab = shown[0] or 0
             scanned = self._survey(choice, tab, held)
             if not scanned and tab != 0 and show(0):
@@ -847,7 +848,8 @@ class SlotMacros:
         # Returned units may increase capacity on lists showing free stock. They do not
         # change the observed counts used to distinguish stacks behind badges.
         back = holding if held == choice.name else 0
-        report(f"正在为第 {choice.index + 1} 格选择「{choice.name}」")
+        report(f"正在为第 {choice.index + 1} 格选择「{choice.name}」",
+               t("正在为第 {slot} 格{action}「{name}」", slot=choice.index + 1, action=t("选择"), name=t(choice.name)))
         units, used, separate = self._fill(center, choice, min(want, share), stock.allowed, room, tab, back=back)
         if budget is not None:
             for level, left in room.items():

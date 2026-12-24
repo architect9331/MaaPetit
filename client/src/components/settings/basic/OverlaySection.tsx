@@ -12,7 +12,7 @@ import { SwitchButton } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { TaskSettingsSection } from '@/components/settings/game/TaskSettingsSection';
+import { SettingsLinkBanner } from '@/components/settings/SettingsLinkBanner';
 
 export function OverlaySection() {
   const show = useSettingMatch();
@@ -50,6 +50,13 @@ export function OverlaySection() {
   return (
     <section id="section-overlays" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.overlays')}</h2>
+      {show() && (
+        <SettingsLinkBanner
+          text={t('settings.banners.overlaysToPrivacy')}
+          actionLabel={t('settings.nav.privacy')}
+          targetSection="privacy"
+        />
+      )}
       <div className="mp-card">
         <DesktopOnlyWrapper embedded>
           {/* 钓鱼数据悬浮窗（#183 Windows 桌面端专属，与调试悬浮窗保持一致平台边界） */}
@@ -236,7 +243,7 @@ export function OverlaySection() {
                                         : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                                     )}
                                   >
-                                    {sec}s
+                                    {t('fishingIsland.durationSeconds', { count: sec })}
                                   </button>
                                 );
                               })}
@@ -286,20 +293,6 @@ export function OverlaySection() {
                       </div>
                     </div>
                   )}
-
-                  <div hidden={!show('settings.overlayAntiCapture')} className="flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-text-primary">
-                        {t('settings.overlayAntiCapture')}
-                      </span>
-                      <HelpTip alwaysVisible content={t('settings.overlayAntiCaptureHint')} />
-                    </div>
-                    <SwitchButton
-                      ariaLabel={t('settings.overlayAntiCapture')}
-                      value={fishingOverlay.antiCapture}
-                      onChange={(v) => setFishingOverlay({ antiCapture: v })}
-                    />
-                  </div>
 
                   {/* 1. 显示时机 */}
                   <div hidden={!show('settings.fishingOverlayShowMode')} className="space-y-2">
@@ -653,11 +646,6 @@ export function OverlaySection() {
             </div>
           </div>
         </DesktopOnlyWrapper>
-        {/* 盖住游戏右下角 UID 的桌面浮窗（Windows），开关和样式来自 options/Runtime.json 的 uid_cover 组。
-            设置存在后端配置里，局域网 WebUI 也能改，所以不放进上面的「仅桌面端」遮罩里 */}
-        <div className="border-t border-border empty:hidden">
-          <TaskSettingsSection sectionNames={['uid_cover']} embedded />
-        </div>
       </div>
     </section>
   );

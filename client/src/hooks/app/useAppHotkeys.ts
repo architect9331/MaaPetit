@@ -1,10 +1,10 @@
 import { setExplorationEnabled, useExplorationStore } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useUiScaleStore } from '@/stores/uiScaleStore';
-import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
+import { bindGlobalHotkeys, bindSprintHotkeys, isGlobalHotkeyActive, sprintShortcut } from '@/services/globalHotkeys';
 import { loggers } from '@/utils/logger';
 import { toast } from 'sonner';
 import { isTauri } from '@/utils/windowUtils';
@@ -105,7 +105,7 @@ export function useAppHotkeys(bindings: AppBindings) {
       // 使用自定义事件通知 Toolbar 组件，以复用现有启动/停止逻辑
       if (e.repeat) return;
       if (shouldIgnoreHotkey(e)) return;
-      const combo = getKeyCombo(e);
+      let combo = getKeyCombo(e);
       if (!combo) {
         return;
       }
@@ -119,6 +119,14 @@ export function useAppHotkeys(bindings: AppBindings) {
       const startKey = hotkeys?.startTasks || 'F10';
       const stopKey = hotkeys?.stopTasks || 'F11';
       const toggleDialogueKey = hotkeys?.toggleDialogue || 'F9';
+
+      const state = useAppStore.getState();
+      const assigned = [startKey, stopKey, toggleDialogueKey, state.minimapSettings.editHotkey];
+      const lowerCombo = combo.toLowerCase();
+      if (e.shiftKey && state.instances.some((i) => i.isRunning)
+          && !assigned.some((key) => key?.toLowerCase() === lowerCombo)) {
+        combo = assigned.find((key) => key && sprintShortcut(key)?.toLowerCase() === lowerCombo) ?? combo;
+      }
 
       if (combo === startKey) {
         e.preventDefault();
@@ -182,44 +190,38 @@ export function useAppHotkeys(bindings: AppBindings) {
   }, [devMode]);
 
   // 全局快捷键（窗口失焦时也生效；支持键盘及鼠标中键/侧键）
+  const running = useAppStore((state) => state.instances.some((i) => i.isRunning));
   const hotkeys = useAppStore((state) => state.hotkeys);
   const minimapEditHotkey = useAppStore((state) => state.minimapSettings.editHotkey);
-  useEffect(() => {
-    const { setGlobalHotkeyError } = useAppStore.getState();
-    setGlobalHotkeyError(null);
-    if (!isTauri()) return;
-    const minimapKey = minimapEditHotkey?.trim();
-    if (!hotkeys?.globalEnabled && !minimapKey) return;
+  const lastStartTimeRef = useRef(0);
+  const lastDialogueToggleTimeRef = useRef(0);
 
-    const startKey = hotkeys?.startTasks || 'F10';
-    const stopKey = hotkeys?.stopTasks || 'F11';
-    const toggleDialogueKey = hotkeys?.toggleDialogue || 'F9';
-
-    const formatHotkeyLabel = (k: string) =>
-      k === 'MouseX1'
-        ? t('mouseKey.x1')
-        : k === 'MouseX2'
-          ? t('mouseKey.x2')
-          : k === 'MouseMiddle'
-            ? t('mouseKey.middle')
-            : k;
-
-    const GLOBAL_HOTKEY_THROTTLE_MS = 1000;
-    const DIALOGUE_TOGGLE_THROTTLE_MS = 400;
-    let lastStartTime = 0;
-    let lastDialogueToggleTime = 0;
-
-    const triggerAction = (action: 'start' | 'stop' | 'toggleDialogue' | 'minimapEdit') => {
+  const triggerGlobalAction = useCallback(
+    (action: 'start' | 'stop' | 'toggleDialogue' | 'minimapEdit') => {
       const capture = document.documentElement.dataset.maapetitKeyCapture;
       if (capture === 'active' || Number(capture) > Date.now()) return;
+      const store = useAppStore.getState();
+      const startKey = store.hotkeys?.startTasks || 'F10';
+      const stopKey = store.hotkeys?.stopTasks || 'F11';
+      const toggleDialogueKey = store.hotkeys?.toggleDialogue || 'F9';
+      const formatHotkeyLabel = (k: string) =>
+        k === 'MouseX1'
+          ? t('mouseKey.x1')
+          : k === 'MouseX2'
+            ? t('mouseKey.x2')
+            : k === 'MouseMiddle'
+              ? t('mouseKey.middle')
+              : k;
+      const GLOBAL_HOTKEY_THROTTLE_MS = 1000;
+      const DIALOGUE_TOGGLE_THROTTLE_MS = 400;
       const now = Date.now();
       if (action === 'minimapEdit') {
         void invoke<boolean>('get_minimap_edit_mode')
           .then((cur) => invoke('set_minimap_edit_mode', { editing: !cur }))
           .catch((err) => log.warn('切换小地图编辑态失败:', err));
       } else if (action === 'start') {
-        if (now - lastStartTime < GLOBAL_HOTKEY_THROTTLE_MS) return;
-        lastStartTime = now;
+        if (now - lastStartTimeRef.current < GLOBAL_HOTKEY_THROTTLE_MS) return;
+        lastStartTimeRef.current = now;
         document.dispatchEvent(
           new CustomEvent('mxu-start-tasks', {
             detail: { source: 'global-hotkey', combo: startKey },
@@ -232,9 +234,8 @@ export function useAppHotkeys(bindings: AppBindings) {
           }),
         );
       } else if (action === 'toggleDialogue') {
-        if (now - lastDialogueToggleTime < DIALOGUE_TOGGLE_THROTTLE_MS) return;
-        lastDialogueToggleTime = now;
-        const store = useAppStore.getState();
+        if (now - lastDialogueToggleTimeRef.current < DIALOGUE_TOGGLE_THROTTLE_MS) return;
+        lastDialogueToggleTimeRef.current = now;
         const assistOn = useExplorationStore.getState().enabled;
         const next = !assistOn;
         const label = formatHotkeyLabel(toggleDialogueKey);
@@ -258,15 +259,45 @@ export function useAppHotkeys(bindings: AppBindings) {
           },
         );
       }
-    };
+    },
+    [t],
+  );
 
+  useEffect(() => {
+    const { setGlobalHotkeyError } = useAppStore.getState();
+    setGlobalHotkeyError(null);
+    if (!isTauri()) return;
+    const minimapKey = minimapEditHotkey?.trim();
+    if (!hotkeys?.globalEnabled && !minimapKey) return;
+
+    const startKey = hotkeys?.startTasks || 'F10';
+    const stopKey = hotkeys?.stopTasks || 'F11';
+    const toggleDialogueKey = hotkeys?.toggleDialogue || 'F9';
     const taskKeys = hotkeys?.globalEnabled
       ? { start: startKey, stop: stopKey, toggleDialogue: toggleDialogueKey }
       : {};
     return bindGlobalHotkeys(
       { ...taskKeys, minimapEdit: minimapKey },
-      triggerAction,
+      triggerGlobalAction,
       setGlobalHotkeyError,
     );
-  }, [hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, hotkeys?.toggleDialogue, minimapEditHotkey]);
+  }, [hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, hotkeys?.toggleDialogue, minimapEditHotkey, triggerGlobalAction]);
+
+  // 仅在任务运行期间增量挂接 Shift+Fn 奔跑备用热键，不重注册主快捷键。
+  useEffect(() => {
+    if (!running || !isTauri()) return;
+    const minimapKey = minimapEditHotkey?.trim();
+    if (!hotkeys?.globalEnabled && !minimapKey) return;
+
+    const startKey = hotkeys?.startTasks || 'F10';
+    const stopKey = hotkeys?.stopTasks || 'F11';
+    const toggleDialogueKey = hotkeys?.toggleDialogue || 'F9';
+    const taskKeys = hotkeys?.globalEnabled
+      ? { start: startKey, stop: stopKey, toggleDialogue: toggleDialogueKey }
+      : {};
+    return bindSprintHotkeys(
+      { ...taskKeys, minimapEdit: minimapKey },
+      triggerGlobalAction,
+    );
+  }, [running, hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, hotkeys?.toggleDialogue, minimapEditHotkey, triggerGlobalAction]);
 }

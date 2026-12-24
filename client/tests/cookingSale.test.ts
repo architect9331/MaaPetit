@@ -58,6 +58,7 @@ it('works out the sale price once every slot has an ingredient, and follows the 
   await click(option(FISH)!);
   await click(star('2★'));
   expect(text()).toContain('43 × 1.2 = 51.6 →52 碎钱');
+  expect(text()).toContain('食材值 43 碎钱，收益 +9');
   await click(star('1★'));
   expect(text()).not.toContain('43 × 1.2');
 

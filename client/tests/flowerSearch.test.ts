@@ -266,6 +266,29 @@ describe('bounded flower search', () => {
     }
   });
 
+  it('preserves placement bounds on continuation without shrinking the search window', () => {
+    const params: Params = { ...pair, spaceMode: 'unbounded' };
+    // Two equally productive pairs separated by a gap. Only the last column changes.
+    const field = (last: number): Layout => {
+      const cells: Layout['cells'] = Array(3 * 17).fill(null);
+      for (const i of [1, last]) {
+        cells[i] = { family: params.family, color: 'orange' };
+        cells[i + 17] = { family: params.family, color: 'white' };
+      }
+      return { ...summarizeFlowerLayout(params, cells), rows: 3, cols: 17, cells,
+        obstacles: Array(cells.length).fill(false), boundaryMode: 'open_grass' };
+    };
+    const compact = field(15), wide = field(16);
+    for (const [baseline, initial] of [[compact, wide], [wide, compact]]) {
+      const pool = flowerCandidates(params, baseline, initial, {});
+      expect(pool.best?.layout).toEqual(compact);
+      expect(pool.verify(field(14))).toBeDefined();
+      expect(pool.verify(wide)).toBeUndefined();
+    }
+    expect(flowerCandidates(params, wide, wide, {}).verify(wide)).toBeDefined();
+    expect(flowerCandidates(params, compact, wide, { cream: 0.01 }).protection?.keepOriginal).toBe(true);
+  });
+
   it('does not accumulate the yield tie tolerance across candidates or continuations', () => {
     const p = { ...pair, rows: 5, cols: 5, effectiveRate: 0.005, colorCounts: { orange: 99, white: 99 } };
     const make = (grid: string): Layout => {

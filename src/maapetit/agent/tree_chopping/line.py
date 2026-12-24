@@ -17,13 +17,14 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any
 
 import cv2
 import numpy as np
 from maapetit.agent import video_annotations
+from maapetit.agent.daily.clock import server_now
 from maapetit.agent.frame_cache import FrameCache, freeze_masks
 from maapetit.agent.img_types import Frame, MaskBool
 
@@ -167,7 +168,7 @@ TASK_MAX_BOX_PX = (130, 100)
 TASK_SIDE_DX = (45.0, 170.0)  # A spur's center sits about one tile (100 px) beside the line.
 TASK_INLINE_DX = 40.0
 
-# --- Light through the game's day (server time, UTC+8) ------------------------------------------------
+# --- Light through the game's day (server time) ------------------------------------------------
 # Sunrise and sunset are each player's own setting (气象钟 → 日照; a change takes effect the next
 # day at 06:00), 07:00 and 16:00 unless changed. All lighting thresholds below use the default clock.
 # `model_hour` maps other settings onto it by scaling daylight to 07:00-16:00, shifting evening with sunset
@@ -184,7 +185,6 @@ EVENING_SPAN_H = 6.0
 # The sun follows the clock: `sun_level` is the height of its arc, 0 from SUNSET_H to SUNRISE_H, 1 midway.
 # On the default clock it is down by about 17:00 (dusk, 16:57-17:06), an hour after the set sunset;
 # sunrise is not measured (no frames between 01:00 and 09:00): taken as an hour before the set sunrise.
-GAME_UTC_OFFSET_H = 8
 SUNRISE_H = 6.0
 SUNSET_H = 17.0
 # Sunlit soil beside the line (98th percentile V) climbs toward noon: 09:24 173, 10:23 178, 11:14 186,
@@ -321,8 +321,8 @@ def model_hour(
 
 
 def game_hour_now(now: datetime | None = None) -> float:
-    """Server time of day in hours (UTC+8), whatever time zone the device is set to."""
-    t = (now or datetime.now(timezone.utc)).astimezone(timezone(timedelta(hours=GAME_UTC_OFFSET_H)))
+    """Server time of day in hours, whatever time zone the device is set to."""
+    t = server_now(now or datetime.now(timezone.utc))
     return t.hour + t.minute / 60.0 + t.second / 3600.0
 
 

@@ -1,5 +1,6 @@
 //! Statistics files share a UID layout, but retain independent locks and contents.
 use super::account_rules::{account_uid, multi_account_stats_enabled_in, valid_account_key};
+use super::lock::lock_file;
 use maapetit_storage::{read_json, write_atomic};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -105,16 +106,7 @@ impl Ledger {
     }
 
     pub(super) fn lock(self, root: &Path) -> Result<File, String> {
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.dir(root).join("store.lock"))
-            .map_err(|_| format!("无法打开{}锁文件。", self.name()))?;
-        lock.lock()
-            .map_err(|_| format!("无法锁定{}文件。", self.name()))?;
-        Ok(lock)
+        lock_file(&self.dir(root).join("store.lock"), self.name())
     }
 
     /// The caller refreshes summaries after this returns. A sibling's migration

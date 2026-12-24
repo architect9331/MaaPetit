@@ -28,7 +28,7 @@ interface MediaBlock {
 
 function mediaBlocks(source: string): MediaBlock[] {
   const blocks: MediaBlock[] = [];
-  const pattern = /@media\s*([^{]+)\{/g;
+  const pattern = /@(?:media|container\s+mp-viewport)\s*([^{]+)\{/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source))) {
     const start = match.index + match[0].length;
@@ -58,7 +58,7 @@ const blockMatches = (block: MediaBlock, viewport: number) =>
     feature === 'max-width' ? viewport <= value : viewport >= value,
   );
 
-/** Every `@media (max-width: Npx)` block, joined: the sheet splits tokens and layout rules. */
+/** Every viewport media or mp-viewport container block, joined: the sheet splits tokens and layout rules. */
 function mediaBody(maxWidth: number): string {
   const blocks = MEDIA_BLOCKS.filter(
     (candidate) =>
@@ -66,7 +66,7 @@ function mediaBody(maxWidth: number): string {
       && candidate.conditions[0].feature === 'max-width'
       && candidate.conditions[0].value === maxWidth,
   );
-  if (blocks.length === 0) throw new Error(`missing @media (max-width: ${maxWidth}px)`);
+  if (blocks.length === 0) throw new Error(`missing viewport breakpoint (max-width: ${maxWidth}px)`);
   return blocks.map((block) => css.slice(block.start, block.end)).join('\n');
 }
 

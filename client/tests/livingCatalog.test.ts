@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
 import { clothingCatalog } from '@/utils/clothingCatalog';
+import { craftProfit } from '@/utils/craftProfit';
 import { furnitureCatalog } from '@/utils/furnitureCatalog';
 import { resolveHandbookIcon } from '@/utils/handbookIcons';
 import { neighborById, neighbors } from '@/utils/handbookNeighbors';
@@ -16,6 +17,7 @@ import {
   livingItemName,
   livingLabel,
   livingMaterialName,
+  livingSorts,
   livingWays,
   UNKNOWN_WAY,
   type LivingCatalog,
@@ -52,6 +54,32 @@ describe.each([['furniture', furnitureCatalog, 1000], ['clothing', clothingCatal
 
   it('keeps its own progress', () => {
     expect(catalog.progressKey).toBe(`maapetit-${id}-owned-v1`);
+  });
+});
+
+describe('what crafting a piece earns', () => {
+  it('is what the shop pays for it less what it pays for the materials', () => {
+    expect(craftProfit(byName(furnitureCatalog, '绿意铁桥'))).toEqual({ sell: 720, materials: 600, starred: false });
+    expect(craftProfit({ sell: 100, craft: { 41001: 2 } })).toEqual({ sell: 100, materials: 70, starred: true }); // a fish: 35 at one star
+  });
+
+  it('is unknown without a price, for what cannot be crafted and for a material nobody prices', () => {
+    expect(craftProfit({ craft: { 41001: 1 } })).toBeNull();
+    expect(craftProfit(byName(furnitureCatalog, '布艺小方凳'))).toBeNull();
+    expect(craftProfit(byName(furnitureCatalog, '人和家顺红包塔'))).toBeNull();
+    const unpriced = furnitureCatalog.items.filter((item) => item.craft && !craftProfit(item));
+    expect(unpriced.every((item) => Object.keys(item.craft!).some((id) => furnitureCatalog.materialName(id) === '新春红包封面'))).toBe(true);
+  });
+
+  it('sorts the furniture, with what has no profit last, and is not offered for clothing', () => {
+    const sorted = find(furnitureCatalog, { sortBy: 'profitDesc' });
+    const profits = sorted.map(craftProfit).map((crafted) => crafted && crafted.sell - crafted.materials);
+    const known = profits.filter((value) => value !== null);
+    expect(known.length).toBeGreaterThan(250);
+    expect(profits.slice(0, known.length)).toEqual([...known].sort((a, b) => b - a));
+    expect(sorted).toHaveLength(furnitureCatalog.items.length);
+    expect(livingSorts(furnitureCatalog)).toContain('profitDesc');
+    expect(livingSorts(clothingCatalog)).not.toContain('profitDesc');
   });
 });
 

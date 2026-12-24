@@ -1,3 +1,5 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
+import { SortControl } from '@/components/ui/SortControl';
 import { mark, tracing, useIslandTrace } from '@/utils/islandTrace';
 import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -173,7 +175,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const shell = useOptionalShell();
   const isDesktopShell = Boolean(shell);
   const tauriRuntime = isTauri();
-  const [todayKey, setTodayKey] = useState(() => petitServerDayKey());
+  const server = useAppStore(state => state.gameServer);
+  const [todayKey, setTodayKey] = useState(() => petitServerDayKey(Date.now(), server));
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const multiAccountStats = useAppStore((state) => state.multiAccountStats ?? true);
   const botQueriesEnabled = useAppStore(
@@ -189,6 +192,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
   const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
+  const reportBody = useTabEntry(`${reportKind}:${activeTab}`);
   const [monthKey, setMonthKey] = useState<string>(() => todayKey.slice(0, 7));
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [pendingClearTarget, setPendingClearTarget] = useState<
@@ -307,7 +311,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         const effectiveMultiAccount = multiAccountStatsRef.current;
         const explicit = manualAccountRef.current || targetAccountKey !== undefined;
         const { run: runId, taskRun: activeTask } = liveRunRef.current;
-        const day = petitServerDayKey();
+        const day = petitServerDayKey(Date.now(), server);
         if (!explicit && effectiveMultiAccount && fishRes && runId && activeTask) {
           const valid = () => seq === requestSeqRef.current && runId === liveRunRef.current.run;
           const owned = await withReadTimeout(findRunLedger(fishRes, key => fetchStatsByKey(key, true),
@@ -376,7 +380,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         }
       }
     },
-    [fetchHarvestStatsByKey, fetchStatsByKey],
+    [fetchHarvestStatsByKey, fetchStatsByKey, server],
   );
 
   const handleAccountChange = useCallback(
@@ -540,11 +544,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function scheduleReset() {
-      const shifted = gameDay();
+      const shifted = gameDay(Date.now(), server);
       const now = shifted.getTime();
       const next = shifted.setUTCHours(24, 0, 0, 0) - now;
       timer = setTimeout(() => {
-        const day = petitServerDayKey();
+        const day = petitServerDayKey(Date.now(), server);
         if (day === todayKey) {
           // Early timer or wall-clock adjustment: no state change will re-arm the effect.
           scheduleReset();
@@ -554,9 +558,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         void loadStats(true);
       }, next);
     }
+    setTodayKey(petitServerDayKey(Date.now(), server));
     scheduleReset();
     return () => clearTimeout(timer);
-  }, [todayKey, loadStats]);
+  }, [todayKey, loadStats, server]);
 
   // Let the existing journal queue merge stop retries, polls and commits.
   const previousLive = useRef({ active: liveActive, run: liveRun });
@@ -705,8 +710,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   );
 
   const overviewHourlyPoints = useMemo(
-    () => buildHourlySeries(aggregateHourlyFromDays(data?.stats?.days)),
-    [data?.stats?.days],
+    () => buildHourlySeries(aggregateHourlyFromDays(data?.stats?.days, server)),
+    [data?.stats?.days, server],
   );
 
   const overviewMaxSpeciesCount = useMemo(
@@ -1134,7 +1139,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       {reportToolbar}
 
       {/* 主滚动区域 */}
-      <div className="mp-stats-scroll grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
+      <div ref={reportBody} className="mp-stats-scroll grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
         {activeTab === 'daily' ? (
           reportKind === 'fish' ? (
             <FishingReportPanel
@@ -1392,8 +1397,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           ] as const
                         }
                       />
-                      <Segmented
-                        semantic="toggle"
+                      <SortControl
                         ariaLabel={t('stats.page.ranking.sortLabel')}
                         value={speciesSort}
                         onChange={setSpeciesSort}
@@ -1556,7 +1560,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                                   </div>
                                 </td>
                                 <td className="r !pr-4 font-mono text-xs text-text-muted tabular-nums">
-                                  {formatDateTime(row.lastCaughtAt)}
+                                  {formatDateTime(row.lastCaughtAt, server)}
                                 </td>
                               </tr>
                             );
@@ -1573,7 +1577,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                     <h2 className="mp-card-title">{t('stats.page.modes.title')}</h2>
                     {totals?.first_recorded_at && (
                       <span className="text-xs text-text-muted tabular-nums">
-                        {t('stats.page.modes.firstRecorded', { time: formatDateTime(totals.first_recorded_at) })}
+                        {t('stats.page.modes.firstRecorded', { time: formatDateTime(totals.first_recorded_at, server) })}
                       </span>
                     )}
                   </div>
@@ -1624,7 +1628,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             {cph > 0 && <span>{t('stats.page.modes.perHour', { value: cph })}</span>}
                             <span>{t('stats.page.modes.duration', { value: formatDuration(record.duration_secs) })}</span>
                             <span className="text-text-muted">
-                              {t('stats.page.modes.lastRun', { time: formatDateTime(record.last_run_at) })}
+                              {t('stats.page.modes.lastRun', { time: formatDateTime(record.last_run_at, server) })}
                             </span>
                           </div>
                         </div>

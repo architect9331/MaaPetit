@@ -304,6 +304,7 @@ export function NeighborWorkbenchModal({
       </HandbookHero>
 
       <HandbookSection title={t('handbook.gifts')}>
+        <p className="text-xs text-text-secondary" data-gifts-hint>{t('handbook.giftsOpen')}</p>
         <div className="grid gap-3 md:grid-cols-3">
           {(['love', 'like', 'dislike'] as const).map((kind) => (
             <div

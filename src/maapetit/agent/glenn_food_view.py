@@ -34,8 +34,11 @@ class ShopView:
         return self.runtime.stopped
 
     def capture(self) -> Frame:
+        return self.arrange(self.runtime.capture(reader=self.reader))
+
+    def arrange(self, raw: Frame) -> Frame:
+        """The panel's parts of a `Runtime.capture` picture, moved to their reference places."""
         rt = self.runtime
-        raw = rt.capture(reader=self.reader)
         frame = desquash_frame(raw, rt.capture_horizontal_scale)
         if rt.capture_vertical_scale < 1:
             frame = cv2.resize(frame, (1280, round(720 / rt.capture_vertical_scale)))

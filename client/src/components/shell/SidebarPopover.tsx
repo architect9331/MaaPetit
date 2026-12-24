@@ -1,10 +1,8 @@
 import { autoUpdate } from '@floating-ui/dom';
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
-import clsx from 'clsx';
-import { ModalPortal } from '../ui/Modal';
+import { useCallback } from 'react';
+import { AnchoredPopover, type AnchoredPopoverProps } from '../ui/AnchoredPopover';
+export { popoverSurface as sidebarSurface } from '../ui/AnchoredPopover';
 import { computeAnchoredPopoverStyle } from './popoverPosition';
-
-export const sidebarSurface = 'mxu-overlay-surface fixed rounded-lg border border-border bg-bg-elevated shadow-[var(--mp-shadow-popover)]';
 
 export function positionSidebarPopover(anchor: HTMLElement, panel: HTMLElement, collapsed: boolean) {
   const sidebar = anchor.closest('#desktop-sidebar');
@@ -25,52 +23,8 @@ export function positionSidebarPopover(anchor: HTMLElement, panel: HTMLElement, 
   });
 }
 
-export function SidebarPopover({ anchorRef, collapsed, label, className, onClose, children }: {
-  anchorRef: RefObject<HTMLButtonElement | null>;
-  collapsed: boolean;
-  label: string;
-  className: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (anchorRef.current && panelRef.current) {
-      if (anchorRef.current.matches(':focus-visible')) panelRef.current.focus({ preventScroll: true });
-      return positionSidebarPopover(anchorRef.current, panelRef.current, collapsed);
-    }
-  }, [anchorRef, collapsed]);
-
-  useEffect(() => {
-    const outside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!anchorRef.current?.contains(target) && !panelRef.current?.contains(target)) onClose();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        anchorRef.current?.focus();
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', outside);
-    document.addEventListener('keydown', escape);
-    // Click-through windows lose focus without receiving a mouse event.
-    window.addEventListener('blur', onClose);
-    return () => {
-      document.removeEventListener('mousedown', outside);
-      document.removeEventListener('keydown', escape);
-      window.removeEventListener('blur', onClose);
-    };
-  }, [anchorRef, onClose]);
-
-  return (
-    <ModalPortal>
-      <div ref={panelRef} role="dialog" tabIndex={-1} aria-label={label}
-        className={clsx(sidebarSurface, 'z-[300] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto', className)}>
-        {children}
-      </div>
-    </ModalPortal>
-  );
+export function SidebarPopover({ collapsed, ...props }: Omit<AnchoredPopoverProps, 'position'> & { collapsed: boolean }) {
+  const position = useCallback((anchor: HTMLElement, panel: HTMLElement) =>
+    positionSidebarPopover(anchor, panel, collapsed), [collapsed]);
+  return <AnchoredPopover {...props} position={position} />;
 }

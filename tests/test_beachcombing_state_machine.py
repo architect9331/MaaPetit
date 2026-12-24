@@ -885,6 +885,57 @@ def test_dialogue_after_timeout_does_not_dismiss_quest_or_invent_a_catch(run, bl
     assert run.catches == 0 and run.unconfirmed == 1
 
 
+def test_visual_blocking_cue_requires_readonly_ocr_confirmation_and_throttles(run, blank, monkeypatch):
+    from maapetit.agent.ui_overlays import (
+        BLOCKING_MODAL_ROI,
+        BLOCKING_PROMPT_ROI,
+        FRIENDSHIP_PROMPT_ROI,
+        FRIENDSHIP_TITLE_ROI,
+        confirm_blocking_popup,
+    )
+
+    cue_state = {"value": "好友完成星标"}
+    monkeypatch.setattr(beach, "blocking_popup_cue", lambda _frame: cue_state["value"])
+
+    # 1. False positive (e.g. gold-star hat cosmetic): OCR returns empty -> not blocked, zero clicks/keys.
+    run.rt.ocr.return_value = []
+    assert not beach._BeachRun._blocked(run, blank)
+    first_ocr_calls = run.rt.ocr.call_count
+    assert first_ocr_calls >= 1
+    run.rt.click.assert_not_called()
+    run.rt.press_key.assert_not_called()
+
+    # 2. Repeated same visual cue within 1.5s cooldown is throttled without extra OCR.
+    assert not beach._BeachRun._blocked(run, blank)
+    assert run.rt.ocr.call_count == first_ocr_calls
+
+    # 3. After cooldown expires, a real friendship-completion popup is confirmed as blocking (read-only).
+    run.rt.sleep(1.6)
+    run.rt.ocr.side_effect = lambda *, roi, frame: (
+        [OCRHit("You're now friends!", (420, 150, 440, 40))]
+        if roi == FRIENDSHIP_TITLE_ROI
+        else [OCRHit("Click anywhere to close", (480, 620, 320, 30))]
+        if roi == FRIENDSHIP_PROMPT_ROI
+        else []
+    )
+    assert beach._BeachRun._blocked(run, blank)
+    run.rt.click.assert_not_called()
+    run.rt.press_key.assert_not_called()
+
+    # 4. Unsafe modal (e.g. purchase/delete buttons) that auto-dismiss would skip must STILL block.
+    run.rt.ocr.side_effect = lambda *, roi, frame: (
+        [OCRHit("确认购买", (560, 420, 140, 36))]
+        if roi in (BLOCKING_MODAL_ROI, BLOCKING_PROMPT_ROI)
+        else []
+    )
+    assert confirm_blocking_popup(run.rt, blank, cue="友邻摘要")
+    assert confirm_blocking_popup(run.rt, blank, cue="功能引导按钮")
+    cue_state["value"] = "功能引导按钮"
+    assert beach._BeachRun._blocked(run, blank)
+    run.rt.click.assert_not_called()
+    run.rt.press_key.assert_not_called()
+
+
 def test_only_confirmed_new_catch_dialogue_advances(run, blank):
     run.rt.capture_vertical_scale = 0.9
     run.rt.ocr.side_effect = lambda *, roi, frame: (
