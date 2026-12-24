@@ -873,13 +873,19 @@ def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> 
         return False
 
 
+def details_visible(frame: Frame) -> bool:
+    # The shop background can be as bright as the panel. Check its pale
+    # left margin, which slides into place only after the title is visible.
+    return bool(np.all(frame[270:280, 576:582] > 170))
+
+
 def opening_details(
     rt: ShopView, worker: Executor, frame: Frame, slot: GridSlot, names: dict[str, str]
 ) -> tuple[str, int, int, int] | None:
     # The selected badge may arrive before the detail panel finishes sliding.
     # Retry recognition on a fresh frame without repeating the click.
     def read(img: Frame) -> tuple[str, int, int, int] | None:
-        if img[224, 587, 1] > 170 and selected(img, slot):
+        if details_visible(img) and selected(img, slot):
             try:
                 return worker.submit(_read_details, img, slot, names).result()
             except Unreadable:
@@ -888,7 +894,7 @@ def opening_details(
 
     if details := read(frame):
         return details
-    fresh = require_frame(rt, lambda img: img[224, 587, 1] > 170 and selected(img, slot), "未显示料理详情")
+    fresh = require_frame(rt, lambda img: details_visible(img) and selected(img, slot), "未显示料理详情")
     return worker.submit(_read_details, fresh, slot, names).result()
 
 
@@ -903,7 +909,7 @@ def preselect(
     reduced = count - len(keep) + 2 < len(keep)
     # Only opening the picker is speculative. No slider or check changes
     # until the original panel has been recognized and matched.
-    adjust_visible = frame[224, 587, 1] > 170 and frame[531, 812, 1] < 110
+    adjust_visible = details_visible(frame) and frame[531, 812, 1] < 110
     if count > 1 and len(keep) < count and not reduced and adjust_visible:
         with pending_read(target.worker, partial(_read_details, frame, slot, names)) as details:
             def verify() -> None:

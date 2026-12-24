@@ -925,3 +925,15 @@ def test_stack_total_fallback_reads_the_entire_price(text, score):
         else:
             with pytest.raises(food.Unreadable):
                 food.amount(Mock(), frame)
+
+
+def test_detail_panel_waits_for_left_margin_instead_of_bright_background():
+    import numpy as np
+
+    from maapetit.agent.glenn_food import details_visible
+
+    frame = np.full((720, 1280, 3), (82, 185, 215), np.uint8)
+    frame[:, 610:850] = (207, 224, 232)
+    assert not details_visible(frame)
+    frame[:, 574:610] = (207, 224, 232)
+    assert details_visible(frame)
