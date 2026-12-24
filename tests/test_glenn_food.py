@@ -103,7 +103,7 @@ def test_failed_price_read_cancels_picker_before_retrying_grid():
         patch("maapetit.agent.glenn_food.price_coins", return_value=[(301, 350)] * 3),
         patch("maapetit.agent.glenn_food.selected", return_value=True),
         patch("maapetit.agent.glenn_food.picker_open", side_effect=[True, True, False]),
-        patch("maapetit.agent.glenn_food.servings", side_effect=Unreadable("price")),
+        patch("maapetit.agent.glenn_food.scan_prices", side_effect=Unreadable("price")),
         pytest.raises(Unreadable, match="price"),
     ):
         target = Selection(Mock(), Dish(0, "料理", 70, False, False, [3, 3, 4]), {0})
@@ -776,7 +776,7 @@ def test_speculative_picker_never_changes_checks_if_details_changed(target):
         patch.object(food.Picker, "open", return_value=frame),
         patch.object(food, "picker_open", return_value=True),
         patch.object(food.Picker, "close") as close,
-        patch.object(food, "servings") as adjust,
+        patch.object(food, "scan_prices") as adjust,
         pytest.raises(Unreadable, match="库存"),
     ):
         food.preselect(view, Mock(), {}, target([31, 33]))

@@ -308,8 +308,8 @@ def scan_prices(
             if keep:
                 # Edits are provisional until every price matches in order.
                 match_checks(rt, [(c, i not in keep) for i, c in enumerate(cells, offset)], frame)
+            del frame  # The worker owns the price crops.
             if remaining <= 14:
-                del frame  # The worker owns the price crops.
                 if dismiss:
                     dismiss()
                 break
@@ -332,9 +332,9 @@ class Selection:
     upcoming: GridSlot | None = None
 
 
-def servings(rt: ShopView, frame: Frame, target: Selection) -> list[int]:
+def servings(rt: ShopView, open_page: Callable[[], Frame], target: Selection) -> list[int]:
     expected = target.dish.prices
-    prices = scan_prices(rt, frame, len(expected), sum(expected), target.worker, keep=target.keep)
+    prices = scan_prices(rt, open_page(), len(expected), sum(expected), target.worker, keep=target.keep)
     require(prices == expected, "单价已变化")
     return prices
 
@@ -697,11 +697,13 @@ def select_servings(
     rt: ShopView, slot: GridSlot, target: Selection, *, reduced: bool, verify: Callable[[], None] | None = None
 ) -> Frame:
     with Picker(rt, slot, len(target.dish.prices)) as picker:
-        frame = picker.open(read_only=not target.keep, reduced=reduced)
-        if verify:
-            verify()
-        servings(rt, frame, target)
-        del frame
+        def open_page() -> Frame:
+            frame = picker.open(read_only=not target.keep, reduced=reduced)
+            if verify:
+                verify()
+            return frame
+
+        servings(rt, open_page, target)
         return picker.close(confirm=bool(target.keep))
 
 
