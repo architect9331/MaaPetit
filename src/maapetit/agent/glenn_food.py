@@ -8,6 +8,7 @@ from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import partial
+from math import sqrt
 from statistics import median
 from typing import Self
 
@@ -468,7 +469,7 @@ def icon_error(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> float:
     icon = before[a.cy - 16 : a.cy + 16, a.cx - 16 : a.cx + 16]
     area = after[b.cy - 28 : b.cy + 28, b.cx - 28 : b.cx + 28]
     distance = cv2.matchTemplate(area, icon, cv2.TM_SQDIFF)
-    return (float(distance.min()) / icon.size) ** 0.5
+    return sqrt(float(distance.min()) / icon.size)
 
 
 def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:

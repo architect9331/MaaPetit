@@ -964,14 +964,11 @@ def test_selected_badge_can_shift_first_column_without_moving_the_row():
 
 
 def test_grid_matches_an_offset_icon_but_rejects_a_different_one():
-    from types import SimpleNamespace
-
-    import numpy as np
-
     from maapetit.agent.glenn_food import icon_error
+    from maapetit.agent.glenn_sell_vision import GridSlot
 
     rng = np.random.default_rng(42)
     frame = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
-    slot = SimpleNamespace(cx=48, cy=48)
+    slot = GridSlot(0, 0, 48, 48, 1.0, False, False, False, (0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
     assert icon_error(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot) < 1
     assert icon_error(frame, slot, np.flipud(frame), slot) > 30
