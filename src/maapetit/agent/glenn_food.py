@@ -307,6 +307,7 @@ def scan_prices(
             if keep:
                 # Edits are provisional until every price matches in order.
                 match_checks(rt, [(c, i not in keep) for i, c in enumerate(cells, offset)], frame)
+            del frame  # The worker owns the price crops.
             if remaining <= 14:
                 if dismiss:
                     dismiss()
@@ -505,8 +506,7 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
 def grid(
     rt: ShopView, cursor: ScanCursor | None = None, targets: Container[int] | None = None
 ) -> Iterator[tuple[int, GridSlot, GridSlot | None]]:
-    frame = rt.capture()
-    rows = grid_rows(frame)
+    rows = grid_rows(rt.capture())
     bottom = False
     skip = index = 0
     for _ in range(30):
@@ -535,6 +535,7 @@ def grid(
         if same_grid(before, frame):
             return
         rows = new
+        del before, frame  # The suspended generator only needs slot coordinates.
     raise Unreadable("背包滚动次数超限")
 
 
@@ -681,15 +682,13 @@ class ScanCursor:
 
 def scan_servings(rt: ShopView, slot: GridSlot, count: int, total: int, cursor: ScanCursor) -> list[int]:
     with Picker(rt, slot, count) as picker:
-        frame = picker.open(read_only=True)
-
         def dismiss() -> None:
             closed = picker.close(confirm=False)
             if cursor.upcoming:
                 wait_for_hover(rt, closed, cursor.upcoming)
                 cursor.released = closed
 
-        return scan_prices(rt, frame, count, total, cursor.worker, dismiss)
+        return scan_prices(rt, picker.open(read_only=True), count, total, cursor.worker, dismiss)
 
 
 def select_servings(
@@ -1017,6 +1016,7 @@ def inspect(
             if not selected(after, slot) and refused(after):
                 return None
         raise Unreadable("无法确认选中状态")
+    del before  # No further refusal checks after a confirmed selection.
     if isinstance(operation, Selection):
         retain = False
         try:
@@ -1033,6 +1033,7 @@ def inspect(
     else:
         operation.previous = slot
         details = opening_details(rt, operation.worker, frame, slot, names)
+    del frame
     if details is None:
         return None
     name, stamina, count, total = details
