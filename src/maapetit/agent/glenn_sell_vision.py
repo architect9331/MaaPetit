@@ -84,6 +84,7 @@ UNDONATED_BADGE_KEYWORDS = ("未捐赠", "未捐贈", "undonated", "not donated"
 _PANEL_BEIGE_BGR = np.array([207.0, 224.0, 232.0], dtype=np.float32)
 _WARN_TEMPLATE_REL_PATH = Path("resource/image/glenn_sell_undonated_warn.png")
 _WARN_TEMPLATE_THRESHOLD = 0.72
+_MAX_INVENTORY_COUNT = 9_999
 _INT_RE = re.compile(r"\d+")
 _CM_OR_PRICE_RE = re.compile(r"(?:cm|mm|kg|合计|合計|详情|詳情)", re.IGNORECASE)
 
@@ -533,6 +534,7 @@ def read_number(
     *,
     roi: tuple[int, int, int, int] | None = None,
     min_score: float = 0.25,
+    max_value: int | None = None,
 ) -> tuple[int | None, float]:
     """Run MaaFramework `OCR` with `only_rec=True` and return `(parsed_int, best_score)`."""
     # The agent transmits the entire image to Maa even for only_rec with an ROI.
@@ -544,7 +546,7 @@ def read_number(
     for text, score in candidates:
         if score < min_score:
             continue
-        parsed = parse_positive_int_from_texts((text,))
+        parsed = parse_positive_int_from_texts((text,), max_value=max_value)
         if parsed is not None and score >= best_score:
             best_val = parsed
             best_score = score
@@ -569,27 +571,29 @@ def _any_keyword(texts: Iterable[str], keywords: Iterable[str]) -> bool:
     return any(kw.casefold() in joined for kw in keywords)
 
 
-def parse_positive_int_from_texts(texts: Iterable[str]) -> int | None:
-    """Extract a clean positive integer from OCR texts (ignoring units like `cm` or prices)."""
+def parse_positive_int_from_texts(texts: Iterable[str], *, max_value: int | None = None) -> int | None:
+    """Prefer standalone numbers over embedded digits, even for a single-pass OCR iterator."""
+    fallback = None
     for raw in texts:
         text = str(raw or "").strip()
         if not text or _CM_OR_PRICE_RE.search(text):
             continue
         cleaned = re.sub(r"^[x×*]+", "", text).strip()
-        if cleaned.isdigit():
-            val = int(cleaned)
-            if 1 <= val <= 9999:
-                return val
-    for raw in texts:
-        text = str(raw or "").strip()
-        if not text or _CM_OR_PRICE_RE.search(text):
+        match = _INT_RE.search(cleaned)
+        if match is None:
             continue
-        match = _INT_RE.search(text)
-        if match:
-            val = int(match.group(0))
-            if 1 <= val <= 9999:
-                return val
-    return None
+        value = int(match.group())
+        if value == 0 or (max_value is not None and value > max_value):
+            continue
+        if match.group() == cleaned:
+            return value
+        if fallback is None:
+            fallback = value
+    return fallback
+
+
+def _inventory_count(hits: Sequence[OCRHit], *, min_score: float = 0.25) -> int | None:
+    return parse_positive_int_from_texts(_texts_from_hits(hits, min_score=min_score), max_value=_MAX_INVENTORY_COUNT)
 
 
 def is_glenn_sell_screen(runtime: _OcrRuntime, frame: Frame) -> bool:
@@ -629,7 +633,7 @@ def read_tile_stack_count(
     if not slot.has_stack_number_hint and not slot.is_selected:
         return 1
     hits = runtime.ocr(roi=slot.stack_count_roi, frame=frame)
-    val = parse_positive_int_from_texts(_texts_from_hits(hits, min_score=0.50))
+    val = _inventory_count(hits, min_score=0.50)
     if val is not None and val >= 2:
         return val
     return None
@@ -656,8 +660,8 @@ def read_selected_quantity(
         context = getattr(runtime, "context", None)
         if isinstance(context, Tasker) or callable(getattr(context, "run_recognition", None)):
             preprocessed = _render_qty_bubble_for_only_rec(frame, bubble_box)
-            val_pre, score_pre = read_number(context, preprocessed)
-            val_raw, score_raw = read_number(context, frame, roi=inner_roi)
+            val_pre, score_pre = read_number(context, preprocessed, max_value=_MAX_INVENTORY_COUNT)
+            val_raw, score_raw = read_number(context, frame, roi=inner_roi, max_value=_MAX_INVENTORY_COUNT)
             if val_pre is not None and val_raw is not None:
                 return val_pre if (val_pre == val_raw or score_pre >= score_raw) else val_raw
             if val_pre is not None:
@@ -672,17 +676,17 @@ def read_selected_quantity(
         if safe_bottom - safe_top >= 12:
             safe_roi = _clamp_roi(frame, (ax, safe_top, bw, safe_bottom - safe_top))
             hits = runtime.ocr(roi=safe_roi, frame=frame)
-            val = parse_positive_int_from_texts(_texts_from_hits(hits, min_score=0.25))
+            val = _inventory_count(hits)
             if val is not None:
                 return val
 
     hits = runtime.ocr(roi=BUBBLE_SLIDER_QTY_ROI, frame=frame)
-    val = parse_positive_int_from_texts(_texts_from_hits(hits, min_score=0.25))
+    val = _inventory_count(hits)
     if val is not None:
         return val
     if slot is not None:
         badge_hits = runtime.ocr(roi=slot.selected_badge_roi, frame=frame)
-        return parse_positive_int_from_texts(_texts_from_hits(badge_hits, min_score=0.25))
+        return _inventory_count(badge_hits)
     return None
 
 

@@ -972,3 +972,14 @@ def test_grid_matches_an_offset_icon_but_rejects_a_different_one():
     slot = GridSlot(0, 0, 48, 48, 1.0, False, False, False, (0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
     assert icon_error(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot) < 1
     assert icon_error(frame, slot, np.flipud(frame), slot) > 30
+
+
+def test_price_and_inventory_apply_different_bounds_to_the_same_ocr_candidates():
+    from maapetit.agent import glenn_sell_vision as vision
+
+    with patch.object(vision, "recognize_line", return_value=[("10400", 0.99), ("52", 0.95)]):
+        frame = np.zeros((28, 72, 3), np.uint8)
+        assert vision.read_number(Mock(), frame) == (10400, 0.99)
+        assert vision.read_number(Mock(), frame, max_value=9999) == (52, 0.95)
+    assert vision.parse_positive_int_from_texts(iter(["slot 9", "×10000"])) == 10000
+    assert vision.parse_positive_int_from_texts(iter(["12cm", "slot 10400"])) == 10400
