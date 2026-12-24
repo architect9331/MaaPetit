@@ -385,6 +385,7 @@ def filter_food(rt: ShopView) -> None:
         require(task_time.monotonic() < deadline and menu_open(frame), "未找到食物筛选")
         frame = rt.capture()
     require(safe_click(rt, 948, food.box[1] + food.box[3] // 2, post_delay=0), "筛选失败")
+    del frame  # The filter image is not needed while scrolling the inventory.
     require_frame(rt, lambda img: not menu_open(img), "筛选未关闭")
     rt.panel = "shop"
     # Choosing the active filter again preserves the previous scroll offset.
