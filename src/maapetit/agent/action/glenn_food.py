@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import BrokenExecutor, Future
+from concurrent.futures import BrokenExecutor
 from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -34,7 +34,11 @@ from maapetit.agent.image_ocr import OCRWorker, ocr_worker
 from maapetit.agent.img_types import Frame
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts, uncovered_frame
+from maapetit.agent.stats_accounts import (
+    UID_OCR_MIN_SCORE,
+    extract_uid_from_texts,
+    uncovered_frame,
+)
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 

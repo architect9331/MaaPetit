@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-from collections.abc import Generator
-from datetime import datetime
 import hmac
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
-
 
 CLIENT_EVENT_PREFIX = "__MAAPETIT_EVENT_V1__"
 HARVEST_SESSION_EVENT_PREFIX = "__MAAPETIT_HARVEST_SESSION_V1__"
