@@ -378,9 +378,11 @@ def slot_visual_signature(frame: Frame, slot: GridSlot) -> F32Array:
     return cv2.resize(gray, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def _locate_yellow_qty_bubble_box(frame: Frame) -> tuple[int, int, int, int] | None:
+def _locate_yellow_qty_bubble_box(
+    frame: Frame, search: tuple[int, int, int, int] = BUBBLE_SLIDER_QTY_SEARCH_ROI,
+) -> tuple[int, int, int, int] | None:
     """Locate the exact `(x, y, w, h)` bounding box of the yellow circular quantity badge."""
-    rx, ry, rw, rh = _clamp_roi(frame, BUBBLE_SLIDER_QTY_SEARCH_ROI)
+    rx, ry, rw, rh = _clamp_roi(frame, search)
     patch = frame[ry : ry + rh, rx : rx + rw]
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     ymask = (
@@ -407,8 +409,10 @@ def _locate_yellow_qty_bubble_roi(frame: Frame) -> tuple[int, int, int, int] | N
     return _locate_yellow_qty_bubble_box(frame)
 
 
-def quantity_digits(frame: Frame) -> Frame | None:
-    box = _locate_yellow_qty_bubble_box(frame)
+def quantity_digits(
+    frame: Frame, search: tuple[int, int, int, int] = BUBBLE_SLIDER_QTY_SEARCH_ROI,
+) -> Frame | None:
+    box = _locate_yellow_qty_bubble_box(frame, search)
     if not box:
         return None
     x, y, w, h = box
@@ -651,7 +655,22 @@ def read_selected_quantity(
     to bypass PP-OCR DBNet's single-digit `1` miss. Gracefully falls back to standard
     `runtime.ocr()` when `context` is unavailable (e.g., offline tests).
     """
-    bubble_box = _locate_yellow_qty_bubble_box(frame)
+    value = read_slider(runtime, frame, BUBBLE_SLIDER_QTY_SEARCH_ROI)
+    if value is None and slot is not None:
+        return _inventory_count(runtime.ocr(roi=slot.selected_badge_roi, frame=frame))
+    return value
+
+
+def read_badge(runtime: _OcrRuntime, badge: Frame) -> int | None:
+    h, w = badge.shape[:2]
+    return _inventory_count(runtime.ocr(roi=(0, 0, w, h), frame=badge)) if w and h else None
+
+
+def read_slider(runtime: _OcrRuntime, frame: Frame, search: tuple[int, int, int, int]) -> int | None:
+    x, y, w, h = search
+    inset_top = BUBBLE_SLIDER_QTY_ROI[1] - BUBBLE_SLIDER_QTY_SEARCH_ROI[1]
+    fallback = (x, y + inset_top, w, h - inset_top)
+    bubble_box = _locate_yellow_qty_bubble_box(frame, search)
     if bubble_box is not None:
         ax, ay, bw, bh = bubble_box
         inset = 3 if bw > 10 and bh > 10 else 0
@@ -671,7 +690,7 @@ def read_selected_quantity(
 
         # Fallback for runtimes without `context` (or if `only_rec` returned nothing):
         # clamp top edge >= 424 so the unit coin price row above can never bleed in.
-        safe_top = max(BUBBLE_SLIDER_QTY_ROI[1], ay)
+        safe_top = max(fallback[1], ay)
         safe_bottom = min(frame.shape[0], ay + bh)
         if safe_bottom - safe_top >= 12:
             safe_roi = _clamp_roi(frame, (ax, safe_top, bw, safe_bottom - safe_top))
@@ -680,14 +699,8 @@ def read_selected_quantity(
             if val is not None:
                 return val
 
-    hits = runtime.ocr(roi=BUBBLE_SLIDER_QTY_ROI, frame=frame)
-    val = _inventory_count(hits)
-    if val is not None:
-        return val
-    if slot is not None:
-        badge_hits = runtime.ocr(roi=slot.selected_badge_roi, frame=frame)
-        return _inventory_count(badge_hits)
-    return None
+    hits = runtime.ocr(roi=fallback, frame=frame)
+    return _inventory_count(hits)
 
 
 def inspect_detail_bubble(

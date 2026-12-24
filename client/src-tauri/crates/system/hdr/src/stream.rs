@@ -77,7 +77,7 @@ impl FrameServer {
     }
 
     pub fn start(status: Arc<DisplayState>, frame_pool: bool) -> io::Result<Self> {
-        let name = format!("Local\\MaaPetitFrames-v3-{:032x}", GUID::new()?.to_u128());
+        let name = format!("Local\\MaaPetitFrames-v4-{:032x}", GUID::new()?.to_u128());
         let stop = Arc::new(own(unsafe { CreateEventW(None, true, false, None)? }));
         let shutdown = stop.clone();
         let snapshot = Arc::new(own(unsafe { CreateEventW(None, false, false, None)? }));
@@ -202,11 +202,10 @@ impl Drop for FrameServer {
     }
 }
 
-// Little-endian <IIIIqqQQ>: source/target, after, reply, mapping id, slot.
+// Little-endian <IIIIqqQ>: source/target, after, reply, mapping id.
 // Only reply is host-written:
 // positive QPC timestamp (100 ns), zero for a quiet window, negative on failure.
-const HEADER: usize = 48;
-const SLOTS: usize = 4;
+const HEADER: usize = 40;
 struct View(MEMORY_MAPPED_VIEW_ADDRESS);
 impl View {
     fn map(file: &OwnedHandle, bytes: usize) -> io::Result<Self> {
@@ -269,7 +268,7 @@ impl SharedImage {
         let id = u64::from_le_bytes(data[32..40].try_into().unwrap());
         let images = HSTRING::from(format!("{name}-{id:016x}"));
         let pixels = own(unsafe { OpenFileMappingW(FILE_MAP_WRITE.0, false, &images)? });
-        let view = View::map(&pixels, SLOTS * bytes)?;
+        let view = View::map(&pixels, bytes)?;
         Ok(Self {
             #[cfg(feature = "profile-frames")]
             recording: super::recording::Recording::start(id, size.target),
@@ -281,24 +280,12 @@ impl SharedImage {
     }
     fn respond(&mut self, read: impl FnOnce(StreamSize, i64, &mut [u8]) -> Reply) {
         let words = self.header.0.Value.cast::<i64>();
-        // SAFETY: the header contains six aligned 64-bit words. Read each
-        // request field once and validate the index before pointer arithmetic.
-        let (after, slot) = unsafe { (words.add(2).read_volatile(), words.add(5).read_volatile()) };
-        if !(0..SLOTS as i64).contains(&slot) {
-            unsafe { words.add(3).write_volatile(-1) };
-            return;
-        }
-        // SAFETY: the host mapped SLOTS complete images. The client gives
-        // exclusive use of this slot until the reply event.
-        let pixels = unsafe {
-            let data = self
-                .view
-                .0
-                .Value
-                .cast::<u8>()
-                .add(slot as usize * self.bytes);
-            std::slice::from_raw_parts_mut(data, self.bytes)
-        };
+        // SAFETY: the aligned header is mapped for the subscription lifetime.
+        // Only the watermark can change after the dimensions are validated.
+        let after = unsafe { words.add(2).read_volatile() };
+        // The request transfers exclusive write access until we signal ready.
+        let pixels =
+            unsafe { std::slice::from_raw_parts_mut(self.view.0.Value.cast::<u8>(), self.bytes) };
         let stamp = match read(self.size, after, pixels) {
             Reply::Frame(t) if t > after => {
                 #[cfg(feature = "profile-frames")]
@@ -310,7 +297,7 @@ impl SharedImage {
             Reply::Quiet => 0,
             _ => -1,
         };
-        // SAFETY: the view starts on a page boundary and the final word is aligned.
+        // SAFETY: the view starts on a page boundary and the reply word is aligned.
         unsafe {
             words.add(3).write_volatile(stamp);
         }
@@ -332,9 +319,16 @@ mod tests {
             GUID::new()?.to_u128()
         ));
         let file = own(unsafe {
-            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 50, &name)?
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                HEADER as u32,
+                &name,
+            )?
         });
-        let view = View::map(&file, 50)?;
+        let view = View::map(&file, HEADER)?;
         // SAFETY: this test owns the mapping. The host runs synchronously.
         let words = view.0.Value.cast::<i64>();
         unsafe {
@@ -344,9 +338,9 @@ mod tests {
         }
         let images = HSTRING::from(format!("{name}-0000000000000000"));
         let data = own(unsafe {
-            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 72, &images)?
+            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 18, &images)?
         });
-        let pixels = View::map(&data, 72)?;
+        let pixels = View::map(&data, 18)?;
         let mut image = SharedImage::open(&name)?;
         for (reply, expected) in [
             (Reply::Frame(8), 8),
@@ -385,11 +379,6 @@ mod tests {
         unsafe {
             assert_eq!(words.add(3).read(), 43);
             assert_eq!(pixels.0.Value.cast::<[u8; 18]>().read(), [9; 18]);
-        }
-        for slot in [-1, SLOTS as i64, i64::MAX] {
-            unsafe { words.add(5).write(slot) };
-            image.respond(|_, _, _| panic!("invalid slot was mapped"));
-            assert_eq!(unsafe { words.add(3).read() }, -1);
         }
         for target in [0, 8193 | 1 << 32, 1024 | 1024 << 32] {
             unsafe { words.add(1).write(target) };

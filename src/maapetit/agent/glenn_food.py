@@ -15,10 +15,10 @@ from typing import Self
 import cv2
 import numpy as np
 
-from maapetit.agent.frame_stream import WorkerFrame
 from maapetit.agent.glenn_food_view import ShopView, centered, detail, inventory
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
+    BUBBLE_SLIDER_QTY_SEARCH_ROI,
     GridSlot,
     badge_digits,
     compute_grid_fingerprint,
@@ -26,12 +26,13 @@ from maapetit.agent.glenn_sell_vision import (
     grid_frames_similar,
     is_glenn_sell_screen,
     quantity_digits,
+    read_badge,
     read_number,
-    read_selected_quantity,
+    read_slider,
     recognize_line,
 )
 from maapetit.agent.image_ocr import ImageOCR, worker_ocr
-from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent.img_types import F32Array, Frame, MaskBool
 from maapetit.agent.task_control import task_time
 
 
@@ -396,8 +397,9 @@ def filter_food(rt: ShopView) -> None:
     # Choosing the active filter again preserves the previous scroll offset.
     before = rt.capture()
     for _ in range(20):
-        frame, at_top = scroll_grid(rt, before, 10)
-        if at_top or same_grid(before, frame):
+        initial = compute_grid_fingerprint(inventory(before))
+        frame, at_top = scroll_grid(rt, initial, 10)
+        if at_top or same_grid(initial, frame):
             require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
             return
         before = frame
@@ -415,8 +417,8 @@ def grid_rows(frame: Frame) -> list[list[GridSlot]]:
     ]
 
 
-def same_grid(before: Frame, after: Frame) -> bool:
-    return grid_frames_similar(compute_grid_fingerprint(inventory(before)), compute_grid_fingerprint(inventory(after)))
+def same_grid(before: F32Array, after: Frame) -> bool:
+    return grid_frames_similar(before, compute_grid_fingerprint(inventory(after)))
 
 
 def blank_edge(frame: Frame, ticks: int) -> bool:
@@ -428,10 +430,9 @@ def blank_edge(frame: Frame, ticks: int) -> bool:
     return bool(green.min() > 190 and np.ptp(green) < 5)
 
 
-def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
+def scroll_grid(rt: ShopView, initial: F32Array, ticks: int) -> tuple[Frame, bool]:
     # At either end Unity overscrolls and springs back. An unchanged first
     # capture means nothing until we have actually seen the list move.
-    initial = compute_grid_fingerprint(inventory(before))
     for _ in range(2):
         wheel(rt, 1035, 350, ticks)
         frame = rt.capture()
@@ -467,17 +468,32 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
         require(not moving, "背包滚动未稳定")
         # A short list that fits entirely in the viewport may not bounce.
         rows = grid_rows(frame)
-        if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(before, frame):
+        if rows and rows[-1][0].cy < frame.shape[0] - 180 and same_grid(initial, frame):
             return frame, True
         del frame
     raise Unreadable("未能确认背包滚动")
 
 
-def match_icon(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> tuple[float, int]:
+@dataclass
+class GridSnapshot:
+    fingerprint: F32Array
+    icons: dict[tuple[int, int], Frame]
+
+    @classmethod
+    def capture(cls, frame: Frame, rows: list[list[GridSlot]]) -> Self:
+        grid = inventory(frame)
+        icons = {
+            (slot.cx, slot.cy): grid[slot.cy - 16 : slot.cy + 16, slot.cx - 16 : slot.cx + 16].copy()
+            for row in rows for slot in row
+        }
+        return cls(compute_grid_fingerprint(grid), icons)
+
+
+def match_icon(before: GridSnapshot, a: GridSlot, after: Frame, b: GridSlot) -> tuple[float, int]:
     # The inventory follows a curve. Align the icon locally inside its own
     # tile so a raised quantity badge cannot shift the comparison crop.
-    before, after = inventory(before), inventory(after)
-    icon = before[a.cy - 16 : a.cy + 16, a.cx - 16 : a.cx + 16]
+    after = inventory(after)
+    icon = before.icons[a.cx, a.cy]
     area = after[b.cy - 28 : b.cy + 28, b.cx - 28 : b.cx + 28]
     distance = cv2.matchTemplate(area, icon, cv2.TM_SQDIFF)
     error, _, (_, y), _ = cv2.minMaxLoc(distance)
@@ -487,9 +503,9 @@ def match_icon(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> tuple[f
     return sqrt(error / icon.size), a.cy - b.cy - offset
 
 
-def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
+def overlap(before: GridSnapshot, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
     require(rows and new, "无法确认背包内容")
-    if same_grid(before, after):
+    if same_grid(before.fingerprint, after):
         require([len(row) for row in rows] == [len(row) for row in new], "背包格子识别不一致")
         return len(rows)
     # Five ticks move at most 356 px. The template search reaches 12 px
@@ -548,17 +564,18 @@ def grid(
             return
         if cursor and carry:
             cursor.released = None
-            wait_for_hover(rt, before, carry)
+            before = wait_for_hover(rt, before, carry)
             require(selected(before, carry), "翻页前勾选状态已变化")
         if targets is not None and rt.picker_closed:
             # At a page boundary there is no upcoming target to hover.
             # Wait for the grid to accept pointer input before scrolling it.
             # Checked icons may not enlarge on hover.
             witness = next((s for row in rows for s in row if not selected(before, s)), rows[0][0])
-            wait_for_hover(rt, before, witness)
-        frame, bottom = scroll_grid(rt, before, -5)
+            before = wait_for_hover(rt, before, witness)
+        snapshot = GridSnapshot.capture(before, rows)
+        frame, bottom = scroll_grid(rt, snapshot.fingerprint, -5)
         new = grid_rows(frame)
-        skip = overlap(before, frame, rows, new)
+        skip = overlap(snapshot, frame, rows, new)
         if cursor and carry:
             # Remap by the verified row correspondence, not by the wheel delta.
             moved = next(
@@ -568,26 +585,51 @@ def grid(
             if moved is None or not selected(frame, moved):
                 raise Unreadable("翻页后未找到原勾选物品，请检查待售列表")
             cursor.previous = moved
-        if same_grid(before, frame):
+        if same_grid(snapshot.fingerprint, frame):
             if carry and cursor:
                 cursor.clear(rt)
                 require_frame(rt, lambda img: empty_selection(rt, img), "请检查残留勾选")
             return
         rows = new
-        del before, frame  # The suspended generator only needs slot coordinates.
+        del before, frame, snapshot  # The suspended generator only needs slot coordinates.
     raise Unreadable("背包滚动次数超限")
+
+
+def label_crop(frame: Frame) -> Frame:
+    return detail(frame)[187:327, 550:880].copy()
+
+
+# Price and slider move together within this panel. The tile is anchored
+# independently at the top right, even when the game is taller than 16:9.
+_x, _y, _w, _h = BUBBLE_SLIDER_QTY_SEARCH_ROI
+_SLIDER = (_x - 600, _y - 389, _w, _h)
+
+
+@dataclass(frozen=True)
+class Stack:
+    panel: Frame
+    badge: Frame
+
+    @classmethod
+    def capture(cls, frame: Frame, slot: GridSlot) -> Self:
+        x, y, w, h = slot.selected_badge_roi
+        return cls(detail(frame)[389:472, 600:866].copy(), inventory(frame)[y : y + h, x : x + w].copy())
+
+    def quantity(self, rt: ImageOCR) -> int | None:
+        count = read_slider(rt, self.panel, _SLIDER)
+        return count if count is not None else read_badge(rt, self.badge)
 
 
 def amount_badges(frame: Frame) -> Iterator[tuple[int, int, int, int]]:
     # Price badge moves with the slider when selecting part of a stack.
     gold = cv2.inRange(
-        cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
+        cv2.cvtColor(frame[:55, :265], cv2.COLOR_BGR2HSV),
         np.array([15, 110, 150], dtype=np.uint8),
         np.array([32, 255, 255], dtype=np.uint8),
     )
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(gold)[2]:
         if w >= 44 and 22 <= h <= 39:
-            yield int(x) + 625, int(y) + 389, int(w) - 24, int(h)
+            yield int(x) + 25, int(y), int(w) - 24, int(h)
 
 
 def amount(rt: ImageOCR, frame: Frame) -> int:
@@ -602,7 +644,7 @@ def amount(rt: ImageOCR, frame: Frame) -> int:
 
 def badge_pair(frame: Frame) -> list[Frame] | None:
     # Both badges have the same font and contrast. Keep the native scale.
-    quantity = quantity_digits(frame)
+    quantity = quantity_digits(frame, _SLIDER)
     badges = list(amount_badges(frame))
     if quantity is None or len(badges) != 1:
         return None
@@ -620,14 +662,14 @@ def badge_pair(frame: Frame) -> list[Frame] | None:
     return patches
 
 
-def stack_numbers(rt: ImageOCR, frame: Frame, slot: GridSlot) -> tuple[int | None, int]:
-    if patches := badge_pair(frame):
+def stack_numbers(rt: ImageOCR, stack: Stack) -> tuple[int | None, int]:
+    if patches := badge_pair(stack.panel):
         dot = np.full((28, 10, 3), 255, np.uint8)
         cv2.putText(dot, ".", (1, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 2, cv2.LINE_AA)
         numbers = read_numbers(rt, patches, dot)
         if numbers and numbers[0] <= 99:
             return numbers[0], numbers[1]
-    return read_selected_quantity(rt, frame, slot), amount(rt, frame)
+    return stack.quantity(rt), amount(rt, stack.panel)
 
 
 @dataclass(frozen=True)
@@ -726,8 +768,7 @@ def scan_servings(rt: ShopView, slot: GridSlot, count: int, total: int, cursor: 
         def dismiss() -> None:
             closed = picker.close(confirm=False)
             if cursor.upcoming:
-                wait_for_hover(rt, closed, cursor.upcoming)
-                cursor.released = closed
+                cursor.released = wait_for_hover(rt, closed, cursor.upcoming)
 
         return scan_prices(rt, picker.open(read_only=True), count, total, cursor.worker, dismiss)
 
@@ -818,13 +859,13 @@ class Picker:
 
 
 def title_line(frame: Frame) -> Frame | None:
-    if not np.any(frame[207:216, 610:850, 2] < 150):
-        return frame[211:243, 578:877].copy()
+    if not np.any(frame[20:29, 60:300, 2] < 150):
+        return frame[24:56, 28:327].copy()
     # Wrapped titles use two smaller lines. Join both in reading order; a
     # fragment by itself could identify a different, shorter recipe.
     lines = []
-    for y in (207, 222):
-        band = frame[y : y + 15, 588:875]
+    for y in (20, 35):
+        band = frame[y : y + 15, 38:325]
         ink = np.flatnonzero((band[:, :, 2] < 150).any(axis=0))
         if not len(ink) or ink[0] < 4 or ink[-1] + 5 > band.shape[1]:
             return None
@@ -841,7 +882,7 @@ def read_label(
     rt: ImageOCR, frame: Frame, names: dict[str, str]
 ) -> tuple[str, int] | None:
     def detect_title(source: Frame) -> str:
-        hits = rt.ocr(frame=source[187:247, 570:880].copy(), roi=(0, 0, 310, 60))
+        hits = rt.ocr(frame=source[:60, 20:330].copy(), roi=(0, 0, 310, 60))
         return normalize("".join(hit.text for hit in hits))
 
     detected = None
@@ -851,7 +892,7 @@ def read_label(
             try:
                 # The shorter Chinese “增加 … 力气” line needs less padding.
                 # Use the displayed title, since the client and game locales can differ.
-                strength = frame[282:311, 646:818] if key.isascii() else frame[284:309, 663:801]
+                strength = frame[95:124, 96:268] if key.isascii() else frame[97:122, 113:251]
                 return name, read_stamina(confident_line(rt, strength.copy()))
             except Unreadable:
                 pass
@@ -863,7 +904,7 @@ def read_label(
                 return None
 
     hits = sorted(
-        rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
+        rt.ocr(frame=frame[:140, :322].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
     )
     label = "".join(h.text for h in hits if h.box[1] < 57)
     name = names.get(normalize(label))
@@ -878,55 +919,61 @@ def read_label(
     return name, stamina
 
 
-def _read_details(source: WorkerFrame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
-    frame = detail(source.image)
+def read_dish(frame: Frame, slot: GridSlot, names: dict[str, str]) -> Callable[[], tuple[str, int, int, int] | None]:
+    """Freeze only the pixels the OCR worker needs before the next capture."""
+    return partial(_read_details, label_crop(frame), Stack.capture(frame, slot), names)
+
+
+def _read_details(frame: Frame, stack: Stack, names: dict[str, str]) -> tuple[str, int, int, int] | None:
     rt = worker_ocr()
     label = read_label(rt, frame, names)
     if label is None:
         return None
     name, stamina = label
-    count, total = stack_numbers(rt, frame, slot)
+    count, total = stack_numbers(rt, stack)
     if not count or count > 99 or not stamina:
         raise Unreadable(f"{name} 数量或体力异常")
     return name, stamina, count, total
 
 
-def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> Frame | None:
+def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> Frame:
     if rt.picker_closed:
         # The dialog disappears before inventory buttons accept input. The next
         # icon starts enlarging as soon as the grid receives hover events.
         rt.picker_closed = False
         x, y = slot.cx, slot.cy
-        icon = inventory(before)[y - 25 : y + 25, x - 25 : x + 25]
+        icon = inventory(before)[y - 25 : y + 25, x - 25 : x + 25].copy()
         require(rt.move(x, y), "定位背包格子失败")
-        return wait_frame(
+        hovered = wait_frame(
             rt, lambda img: cv2.absdiff(icon, inventory(img)[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3
         )
-    return None
+        return hovered if hovered is not None else rt.capture()
+    return before
 
 
 def market_refusal(rt: ShopView, frame: Frame) -> bool:
     """The shop explicitly refused a crop bought by Today's Greenmarket."""
-    toast = centered(frame)[111:236, 370:910].copy()
+    return refusal_text(rt, centered(frame)[111:236, 370:910].copy())
+
+
+def refusal_text(rt: ShopView, toast: Frame) -> bool:
     text = normalize("".join(h.text for h in rt.ocr(frame=toast, roi=(0, 0, 540, 125)) if h.score >= 0.9))
     return ("todaysgreenmarket" in text and "cannotbesold" in text) or (
         "今日菜市" in text and any(word in text for word in ("无法", "不能", "不可", "暂不收购"))
     )
 
 
-def _slider_reduced(source: WorkerFrame, slot: GridSlot, original: int) -> bool:
-    frame = source.image
-    count = read_selected_quantity(worker_ocr(), detail(frame), slot)
+def _slider_reduced(stack: Stack, original: int) -> bool:
+    count = stack.quantity(worker_ocr())
     return count is not None and 1 <= count <= min(7, original - 1)
 
 
-def _matches_selection(source: WorkerFrame, slot: GridSlot, count: int, total: int) -> bool:
-    frame = source.image
-    if not selected(frame, slot):
+def _matches_selection(stack: Stack | None, count: int, total: int) -> bool:
+    if stack is None:
         return False
     rt = worker_ocr()
     try:
-        return stack_numbers(rt, detail(frame), slot) == (count, total)
+        return stack_numbers(rt, stack) == (count, total)
     except Unreadable:
         return False
 
@@ -948,7 +995,7 @@ def opening_details(
     def read(img: Frame) -> tuple[str, int, int, int] | None:
         if details_visible(img) and selected(img, slot):
             try:
-                return worker.submit(_read_details, WorkerFrame(img), slot, names).result()
+                return worker.submit(read_dish(img, slot, names)).result()
             except Unreadable:
                 pass
         return None
@@ -956,14 +1003,14 @@ def opening_details(
     if details := read(frame):
         return details
     fresh = require_frame(rt, lambda img: details_visible(img) and selected(img, slot), "未显示料理详情")
-    return worker.submit(_read_details, WorkerFrame(fresh), slot, names).result()
+    return worker.submit(read_dish(fresh, slot, names)).result()
 
 
 def open_slot(rt: ShopView, slot: GridSlot, cursor: ScanCursor | None) -> tuple[Frame | None, bool, bool]:
     before = cursor.before_click(rt) if cursor else rt.before_selection(slot)
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
-    wait_for_hover(rt, before, slot)
+    before = wait_for_hover(rt, before, slot)
     frame = click_slot(rt, slot, before, cursor)
     return frame, buff, perfect
 
@@ -984,7 +1031,7 @@ def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selec
         # until the original panel has been recognized and matched.
         adjust_visible = details_visible(frame) and detail(frame)[531, 812, 1] < 110
         if count > 1 and len(keep) < count and not reduced and adjust_visible:
-            with pending_read(target.worker, partial(_read_details, WorkerFrame(frame), slot, names)) as details:
+            with pending_read(target.worker, read_dish(frame, slot, names)) as details:
                 del frame
 
                 def verify() -> None:
@@ -1002,18 +1049,21 @@ def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selec
                 # by stack and resolution. Verify every checkbox in the picker.
                 require(safe_click(rt, 653, 480, post_delay=0), "调整数量失败")
                 require_frame(
-                    rt, lambda img: target.worker.submit(_slider_reduced, WorkerFrame(img), slot, count).result(), "未能缩减勾选数量"
+                    rt, lambda img: target.worker.submit(_slider_reduced, Stack.capture(img, slot), count).result(), "未能缩减勾选数量"
                 )
             closed = select_servings(rt, slot, target, reduced=reduced)
 
         wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
-        matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
+        def checked_stack(img: Frame) -> Stack | None:
+            return Stack.capture(img, slot) if selected(img, slot) else None
 
-        with pending_read(target.worker, partial(matches, WorkerFrame(closed))) as verified:
+        matches = partial(_matches_selection, count=len(wanted), total=sum(wanted))
+
+        with pending_read(target.worker, partial(matches, checked_stack(closed))) as verified:
             hovered = wait_for_hover(rt, closed, target.upcoming) if target.upcoming else None
             if not verified.result():
                 hovered = require_frame(
-                    rt, lambda img: target.worker.submit(matches, WorkerFrame(img)).result(),
+                    rt, lambda img: target.worker.submit(matches, checked_stack(img)).result(),
                     f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
                 )
         if target.upcoming and hovered is not None:
@@ -1034,12 +1084,13 @@ def click_slot(rt: ShopView, slot: GridSlot, before: Frame, cursor: ScanCursor |
     cleared = background is None or cv2.absdiff(centered(before)[band], background).mean() < 10
     reference = centered(before)[band].copy() if cleared else background
     assert reference is not None
+    old_toast = centered(before)[111:236, 370:910].copy() if cursor and background is None else None
     attempted = False
 
     def refused(img: Frame) -> bool:
         if not cursor or not cleared or not market_refusal(rt, img):
             return False
-        if background is None and market_refusal(rt, before):
+        if old_toast is not None and refusal_text(rt, old_toast):
             return False
         cursor.toast_background = reference
         return True
@@ -1093,7 +1144,7 @@ def inspect(
     if frame is None:
         return None
     if operation.previous:
-        details = operation.focus(rt, slot, partial(_read_details, WorkerFrame(frame), slot, names))
+        details = operation.focus(rt, slot, read_dish(frame, slot, names))
     else:
         operation.previous = slot
         details = opening_details(rt, operation.worker, frame, slot, names)

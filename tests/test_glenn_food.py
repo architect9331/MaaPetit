@@ -174,7 +174,7 @@ def test_stationary_inventory_with_duplicate_boundary_icons_is_not_a_new_page():
 
     import numpy as np
 
-    from maapetit.agent.glenn_food import overlap
+    from maapetit.agent.glenn_food import GridSnapshot, overlap
 
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     rows = []
@@ -183,9 +183,9 @@ def test_stationary_inventory_with_duplicate_boundary_icons_is_not_a_new_page():
         for slot in slots:
             frame[slot.cy - 18 : slot.cy + 18, slot.cx - 18 : slot.cx + 18] = 40 * (row % 5)
         rows.append(slots)
-    assert overlap(frame, frame, rows, rows) == 6
+    assert overlap(GridSnapshot.capture(frame, rows), frame, rows, rows) == 6
     with pytest.raises(Unreadable):
-        overlap(frame, frame, rows, [*rows[:-1], rows[-1][:-1]])
+        overlap(GridSnapshot.capture(frame, rows), frame, rows, [*rows[:-1], rows[-1][:-1]])
 
 
 def test_short_final_row_requires_an_edge_probe():
@@ -196,11 +196,12 @@ def test_short_final_row_requires_an_edge_probe():
     rows = [[Mock() for _ in range(4)], [Mock()]]
     with (
         patch.object(food, "grid_rows", return_value=rows),
+        patch.object(food.GridSnapshot, "capture"),
         patch.object(food, "scroll_grid", return_value=(frame, False)) as scroll,
         patch.object(food, "same_grid", return_value=True),
     ):
         assert len(list(food.grid(rt))) == 5
-        scroll.assert_called_once_with(rt, frame, -5)
+        scroll.assert_called_once_with(rt, food.GridSnapshot.capture.return_value.fingerprint, -5)
     with patch.object(food, "grid_rows", return_value=[]), pytest.raises(Unreadable):
         list(food.grid(rt))
 
@@ -213,6 +214,7 @@ def test_observed_bottom_bounce_still_scans_and_clears_the_final_page():
     last = [[Mock() for _ in range(4)], [Mock()]]
     with (
         patch.object(food, "grid_rows", side_effect=[first, last]),
+        patch.object(food.GridSnapshot, "capture"),
         patch.object(food, "scroll_grid", return_value=(Mock(), True)) as scroll,
         patch.object(food, "same_grid", return_value=False),
         patch.object(food, "require_frame", return_value=Mock()),
@@ -234,6 +236,7 @@ def test_scrolling_relocates_only_the_verified_selected_tile(still_selected):
     fresh = Mock()
     with (
         patch.object(food, "grid_rows", side_effect=[[first], [retained, [fresh]]]),
+        patch.object(food.GridSnapshot, "capture"),
         patch.object(food, "scroll_grid", return_value=(Mock(), True)),
         patch.object(food, "same_grid", return_value=False),
         patch.object(food, "overlap", return_value=1),
@@ -571,7 +574,7 @@ def test_single_line_label_uses_known_title_and_strength(title, energy):
     frame = np.full((720, 1280, 3), 220, np.uint8)
     view = Mock()
     with patch.object(food, "recognize_line", side_effect=[[(title, 0.99)], [(energy, 0.99)]]):
-        assert food.read_label(view, frame, {food.normalize(title): "stew"}) == ("stew", 55)
+        assert food.read_label(view, food.label_crop(frame), {food.normalize(title): "stew"}) == ("stew", 55)
     view.ocr.assert_not_called()
 
 
@@ -588,7 +591,7 @@ def test_split_or_uncertain_label_falls_back_to_full_detail(wrapped):
     ]
     names = {"soup": "short", "mixedsoup": "full"}
     with patch.object(food, "recognize_line", side_effect=[[("Soup", 0.99)], [("Strength +60", 0.8)]]) as line:
-        assert food.read_label(view, frame, names) == ("full", 80)
+        assert food.read_label(view, food.label_crop(frame), names) == ("full", 80)
     assert line.call_count == (0 if wrapped else 2)
 
 
@@ -660,13 +663,13 @@ def test_slow_first_page_does_not_delay_the_next_scroll_or_dismissal():
 
 
 def test_two_line_title_preserves_reading_order_without_divider():
-    from maapetit.agent.glenn_food import title_line
+    from maapetit.agent.glenn_food import label_crop, title_line
 
     frame = np.full((720, 1280, 3), 230, np.uint8)
     frame[211:214, 660:680] = 30
     frame[226:229, 740:750] = 50
     frame[245:249, 620:820] = 10
-    title = title_line(frame)
+    title = title_line(label_crop(frame))
     assert title is not None
     assert list(np.unique(title)) == [30, 50, 230]
     assert np.max(np.where(title == 30)[1]) < np.min(np.where(title == 50)[1])
@@ -813,7 +816,7 @@ def test_speculative_picker_never_changes_checks_if_details_changed(target):
         patch.object(food, "scan_prices") as adjust,
         pytest.raises(Unreadable, match="库存"),
     ):
-        food.preselect(view, Mock(), {}, target([31, 33]))
+        food.preselect(view, Mock(selected_badge_roi=(900, 80, 20, 20)), {}, target([31, 33]))
     close.assert_called_once_with(confirm=False)
     adjust.assert_not_called()
 
@@ -842,10 +845,10 @@ def test_unreliable_badge_pair_falls_back_to_independent_reads(text, score):
     with (
         patch.object(food, "badge_pair", return_value=[crop, crop]),
         patch.object(food, "recognize_line", return_value=[(text, score)]),
-        patch.object(food, "read_selected_quantity", return_value=3),
+        patch.object(food, "read_slider", return_value=3),
         patch.object(food, "amount", return_value=125),
     ):
-        assert food.stack_numbers(Mock(), Mock(), Mock()) == (3, 125)
+        assert food.stack_numbers(Mock(), food.Stack(crop, crop)) == (3, 125)
 
 
 def test_picker_cancels_provisional_checks_when_equal_total_prices_move(target):
@@ -940,6 +943,7 @@ def test_preselection_looks_ahead_only_to_targets_on_this_page():
     last = [Mock()]
     with (
         patch.object(food, "grid_rows", side_effect=[[first], [last]]),
+        patch.object(food.GridSnapshot, "capture"),
         patch.object(food, "scroll_grid", return_value=(Mock(), True)),
         patch.object(food, "same_grid", return_value=False),
         patch.object(food, "overlap", return_value=0),
@@ -960,6 +964,7 @@ def test_preselection_waits_for_an_unchecked_hover_before_scrolling():
         patch.object(food, "grid_rows", return_value=[row]),
         patch.object(food, "selected", side_effect=[True, False]),
         patch.object(food, "wait_for_hover") as hover,
+        patch.object(food.GridSnapshot, "capture"),
         patch.object(food, "scroll_grid") as scroll,
         patch.object(food, "overlap", return_value=1),
         patch.object(food, "same_grid", return_value=True),
@@ -1060,7 +1065,7 @@ def test_selected_badge_can_shift_first_column_without_moving_the_row():
 
     import numpy as np
 
-    from maapetit.agent.glenn_food import overlap
+    from maapetit.agent.glenn_food import GridSnapshot, overlap
 
     def row(*ys):
         return [SimpleNamespace(cx=920 + 68 * col, cy=y) for col, y in enumerate(ys)]
@@ -1069,20 +1074,20 @@ def test_selected_badge_can_shift_first_column_without_moving_the_row():
     after = np.full_like(before, 100)
     rows = [row(433, 442, 443, 440), row(506, 506, 507, 507), row(580, 568, 582, 571)]
     new = [row(91, 92, 94, 94), row(156, 157, 159, 161), row(229, 219, 222, 234)]
-    assert overlap(before, after, rows, new) == 3
+    assert overlap(GridSnapshot.capture(before, rows), after, rows, new) == 3
     # An entire first row may gain badges during preselection.
     rows = [row(431, 432, 433, 434), row(500, 500, 501, 502), row(569, 568, 569, 570)]
     new = [row(87, 90, 91, 92), row(150, 157, 154, 155), row(219, 221, 226, 219)]
-    assert overlap(before, after, rows, new) == 3
+    assert overlap(GridSnapshot.capture(before, rows), after, rows, new) == 3
     after[140:180] = 245
     with pytest.raises(Unreadable):
-        overlap(before, after, rows, new)
+        overlap(GridSnapshot.capture(before, rows), after, rows, new)
 
 
 def test_checked_inventory_uses_icon_motion_when_badges_shift_row_centers():
     from types import SimpleNamespace
 
-    from maapetit.agent.glenn_food import overlap
+    from maapetit.agent.glenn_food import GridSnapshot, overlap
 
     # The same four rows moved 348 px. Raised quantity badges bias the
     # apparent centers in opposite directions across the two screenshots.
@@ -1094,22 +1099,22 @@ def test_checked_inventory_uses_icon_motion_when_badges_shift_row_centers():
 
     rows = [row(y) for y in (435, 506, 575, 644)]
     new = [row(y) for y in (92, 156, 221, 301)]
-    assert overlap(before, after, rows, new) == 4
+    assert overlap(GridSnapshot.capture(before, rows), after, rows, new) == 4
     after[193:249] = np.roll(after[193:249], 15, axis=0)
     with pytest.raises(Unreadable):
-        overlap(before, after, rows, new)
+        overlap(GridSnapshot.capture(before, rows), after, rows, new)
 
 
 def test_grid_matches_an_offset_icon_but_rejects_a_different_one():
-    from maapetit.agent.glenn_food import match_icon
+    from maapetit.agent.glenn_food import GridSnapshot, match_icon
     from maapetit.agent.glenn_sell_vision import GridSlot
 
     rng = np.random.default_rng(42)
     frame = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
     slot = GridSlot(0, 0, 48, 48, 1.0, False, False, False, (0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
-    error, shift = match_icon(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot)
+    error, shift = match_icon(GridSnapshot.capture(frame, [[slot]]), slot, np.roll(frame, (7, -5), (0, 1)), slot)
     assert error < 1 and shift == -7
-    assert match_icon(frame, slot, np.flipud(frame), slot)[0] > 30
+    assert match_icon(GridSnapshot.capture(frame, [[slot]]), slot, np.flipud(frame), slot)[0] > 30
 
 
 def test_price_and_inventory_apply_different_bounds_to_the_same_ocr_candidates():
@@ -1121,3 +1126,22 @@ def test_price_and_inventory_apply_different_bounds_to_the_same_ocr_candidates()
         assert vision.read_number(Mock(), frame, max_value=9999) == (52, 0.95)
     assert vision.parse_positive_int_from_texts(iter(["slot 9", "×10000"])) == 10000
     assert vision.parse_positive_int_from_texts(iter(["12cm", "slot 10400"])) == 10400
+
+
+def test_borrowed_frame_can_be_overwritten_while_ocr_and_scroll_are_pending():
+    from maapetit.agent import glenn_food as food
+
+    frame = np.zeros((800, 1280, 3), np.uint8)
+    slot = Mock(cx=950, cy=120, selected_badge_roi=(920, 85, 30, 20))
+    frame[85:105, 920:950] = 10
+    frame[120, 950] = 20
+    frame[40 + 187, 550] = 30
+    frame[40 + 389, 600] = 40
+    label = food.label_crop(frame)
+    stack = food.Stack.capture(frame, slot)
+    grid = food.GridSnapshot.capture(frame, [[slot]])
+    frame.fill(255)
+    assert np.all(stack.badge == 10)
+    assert np.all(grid.icons[950, 120][16, 16] == 20)
+    assert np.all(label[0, 0] == 30)
+    assert np.all(stack.panel[0, 0] == 40)

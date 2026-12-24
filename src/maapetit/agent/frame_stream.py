@@ -13,10 +13,8 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
-from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING
-from weakref import ReferenceType, ref
 
 import numpy as np
 from maa.define import MaaWin32ScreencapMethodEnum
@@ -29,9 +27,8 @@ if TYPE_CHECKING:
 
 
 _log = logging.getLogger(__name__)
-# stream.rs: source width/height, target width/height, QPC threshold, reply, mapping id, slot.
-_HEADER = struct.Struct("<IIIIqqQQ")
-_SLOTS = 4
+# stream.rs: source width/height, target width/height, QPC threshold, reply, mapping id.
+_HEADER = struct.Struct("<IIIIqqQ")
 _EVENT_MODIFY_STATE = 0x0002
 _ERROR_ALREADY_EXISTS = 183
 
@@ -41,37 +38,12 @@ class StreamStatus(Enum):
     DISCONNECTED = auto()
 
 
-class _ImageMapping(mmap.mmap):
-    name: str
-
-
-@dataclass(frozen=True)
-class WorkerFrame:
-    """Keep a frame leased in a process pool job until its result returns.
-
-    Only use for scoped, read-only jobs. The worker must not retain the
-    array after returning. Ordinary arrays travel by value.
-    """
-
-    image: Frame
-
-    def __reduce__(self):
-        root = self.image.base
-        if isinstance(root, np.ndarray) and isinstance(root.base, memoryview):
-            mapping = root.base.obj
-            if isinstance(mapping, _ImageMapping) and self.image.flags.c_contiguous and self.image.dtype == np.uint8:
-                offset = self.image.ctypes.data - ctypes.addressof(ctypes.c_char.from_buffer(mapping))
-                return _attach_frame, (mapping.name, len(mapping), offset, self.image.shape)
-        return WorkerFrame, (self.image,)
-
-
-def _attach_frame(name: str, length: int, offset: int, shape: tuple[int, ...]) -> WorkerFrame:
-    memory = mmap.mmap(-1, length, tagname=name, access=mmap.ACCESS_READ)
-    return WorkerFrame(np.ndarray(shape, dtype=np.uint8, buffer=memory, offset=offset))
-
-
 class ReadFrame:
-    """One consumer. A returned image remains valid after the next request."""
+    """Single-reader frame stream.
+
+    A borrowed view expires on the next request. Copy the required region
+    before submitting work or keeping pixels across an input.
+    """
 
     def __init__(self, exchange: Callable[[int], int], take: Callable[[], Frame]):
         self._exchange: Callable[[int], int] | None = exchange
@@ -85,7 +57,7 @@ class ReadFrame:
         # WGC SystemRelativeTime uses 100 ns QPC ticks.
         self._after = max(self._after, time.perf_counter_ns() // 100)
 
-    def read_new(self) -> Frame | StreamStatus:
+    def borrow_new(self) -> Frame | StreamStatus:
         if self._exchange is None or self._take is None:
             return StreamStatus.DISCONNECTED
         try:
@@ -101,10 +73,10 @@ class ReadFrame:
         self._after = stamp
         return self._take()
 
-    def __call__(self) -> Frame | None:
+    def borrow(self) -> Frame | None:
         # Runtime.capture requires a snapshot even for a static window.
         # A quiet stream remains subscribed for the next request.
-        result = self.read_new()
+        result = self.borrow_new()
         return None if isinstance(result, StreamStatus) else result
 
 
@@ -164,30 +136,15 @@ def _subscribe(
     memory = stack.enter_context(mmap.mmap(-1, _HEADER.size, tagname=name + "-image"))
     mapping_id = secrets.randbits(64)
     size = width * height * 3
-    # A retained array (including an ROI) owns its mapping through the
-    # frombuffer base. Closing the control channel cannot invalidate it.
+    # A distinct mapping per subscription prevents writes after reconnect.
     image_name = f"{name}-image-{mapping_id:016x}"
-    images = _ImageMapping(-1, size * _SLOTS, tagname=image_name)
-    images.name = image_name
-    _HEADER.pack_into(memory, 0, *source, *target, 0, -2, mapping_id, 0)
-    leases: list[ReferenceType[object] | None] = [None] * (_SLOTS - 1)
-    slot = 0
-
-    def take() -> Frame:
-        pixels = np.frombuffer(images, dtype=np.uint8, count=size, offset=slot * size)
-        if slot == len(leases):
-            # A consumer may retain any number of frames. Keep one scratch
-            # slot for owned copies instead of blocking the capture thread.
-            pixels = pixels.copy()
-        else:
-            leases[slot] = ref(pixels)
-        return pixels.reshape(height, width, 3)
+    mapping = mmap.mmap(-1, size, tagname=image_name)
+    pixels = np.frombuffer(memoryview(mapping).toreadonly(), dtype=np.uint8).reshape(height, width, 3)
+    _HEADER.pack_into(memory, 0, *source, *target, 0, -2, mapping_id)
 
     def exchange(after: int) -> int:
-        nonlocal attached, slot
-        slot = next((i for i, lease in enumerate(leases) if lease is None or lease() is None), len(leases))
+        nonlocal attached
         struct.pack_into("<qq", memory, 16, after, -2)
-        struct.pack_into("<Q", memory, 40, slot)
         if not kernel.SetEvent(request):
             raise ctypes.WinError(ctypes.get_last_error())
         # Bound a dead host, not the time between reads. SetEvent wakes us immediately.
@@ -198,7 +155,7 @@ def _subscribe(
         attached = stamp != -2  # untouched if the host could not map the image
         return stamp
 
-    reader = ReadFrame(exchange, take)
+    reader = ReadFrame(exchange, lambda: pixels)
     stack.callback(reader.close)
     return reader
 
@@ -220,7 +177,7 @@ def frame_stream(
             ):
                 name = info.get("frame_stream")
                 if not isinstance(name, str) or not re.fullmatch(
-                    r"Local\\MaaPetitFrames-v3-[0-9a-f]{32}", name
+                    r"Local\\MaaPetitFrames-v4-[0-9a-f]{32}", name
                 ):
                     raise OSError("controller advertised no compatible frame stream")
                 reader = _subscribe(stack, name, controller.resolution, target)

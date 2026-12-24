@@ -59,9 +59,11 @@ class ShopView:
         return self.runtime.stopped
 
     def capture(self) -> Frame:
+        self.hovered = None
+        borrow = self.reader.borrow if self.reader else None
         if self.controller_viewport is None:
-            return self.arrange(self.runtime.capture(reader=self.reader))
-        frame = self.runtime.capture_natural(self.controller_viewport, self.reader)
+            return self.arrange(self.runtime.capture(reader=borrow))
+        frame = self.runtime.capture_natural(self.controller_viewport, borrow)
         if self.panel == "picker":
             return centered(frame)
         if self.panel == "filter":

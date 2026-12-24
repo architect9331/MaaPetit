@@ -294,6 +294,9 @@ class Runtime:
             session.wait(allow_background=self.allow_background, capture_only=self.capture_during_activation)
         self.frame_viewport = None
         t0 = _wall_time.perf_counter()
+        if reader and session is not None:
+            # The next request may overwrite the previous borrowed image.
+            session.evidence.release_frame()
         frame = reader() if reader else None
         streamed = frame is not None and frame.size > 0
         if frame is None:

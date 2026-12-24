@@ -1,6 +1,5 @@
 import ctypes
 import mmap
-import pickle
 import struct
 import sys
 from ctypes import wintypes
@@ -16,17 +15,17 @@ from maapetit.agent import frame_stream as stream
 from maapetit.agent.frame_stream import ReadFrame, StreamStatus
 
 
-def test_newest_frame_after_input_is_owned(monkeypatch):
+def test_input_advances_watermark(monkeypatch):
     exchange = Mock(side_effect=[7, 19, 22])
     pixels = np.zeros((4, 6, 3), dtype=np.uint8)
     read = ReadFrame(exchange, pixels.copy)
-    first = read()
+    first = read.borrow()
     pixels.fill(42)
     monkeypatch.setattr("time.perf_counter_ns", lambda: 1500)
     read.after_input()
-    assert np.all(read() == 42)
+    assert np.all(read.borrow() == 42)
     assert np.all(first == 0)
-    assert np.all(read() == 42)
+    assert np.all(read.borrow() == 42)
     assert [call.args[0] for call in exchange.call_args_list] == [0, 15, 19]
 
 
@@ -34,9 +33,9 @@ def test_newest_frame_after_input_is_owned(monkeypatch):
 def test_disconnected_stream_stays_closed(tail):
     exchange = Mock(side_effect=[5, tail])
     read = ReadFrame(exchange, np.zeros((1, 1, 3), dtype=np.uint8).copy)
-    assert read() is not None
-    assert read.read_new() is StreamStatus.DISCONNECTED
-    assert read() is None
+    assert read.borrow() is not None
+    assert read.borrow_new() is StreamStatus.DISCONNECTED
+    assert read.borrow() is None
     assert exchange.call_count == 2
 
 
@@ -44,10 +43,10 @@ def test_quiet_window_resumes_without_reusing_pixels_or_losing_watermark():
     exchange = Mock(side_effect=[7, 0, 11])
     pixels = np.zeros((1, 1, 3), dtype=np.uint8)
     read = ReadFrame(exchange, pixels.copy)
-    assert np.all(read() == 0)
-    assert read.read_new() is StreamStatus.QUIET
+    assert np.all(read.borrow() == 0)
+    assert read.borrow_new() is StreamStatus.QUIET
     pixels.fill(42)
-    assert np.all(read() == 42)
+    assert np.all(read.borrow() == 42)
     assert [call.args[0] for call in exchange.call_args_list] == [0, 7, 7]
 
 
@@ -75,7 +74,7 @@ def test_missing_subscription_uses_controller_and_propagates_task_error(monkeypa
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 kernel events")
 def test_event_handoff_exclusive_reader_and_reconnect():
-    name = "Local\\MaaPetitFrames-v3-" + uuid4().hex
+    name = "Local\\MaaPetitFrames-v4-" + uuid4().hex
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateEventW.restype = k.OpenEventW.restype = k.OpenMutexW.restype = (
         wintypes.HANDLE
@@ -91,7 +90,7 @@ def test_event_handoff_exclusive_reader_and_reconnect():
         ready = k.OpenEventW(2, False, name + "-ready")
         owner = k.OpenMutexW(0x100000, False, name + "-owner")
         assert ready and owner
-        with mmap.mmap(-1, 48, tagname=name + "-image") as buf:
+        with mmap.mmap(-1, 40, tagname=name + "-image") as buf:
             for after in range(0, 102, 17):
                 if after:
                     assert k.WaitForSingleObject(request, 3000) == 0
@@ -103,10 +102,9 @@ def test_event_handoff_exclusive_reader_and_reconnect():
                     after,
                     -2,
                 )
-                mapping_id, slot = struct.unpack_from("<QQ", buf, 32)
-                with mmap.mmap(-1, width * 6 * 4, tagname=f"{name}-image-{mapping_id:016x}") as images:
-                    start = slot * width * 6
-                    images[start:start + 3] = bytes([after, 2, 3])
+                mapping_id, = struct.unpack_from("<Q", buf, 32)
+                with mmap.mmap(-1, width * 6, tagname=f"{name}-image-{mapping_id:016x}") as images:
+                    images[:3] = bytes([after, 2, 3])
                 struct.pack_into("<q", buf, 24, after + 17)
                 assert k.SetEvent(ready)
             assert k.WaitForSingleObject(owner, 3000) == 0
@@ -125,30 +123,18 @@ def test_event_handoff_exclusive_reader_and_reconnect():
                     assert duplicate is None
                 worker = Thread(target=serve, args=(width,))
                 worker.start()
+                previous = None
                 for after in range(0, 102, 17):
-                    image = read()
+                    image = read.borrow()
                     assert image.shape == (2, width, 3)
                     assert image[0, 0].tolist() == [after, 2, 3]
-                    retained.append(image[:1, :1])
+                    assert not image.flags.writeable
+                    if after:
+                        assert image is previous
+                    previous = image
+                    retained.append(image[:1, :1].copy())
             worker.join()
-            assert read() is None
+            assert read.borrow() is None
         assert [roi[0, 0, 0] for roi in retained] == list(range(0, 102, 17)) * 2
     finally:
         k.CloseHandle(request)
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Win32 named mapping")
-def test_worker_opens_only_the_leased_roi_without_serializing_pixels():
-    name = "Local\\MaaPetitFrames-test-" + uuid4().hex
-    mapping = stream._ImageMapping(-1, 65536, tagname=name)
-    mapping.name = name
-    pixels = np.frombuffer(mapping, dtype=np.uint8)
-    pixels[8192:16384] = 42
-    roi = pixels[8192:16384].reshape(64, 128)
-    wire = pickle.dumps(stream.WorkerFrame(roi))
-    assert len(wire) < 512
-    attached = pickle.loads(wire).image
-    np.testing.assert_array_equal(roi, attached)
-    assert not attached.flags.writeable
-    ordinary = pickle.loads(pickle.dumps(stream.WorkerFrame(roi.copy())))
-    np.testing.assert_array_equal(ordinary.image, roi)
