@@ -937,3 +937,23 @@ def test_detail_panel_waits_for_left_margin_instead_of_bright_background():
     assert not details_visible(frame)
     frame[:, 574:610] = (207, 224, 232)
     assert details_visible(frame)
+
+
+def test_selected_badge_can_shift_first_column_without_moving_the_row():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from maapetit.agent.glenn_food import overlap
+
+    def row(*ys):
+        return [SimpleNamespace(cx=920 + 68 * col, cy=y) for col, y in enumerate(ys)]
+
+    before = np.full((720, 1280, 3), 90, np.uint8)
+    after = np.full_like(before, 100)
+    rows = [row(433, 442, 443, 440), row(506, 506, 507, 507), row(580, 568, 582, 571)]
+    new = [row(91, 92, 94, 94), row(156, 157, 159, 161), row(229, 219, 222, 234)]
+    assert overlap(before, after, rows, new) == 3
+    after[140:180] = 245
+    with pytest.raises(Unreadable):
+        overlap(before, after, rows, new)

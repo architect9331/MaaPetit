@@ -8,6 +8,7 @@ from concurrent.futures import Executor, Future, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import partial
+from statistics import median
 from typing import Self
 
 import cv2
@@ -469,14 +470,18 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
         return len(rows)
     # Five ticks move the inventory by 350 px, or less at the bottom.
     # Compare physical displacement before comparing repeated item icons.
+    def displacement(left: list[GridSlot], right: list[GridSlot]) -> float:
+        # A selection badge can pull a single detected center upwards.
+        return median(a.cy - b.cy for a, b in zip(left, right))
+
     candidates = []
     for n in range(1, min(len(rows), len(new)) + 1):
-        shift = rows[-n][0].cy - new[0][0].cy
+        shift = displacement(rows[-n], new[0])
         if not 0 < shift <= 356:
             continue
         errors = []
         for left, right in zip(rows[-n:], new[:n]):
-            if len(left) != len(right) or abs(left[0].cy - right[0].cy - shift) > 6:
+            if len(left) != len(right) or abs(displacement(left, right) - shift) > 6:
                 break
             for a, b in zip(left, right):
                 errors.append(
