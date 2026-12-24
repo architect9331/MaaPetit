@@ -540,10 +540,13 @@ def amount_badges(frame: Frame) -> Iterator[tuple[int, int, int, int]]:
 
 
 def amount(rt: ImageOCR, frame: Frame) -> int:
-    for roi in amount_badges(frame):
-        value, _ = read_number(rt.context, frame, roi=roi, min_score=0.8)
-        if value:
-            return value
+    # A stack total can exceed the inventory count parser's 9,999 limit.
+    # Accept only the entire price, never a substring of a longer number.
+    for x, y, w, h in amount_badges(frame):
+        crop = np.ascontiguousarray(frame[y : y + h, x : x + w])
+        for text, score in recognize_line(rt.context, crop):
+            if score >= 0.8 and re.fullmatch(r"[1-9][0-9]*", text.strip()):
+                return int(text)
     raise Unreadable("未读到售价")
 
 

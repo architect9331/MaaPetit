@@ -909,3 +909,19 @@ def test_scan_restarts_only_if_a_required_row_stays_blank_after_scrolling(recove
             with pytest.raises(food.Unreadable, match="第二行"):
                 food.next_picker_page(view, (294, 400), 37, read_only=True)
     assert view.capture.call_count == 2
+
+
+@pytest.mark.parametrize("text,score", [("10400", 0.9999), ("10400", 0.7), ("10400x", 1.0)])
+def test_stack_total_fallback_reads_the_entire_price(text, score):
+    from maapetit.agent import glenn_food as food
+
+    with (
+        patch.object(food, "amount_badges", return_value=[(0, 0, 72, 28)]),
+        patch.object(food, "recognize_line", return_value=[(text, score)]),
+    ):
+        frame = np.zeros((28, 72, 3), np.uint8)
+        if text == "10400" and score >= 0.8:
+            assert food.amount(Mock(), frame) == 10400
+        else:
+            with pytest.raises(food.Unreadable):
+                food.amount(Mock(), frame)
