@@ -771,6 +771,7 @@ def test_speculative_picker_never_changes_checks_if_details_changed(target):
     frame[531, 812] = 60
     view = Mock(panel="shop", stopped=False)
     with (
+        patch.object(food, "open_slot", return_value=(frame, False, False)),
         patch.object(food, "_read_details", return_value=("料理", 70, 2, 65)),
         patch.object(food.Picker, "open", return_value=frame),
         patch.object(food, "picker_open", return_value=True),
@@ -778,7 +779,7 @@ def test_speculative_picker_never_changes_checks_if_details_changed(target):
         patch.object(food, "servings") as adjust,
         pytest.raises(Unreadable, match="库存"),
     ):
-        food.preselect(view, Mock(), frame, {}, target([31, 33]))
+        food.preselect(view, Mock(), {}, target([31, 33]))
     close.assert_called_once_with(confirm=False)
     adjust.assert_not_called()
 

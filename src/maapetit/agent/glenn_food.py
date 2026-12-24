@@ -701,6 +701,7 @@ def select_servings(
         if verify:
             verify()
         servings(rt, frame, target)
+        del frame
         return picker.close(confirm=bool(target.keep))
 
 
@@ -915,49 +916,70 @@ def opening_details(
     return worker.submit(_read_details, WorkerFrame(fresh), slot, names).result()
 
 
-def preselect(
-    rt: ShopView, slot: GridSlot, frame: Frame, names: dict[str, str], target: Selection
-) -> bool:
-    """Return whether to retain the selection. A reserve witness is always released."""
-    dish, keep = target.dish, target.keep
-    count = len(dish.prices)
-    expected = (dish.name, dish.stamina, count, sum(dish.prices))
-    changed = "库存属性或价格已变化"
-    reduced = count - len(keep) + 2 < len(keep)
-    # Only opening the picker is speculative. No slider or check changes
-    # until the original panel has been recognized and matched.
-    adjust_visible = details_visible(frame) and frame[531, 812, 1] < 110
-    if count > 1 and len(keep) < count and not reduced and adjust_visible:
-        with pending_read(target.worker, partial(_read_details, WorkerFrame(frame), slot, names)) as details:
-            def verify() -> None:
-                require(details.result() == expected, changed)
+def open_slot(rt: ShopView, slot: GridSlot, cursor: ScanCursor | None) -> tuple[Frame | None, bool, bool]:
+    before = cursor.before_click(rt) if cursor else rt.capture()
+    require(not selected(before, slot), "发现已勾选物品")
+    buff, perfect = badges(before, slot)
+    wait_for_hover(rt, before, slot)
+    frame = click_slot(rt, slot, before, cursor)
+    return frame, buff, perfect
 
-            closed = select_servings(rt, slot, target, reduced=False, verify=verify)
-    else:
-        require(opening_details(rt, target.worker, frame, slot, names) == expected, changed)
-        if len(keep) == count or count == 1:
-            return len(keep) != count
-        if reduced:
-            # Click the start of the track. Its exact rounded quantity varies
-            # by stack and resolution. Verify every checkbox in the picker.
-            require(safe_click(rt, 653, 480, post_delay=0), "调整数量失败")
-            require_frame(
-                rt, lambda img: target.worker.submit(_slider_reduced, WorkerFrame(img), slot, count).result(), "未能缩减勾选数量"
-            )
-        closed = select_servings(rt, slot, target, reduced=reduced)
 
-    wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
-    matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
+def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selection) -> Dish | None:
+    frame, buff, perfect = open_slot(rt, slot, None)
+    if frame is None:
+        return None
+    retain = False
+    try:
+        dish, keep = target.dish, target.keep
+        count = len(dish.prices)
+        expected = (dish.name, dish.stamina, count, sum(dish.prices))
+        changed = "库存属性或价格已变化"
+        require((buff, perfect) == (dish.buff, dish.perfect), changed)
+        reduced = count - len(keep) + 2 < len(keep)
+        # Only opening the picker is speculative. No slider or check changes
+        # until the original panel has been recognized and matched.
+        adjust_visible = details_visible(frame) and frame[531, 812, 1] < 110
+        if count > 1 and len(keep) < count and not reduced and adjust_visible:
+            with pending_read(target.worker, partial(_read_details, WorkerFrame(frame), slot, names)) as details:
+                del frame
 
-    with pending_read(target.worker, partial(matches, WorkerFrame(closed))) as verified:
-        if target.upcoming:
-            wait_for_hover(rt, closed, target.upcoming)
-        if not verified.result():
-            require_frame(
-                rt, lambda img: target.worker.submit(matches, WorkerFrame(img)).result(),
-                f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
-            )
-    return True
+                def verify() -> None:
+                    require(details.result() == expected, changed)
+
+                closed = select_servings(rt, slot, target, reduced=False, verify=verify)
+        else:
+            require(opening_details(rt, target.worker, frame, slot, names) == expected, changed)
+            del frame
+            if len(keep) == count or count == 1:
+                retain = len(keep) != count
+                return dish
+            if reduced:
+                # Click the start of the track. Its exact rounded quantity varies
+                # by stack and resolution. Verify every checkbox in the picker.
+                require(safe_click(rt, 653, 480, post_delay=0), "调整数量失败")
+                require_frame(
+                    rt, lambda img: target.worker.submit(_slider_reduced, WorkerFrame(img), slot, count).result(), "未能缩减勾选数量"
+                )
+            closed = select_servings(rt, slot, target, reduced=reduced)
+
+        wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
+        matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
+
+        with pending_read(target.worker, partial(matches, WorkerFrame(closed))) as verified:
+            if target.upcoming:
+                wait_for_hover(rt, closed, target.upcoming)
+            if not verified.result():
+                require_frame(
+                    rt, lambda img: target.worker.submit(matches, WorkerFrame(img)).result(),
+                    f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
+                )
+        retain = True
+        return dish
+    finally:
+        if not retain and not rt.stopped and rt.panel == "shop":
+            require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "请检查待售列表")
+            clear_slot(rt, slot)
 
 
 def click_slot(rt: ShopView, slot: GridSlot, before: Frame, cursor: ScanCursor | None) -> Frame | None:
@@ -1021,26 +1043,12 @@ def inspect(
     names: dict[str, str],
     operation: ScanCursor | Selection,
 ) -> Dish | None:
-    cursor = operation if isinstance(operation, ScanCursor) else None
-    before = cursor.before_click(rt) if cursor else rt.capture()
-    require(not selected(before, slot), "发现已勾选物品")
-    buff, perfect = badges(before, slot)
-    wait_for_hover(rt, before, slot)
-    frame = click_slot(rt, slot, before, cursor)
-    del before
+    if isinstance(operation, Selection):
+        return preselect(rt, slot, names, operation)
+
+    frame, buff, perfect = open_slot(rt, slot, operation)
     if frame is None:
         return None
-    if isinstance(operation, Selection):
-        retain = False
-        try:
-            require((buff, perfect) == (operation.dish.buff, operation.dish.perfect), "库存属性或价格已变化")
-            retain = preselect(rt, slot, frame, names, operation)
-            return operation.dish
-        finally:
-            if not retain and not rt.stopped and rt.panel == "shop":
-                require_frame(rt, lambda img: not picker_open(img) and selected(img, slot), "请检查待售列表")
-                clear_slot(rt, slot)
-
     if operation.previous:
         details = operation.focus(rt, slot, partial(_read_details, WorkerFrame(frame), slot, names))
     else:
