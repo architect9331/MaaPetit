@@ -853,11 +853,33 @@ def test_preselection_looks_ahead_only_to_targets_on_this_page():
         patch.object(food, "same_grid", return_value=False),
         patch.object(food, "overlap", return_value=0),
     ):
-        assert list(food.grid(Mock(), targets={0, 3, 4})) == [
+        assert list(food.grid(Mock(picker_closed=False), targets={0, 3, 4})) == [
             (0, first[0], first[3]),
             (3, first[3], None),
             (4, last[0], None),
         ]
+
+
+def test_preselection_waits_for_an_unchecked_hover_before_scrolling():
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(picker_closed=True)
+    row = [Mock(), Mock()]
+    with (
+        patch.object(food, "grid_rows", return_value=[row]),
+        patch.object(food, "selected", side_effect=[True, False]),
+        patch.object(food, "wait_for_hover") as hover,
+        patch.object(food, "scroll_grid") as scroll,
+        patch.object(food, "overlap", return_value=1),
+        patch.object(food, "same_grid", return_value=True),
+    ):
+        def scroll_after_hover(*_):
+            hover.assert_called_once_with(view, view.capture.return_value, row[1])
+            return Mock(), True
+
+        scroll.side_effect = scroll_after_hover
+        list(food.grid(view, targets={0}))
+        scroll.assert_called_once()
 
 
 def test_consecutive_market_refusals_require_a_fresh_toast():

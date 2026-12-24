@@ -534,6 +534,12 @@ def grid(
             before = rt.capture()
         if bottom:
             return
+        if targets is not None and rt.picker_closed:
+            # At a page boundary there is no upcoming target to hover.
+            # Wait for the grid to accept pointer input before scrolling it.
+            # Checked icons may not enlarge on hover.
+            witness = next((s for row in rows for s in row if not selected(before, s)), rows[0][0])
+            wait_for_hover(rt, before, witness)
         frame, bottom = scroll_grid(rt, before, -5)
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
