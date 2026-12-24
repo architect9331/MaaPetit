@@ -954,6 +954,24 @@ def test_selected_badge_can_shift_first_column_without_moving_the_row():
     rows = [row(433, 442, 443, 440), row(506, 506, 507, 507), row(580, 568, 582, 571)]
     new = [row(91, 92, 94, 94), row(156, 157, 159, 161), row(229, 219, 222, 234)]
     assert overlap(before, after, rows, new) == 3
+    # An entire first row may gain badges during preselection.
+    rows = [row(431, 432, 433, 434), row(500, 500, 501, 502), row(569, 568, 569, 570)]
+    new = [row(87, 90, 91, 92), row(150, 157, 154, 155), row(219, 221, 226, 219)]
+    assert overlap(before, after, rows, new) == 3
     after[140:180] = 245
     with pytest.raises(Unreadable):
         overlap(before, after, rows, new)
+
+
+def test_grid_matches_an_offset_icon_but_rejects_a_different_one():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from maapetit.agent.glenn_food import icon_error
+
+    rng = np.random.default_rng(42)
+    frame = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
+    slot = SimpleNamespace(cx=48, cy=48)
+    assert icon_error(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot) < 1
+    assert icon_error(frame, slot, np.flipud(frame), slot) > 30

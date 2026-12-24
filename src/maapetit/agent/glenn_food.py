@@ -27,7 +27,6 @@ from maapetit.agent.glenn_sell_vision import (
     read_number,
     read_selected_quantity,
     recognize_line,
-    slot_visual_signature,
 )
 from maapetit.agent.image_ocr import ImageOCR, worker_ocr
 from maapetit.agent.img_types import Frame, MaskBool
@@ -463,6 +462,15 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
     raise Unreadable("未能确认背包滚动")
 
 
+def icon_error(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> float:
+    # The inventory follows a curve. Align the icon locally inside its own
+    # tile so a raised quantity badge cannot shift the comparison crop.
+    icon = before[a.cy - 16 : a.cy + 16, a.cx - 16 : a.cx + 16]
+    area = after[b.cy - 28 : b.cy + 28, b.cx - 28 : b.cx + 28]
+    distance = cv2.matchTemplate(area, icon, cv2.TM_SQDIFF)
+    return (float(distance.min()) / icon.size) ** 0.5
+
+
 def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
     require(rows and new, "无法确认背包内容")
     if same_grid(before, after):
@@ -476,20 +484,17 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
 
     candidates = []
     for n in range(1, min(len(rows), len(new)) + 1):
-        shift = displacement(rows[-n], new[0])
-        if not 0 < shift <= 356:
+        pairs = list(zip(rows[-n:], new[:n]))
+        if any(len(left) != len(right) for left, right in pairs):
             continue
-        errors = []
-        for left, right in zip(rows[-n:], new[:n]):
-            if len(left) != len(right) or abs(displacement(left, right) - shift) > 6:
-                break
-            for a, b in zip(left, right):
-                errors.append(
-                    float(np.abs(slot_visual_signature(before, a) - slot_visual_signature(after, b)).mean())
-                )
-        else:
-            if np.mean(errors) < 30:
-                candidates.append((float(np.mean(errors)), n))
+        shifts = [displacement(left, right) for left, right in pairs]
+        shift = median(shifts)
+        if not 0 < shift <= 356 or any(abs(delta - shift) > 6 for delta in shifts):
+            continue
+        errors = [icon_error(before, a, after, b) for left, right in pairs for a, b in zip(left, right)]
+        error = float(np.mean(errors))
+        if error < 30:
+            candidates.append((error, n))
     candidates.sort()
     require(candidates, "背包翻页未能对齐")
     require(len(candidates) == 1 or candidates[1][0] - candidates[0][0] > 1, "背包翻页存在多个匹配位置")
