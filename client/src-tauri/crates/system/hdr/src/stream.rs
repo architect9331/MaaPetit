@@ -77,7 +77,7 @@ impl FrameServer {
     }
 
     pub fn start(status: Arc<DisplayState>, frame_pool: bool) -> io::Result<Self> {
-        let name = format!("Local\\MaaPetitFrames-v2-{:032x}", GUID::new()?.to_u128());
+        let name = format!("Local\\MaaPetitFrames-v3-{:032x}", GUID::new()?.to_u128());
         let stop = Arc::new(own(unsafe { CreateEventW(None, true, false, None)? }));
         let shutdown = stop.clone();
         let snapshot = Arc::new(own(unsafe { CreateEventW(None, false, false, None)? }));
@@ -202,9 +202,11 @@ impl Drop for FrameServer {
     }
 }
 
-// Little-endian <IIIIqq>, then packed BGR8. Only the last i64 is host-written:
+// Little-endian <IIIIqqQQ>: source/target, after, reply, mapping id, slot.
+// Only reply is host-written:
 // positive QPC timestamp (100 ns), zero for a quiet window, negative on failure.
-const HEADER: usize = 32;
+const HEADER: usize = 48;
+const SLOTS: usize = 4;
 struct View(MEMORY_MAPPED_VIEW_ADDRESS);
 impl View {
     fn map(file: &OwnedHandle, bytes: usize) -> io::Result<Self> {
@@ -237,6 +239,7 @@ impl Subscription {
 }
 
 struct SharedImage {
+    header: View,
     view: View,
     size: StreamSize,
     bytes: usize,
@@ -259,20 +262,38 @@ impl SharedImage {
             target: (w, h),
         };
         let bytes = (w * h * 3) as usize;
-        let view = View::map(&file, HEADER + bytes)?;
-        Ok(Self { view, size, bytes })
+        // Frames can outlive their subscription in the reader. Never reuse
+        // its image mapping after reconnect, even at the same resolution.
+        let id = u64::from_le_bytes(data[32..40].try_into().unwrap());
+        let images = HSTRING::from(format!("{name}-{id:016x}"));
+        let pixels = own(unsafe { OpenFileMappingW(FILE_MAP_WRITE.0, false, &images)? });
+        let view = View::map(&pixels, SLOTS * bytes)?;
+        Ok(Self {
+            header,
+            view,
+            size,
+            bytes,
+        })
     }
     fn respond(&mut self, read: impl FnOnce(StreamSize, i64, &mut [u8]) -> Reply) {
-        let words = self.view.0.Value.cast::<i64>();
-        // SAFETY: the view covers HEADER + bytes. The consumer relinquishes
-        // the image before signalling a request and waits for our reply.
-        // Neither dimensions nor extent are re-read from the shared header.
-        let (after, pixels) = unsafe {
-            let data = self.view.0.Value.cast::<u8>().add(HEADER);
-            (
-                words.add(2).read_volatile(),
-                std::slice::from_raw_parts_mut(data, self.bytes),
-            )
+        let words = self.header.0.Value.cast::<i64>();
+        // SAFETY: the header contains six aligned 64-bit words. Read each
+        // request field once and validate the index before pointer arithmetic.
+        let (after, slot) = unsafe { (words.add(2).read_volatile(), words.add(5).read_volatile()) };
+        if !(0..SLOTS as i64).contains(&slot) {
+            unsafe { words.add(3).write_volatile(-1) };
+            return;
+        }
+        // SAFETY: the host mapped SLOTS complete images. The client gives
+        // exclusive use of this slot until the reply event.
+        let pixels = unsafe {
+            let data = self
+                .view
+                .0
+                .Value
+                .cast::<u8>()
+                .add(slot as usize * self.bytes);
+            std::slice::from_raw_parts_mut(data, self.bytes)
         };
         let stamp = match read(self.size, after, pixels) {
             Reply::Frame(t) if t > after => t,
@@ -311,6 +332,11 @@ mod tests {
             words.add(1).write(3 | 2 << 32);
             words.add(2).write(7);
         }
+        let images = HSTRING::from(format!("{name}-0000000000000000"));
+        let data = own(unsafe {
+            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 72, &images)?
+        });
+        let pixels = View::map(&data, 72)?;
         let mut image = SharedImage::open(&name)?;
         for (reply, expected) in [
             (Reply::Frame(8), 8),
@@ -331,7 +357,7 @@ mod tests {
             });
             unsafe {
                 assert_eq!(words.add(3).read(), expected);
-                assert_eq!(words.add(4).cast::<[u8; 18]>().read(), [8; 18]);
+                assert_eq!(pixels.0.Value.cast::<[u8; 18]>().read(), [8; 18]);
             }
         }
         // Only the watermark changes after attach. Re-reading dimensions
@@ -348,7 +374,12 @@ mod tests {
         });
         unsafe {
             assert_eq!(words.add(3).read(), 43);
-            assert_eq!(words.add(4).cast::<[u8; 18]>().read(), [9; 18]);
+            assert_eq!(pixels.0.Value.cast::<[u8; 18]>().read(), [9; 18]);
+        }
+        for slot in [-1, SLOTS as i64, i64::MAX] {
+            unsafe { words.add(5).write(slot) };
+            image.respond(|_, _, _| panic!("invalid slot was mapped"));
+            assert_eq!(unsafe { words.add(3).read() }, -1);
         }
         for target in [0, 8193 | 1 << 32, 1024 | 1024 << 32] {
             unsafe { words.add(1).write(target) };

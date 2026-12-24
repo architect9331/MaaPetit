@@ -18,7 +18,7 @@ from maapetit.agent.frame_stream import ReadFrame, StreamStatus
 def test_newest_frame_after_input_is_owned(monkeypatch):
     exchange = Mock(side_effect=[7, 19, 22])
     pixels = np.zeros((4, 6, 3), dtype=np.uint8)
-    read = ReadFrame(exchange, pixels)
+    read = ReadFrame(exchange, pixels.copy)
     first = read()
     pixels.fill(42)
     monkeypatch.setattr("time.perf_counter_ns", lambda: 1500)
@@ -32,7 +32,7 @@ def test_newest_frame_after_input_is_owned(monkeypatch):
 @pytest.mark.parametrize("tail", [OSError("host lost"), -1, 4, 5])
 def test_disconnected_stream_stays_closed(tail):
     exchange = Mock(side_effect=[5, tail])
-    read = ReadFrame(exchange, np.zeros((1, 1, 3), dtype=np.uint8))
+    read = ReadFrame(exchange, np.zeros((1, 1, 3), dtype=np.uint8).copy)
     assert read() is not None
     assert read.read_new() is StreamStatus.DISCONNECTED
     assert read() is None
@@ -42,7 +42,7 @@ def test_disconnected_stream_stays_closed(tail):
 def test_quiet_window_resumes_without_reusing_pixels_or_losing_watermark():
     exchange = Mock(side_effect=[7, 0, 11])
     pixels = np.zeros((1, 1, 3), dtype=np.uint8)
-    read = ReadFrame(exchange, pixels)
+    read = ReadFrame(exchange, pixels.copy)
     assert np.all(read() == 0)
     assert read.read_new() is StreamStatus.QUIET
     pixels.fill(42)
@@ -74,7 +74,7 @@ def test_missing_subscription_uses_controller_and_propagates_task_error(monkeypa
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 kernel events")
 def test_event_handoff_exclusive_reader_and_reconnect():
-    name = "Local\\MaaPetitFrames-v2-" + uuid4().hex
+    name = "Local\\MaaPetitFrames-v3-" + uuid4().hex
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateEventW.restype = k.OpenEventW.restype = k.OpenMutexW.restype = (
         wintypes.HANDLE
@@ -90,8 +90,8 @@ def test_event_handoff_exclusive_reader_and_reconnect():
         ready = k.OpenEventW(2, False, name + "-ready")
         owner = k.OpenMutexW(0x100000, False, name + "-owner")
         assert ready and owner
-        with mmap.mmap(-1, 32 + width * 6, tagname=name + "-image") as buf:
-            for after in (0, 17):
+        with mmap.mmap(-1, 48, tagname=name + "-image") as buf:
+            for after in range(0, 102, 17):
                 if after:
                     assert k.WaitForSingleObject(request, 3000) == 0
                 assert struct.unpack_from("<IIIIqq", buf) == (
@@ -102,7 +102,10 @@ def test_event_handoff_exclusive_reader_and_reconnect():
                     after,
                     -2,
                 )
-                buf[32:35] = bytes([1, 2, 3])
+                mapping_id, slot = struct.unpack_from("<QQ", buf, 32)
+                with mmap.mmap(-1, width * 6 * 4, tagname=f"{name}-image-{mapping_id:016x}") as images:
+                    start = slot * width * 6
+                    images[start:start + 3] = bytes([after, 2, 3])
                 struct.pack_into("<q", buf, 24, after + 17)
                 assert k.SetEvent(ready)
             assert k.WaitForSingleObject(owner, 3000) == 0
@@ -112,6 +115,7 @@ def test_event_handoff_exclusive_reader_and_reconnect():
         k.CloseHandle(ready)
 
     try:
+        retained = []
         for width in (3, 1024):
             ctypes.set_last_error(183)
             with stream.frame_stream(controller(name), (width, 2)) as read:
@@ -120,11 +124,13 @@ def test_event_handoff_exclusive_reader_and_reconnect():
                     assert duplicate is None
                 worker = Thread(target=serve, args=(width,))
                 worker.start()
-                for _ in range(2):
+                for after in range(0, 102, 17):
                     image = read()
                     assert image.shape == (2, width, 3)
-                    assert image[0, 0].tolist() == [1, 2, 3]
+                    assert image[0, 0].tolist() == [after, 2, 3]
+                    retained.append(image[:1, :1])
             worker.join()
             assert read() is None
+        assert [roi[0, 0, 0] for roi in retained] == list(range(0, 102, 17)) * 2
     finally:
         k.CloseHandle(request)
