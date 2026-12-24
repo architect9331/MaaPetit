@@ -137,6 +137,10 @@ export async function runWorkbenchTask({
     const outcome = await waitForTaskResult(ids[0], { signal });
     cleanup = 'collect';
     check();
+    if (outcome === 'cancelled') {
+      onError?.('', true);
+      return;
+    }
     if (outcome !== 'succeeded') throw new Error((await failureDetail?.()) || `${label}未完成，请查看日志。`);
     // The task has finished sending input. Restore the workbench concurrently
     // with loading the result and collecting the stopped agent.
