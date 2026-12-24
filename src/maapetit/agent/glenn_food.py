@@ -15,6 +15,7 @@ from typing import Self
 import cv2
 import numpy as np
 
+from maapetit.agent.frame_stream import WorkerFrame
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_goods import safe_click
 from maapetit.agent.glenn_sell_vision import (
@@ -307,8 +308,8 @@ def scan_prices(
             if keep:
                 # Edits are provisional until every price matches in order.
                 match_checks(rt, [(c, i not in keep) for i, c in enumerate(cells, offset)], frame)
-            del frame  # The worker owns the price crops.
             if remaining <= 14:
+                del frame  # The worker owns the price crops.
                 if dismiss:
                     dismiss()
                 break
@@ -834,7 +835,8 @@ def read_label(
     return name, stamina
 
 
-def _read_details(frame: Frame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
+def _read_details(source: WorkerFrame, slot: GridSlot, names: dict[str, str]) -> tuple[str, int, int, int] | None:
+    frame = source.image
     rt = worker_ocr()
     label = read_label(rt, frame, names)
     if label is None:
@@ -867,12 +869,14 @@ def market_refusal(rt: ShopView, frame: Frame) -> bool:
     )
 
 
-def _slider_reduced(frame: Frame, slot: GridSlot, original: int) -> bool:
+def _slider_reduced(source: WorkerFrame, slot: GridSlot, original: int) -> bool:
+    frame = source.image
     count = read_selected_quantity(worker_ocr(), frame, slot)
     return count is not None and 1 <= count <= min(7, original - 1)
 
 
-def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> bool:
+def _matches_selection(source: WorkerFrame, slot: GridSlot, count: int, total: int) -> bool:
+    frame = source.image
     if not selected(frame, slot):
         return False
     rt = worker_ocr()
@@ -899,7 +903,7 @@ def opening_details(
     def read(img: Frame) -> tuple[str, int, int, int] | None:
         if details_visible(img) and selected(img, slot):
             try:
-                return worker.submit(_read_details, img, slot, names).result()
+                return worker.submit(_read_details, WorkerFrame(img), slot, names).result()
             except Unreadable:
                 pass
         return None
@@ -907,7 +911,7 @@ def opening_details(
     if details := read(frame):
         return details
     fresh = require_frame(rt, lambda img: details_visible(img) and selected(img, slot), "未显示料理详情")
-    return worker.submit(_read_details, fresh, slot, names).result()
+    return worker.submit(_read_details, WorkerFrame(fresh), slot, names).result()
 
 
 def preselect(
@@ -923,7 +927,7 @@ def preselect(
     # until the original panel has been recognized and matched.
     adjust_visible = details_visible(frame) and frame[531, 812, 1] < 110
     if count > 1 and len(keep) < count and not reduced and adjust_visible:
-        with pending_read(target.worker, partial(_read_details, frame, slot, names)) as details:
+        with pending_read(target.worker, partial(_read_details, WorkerFrame(frame), slot, names)) as details:
             def verify() -> None:
                 require(details.result() == expected, changed)
 
@@ -937,36 +941,25 @@ def preselect(
             # by stack and resolution. Verify every checkbox in the picker.
             require(safe_click(rt, 653, 480, post_delay=0), "调整数量失败")
             require_frame(
-                rt, lambda img: target.worker.submit(_slider_reduced, img, slot, count).result(), "未能缩减勾选数量"
+                rt, lambda img: target.worker.submit(_slider_reduced, WorkerFrame(img), slot, count).result(), "未能缩减勾选数量"
             )
         closed = select_servings(rt, slot, target, reduced=reduced)
 
     wanted = [p for i, p in enumerate(dish.prices) if i not in keep]
     matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
 
-    with pending_read(target.worker, partial(matches, closed)) as verified:
+    with pending_read(target.worker, partial(matches, WorkerFrame(closed))) as verified:
         if target.upcoming:
             wait_for_hover(rt, closed, target.upcoming)
         if not verified.result():
             require_frame(
-                rt, lambda img: target.worker.submit(matches, img).result(),
+                rt, lambda img: target.worker.submit(matches, WorkerFrame(img)).result(),
                 f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
             )
     return True
 
 
-def inspect(
-    rt: ShopView,
-    index: int,
-    slot: GridSlot,
-    names: dict[str, str],
-    operation: ScanCursor | Selection,
-) -> Dish | None:
-    cursor = operation if isinstance(operation, ScanCursor) else None
-    before = cursor.before_click(rt) if cursor else rt.capture()
-    require(not selected(before, slot), "发现已勾选物品")
-    buff, perfect = badges(before, slot)
-    wait_for_hover(rt, before, slot)
+def click_slot(rt: ShopView, slot: GridSlot, before: Frame, cursor: ScanCursor | None) -> Frame | None:
     # A rejected crop never acquires a badge. A new toast changes the
     # central text band. Only a positive OCR match may skip the slot.
     center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
@@ -1011,15 +1004,31 @@ def inspect(
         if frame is not None:
             if not selected(frame, slot):
                 return None
-            break
-    else:
-        if cursor:
-            after = rt.capture()
-            # A lingering toast from the previous tile is not a response.
-            if not selected(after, slot) and refused(after):
-                return None
-        raise Unreadable("无法确认选中状态")
-    del before  # No further refusal checks after a confirmed selection.
+            return frame
+    if cursor:
+        after = rt.capture()
+        # A lingering toast from the previous tile is not a response.
+        if not selected(after, slot) and refused(after):
+            return None
+    raise Unreadable("无法确认选中状态")
+
+
+def inspect(
+    rt: ShopView,
+    index: int,
+    slot: GridSlot,
+    names: dict[str, str],
+    operation: ScanCursor | Selection,
+) -> Dish | None:
+    cursor = operation if isinstance(operation, ScanCursor) else None
+    before = cursor.before_click(rt) if cursor else rt.capture()
+    require(not selected(before, slot), "发现已勾选物品")
+    buff, perfect = badges(before, slot)
+    wait_for_hover(rt, before, slot)
+    frame = click_slot(rt, slot, before, cursor)
+    del before
+    if frame is None:
+        return None
     if isinstance(operation, Selection):
         retain = False
         try:
@@ -1032,7 +1041,7 @@ def inspect(
                 clear_slot(rt, slot)
 
     if operation.previous:
-        details = operation.focus(rt, slot, partial(_read_details, frame, slot, names))
+        details = operation.focus(rt, slot, partial(_read_details, WorkerFrame(frame), slot, names))
     else:
         operation.previous = slot
         details = opening_details(rt, operation.worker, frame, slot, names)

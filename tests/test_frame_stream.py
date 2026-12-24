@@ -1,5 +1,6 @@
 import ctypes
 import mmap
+import pickle
 import struct
 import sys
 from ctypes import wintypes
@@ -134,3 +135,20 @@ def test_event_handoff_exclusive_reader_and_reconnect():
         assert [roi[0, 0, 0] for roi in retained] == list(range(0, 102, 17)) * 2
     finally:
         k.CloseHandle(request)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 named mapping")
+def test_worker_opens_only_the_leased_roi_without_serializing_pixels():
+    name = "Local\\MaaPetitFrames-test-" + uuid4().hex
+    mapping = stream._ImageMapping(-1, 65536, tagname=name)
+    mapping.name = name
+    pixels = np.frombuffer(mapping, dtype=np.uint8)
+    pixels[8192:16384] = 42
+    roi = pixels[8192:16384].reshape(64, 128)
+    wire = pickle.dumps(stream.WorkerFrame(roi))
+    assert len(wire) < 512
+    attached = pickle.loads(wire).image
+    np.testing.assert_array_equal(roi, attached)
+    assert not attached.flags.writeable
+    ordinary = pickle.loads(pickle.dumps(stream.WorkerFrame(roi.copy())))
+    np.testing.assert_array_equal(ordinary.image, roi)

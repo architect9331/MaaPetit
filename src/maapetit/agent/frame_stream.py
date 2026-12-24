@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
+from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 from weakref import ReferenceType, ref
@@ -38,6 +39,35 @@ _ERROR_ALREADY_EXISTS = 183
 class StreamStatus(Enum):
     QUIET = auto()
     DISCONNECTED = auto()
+
+
+class _ImageMapping(mmap.mmap):
+    name: str
+
+
+@dataclass(frozen=True)
+class WorkerFrame:
+    """Keep a frame leased in a process pool job until its result returns.
+
+    Only use for scoped, read-only jobs. The worker must not retain the
+    array after returning. Ordinary arrays travel by value.
+    """
+
+    image: Frame
+
+    def __reduce__(self):
+        root = self.image.base
+        if isinstance(root, np.ndarray) and isinstance(root.base, memoryview):
+            mapping = root.base.obj
+            if isinstance(mapping, _ImageMapping) and self.image.flags.c_contiguous and self.image.dtype == np.uint8:
+                offset = self.image.ctypes.data - ctypes.addressof(ctypes.c_char.from_buffer(mapping))
+                return _attach_frame, (mapping.name, len(mapping), offset, self.image.shape)
+        return WorkerFrame, (self.image,)
+
+
+def _attach_frame(name: str, length: int, offset: int, shape: tuple[int, ...]) -> WorkerFrame:
+    memory = mmap.mmap(-1, length, tagname=name, access=mmap.ACCESS_READ)
+    return WorkerFrame(np.ndarray(shape, dtype=np.uint8, buffer=memory, offset=offset))
 
 
 class ReadFrame:
@@ -136,7 +166,9 @@ def _subscribe(
     size = width * height * 3
     # A retained array (including an ROI) owns its mapping through the
     # frombuffer base. Closing the control channel cannot invalidate it.
-    images = mmap.mmap(-1, size * _SLOTS, tagname=f"{name}-image-{mapping_id:016x}")
+    image_name = f"{name}-image-{mapping_id:016x}"
+    images = _ImageMapping(-1, size * _SLOTS, tagname=image_name)
+    images.name = image_name
     _HEADER.pack_into(memory, 0, *source, *target, 0, -2, mapping_id, 0)
     leases: list[ReferenceType[object] | None] = [None] * (_SLOTS - 1)
     slot = 0
