@@ -100,7 +100,7 @@ See [Quick Start & Install](docs/en-us/manual/quick-start.md) and [Connection, D
 
 Browse the online docs at [maapetit.com/en/docs/](https://maapetit.com/en/docs/) or read the Markdown guides in [`docs/en-us/`](docs/en-us/README.md):
 
-[Quick Start](docs/en-us/manual/quick-start.md) · [Connection & HDR](docs/en-us/manual/connection.md) · [Task Queue](docs/en-us/manual/features/README.md) · [Daily Claims & Navigation](docs/en-us/manual/features/daily.md) · [Auto-Fishing](docs/en-us/manual/features/fishing.md) · [Safe Auto-Cooking](docs/en-us/manual/features/cooking.md) · [Resident Assist](docs/en-us/manual/features/resident-assist.md) · [Planning Workbenches](docs/en-us/manual/features/workbenches.md) · [Settings & Updates](docs/en-us/manual/settings.md) · [AI Assistant & MCP](docs/en-us/manual/ai-assistant.md) · [FAQ](docs/en-us/manual/faq.md)
+[Quick Start](docs/en-us/manual/quick-start.md) · [Connection & HDR](docs/en-us/manual/connection.md) · [Task Queue](docs/en-us/manual/features/README.md) · [Daily Claims & Navigation](docs/en-us/manual/features/daily.md) · [Auto-Fishing](docs/en-us/manual/features/fishing.md) · [Safe Auto-Cooking](docs/en-us/manual/features/cooking.md) · [Repeat Rhythm Challenge](docs/en-us/manual/features/rhythm-challenge.md) · [Resident Assist](docs/en-us/manual/features/resident-assist.md) · [Planning Workbenches](docs/en-us/manual/features/workbenches.md) · [Settings & Updates](docs/en-us/manual/settings.md) · [AI Assistant & MCP](docs/en-us/manual/ai-assistant.md) · [FAQ](docs/en-us/manual/faq.md)
 
 ## Contributing
 

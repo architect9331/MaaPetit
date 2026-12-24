@@ -122,6 +122,15 @@
               }
             },
             {
+              "slug": "manual/features/rhythm-challenge",
+              "file": "manual/features/rhythm-challenge.md",
+              "title": { "zh-cn": "循环节奏挑战", "en-us": "Repeat Rhythm Challenge" },
+              "description": {
+                "zh-cn": "在星空街市报名，设置场数和提前开始间隔，查看结算与续报进度。",
+                "en-us": "Sign up at the Galactic Bazaar, set a round count and early start interval, and track results."
+              }
+            },
+            {
               "slug": "manual/features/resident-assist",
               "file": "manual/features/resident-assist.md",
               "title": { "zh-cn": "常驻辅助（12 项）", "en-us": "Resident Assist (12 Items)" },
