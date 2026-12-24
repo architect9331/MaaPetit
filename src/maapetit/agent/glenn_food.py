@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Container, Generator, Iterator
 from concurrent.futures import Executor, Future, wait
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from math import sqrt
@@ -741,7 +741,7 @@ class ScanCursor:
     # stack only after the new one has focus. A scroll must remap the previous tile before it can be released.
     previous: GridSlot | None = None
     upcoming: GridSlot | None = None
-    # A verified release or hover supplies the next untouched slot on this page.
+    # Latest shop frame. Only reuse it for another click after focus verifies release.
     released: Frame | None = None
     toast_background: Frame | None = None
 
@@ -749,14 +749,25 @@ class ScanCursor:
         frame, self.released = self.released, None
         return frame if frame is not None else rt.capture()
 
-    def focus[T](self, rt: ShopView, slot: GridSlot, read: Callable[[], T]) -> T:
+    @contextmanager
+    def focus[T](self, rt: ShopView, slot: GridSlot, read: Callable[[], T]) -> Generator[T]:
         previous, self.previous = self.previous, slot
         assert previous is not None
-
         with pending_read(self.worker, read) as details:
+            del read  # Release OCR crops when the worker finishes, even with the picker open.
             require(safe_click(rt, *previous.cancel_btn_xy, post_delay=0), "取消勾选失败")
-            self.released = verify_released(rt, previous)
-            return details.result()
+            try:
+                # Separate clicks by a new game frame. If a picker is needed,
+                # Unity can finish releasing the old tile while it opens.
+                self.released = rt.capture()
+                yield details.result()
+            finally:
+                if (
+                    not rt.stopped
+                    and rt.panel == "shop"
+                    and (self.released is None or selected(self.released, previous))
+                ):
+                    self.released = verify_released(rt, previous)
 
     def clear(self, rt: ShopView) -> None:
         self.released = None
@@ -771,8 +782,7 @@ def scan_servings(rt: ShopView, slot: GridSlot, count: int, total: int, cursor: 
     with Picker(rt, slot, count) as picker:
         def dismiss() -> None:
             closed = picker.close(confirm=False)
-            if cursor.upcoming:
-                cursor.released = wait_for_hover(rt, closed, cursor.upcoming)
+            cursor.released = wait_for_hover(rt, closed, cursor.upcoming) if cursor.upcoming else closed
 
         return scan_prices(rt, picker.open(read_only=True), count, total, cursor.worker, dismiss)
 
@@ -1148,16 +1158,17 @@ def inspect(
     if frame is None:
         return None
     if operation.previous:
-        details = operation.focus(rt, slot, read_dish(frame, slot, names))
+        reading = operation.focus(rt, slot, read_dish(frame, slot, names))
     else:
         operation.previous = slot
-        details = opening_details(rt, operation.worker, frame, slot, names)
+        reading = nullcontext(opening_details(rt, operation.worker, frame, slot, names))
     del frame
-    if details is None:
-        return None
-    name, stamina, count, total = details
-    prices = [total]
-    if count > 1:
-        operation.released = None
-        prices = scan_servings(rt, slot, count, total, operation)
-    return Dish(index, name, stamina, buff, perfect, prices)
+    with reading as details:
+        if details is None:
+            return None
+        name, stamina, count, total = details
+        prices = [total]
+        if count > 1:
+            operation.released = None
+            prices = scan_servings(rt, slot, count, total, operation)
+        return Dish(index, name, stamina, buff, perfect, prices)

@@ -355,14 +355,14 @@ def test_stopped_scan_does_not_retry_or_publish_a_partial_scan(tmp_path):
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_detail_read_overlaps_release_but_never_outlives_it(fail):
+def test_detail_read_overlaps_release_and_checks_latest_frame_even_on_failure(fail):
     from maapetit.agent.glenn_food import ScanCursor
 
     reading, releasing = Event(), Event()
     main = get_ident()
     previous = Mock(cancel_btn_xy=(965, 180))
     current = Mock()
-    view = Mock()
+    view = Mock(panel="shop", stopped=False)
     verified = Mock()
 
     def read():
@@ -373,25 +373,68 @@ def test_detail_read_overlaps_release_but_never_outlives_it(fail):
             raise Unreadable("bad OCR")
         return "dish"
 
-    def verify(rt, slot):
+    def capture():
         assert get_ident() == main
-        assert slot is previous
         assert reading.wait(2)
         releasing.set()
         return verified
 
+    view.capture.side_effect = capture
     with (
         ThreadPoolExecutor(max_workers=1) as worker,
-        patch("maapetit.agent.glenn_food.verify_released", side_effect=verify),
+        patch("maapetit.agent.glenn_food.selected", return_value=True) as badge,
+        patch("maapetit.agent.glenn_food.verify_released", return_value=verified) as verify,
     ):
         cursor = ScanCursor(worker, previous)
         if fail:
-            with pytest.raises(Unreadable, match="bad OCR"):
-                cursor.focus(view, current, read)
+            with pytest.raises(Unreadable, match="bad OCR"), cursor.focus(view, current, read):
+                pytest.fail("failed OCR cannot open a picker")
         else:
-            assert cursor.focus(view, current, read) == "dish"
+            with cursor.focus(view, current, read) as dish:
+                assert dish == "dish"
+                verify.assert_not_called()
             assert cursor.before_click(view) is verified
+        badge.assert_called_once_with(verified, previous)
+        verify.assert_called_once_with(view, previous)
         assert cursor.previous is current
+    view.click.assert_called_once_with(965, 180, post_delay=0)
+
+
+def test_read_only_picker_proves_release_before_advancing_to_next_slot():
+    from maapetit.agent.glenn_food import ScanCursor
+
+    previous, current = Mock(cancel_btn_xy=(965, 180)), Mock()
+    view = Mock(panel="shop", stopped=False)
+    hovered = Mock()
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch("maapetit.agent.glenn_food.selected", return_value=False) as badge,
+        patch("maapetit.agent.glenn_food.verify_released") as verify,
+    ):
+        cursor = ScanCursor(worker, previous)
+        with cursor.focus(view, current, lambda: "dish"):
+            badge.assert_not_called()
+            cursor.released = hovered
+        badge.assert_called_once_with(hovered, previous)
+        verify.assert_not_called()
+        assert cursor.before_click(view) is hovered
+
+
+@pytest.mark.parametrize("stopped,panel", [(True, "shop"), (False, "picker")])
+def test_interrupted_picker_does_not_retry_cancel(stopped, panel):
+    from maapetit.agent.glenn_food import ScanCursor
+
+    view = Mock(panel="shop", stopped=False)
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        patch("maapetit.agent.glenn_food.verify_released") as verify,
+    ):
+        cursor = ScanCursor(worker, Mock(cancel_btn_xy=(965, 180)))
+        with pytest.raises(Unreadable, match="interrupted"), cursor.focus(view, Mock(), lambda: "dish"):
+            cursor.released = None
+            view.stopped, view.panel = stopped, panel
+            raise Unreadable("interrupted")
+        verify.assert_not_called()
     view.click.assert_called_once_with(965, 180, post_delay=0)
 
 
