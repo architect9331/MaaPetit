@@ -211,6 +211,11 @@ fn pixel_format(raw: bool) -> DirectXPixelFormat {
         DirectXPixelFormat::R16G16B16A16Float
     }
 }
+enum Output<'a> {
+    Snapshot(&'a mut Vec<u8>),
+    Stream((u32, u32), &'a mut [u8]),
+}
+
 impl WgcCapturer {
     pub fn is_sdr(&self) -> bool {
         self.raw
@@ -391,7 +396,8 @@ impl WgcCapturer {
                 return Err(CaptureError::Transient(msg.into()));
             };
 
-            let outcome = self.process_frame(&frame, geom, None, exposure_scale, out_bgr);
+            let outcome =
+                self.process_frame(&frame, geom, exposure_scale, Output::Snapshot(out_bgr));
             let _ = frame.Close();
             match outcome? {
                 FrameOutcome::Captured(size) => return Ok(size),
@@ -414,7 +420,7 @@ impl WgcCapturer {
         size: StreamSize,
         after: i64,
         exposure: f32,
-        out: &mut Vec<u8>,
+        out: &mut [u8],
     ) -> Result<Option<i64>, CaptureError> {
         let geom =
             query_window_geometry(HWND(self.hwnd as _)).map_err(CaptureError::WindowUnavailable)?;
@@ -442,7 +448,8 @@ impl WgcCapturer {
                 }
                 continue;
             }
-            let result = self.process_frame(&frame, geom, Some(size.target), exposure, out);
+            let result =
+                self.process_frame(&frame, geom, exposure, Output::Stream(size.target, out));
             let _ = frame.Close();
             return match result? {
                 FrameOutcome::Captured(_) => Ok(Some(stamp)),
@@ -532,9 +539,8 @@ impl WgcCapturer {
         &mut self,
         frame: &Direct3D11CaptureFrame,
         geom: WindowGeometry,
-        target: Option<(u32, u32)>,
         exposure_scale: f32,
-        out_bgr: &mut Vec<u8>,
+        output: Output<'_>,
     ) -> Result<FrameOutcome, CaptureError> {
         let content_size = frame
             .ContentSize()
@@ -596,7 +602,18 @@ impl WgcCapturer {
         })
         .ok_or_else(|| CaptureError::Transient("客户区裁剪越界（窗口可能正在缩放）".into()))?;
 
-        let (width, height) = target.unwrap_or((crop.width, crop.height));
+        let streaming = matches!(output, Output::Stream(..));
+        let ((width, height), out_bgr) = match output {
+            Output::Stream(size, pixels) => (size, pixels),
+            Output::Snapshot(pixels) => {
+                let bytes = (crop.width as usize)
+                    .checked_mul(crop.height as usize)
+                    .and_then(|n| n.checked_mul(3))
+                    .ok_or_else(|| CaptureError::Transient("Invalid snapshot extent".into()))?;
+                pixels.resize(bytes, 0);
+                ((crop.width, crop.height), pixels.as_mut_slice())
+            }
+        };
         self.ensure_targets(width, height)?;
         let mut srv_opt: Option<ID3D11ShaderResourceView> = None;
         unsafe {
@@ -695,7 +712,7 @@ impl WgcCapturer {
         }
 
         self.need_initial_wait = false;
-        if target.is_some() {
+        if streaming {
             // A later Maa request must never reuse a snapshot older than this frame.
             self.cached_bgr.clear();
             return Ok(FrameOutcome::Captured((width, height)));

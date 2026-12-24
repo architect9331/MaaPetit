@@ -318,7 +318,7 @@ impl CaptureState {
         &mut self,
         size: super::wgc_capture::StreamSize,
         after: i64,
-        pixels: &mut Vec<u8>,
+        pixels: &mut [u8],
     ) -> Reply {
         match self.status.clone().capture(self, true, |cap, exposure| {
             cap.next_bgr(size, after, exposure, pixels)

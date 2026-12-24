@@ -374,7 +374,7 @@ pub fn strip_bgra_to_bgr(
     row_pitch: usize,
     width: usize,
     height: usize,
-    dst: &mut Vec<u8>,
+    dst: &mut [u8],
 ) -> bool {
     if width == 0 || height == 0 {
         return false;
@@ -398,7 +398,9 @@ pub fn strip_bgra_to_bgr(
     let Some(out_len) = width.checked_mul(height).and_then(|v| v.checked_mul(3)) else {
         return false;
     };
-    dst.resize(out_len, 0);
+    if dst.len() != out_len {
+        return false;
+    }
     for (src_row, dst_row) in src.chunks(row_pitch).zip(dst.chunks_exact_mut(width * 3)) {
         let pixels = src_row[..min_row_bytes].as_chunks::<4>().0;
         for (pixel, target) in pixels.iter().zip(dst_row.as_chunks_mut::<3>().0) {
@@ -552,9 +554,10 @@ mod tests {
         let mut src = vec![0xEEu8; 16 + 8]; // 第二行仅保留有效 8 字节也应合法
         src[0..8].copy_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255]);
         src[16..24].copy_from_slice(&[7, 8, 9, 255, 10, 11, 12, 255]);
-        let mut dst = Vec::new();
+        let mut dst = [0; 12];
+        assert!(!strip_bgra_to_bgr(&src, 16, 2, 2, &mut dst[..11]));
         assert!(strip_bgra_to_bgr(&src, 16, 2, 2, &mut dst));
-        assert_eq!(dst, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(dst, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
         // row_pitch 不足或缓冲截断
         assert!(!strip_bgra_to_bgr(&src, 4, 2, 2, &mut dst));

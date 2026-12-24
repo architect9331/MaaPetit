@@ -93,7 +93,6 @@ impl FrameServer {
             .spawn(move || {
                 let mut capture = CaptureState::new(status, frame_pool);
                 let mut subscriber: Option<Subscription> = None;
-                let mut pixels = Vec::new();
                 loop {
                     let mut events = [
                         raw(&shutdown),
@@ -148,10 +147,9 @@ impl FrameServer {
                                 }
                             }
                         }
-                        if let Some(sub) = &subscriber {
-                            sub.image.respond(&mut pixels, |size, after, buf| {
-                                capture.next(size, after, buf)
-                            });
+                        if let Some(sub) = &mut subscriber {
+                            sub.image
+                                .respond(|size, after, buf| capture.next(size, after, buf));
                             unsafe {
                                 let _ = SetEvent(raw(&sub.reply));
                             }
@@ -264,29 +262,20 @@ impl SharedImage {
         let view = View::map(&file, HEADER + bytes)?;
         Ok(Self { view, size, bytes })
     }
-    fn respond(
-        &self,
-        pixels: &mut Vec<u8>,
-        mut read: impl FnMut(StreamSize, i64, &mut Vec<u8>) -> Reply,
-    ) {
+    fn respond(&mut self, read: impl FnOnce(StreamSize, i64, &mut [u8]) -> Reply) {
         let words = self.view.0.Value.cast::<i64>();
-        // SAFETY: the mapping includes the aligned header. Only the threshold
-        // changes per request. The validated dimensions and extent stay private.
-        let after = unsafe { words.add(2).read_volatile() };
-        let Self { size, bytes, .. } = *self;
-        let stamp = match read(size, after, pixels) {
-            Reply::Frame(t) if pixels.len() == bytes && t > after => {
-                // SAFETY: the second view validated this exact extent and the
-                // source is a private Vec. Signal the reader only after publishing.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        pixels.as_ptr(),
-                        self.view.0.Value.cast::<u8>().add(HEADER),
-                        bytes,
-                    )
-                }
-                t
-            }
+        // SAFETY: the view covers HEADER + bytes. The consumer relinquishes
+        // the image before signalling a request and waits for our reply.
+        // Neither dimensions nor extent are re-read from the shared header.
+        let (after, pixels) = unsafe {
+            let data = self.view.0.Value.cast::<u8>().add(HEADER);
+            (
+                words.add(2).read_volatile(),
+                std::slice::from_raw_parts_mut(data, self.bytes),
+            )
+        };
+        let stamp = match read(self.size, after, pixels) {
+            Reply::Frame(t) if t > after => t,
             Reply::Quiet => 0,
             _ => -1,
         };
@@ -322,21 +311,22 @@ mod tests {
             words.add(1).write(3 | 2 << 32);
             words.add(2).write(7);
         }
-        let mut pixels = Vec::new();
-        let image = SharedImage::open(&name)?;
-        for (reply, len, expected) in [
-            (Reply::Frame(8), 18, 8),
-            (Reply::Frame(7), 18, -1),
-            (Reply::Frame(9), 17, -1),
-            (Reply::Quiet, 0, 0),
-            (Reply::Disconnected, 0, -1),
+        let mut image = SharedImage::open(&name)?;
+        for (reply, expected) in [
+            (Reply::Frame(8), 8),
+            (Reply::Frame(7), -1),
+            (Reply::Quiet, 0),
+            (Reply::Disconnected, -1),
         ] {
             let mut reply = Some(reply);
-            image.respond(&mut pixels, |size, after, buf| {
+            image.respond(|size, after, buf| {
                 assert_eq!(size.source, (3840, 2160));
                 assert_eq!(size.target, (3, 2));
                 assert_eq!(after, 7);
-                *buf = vec![expected as u8; len];
+                assert_eq!(buf.len(), 18);
+                if expected > 0 {
+                    buf.fill(expected as u8);
+                }
                 reply.take().unwrap()
             });
             unsafe {
@@ -350,10 +340,10 @@ mod tests {
             words.add(1).write(1024 | 1024 << 32);
             words.add(2).write(42);
         }
-        image.respond(&mut pixels, |size, after, buf| {
+        image.respond(|size, after, buf| {
             assert_eq!(size.target, (3, 2));
             assert_eq!(after, 42);
-            buf.resize(18, 9);
+            buf.fill(9);
             Reply::Frame(43)
         });
         unsafe {
