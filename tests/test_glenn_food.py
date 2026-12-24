@@ -857,3 +857,34 @@ def test_preselection_looks_ahead_only_to_targets_on_this_page():
             (3, first[3], None),
             (4, last[0], None),
         ]
+
+
+def test_consecutive_market_refusals_require_a_fresh_toast():
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(picker_closed=False)
+    view.runtime.capture_horizontal_scale = 1
+    cursor = food.ScanCursor(Mock())
+    empty = np.zeros((720, 1280, 3), np.uint8)
+    toast = empty.copy()
+    toast[155:190, 520:760] = 255
+
+    def response(rt, ready, timeout):
+        assert not ready(toast)
+        assert not ready(empty)
+        return toast if ready(toast) else None
+
+    with (
+        patch.object(food, "badges", return_value=(False, False)),
+        patch.object(food, "safe_click", return_value=True),
+        patch.object(food, "selected", return_value=False),
+        patch.object(food, "market_refusal", side_effect=lambda rt, img: img is toast),
+        patch.object(food, "wait_frame", side_effect=response) as wait,
+    ):
+        cursor.toast_background = empty[155:190, 520:760].copy()
+        view.capture.return_value = toast
+        assert food.inspect(view, 2, Mock(), {}, cursor) is None
+        wait.return_value = None
+        wait.side_effect = None
+        with pytest.raises(food.Unreadable, match="选中"):
+            food.inspect(view, 3, Mock(), {}, cursor)

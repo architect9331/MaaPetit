@@ -624,6 +624,7 @@ class ScanCursor:
     upcoming: GridSlot | None = None
     # A verified release or hover supplies the next untouched slot on this page.
     released: Frame | None = None
+    toast_background: Frame | None = None
 
     def before_click(self, rt: ShopView) -> Frame:
         frame, self.released = self.released, None
@@ -929,15 +930,36 @@ def inspect(
     # central text band. Only a positive OCR match may skip the slot.
     center = 1280 - round(640 / rt.runtime.capture_horizontal_scale)
     band = np.s_[155:190, center - 120 : center + 120]
+    background = cursor.toast_background if cursor else None
+    cleared = background is None or cv2.absdiff(before[band], background).mean() < 10
+    reference = before[band].copy() if cleared else background
+    assert reference is not None
     attempted = False
 
+    def refused(img: Frame) -> bool:
+        if not cursor or not cleared or not market_refusal(rt, img):
+            return False
+        if background is None and market_refusal(rt, before):
+            return False
+        cursor.toast_background = reference
+        return True
+
     def responded(img: Frame) -> bool:
-        nonlocal attempted
+        nonlocal attempted, cleared
         if selected(img, slot):
+            if cursor:
+                cursor.toast_background = None
             return True
-        if cursor and not attempted and cv2.absdiff(before[band], img[band]).mean() > 45:
+        if not cursor or attempted:
+            return False
+        # Consecutive crops can show exactly the same message. Require
+        # the old toast to disappear before accepting another OCR match.
+        change = cv2.absdiff(reference, img[band]).mean()
+        if not cleared:
+            cleared = change < 10
+        elif change > 45:
             attempted = True
-            return market_refusal(rt, img) and not market_refusal(rt, before)
+            return refused(img)
         return False
 
     # Scans retry the whole slot after checking the screen and clearing any
@@ -953,7 +975,7 @@ def inspect(
         if cursor:
             after = rt.capture()
             # A lingering toast from the previous tile is not a response.
-            if not selected(after, slot) and market_refusal(rt, after) and not market_refusal(rt, before):
+            if not selected(after, slot) and refused(after):
                 return None
         raise Unreadable("无法确认选中状态")
     if isinstance(operation, Selection):
