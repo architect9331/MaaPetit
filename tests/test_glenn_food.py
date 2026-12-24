@@ -935,6 +935,8 @@ def test_detail_panel_waits_for_left_margin_instead_of_bright_background():
     frame = np.full((720, 1280, 3), (82, 185, 215), np.uint8)
     frame[:, 610:850] = (207, 224, 232)
     assert not details_visible(frame)
+    frame[270:280, 576:582] = (214, 232, 240)
+    assert not details_visible(frame)
     frame[:, 574:610] = (207, 224, 232)
     assert details_visible(frame)
 

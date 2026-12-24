@@ -885,7 +885,10 @@ def _matches_selection(frame: Frame, slot: GridSlot, count: int, total: int) -> 
 def details_visible(frame: Frame) -> bool:
     # The shop background can be as bright as the panel. Check its pale
     # left margin, which slides into place only after the title is visible.
-    return bool(np.all(frame[270:280, 576:582] > 170))
+    # A white marking on a moving character can cover a small bright patch.
+    # The settled panel has a continuous, uniform margin beside the text.
+    margin = frame[250:324, 578:585]
+    return bool(margin.min() > 170 and np.ptp(margin[:, :, 1]) < 16)
 
 
 def opening_details(
