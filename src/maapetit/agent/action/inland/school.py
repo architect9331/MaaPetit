@@ -45,6 +45,7 @@ from .settings import (
 from .state import _SessionCounters, _ShoreApproachResult
 from .shore import FishDetectorFn
 from .patrol import _ContinuousLinePatrol
+from .audit import current_audit
 
 
 def _run_confirmed_school_session(
@@ -101,6 +102,9 @@ def _run_confirmed_school_session(
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     from .. import inland_lake_fishing as action
 
+    audit = current_audit()
+    if audit is not None:
+        audit.bind_counters(counters)
     retrying_range = counters.range_retry is not None
     counters.range_retry = None
     cur_target, cur_frame = initial_target, initial_frame
@@ -152,9 +156,6 @@ def _run_confirmed_school_session(
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,
                 )
-        if runtime.stopped:
-            counters.stop_reason = "手动停止"
-            return ("stopped", next_skip_until)
         post_water = approach_res.water_mask
         land_barrier_abort = (
             approach_res.target is not None
@@ -162,6 +163,24 @@ def _run_confirmed_school_session(
                 approach_res.target, post_water, bank_aware=bank_aware,
             )
         )
+        if audit is not None:
+            audit.note_approach(
+                ok=approach_res.target is not None and not land_barrier_abort,
+                moved_pulses=approach_res.moved_pulses,
+                cum_dx=approach_res.cum_dx,
+                cum_dy=approach_res.cum_dy,
+                hit_airwall=approach_res.hit_airwall,
+                keys=approach_res.keys,
+                cause=(
+                    "land_barrier"
+                    if land_barrier_abort
+                    else ("no_target" if approach_res.target is None else "")
+                ),
+                water_side=bank_side,
+            )
+        if runtime.stopped:
+            counters.stop_reason = "手动停止"
+            return ("stopped", next_skip_until)
         if approach_res.target is None or land_barrier_abort:
             abort_ttl = 10.0 if land_barrier_abort else 8.0
             skip_x = (
@@ -226,6 +245,13 @@ def _run_confirmed_school_session(
             wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
         last_standing_frame = None
         last_standing_seg = None
+        if audit is not None:
+            audit.begin_cast(
+                cur_target,
+                target_source="chain" if chained > 0 else "route",
+                chained=chained > 0,
+                counters=counters,
+            )
         outcome = action._fish_confirmed_target(
             runtime,
             adapter,
@@ -276,6 +302,16 @@ def _run_confirmed_school_session(
             at_shore=at_shore_now,
             bank_aware=bank_aware,
         )
+        if audit is not None:
+            audit.note_cast_end(
+                target=cur_target,
+                outcome=outcome.status,
+                cause=outcome.cancel_reason or "",
+                early=outcome.status != "caught",
+                chained=chained > 0,
+                recast_used=retrying_range,
+                counters=counters,
+            )
         retrying_range = False
         if outcome.status == "retry_route":
             patrol.restore_pitch_quick(runtime, adapter)
@@ -356,6 +392,7 @@ def _run_confirmed_school_session(
                                 segment_frame=segment_frame,
                                 detect_fish_with_water=detect_fish_with_water,
                                 bank_aware=bank_aware,
+                                audit_stage="school",
                             )
                         if alt_confirmed is not None:
                             cancel_switches += 1
@@ -450,6 +487,7 @@ def _run_confirmed_school_session(
                 segment_frame=segment_frame,
                 detect_fish_with_water=detect_fish_with_water,
                 bank_aware=bank_aware,
+                audit_stage="school",
             )
         if next_confirmed is None:
             last_standing_frame = after_cap

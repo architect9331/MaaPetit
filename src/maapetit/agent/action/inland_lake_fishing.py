@@ -398,6 +398,12 @@ from .inland.aim import (
     _confirm_inland_fish,
     _make_pond_aim_scan,
 )
+from .inland.audit import (
+    _FishAudit,
+    activate_audit,
+    deactivate_audit,
+    inland_audit_enabled,
+)
 from .inland.escape import _make_inland_escape_checker
 from .inland.cast import _fish_confirmed_target
 from .inland.overlays import (
@@ -819,8 +825,42 @@ def run_inland_lake_fishing(
         if saved_ppd is not None:
             patrol.seed_cam_calibration(saved_ppd)
     patrol_ref.append(patrol)
+    audit: _FishAudit | None = None
+    audit_token: Any = None
+    if inland_audit_enabled(params.get("inland_audit_log")):
+        audit_strategy = resolve_inland_cast_strategy(params.get("cast_strategy"))
+        audit = _FishAudit(
+            runtime,
+            strategy=audit_strategy.key,
+            target_quality=normalize_fish_target_quality(params.get("target_quality", "all")),
+            route="内岸" if bank is not None else "白线",
+            patrol_mode=(
+                "inner_bank"
+                if bank is not None
+                else (
+                    "water_edge"
+                    if water_edge_patrol
+                    else ("white_line_legacy" if legacy_white_line else "white_line")
+                )
+            ),
+            water_edge=water_edge_patrol,
+            approach_shore=bank is None and bool(params.get("approach_shore", True)),
+            motion_lead=audit_strategy.key == "adaptive_flick" and params.get("motion_lead") is True,
+        )
+        audit.emit(
+            "session_start",
+            strategy=audit.strategy,
+            quality=audit.target_quality,
+            route=audit.route,
+            patrol=audit.patrol_mode,
+            water_edge=int(audit.water_edge),
+            approach_shore=int(audit.approach_shore),
+            motion_lead=int(audit.motion_lead),
+        )
+        audit_token = activate_audit(audit)
+    result: InlandLakeFishingResult | None = None
     try:
-        return _run_inland_session(
+        result = _run_inland_session(
             runtime, adapter, params, patrol,
             f_vision=f_vision, c_vision=c_vision, fd_vision=fd_vision, detector=detector, net_guard=net_guard,
             stop_policy=stop_policy, stats_tracker=stats_tracker, maa_task_id=maa_task_id,
@@ -835,7 +875,25 @@ def run_inland_lake_fishing(
             detect_escape_fish=lambda img, wm: _detect_fish_with_water(img, wm, for_escape=True, allow_seg=False),
             detect_weak_fish=detect_weak_fish,
         )
+        return result
     finally:
+        if audit_token is not None:
+            deactivate_audit(audit_token)
+        if audit is not None:
+            if result is not None:
+                audit.finish_result(
+                    ending="已完成" if result.succeeded else "已停止",
+                    stop_reason=result.stop_reason,
+                    result=result,
+                    runtime_stopped=runtime.stopped,
+                )
+            else:
+                audit.finish_result(
+                    ending="已停止",
+                    stop_reason="exception",
+                    result=None,
+                    runtime_stopped=runtime.stopped,
+                )
         if fish_detector_fn is None and patrol.cam_px_per_deg is not None:
             _save_yaw_px_per_deg(patrol.cam_px_per_deg)
 
