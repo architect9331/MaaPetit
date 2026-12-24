@@ -888,3 +888,24 @@ def test_consecutive_market_refusals_require_a_fresh_toast():
         wait.side_effect = None
         with pytest.raises(food.Unreadable, match="选中"):
             food.inspect(view, 3, Mock(), {}, cursor)
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_scan_restarts_only_if_a_required_row_stays_blank_after_scrolling(recovered):
+    from maapetit.agent import glenn_food as food
+
+    frame = np.full((720, 1280, 3), 235, np.uint8)
+    view = Mock()
+    view.capture.return_value = frame
+    first = [(296, 350)] * 7
+    second = first + [(402, 350)] * 7 if recovered else first
+    with (
+        patch.object(food, "picker_open", return_value=True),
+        patch.object(food, "price_coins", side_effect=[first, second]),
+    ):
+        if recovered:
+            assert food.next_picker_page(view, (294, 400), 37, read_only=True) is frame
+        else:
+            with pytest.raises(food.Unreadable, match="第二行"):
+                food.next_picker_page(view, (294, 400), 37, read_only=True)
+    assert view.capture.call_count == 2

@@ -142,8 +142,12 @@ def next_picker_page(
 ) -> Frame:
     # A wheel step is 70 px, a row is ~106 px. Even identical pages
     # shift by 2-3 px. At the end Unity clamps the last row to y=435.
+    missing_row = False
+
     def arrived(img: Frame) -> bool:
+        nonlocal missing_row
         if not picker_open(img):
+            missing_row = False
             return False
         coins = price_coins(img)
         if remaining <= 14:
@@ -160,7 +164,21 @@ def next_picker_page(
                     return False
             return True
         if len(coins) != 14:
+            # A full page is required here. Unity can move the first row
+            # to its next position but leave the second row entirely blank.
+            # Only restart a read-only scan, never edit a partial page.
+            blank = (
+                read_only
+                and len(coins) == 7
+                and 1 <= coins[0][0] - previous_y[0] <= 4
+                and coins[-1][0] - coins[0][0] <= 3
+                and np.count_nonzero(img[326:389, 320:946, 1] < 175) < 100
+            )
+            if missing_row and blank:
+                raise Unreadable("逐份列表翻页缺少第二行")
+            missing_row = blank
             return False
+        missing_row = False
         # Rounding can shift a single row by one pixel on the same page.
         top = coins[0][0] - previous_y[0]
         bottom = coins[-1][0] - previous_y[1]
@@ -642,6 +660,8 @@ class ScanCursor:
     def clear(self, rt: ShopView) -> None:
         self.released = None
         if self.previous:
+            if rt.picker_closed:
+                wait_for_hover(rt, rt.capture(), self.previous)
             clear_slot(rt, self.previous)
             self.previous = None
 
