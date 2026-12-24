@@ -397,6 +397,7 @@ def filter_food(rt: ShopView) -> None:
         frame, at_top = scroll_grid(rt, before, 10)
         if at_top or same_grid(before, frame):
             break
+        del frame
     else:
         raise Unreadable("背包未回到顶部")
     require(is_glenn_sell_screen(rt, frame), "商店界面已变化")
@@ -527,7 +528,11 @@ def grid(
             if cursor and upcoming is None and len(page) > 1:
                 upcoming = page[0][1]
             yield position, slot, upcoming
-        if cursor:
+        # Five wheel ticks move at most 356 px. Leave a full tile below the
+        # clipped top edge, even if the last few attempted items were refused.
+        previous = cursor.previous if cursor and not bottom else None
+        carry = previous if previous and previous in slots and previous.cy >= 460 else None
+        if cursor and not carry:
             cursor.clear(rt)
             # A missed cancel badge must not leave a hidden selection on an earlier page.
             before = require_frame(rt, lambda img: empty_selection(rt, img), "请检查残留勾选")
@@ -535,6 +540,10 @@ def grid(
             before = rt.capture()
         if bottom:
             return
+        if cursor and carry:
+            cursor.released = None
+            wait_for_hover(rt, before, carry)
+            require(selected(before, carry), "翻页前勾选状态已变化")
         if targets is not None and rt.picker_closed:
             # At a page boundary there is no upcoming target to hover.
             # Wait for the grid to accept pointer input before scrolling it.
@@ -544,7 +553,19 @@ def grid(
         frame, bottom = scroll_grid(rt, before, -5)
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
+        if cursor and carry:
+            # Remap by the verified row correspondence, not by the wheel delta.
+            moved = next(
+                (b for old, fresh in zip(rows[-skip:], new[:skip]) for a, b in zip(old, fresh) if a == carry),
+                None,
+            )
+            if moved is None or not selected(frame, moved):
+                raise Unreadable("翻页后未找到原勾选物品，请检查待售列表")
+            cursor.previous = moved
         if same_grid(before, frame):
+            if carry and cursor:
+                cursor.clear(rt)
+                require_frame(rt, lambda img: empty_selection(rt, img), "请检查残留勾选")
             return
         rows = new
         del before, frame  # The suspended generator only needs slot coordinates.
@@ -663,7 +684,7 @@ def clear_slot(rt: ShopView, slot: GridSlot) -> None:
 class ScanCursor:
     worker: Executor
     # Keep the detail panel open between adjacent stacks. Release the previous
-    # stack only after the new one has focus. No selection crosses a page.
+    # stack only after the new one has focus. A scroll must remap the previous tile before it can be released.
     previous: GridSlot | None = None
     upcoming: GridSlot | None = None
     # A verified release or hover supplies the next untouched slot on this page.

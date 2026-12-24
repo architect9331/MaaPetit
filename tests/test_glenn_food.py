@@ -223,6 +223,40 @@ def test_observed_bottom_bounce_still_scans_and_clears_the_final_page():
         assert cursor.clear.call_count == 2
 
 
+@pytest.mark.parametrize("still_selected", [True, False])
+def test_scrolling_relocates_only_the_verified_selected_tile(still_selected):
+    from maapetit.agent import glenn_food as food
+
+    view = Mock(picker_closed=False)
+    cursor = food.ScanCursor(Mock())
+    first = [Mock(cy=520) for _ in range(4)]
+    retained = [Mock(cy=170) for _ in first]
+    fresh = Mock()
+    with (
+        patch.object(food, "grid_rows", side_effect=[[first], [retained, [fresh]]]),
+        patch.object(food, "scroll_grid", return_value=(Mock(), True)),
+        patch.object(food, "same_grid", return_value=False),
+        patch.object(food, "overlap", return_value=1),
+        patch.object(food, "selected", side_effect=[True, still_selected]),
+        patch.object(food, "clear_slot") as clear,
+        patch.object(food, "require_frame"),
+    ):
+        slots = food.grid(view, cursor)
+        for slot in first:
+            assert next(slots)[1] is slot
+            cursor.previous = slot
+        if not still_selected:
+            with pytest.raises(Unreadable, match="原勾选"):
+                next(slots)
+            clear.assert_not_called()
+            return
+        assert next(slots)[1] is fresh
+        assert cursor.previous is retained[-1]
+        clear.assert_not_called()
+        assert list(slots) == []
+        clear.assert_called_once_with(view, retained[-1])
+
+
 def test_reserve_checks_only_the_required_retained_stacks():
     mixed = Dish(0, "a", 70, False, False, [31, 53])
     small = Dish(1, "b", 30, True, False, [30])
