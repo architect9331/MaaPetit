@@ -899,6 +899,23 @@ def test_shop_uses_views_at_natural_ui_scale(size, natural):
     assert inventory(frame)[100, 1260, 0] == 33
 
 
+def test_taller_stream_keeps_controller_coordinates_even_when_it_falls_back():
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.game_view import GameViewport
+
+    context = Mock()
+    context.get_node_data.return_value = {}
+    context.tasker.stopping = False
+    runtime = Runtime(context)
+    viewport = GameViewport((1152, 720), 0, 720)
+    streamed = np.full((800, 1280, 3), 160, np.uint8)
+    runtime.controller.cached_image = np.full((720, 1152, 3), 160, np.uint8)
+    assert runtime.capture_natural(viewport, lambda: streamed) is streamed
+    assert runtime.viewport.to_capture(1000, 360) == (900, 360)
+    assert runtime.capture_natural(viewport, lambda: None).shape == streamed.shape
+    assert runtime.viewport.to_capture(1000, 360) == (900, 360)
+
+
 def test_preselection_consumes_hover_once_and_discards_it_on_input_or_slot_change():
     view = ShopView(Mock(), Mock())
     current, other = Mock(), Mock()
@@ -1062,15 +1079,37 @@ def test_selected_badge_can_shift_first_column_without_moving_the_row():
         overlap(before, after, rows, new)
 
 
+def test_checked_inventory_uses_icon_motion_when_badges_shift_row_centers():
+    from types import SimpleNamespace
+
+    from maapetit.agent.glenn_food import overlap
+
+    # The same four rows moved 348 px. Raised quantity badges bias the
+    # apparent centers in opposite directions across the two screenshots.
+    before = np.random.default_rng(24).integers(0, 256, (800, 1280, 3), np.uint8)
+    after = np.roll(before, -348, axis=0)
+
+    def row(y):
+        return [SimpleNamespace(cx=920 + 68 * col, cy=y) for col in range(4)]
+
+    rows = [row(y) for y in (435, 506, 575, 644)]
+    new = [row(y) for y in (92, 156, 221, 301)]
+    assert overlap(before, after, rows, new) == 4
+    after[193:249] = np.roll(after[193:249], 15, axis=0)
+    with pytest.raises(Unreadable):
+        overlap(before, after, rows, new)
+
+
 def test_grid_matches_an_offset_icon_but_rejects_a_different_one():
-    from maapetit.agent.glenn_food import icon_error
+    from maapetit.agent.glenn_food import match_icon
     from maapetit.agent.glenn_sell_vision import GridSlot
 
     rng = np.random.default_rng(42)
     frame = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
     slot = GridSlot(0, 0, 48, 48, 1.0, False, False, False, (0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
-    assert icon_error(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot) < 1
-    assert icon_error(frame, slot, np.flipud(frame), slot) > 30
+    error, shift = match_icon(frame, slot, np.roll(frame, (7, -5), (0, 1)), slot)
+    assert error < 1 and shift == -7
+    assert match_icon(frame, slot, np.flipud(frame), slot)[0] > 30
 
 
 def test_price_and_inventory_apply_different_bounds_to_the_same_ocr_candidates():

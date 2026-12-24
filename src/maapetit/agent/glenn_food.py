@@ -473,14 +473,18 @@ def scroll_grid(rt: ShopView, before: Frame, ticks: int) -> tuple[Frame, bool]:
     raise Unreadable("未能确认背包滚动")
 
 
-def icon_error(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> float:
+def match_icon(before: Frame, a: GridSlot, after: Frame, b: GridSlot) -> tuple[float, int]:
     # The inventory follows a curve. Align the icon locally inside its own
     # tile so a raised quantity badge cannot shift the comparison crop.
     before, after = inventory(before), inventory(after)
     icon = before[a.cy - 16 : a.cy + 16, a.cx - 16 : a.cx + 16]
     area = after[b.cy - 28 : b.cy + 28, b.cx - 28 : b.cx + 28]
     distance = cv2.matchTemplate(area, icon, cv2.TM_SQDIFF)
-    return sqrt(float(distance.min()) / icon.size)
+    error, _, (_, y), _ = cv2.minMaxLoc(distance)
+    # Correct the detected center by the actual template offset. A flat
+    # template has no visual anchor, so keep the measured center in that case.
+    offset = y - 12 if np.ptp(icon) else 0
+    return sqrt(error / icon.size), a.cy - b.cy - offset
 
 
 def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
@@ -488,25 +492,24 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
     if same_grid(before, after):
         require([len(row) for row in rows] == [len(row) for row in new], "背包格子识别不一致")
         return len(rows)
-    # Five ticks move the inventory by 350 px, or less at the bottom.
-    # Compare physical displacement before comparing repeated item icons.
-    def displacement(left: list[GridSlot], right: list[GridSlot]) -> float:
-        # A selection badge can pull a single detected center upwards.
-        return median(a.cy - b.cy for a, b in zip(left, right))
-
+    # Five ticks move at most 356 px. The template search reaches 12 px
+    # from the detected center, so discard impossible pairs before matching.
     candidates = []
     for n in range(1, min(len(rows), len(new)) + 1):
         pairs = list(zip(rows[-n:], new[:n]))
         if any(len(left) != len(right) for left, right in pairs):
             continue
-        shifts = [displacement(left, right) for left, right in pairs]
+        if not -12 < median(a.cy - b.cy for a, b in zip(*pairs[0])) <= 368:
+            continue
+        matches = [[match_icon(before, a, after, b) for a, b in zip(left, right)] for left, right in pairs]
+        shifts = [median(dy for _, dy in row) for row in matches]
         shift = median(shifts)
         if not 0 < shift <= 356 or any(abs(delta - shift) > 6 for delta in shifts):
             continue
-        errors = [icon_error(before, a, after, b) for left, right in pairs for a, b in zip(left, right)]
-        error = float(np.mean(errors))
-        if error < 30:
-            candidates.append((error, n))
+        # A mismatched row cannot be rescued by several identical rows.
+        errors = [float(np.mean([score for score, _ in row])) for row in matches]
+        if max(errors) < 30:
+            candidates.append((float(np.mean(errors)), n))
     candidates.sort()
     require(candidates, "背包翻页未能对齐")
     require(len(candidates) == 1 or candidates[1][0] - candidates[0][0] > 1, "背包翻页存在多个匹配位置")
