@@ -888,7 +888,7 @@ def _read_details(source: WorkerFrame, slot: GridSlot, names: dict[str, str]) ->
     return name, stamina, count, total
 
 
-def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
+def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> Frame | None:
     if rt.picker_closed:
         # The dialog disappears before inventory buttons accept input. The next
         # icon starts enlarging as soon as the grid receives hover events.
@@ -896,7 +896,10 @@ def wait_for_hover(rt: ShopView, before: Frame, slot: GridSlot) -> None:
         x, y = slot.cx, slot.cy
         icon = inventory(before)[y - 25 : y + 25, x - 25 : x + 25]
         require(rt.move(x, y), "定位背包格子失败")
-        wait_frame(rt, lambda img: cv2.absdiff(icon, inventory(img)[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3)
+        return wait_frame(
+            rt, lambda img: cv2.absdiff(icon, inventory(img)[y - 25 : y + 25, x - 25 : x + 25]).mean() > 1.5, 0.3
+        )
+    return None
 
 
 def market_refusal(rt: ShopView, frame: Frame) -> bool:
@@ -954,7 +957,7 @@ def opening_details(
 
 
 def open_slot(rt: ShopView, slot: GridSlot, cursor: ScanCursor | None) -> tuple[Frame | None, bool, bool]:
-    before = cursor.before_click(rt) if cursor else rt.capture()
+    before = cursor.before_click(rt) if cursor else rt.before_selection(slot)
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
     wait_for_hover(rt, before, slot)
@@ -1004,13 +1007,14 @@ def preselect(rt: ShopView, slot: GridSlot, names: dict[str, str], target: Selec
         matches = partial(_matches_selection, slot=slot, count=len(wanted), total=sum(wanted))
 
         with pending_read(target.worker, partial(matches, WorkerFrame(closed))) as verified:
-            if target.upcoming:
-                wait_for_hover(rt, closed, target.upcoming)
+            hovered = wait_for_hover(rt, closed, target.upcoming) if target.upcoming else None
             if not verified.result():
-                require_frame(
+                hovered = require_frame(
                     rt, lambda img: target.worker.submit(matches, WorkerFrame(img)).result(),
                     f"第 {dish.slot + 1} 格勾选数量或售价与方案不符",
                 )
+        if target.upcoming and hovered is not None:
+            rt.hovered = (target.upcoming, hovered)
         retain = True
         return dish
     finally:

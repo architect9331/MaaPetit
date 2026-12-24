@@ -12,6 +12,7 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.frame_stream import ReadFrame
 from maapetit.agent.game_view import GameViewport, desquash_frame
 from maapetit.agent.glenn_goods import safe_point
+from maapetit.agent.glenn_sell_vision import GridSlot
 from maapetit.agent.image_ocr import worker_ocr
 from maapetit.agent.img_types import Frame, OCRHit
 
@@ -45,6 +46,13 @@ class ShopView:
     picker_closed: bool = False
     reader: ReadFrame | None = None
     controller_viewport: GameViewport | None = None
+    hovered: tuple[GridSlot, Frame] | None = None
+
+    def before_selection(self, slot: GridSlot) -> Frame:
+        hovered, self.hovered = self.hovered, None
+        if hovered and hovered[0] == slot:
+            return hovered[1]
+        return self.capture()
 
     @property
     def stopped(self) -> bool:
@@ -79,6 +87,7 @@ class ShopView:
         )
 
     def after_input(self) -> None:
+        self.hovered = None
         if self.reader:
             self.reader.after_input()
 

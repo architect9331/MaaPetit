@@ -899,6 +899,23 @@ def test_shop_uses_views_at_natural_ui_scale(size, natural):
     assert inventory(frame)[100, 1260, 0] == 33
 
 
+def test_preselection_consumes_hover_once_and_discards_it_on_input_or_slot_change():
+    view = ShopView(Mock(), Mock())
+    current, other = Mock(), Mock()
+    image = np.zeros((720, 1280, 3), np.uint8)
+    with patch.object(view, "capture", return_value=image.copy()) as capture:
+        view.hovered = (current, image)
+        assert view.before_selection(current) is image
+        capture.assert_not_called()
+        assert view.before_selection(current) is not image
+        view.hovered = (current, image)
+        assert view.before_selection(other) is not image
+        assert view.before_selection(current) is not image
+        view.hovered = (current, image)
+        view.after_input()
+        assert view.before_selection(current) is not image
+
+
 def test_preselection_looks_ahead_only_to_targets_on_this_page():
     from maapetit.agent import glenn_food as food
 
