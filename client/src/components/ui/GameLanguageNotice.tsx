@@ -7,10 +7,12 @@ const chineseRecognitionTasks = new Set([
   'claim_mail', 'claim_events', 'claim_footprints', 'claim_encyclopedia', 'claim_bazaar_daily',
   'redeem_codes', 'open_meteors', 'npc_chat', 'auto_navigate', 'auto_recovery',
   'cooking_recipe_scan_next', 'cooking_inventory_scan_next',
+  'glen_auto_select_daily_fish', 'shop_item_scan', 'daily_routine',
 ]);
 
 export function GameLanguageNotice({ evidence, id }: { evidence: GameLanguageEvidence; id?: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  if (i18n.language === 'zh-CN') return null;
   return (
     <span id={id} data-game-language={evidence} className="inline-flex max-w-full min-w-0">
       <StatusBadge

@@ -22,7 +22,7 @@ Follow these steps to extract the portable package, verify display and permissio
 
 ## Game Language Notices
 
-A feature marked **Game needs 简体中文** requires Simplified Chinese in the game. **Reads Chinese text** means the feature recognizes Chinese text in the game. Other game languages have not been tested. MaaPetit’s display language is a separate setting.
+A feature marked **Game needs 简体中文** requires Simplified Chinese in the game. **Reads Chinese text** means the feature recognizes Chinese text in the game. Other game languages have not been tested. MaaPetit’s display language is a separate setting. These notices appear when the display language is set to a language other than Simplified Chinese.
 
 For Star Order reminders, the notice applies only to reading orders while fishing. The hourly reminder uses the clock. For Auto Tree Chopping, the requirement applies to the **Map selection** route.
 

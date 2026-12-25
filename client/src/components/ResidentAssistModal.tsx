@@ -118,7 +118,7 @@ export function ResidentAssistModal({
   hotkeyLabel,
   variant = 'modal',
 }: ResidentAssistModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const language = useAppStore((state) => state.language);
   const explorationSettings = useAppStore((state) => state.explorationSettings);
   const pickupModeOption = useAppStore((state) => state.globalOptionValues.AssistPickupMode);
@@ -463,7 +463,7 @@ export function ResidentAssistModal({
                     const evidence = item.key === 'AssistRhythm' ? 'required'
                       : item.key === 'AssistFootprints' || item.key === 'AssistEncyclopedia' ? 'chinese-text'
                         : undefined;
-                    const languageId = evidence ? gameLanguageId + '-' + item.key : undefined;
+                    const languageId = evidence && i18n.language !== 'zh-CN' ? gameLanguageId + '-' + item.key : undefined;
                     const isLive = assistEnabled && checked;
                     const itemLabel = t(`residentAssist.features.${item.key}.label`);
                     const itemHint = t(`residentAssist.features.${item.key}.hint`);
@@ -739,7 +739,7 @@ export function ResidentAssistModal({
 
 function OrderPreferences({ value, compact }: { value: StarOrderOptions; compact?: boolean }) {
   const fishingLanguageId = useId();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const label = (key: string) => t(`residentAssist.features.AssistStarOrder.${key}`);
   const change = (patch: Partial<StarOrderOptions>) =>
     useAppStore.getState().setStarOrderOptions({ ...value, ...patch });
@@ -757,7 +757,7 @@ function OrderPreferences({ value, compact }: { value: StarOrderOptions; compact
       <div className="flex min-h-7 flex-wrap items-center gap-1">
         <label className="flex cursor-pointer flex-wrap items-center gap-1">
           <input type="checkbox" role="switch" className="peer sr-only" checked={value.fishing}
-            aria-describedby={fishingLanguageId}
+            aria-describedby={i18n.language === 'zh-CN' ? undefined : fishingLanguageId}
             onChange={e => change({ fishing: e.target.checked })} />
           <SwitchTrack checked={value.fishing} compact />
           {label('fishing')}

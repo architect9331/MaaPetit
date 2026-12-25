@@ -25,7 +25,10 @@ vi.mock('@/stores/appStore', async (importOriginal) => {
   };
 });
 
-afterEach(() => {
+const initialLanguage = i18n.language;
+
+afterEach(async () => {
+  await i18n.changeLanguage(initialLanguage);
   useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
@@ -181,9 +184,11 @@ const chineseRecognitionTasks = [
   'claim_mail', 'claim_events', 'claim_footprints', 'claim_encyclopedia', 'claim_bazaar_daily',
   'redeem_codes', 'open_meteors', 'npc_chat', 'auto_navigate', 'auto_recovery',
   'cooking_recipe_scan_next', 'cooking_inventory_scan_next',
+  'glen_auto_select_daily_fish', 'shop_item_scan', 'daily_routine',
 ];
 
-it.each([true, false])('uses the task ID for language labels in the queue (desktop=%s)', desktopMode => {
+it.each([true, false])('uses the task ID for language labels in the queue (desktop=%s)', async desktopMode => {
+  await i18n.changeLanguage('en-US');
   for (const taskName of [...chineseRecognitionTasks, 'start_game', 'star_visit', 'tree_chopping']) {
     const task = { id: 'language', taskName, customName: 'Renamed task', enabled: true, optionValues: {} };
     useAppStore.setState({
@@ -200,7 +205,8 @@ it.each([true, false])('uses the task ID for language labels in the queue (deskt
   }
 });
 
-it('requires Simplified Chinese for the map-selection route only', () => {
+it.each(['en-US', 'zh-CN'])('shows the map-selection language requirement in %s when applicable', async language => {
+  await i18n.changeLanguage(language);
   const project = {
     ...treeChopping, interface_version: 2, name: 'Test', controller: [], resource: [],
   } as ProjectInterface;
@@ -210,12 +216,17 @@ it('requires Simplified Chinese for the map-selection route only', () => {
       globalOptionValues: { TreeChopping_Route: { type: 'select', caseName: name } },
     });
     const html = renderToStaticMarkup(createElement(OptionEditor, { optionKey: 'TreeChopping_Route', globalScope: true }));
-    expect(html.includes('data-game-language="required"'), name).toBe(name === 'orchard_select');
+    const expected = language !== 'zh-CN' && name === 'orchard_select';
+    expect(html.includes('data-game-language="required"'), name).toBe(expected);
+    expect(html.includes(` · ${i18n.t('common.gameLanguageRequired')}`), name).toBe(expected);
   }
 });
 
 
-it.each([true, false])('marks confirmed tasks in the picker (desktop=%s)', desktopMode => {
+it.each([
+  [true, 'en-US'], [false, 'en-US'], [true, 'zh-CN'], [false, 'zh-CN'],
+] as const)('marks confirmed tasks in the picker (desktop=%s, language=%s)', async (desktopMode, language) => {
+  await i18n.changeLanguage(language);
   useAppStore.setState({
     projectInterface: {
       interface_version: 2, name: 'Test', controller: [], resource: [],
@@ -230,15 +241,21 @@ it.each([true, false])('marks confirmed tasks in the picker (desktop=%s)', deskt
   const html = renderToStaticMarkup(createElement(AddTaskPanel, { desktopMode }));
   expect(html).toContain('Claim rewards');
   expect(html).toContain('Start game');
-  expect(html.match(/data-game-language="chinese-text"/g)).toHaveLength(1);
+  expect(html.match(/data-game-language="chinese-text"/g) ?? []).toHaveLength(language === 'zh-CN' ? 0 : 1);
   expect(html).not.toContain('data-game-language="required"');
 });
 
-it('shows the language requirement before starting flower placement', () => {
+it.each(['en-US', 'zh-CN'])('links the flower placement notice when shown in %s', async language => {
+  await i18n.changeLanguage(language);
   const html = renderToStaticMarkup(createElement(FlowerPlacementPanel, {
     rows: 1, cols: 1, cells: [null], obstacles: [false], computing: false, reserve: 0,
   }));
   const id = html.match(/id="([^"]+)" data-game-language="required"/)?.[1];
-  expect(id).toBeTruthy();
-  expect(html).toContain('aria-describedby="' + id + '"');
+  if (language === 'zh-CN') {
+    expect(id).toBeUndefined();
+    expect(html).not.toContain('aria-describedby');
+  } else {
+    expect(id).toBeTruthy();
+    expect(html).toContain('aria-describedby="' + id + '"');
+  }
 });

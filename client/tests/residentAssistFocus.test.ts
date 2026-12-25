@@ -31,6 +31,7 @@ vi.mock('@/stores/accountStateStore', () => ({
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
+const initialLanguage = i18n.language;
 const panel = () => dom.document.body.elements('div').find(el => el.getAttribute('role') === 'dialog');
 const focus = () => dom.document.activeElement;
 
@@ -61,6 +62,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  await i18n.changeLanguage(initialLanguage);
   vi.unstubAllGlobals();
 });
 
@@ -89,6 +91,7 @@ async function open(compact = true, keyboard = true) {
 }
 
 it('shows the game language requirement for an off rhythm switch and notes both auto-claims', async () => {
+  await i18n.changeLanguage('en-US');
   await open();
   const dialog = panel()!;
   const badges = dialog.elements('span').filter(el => el.getAttribute('data-game-language'));

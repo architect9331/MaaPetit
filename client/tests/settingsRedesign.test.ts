@@ -50,7 +50,7 @@ vi.mock('@/stores/appStore', () => ({
     minimapSettings: { autoShow: false },
   }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }) }));
 
 it.each([
   ['general', 'startup'],

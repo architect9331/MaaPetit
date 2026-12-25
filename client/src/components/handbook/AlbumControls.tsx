@@ -38,7 +38,8 @@ import { Button } from '../ui/Button';
 
 /** `section`：从家具页或服饰页打开，默认只同步那一类 */
 export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const showLanguageNotice = i18n.language !== 'zh-CN';
   const [open, setOpen] = useState(false);
   const [memoryError, setMemoryError] = useState(false);
   const saved = open ? correctionCount() : 0;
@@ -105,7 +106,7 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
           className={clsx(busy && '!text-accent')}
           tooltip={t('album.tip')}
           ariaLabel={triggerLabel}
-          aria-describedby={gameLanguageId}
+          aria-describedby={showLanguageNotice ? gameLanguageId : undefined}
           icon={
             busy ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -166,7 +167,7 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
                 <button
                   type="button"
                   data-testid="album-sync-start"
-                  aria-describedby={gameLanguageId + '-instructions'}
+                  aria-describedby={showLanguageNotice ? gameLanguageId + '-instructions' : undefined}
                   className="mp-btn mp-btn-sm mp-btn-primary"
                   disabled={!sections.length || !!pendingPlan || saving}
                   onClick={() => void startAlbum()}
@@ -183,10 +184,12 @@ export function AlbumControls({ section }: { section?: AlbumSectionKey }) {
         }
       >
         <div className="space-y-4 text-xs text-text-primary">
-          <div className="space-y-1">
-            <GameLanguageNotice evidence="required" />
-            <p id={gameLanguageId + '-instructions'}>{t('common.albumGameLanguageInstructions')}</p>
-          </div>
+          {showLanguageNotice && (
+            <div className="space-y-1">
+              <GameLanguageNotice evidence="required" />
+              <p id={gameLanguageId + '-instructions'}>{t('common.albumGameLanguageInstructions')}</p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <div className="font-medium text-text-secondary">{t('album.scopeLabel')}</div>
             <div className="flex flex-wrap gap-2">

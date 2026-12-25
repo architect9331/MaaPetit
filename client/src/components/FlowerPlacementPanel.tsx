@@ -155,11 +155,12 @@ function PlacementHelp({ instructions }: { instructions: string }) {
 }
 
 export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing, reserve, disabled = false }: Layout) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { active, message } = usePlacement();
   const available = isTauri() && isWindowsOS();
   const label = t('flowerWorkbench.placement.title');
   const gameLanguageId = useId();
+  const languageDescription = i18n.language === 'zh-CN' ? undefined : gameLanguageId;
   const warningId = useId();
   const oversized = exceedsPlacementLimit(rows, cols);
   const instructions = oversized
@@ -195,7 +196,7 @@ export function FlowerPlacementPanel({ rows, cols, cells, obstacles, computing, 
           </select>}
           {!active && (
             <button type="button" disabled={disabled || !available || computing || oversized || !cells.some((c, i) => c && !obstacles[i])}
-              aria-describedby={oversized ? gameLanguageId + ' ' + warningId : gameLanguageId}
+              aria-describedby={[languageDescription, oversized ? warningId : undefined].filter(Boolean).join(' ') || undefined}
               onClick={place} className="mp-btn mp-btn-primary mp-btn-sm">
               <Play className="size-3.5" />{t('flowerWorkbench.placement.start')}
             </button>
