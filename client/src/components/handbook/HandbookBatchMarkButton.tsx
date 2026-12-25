@@ -140,7 +140,7 @@ export function HandbookBatchMarkButton({
           )}
           onClick={handleClick}
         >
-          {t(allOwned ? 'handbook.unmarkAll' : 'handbook.markAll')}
+          {t(allOwned ? 'handbook.unmarkAll' : 'handbook.markAll', { count: uniqueIds.length })}
         </button>
       )}
       <ConfirmDialog

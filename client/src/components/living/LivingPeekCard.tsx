@@ -3,16 +3,13 @@
  * 只答最常问的三件事：怎么获得、哪里买、收集了没有；完整资料在家具、服饰页面。
  */
 import { useRef } from 'react';
-import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { livingItemName, livingLabel } from '@/utils/livingCatalog';
 import type { LivingEntry } from '@/utils/livingLookup';
-import { CollectIcon } from '../handbook/CollectIcon';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
-import { livingQualityClass } from './livingCardInfo';
+import { LivingThumb } from './LivingThumb';
 import { LivingWays } from './LivingWays';
 
 interface Props {
@@ -25,8 +22,6 @@ interface Props {
 export function LivingPeekCard({ entry, ...props }: Props) {
   return entry && <PeekCard key={entry.item.id} entry={entry} {...props} />;
 }
-
-const chip = 'inline-flex items-center rounded-md px-2 py-0.5 text-xs';
 
 function PeekCard({ entry: { catalog, item }, onClose, onSearchAggregator }: Props & { entry: LivingEntry }) {
   const { t, i18n } = useTranslation();
@@ -64,17 +59,7 @@ function PeekCard({ entry: { catalog, item }, onClose, onSearchAggregator }: Pro
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <CollectIcon
-                checked={owned.has(id)}
-                label={`${t('handbook.markOwned')} · ${name}`}
-                onToggle={() => toggle(id)}
-                className={clsx(
-                  'inline-flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-panel border p-1',
-                  livingQualityClass(item.quality),
-                )}
-              >
-                <HandbookItemIcon name={item.name} size={48} className="!bg-transparent" />
-              </CollectIcon>
+              <LivingThumb item={item} size={56} checked={owned.has(id)} onToggle={() => toggle(id)} />
               <div className="min-w-0">
                 <p className="font-bold [overflow-wrap:anywhere]">{name}</p>
                 <p className="text-xs text-text-secondary">
@@ -93,11 +78,8 @@ function PeekCard({ entry: { catalog, item }, onClose, onSearchAggregator }: Pro
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={clsx(chip, 'border font-semibold', livingQualityClass(item.quality))}>
-              {t(`handbook.living.qualities.${item.quality}`)}
-            </span>
             {traits.map((trait) => (
-              <span key={trait} className={clsx(chip, 'bg-bg-tertiary text-text-primary')}>{trait}</span>
+              <span key={trait} className="mp-badge mp-badge-neutral">{trait}</span>
             ))}
           </div>
 

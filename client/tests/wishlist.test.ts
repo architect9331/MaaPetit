@@ -5,6 +5,8 @@ import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import type { Wish, WishChanges } from '@/services/wishlistService';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
 const disk = vi.hoisted(() => ({ wishes: {} as Record<string, Wish>, fail: false, writes: [] as unknown[] }));
 vi.mock('@/services/hostClient', async (original) => ({ ...await original<object>(), watchJournal: () => () => {} }));
 vi.mock('@/services/wishlistService', () => ({
@@ -42,7 +44,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
 
 import { ClothingWorkbenchModal } from '@/components/ClothingWorkbenchModal';
 import { FurnitureWorkbenchModal } from '@/components/FurnitureWorkbenchModal';
-import { useWishlistStore } from '@/stores/wishlistStore';
+import { removeWishes, useWishlistStore } from '@/stores/wishlistStore';
 import { furnitureCatalog } from '@/utils/furnitureCatalog';
 import { clothingCatalog } from '@/utils/clothingCatalog';
 import { groupWishes, wishMaterials, wishPrices } from '@/utils/wishlist';
@@ -165,7 +167,7 @@ describe('the furniture and clothing pages', () => {
     await click(inside(shopCard(), 'data-wish')!);
     expect(disk.wishes).toEqual({ [wanted]: { count: 1 } });
     expect(inside(shopCard(), 'data-wish')!.getAttribute('aria-pressed')).toBe('true');
-    expect(at('data-tab', 'wishlist').textContent).toBe('handbook.living.wishTab · 1');
+    expect(at('data-tab', 'wishlist').textContent).toBe('handbook.living.wishTab(1)');
     await click(inside(shopCard(), 'data-wish')!);
     expect(disk.wishes).toEqual({});
   });
@@ -175,7 +177,7 @@ describe('the furniture and clothing pages', () => {
     disk.wishes = { [id(BENCH)]: { count: 2 }, [coat.id]: { count: 1 } };
     await show(ClothingWorkbenchModal);
     expect(at('data-shop-search')).toBeDefined();
-    expect(at('data-tab', 'wishlist').textContent).toBe('handbook.living.wishTab · 1');
+    expect(at('data-tab', 'wishlist').textContent).toBe('handbook.living.wishTab(1)');
     await click(at('data-tab', 'wishlist'));
     expect(at('data-wish-row', String(coat.id))).toBeDefined();
     expect(at('data-wish-row', id(BENCH))).toBeUndefined();
@@ -215,5 +217,27 @@ describe('the furniture and clothing pages', () => {
     await click(at('data-wish-remove-owned'));
     expect(disk.wishes).toEqual({ [id(POST)]: { count: 1 } });
     expect(at('data-wish-remove-owned')).toBeUndefined();
+
+    // Undo puts it back as it was; a second click does nothing.
+    const { action, duration } = toast.success.mock.lastCall![1];
+    expect(duration).toBe(8000);
+    await React.act(async () => action.onClick());
+    expect(disk.wishes).toEqual({ [id(BENCH)]: { count: 2 }, [id(POST)]: { count: 1 } });
+    const writes = disk.writes.length;
+    await React.act(async () => action.onClick());
+    expect(disk.writes).toHaveLength(writes);
+  });
+
+  it('undoes for the account the wishes came from, and leaves what was added since', async () => {
+    disk.wishes = { [id(BENCH)]: { count: 2 }, [id(POST)]: { count: 1 } };
+    await store().load();
+    const undo = removeWishes([id(BENCH), id(POST)]);
+    await store().change({ [id(POST)]: { count: 9 } });
+    undo();
+    await vi.waitFor(() => expect(disk.wishes).toEqual({ [id(BENCH)]: { count: 2 }, [id(POST)]: { count: 9 } }));
+    const later = removeWishes([id(BENCH)]);
+    useWishlistStore.setState({ accountKey: 'CN:2' });
+    later();
+    await vi.waitFor(() => expect(disk.writes.at(-1)).toEqual(['CN:1', { [id(BENCH)]: { count: 2 } }]));
   });
 });

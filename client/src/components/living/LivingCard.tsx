@@ -1,16 +1,19 @@
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import type { BagShelf } from '@/utils/bagLiving';
+import { bagEntry, type BagShelf } from '@/utils/bagLiving';
 import { livingItemName, livingLabel, type LivingCatalog, type LivingItem } from '@/utils/livingCatalog';
 import { ShopSearchButton } from '../aggregator/ShopSearchButton';
-import { CollectIcon } from '../handbook/CollectIcon';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
 import type { HandbookLayout } from '../handbook/HandbookUI';
-import { BagCount } from './BagControls';
-import { livingQualityClass, livingWaySummary } from './livingCardInfo';
+import { CraftButton } from './CraftButton';
+import { livingPlace, livingWaySummary } from './livingCardInfo';
+import { LivingThumb } from './LivingThumb';
 import { WishButton } from './WishButton';
 
-/** 家具和服饰图鉴共用的卡片：图标兼收集开关，下面是品质、种类、套组和怎么获得，最后是「想要」和「聚合站」 */
+const CARD = 'relative min-w-0 rounded-panel border border-border bg-bg-elevated px-3.5 shadow-[var(--mp-card-shadow)] transition-colors hover:border-border-strong';
+/** 列表的一行：宽时分成名称、套组、来源、操作四列，窄时依次换行 */
+const LIST_ROW = 'flex flex-wrap items-center gap-x-3 gap-y-1 @min-[760px]:grid @min-[760px]:grid-cols-[minmax(0,1.4fr)_150px_minmax(0,1.1fr)_minmax(0,1.2fr)]';
+
+/** 家具和服饰图鉴共用的卡片：图标、名称、怎么获得，最后是「想要」「自动制作」和「聚合站」。分类和套组在详情里 */
 export function LivingCard({ catalog, item, checked, bag, layout, onOpen, onToggle, onSearchAggregator }: {
   catalog: LivingCatalog;
   item: LivingItem;
@@ -25,62 +28,62 @@ export function LivingCard({ catalog, item, checked, bag, layout, onOpen, onTogg
   const language = i18n.resolvedLanguage ?? i18n.language;
   const id = String(item.id);
   const name = livingItemName(item, language);
-  const list = layout === 'list';
-  return (
-    <article
-      data-living-card={id}
-      className={clsx(
-        'relative flex min-w-0 items-center gap-3 rounded-panel border border-border bg-bg-elevated shadow-[var(--mp-card-shadow)] transition-colors hover:border-border-strong',
-        list ? 'px-3.5 py-2' : 'p-3.5',
-      )}
-    >
-      <CollectIcon
-        checked={checked}
-        label={`${t('handbook.markOwned')} · ${name}`}
-        onToggle={() => onToggle(id)}
-        className={clsx(
-          'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-panel border p-1',
-          list ? 'size-12' : 'size-[72px]',
-          livingQualityClass(item.quality),
-        )}
+  const place = livingPlace(catalog, item, language);
+  const icon = (size: 48 | 72) => (
+    <LivingThumb item={item} size={size} checked={checked} onToggle={() => onToggle(id)} bag={bagEntry(bag, id)} />
+  );
+  const title = (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+      <button
+        type="button"
+        onClick={() => onOpen(id)}
+        className="min-w-0 text-left text-body font-bold text-text-primary [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-panel"
       >
-        <HandbookItemIcon name={item.name} size={list ? 40 : 64} className="!bg-transparent" />
-      </CollectIcon>
-      <div className={clsx('min-w-0 flex-1', list ? 'flex flex-wrap items-center gap-x-3 gap-y-1' : 'flex flex-col gap-1')}>
-        <button
-          type="button"
-          onClick={() => onOpen(id)}
-          className={clsx(
-            'truncate text-left text-body font-bold text-text-primary after:absolute after:inset-0 after:rounded-panel',
-            list && 'min-w-[180px]',
-          )}
-        >
-          {name}
-        </button>
-        <span className="flex flex-wrap items-center gap-1">
-          <span className={clsx('rounded-xs border px-[5px] text-caption font-semibold', livingQualityClass(item.quality))}>
-            {t(`handbook.living.qualities.${item.quality}`)}
-          </span>
-          <span className="rounded-xs bg-bg-panel px-[5px] py-px text-caption text-text-secondary">
-            {livingLabel(item.sub ?? catalog.kindName(item.kind), language)}
-          </span>
-          {item.set && (
-            <span className="rounded-xs bg-bg-panel px-[5px] py-px text-caption text-text-secondary">
-              {livingLabel(item.set, language)}
-            </span>
-          )}
-          <BagCount shelf={bag} id={id} />
-        </span>
-        <span className={clsx('text-caption text-text-secondary', list ? 'ml-auto' : 'line-clamp-2')} data-living-way>
-          {livingWaySummary(item, language, t)}
-        </span>
-        <span className={clsx('flex flex-wrap items-center gap-1.5', !list && 'mt-0.5')}>
-          <WishButton id={id} name={name} />
-          {item.glenn !== undefined && onSearchAggregator && (
-            <ShopSearchButton name={item.name} onSearch={onSearchAggregator} />
-          )}
-        </span>
+        {name}
+      </button>
+      {place && <span className="text-caption text-text-secondary" data-living-place>{place}</span>}
+    </span>
+  );
+  const way = <span className="text-caption text-text-secondary" data-living-way>{livingWaySummary(item, language, t)}</span>;
+  const actions = (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <WishButton id={id} name={name} />
+      <CraftButton item={item} name={name} />
+      {item.glenn !== undefined && onSearchAggregator && (
+        <ShopSearchButton name={item.name} onSearch={onSearchAggregator} />
+      )}
+    </span>
+  );
+  if (layout === 'list') {
+    return (
+      <article data-living-card={id} className={clsx(CARD, LIST_ROW, 'py-2')}>
+        <span className="flex min-w-0 basis-full items-center gap-3">{icon(48)}{title}</span>
+        <span className="text-caption text-text-secondary empty:hidden @min-[760px]:empty:block">{item.set && livingLabel(item.set, language)}</span>
+        {way}
+        <span className="ml-auto">{actions}</span>
+      </article>
+    );
+  }
+  return (
+    <article data-living-card={id} className={clsx(CARD, 'flex items-center gap-3 py-3')}>
+      {icon(72)}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {title}
+        {way}
+        <span className="mt-0.5">{actions}</span>
       </div>
     </article>
+  );
+}
+
+/** 列表的表头，和每一行的列对齐；放不下几列时不显示 */
+export function LivingListHead() {
+  const { t } = useTranslation();
+  return (
+    <div className={clsx(LIST_ROW, 'px-3.5 text-caption font-semibold text-text-muted @max-[760px]:hidden')} data-living-list-head>
+      <span>{t('handbook.living.name')}</span>
+      <span>{t('handbook.living.set')}</span>
+      <span>{t('handbook.living.way')}</span>
+    </div>
   );
 }

@@ -1,15 +1,8 @@
+import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { craftProfit } from '@/utils/craftProfit';
-import { CRAFT_WAY, GLENN_WAY, livingLabel, livingWays, UNKNOWN_WAY, type LivingItem } from '@/utils/livingCatalog';
+import { CRAFT_WAY, GLENN_WAY, livingLabel, livingWays, UNKNOWN_WAY, type LivingCatalog, type LivingItem } from '@/utils/livingCatalog';
 import { signed } from '@/utils/signed';
-
-/** 品质的底色：和游戏一样，普通灰、优质蓝、珍稀紫、特等和奇迹金 */
-export function livingQualityClass(quality: number): string {
-  if (quality >= 4) return 'mp-chip-gold';
-  if (quality === 3) return 'mp-chip-purple';
-  if (quality === 2) return 'mp-chip-blue';
-  return 'border-border bg-bg-panel text-text-secondary';
-}
 
 /** 一种来源的叫法 */
 export function livingWayLabel(way: string, language: string, t: TFunction): string {
@@ -19,12 +12,8 @@ export function livingWayLabel(way: string, language: string, t: TFunction): str
   return livingLabel(way, language);
 }
 
-/** 来源后面跟的钱：自己做的写收益，买的写价格（pieces 件一共多少）；没有就是空 */
-function wayMoney(way: string, item: LivingItem, language: string, t: TFunction, pieces = 1): string {
-  if (way === CRAFT_WAY) {
-    const crafted = craftProfit(item);
-    return crafted ? t('handbook.living.profitShort', { profit: signed((crafted.sell - crafted.materials) * pieces) }) : '';
-  }
+/** 来源后面跟的价格（pieces 件一共多少）；没有就是空 */
+function wayPrice(way: string, item: LivingItem, language: string, t: TFunction, pieces: number): string {
   if (way === GLENN_WAY) return t('handbook.coinsAmount', { price: (item.glenn ?? 0) * pieces });
   return item.price !== undefined && item.currency ? `${item.price * pieces} ${livingLabel(item.currency, language)}` : '';
 }
@@ -38,10 +27,27 @@ export function craftProfitText(item: LivingItem, t: TFunction): string | null {
   return t(starred ? 'handbook.living.profitValueStars' : 'handbook.living.profitValue', { profit: signed(sell - materials), sell, materials });
 }
 
-/** 卡片上的一行「怎么获得」：第一种来源和钱（pieces 件一共多少）；还有别的来源时加「等 N 种」 */
+/** 卡片上的一行「怎么获得」：第一种来源和价格，自己做的写收益（pieces 件一共多少）；还有别的来源时写另有几种 */
 export function livingWaySummary(item: LivingItem, language: string, t: TFunction, pieces = 1): string {
   const [way, ...rest] = livingWays(item);
-  const price = wayMoney(way, item, language, t, pieces);
-  const text = [livingWayLabel(way, language, t), price].filter(Boolean).join(' · ');
+  const crafted = way === CRAFT_WAY ? craftProfit(item) : null;
+  const text = crafted
+    ? t('handbook.living.profitShort', { profit: signed((crafted.sell - crafted.materials) * pieces) })
+    : [livingWayLabel(way, language, t), wayPrice(way, item, language, t, pieces)].filter(Boolean).join(' · ');
   return rest.length ? t('handbook.living.moreWays', { way: text, count: rest.length }) : text;
 }
+
+/** 放在哪、穿在哪，从图和名字看不出来的分类；其余的只在详情里写 */
+const PLACES: ReadonlySet<string> = new Set(['壁挂装饰', '顶挂装饰', '悬挂植物', '水面装饰', 'handhelds', 'back-accessories']);
+
+/** 写在名称旁边的分类，大多数物品没有 */
+export function livingPlace(catalog: LivingCatalog, item: LivingItem, language: string): string | null {
+  if (!PLACES.has(item.sub ?? item.kind)) return null;
+  return livingLabel(item.sub ?? catalog.kindName(item.kind), language);
+}
+
+/** 卡片上「想要」「自动制作」这样的开关按钮，`on` 是已经加上的样子 */
+export const livingButton = (on: boolean) => clsx(
+  'relative z-10 mp-btn mp-btn-xs shrink-0',
+  on && 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent',
+);

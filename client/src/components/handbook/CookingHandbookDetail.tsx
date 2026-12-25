@@ -217,7 +217,6 @@ export function CookingHandbookDetail({
               </div>
             );
           })}
-          <p className="text-xs text-text-secondary">{t('handbook.giftTags')}</p>
         </HandbookSection>
       )}
 

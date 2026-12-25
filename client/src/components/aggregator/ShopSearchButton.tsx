@@ -11,7 +11,7 @@ export function ShopSearchButton({ name, onSearch }: { name: string; onSearch: (
       data-shop-search={name}
       data-mp-tooltip={name}
       aria-label={`${t('aggregator.shopSearch')} ${name}`}
-      className="relative z-10 inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent text-xs font-semibold hover:brightness-95 transition-all whitespace-nowrap shrink-0"
+      className="relative z-10 mp-btn mp-btn-xs shrink-0 text-accent"
     >
       <Navigation className="w-3 h-3 shrink-0" />
       <span>{t('aggregator.tabTitle')}</span>

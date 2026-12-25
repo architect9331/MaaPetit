@@ -335,7 +335,7 @@ export function CookingAutoCookPanel({
         onExplore={toExplore}
         collected={collected}
       />
-      <p className="whitespace-pre-line text-caption text-text-muted">{t(explore ? 'cookingWorkbench.exploreNote' : 'cookingWorkbench.autoCookNote')}</p>
+      {explore && <p className="text-caption text-text-muted">{t('cookingWorkbench.exploreNote')}</p>}
     </section>
   );
 }

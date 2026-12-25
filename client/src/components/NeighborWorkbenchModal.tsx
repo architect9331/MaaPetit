@@ -13,7 +13,7 @@ import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { RecipePeekCard } from './handbook/RecipePeekCard';
 import { GiftTagPeek } from './handbook/GiftTagPeek';
 import { LivingPeekCard } from './living/LivingPeekCard';
-import { giftTagItems } from '@/utils/handbookGiftTags';
+import { giftTagCount, giftTagItems } from '@/utils/handbookGiftTags';
 import { useLivingEntries } from '@/utils/livingLookup';
 import {
   HandbookChoice,
@@ -234,7 +234,7 @@ export function NeighborWorkbenchModal({
   const [mode, setMode] = useState<ProgressFilter>('all');
   const [layout, setLayout] = useState<HandbookLayout>('grid');
   const [peekRecipeId, setPeekRecipeId] = useState<string | null>(null);
-  const [peekTag, setPeekTag] = useState<{ name: string; itemCount?: number } | null>(null);
+  const [peekTag, setPeekTag] = useState<{ name: string } | null>(null);
   const [peekLiving, setPeekLiving] = useState<string | null>(null);
   const { owned, saveFailed, toggle, mark } = useHandbookProgress(
     'maapetit-neighbor-met-v1',
@@ -315,14 +315,15 @@ export function NeighborWorkbenchModal({
               {neighbor.gifts[kind]?.map((gift) =>
                 gift.kind === 'tag' ? (
                   (() => {
-                    // 有清单的标签（本地图鉴或 BWIKI 整理）整张卡可点，弹出全部物品；没有的保持纯展示。
-                    const listed = Boolean(giftTagItems(gift.name));
+                    // 有清单的标签整张卡可点，弹出全部物品；没有的保持纯展示。件数按清单写，没有清单时用资料里的。
+                    const list = giftTagItems(gift.name, living);
+                    const count = list ? giftTagCount(list) : gift.itemCount;
                     const content = (
                       <>
                         <span className="block">
-                          <strong>{nt(gift.name.replace(/^#/, ''))}</strong> ·{' '}
-                          {t('handbook.itemCount', { count: gift.itemCount ?? 0 })}
-                          {listed && <span className="text-text-secondary"> ›</span>}
+                          <strong>{nt(gift.name.replace(/^#/, ''))}</strong>
+                          {count ? ` · ${t(list?.source === 'recipe' ? 'handbook.giftTagRecipe' : 'handbook.itemCount', { count })}` : ''}
+                          {list && <span className="text-text-secondary"> ›</span>}
                         </span>
                         <span className="mt-1 flex flex-wrap gap-1">
                           {gift.preview?.map((itemName, index) => (
@@ -334,7 +335,7 @@ export function NeighborWorkbenchModal({
                       </>
                     );
                     const card = 'block w-full rounded-sm border border-border bg-bg-elevated p-2 text-left text-xs';
-                    return listed ? (
+                    return list ? (
                       <button
                         key={gift.name}
                         type="button"
@@ -376,7 +377,6 @@ export function NeighborWorkbenchModal({
             </div>
           ))}
         </div>
-        <p className="text-xs text-text-secondary">{t('handbook.giftTagsOpen')}</p>
       </HandbookSection>
 
       <HandbookSection title={t('handbook.signatureRecipe')}>

@@ -798,6 +798,9 @@ export function AutoCookReserveList({
           ))}
         </ul>
       )}
+      {ALL_FISH in reserve && reserved.some((id) => id !== ALL_FISH && isFish(id)) && (
+        <p className="text-caption text-text-muted" data-autocook-reserve-overlap>{t('cookingWorkbench.autoCookReserveOverlap')}</p>
+      )}
     </div>
   );
 }
