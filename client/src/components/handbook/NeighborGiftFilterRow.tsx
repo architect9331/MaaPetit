@@ -1,32 +1,27 @@
 /**
- * 料理图鉴「高级筛选」里的「友邻」：选一位友邻，只看他有送礼反应的菜；再按最喜爱、喜欢、不喜欢细分（可多选）。
- * 数字是全部菜谱里符合这一项的数量，和其他筛选项一样。
+ * 「高级筛选」里的「友邻」一行（料理、家具、服饰）：选一位友邻，只看对方有送礼反应的；再按最喜爱、喜欢、
+ * 不喜欢细分（可多选）。数字是整本图鉴里符合这一项的数量，和其他筛选项一样。
  */
-import { useMemo } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { giftReactions } from '@/utils/cookingNeighborGifts';
-import { countGifts, GIFT_REACTIONS, type NeighborGiftFilter } from '@/utils/neighborGifts';
-import { MultiChipGroup } from './CookingRecipeStatus';
+import { GIFT_REACTIONS, type GiftCount, type NeighborGiftFilter } from '@/utils/neighborGifts';
+import { MultiChipGroup } from '../CookingRecipeStatus';
 
 export function NeighborGiftFilterRow({
   value,
+  counts,
   onChange,
 }: {
   value: NeighborGiftFilter;
+  /** 每位友邻、每种反应各有几件，见 countGifts */
+  counts: ReadonlyMap<string, GiftCount>;
   onChange: (next: NeighborGiftFilter) => void;
 }) {
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
-  // 每位友邻、每种反应各有几道菜；资料不随界面变，只算一次
-  const counts = useMemo(
-    () => countGifts(CUISINE_RECIPES, neighbors.map(({ id }) => id), giftReactions),
-    [],
-  );
   const listed = neighbors.filter((neighbor) => (counts.get(neighbor.id)?.any ?? 0) > 0);
   const selected = value.neighbor ? counts.get(value.neighbor) : undefined;
   const title = t('handbook.neighborFilter');

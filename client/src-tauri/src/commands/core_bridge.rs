@@ -92,6 +92,20 @@ pub async fn read_bag_scan(session: String) -> Result<Option<Value>, String> {
 }
 
 #[tauri::command]
+pub async fn read_neighbor_scan(session: String) -> Result<Option<Value>, String> {
+    maapetit_account::read_neighbor_scan(session)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn read_craft_queue(session: String) -> Result<Option<Value>, String> {
+    maapetit_account::read_craft_queue(session)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn living_icons_status(
     aggregator: State<'_, Arc<AggregatorState>>,
 ) -> Result<maapetit_web::living_icons::LivingIcons, String> {
@@ -190,6 +204,7 @@ pub async fn save_backpack_scan(
     events: State<'_, Arc<EventBus>>,
     account_key: String,
     sections: serde_json::Map<String, Value>,
+    ingredients: Option<Value>,
 ) -> Result<Value, String> {
     maapetit_account::save_backpack_scan(
         || {
@@ -197,6 +212,23 @@ pub async fn save_backpack_scan(
         },
         account_key,
         sections,
+        ingredients,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn edit_backpack(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+    changes: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::edit_backpack(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        changes,
     )
     .await
 }
@@ -216,6 +248,27 @@ pub async fn update_ingredient_groups(
             events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
         },
         groups,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_neighbors() -> Result<Value, String> {
+    maapetit_account::get_neighbors().await
+}
+
+#[tauri::command]
+pub async fn update_neighbors(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+    changes: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::update_neighbors(
+        || {
+            events.emit(maapetit_maa::CoreEvent::NeighborsChanged);
+        },
+        account_key,
+        changes,
     )
     .await
 }

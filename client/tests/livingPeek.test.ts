@@ -59,7 +59,7 @@ describe('the furniture and clothing card on the friends page', () => {
     await render(React.createElement(LivingPeekCard, { entry: entry('布艺小方凳'), onClose: vi.fn(), onSearchAggregator }));
     expect(peek()!.textContent).toContain('220 碎钱');
     await click(button('聚合站')!);
-    expect(onSearchAggregator).toHaveBeenCalledWith('布艺小方凳');
+    expect(onSearchAggregator).toHaveBeenCalledWith('布艺小方凳', 'shop');
   });
 
   it('marks the item in the same place as the furniture page', async () => {
@@ -72,14 +72,13 @@ describe('the furniture and clothing card on the friends page', () => {
     expect(JSON.parse(store.get(OWNED)!)).toEqual(['1101', String(item.id)]);
   });
 
-  it('tells players that gifts can be opened and lead to the market', async () => {
-    await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose: vi.fn(), initialNeighborId: 'manna' }));
-    await React.act(async () => { await loadLivingEntries(); });
-    const hint = (name: string) => elements().find((element) => element.getAttribute(name) !== null);
-    expect(hint('data-gifts-hint')!.textContent).toContain('聚合站');
-    expect(hint('data-gift-tag-hint')).toBeUndefined();
-    await click(elements().find((element) => element.getAttribute('data-gift-tag') === '黑色')!);
-    expect(hint('data-gift-tag-hint')!.textContent).toContain('聚合站');
+  it('says that an outfit bought through the aggregator is not the one to give', async () => {
+    const onSearchAggregator = vi.fn();
+    const outfit = [...(await loadLivingEntries()).values()].find(({ item }) => item.neighbor && item.glenn !== undefined)!;
+    await render(React.createElement(LivingPeekCard, { entry: outfit, gift: true, onClose: vi.fn(), onSearchAggregator }));
+    expect(peek()!.textContent).toContain('聚合站买到的是普通款，不能直接送友邻');
+    await click(button('聚合站')!);
+    expect(onSearchAggregator).toHaveBeenCalledWith(outfit.item.name, 'shop');
   });
 
   it('opens from a named gift, an outfit and a tag list, and goes back to where it was', async () => {
@@ -93,6 +92,18 @@ describe('the furniture and clothing card on the friends page', () => {
       expect(peek()!.getAttribute('data-living-peek')).toBe(String(entry(name).item.id));
       await click(peek()!.elements('button').find((element) => element.getAttribute('aria-label') === '关闭')!);
       expect(peek()).toBeUndefined();
+    }
+    // An outfit given as a gift is the version for neighbors. Shops sell the player's own, which is needed first.
+    await click(elements().find((element) => element.getAttribute('data-gift-tag') === '拖鞋')!);
+    await click(button('眠月拖鞋')!);
+    expect(peek()!.textContent).toContain(`友邻衣橱 · ${entry('眠月拖鞋').item.neighborPrice} 友邻服饰币`);
+    expect(peek()!.textContent).toContain('普通款未收集');
+    expect(peek()!.textContent).toContain('先有普通款，友邻衣橱才会刷出友邻版；');
+    expect(peek()!.elements('button').some((element) => element.getAttribute('data-shop-search') !== null)).toBe(false); // from the TV shop
+    expect(button('简单人字拖')).toBeUndefined();
+    for (const mark of ['data-living-peek', 'data-gift-tag-peek']) {
+      await click(elements().find((element) => element.getAttribute(mark) !== null)!.elements('button')
+        .find((element) => element.getAttribute('aria-label') === '关闭')!);
     }
     await click(elements().find((element) => element.getAttribute('data-gift-tag') === '黑色')!);
     expect(button('公园长凳')!.textContent).toContain('›');

@@ -2,7 +2,7 @@
 import { useMemo } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useWishlistStore } from '@/stores/wishlistStore';
+import { removeWishes, useWishlistStore } from '@/stores/wishlistStore';
 import {
   COINS,
   groupWishes,
@@ -19,6 +19,8 @@ import { NumberInput } from '../FormControls';
 import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
 import { HandbookLink, HandbookSection } from '../handbook/HandbookUI';
 import { SelectDropdown } from '../ui/SelectDropdown';
+import { undoToast } from '../ui/undoToast';
+import { CraftButton } from './CraftButton';
 import { livingWaySummary } from './livingCardInfo';
 import { WishShops } from './WishShops';
 
@@ -102,6 +104,7 @@ export function Wishlist({ catalog, browseLabel, owned, onOpen, onSearchAggregat
             options={(['craft', 'glenn'] as const).map((value) => ({ value, label: titles[value] }))}
           />
         )}
+        {section === 'craft' && <CraftButton item={item} name={name} />}
         {section === 'glenn' && onSearchAggregator && <ShopSearchButton name={item.name} onSearch={onSearchAggregator} />}
         <div className="inline-flex items-center gap-1">
           <button type="button" className={STEP_CLASS} disabled={count <= 1} onClick={() => set(count - 1)}
@@ -133,13 +136,14 @@ export function Wishlist({ catalog, browseLabel, owned, onOpen, onSearchAggregat
         </p>
         {collected.length > 0 && (
           <button type="button" className="mp-btn mp-btn-sm" data-wish-remove-owned
-            onClick={() => void change(Object.fromEntries(collected.map(({ id }) => [id, null])))}>
+            onClick={() => undoToast(t('handbook.living.wishRemoved', { kinds: collected.length }), removeWishes(collected.map(({ id }) => id)), t)}>
             {t('handbook.living.wishRemoveOwned', { kinds: collected.length })}
           </button>
         )}
       </div>
       {SECTIONS.map((section) => groups[section].length > 0 && (
-        <HandbookSection key={section} title={`${titles[section]} · ${groups[section].length}`}>
+        <HandbookSection key={section} title={titles[section]}>
+          {section === 'glenn' && <WishShops />}
           <ul className="divide-y divide-border/60" data-wish-section={section}>
             {groups[section].map((entry) => row(section, entry))}
           </ul>
@@ -148,11 +152,10 @@ export function Wishlist({ catalog, browseLabel, owned, onOpen, onSearchAggregat
               {t('handbook.living.wishTotal', { amount: total(section) })}
             </p>
           )}
-          {section === 'glenn' && <WishShops />}
         </HandbookSection>
       ))}
       {materials.length > 0 && (
-        <HandbookSection title={`${t('handbook.living.wishMaterials')} · ${materials.length}`}>
+        <HandbookSection title={t('handbook.living.wishMaterials')}>
           <div className="flex flex-wrap gap-2" data-wish-materials>
             {materials.map(({ name, count }) => (
               <HandbookLink key={name} icon={name}>{livingMaterialName(name, language)} ×{count}</HandbookLink>

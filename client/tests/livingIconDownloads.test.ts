@@ -18,7 +18,7 @@ vi.mock('react-i18next', () => ({
 import { LivingIconDownloads } from '@/components/living/LivingIconDownloads';
 import { downloadLivingIcons, fetchLivingIcons, stopLivingIcons, type LivingIcons } from '@/services/livingIconService';
 
-const NONE: LivingIcons = { pack: 'missing', packBytes: 2_530_937, saved: 12, total: 1823, downloading: null, failed: null };
+const NONE: LivingIcons = { pack: 'missing', packBytes: 3_801_000, saved: 12, total: 2659, downloading: null, failed: null };
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
 
@@ -54,7 +54,7 @@ describe('the icons of the backpack scan', () => {
     await show(NONE);
     expect(text()).toContain('bag.icons.missing');
     expect(buttons().map((element) => element.textContent)).toEqual([
-      'bag.icons.fromRepository(size=2.5)', 'bag.icons.fromWiki(size=81)']);
+      'bag.icons.fromRepository(size=3.8)', 'bag.icons.fromWiki(size=120)']);
 
     host.apiGet.mockResolvedValue({ ...NONE, downloading: 'wiki', saved: 40 });
     await press('fromWiki');
@@ -126,14 +126,13 @@ describe('the icons of the backpack scan', () => {
     expect(text()).not.toContain('bag.icons.failed');
   });
 
-  it('offers a newer pack, and nothing when the pack is the current one', async () => {
+  it('offers a newer pack, and stays away when the icons were here from the start', async () => {
     await show({ ...NONE, pack: 'outdated' });
     expect(text()).toContain('bag.icons.outdated');
     expect(buttons()).toHaveLength(2);
     await React.act(async () => root.render(null));
     await show({ ...NONE, pack: 'current' });
-    expect(text()).toContain('bag.icons.ready');
-    expect(buttons()).toEqual([]);
+    expect(text()).toBe('');
   });
 
   it('is left out when the host does not answer', async () => {

@@ -8,12 +8,14 @@ import type { ReactNode } from 'react';
 export function CollectIcon({
   checked,
   label,
+  tooltip = label,
   onToggle,
   className,
   children,
 }: {
   checked: boolean;
   label: string;
+  tooltip?: string;
   onToggle: () => void;
   className?: string;
   children: ReactNode;
@@ -23,7 +25,7 @@ export function CollectIcon({
       type="button"
       aria-pressed={checked}
       aria-label={label}
-      data-mp-tooltip={label}
+      data-mp-tooltip={tooltip}
       data-collect-icon={checked ? 'yes' : 'no'}
       onClick={(event) => {
         event.stopPropagation();

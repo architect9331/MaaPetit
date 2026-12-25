@@ -540,11 +540,6 @@ function IsletDetails({
               {islet.plus ? ' +' : ''}
             </p>
             <h3 className={compact ? 'text-lg font-bold' : 'text-xl font-bold'}>{name}</h3>
-            {locale.toLowerCase().startsWith('zh') && (
-              <p className="text-xs text-text-secondary">
-                {islet.names.en} · {islet.names['zh-TW']}
-              </p>
-            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button

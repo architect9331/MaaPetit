@@ -1,33 +1,26 @@
-/** 「扫描背包」：读游戏背包里的家具和服饰，把件数存进当前账号的背包，家具图鉴和服饰图鉴里显示 */
+/** 「扫描背包」：读游戏背包的各个页签，把件数存进当前账号的背包，在图鉴里显示并标成已收集；其中的食材更新料理「库存」 */
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
 import i18n from '@/i18n';
-import { loadLivingCatalogs } from '@/utils/albumProgress';
-import { apiGet } from '@/utils/backendApi';
-import { BAG_SECTIONS, bagShelves, countBag, type BagResults, type BagShelves } from '@/utils/bagLiving';
-import type { LivingCatalogId } from '@/utils/livingCatalog';
+import { loadLivingCatalogs, markCollected } from '@/utils/albumProgress';
+import { BAG_SECTIONS, bagShelves, collectedInBag, countBag, materialShelf, type BagResults, type BagSectionId, type BagShelves } from '@/utils/bagLiving';
+import { starSlots } from '@/utils/cuisineInventory';
 import { loggers } from '@/utils/logger';
-import { isTauri } from '@/utils/paths';
-import { randomUUID } from '@/utils/randomUUID';
-import { fetchBackpack, saveBackpackScan, type BackpackView } from './backpackService';
+import { editBackpack, fetchBackpack, saveBackpackScan, type BackpackView } from './backpackService';
+import type { CuisineInventory } from './cuisineRecordService';
 import { watchJournal } from './hostClient';
+import { createScanRun, type ScanProgress, type ScanReport } from './scanRun';
 
-const INSTANCE_ID = 'maapetit-bag-scan';
-
-interface BagReport {
-  status?: 'running' | 'succeeded' | 'failed' | 'stopped';
-  lines?: unknown;
-  /** 扫描的是哪个账号的背包，扫描开始时就定下 */
-  account?: string | null;
+interface BagReport extends ScanReport {
   results?: BagResults | null;
 }
 
-interface BagState {
-  busy: boolean;
-  stopping: boolean;
-  sections: LivingCatalogId[];
-  lines: string[];
+interface BagState extends ScanProgress {
+  sections: BagSectionId[];
+  /** shelves 和 ingredients 是哪个账号的；还没读到时为 null */
+  account: string | null;
   shelves: BagShelves;
+  /** 其中的食材，按星级分开的数量 */
+  ingredients: CuisineInventory | null;
   /** 存过的件数读不出来 */
   loadFailed: boolean;
 }
@@ -37,17 +30,18 @@ export const useBag = create<BagState>(() => ({
   stopping: false,
   sections: ['furniture'],
   lines: [],
+  account: null,
   shelves: {},
+  ingredients: null,
   loadFailed: false,
 }));
 
-let cancellation: AbortController | null = null;
 let unwatch: (() => void) | null = null;
 /** 读和存按发出的先后编号，只用最后发出的那次的结果 */
 let requests = 0;
 
-function show(request: number, { sections }: BackpackView): void {
-  if (request === requests) useBag.setState({ shelves: bagShelves(sections), loadFailed: false });
+function show(request: number, { selected_key: account, sections, ingredients }: BackpackView): void {
+  if (request === requests) useBag.setState({ account, shelves: bagShelves(sections, ingredients), ingredients, loadFailed: false });
 }
 
 /** 读出当前账号存过的件数；之后别处存了新的会自动重读 */
@@ -66,132 +60,77 @@ function notifyToast(kind: 'success' | 'error', message: string): void {
   void import('sonner').then(({ toast }) => toast[kind](message));
 }
 
-const linesOf = (report: BagReport | null): string[] =>
-  Array.isArray(report?.lines) ? report.lines.filter((line): line is string => typeof line === 'string') : [];
-
-function readBagReport(session: string): Promise<BagReport | null> {
-  return isTauri()
-    ? invoke<BagReport | null>('read_bag_scan', { session })
-    : apiGet<BagReport | null>(`/bag-scan?session=${encodeURIComponent(session)}`);
+/** 手动改一种材料的数量，按星级分开，没有星级的只有一项；null 是拿掉，和全填 0 一样。记给页面上显示的那个账号。没有存下时提示并返回 false */
+export async function setMaterialCount(id: string, counts: number[] | null): Promise<boolean> {
+  const { account } = useBag.getState();
+  const request = ++requests;
+  const shelf = materialShelf(id);
+  // 食材的记录里没有「拿掉」，删了就分不清是没有还是没看过，所以写成 0
+  const change = shelf === 'ingredients' ? (counts ?? Array<number>(starSlots(id)).fill(0)) : counts?.[0] || null;
+  try {
+    if (account === null) throw new Error('还没有读到背包记录');
+    show(request, await editBackpack(account, { [shelf]: { [id]: change } }));
+    return true;
+  } catch (error) {
+    loggers.app.warn('保存手动改的件数失败:', error);
+    notifyToast('error', i18n.t('bag.saveFailed'));
+    return false;
+  }
 }
 
-/** 打开窗口时只选当前页面的那一类 */
-export function presetBagSection(section: LivingCatalogId): void {
-  if (!cancellation) useBag.setState({ sections: [section] });
+/** 打开窗口时只选当前页面的那几类 */
+export function presetBagSection(section: BagSectionId | readonly BagSectionId[]): void {
+  if (!scan.running()) useBag.setState({ sections: typeof section === 'string' ? [section] : [...section] });
 }
 
-export function toggleBagSection(section: LivingCatalogId): void {
+export function toggleBagSection(section: BagSectionId): void {
   const { sections } = useBag.getState();
-  if (cancellation || (sections.includes(section) && sections.length === 1)) return;
+  if (scan.running() || (sections.includes(section) && sections.length === 1)) return;
   useBag.setState({
     sections: BAG_SECTIONS.filter((key) => (key === section ? !sections.includes(key) : sections.includes(key))),
   });
 }
 
-export function stopBagScan(): void {
-  if (!cancellation) return;
-  useBag.setState({ stopping: true });
-  cancellation.abort();
-}
-
-/** 加一行进度；和上一行相同时不重复 */
-function addLine(line: string): void {
-  useBag.setState(({ lines }) => ({ lines: lines[lines.length - 1] === line ? lines : [...lines, line] }));
-}
-
-/** 把报告里读完的几类存进扫描时登录的账号；一类也没有时什么都不做 */
-async function keepResults(report: BagReport | null): Promise<void> {
-  if (!report?.results || !Object.keys(report.results).length) return;
-  await loadLivingCatalogs(BAG_SECTIONS);
-  const scans = countBag(report.results);
-  if (!scans || !report.account) throw new Error(i18n.t('bag.invalid'));
+/** 把报告里读完的几类存进扫描时登录的账号，并把其中的生物、家具和服装标成已收集 */
+async function keepResults(report: BagReport): Promise<void> {
+  const living = (['furniture', 'clothing'] as const).filter((section) => report.results?.[section]);
+  await loadLivingCatalogs(living);
+  const found = countBag(report.results);
+  if (!found || !report.account) throw new Error(i18n.t('bag.invalid'));
   try {
     const request = ++requests;
-    const view = await saveBackpackScan(report.account, scans);
+    const view = await saveBackpackScan(report.account, found.sections, found.ingredients);
     if (view.active_key === null || view.active_key === view.selected_key) show(request, view);
     else {
       // 扫描后换了账号：页面显示的是现在的账号，不能换成刚存下的这份
-      addLine(i18n.t('bag.otherAccount'));
+      // 图鉴的收集进度不分账号，另一个账号的东西不往里标
+      scan.addLine(i18n.t('bag.otherAccount'));
       void loadBagShelves();
+      return;
     }
   } catch (error) {
     loggers.app.warn('保存背包记录失败:', error);
     throw new Error(i18n.t('bag.saveFailed'));
   }
-}
-
-export async function startBagScan(): Promise<void> {
-  if (cancellation) return;
-  const { sections } = useBag.getState();
-  const session = randomUUID().replace(/-/g, '');
-  const controller = new AbortController();
-  cancellation = controller;
-  const { signal } = controller;
-  if (typeof document !== 'undefined') document.addEventListener('mxu-stop-tasks', stopBagScan);
-  useBag.setState({ busy: true, stopping: false, lines: [i18n.t('bag.connecting')] });
-
-  let reading = false;
-  let finished = false;
-  const poll = async () => {
-    if (reading || finished || signal.aborted) return;
-    reading = true;
-    try {
-      const lines = linesOf(await readBagReport(session));
-      if (lines.length && !finished && !signal.aborted) useBag.setState({ lines });
-    } catch {
-      /* 下一次轮询或结束时再读 */
-    } finally {
-      reading = false;
-    }
-  };
-
   try {
-    const { runWorkbenchTask } = await import('./workbenchTask');
-    await runWorkbenchTask({
-      instanceId: INSTANCE_ID,
-      taskName: 'bag_scan',
-      label: i18n.t('bag.task'),
-      entry: 'MaaPetit_BagScanNext',
-      params: { session, tabs: sections },
-      signal,
-      allowWeb: true,
-      pollIntervalMs: 750,
-      poll,
-      failureDetail: async () => {
-        finished = true;
-        const report = await readBagReport(session).catch(() => null);
-        const lines = linesOf(report);
-        if (lines.length) useBag.setState({ lines });
-        // 后一类失败时，前一类已经整页读完，照样存下
-        if (!signal.aborted) await keepResults(report);
-        return (report?.status === 'failed' && lines[lines.length - 1]) || i18n.t('bag.failed');
-      },
-      onSuccess: async () => {
-        finished = true;
-        const report = await readBagReport(session);
-        if (signal.aborted) throw new Error(i18n.t('bag.stopped'));
-        const lines = linesOf(report);
-        if (lines.length) useBag.setState({ lines });
-        // 一类也没有读到时没有东西可存，不能说成已保存
-        if (report?.status !== 'succeeded' || !Object.keys(report.results ?? {}).length) throw new Error(i18n.t('bag.failed'));
-        await keepResults(report);
-        const message = i18n.t('bag.saved');
-        addLine(message);
-        notifyToast('success', message);
-      },
-      onError: (message, aborted) => {
-        finished = true;
-        addLine(aborted ? i18n.t('bag.stopped') : message);
-      },
-    });
+    const added = collectedInBag(found).reduce((sum, [group, ids]) => sum + markCollected(group, ids), 0);
+    if (added) scan.addLine(i18n.t('bag.collected', { count: added }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    addLine(message);
-    notifyToast('error', message);
-  } finally {
-    finished = true;
-    if (typeof document !== 'undefined') document.removeEventListener('mxu-stop-tasks', stopBagScan);
-    cancellation = null;
-    useBag.setState({ busy: false, stopping: false });
+    loggers.app.warn('标记背包里的物品为已收集失败:', error);
+    throw new Error(i18n.t('bag.collectFailed'));
   }
 }
+
+const scan = createScanRun<BagReport>({
+  instanceId: 'maapetit-bag-scan',
+  taskName: 'bag_scan',
+  entry: 'MaaPetit_BagScanNext',
+  report: { command: 'read_bag_scan', path: '/bag-scan' },
+  texts: 'bag',
+  state: { get: useBag.getState, set: useBag.setState },
+  hasResults: ({ results }) => Object.keys(results ?? {}).length > 0,
+  keep: keepResults,
+});
+
+export const stopBagScan = scan.stop;
+export const startBagScan = (): Promise<void> => scan.start({ tabs: useBag.getState().sections });

@@ -215,14 +215,14 @@ NEIGHBOR_TEXT_OVERRIDES = {
     "含水果": "Có trái cây",
     "含番茄": "Có cà chua",
     "含海鲜": "Có hải sản",
-    "水果": "Trái cây",
-    "鱼": "Cá",
-    "花": "Hoa",
+    "树生水果": "Trái cây thân gỗ",
+    "水生生物": "Sinh vật dưới nước",
+    "鲜花": "Hoa",
     "拖鞋": "Dép",
-    "头戴物": "Đồ đội đầu",
+    "头部饰品": "Phụ Kiện Đầu",
     "肥料袋": "Túi phân bón",
     "神秘菜肴": "Món ăn bí ẩn",
-    "赶海生物": "Sinh vật bờ biển",
+    "海岸生物": "Sinh vật ven biển",
 }
 
 

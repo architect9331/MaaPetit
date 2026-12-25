@@ -70,11 +70,6 @@ export function CookingHandbookDetail({
       <HandbookHero
         name={name}
         icon={recipe.name}
-        caption={
-          detail && language.toLowerCase().startsWith('zh')
-            ? [detail.enName, detail.twName].filter(Boolean).join(' · ')
-            : undefined
-        }
       >
         <p className="text-sm font-semibold text-text-primary">
           {category} · {quality}
@@ -217,7 +212,6 @@ export function CookingHandbookDetail({
               </div>
             );
           })}
-          <p className="text-xs text-text-secondary">{t('handbook.giftTags')}</p>
         </HandbookSection>
       )}
 

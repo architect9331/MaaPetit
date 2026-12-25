@@ -29,6 +29,7 @@ function localeAliases(locale: HandbookPackLocale): Record<string, string | unde
   const langTag = locale === 'zh-TW' ? 'zh-TW' : locale;
   return {
     水稻: handbook['稻米'],
+    碎石: locale === 'zh-TW' ? '碎石' : MARKET_LOCALE_NAMES[locale]['石制'],
     雏菊: localizedFlowerFamilyName('daisy', langTag),
   };
 }

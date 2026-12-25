@@ -1,4 +1,4 @@
-"""扫描背包: which 家具 and 服饰 are in the backpack and how many, for the client to show.
+"""扫描背包: what is in the backpack and how many, tab by tab, for the client to show and count with.
 
 Plan: see whose backpack it is → open it → for each tab asked for → top to bottom → name the cells by their
 pictures and their order → select the ones that could be two items and read their names on the
@@ -19,23 +19,25 @@ from pathlib import Path
 import re
 from typing import Any
 
-from maapetit.agent.cuisine_record import certain_account_key
 from maapetit.agent.message_log import write_message
 from maapetit.agent.next.l3 import (
     ALBUM_SECTIONS,
     BAG_TABS,
+    BagItem,
     BagMacros,
     BagReading,
     BagTab,
     MacroFailed,
     load_pictures,
+    newest,
     save_pictures,
 )
 
 from .album_scan import pictures_path
-from .scan_report import ScanReport, cache_path, run_scan
+from .scan_report import ScanReport, cache_path, run_scan, scan_account
 
 LABEL = "背包扫描"
+KEPT_PICTURES = 4  # of one name: a thing can come in two colours or with marks on it
 
 
 def report_path() -> Path:
@@ -70,7 +72,8 @@ def opened_path(tab: str) -> Path:
 class BagReport(ScanReport):
     """What the backpack scan reports: the ``account`` it belongs to, and per tab how many cells, how
     many not recognised, and the items in the order of the list. ``count`` is null when the number
-    was not certain."""
+    was not certain. Goods also have the game's ``id``, creatures their ``stars``, and outfits ``neighbor``
+    when it is the version neighbors wear."""
 
     def __init__(self, plan: BagPlan, path: Path | None = None):
         super().__init__(LABEL, plan.session, path or report_path())
@@ -80,46 +83,40 @@ class BagReport(ScanReport):
     def found(self) -> dict[str, Any]:
         return {"account": self.account, "results": self._results}
 
+    @staticmethod
+    def _item(tab: BagTab, item: BagItem) -> dict[str, Any]:
+        entry: dict[str, Any] = {"name": item.name, "count": item.count}
+        if item.id is not None:
+            entry["id"] = item.id
+        if tab.stars:
+            entry["stars"] = item.stars
+        if item.neighbor:
+            entry["neighbor"] = True
+        return entry
+
     def read(self, tab: BagTab, reading: BagReading, text: str) -> None:
         self._results[tab.key] = {
             "cells": reading.cells, "unknown": reading.unknown,
-            "items": [{"name": item.name, "count": item.count} for item in reading.items],
+            "items": [self._item(tab, item) for item in reading.items],
         }
         self.publish(text, required=True)
 
 
 def album_pictures(tab: BagTab):
-    """What the album scan kept of the section of the same name."""
-    section = next(section for section in ALBUM_SECTIONS if section.key == tab.key)
-    return {name: picture for part in section.tabs for name, picture in load_pictures(pictures_path(part.key)).items()}
-
-
-def bag_account(macros: BagMacros) -> str:
-    """Whose backpack the scan reads, settled before it starts: the counts go there whatever the client
-    has open when they are saved. The UID the game shows, else the account the client treats as current.
-
-    A UID that is not the current account's has to read the same twice: one digit read wrong must not
-    start a backpack of its own."""
-    current = certain_account_key()
-    shown = macros.account_key()
-    if shown is not None and shown != current and macros.account_key() != shown:
-        shown = None
-    account = shown or current
-    if account is None:
-        raise MacroFailed("不知道现在登录的是哪个账号：没有读到游戏右下角的 UID，本机又存有几个账号的记录。"
-                          "请回到主界面，让 UID 露出来，再扫描一次。")
-    return account
+    """What the album scan kept of the section of the same name, if there is one."""
+    return {name: picture for section in ALBUM_SECTIONS if section.key == tab.key
+            for part in section.tabs for name, picture in load_pictures(pictures_path(part.key))}
 
 
 def scan_bag(macros: BagMacros, plan: BagPlan, report: BagReport) -> None:
     """Run the plan, one tab after the other. Raises ``MacroFailed``; what was read before stays reported."""
-    report.account = bag_account(macros)
+    report.account = scan_account(macros)
     for tab in plan.tabs:
         report.note(f"开始扫描背包的「{tab.title}」")
         opened = load_pictures(opened_path(tab.key))
         reading = macros.read_tab(tab, album_pictures(tab), opened, report.note)
         if reading.opened:
-            opened |= reading.opened
+            opened = newest([*opened, *reading.opened], KEPT_PICTURES)
             try:
                 save_pictures(opened_path(tab.key), opened, len(opened))
             except OSError as error:  # the counts are what was asked for

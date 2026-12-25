@@ -5,6 +5,7 @@ import { uiLanguage } from '@/i18n';
 import type { TFunction } from 'i18next';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { qualityClass } from './handbook/qualityClass';
 import {
   getApplianceLabel,
   getCategoryLabel,
@@ -133,14 +134,7 @@ function StaticIngredientChips({
 }
 
 function CatalogBuffBadge({ recipe }: { recipe: CuisineRecipe }) {
-  const { t } = useTranslation();
-  if (recipe.buffFamily === 'none') {
-    return (
-      <span className="inline-flex items-center min-h-[24px] px-2 rounded-xs bg-bg-panel text-caption font-medium leading-tight text-text-secondary">
-        {t('cookingWorkbench.pureStamina')}
-      </span>
-    );
-  }
+  if (recipe.buffFamily === 'none') return null;
   return (
     <span className="inline-flex items-center h-[24px] px-2 rounded-xs bg-[var(--mp-accent-soft)] text-accent text-caption font-semibold leading-none whitespace-nowrap max-w-full truncate">
       {getRecipeBuffLabel(recipe)}
@@ -188,17 +182,25 @@ function valueHint({ sale, slots }: RecipeValue, language: string, t: TFunction)
   return t('cookingWorkbench.valueHint', { detail, sale });
 }
 
+/** 正按哪一项排序，那一项用强调色 */
+export type HighlightedValue = 'efficiency' | 'profit' | null;
+
 /** 材料价、性价比（力气/碎钱）和做好卖掉的收益；没有固定食材的菜不显示 */
-function ValueReadout({ recipe, onOpen, className }: { recipe: CuisineRecipe; onOpen: () => void; className?: string }) {
+function ValueReadout({ recipe, highlight = null, onOpen, className }: {
+  recipe: CuisineRecipe;
+  highlight?: HighlightedValue;
+  onOpen: () => void;
+  className?: string;
+}) {
   const { t, i18n } = useTranslation();
   const value = recipeValue(recipe);
   const profit = cookingProfit(recipe);
   if (!value || profit === null) return null;
   const efficiency = staminaPerCoin(recipe);
-  const parts: [string, string][] = [
-    [t('cookingWorkbench.valueCost'), String(value.cost)],
-    ...(efficiency === null ? [] : [[t('cookingWorkbench.valueEfficiency'), efficiency.toFixed(2)] as [string, string]]),
-    [t('cookingWorkbench.valueProfit'), signed(profit)],
+  const parts = [
+    { key: 'cost', label: t('cookingWorkbench.valueCost'), text: String(value.cost) },
+    ...(efficiency === null ? [] : [{ key: 'efficiency', label: t('cookingWorkbench.valueEfficiency'), text: efficiency.toFixed(2) }]),
+    { key: 'profit', label: t('cookingWorkbench.valueProfit'), text: signed(profit) },
   ];
   return (
     <div
@@ -207,10 +209,11 @@ function ValueReadout({ recipe, onOpen, className }: { recipe: CuisineRecipe; on
       onClick={onOpen}
       className={clsx('relative z-10 flex cursor-pointer flex-wrap gap-x-3 gap-y-0.5 text-caption text-text-secondary tabular-nums', className)}
     >
-      {parts.map(([label, text]) => (
-        <span key={label} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+      {parts.map(({ key, label, text }) => (
+        <span key={key} data-value-highlight={key === highlight ? key : undefined}
+          className={clsx('inline-flex items-baseline gap-1 whitespace-nowrap', key === highlight && 'text-accent')}>
           {label}
-          <strong className="font-semibold text-text-primary">{text}</strong>
+          <strong className={clsx('font-semibold', key !== highlight && 'text-text-primary')}>{text}</strong>
         </span>
       ))}
     </div>
@@ -224,9 +227,14 @@ interface CatalogCardProps {
   locked?: boolean;
   /** 当前账号下的菜谱状态（解锁、熟练度），可点击修改 */
   statusSlot?: ReactNode;
+  highlight?: HighlightedValue;
   /** 网格卡片右下角的按钮（如「+自动探索」） */
   actionSlot?: ReactNode;
 }
+
+/** 菜的底色和游戏里一样：普通菜是蓝的，只有神秘料理是灰的 */
+const dishQualityClass = ({ quality, category }: CuisineRecipe) =>
+  qualityClass(quality === 'gold' ? 4 : quality === 'purple' ? 3 : category === 'mysterious' ? 1 : 2);
 
 /** 未解锁的菜图标是灰的，和其他图鉴里还没收集的图标一个样子；只表示状态，不能点 */
 const LOCKED_ICON = 'grayscale opacity-40';
@@ -238,6 +246,7 @@ export function CookingCatalogGridCard({
   locked = false,
   statusSlot,
   actionSlot,
+  highlight,
 }: CatalogCardProps) {
   const displayName = getRecipeName(recipe);
 
@@ -250,8 +259,8 @@ export function CookingCatalogGridCard({
       <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
         <div
           className={clsx(
-            'w-[72px] h-[72px] rounded-panel p-1 inline-flex items-center justify-center shrink-0 overflow-hidden',
-            `mp-cook-thumb-${recipe.quality}`,
+            'w-[72px] h-[72px] rounded-panel border p-1 inline-flex items-center justify-center shrink-0 overflow-hidden',
+            dishQualityClass(recipe),
           )}
         >
           <HandbookItemIcon
@@ -270,13 +279,8 @@ export function CookingCatalogGridCard({
             {displayName}
           </button>
 
-          {/* Row 2: 菜系… → 分类（品质看图框底色，不再重复文字） */}
+          {/* Row 2: 分类（品质看图框底色；荤素、汤羹这些标签在详情里） */}
           <div className="flex items-center flex-wrap gap-1">
-            {recipe.tags.map((tag) => (
-              <span key={tag} className="mp-cook-tag">
-                {getRecipeTagLabel(tag)}
-              </span>
-            ))}
             <span className="mp-cook-tag">{getCategoryLabel(recipe.category)}</span>
           </div>
 
@@ -300,7 +304,7 @@ export function CookingCatalogGridCard({
         </div>
       </div>
 
-      <ValueReadout recipe={recipe} onOpen={onOpen} className="mt-auto justify-between border-t border-border/60 pt-2" />
+      <ValueReadout recipe={recipe} highlight={highlight} onOpen={onOpen} className="mt-auto justify-between border-t border-border/60 pt-2" />
     </article>
   );
 }
@@ -311,6 +315,7 @@ function CookingCatalogListRow({
   onOpen,
   locked = false,
   statusSlot,
+  highlight,
 }: CatalogCardProps) {
   const displayName = getRecipeName(recipe);
 
@@ -323,8 +328,8 @@ function CookingCatalogListRow({
       <div className="mp-cook-row-dish">
         <div
           className={clsx(
-            'mp-cook-row-thumb inline-flex items-center justify-center shrink-0 overflow-hidden',
-            `mp-cook-thumb-${recipe.quality}`,
+            'mp-cook-row-thumb border inline-flex items-center justify-center shrink-0 overflow-hidden',
+            dishQualityClass(recipe),
           )}
         >
           <HandbookItemIcon
@@ -345,11 +350,6 @@ function CookingCatalogListRow({
           </div>
           <div className="flex items-center flex-wrap gap-1">
             {statusSlot}
-            {recipe.tags.map((tag) => (
-              <span key={tag} className="mp-cook-tag">
-                {getRecipeTagLabel(tag)}
-              </span>
-            ))}
             <span className="mp-cook-tag">{getCategoryLabel(recipe.category)}</span>
           </div>
         </div>
@@ -375,7 +375,7 @@ function CookingCatalogListRow({
             <CatalogBuffBadge recipe={recipe} />
           </div>
         </div>
-        <ValueReadout recipe={recipe} onOpen={onOpen} className="mp-cook-row-value" />
+        <ValueReadout recipe={recipe} highlight={highlight} onOpen={onOpen} className="mp-cook-row-value" />
       </div>
     </article>
   );
@@ -386,11 +386,13 @@ export function CookingCatalogList({
   onOpen,
   isLocked,
   renderStatus,
+  highlight,
 }: {
   recipes: readonly CuisineRecipe[];
   onOpen: (recipeId: string) => void;
   isLocked?: (recipeId: string) => boolean;
   renderStatus?: (recipeId: string) => ReactNode;
+  highlight?: HighlightedValue;
 }) {
   const { t } = useTranslation();
 
@@ -413,6 +415,7 @@ export function CookingCatalogList({
               onOpen={() => onOpen(recipe.id)}
               locked={isLocked?.(recipe.id)}
               statusSlot={renderStatus?.(recipe.id)}
+              highlight={highlight}
             />
           );
         })}

@@ -3,8 +3,9 @@
  * 按标签（如「荤菜」）或直接点名（友邻「最喜爱」里写的菜）。
  */
 import { cookingDetails } from './handbookCooking';
-import type { CuisineRecipe } from './cuisineRecipes';
-import { GIFT_REACTIONS, matchesGiftFilter, type GiftReaction, type NeighborGiftFilter } from './neighborGifts';
+import { CUISINE_RECIPES, type CuisineRecipe } from './cuisineRecipes';
+import { neighbors } from './handbookNeighbors';
+import { countGifts, GIFT_REACTIONS, matchesGiftFilter, type GiftCount, type GiftReaction, type NeighborGiftFilter } from './neighborGifts';
 
 const RESPONSES: Readonly<Record<string, GiftReaction>> = { 喜爱: 'love', 好感: 'like', 反感: 'dislike' };
 
@@ -23,4 +24,12 @@ export function giftReactions(recipe: CuisineRecipe, neighborId: string): GiftRe
 
 export function matchesNeighborGift(filter: NeighborGiftFilter, recipe: CuisineRecipe): boolean {
   return matchesGiftFilter(filter, (neighborId) => giftReactions(recipe, neighborId));
+}
+
+let counts: ReadonlyMap<string, GiftCount> | null = null;
+
+/** 每位友邻、每种反应各有几道菜；资料不随界面变，第一次用到时算 */
+export function cookingGiftCounts(): ReadonlyMap<string, GiftCount> {
+  counts ??= countGifts(CUISINE_RECIPES, neighbors.map(({ id }) => id), giftReactions);
+  return counts;
 }

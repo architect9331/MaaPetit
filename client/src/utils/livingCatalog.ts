@@ -9,8 +9,10 @@ import { livingLabel } from '@/i18n/catalogLabels';
 import { marketItemName } from '@/components/aggregator/aggregatorLocale';
 import { craftProfit } from './craftProfit';
 import { localizedPackName, matchesHandbookQuery, matchesProgress } from './handbook';
-import { giftTagItems } from './handbookGiftTags';
+import { hasGiftTag, isGiftable } from './handbookGiftTags';
 import { neighborById } from './handbookNeighbors';
+import { getMaterialById } from './materialPrices';
+import { neighborVersionId } from './neighborVersion';
 import { GIFT_REACTIONS, matchesGiftFilter, type GiftReaction, type NeighborGiftFilter } from './neighborGifts';
 
 export type LivingCatalogId = 'furniture' | 'clothing';
@@ -40,6 +42,10 @@ export interface LivingItem {
   /** 制作材料：材料 id（还没有编号的新材料用名字）→ 个数 */
   craft?: Record<string, number>;
   sources?: string[];
+  /** 有友邻版：同名的另一样东西，编号大 1100000。只有友邻版能送给友邻 */
+  neighbor?: boolean;
+  /** 友邻版在自己店里的友邻衣橱卖多少友邻服饰币；资料里没写的没有这一项 */
+  neighborPrice?: number;
 }
 
 export interface LivingCatalogData {
@@ -64,6 +70,7 @@ export interface LivingCatalog {
   kindName: (kind: string) => string;
   /** 有物品的套组，按资料里的顺序 */
   sets: ReadonlyMap<string, readonly LivingItem[]>;
+  /** 材料在游戏里的中文名（材料价格表里的），那里没有的用资料里的 */
   materialName: (material: string) => string;
   /** 本机存收集状态用的键 */
   progressKey: string;
@@ -100,7 +107,7 @@ export function createLivingCatalog(id: LivingCatalogId, data: LivingCatalogData
     groups,
     kindName: (kind) => data.kinds[kind]?.name ?? kind,
     sets,
-    materialName: (material) => data.materials?.[material] ?? material,
+    materialName: (material) => getMaterialById(Number(material))?.name ?? data.materials?.[material] ?? material,
     progressKey: `maapetit-${id}-owned-v1`,
   };
 }
@@ -136,53 +143,29 @@ export interface LivingFilters {
   quality: string;
   /** 「bag」是背包里有 */
   progress: 'all' | 'missing' | 'owned' | 'bag';
+  /** 只看有友邻版的服饰 */
+  neighborOnly: boolean;
   sortBy: LivingSort;
 }
 
 export const ANY = 'any';
 
 export const DEFAULT_LIVING_FILTERS: LivingFilters = {
-  query: '', group: ANY, kind: ANY, set: ANY, way: ANY, color: ANY, style: ANY, quality: ANY, progress: 'all', sortBy: 'default',
+  query: '', group: ANY, kind: ANY, set: ANY, way: ANY, color: ANY, style: ANY, quality: ANY, progress: 'all', neighborOnly: false, sortBy: 'default',
 };
 
-/** 每位友邻、每种反应对应的礼物标签和点名的物品 */
-const giftRules = new Map<string, Map<GiftReaction, { tags: Set<string>; names: Set<string> }>>();
-
-function rulesOf(neighborId: string) {
-  const known = giftRules.get(neighborId);
-  if (known) return known;
-  const gifts = neighborById.get(neighborId)?.gifts;
-  const rules = new Map(GIFT_REACTIONS.map((reaction) => {
-    const listed = gifts?.[reaction] ?? [];
-    const tags = listed.filter((gift) => gift.kind === 'tag').map((gift) => gift.name.replace(/^#/, ''));
-    return [reaction, {
-      tags: new Set(tags),
-      // 标签的物品清单（BWIKI 玩家整理）补上资料里没有对应属性的，例如「连衣裙」「眼镜」
-      names: new Set([
-        ...listed.filter((gift) => gift.kind !== 'tag').map((gift) => gift.name),
-        ...tags.flatMap((tag) => giftTagItems(tag)?.items ?? []),
-      ]),
-    }];
-  }));
-  giftRules.set(neighborId, rules);
-  return rules;
-}
-
-/** 这位友邻收到这件物品的反应：颜色、材质、风格、种类和对方的礼物标签相同，或者直接点了名 */
+/** 这位友邻收到这件物品的反应：有对方的礼物标签，或者直接点了名。没有友邻版、或者没有对方型号的服饰不能送，没有反应 */
 export function livingGiftReactions(catalog: LivingCatalog, item: LivingItem, neighborId: string): GiftReaction[] {
-  const traits = [
-    ...(item.colors ?? []), ...(item.materials ?? []), ...(item.styles ?? []), ...(item.sub ? [item.sub] : []),
-    catalog.kindName(item.kind),
-  ];
-  const rules = rulesOf(neighborId);
-  return GIFT_REACTIONS.filter((reaction) => {
-    const rule = rules.get(reaction);
-    return rule !== undefined && (rule.names.has(item.name) || traits.some((trait) => rule.tags.has(trait)));
-  });
+  const entry = { catalog, item };
+  if (!isGiftable(entry, neighborId)) return [];
+  const gifts = neighborById.get(neighborId)?.gifts;
+  return GIFT_REACTIONS.filter((reaction) => gifts?.[reaction].some(({ kind, name }) =>
+    (kind === 'tag' ? hasGiftTag(entry, name.replace(/^#/, ''), neighborId) : name === item.name)));
 }
 
-/** 各处的货币不一样，比不了；只按碎钱排，没有碎钱价的放最后 */
-const coins = (item: LivingItem) => item.glenn ?? Number.POSITIVE_INFINITY;
+/** 正在挑送友邻的服饰：选了「友邻服饰」或某位友邻。这时价格、按钮都是友邻版的，不是普通款的 */
+export const showsNeighborVersion = (catalog: LivingCatalog, filters: Pick<LivingFilters, 'neighborOnly'>, gifts: NeighborGiftFilter): boolean =>
+  catalog.id === 'clothing' && (filters.neighborOnly || gifts.neighbor !== null);
 
 /** 做一件多得多少碎钱；算不出的放最后 */
 function profit(item: LivingItem): number {
@@ -200,6 +183,8 @@ export function filterLiving(
 ): LivingItem[] {
   const kinds = filters.group === ANY ? null : new Set(catalog.groups.find((group) => group.id === filters.group)?.kinds);
   const query = filters.query.trim();
+  const neighborVersion = showsNeighborVersion(catalog, filters, gifts);
+  const inBag = ({ id }: LivingItem) => (neighborVersion ? neighborVersionId(id) : String(id)) in bag;
   const found = catalog.items.filter((item) =>
     (!kinds || kinds.has(item.kind))
     && (filters.kind === ANY || item.kind === filters.kind)
@@ -208,12 +193,16 @@ export function filterLiving(
     && (filters.color === ANY || (item.colors?.includes(filters.color) ?? false))
     && (filters.style === ANY || (item.styles?.includes(filters.style) ?? false))
     && (filters.quality === ANY || item.quality === Number(filters.quality))
-    && (filters.progress === 'bag' ? String(item.id) in bag : matchesProgress(filters.progress, owned.has(String(item.id))))
+    && (filters.progress === 'bag' ? inBag(item) : matchesProgress(filters.progress, owned.has(String(item.id))))
+    && (!filters.neighborOnly || item.neighbor)
     && matchesGiftFilter(gifts, (neighborId) => livingGiftReactions(catalog, item, neighborId))
     && (!query || matchesHandbookQuery(
       query, item.name, livingItemName(item, language), item.set, item.set && livingLabel(item.set, language), item.sub,
       item.sub && livingLabel(item.sub, language),
     )));
+  // 各处的货币不一样，比不了；只按格连商店的价格排，不在那里卖的放最后
+  const price = neighborVersion ? 'neighborPrice' : 'glenn';
+  const coins = (item: LivingItem) => item[price] ?? Number.POSITIVE_INFINITY;
   switch (filters.sortBy) {
     case 'missingFirst':
       return found.sort((a, b) => Number(owned.has(String(a.id))) - Number(owned.has(String(b.id))));

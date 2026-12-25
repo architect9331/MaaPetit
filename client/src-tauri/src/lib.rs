@@ -149,6 +149,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "cuisine-record-changed",
                 self.0.emit("cuisine-record-changed", ()),
             ),
+            maapetit_maa::CoreEvent::NeighborsChanged => (
+                "neighbors-changed",
+                self.0.emit("neighbors-changed", ()),
+            ),
             maapetit_maa::CoreEvent::WishlistChanged => (
                 "wishlist-changed",
                 self.0.emit("wishlist-changed", ()),

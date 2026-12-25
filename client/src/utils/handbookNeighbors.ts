@@ -11,6 +11,8 @@ interface Gift {
 interface Neighbor {
   id: string;
   gameId: number;
+  /** 体型：`large`、`medium` 或 `small`，决定能穿哪个尺码的友邻服饰 */
+  size: string;
   names: HandbookNames;
   gender: string;
   birthday: { month: number; day: number };
