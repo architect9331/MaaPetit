@@ -1,4 +1,4 @@
-"""Ingredient groups in a cooking plan (``l4.cooking_groups``) and the file they are read from."""
+"""Ingredient groups in a cooking plan (``cooking.l4.groups``) and the file they are read from."""
 
 import json
 from pathlib import Path
@@ -7,16 +7,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from maapetit.agent.ingredient_groups import (
-    IngredientGroup,
-    IngredientGroupError,
-    groups_path,
-    read_ingredient_groups,
-)
-from maapetit.agent.next.l3 import NO_RESERVE, Reserve
-from maapetit.agent.next.l4.cooking_auto_cook import Recipes, Settings, auto_cook_task, parse_plan, run_plan
-from maapetit.agent.next.l4.cooking_groups import PRESETS, Groups, needs_stored
-from maapetit.agent.next.l4.cooking_unlock import UnlockData
+from maapetit.agent.cooking.groups import IngredientGroup, IngredientGroupError, groups_path, read_ingredient_groups
+from maapetit.agent.cooking.l3.budget import NO_RESERVE, Reserve
+from maapetit.agent.cooking.l4.auto_cook import Recipes, Settings, auto_cook_task, parse_plan, run_plan
+from maapetit.agent.cooking.l4.groups import PRESETS, Groups, needs_stored
+from maapetit.agent.cooking.l4.unlock import UnlockData
 from tests import test_cooking_auto_cook_next as kitchen_tests
 
 SALMON, BLUE = "鲑鱼", "蓝带荷包鱼"
@@ -137,7 +132,7 @@ class BlockedDishTest(unittest.TestCase):
 
         catalog.select_dish = follow
         unlocker = SimpleNamespace(run=lambda *args, **kwargs: self.fail("explored a dish that is not to be cooked"))
-        with patch("maapetit.agent.next.l4.cooking_auto_cook.guard_slots",
+        with patch("maapetit.agent.cooking.l4.auto_cook.guard_slots",
                    side_effect=lambda stove, entry, *args: (entry.choices, entry.portions, None)):
             result = run_plan(catalog, stove, lambda *args: None, Settings(0, "blue", True, False, None, True), entries,
                               RECIPES, keep=keep, unlocker=unlocker)
@@ -188,7 +183,7 @@ class StoredGroupsTest(unittest.TestCase):
             raise IngredientGroupError("食材组文件无法读取。")
 
         plan = [{"recipe": "时鱼汤", "portions": 1, "materials": ["group:u-a", None]}]
-        with patch("maapetit.agent.next.l4.cooking_auto_cook.run_plan") as run:
+        with patch("maapetit.agent.cooking.l4.auto_cook.run_plan") as run:
             self.assertFalse(auto_cook_task(kitchen_tests.parts(None, stove), {"plan": plan}, broken))
         run.assert_not_called()
         self.assertIn("食材组文件无法读取。没有做菜。", logs[-1])

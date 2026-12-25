@@ -653,7 +653,7 @@ def classify_catch_toast_rarity(
     max_c = np.maximum(np.maximum(b, g), red)
     min_c = np.minimum(np.minimum(b, g), red)
 
-    # Consistent with Petit Planet's circular item rarity palette (see `cooking_vision.py`):
+    # Consistent with Petit Planet's circular item rarity palette (see `cooking/vision.py`):
     # gold (warm amber/yellow), purple (violet/magenta), blue (sky/azure), green (emerald), normal (neutral grey).
     is_gold = (red - b >= 70.0) & (g - b >= 45.0) & (red >= 150.0) & (g >= 115.0) & (b <= 125.0)
     is_purple = (b - g >= 16.0) & (red - g >= 14.0) & (max_c >= 95.0) & (max_c <= 235.0)

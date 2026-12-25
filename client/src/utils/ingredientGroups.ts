@@ -2,7 +2,7 @@
  * 自动做菜的食材组。清单里写 `group:<组 id>`，和单种食材的材料 id 放在一起：
  * - 预设组按食材标签分类（`group:freshwater_fish`），成员由资料算出，不能改；
  * - 自定义组（`group:u-…`）存在后端，见 services/ingredientGroupService.ts。
- * 智能体用同一套规则展开（`l4/cooking_groups.py`），两边的预设组要一致。
+ * 智能体用同一套规则展开（`cooking/l4/groups.py`），两边的预设组要一致。
  */
 import type { IngredientGroup, IngredientGroupItem } from '@/services/ingredientGroupService';
 import { getPantryOptionLabel, PANTRY_OPTIONS } from './cuisineRecipes';

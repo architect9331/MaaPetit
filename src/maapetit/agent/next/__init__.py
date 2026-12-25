@@ -1,4 +1,8 @@
-"""Layered agent framework (refactored edition), running alongside the existing agent code.
+"""Layered agent framework, running alongside the existing agent code.
+
+This package has what every feature shares: the basic operations and the little the upper layers have
+in common. A feature is a package of its own with its layers inside: ``maapetit.agent.cooking``, and
+``maapetit.agent.handbook`` (album and backpack), which may use cooking but not the other way round.
 
 Layers, each talking only to the one directly below it:
 
@@ -14,9 +18,9 @@ Layers, each talking only to the one directly below it:
   over ``Runtime`` (``l1.runtime_adapter``) is constructed only by ``wiring``.
 
 The existing code is the "stable edition". New code may call shared recognition
-(``cooking_vision``), data and ``Runtime``, but not the stable cooking tasks and the
+(``cooking.vision``), data and ``Runtime``, but not the stable cooking tasks and the
 modules only they use, so those can be deleted as they are; it has its own copies of
-what it needs from them. Existing code never imports this package, except
+what it needs from them. Existing code never imports a layer, except
 ``maapetit.agent.main`` importing the wiring entries.
 Side services (game catalog, account records, logging, configuration) are
 shared by both editions and never import a behaviour layer.

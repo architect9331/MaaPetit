@@ -18,12 +18,16 @@ import pytest
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.img_types import OCRHit
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2 import BAG_TABS, BagList, BagVision, DetectionFailed, ItemMatcher, LivingItems, Look, save_pictures
-from maapetit.agent.next.l2 import backpack, cooking_resources, item_matching, item_pictures
-from maapetit.agent.next.l2.item_pictures import DISC_COLOURS, album_picture, icon_picture, load_pictures
-from maapetit.agent.next.l3 import BagMacros
-from maapetit.agent.next.l4 import bag_scan, scan_report
-from maapetit.agent.next.l4.bag_scan import BagPlan, bag_scan_task
+from maapetit.agent.handbook.l2.backpack import BAG_TABS, BagList, BagVision
+from maapetit.agent.handbook.l2.item_matching import ItemMatcher, Look
+from maapetit.agent.handbook.l2.item_pictures import save_pictures
+from maapetit.agent.handbook.l2.resources import LivingItems
+from maapetit.agent.next.l2.closed_loop import DetectionFailed
+from maapetit.agent.handbook.l2 import backpack, item_matching, item_pictures, resources as handbook_resources
+from maapetit.agent.handbook.l2.item_pictures import DISC_COLOURS, album_picture, icon_picture, load_pictures
+from maapetit.agent.handbook.l3.backpack import BagMacros
+from maapetit.agent.handbook.l4 import bag_scan, scan_report
+from maapetit.agent.handbook.l4.bag_scan import BagPlan, bag_scan_task
 from maapetit.agent.stats_accounts import compute_uid_ocr_roi
 from maapetit.agent.task_control import TaskStopped
 
@@ -340,7 +344,7 @@ def test_nothing_is_scanned_for_an_account_that_would_be_a_guess(kept, monkeypat
 
 
 def test_an_account_is_certain_when_active_or_the_only_one(tmp_path):
-    from maapetit.agent.cuisine_record import certain_account_key, default_account_key
+    from maapetit.agent.cooking.record import certain_account_key, default_account_key
     assert certain_account_key(tmp_path) == "default"
     folder = tmp_path / "config" / "backpack" / "CN"
     folder.mkdir(parents=True)
@@ -843,7 +847,7 @@ def test_without_all_icons_a_poor_likeness_is_not_enough():
 
 # ── the items, and where their icons come from ──────────────────────────
 def test_the_programs_items_are_those_of_the_handbook_in_the_backpacks_order(tmp_path):
-    found = cooking_resources.living_items(pack=tmp_path / "none.npz", icons=tmp_path / "none")
+    found = handbook_resources.living_items(pack=tmp_path / "none.npz", icons=tmp_path / "none")
     for section, items in found.items():
         handbook = json.loads((ROOT / f"client/src/data/handbook/{section}.json").read_text(encoding="utf-8"))["items"]
         last = {"wall", "flooring"}
@@ -872,7 +876,7 @@ def test_icons_come_from_the_pack_and_what_it_lacks_from_the_client(tmp_path):
     (icons / "肤色 #3.png").write_bytes(b"not a picture")
 
     def pictures(path):
-        found = cooking_resources.living_items(pack=path, icons=icons)
+        found = handbook_resources.living_items(pack=path, icons=icons)
         return {title: picture for items in found.values()
                 for title, picture in zip(items.names, items.icons()) if picture is not None}
 
@@ -892,7 +896,7 @@ def test_icons_are_looked_for_where_the_client_keeps_its_data(tmp_path, monkeypa
         path.parent.mkdir(parents=True)
     pack(installed)
     cv2.imencode(".png", icon(4))[1].tofile(single)
-    found = {title for items in cooking_resources.living_items().values()
+    found = {title for items in handbook_resources.living_items().values()
              for title, picture in zip(items.names, items.icons()) if picture is not None}
     assert found == {"花野栖居舞台", "肤色 #1", "肤色 #2"}
 
@@ -905,7 +909,7 @@ def test_all_icons_one_by_one_are_as_good_as_the_pack(tmp_path):
     icons.mkdir()
 
     def complete():
-        found = cooking_resources.living_items(listed, tmp_path / "none.npz", icons, alike)
+        found = handbook_resources.living_items(listed, tmp_path / "none.npz", icons, alike)
         return [found[section].complete for section in ("furniture", "clothing")]
 
     assert complete() == [False, False]
@@ -924,14 +928,14 @@ def test_a_pack_that_cannot_be_used_counts_as_missing(tmp_path, changed):
         path.write_bytes(b"half a download")
     else:
         pack(path, **changed)
-    assert not any(cooking_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
+    assert not any(handbook_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
 
 
 def test_a_pack_installed_later_is_found(tmp_path):
     path = tmp_path / "pack.npz"
-    assert not any(cooking_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
+    assert not any(handbook_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
     pack(path)
-    assert any(cooking_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
+    assert any(handbook_resources.living_items(pack=path, icons=tmp_path)["clothing"].pictures)
 
 
 def test_many_cards_to_open_without_the_pack_are_announced(kept):
@@ -942,7 +946,7 @@ def test_many_cards_to_open_without_the_pack_are_announced(kept):
 
 
 def test_the_list_of_look_alikes_fits_the_items(tmp_path):
-    found = cooking_resources.living_items(pack=tmp_path / "none.npz", icons=tmp_path / "none")
+    found = handbook_resources.living_items(pack=tmp_path / "none.npz", icons=tmp_path / "none")
     furniture, clothing = found["furniture"], found["clothing"]
     for items in (furniture, clothing):
         assert items.alike

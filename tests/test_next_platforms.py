@@ -19,13 +19,14 @@ from maapetit.agent.navigation.controller import LinuxForegroundInput
 from maapetit.agent.next.l1 import runtime_adapter
 from maapetit.agent.next.l1.ops import Sent
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2.cooking_catalog import CookingCatalogVision
-from maapetit.agent.next.l2.cooking_inventory import CookingInventoryVision, DetectionFailed
+from maapetit.agent.cooking.l2.catalog import CookingCatalogVision
+from maapetit.agent.cooking.l2.inventory import CookingInventoryVision
+from maapetit.agent.next.l2.closed_loop import DetectionFailed
 from maapetit.agent.task_control import TaskStopped
 
 FRAME = np.zeros((720, 1280, 3), np.uint8)
-CATALOG = "maapetit.agent.next.l2.cooking_catalog"
-INVENTORY = "maapetit.agent.next.l2.cooking_inventory"
+CATALOG = "maapetit.agent.cooking.l2.catalog"
+INVENTORY = "maapetit.agent.cooking.l2.inventory"
 
 
 class Job:

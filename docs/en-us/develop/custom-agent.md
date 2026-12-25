@@ -81,20 +81,20 @@ Declare the `DirectHit` entry node and its default `custom_action_param` values 
 
 ## Tasks with Many Steps: the Layered Framework
 
-`src/maapetit/agent/next/` is a layered framework for the Agent. The refactored cooking scans, Auto-Cooking and Auto-Explore are built on it. It keeps reading the screen, operating the game and deciding what to do apart, so a change to the game's screens only touches the recognition, and the flow can be tested without the game. It is optional: a simple task still goes in `action/` as described above.
+`src/maapetit/agent/next/` has the shared part of a layered framework for the Agent. Each feature built on it is a package of its own with its layers inside: `agent/cooking/` for the cooking scans, Auto-Cooking and Auto-Explore, and `agent/handbook/` for Sync Album and Scan Backpack. It keeps reading the screen, operating the game and deciding what to do apart, so a change to the game's screens only touches the recognition, and the flow can be tested without the game. It is optional: a simple task still goes in `action/` as described above.
 
 | Layer | What goes here | Example (Scan Cooking Inventory) |
 | --- | --- | --- |
-| Assembly, `wiring` | Registers the task, builds the layers below and hands them to L4; no logic | `wiring/cooking_inventory_scan.py` |
-| L4 features | The flow and its policy: what comes first, when to skip or stop, what to record | `l4/cooking_inventory_scan.py` |
-| L3 macros | One procedure of several steps that reports done, or why it failed | `l3/cooking.py` |
-| L2 recognition | What one frame shows, and operating a single control while watching it | `l2/cooking_inventory.py` |
-| L1 basic operations | Capture, click, drag, keys and waits, shared by every task | `l1/ops.py` |
+| Assembly, `wiring` | Registers the task, builds the layers below and hands them to L4; no logic | `cooking/wiring/inventory_scan.py` |
+| L4 features | The flow and its policy: what comes first, when to skip or stop, what to record | `cooking/l4/inventory_scan.py` |
+| L3 macros | One procedure of several steps that reports done, or why it failed | `cooking/l3/inventory.py` |
+| L2 recognition | What one frame shows, and operating a single control while watching it | `cooking/l2/inventory.py` |
+| L1 basic operations | Capture, click, drag, keys and waits, shared by every task | `next/l1/ops.py` |
 
 When you write one:
 
 - Each layer imports only itself and the layer directly below, and only L1 touches `Runtime`. `tests/test_next_layers.py` checks this and fails on a wrong import.
-- In place of step 1 above, write the code in `l2`, `l3` and `l4` and add a module to `wiring/` that registers the task. In step 2, import that `wiring` module in `main.py`. The other steps stay the same.
+- In place of step 1 above, write the code in `l2`, `l3` and `l4` of the feature's own package and add a module to its `wiring/` that registers the task. In step 2, import that `wiring` module in `main.py`. The other steps stay the same.
 - Test L3 and L4 against a fake of the layer below, without the game; see `tests/test_cooking_auto_cook_next.py`.
 
 The full rules and what each layer holds are in the [Cooking Framework](cooking-framework.md#architecture).

@@ -17,16 +17,16 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from maapetit.agent.cooking_vision import (
-    CookingSkipController,
+from maapetit.agent.cooking.vision import (
     SAFE_CONTINUE_CLICK,
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
+    CookingSkipController,
     normalize_cook_max_quality,
 )
-from maapetit.agent.next.l3.cooking_stove import slot_block_message
+from maapetit.agent.cooking.l3.stove import slot_block_message
 from tests.cooking_stove_screens import (
     FakeStoveRuntime,
     StallScreens,

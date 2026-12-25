@@ -620,7 +620,7 @@ class TestUltrawideEndToEnd(unittest.TestCase):
         return capture
 
     def test_cook_start_button_is_detected_and_clicked_at_the_right_pixel(self):
-        from maapetit.agent.cooking_vision import COOK_START_BTN_ROI, CookingVision
+        from maapetit.agent.cooking.vision import COOK_START_BTN_ROI, CookingVision
 
         template = cv2.imdecode(
             np.fromfile(str(ROOT / "resource" / "image" / "cooking" / "cook_start_btn.png"), np.uint8),

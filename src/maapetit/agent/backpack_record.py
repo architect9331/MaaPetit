@@ -3,7 +3,7 @@
 The file layout mirrors ``maapetit-account/src/backpack.rs``: ``config/backpack/CN/<uid>.json``
 (``config/backpack/default.json`` before an account is known) holds one section per kind of
 item. An item belongs to one section only, whichever scan saw it, so it has one count.
-Writers hold the cooking record's lock (``cuisine_record``). This module is a side service: it
+Writers hold the cooking record's lock (``cooking.record``). This module is a side service: it
 never touches the game and can be used by old and new code.
 """
 
@@ -16,7 +16,7 @@ from typing import Any
 from maapetit.agent.file_io import write_json
 
 SCHEMA_VERSION = 1
-# Cooking ingredients, with a count per star level. Read and written through ``cuisine_record``.
+# Cooking ingredients, with a count per star level. Read and written through ``cooking.record``.
 INGREDIENTS = "ingredients"
 
 

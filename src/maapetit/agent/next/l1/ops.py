@@ -20,7 +20,7 @@ picture, read once afterwards. L2 passes ``basis`` on every aimed input
 (``tests/test_next_layers.py``).
 
 The adapter over the stable edition's ``Runtime`` lives in ``runtime_adapter`` and
-is constructed only by ``maapetit.agent.next.wiring``; it is not re-exported here.
+is constructed only by the packages' ``wiring``; it is not re-exported here.
 """
 
 from __future__ import annotations

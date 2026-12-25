@@ -13,7 +13,7 @@ import type { LivingCatalog, LivingCatalogId } from './livingCatalog';
 export const CREATURE_TABS = ['fish', 'land', 'star'] as const;
 export type CreatureTab = (typeof CREATURE_TABS)[number];
 const CREATURE_KINDS = { fish: 'fish', land: 'insect', star: 'shore' } as const;
-/** 家具和服饰的页签，名字和 agent 的 next/l2/album.py 一致 */
+/** 家具和服饰的页签，名字和 agent 的 handbook/l2/album.py 一致 */
 export const FURNITURE_TABS = [
   'furniture-living', 'furniture-functional', 'furniture-interior', 'furniture-decor', 'furniture-plants',
   'furniture-outdoor', 'furniture-other',

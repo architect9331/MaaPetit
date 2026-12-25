@@ -9,7 +9,7 @@ import type { LivingCatalogId } from './livingCatalog';
 
 export const BAG_SECTIONS: readonly LivingCatalogId[] = ['furniture', 'clothing'];
 
-/** agent 报告里的一个页签（cache/bag-scan.json，next/l4/bag_scan.py）；`count` 为 null：认出了物品，没看清数量 */
+/** agent 报告里的一个页签（cache/bag-scan.json，handbook/l4/bag_scan.py）；`count` 为 null：认出了物品，没看清数量 */
 export interface BagTabResult {
   cells: number;
   unknown: number;

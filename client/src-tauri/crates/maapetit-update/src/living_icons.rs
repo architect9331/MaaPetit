@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use super::download::{build_github_routes, build_http_client, RequestRoute};
 use super::update_mirrors::{collect_custom_bases, collect_proxy_bases};
 
-/// 智能体从这里读（`next/l2/cooking_resources.py` 的 `living_pack`）。
+/// 智能体从这里读（`handbook/l2/resources.py` 的 `living_pack`）。
 const INSTALLED: &str = "cache/resource-packs/living-icons.npz";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 

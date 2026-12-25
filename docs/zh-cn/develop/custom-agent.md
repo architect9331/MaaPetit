@@ -171,20 +171,20 @@ import maapetit.agent.recognition.demo_badge
 
 ## 步骤多的任务：参考分层框架
 
-`src/maapetit/agent/next/` 是智能体的分层框架，重构版的料理扫描、自动做菜和自动探索在上面实现。它把「看画面」「操作」「决定做什么」分开，游戏改了界面只用改识别，流程可以脱离游戏测试。这套写法不强制，简单的任务照上面的步骤写在 `action/` 里就行。
+`src/maapetit/agent/next/` 是智能体分层框架的公共部分。用它写的功能各自成包，层放在包里：`agent/cooking/` 是料理扫描、自动做菜和自动探索，`agent/handbook/` 是同步万象收藏和扫描背包。它把「看画面」「操作」「决定做什么」分开，游戏改了界面只用改识别，流程可以脱离游戏测试。这套写法不强制，简单的任务照上面的步骤写在 `action/` 里就行。
 
 | 层 | 放什么 | 例子（扫描料理库存） |
 | --- | --- | --- |
-| 组装入口 `wiring` | 注册任务，构造下面各层并传给 L4，不写逻辑 | `wiring/cooking_inventory_scan.py` |
-| L4 功能 | 任务流程和策略：先做什么、何时跳过或停止、写哪些记录 | `l4/cooking_inventory_scan.py` |
-| L3 宏 | 一段多步操作，返回做完或失败的原因 | `l3/cooking.py` |
-| L2 识别 | 从一帧画面读出内容，以及对着画面操作单个控件 | `l2/cooking_inventory.py` |
-| L1 基本操作 | 截图、点击、拖动、按键、等待，各任务共用 | `l1/ops.py` |
+| 组装入口 `wiring` | 注册任务，构造下面各层并传给 L4，不写逻辑 | `cooking/wiring/inventory_scan.py` |
+| L4 功能 | 任务流程和策略：先做什么、何时跳过或停止、写哪些记录 | `cooking/l4/inventory_scan.py` |
+| L3 宏 | 一段多步操作，返回做完或失败的原因 | `cooking/l3/inventory.py` |
+| L2 识别 | 从一帧画面读出内容，以及对着画面操作单个控件 | `cooking/l2/inventory.py` |
+| L1 基本操作 | 截图、点击、拖动、按键、等待，各任务共用 | `next/l1/ops.py` |
 
 写的时候注意：
 
 - 每层只导入本层和下一层，只有 L1 接触 `Runtime`。`tests/test_next_layers.py` 会检查，导入错了测试会失败。
-- 上面的第一步换成在 `l2`、`l3`、`l4` 里写代码，再在 `wiring/` 加一个注册任务的模块；第三步在 `main.py` 里导入这个 `wiring` 模块。其余步骤不变。
+- 上面的第一步换成在功能自己的包里建 `l2`、`l3`、`l4` 写代码，再在包的 `wiring/` 加一个注册任务的模块；第三步在 `main.py` 里导入这个 `wiring` 模块。其余步骤不变。
 - 测试 L3 和 L4 时用假的下一层，不需要游戏，例子见 `tests/test_cooking_auto_cook_next.py`。
 
 完整的约束和各层分工见 [料理功能统一框架](cooking-framework.md#架构)。

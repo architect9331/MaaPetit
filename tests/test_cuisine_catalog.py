@@ -15,12 +15,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from maapetit.agent.cuisine_catalog import (
-    is_material_allowed_for_appliance,
-    load_catalog,
-    parse_catalog,
-    parse_unlock,
-)
+from maapetit.agent.cooking.catalog import is_material_allowed_for_appliance, load_catalog, parse_catalog, parse_unlock
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "resource/data"
@@ -164,7 +159,7 @@ class ParseTests(unittest.TestCase):
 
     def test_module_stays_pure(self):
         """目录是领域库：不碰画面、输入和账号记录，也不导入任何智能体模块。"""
-        tree = ast.parse((ROOT / "src/maapetit/agent/cuisine_catalog.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "src/maapetit/agent/cooking/catalog.py").read_text(encoding="utf-8"))
         imported: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):

@@ -1,6 +1,6 @@
 """The L1 adapter over the stable edition's ``Runtime``: the construction entry of L1.
 
-Only ``maapetit.agent.next.wiring`` constructs it (``runtime_ops``), once per callback, and
+Only the packages' ``wiring`` constructs it (``runtime_ops``), once per callback, and
 hands the same instance to every L2 component of that callback, so that an input sent
 through one component makes every other component's observations stale too. It is not
 re-exported from ``maapetit.agent.next.l1``; ``tests/test_next_layers.py`` checks that no

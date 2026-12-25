@@ -12,7 +12,7 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent import video_annotations
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cooking_vision import CookingVision
+from maapetit.agent.cooking.vision import CookingVision
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.img_types import F32Array, Frame
 from maapetit.agent.network_recovery import (

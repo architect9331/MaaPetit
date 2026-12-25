@@ -7,7 +7,7 @@
 
 ## 起因
 
-- **识别各写一份**：自动做菜读 `cooking_vision.py`，菜谱探索读 `recipe_vision.py` 和 `recipe_survey.py`；画面跳转和弹窗处理在 `action/cooking.py` 与 `action/recipe_explore.py` 里各写一遍。
+- **识别各写一份**：自动做菜读 `cooking/vision.py`，菜谱探索读 `recipe_vision.py` 和 `recipe_survey.py`；画面跳转和弹窗处理在 `action/cooking.py` 与 `action/recipe_explore.py` 里各写一遍。
 - **记录彼此读不到**：菜谱探索把做过的菜存在 `config/recipe_history/`，工作台「图鉴收集」的勾选存在浏览器本地存储，工作台的选料自定义存在 `config/cuisine-custom.json`。库存没有地方保存。
 - **数据分散**：材料、价格和料理标签在 `material_prices.json`，菜谱、槽位候选、解锁条件和标签规则分别在 `cuisine_recipes.json`、`cuisine_slot_items.json`、`cuisine_unlocks.json`、`cooking_ingredients.json`，菜谱之间靠中文名引用。槽位候选和解锁等级还在客户端图鉴 `cookingDetails.json` 里按编号存了一份；材料表也还缺槽位里用到的「杏鲍菇」。
 - **选料只能设品质**：自动做菜只有「食材品质范围」，不能指定用哪种材料。
@@ -23,7 +23,7 @@
 
 | 步骤 | 内容 | 状态 |
 | --- | --- | --- |
-| 1 | 游戏目录：一致性测试和只读的 `cuisine_catalog.py` | 已实现；三个重构版任务从这里读菜谱、槽位候选和材料 |
+| 1 | 游戏目录：一致性测试和只读的 `cooking/catalog.py` | 已实现；三个重构版任务从这里读菜谱、槽位候选和材料 |
 | 2 | 账号记录 | 已实现 |
 | 3 | 工作台显示菜谱状态，并入「图鉴收集」和「食材反查」 | 已实现；库存可以手动修改，「图鉴收集」的勾选存在账号记录里 |
 | 4 | 扫描库存、菜谱状态和熟练度 | 已实现：「扫描料理库存（重构版）」「扫描料理菜谱（重构版）」 |
@@ -56,15 +56,15 @@
 - **指定食材**：工作台方案和任务的菜谱清单都可以为每个槽位指定一种或多种食材，在每道菜下方的下拉框里选，不选的由游戏自动放。点开槽位后切到食材所在的分类页，用角标「−」取下游戏自动放的，再从星级低的开始放够这一轮的份数；只用品质范围内的。选料列表先拖动滑块翻页，不起作用再依次换前台滚轮、滚轮、拖动列表，之后沿用起作用的那种；翻之前先等列表停稳。列表只从顶上走一遍，路上记下每个格子在哪一页；取下游戏放的和放入时直接拖回那一页，在附近没找到才从顶上重新找。每次选料结束会在日志里写明翻了几页、用了多少秒。槽位图标按实际尺寸匹配，形状相近的换色图标（如青鱼和草鱼）再按图标的平均颜色区分；认不准时多看两帧，仍认不准或认成别的食材就停下，并保存失败现场。
 - **一格指定几种食材**：`materials` 的一格可以是材料 id 的数组（`SlotChoice.others`）。烹饪界面一格只显示一种食材，混放后没法核对，所以每轮只用一种。L3 不管轮换：`StoveMacros.cook(rotate=True)` 用选定的那种做到不够为止，把份数当作上限，并在 `CookRun.spent` 里报告哪几格要换食材（`cooking_budget.slots_out`）。顺序、换哪一种、合计够不够和什么时候不再试，都在 L4 的 `cooking_rotation.Rotation` 里，它不看画面，库存由 `Account.units` 给出（已知能用几个，以及是不是确定没有更多；不确定时不拒绝）。几格共用食材时，每次换料前按已知的库存核对剩下的份数还做不做得出来（`enough`），做不出来就换顺序里的下一种，并限制这一次最多做几份。`guard_slots` 从游戏手里接管的槽位也算进去，它只有一种食材，用完这道菜就结束。自由烹饪和探索直接把这几种当作这一格的候选。
 - 多选食材的**库存上限**由各槽位共同决定。`Rotation.current` 用 `enough` 检查各槽位能否同时满足剩余目标。同种食材同一星级的库存只算一次。记录完整时，`Turn.available` 给出扣除保留数量后还能做几份。若低于剩余目标，`_cook_entry` 把本次目标调到已做份数加可做份数，并记录「按库存记录最多制作 X 份」。例如两格共用 9 条可用的鱼，填 20 份最多做 4 份，方案仍保存 20。记录不全时 `available` 为 `None`，由选料流程核对。
-- **食材组**：`materials` 里材料 id 的位置可以写 `"group:<组>"`。预设组用食材标签（`l4/cooking_groups.py` 的 `PRESETS` 和客户端 `ingredientGroups.ts` 的 `PRESET_TAGS` 要一致），自定义组的编号以 `u-` 开头，存在 `config/cuisine/ingredient_groups.json`（客户端 `ingredient_groups.rs` 读写，智能体的旁路服务 `ingredient_groups.py` 只读，由组装入口传给任务）。组只在解析清单时展开成这一格能放的食材和各自的星级上限（`SlotChoice.caps`，折进 `Reserve.capped`），之后的轮换、选料和自由烹饪都不知道有组。清单用到自定义组而文件读不出来时不做菜。一格选的食材全被星级上限和保留数量排除时记在 `PlanEntry.blocked`，这道菜在选菜、探索之前就跳过，不能交给游戏自动放：游戏可能正好拿被排除的那种。组已删除、或成员都放不进这一格时按没选处理。
+- **食材组**：`materials` 里材料 id 的位置可以写 `"group:<组>"`。预设组用食材标签（`cooking/l4/groups.py` 的 `PRESETS` 和客户端 `ingredientGroups.ts` 的 `PRESET_TAGS` 要一致），自定义组的编号以 `u-` 开头，存在 `config/cuisine/ingredient_groups.json`（客户端 `ingredient_groups.rs` 读写，智能体的旁路服务 `cooking/groups.py` 只读，由组装入口传给任务）。组只在解析清单时展开成这一格能放的食材和各自的星级上限（`SlotChoice.caps`，折进 `Reserve.capped`），之后的轮换、选料和自由烹饪都不知道有组。清单用到自定义组而文件读不出来时不做菜。一格选的食材全被星级上限和保留数量排除时记在 `PlanEntry.blocked`，这道菜在选菜、探索之前就跳过，不能交给游戏自动放：游戏可能正好拿被排除的那种。组已删除、或成员都放不进这一格时按没选处理。
 - **两格对同一种食材的星级上限不同**：`Rotation` 按星级拆开这种食材，同几格能用的星级归为一份，一格用完一份再用下一份。交给 L3 的各份没有共同的星级，所以 L3 的预算、台账和 `slots_out` 都按 `SlotChoice.part`（食材加它能用的星级）记，不按食材名。客户端的 `pickLevels` 也按星级给库存，份数估算和缺料提示才会和智能体一致。
 - **默认可用星级** `max_stars` 可选仅 1★、2★ 及以下或不限。单种食材的 `stars` 优先。估算份数、核对库存和放入食材都遵守可用星级、品质和保留数量。
 - **单独保留**通过 `reserve` 中每种食材的 `keep` 指定。每个星级可留 0～999 个，缺省为 0，无星级的食材用键 `"0"`。`-1` 或 `inf` 显示为 ∞，保存为 `-1`，该星级全部保留。单独填写有限数量可以放开这项食材的默认星级限制。旧格式 `{"材料编号": 数量}` 仍按所有星级合计保留。
 - **所有鱼类**（`all_fish`）只能按星级设 `keep`，每种鱼分别计算。客户端 `keepAt` 和智能体 `Reserve.with_minimum` 均逐星取较大的保留数量，∞ 优先。例如所有鱼类的 1★ 留 10 条、草鱼留 15 条、罗非鱼留 1 条，实际分别保留 15 条草鱼和 10 条罗非鱼。
 - **游戏自动放的槽位**：能放设了保留数量的食材时，开火前在烹饪界面上认格子里显示的食材（`SlotMacros.shown`，不点开）。显示的正是这种食材就接管这一格，当作指定了它；显示别的食材，就按库存记录里它的数量限制份数，免得游戏因为不够而悄悄拿设了保留的食材补（`guard_slots`）；记录里没有它也接管；认不准就不做。星级档位只管指定和接管的槽位。
-- **库存记录跟着做菜更新**：每轮结束后，按开火前那一帧各格显示的食材和这一轮的份数（`CookRun.used`），从账号库存记录里扣掉用掉的（`cuisine_record.consume_inventory`）。从一格库存放入的按它的星级扣，其余从低星级扣起；记录的来源和读取时间不变。
+- **库存记录跟着做菜更新**：每轮结束后，按开火前那一帧各格显示的食材和这一轮的份数（`CookRun.used`），从账号库存记录里扣掉用掉的（`cooking.record.consume_inventory`）。从一格库存放入的按它的星级扣，其余从低星级扣起；记录的来源和读取时间不变。
 - **探索**（代码里叫 unlock）：清单条目可以先探索（只有「自动探索」页签发出这样的条目，每道 0 份；「自动做菜」页签和任务选项只做学会了的菜）。先看记录：料理记录里已经学会就不探索；有一格的品质超出范围，或库存记录（整份扫描、没有没读清的格子）里这一格没有能用的食材，就跳过并说明原因，不碰画面，只有后面还要做份数时才到列表里确认。再在菜谱列表里找这道菜，「待掌握」的卡片先从分类底部往上找（`RecipeCatalogMacros.select_dish` 的 `pending`），没找到再从顶部找：已经能做就只写进账号记录；显示「探索菜肴」时点它进这道菜的探索页（`FreeCookMacros.open_explore` / `explore`；左侧列表用 `EXPLORE_LIST` 的 `ListLayout`，比自由烹饪靠下，右侧托盘、厨具和「开始烹饪」不变），每格选库存里品质最低、星级最低的一份做一次，结算画面写明做出这道菜（「探索成功」或「第一次做出了」），或之后菜谱列表里它已经能做，才写进账号记录（熟练度「入门」，有图鉴收集时一并标上），用掉的食材从库存记录扣掉（没确认成功的不扣）；列表里找不到的菜不尝试。自由烹饪专属的菜（`free`）不进列表，直接到自由烹饪试做，只认结算页，成功后写进图鉴收集（`mark_collected`）。之后按份数照常做。和旧的批量自由烹饪一样，凑出的组合也符合另一道同厨具、同格数、品质不低于它的菜时不用（只有在自由烹饪试做的什锦类要查，探索页只能做这一道菜）。托盘在自由烹饪和探索页都最多放 4 份。探索页点了「开始烹饪」后 `unknown_page` 秒内没认出结算页时，当作探索失败：点一下空白处关掉提示页，报 unclear，请用户核对菜谱资料。
-- **自由烹饪专属的菜**（`free`）：自动做菜到自由烹饪里做（`l4/cooking_free_cook.py` 的 `FreeCooker`，L3 `FreeCookMacros.cook`），每次一份，选料和探索相同（`plan_units`，有对手菜时不用那组食材）。图鉴收集里明确没有就跳过，没有图鉴收集时照常做。游戏已经会做的菜结算页不写菜名：跳过过场后，按停在非烹饪界面的时间点一下空白处翻过熟练度等页面（`tap_continue`，和灶台第二阶段点的位置相同），到「获得物品」时用 `DishAtlas` 比对正中的料理图标（`FreeCookingVision.reward_dish`，先比这道菜和它的对手菜，几帧都定不下来再比全部 165 道），分数和领先都够才算做成。图片来自 BWIKI（`aggregatorWikiIcons.json`，工作台图标和 `cuisine_dish_icons.npz` 共用）；BWIKI 把家常、珍稀什锦砂锅的图片标反了（按游戏图鉴核对），这两条已在 `aggregatorWikiIcons.json` 里对调，图集跟着改；其余什锦菜暂按 BWIKI，实机发现不对再改。库存记录里没有材料编号的候选、设了保留个数的候选不按记录选，其余照常按记录规划，免得几百个候选里有一个认不出就每份都翻一遍列表。认出是别的菜（`cook_other_dish`）或认不出（`cook_unverified`）时停下整个清单，这一份不扣库存。
+- **自由烹饪专属的菜**（`free`）：自动做菜到自由烹饪里做（`cooking/l4/free_cook.py` 的 `FreeCooker`，L3 `FreeCookMacros.cook`），每次一份，选料和探索相同（`plan_units`，有对手菜时不用那组食材）。图鉴收集里明确没有就跳过，没有图鉴收集时照常做。游戏已经会做的菜结算页不写菜名：跳过过场后，按停在非烹饪界面的时间点一下空白处翻过熟练度等页面（`tap_continue`，和灶台第二阶段点的位置相同），到「获得物品」时用 `DishAtlas` 比对正中的料理图标（`FreeCookingVision.reward_dish`，先比这道菜和它的对手菜，几帧都定不下来再比全部 165 道），分数和领先都够才算做成。图片来自 BWIKI（`aggregatorWikiIcons.json`，工作台图标和 `cuisine_dish_icons.npz` 共用）；BWIKI 把家常、珍稀什锦砂锅的图片标反了（按游戏图鉴核对），这两条已在 `aggregatorWikiIcons.json` 里对调，图集跟着改；其余什锦菜暂按 BWIKI，实机发现不对再改。库存记录里没有材料编号的候选、设了保留个数的候选不按记录选，其余照常按记录规划，免得几百个候选里有一个认不出就每份都翻一遍列表。认出是别的菜（`cook_other_dish`）或认不出（`cook_unverified`）时停下整个清单，这一份不扣库存。
 - **续料**：做多份时游戏会自动续料，库存不够时会悄悄换成同类的其他材料，烹饪界面上看不出来。指定食材后，制作份数受可用库存限制。之后几轮沿用游戏记住的选择，并在每次开火前核对槽位图标。同一种食材放进几格时，按这次做菜第一次读到的数量记账，每轮扣掉实际用掉的；食材列表可能只显示还没放进槽位的数量，所以每轮取「列表读数」和「账上剩的」中较大的一个，既不多用，也不会把槽位里的再扣一次。
 
 ### 工作台（客户端）
@@ -91,30 +91,30 @@
 
 ## 架构
 
-智能体部分在 `maapetit.agent.next` 里按层实现，和现有代码并存：
+智能体部分按层实现，和现有代码并存。`agent/next/` 只放公共部分：L1 和各层共用的少量代码。料理的 L2 到 L4 和组装入口在 `agent/cooking/`，和它的识别、资料、账号记录放在一起。同步万象收藏和扫描背包在 `agent/handbook/`，可以用料理包的识别和图标，反过来不行：
 
 | 层 | 烹饪放在这一层的东西 |
 | --- | --- |
-| 组装入口（`next/wiring`） | 每个任务一个模块：向宿主注册任务，在回调里只构造和注入（一个 L1 适配器，在它之上的 L2、L3），再把 L3 对象和参数交给 L4。按需构造：做当前选中的菜时只建烹饪台，菜谱列表、选料和自由烹饪第一次用到时才建。只读的图标集由 `l2/cooking_resources.py` 在进程内只加载一次并设为只读（例外：万象收藏同步和背包扫描存在本机的图片会变，由 `l2/item_pictures.py` 每次任务重新读）；适配器、观察、读数和计数这些可变状态每次回调各自新建 |
+| 组装入口（各包的 `wiring`） | 每个任务一个模块：向宿主注册任务，在回调里只构造和注入（一个 L1 适配器，在它之上的 L2、L3），再把 L3 对象和参数交给 L4。按需构造：做当前选中的菜时只建烹饪台，菜谱列表、选料和自由烹饪第一次用到时才建。只读的图标集由各包的 `l2/resources.py` 在进程内只加载一次并设为只读（例外：万象收藏同步和背包扫描存在本机的图片会变，由 `handbook/l2/item_pictures.py` 每次任务重新读）；适配器、观察、读数和计数这些可变状态每次回调各自新建 |
 | L4 功能 | 三个任务的流程和策略：扫描写入哪些记录、按清单和份数做菜、跳过和停止的条件。只接收 L3 对象和旁路服务，不碰宿主的 context |
-| L3 宏 | 进入菜谱列表或自由烹饪、逐页读一个列表、找到并选中某道菜、换槽位里的食材、按份数做一轮、在自由烹饪里放一份料做一次。选料和槽位核对在 `l3/cooking_slots.py`，它不能点开始；库存预算、同一食材多格分摊和保留上限是 `l3/cooking_budget.py` 里不碰画面的纯函数；烹饪台的宏只管准备、开火检查、结算和记账 |
+| L3 宏 | 进入菜谱列表或自由烹饪、逐页读一个列表、找到并选中某道菜、换槽位里的食材、按份数做一轮、在自由烹饪里放一份料做一次。选料和槽位核对在 `cooking/l3/slots.py`，它不能点开始；库存预算、同一食材多格分摊和保留上限是 `cooking/l3/budget.py` 里不碰画面的纯函数；烹饪台的宏只管准备、开火检查、结算和记账 |
 | L2 识别 | 各烹饪界面的识别和单个控件的闭环动作：菜谱卡片和菜品图案、食材列表与分类页、槽位与选料列表、数量条、开始按钮、过场和结果 |
 | L1 基本操作 | 包装现有 `Runtime`：观察、点击、拖动、按键、等待。协议和数据类型在 `l1`，适配器的构造入口在独立的 `l1/runtime_adapter.py`，只有组装入口能导入 |
-| 旁路服务 | 账号记录（`cuisine_record.py`）、自定义食材组（`ingredient_groups.py`） |
-| 领域库 | 游戏目录（`cuisine_catalog.py`）：只读的材料、菜谱、槽位候选和解锁条件，不属于 L1 到 L4 |
+| 旁路服务 | 账号记录（`cooking/record.py`）、自定义食材组（`cooking/groups.py`） |
+| 领域库 | 游戏目录（`cooking/catalog.py`）：只读的材料、菜谱、槽位候选和解锁条件，不属于 L1 到 L4 |
 
 | 烹饪界面 | 读出什么 | 复用的识别 |
 | --- | --- | --- |
 | 菜谱列表 | 解锁状态、熟练度、菜品图案 | `recipe_explore.py`、`recipe_vision.py`（含 #812 的灰暗卡片）；菜品图标 `cuisine_dish_icons.npz` |
 | 自由烹饪和选料列表 | 每种材料每个星级的数量、使用中的角标 | `recipe_vision.py`、`recipe_inventory.py`（含 #822） |
-| 烹饪台 | 每个槽位放了什么、几份 | `cooking_vision.py` 的 `IngredientSlotInspection` |
+| 烹饪台 | 每个槽位放了什么、几份 | `cooking/vision.py` 的 `IngredientSlotInspection` |
 | 份数与开始 | 当前份数，开始能不能点 | `QuantityPlusButton`、`CookStartButton` |
 | 高品质确认 | 是否要用高品质材料 | `HighQualityWarningHit` |
 | 过场与结果 | 做成了什么、奇迹盛宴、今日熟练度已满、背包已满 | `CookingSkipController` |
 
 约束：
 
-- 每层只导入本层和下一层，任何层不导入组装入口；旧代码不导入新包，`main.py` 只导入组装入口。L1 适配器的构造模块只有组装入口能导入，也不从 `l1` 包重导出。新包和它的测试不依赖将来要删的旧料理模块，经共用模块绕道也不行。这些由 `tests/test_next_layers.py` 检查。
+- 每层只导入本层和下一层，任何层不导入组装入口；包之间只能按「图鉴 → 料理 → 公共框架」单向使用；旧代码不导入这些层，`main.py` 只导入组装入口。L1 适配器的构造模块只有组装入口能导入，也不从 `l1` 包重导出。这些层和它们的测试不依赖将来要删的旧料理模块，经共用模块绕道也不行。这些由 `tests/test_next_layers.py` 检查。
 - 一个回调只构造一个 L1 适配器，这个回调里的所有组件共用它。组装时不截图、不发输入、不写记录，由 `tests/test_next_wiring.py` 用假的 L1 检查。
 - 观察有效性由 L1 判定：每次观察带上（宿主的焦点代数，本回调适配器的失效版本）。可能改变画面的输入（包括结果不确定的）、失焦或恢复，以及 L1 看不到的操作（`invalidate`）都让旧观察失效；上层问 `is_current`，不比较原始数字。L2 的位置类输入（点击、滚动、拖动、移动光标）一律带上坐标所依据的那次观察（`basis`）；这次观察已经失效时 L1 不发送，返回过期结果，上层重看后按新画面重新瞄准，同一个动作最多重看两次，不拿旧坐标重发。同一位置连点（`click_repeat`）只在第一下前核对一次画面，之后按固定间隔连点，中途有一下没发出或失焦就停下并报告不确定。`tests/test_next_layers.py` 检查 L2 都带了 `basis`。
 - 输入指令有三种结果：未发送、已发送、不确定（`Command`）。上层按 `Command.state`（或 `sent`、`uncertain`、`not_sent`）判断，指令没有真值，`tests/test_next_layers.py` 会检查。只有「未发送」可以直接重试或换一种方式，其余都先重新观察：滚动看到画面没动再换一种方式，点击要确认上一下没生效才补。拖动这类持续输入还带上松开是否确认、期间是否失焦。
@@ -130,7 +130,7 @@
 
 ### 账号记录
 
-- 存放在 `config/cuisine/`：每个账号一个文件 `CN/<UID>.json`，和 `config/accounts/` 的账号键一致；还没有账号时用 `default.json`。客户端（`maapetit-account` 的 `cuisine.rs`）和智能体（`cuisine_record.py`）共用同一格式和锁文件 `store.lock`。智能体在 Windows 上只锁这个文件的第一个字节，不往里写内容；客户端占用超过约 10 秒时，智能体这次不写入并报错。
+- 存放在 `config/cuisine/`：每个账号一个文件 `CN/<UID>.json`，和 `config/accounts/` 的账号键一致；还没有账号时用 `default.json`。客户端（`maapetit-account` 的 `cuisine.rs`）和智能体（`cooking/record.py`）共用同一格式和锁文件 `store.lock`。智能体在 Windows 上只锁这个文件的第一个字节，不往里写内容；客户端占用超过约 10 秒时，智能体这次不写入并报错。
 - 内容：烹饪等级、菜谱状态（未解锁、已解锁）和熟练度、库存（材料编号和各星级数量）、万象收藏同步来的已收集食材、图鉴收集的菜（`collected_recipes`，旧记录没有这个字段时读作未记录）。每条带记录时间和来源（扫描或手动修改）。
 - 库存单独存放在同一账号的背包文件 `config/backpack/CN/<UID>.json`（没有账号时用 `default.json`），读料理记录时合并成 `inventory` 字段，两个文件共用锁文件 `store.lock`。背包按物品种类分节（`sections`），食材是 `ingredients` 一节；一种物品只属于一节，所以只有一个数量，和由哪种扫描读到无关。旧记录里的库存在第一次写入时搬进背包：先写背包，再从料理记录里去掉；两边都有时以背包为准。读写在客户端的 `backpack.rs` 和智能体的 `backpack_record.py`。家具（`furniture`）和服饰（`clothing`）两节由「扫描背包」写入：智能体只报读到的名字和件数，客户端换成图鉴编号后保存（`backpack_counts.rs`）；没看清的件数是空值，`unknown` 是没认准的格数，还有这样的格子时，这次没看到的物品在 `carried` 里沿用旧件数。
 - 修改方式：库存和已收集食材可以整份替换；库存另有按单种食材的修改（`inventory_items`），图鉴收集的菜按单道菜勾选（`collected_recipes`），菜谱状态按单道菜修改。
@@ -140,7 +140,7 @@
 
 ### 游戏目录
 
-只读模块 `cuisine_catalog.py` 按编号把材料、菜谱、槽位候选和解锁条件串起来。它和具体任务无关，是领域库，不导入任何智能体模块。料理的新代码都从这里读，三个重构版任务已经改为从这里读；现有数据文件和旧代码的读取方都不改。
+只读模块 `cooking/catalog.py` 按编号把材料、菜谱、槽位候选和解锁条件串起来。它和具体任务无关，是领域库，不导入任何智能体模块。料理的新代码都从这里读，三个重构版任务已经改为从这里读；现有数据文件和旧代码的读取方都不改。
 
 - **槽位候选**：沿用现有列表，不按标签推导。按标签推出的候选和现有列表在 405 个槽位里有 291 个对不上（例如果王和季节限定材料），改成推导会改变现有行为。
 - **一致性测试**：`tests/test_cuisine_catalog.py` 把槽位候选和解锁等级与客户端图鉴逐道菜核对。候选名字必须在材料表里对应唯一的材料，重名的材料（如「竹子」）出现在候选里时目录加载就会报错；已知缺口单独列出，目前只有「杏鲍菇」。
@@ -180,7 +180,7 @@
 
 | 旧代码 | 被什么取代 | 删除前要做的事 |
 | --- | --- | --- |
-| `action/cooking.py`：旧版「自动做菜」（`maapetit.auto_cook`） | `next/l4/cooking_auto_cook.py` 和它下面的 L3、L2 | 没有节点在用。支持的控制器两版相同（Windows、Linux 的 gamescope 和 portal、macOS）；新版在 Linux 和 macOS 上还没实机跑过，转正后留意用户反馈。`tests/test_cooking_vision.py` 去掉驱动 `run_auto_cook_loop` 和引用 `action.cooking` 的用例，识别部分的用例留着。`main.py` 去掉导入 |
+| `action/cooking.py`：旧版「自动做菜」（`maapetit.auto_cook`） | `cooking/l4/auto_cook.py` 和它下面的 L3、L2 | 没有节点在用。支持的控制器两版相同（Windows、Linux 的 gamescope 和 portal、macOS）；新版在 Linux 和 macOS 上还没实机跑过，转正后留意用户反馈。`tests/test_cooking_vision.py` 去掉驱动 `run_auto_cook_loop` 和引用 `action.cooking` 的用例，识别部分的用例留着。`main.py` 去掉导入 |
 
 ### 和自动模式一起删
 
@@ -188,9 +188,9 @@
 
 | 旧代码 | 被什么取代 | 删除前要做的事 |
 | --- | --- | --- |
-| `action/recipe_explore.py` | 读菜谱列表：「扫描料理菜谱（重构版）」，卡片识别在 `next/l2/cooking_cards.py`，前台点击和滚轮在 `next/l1/native_input.py`；探索：自动做菜的探索步骤（「自动探索」页签发起），只替代了一部分，见下一节 | `maapetit.recipe_explore` 的注册挪到 `recipe_hint.py`，只留「只显示浮窗」。用例在 `tests/test_recipe_hint.py`，识别函数的用例在 `tests/test_next_cooking_vision.py` 已经另有一份 |
-| `recipe_vision.py` | 食材图标、星级、数量和减号的识别：`next/l2/cooking_ingredients.py`；库存和选料列表：`next/l2/cooking_inventory.py`、`next/l2/cooking_picker.py` | 无 |
-| `recipe_inventory.py` | 食材列表的分类：`next/l2/cooking_ingredients.py`；选料和解锁规则：`next/l3/cooking_free.py`、`next/l4/cooking_unlock.py` | 无 |
+| `action/recipe_explore.py` | 读菜谱列表：「扫描料理菜谱（重构版）」，卡片识别在 `cooking/l2/cards.py`，前台点击和滚轮在 `next/l1/native_input.py`；探索：自动做菜的探索步骤（「自动探索」页签发起），只替代了一部分，见下一节 | `maapetit.recipe_explore` 的注册挪到 `recipe_hint.py`，只留「只显示浮窗」。用例在 `tests/test_recipe_hint.py`，识别函数的用例在 `tests/test_next_cooking_vision.py` 已经另有一份 |
+| `recipe_vision.py` | 食材图标、星级、数量和减号的识别：`cooking/l2/ingredients.py`；库存和选料列表：`cooking/l2/inventory.py`、`cooking/l2/picker.py` | 无 |
+| `recipe_inventory.py` | 食材列表的分类：`cooking/l2/ingredients.py`；选料和解锁规则：`cooking/l3/free.py`、`cooking/l4/unlock.py` | 无 |
 
 ### 暂时不能删
 
@@ -200,7 +200,7 @@
 | --- | --- | --- |
 | 「菜谱探索与配方提示」的「只显示浮窗」：`action/recipe_hint.py`（`maapetit.recipe_hint`）、`recipe_survey.py` | 没有替代：工作台能看菜谱详情，但不在游戏画面上提示 | 保留 `recipe_explore` 任务、`MaaPetit_RecipeExplore` 和 `RecipeExplore_Mode`（默认就是只显示浮窗）。以后要去掉浮窗，先定下这个已发布的任务怎么下线。新代码不用这两个文件，`tests/test_zh_tw_ocr.py` 里有它们的用例 |
 | 「菜谱探索与配方提示」的三个自动模式（自动解锁本道菜谱、批量解锁菜谱、批量自由烹饪）：`action/recipe_explore.py` 的 `_ExploreSession` 等，`recipe_result.py`、`recipe_history.py`，以及 `recipe_vision.py`、`recipe_inventory.py` 的其余部分 | 自动做菜的探索步骤，由「自动探索」页签发起 | 原来缺的三样（四格的菜、不在菜谱列表里的自由烹饪专属菜、批量探索）都由「自动探索」页签补上：四格菜在它的「探索菜肴」页做，什锦类直接到自由烹饪试做，菜谱页筛「可探索」后可以一次全加进清单。自动探索已经合入，三格、四格和什锦类都在实机上跑过。删的时候 `RecipeExplore_Mode` 去掉这三个选项值，用户存的值迁到默认的「只显示浮窗」并写进更新说明；只给自动模式用的另外五个 `RecipeExplore_*` 选项和文案一起去掉。`config/recipe_history/` 不迁移：重构版的菜谱扫描直接从游戏读解锁状态和熟练度 |
-| `cooking_vision.py` | 不会被取代，是共用的烹饪识别 | 重构版的烹饪台识别建在它上面，几乎整份在用（`CookingVision`、`CookStartButton`、`HighQualityWarningHit`、`CookingSkipController`、`SlotSafetyReport` 等，1537 行里约 1400 行）；商店批量购买、`crafting_vision.py` 和常驻辅助「辅助做菜」也在用。以后可以搬进 L2 或改名，不删 |
+| `cooking/vision.py` | 不会被取代，是共用的烹饪识别 | 重构版的烹饪台识别建在它上面，几乎整份在用（`CookingVision`、`CookStartButton`、`HighQualityWarningHit`、`CookingSkipController`、`SlotSafetyReport` 等，1537 行里约 1400 行）；商店批量购买、`crafting_vision.py` 和常驻辅助「辅助做菜」也在用。以后可以搬进 L2 或改名，不删 |
 | `recipe_hint_window.py` | 不会被取代，是共用的 Windows 浮窗 | 重构版的 `next/l1/overlay.py`、`progress_overlay.py`（菜谱探索和果园砍树用）和「只显示浮窗」都用它。以后可以改个不带菜谱的名字，不删 |
 | 数据文件和图片：`cuisine_recipes.json`、`cuisine_slot_items.json`、`cuisine_unlocks.json`、`material_prices.json`、`cooking_ingredients.json`、`cuisine_ingredient_icons.npz`、`resource/image/cooking/` | 不会被取代 | 游戏目录、重构版任务、客户端和别的功能都在读（见下一节的 #817），不删。`cooking_ingredients.json` 只有 `tests/test_cuisine_data.py` 核对标签和价格时在读，留作数据的对照 |
 | 本机旧勾选 `maapetit-cuisine-owned-v1` 的迁移：`cuisineOwnedRecipes.ts` 的 `readLegacyOwnedRecipes`、`cuisineRecordStore.ts` 的 `migrateLegacyOwned` 和标记 `maapetit-cuisine-owned-migrated-v1` | 图鉴收集已经按账号存在记录里，旧键只在迁移时读 | 保留几个版本，让多数用户用新版打开过一次工作台，保留多久由维护者定。删了以后，还没迁移的本机勾选不再读，可以用「同步万象收藏」从游戏重新读。`albumProgress.ts` 仍用这个键名标识菜品这一组（读写走账号记录），不算迁移代码，留着。使用手册「本地进度与保存提示」的表跟着改 |
@@ -211,7 +211,7 @@
 2. 删「菜谱探索与配方提示」的三个自动模式。新代码已经不依赖这些文件。
 3. 本机旧勾选的迁移，保留够久以后单独删。
 
-「只显示浮窗」、`cooking_vision.py`、`recipe_hint_window.py` 和数据文件不在清理范围。
+「只显示浮窗」、`cooking/vision.py`、`recipe_hint_window.py` 和数据文件不在清理范围。
 
 ## 与现有工作的关系
 

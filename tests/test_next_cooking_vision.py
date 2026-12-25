@@ -18,7 +18,7 @@ import numpy as np
 
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.next.l1.native_input import native_input
-from maapetit.agent.next.l2.cooking_cards import (
+from maapetit.agent.cooking.l2.cards import (
     card_selected,
     catalog_cards,
     catalog_moved,
@@ -28,7 +28,7 @@ from maapetit.agent.next.l2.cooking_cards import (
     locked_rows,
     recipe_key,
 )
-from maapetit.agent.next.l2.cooking_ingredients import (
+from maapetit.agent.cooking.l2.ingredients import (
     INVENTORY_TABS,
     SWATCHES,
     IngredientAtlas,
@@ -38,7 +38,7 @@ from maapetit.agent.next.l2.cooking_ingredients import (
     stack_count,
     stack_stars,
 )
-from maapetit.agent.next.l2.cooking_resources import ingredient_pictures
+from maapetit.agent.cooking.l2.resources import ingredient_pictures
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "resource" / "data"

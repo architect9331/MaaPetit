@@ -27,7 +27,7 @@ import numpy as np
 from maapetit.agent import video_annotations
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.cooking_vision import CookingVision
+from maapetit.agent.cooking.vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.game_view import hud_roi, panel_roi
 from maapetit.agent.vision import anisotropic_scale

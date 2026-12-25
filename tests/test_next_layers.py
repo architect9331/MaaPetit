@@ -1,20 +1,21 @@
-"""Import rules of the refactored edition (``maapetit.agent.next``), draft v1.2.
+"""Import rules of the layered framework (``maapetit.agent.next``) and of the packages on it.
 
-- Existing code never imports the new package; ``main`` imports only the wiring entries.
-- Inside the new package each layer imports only itself and the layer directly below;
-  no layer imports ``wiring``.
+- ``next`` has what is general. ``cooking`` and ``handbook`` keep their layers (``l2``, ``l3``, ``l4``,
+  ``wiring``) beside their own data and records. They use each other one way only (``USES``).
+- Existing code never imports a layer; ``main`` imports only the wiring entries.
+- Each layer imports only itself and the layer directly below; no layer imports ``wiring``.
 - The L1 adapter's construction module is imported only by ``wiring`` and is not
   re-exported from the L1 package.
-- The new package and its tests never reach the old cooking modules, not even through a
+- The layers and their tests never reach the old cooking modules, not even through a
   shared module, so those can be deleted as they are.
 - Wiring imports only construction interfaces: the layers, the host registration and
   parameter decoding, and resource loaders. It never reaches ``Runtime`` directly.
 - L2 to L4 never reach ``Runtime``; side services never import a behaviour layer.
-- Nothing in the new package takes a ``Command``'s truth value: callers decide on its state.
+- No layer takes a ``Command``'s truth value: callers decide on its state.
 - Every input L2 aims at a place names the observation it was aimed from (``basis=``), so L1
   can refuse it once that picture is out of date.
-- Picture atlases are opened only by ``l2.cooking_resources``, once per process. The pictures a
-  scan keeps for a later task change between tasks, so ``l2.item_pictures`` reads them per task.
+- Picture atlases are opened only by a package's ``l2.resources``, once per process. The pictures a
+  scan keeps for a later task change between tasks, so ``handbook.l2.item_pictures`` reads them per task.
 """
 
 import ast
@@ -25,11 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "src" / "maapetit" / "agent"
 NEXT = AGENT / "next"
 LAYERS = ("l1", "l2", "l3", "l4")
+# The framework and the packages on it -> the ones each may use besides itself.
+USES = {"next": (), "cooking": ("next",), "handbook": ("cooking", "next")}
 ADAPTER = "maapetit.agent.next.l1.runtime_adapter"
 RUNTIME = "maapetit.agent.daily.runtime"
 
 # The stable edition's cooking modules, which the refactored tasks replace (``recipe_hint`` and
-# ``recipe_survey`` stay for the hint overlay until that is retired). ``cooking_vision`` and
+# ``recipe_survey`` stay for the hint overlay until that is retired). ``cooking.vision`` and
 # ``recipe_hint_window`` are not among them: shops, crafting and the resident assist use them too.
 OLD_COOKING = {
     "maapetit.agent.action.cooking",
@@ -41,17 +44,17 @@ OLD_COOKING = {
     "maapetit.agent.recipe_survey",
     "maapetit.agent.recipe_vision",
 }
-# Tests of the new package, which stay when the old cooking modules and their own tests go.
+# Tests of the layers, which stay when the old cooking modules and their own tests go.
 NEW_TESTS = ("cooking_stove_screens.py", "test_cooking_stove_replay.py", "test_cooking_inventory_scan.py",
              "test_cooking_recipe_scan.py", "test_next_*.py", "test_cooking_*_next.py")
 OLD_TESTS = {"tests.test_cooking_vision", "tests.test_recipe_hint"}
-# What a wiring module may import besides the new package and the standard library.
-# Resources are loaded through ``l2.cooking_resources`` (once per process), not opened here.
+# What a wiring module may import besides the layers and the standard library.
+# Resources are loaded through ``l2.resources`` (once per process), not opened here.
 WIRING_ALLOWED = {
     "maa.custom_action",
     "maapetit.agent.registration",
     "maapetit.agent.client_config",
-    "maapetit.agent.ingredient_groups",  # a side service, handed to the task that uses it
+    "maapetit.agent.cooking.groups",  # a side service, handed to the task that uses it
 }
 STDLIB = {"__future__", "dataclasses", "pathlib", "typing", "collections.abc"}
 
@@ -116,15 +119,23 @@ def _reached(start: list[Path]) -> dict[str, str]:
     return seen
 
 
-def _part(module: str) -> str | None:
+def _part(module: str) -> tuple[str, str] | None:
+    """(package, layer or module of its own) for a module of the framework or a package on it."""
     parts = module.split(".")
-    if parts[:3] == ["maapetit", "agent", "next"] and len(parts) > 3:
-        return parts[3]
+    if parts[:2] == ["maapetit", "agent"] and len(parts) > 3 and parts[2] in USES:
+        return parts[2], parts[3]
     return None
 
 
-def _own(path: Path) -> str:
-    return path.relative_to(NEXT).parts[0]
+def _own(path: Path) -> tuple[str, str]:
+    package, part = path.relative_to(AGENT).parts[:2]
+    return package, part.removesuffix(".py")
+
+
+def _files(*layers: str) -> list[Path]:
+    """The modules of these layers, or of all layers and the wiring, in every package."""
+    return sorted(path for package in USES for layer in layers or (*LAYERS, "wiring")
+                  for path in (AGENT / package / layer).rglob("*.py"))
 
 
 # L1's commands (``BasicOps``); functions annotated to return a Command are added from the source.
@@ -132,9 +143,9 @@ L1_COMMANDS = {"click", "click_repeat", "click_panel", "press", "native_click", 
 # The commands aimed at a place, which take the observation they were aimed from (``basis``).
 AIMED = {"click", "click_repeat", "click_panel", "native_click", "wheel", "native_wheel", "drag", "move"}
 # Picture resources are opened only here (once per process, read-only arrays).
-RESOURCES = NEXT / "l2" / "cooking_resources.py"
+RESOURCES = (AGENT / "cooking" / "l2" / "resources.py", AGENT / "handbook" / "l2" / "resources.py")
 # Pictures one task keeps on this computer for another: read per task, never shipped.
-KEPT = NEXT / "l2" / "item_pictures.py"
+KEPT = AGENT / "handbook" / "l2" / "item_pictures.py"
 OPENERS = {"np.load", "numpy.load", "cv2.imread", "IngredientAtlas"}
 
 
@@ -168,7 +179,7 @@ def _returns_command(node: ast.AST) -> bool:
 
 def _command_names() -> set[str]:
     names = set(L1_COMMANDS)
-    for path in NEXT.rglob("*.py"):
+    for path in _files():
         tree, _ = _parse(path)
         names |= {node.name for node in ast.walk(tree)
                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _returns_command(node)}
@@ -207,40 +218,47 @@ def _truth_tests(tree: ast.AST, commands: set[str]) -> list[int]:
 
 
 class NextLayerImportTest(unittest.TestCase):
-    def test_existing_code_does_not_import_the_new_package(self):
+    def test_existing_code_does_not_import_a_layer(self):
         offenders = []
         for path in (ROOT / "src" / "maapetit").rglob("*.py"):
-            if NEXT in path.parents or path == AGENT / "main.py":
+            if any(AGENT / package in path.parents for package in USES) or path == AGENT / "main.py":
                 continue
-            if any(name.startswith("maapetit.agent.next") for name in _imports(path)):
+            if any(name.startswith("maapetit.agent.next") or (_part(name) or ("", ""))[1] in (*LAYERS, "wiring")
+                   for name in _targets(path)):
                 offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [])
 
     def test_main_only_imports_the_wiring_entries(self):
-        imported = {name for name in _imports(AGENT / "main.py") if name.startswith("maapetit.agent.next")}
+        imported = {name: part for name in _imports(AGENT / "main.py") if (part := _part(name))}
         self.assertTrue(imported)
-        self.assertTrue(all(_part(name) == "wiring" and name.count(".") == 4 for name in imported), imported)
+        self.assertTrue(all(part[1] == "wiring" and name.count(".") == 4 for name, part in imported.items()), imported)
+
+    def test_the_packages_use_each_other_one_way(self):
+        problems = []
+        for package, uses in USES.items():
+            for path in (AGENT / package).rglob("*.py"):
+                for name in _targets(path):
+                    parts = name.split(".")
+                    if parts[:2] == ["maapetit", "agent"] and len(parts) > 2 and parts[2] in USES \
+                            and parts[2] not in (package, *uses):
+                        problems.append(f"{path.relative_to(ROOT)} imports {name}")
+        self.assertEqual(problems, [])
 
     def test_each_layer_imports_only_the_layer_below(self):
         problems = []
-        for path in NEXT.rglob("*.py"):
-            own = _own(path)
-            if own not in LAYERS:
-                continue
+        for path in _files(*LAYERS):
+            _, own = _own(path)
             allowed = {own, LAYERS[LAYERS.index(own) - 1]} if own != "l1" else {"l1"}
             for name in _imports(path):
-                part = _part(name)
+                _, part = _part(name) or ("", "")
                 if part == "wiring" or (part in LAYERS and part not in allowed):
                     problems.append(f"{path.relative_to(ROOT)} imports {name}")
         self.assertEqual(problems, [])
 
     def test_only_wiring_constructs_the_l1_adapter(self):
-        problems = []
-        for path in (ROOT / "src" / "maapetit").rglob("*.py"):
-            if path == NEXT / "l1" / "runtime_adapter.py" or (NEXT in path.parents and _own(path) == "wiring"):
-                continue
-            if ADAPTER in _targets(path):
-                problems.append(str(path.relative_to(ROOT)))
+        entries = {NEXT / "l1" / "runtime_adapter.py", *_files("wiring")}
+        problems = [str(path.relative_to(ROOT)) for path in (ROOT / "src" / "maapetit").rglob("*.py")
+                    if path not in entries and ADAPTER in _targets(path)]
         self.assertEqual(problems, [])
 
     def test_the_l1_package_does_not_re_export_the_adapter(self):
@@ -250,13 +268,13 @@ class NextLayerImportTest(unittest.TestCase):
         self.assertNotIn(ADAPTER, _targets(NEXT / "l1" / "__init__.py"))
 
     def test_no_layer_imports_an_old_action_module(self):
-        problems = [f"{path.relative_to(ROOT)} imports {name}" for path in NEXT.rglob("*.py")
+        problems = [f"{path.relative_to(ROOT)} imports {name}" for path in _files()
                     for name in _imports(path) if name.startswith("maapetit.agent.action")]
         self.assertEqual(problems, [])
 
     def test_the_old_cooking_modules_can_be_deleted_as_they_are(self):
-        reached = _reached(sorted(NEXT.rglob("*.py")))
-        self.assertIn("maapetit.agent.cooking_vision", reached)  # the walk does follow imports
+        reached = _reached(_files())
+        self.assertIn("maapetit.agent.cooking.vision", reached)  # the walk does follow imports
         self.assertEqual({name: by for name, by in reached.items() if name in OLD_COOKING}, {})
         # Nothing else in the program uses them either: only each other and the registration in main.
         old = {_module_file(name) for name in OLD_COOKING}
@@ -275,24 +293,23 @@ class NextLayerImportTest(unittest.TestCase):
 
     def test_wiring_imports_only_construction_interfaces(self):
         problems = []
-        for path in (NEXT / "wiring").rglob("*.py"):
+        for path in _files("wiring"):
             for name in _imports(path):
-                if name.startswith("maapetit.agent.next") or name in WIRING_ALLOWED or name in STDLIB:
+                if (_part(name) or ("", ""))[1] in (*LAYERS, "wiring") or name in WIRING_ALLOWED or name in STDLIB:
                     continue
                 problems.append(f"{path.relative_to(ROOT)} imports {name}")
         self.assertEqual(problems, [])
 
     def test_upper_layers_never_reach_runtime(self):
-        for layer in ("l2", "l3", "l4"):
-            for path in (NEXT / layer).rglob("*.py"):
-                self.assertNotIn(RUNTIME, _imports(path), path)
+        for path in _files("l2", "l3", "l4"):
+            self.assertNotIn(RUNTIME, _imports(path), path)
 
     def test_no_layer_takes_the_truth_value_of_a_command(self):
         # Command.__bool__ raises: "uncertain" is neither yes nor no, so callers read the state.
         commands = _command_names()
         self.assertIn("toggle_mode", commands)
         problems = []
-        for path in NEXT.rglob("*.py"):
+        for path in _files():
             tree, _ = _parse(path)
             problems += [f"{path.relative_to(ROOT)}:{line}" for line in _truth_tests(tree, commands)]
         self.assertEqual(problems, [])
@@ -318,7 +335,7 @@ class NextLayerImportTest(unittest.TestCase):
         # Every L2 module, those of later layers included. L1 can refuse an input whose picture
         # is out of date only when the input names that picture.
         problems = []
-        for path in (NEXT / "l2").rglob("*.py"):
+        for path in _files("l2"):
             tree, _ = _parse(path)
             problems += [f"{path.relative_to(ROOT)}:{line}" for line in _unaimed(tree)]
         self.assertEqual(problems, [])
@@ -339,17 +356,18 @@ class NextLayerImportTest(unittest.TestCase):
         )
         self.assertEqual(_unaimed(ast.parse(source)), [2, 3, 4, 7, 9, 11])
 
-    def test_only_the_resource_module_opens_pictures(self):
+    def test_only_the_resource_modules_open_pictures(self):
         # Every layer, later ones included: a picture file opened per construction is read again
         # for every callback, and its arrays could be changed under another task.
         problems = []
-        for path in NEXT.rglob("*.py"):
-            if path in (RESOURCES, KEPT):
+        for path in _files():
+            if path in (*RESOURCES, KEPT):
                 continue
             tree, _ = _parse(path)
             problems += [f"{path.relative_to(ROOT)}:{line}" for line in _opens_pictures(tree)]
         self.assertEqual(problems, [])
-        self.assertTrue(_opens_pictures(_parse(RESOURCES)[0]))
+        for path in RESOURCES:
+            self.assertTrue(_opens_pictures(_parse(path)[0]), path)
 
     def test_the_aimed_inputs_are_the_ones_l1_lets_aim(self):
         import inspect
@@ -365,9 +383,10 @@ class NextLayerImportTest(unittest.TestCase):
                 self.assertEqual(takes_basis, AIMED)
 
     def test_side_services_do_not_import_behaviour(self):
-        for service in ("cuisine_record.py", "ingredient_groups.py"):
+        for service in ("cooking/record.py", "cooking/groups.py"):
             for name in _imports(AGENT / service):
                 self.assertFalse(name.startswith("maapetit.agent.next"), name)
+                self.assertNotIn((_part(name) or ("", ""))[1], (*LAYERS, "wiring"), name)
                 self.assertFalse(name.startswith("maapetit.agent.action"), name)
                 self.assertNotEqual(name, RUNTIME)
 

@@ -14,7 +14,7 @@ import numpy as np
 
 from maapetit.agent import file_io
 from maapetit.agent.backpack_record import INGREDIENTS, backpack_path, read_backpack, write_section
-from maapetit.agent.cuisine_record import (
+from maapetit.agent.cooking.record import (
     Collected,
     CuisineRecordError,
     MaterialIndex,
@@ -30,39 +30,34 @@ from maapetit.agent.cuisine_record import (
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.next.l1 import STALE, Command, Observation, Sent, TextHit
 from maapetit.agent.next.l1.overlay import MAX_PICTURES, _thumbnails, guarded
-from maapetit.agent.next.l2 import (
-    Cell,
-    CookingInventoryVision,
-    DetectionFailed,
-    PageCells,
-    RankMatcher,
-    TrayNotEmpty,
-)
-from maapetit.agent.next.l2.cooking_ingredients import stack_stars
-from maapetit.agent.next.l2.cooking_inventory import (
+from maapetit.agent.cooking.l2.inventory import Cell, CookingInventoryVision, PageCells, RankMatcher, TrayNotEmpty
+from maapetit.agent.next.l2.closed_loop import DetectionFailed
+from maapetit.agent.cooking.l2.ingredients import stack_stars
+from maapetit.agent.cooking.l2.inventory import (
+    CATALOG_ROI,
     COLUMN_X,
     CROP,
+    DETAIL_NAME_AREA,
     LIST_BACKGROUND,
     MAX_PAGE_SHIFT,
+    MISREAD,
     PAGE_SHIFT,
-    CATALOG_ROI,
     RING_RADIUS,
     ROW_PITCH,
     SCROLL_VIEW,
-    STALE_LOOKS,
     TRACK_X,
     VIEW_BOTTOM,
     VIEW_TOP,
-    DETAIL_NAME_AREA,
-    MISREAD,
     DigitReader,
     cell_centers,
     inventory_thumb,
 )
-from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
-from maapetit.agent.next.l3 import CookingMacros, MacroFailed, PageReading
-from maapetit.agent.next.l3.cooking import MAX_UNREAD, PageGrid, ShiftEstimate, describe_clash, place, row_offsets
-from maapetit.agent.next.l4.cooking_inventory_scan import (
+from maapetit.agent.next.l2.closed_loop import STALE_LOOKS
+from maapetit.agent.cooking.l2.ingredients import SWATCHES
+from maapetit.agent.cooking.l3.inventory import CookingMacros, PageReading
+from maapetit.agent.next.l3.failure import MacroFailed
+from maapetit.agent.cooking.l3.inventory import MAX_UNREAD, PageGrid, ShiftEstimate, describe_clash, place, row_offsets
+from maapetit.agent.cooking.l4.inventory_scan import (
     FailurePictures,
     InventoryScan,
     InventoryTally,
@@ -197,7 +192,7 @@ class TallyTest(unittest.TestCase):
         self.assertEqual(unresolved, [{"rank": None, "stars": 0, "count": None}] * 2)
 
     def test_a_gap_says_whether_a_page_showed_its_row(self):
-        from maapetit.agent.next.l4.cooking_inventory_scan import explain_gaps
+        from maapetit.agent.cooking.l4.inventory_scan import explain_gaps
 
         lines = explain_gaps([(2, 1), (2, 3), (9, 0)], {1: (0, 6), 2: (2, 8), 3: (10, 16)})
         self.assertEqual(lines, ["第 3 行第 2、4 格没有找到格子：第 1、2 屏认出的行范围包括这一行，可能是格子的外圈没认出来。",
@@ -1050,8 +1045,8 @@ class ExploreListLayoutTest(unittest.TestCase):
 
     @staticmethod
     def frame(rows, thumb):
-        from maapetit.agent.next.l2.cooking_inventory import COLUMN_X, LIST_BACKGROUND, THUMB_COLOR
-        from maapetit.agent.next.l2.cooking_ingredients import SWATCHES
+        from maapetit.agent.cooking.l2.inventory import COLUMN_X, LIST_BACKGROUND, THUMB_COLOR
+        from maapetit.agent.cooking.l2.ingredients import SWATCHES
 
         frame = np.full((720, 1280, 3), LIST_BACKGROUND, np.uint8)
         for y in rows:
@@ -1062,8 +1057,13 @@ class ExploreListLayoutTest(unittest.TestCase):
         return frame
 
     def test_rings_thumb_and_cut_edge_where_the_explore_page_draws_them(self):
-        from maapetit.agent.next.l2.cooking_inventory import (
-            EXPLORE_LIST, FREE_LIST, cell_centers, inventory_thumb, thumb_step)
+        from maapetit.agent.cooking.l2.inventory import (
+            EXPLORE_LIST,
+            FREE_LIST,
+            cell_centers,
+            inventory_thumb,
+            thumb_step,
+        )
 
         frame = self.frame([243, 313, 640], (209, 254))
         cells = cell_centers(frame, EXPLORE_LIST)
@@ -1079,7 +1079,7 @@ class ExploreListLayoutTest(unittest.TestCase):
 
     def test_the_strip_arrow_below_the_sixth_category_scrolls_to_vegetables(self):
         """Run of 2026-12-20 11:44: 谷物 selected, 蔬菜类 under the strip's down arrow at 636."""
-        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, STRIP_STEP, strip_position
+        from maapetit.agent.cooking.l2.inventory import EXPLORE_LIST, STRIP_STEP, strip_position
 
         panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
         cv2.rectangle(panel, (39, 549), (87, 597), (30, 50, 80), -1)  # the selected 谷物 at 573
@@ -1094,7 +1094,7 @@ class ExploreListLayoutTest(unittest.TestCase):
         scrolled one category down, so 水果类 to 其他 sat at 222, 286, ... 610, no arrows and no
         selected box in view; clicking where a strip at its top puts them (250 and down) missed
         蔬菜类 and 水果类."""
-        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, strip_icons, strip_position
+        from maapetit.agent.cooking.l2.inventory import EXPLORE_LIST, strip_icons, strip_position
 
         panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
         centres = [222, 286, 349, 415, 480, 545, 610]
@@ -1115,7 +1115,7 @@ class ExploreListLayoutTest(unittest.TestCase):
         """The 探索菜肴 page's strip has no arrows. 水果类 selected at 222: its box reaches above
         the strip's top (203) and is still read; the one at 222 can be clicked, and 全部, hidden
         above, is reached by dragging the strip. The same at the bottom for 其他."""
-        from maapetit.agent.next.l2.cooking_inventory import EXPLORE_LIST, STRIP_STEP, strip_position
+        from maapetit.agent.cooking.l2.inventory import EXPLORE_LIST, STRIP_STEP, strip_position
 
         panel = np.full((720, 1280, 3), (212, 234, 236), np.uint8)
         cv2.rectangle(panel, (39, 198), (87, 246), (30, 50, 80), -1)  # the selected 水果类 at 222
@@ -1302,7 +1302,7 @@ class VisionTest(unittest.TestCase):
                 for spot in spots:
                     cv2.circle(frame, spot, RING_RADIUS, SWATCHES[rank], -1)
                     self.crab(frame, spot)
-                with patch("maapetit.agent.next.l2.cooking_inventory._covered_rings", return_value=[]):
+                with patch("maapetit.agent.cooking.l2.inventory._covered_rings", return_value=[]):
                     self.assertEqual(len(cell_centers(frame)), len(cells) - len(spots))  # no ring of their own
                 found = cell_centers(frame)
                 self.assertEqual(len(found), len(cells))  # and nothing at the two free spots of the last row
@@ -1647,7 +1647,7 @@ class ReplayTest(unittest.TestCase):
     def test_recorded_pages_name_most_cells(self):
         import cv2
 
-        from maapetit.agent.next.l2.cooking_resources import ingredient_pictures
+        from maapetit.agent.cooking.l2.resources import ingredient_pictures
 
         atlas = ingredient_pictures().atlas
         vision = CookingInventoryVision(FakeOps([np.zeros((720, 1280, 3), np.uint8)]), atlas)  # type: ignore[arg-type]

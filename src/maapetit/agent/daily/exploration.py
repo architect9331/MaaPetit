@@ -90,7 +90,7 @@ from maapetit.agent.daily.exploration_detectors import (
 if TYPE_CHECKING:
     from maapetit.agent.claim_assist import CollectionAssistVision
     from maapetit.agent.coastal_vision import CoastalVision
-    from maapetit.agent.cooking_vision import CookingVision
+    from maapetit.agent.cooking.vision import CookingVision
     from maapetit.agent.crafting_vision import CraftingVision
     from maapetit.agent.fishing_vision import FishingVision
     from maapetit.agent.stamina import FoodVision
@@ -938,7 +938,7 @@ class Exploration(Runtime):
         cook_ctrl = None
         cook_continue_pt = (590, 660)
         if cooking_on:
-            from maapetit.agent.cooking_vision import CookingSkipController, CookingVision, SAFE_CONTINUE_CLICK
+            from maapetit.agent.cooking.vision import SAFE_CONTINUE_CLICK, CookingSkipController, CookingVision
             cook_continue_pt = SAFE_CONTINUE_CLICK
             self._cooking_vision = CookingVision(
                 horizontal_scale_fn=lambda: self.capture_horizontal_scale,

@@ -1,4 +1,4 @@
-"""Offline unit tests for resident cooking assist vision (`agent/cooking_vision.py`)."""
+"""Offline unit tests for resident cooking assist vision (`agent/cooking/vision.py`)."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action.cooking import _slot_block_message, run_auto_cook_loop
-from maapetit.agent.cooking_vision import (
+from maapetit.agent.cooking.vision import (
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
@@ -1297,7 +1297,7 @@ class TestCookingVision(unittest.TestCase):
     def test_resident_click_point_restore_cursor_foreground_and_background(self) -> None:
         from types import SimpleNamespace
 
-        from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK
+        from maapetit.agent.cooking.vision import SAFE_CONTINUE_CLICK
         from maapetit.agent.daily.exploration import Exploration
         from maapetit.agent.game_view import REFERENCE_VIEWPORT
 

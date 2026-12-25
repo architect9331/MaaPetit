@@ -20,11 +20,13 @@ from maapetit.agent.img_types import OCRHit
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.next.l1 import Observation
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2 import album
-from maapetit.agent.next.l2 import ALBUM_SECTIONS, AlbumStrip, AlbumTitle, AlbumVision, DetectionFailed
-from maapetit.agent.next.l3 import AlbumMacros, load_pictures, pictures_for
-from maapetit.agent.next.l4 import album_scan, scan_report
-from maapetit.agent.next.l4.album_scan import ALL_TABS, AlbumPlan, AlbumReport, album_scan_task
+from maapetit.agent.handbook.l2 import album
+from maapetit.agent.handbook.l2.album import ALBUM_SECTIONS, AlbumStrip, AlbumTitle, AlbumVision
+from maapetit.agent.next.l2.closed_loop import DetectionFailed
+from maapetit.agent.handbook.l3.album import AlbumMacros
+from maapetit.agent.handbook.l3.item_pictures import load_pictures, pictures_for
+from maapetit.agent.handbook.l4 import album_scan, scan_report
+from maapetit.agent.handbook.l4.album_scan import ALL_TABS, AlbumPlan, AlbumReport, album_scan_task
 from maapetit.agent.task_control import TaskStopped
 
 SESSION = "0123456789abcdef" * 2

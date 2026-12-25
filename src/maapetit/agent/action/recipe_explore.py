@@ -1,6 +1,6 @@
 """Explore pending cooking cards through the visible Windows cooking UI."""
 from uuid import uuid4
-from maapetit.agent.cooking_text import CookingText
+from maapetit.agent.cooking.text import CookingText
 from maapetit.agent import diagnostics
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.recipe_history import history_path, load_names, save_names
@@ -22,7 +22,7 @@ from maa.custom_action import CustomAction
 
 from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key, recipe_title_from_hits, recipe_overlay_text, recipe_overlay_japanese, exploration_teal_ratio
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cooking_vision import QUANTITY_PLUS_HUD_X, CookingHit, CookingVision, normalize_cook_max_quality
+from maapetit.agent.cooking.vision import QUANTITY_PLUS_HUD_X, CookingHit, CookingVision, normalize_cook_max_quality
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import GameViewport, hud_x, ocr_roi, panel_x
 from maapetit.agent.recipe_survey import PICKER_LABEL_ROI, read_exploration_picker

@@ -24,7 +24,7 @@ from maapetit.agent.action.recipe_explore import (
     RecipeExploreAction, catalog_cards, category_locked, scan_catalog,
     shift_catalog, catalog_moved, catalog_walk, locked_rows, wait_for_cooking,
 )
-from maapetit.agent.cooking_vision import IngredientSlotInspection
+from maapetit.agent.cooking.vision import IngredientSlotInspection
 from maapetit.agent.action.recipe_hint import read_dish, recipe_card, recipe_key
 
 
@@ -176,7 +176,7 @@ class RecipeHintTests(unittest.TestCase):
     @patch("maapetit.agent.action.recipe_explore.remove_button", return_value=(1228, 254))
     def test_hq_template_requires_consent_and_verified_rare_slot(self, badge):
         import cv2
-        from maapetit.agent.cooking_vision import CookingVision
+        from maapetit.agent.cooking.vision import CookingVision
         frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
         path = ROOT / "resource/image/cooking/cook_start_btn_hq.png"
         button = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
@@ -1625,7 +1625,7 @@ class RecipeHintTests(unittest.TestCase):
                 np.testing.assert_allclose(observed, inventory_point(cx, cy, scales), atol=.55)
 
     def test_portion_ocr_covers_bottom_right_control_and_enlarged_fallback(self):
-        from maapetit.agent.cooking_vision import CookingVision
+        from maapetit.agent.cooking.vision import CookingVision
         frame = np.zeros((720, 1280, 3), np.uint8)
         for size in ((1920, 1080), (1152, 720), (3440, 1440)):
             with self.subTest(size=size):

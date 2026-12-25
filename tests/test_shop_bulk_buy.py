@@ -19,7 +19,7 @@ from maapetit.agent.action.shop_bulk_buy import (
     _parse_shop_params,
     run_shop_bulk_buy,
 )
-from maapetit.agent.cooking_vision import CookingVision
+from maapetit.agent.cooking.vision import CookingVision
 from maapetit.agent.daily.runtime import OCRHit
 
 ROOT = Path(__file__).resolve().parents[1]

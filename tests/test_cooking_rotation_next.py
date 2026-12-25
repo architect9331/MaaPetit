@@ -1,4 +1,4 @@
-"""自动做菜 with several ingredients chosen for a slot (``l4.cooking_rotation``): the real stove and
+"""自动做菜 with several ingredients chosen for a slot (``cooking.l4.rotation``): the real stove and
 slot macros over the slot list of ``test_cooking_auto_cook_next.FakeKitchen``."""
 
 from pathlib import Path
@@ -7,9 +7,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from maapetit.agent.next.l3 import Reserve, SlotChoice
-from maapetit.agent.next.l3.cooking_budget import slots_out
-from maapetit.agent.next.l4.cooking_auto_cook import (
+from maapetit.agent.cooking.l3.budget import Reserve
+from maapetit.agent.cooking.l3.slots import SlotChoice
+from maapetit.agent.cooking.l3.budget import slots_out
+from maapetit.agent.cooking.l4.auto_cook import (
     DISH_DONE,
     Account,
     PlanEntry,
@@ -20,8 +21,8 @@ from maapetit.agent.next.l4.cooking_auto_cook import (
     outcome,
     parse_plan,
 )
-from maapetit.agent.next.l4.cooking_rotation import MAX_MISSES, Rotation, enough, listed
-from maapetit.agent.next.l4.cooking_unlock import UnlockData
+from maapetit.agent.cooking.l4.rotation import MAX_MISSES, Rotation, enough, listed
+from maapetit.agent.cooking.l4.unlock import UnlockData
 from maapetit.agent.task_control import TaskStopped
 from tests import test_cooking_auto_cook_next as kitchen_tests
 
@@ -380,12 +381,12 @@ class RecordUnitsTest(unittest.TestCase):
     KEY = "CN:100001"
 
     def test_units_within_the_range_and_the_reserve(self):
-        from maapetit.agent.cuisine_record import replace_inventory
+        from maapetit.agent.cooking.record import replace_inventory
 
         recipes = Recipes.load()
         ids = {name: mid for mid, name in recipes.materials.items()}
         with tempfile.TemporaryDirectory() as folder, \
-                patch("maapetit.agent.cuisine_record._root", lambda root=None: Path(folder)):
+                patch("maapetit.agent.cooking.record._root", lambda root=None: Path(folder)):
             account = Account(SimpleNamespace(account_key=lambda: self.KEY))  # type: ignore[arg-type]
             self.assertEqual(account.units(SALMON, Reserve(), 3, 3), ({}, False))  # nothing scanned yet
             replace_inventory(self.KEY, {ids[SALMON]: [5, 3, 2]}, root=Path(folder))
@@ -399,7 +400,7 @@ class RecordUnitsTest(unittest.TestCase):
                               root=Path(folder))
             self.assertEqual(account.units(SALMON, Reserve(), 3, 3), ({1: 5, 2: 3, 3: 2}, False))
             self.assertEqual(account.units(BLUE, Reserve(), 3, 3), ({}, False))
-            with patch("maapetit.agent.cuisine_record.read_record", side_effect=TaskStopped("任务已停止")), \
+            with patch("maapetit.agent.cooking.record.read_record", side_effect=TaskStopped("任务已停止")), \
                     self.assertRaises(TaskStopped):
                 account.units(SALMON, Reserve(), 3, 3)
 

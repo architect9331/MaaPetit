@@ -20,14 +20,22 @@ import numpy as np
 from maapetit.agent.next.l1 import Command, Observation, Sent
 from maapetit.agent.next.l1 import runtime_adapter
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
-from maapetit.agent.next.l2 import CatalogCard, CatalogPage, CookingCatalogVision, CookingInventoryVision, DetectionFailed
-from maapetit.agent.next.l2 import cooking_resources
+from maapetit.agent.cooking.l2.catalog import CatalogCard, CatalogPage, CookingCatalogVision
+from maapetit.agent.cooking.l2.inventory import CookingInventoryVision
+from maapetit.agent.next.l2.closed_loop import DetectionFailed
+from maapetit.agent.cooking.l2 import resources as cooking_resources
 from maapetit.agent.next.l3.checkpoint import Requirement, checkpoint
-from maapetit.agent.next.l3.cooking_stove import PREPARE_REQUIRES
-from maapetit.agent.next.wiring import album_scan, bag_scan, cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan
+from maapetit.agent.cooking.l3.stove import PREPARE_REQUIRES
+from maapetit.agent.cooking.wiring import (
+    auto_cook as cooking_auto_cook,
+    inventory_scan as cooking_inventory_scan,
+    recipe_scan as cooking_recipe_scan,
+)
+from maapetit.agent.handbook.wiring import album_scan, bag_scan
 from maapetit.agent.task_control import TaskStopped
 
 FRAME = np.zeros((720, 1280, 3), np.uint8)
+LAYERED = ("maapetit.agent.next", "maapetit.agent.cooking", "maapetit.agent.handbook")
 
 
 class FakeRuntime:
@@ -99,7 +107,7 @@ def _adapters(root, seen=None, depth=0):
     for value in vars(root).values() if hasattr(root, "__dict__") else ():
         if isinstance(value, RecordingOps):
             found.append(value)
-        elif hasattr(value, "__dict__") and type(value).__module__.startswith("maapetit.agent.next"):
+        elif hasattr(value, "__dict__") and type(value).__module__.startswith(LAYERED):
             found.extend(_adapters(value, seen, depth + 1))
     return found
 
@@ -116,8 +124,8 @@ class AssemblyTest(unittest.TestCase):
     def test_each_callback_builds_one_adapter_and_uses_nothing_while_assembling(self):
         for name, assemble in self.ENTRIES.items():
             with self.subTest(name), patch.object(runtime_adapter, "runtime_ops") as factory, \
-                    patch("maapetit.agent.cuisine_record.replace_inventory", side_effect=AssertionError), \
-                    patch("maapetit.agent.cuisine_record.apply_recipe_scan", side_effect=AssertionError):
+                    patch("maapetit.agent.cooking.record.replace_inventory", side_effect=AssertionError), \
+                    patch("maapetit.agent.cooking.record.apply_recipe_scan", side_effect=AssertionError):
                 ops = RecordingOps()
                 factory.return_value = ops
                 built = assemble(object())
@@ -140,10 +148,10 @@ class KitchenOnDemandTest(unittest.TestCase):
     def test_the_selected_dish_builds_neither_the_recipe_list_nor_the_slot_picker(self):
         from contextlib import contextmanager
 
-        from maapetit.agent.next.l2 import CookingStoveVision
-        from maapetit.agent.next.l3 import CookRun
-        from maapetit.agent.next.l4.cooking_auto_cook import auto_cook_task
-        from maapetit.agent.next.wiring import cooking
+        from maapetit.agent.cooking.l2.stove import CookingStoveVision
+        from maapetit.agent.cooking.l3.stove import CookRun
+        from maapetit.agent.cooking.l4.auto_cook import auto_cook_task
+        from maapetit.agent.cooking.wiring import kitchen as cooking
 
         @contextmanager
         def overlay():
@@ -155,7 +163,7 @@ class KitchenOnDemandTest(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             built = {name: stack.enter_context(patch.object(cooking, name)) for name in heavy}
             stoves = stack.enter_context(patch.object(cooking, "CookingStoveVision", wraps=CookingStoveVision))
-            stack.enter_context(patch("maapetit.agent.next.l4.cooking_auto_cook.run_single",
+            stack.enter_context(patch("maapetit.agent.cooking.l4.auto_cook.run_single",
                                       return_value=CookRun(rounds=2, stop_reason="ingredients_exhausted")))
             stack.enter_context(patch("maapetit.agent.telemetry.record_task_metrics"))
             kitchen = cooking.kitchen(ops)  # type: ignore[arg-type]
@@ -318,8 +326,8 @@ class FallbackTest(unittest.TestCase):
         catalog = CookingCatalogVision(RuntimeOps(runtime))
         moves = iter([False, False, True])  # the drag: two looks; then the wheel
         with patch("maapetit.agent.next.l1.runtime_adapter.native_input", side_effect=native), \
-                patch("maapetit.agent.next.l2.cooking_catalog.catalog_thumb", return_value=None), \
-                patch("maapetit.agent.next.l2.cooking_catalog.catalog_moved", side_effect=lambda *a: next(moves)):
+                patch("maapetit.agent.cooking.l2.catalog.catalog_thumb", return_value=None), \
+                patch("maapetit.agent.cooking.l2.catalog.catalog_moved", side_effect=lambda *a: next(moves)):
             self.assertIsNotNone(catalog.scroll(catalog.observe()))
         self.assertEqual(wheel, [-480])
 
@@ -328,8 +336,8 @@ class FallbackTest(unittest.TestCase):
         runtime.swipe = lambda *args, **kwargs: False
         catalog = CookingCatalogVision(RuntimeOps(runtime))
         with patch("maapetit.agent.next.l1.runtime_adapter.native_input", return_value=False), \
-                patch("maapetit.agent.next.l2.cooking_catalog.catalog_thumb", return_value=(300, 360)), \
-                patch("maapetit.agent.next.l2.cooking_catalog.catalog_moved", return_value=False):
+                patch("maapetit.agent.cooking.l2.catalog.catalog_thumb", return_value=(300, 360)), \
+                patch("maapetit.agent.cooking.l2.catalog.catalog_moved", return_value=False):
             with self.assertRaises(DetectionFailed):
                 catalog.scroll(catalog.observe())
 
@@ -341,7 +349,7 @@ class FallbackTest(unittest.TestCase):
                 labels = iter(header)
                 with patch("maapetit.agent.next.l1.runtime_adapter.native_input", return_value=False), \
                         patch.object(CookingInventoryVision, "category", side_effect=lambda *a: next(labels)), \
-                        patch("maapetit.agent.next.l2.cooking_inventory.strip_position", return_value=(300, False)):
+                        patch("maapetit.agent.cooking.l2.inventory.strip_position", return_value=(300, False)):
                     inventory.select_category(0, "全部")
                 self.assertEqual([name for name, *_ in runtime.sent], ["click"] * clicks)
 
@@ -393,8 +401,8 @@ class StaleBasisTest(unittest.TestCase):
 
     def test_a_click_from_a_picture_another_component_sent_input_after_is_refused(self):
         seen = self.inventory.observe()  # A looks at the cooking screen
-        with patch("maapetit.agent.next.l2.cooking_catalog.catalog_thumb", return_value=(300, 360)), \
-                patch("maapetit.agent.next.l2.cooking_catalog.catalog_moved", return_value=True):
+        with patch("maapetit.agent.cooking.l2.catalog.catalog_thumb", return_value=(300, 360)), \
+                patch("maapetit.agent.cooking.l2.catalog.catalog_moved", return_value=True):
             self.assertIsNotNone(self.catalog.scroll(self.catalog.observe()))  # B scrolls the recipe list
         received = list(self.runtime.sent)
         command = self.inventory.toggle_mode(seen)  # A clicks from its old picture
@@ -419,7 +427,7 @@ class StaleBasisTest(unittest.TestCase):
         self.assertTrue(self.inventory.toggle_mode(self.inventory.observe()).sent)  # makes ``old`` stale
         page = CatalogPage((CatalogCard((201, 300), 1, False),), 0, None)
         with patch.object(self.catalog, "page", return_value=page), \
-                patch("maapetit.agent.next.l2.cooking_catalog.card_selected", return_value=True):
+                patch("maapetit.agent.cooking.l2.catalog.card_selected", return_value=True):
             self.assertIsNotNone(self.catalog.select(old, self.CARD))
         self.assertEqual([name for name, *_ in self.runtime.sent], ["click", "click"])
         self.assertEqual(self.runtime.sent[-1], ("click", 201, 300))  # aimed from the fresh picture
