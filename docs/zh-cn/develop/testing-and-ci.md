@@ -67,7 +67,7 @@ cargo check --locked
 cargo test --locked
 ```
 
-`client/src-tauri/crates/maapetit-core/src/hdr/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
+`client/src-tauri/crates/system/hdr/src/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
 
 `pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 

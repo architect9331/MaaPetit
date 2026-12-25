@@ -208,7 +208,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 兑换码
 
-`RedeemCodesPanel.tsx` 与 `redeemCodesStore.ts` 负责展示和状态管理。Rust 的 `commands/redeem_codes.rs` 与 Agent 的 `redeem_codes.py` 处理在线目录、缓存和按 UID 隔离的兑换记录。修改 `action/claim_tasks.py` 时须保持两端账号键一致（`CN:<uid>` 或 `default`）。
+`RedeemCodesPanel.tsx` 与 `redeemCodesStore.ts` 负责展示和状态管理。Rust 的 `crates/maapetit-account/src/redeem_codes.rs` 与 Agent 的 `redeem_codes.py` 处理在线目录、缓存和按 UID 隔离的兑换记录。修改 `action/claim_tasks.py` 时须保持两端账号键一致（`CN:<uid>` 或 `default`）。
 
 ## Web 凭证管理
 

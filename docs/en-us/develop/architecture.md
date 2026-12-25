@@ -58,19 +58,19 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 
 `client/src-tauri/` is a 3-crate Cargo workspace: the desktop shell `mxu` (`src/`, renamed to `MaaPetit.exe`), shared core library `crates/maapetit-core/`, and headless daemon `crates/maapetit-daemon/`. Key modules include:
 
-- **`crates/maapetit-core/src/commands/`**: Core command handlers covering MaaFramework lifecycle (`maa_core.rs`, `maa_agent.rs`), fishing harvest aggregation (`fishing_stats.rs`), update mirror probing and delta patching (`update.rs`, `update_mirrors.rs`), diagnostic bundles (`task_diagnostics.rs`, `diagnostic_upload.rs`), and telemetry (`telemetry.rs`). Shell-only tray/window/overlay commands live in `src/commands/`.
-- **Host services**: `commands/aggregator.rs` shares a process-local cache between IPC and HTTP. `user_routes.rs` manages route files that the Agent validates again. `debug_overlay.rs` manages the debug HUD and local UDP receiver, while `storage_cleanup.rs` enforces age and size limits on caches and logs.
+- **Command handlers by crate**: MaaFramework lifecycle in `crates/maapetit-maa` (`crates/maapetit-maa/src/commands/maa_core.rs`, `crates/maapetit-maa/src/agent.rs`), fishing harvest aggregation in `crates/maapetit-account` (`crates/maapetit-account/src/fishing_stats.rs`), update mirror probing and delta patching in `crates/maapetit-update` (`crates/maapetit-update/src/update.rs`, `crates/maapetit-update/src/update_mirrors.rs`), diagnostic bundles and telemetry in `crates/maapetit-telemetry` (`crates/maapetit-telemetry/src/task_diagnostics.rs`, `crates/maapetit-telemetry/src/diagnostic_upload.rs`, `crates/maapetit-telemetry/src/telemetry.rs`). Shell-only tray/window/overlay commands live in `src/commands/`.
+- **Host services**: `crates/maapetit-aggregator/src/lib.rs` shares a process-local cache between IPC and HTTP. `crates/maapetit-routes/src/lib.rs` manages route files that the Agent validates again. `src/commands/overlay/debug.rs` manages the debug HUD and local UDP receiver, while `crates/maapetit-core/src/commands/storage_cleanup.rs` enforces age and size limits on caches and logs.
 - **`crates/maapetit-core/src/single_instance.rs`**: folder-scoped single-instance lock. The scope is a SHA-256 hash over the normalized data directory and current user identity; on Windows a named pipe (`FILE_FLAG_FIRST_PIPE_INSTANCE` + current-user SID DACL + Medium integrity label) serves as both the mutex and the wake channel, so an unelevated double-click wakes and focuses the elevated instance without another UAC prompt; on Unix it combines `flock`, a per-user runtime-directory Unix socket, and a `poll` self-pipe for shutdown. The probe runs before UAC self-elevation and WebView2 detection, and in-app restarts hand the lock over through `--replace-pid` / `MAAPETIT_REPLACE_PID`.
-- **`crates/maapetit-core/src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
+- **`crates/system/platform/src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
 - **`src/webview2/`**: detects missing Microsoft Edge WebView2 runtimes on clean Windows installations (`detection.rs`, `dialog.rs`, `install.rs`) and guides bootstrap installation.
 
-### HDR WGC FP16 + GPU Tone Mapping (`crates/maapetit-core/src/hdr/`)
+### HDR WGC FP16 + GPU Tone Mapping (`crates/system/hdr/src/`)
 
-Standard 8-bit window capture blows out highlights and shifts UI template colors when Windows HDR is active. `crates/maapetit-core/src/hdr/` solves this inside Rust without external build tools:
+Standard 8-bit window capture blows out highlights and shifts UI template colors when Windows HDR is active. `crates/system/hdr/src/` solves this inside Rust without external build tools:
 
 | File | Role |
 | --- | --- |
-| `mod.rs` | Cross-platform `HdrCaptureMode` (`auto` / `force` / `off`), `HdrRuntimeConfig` atomics, brightness range (`50..=150%`, default `100%`), `TONEMAP_KNEE = 0.6`, and offline unit-test math |
+| `lib.rs` | Cross-platform `HdrCaptureMode` (`auto` / `force` / `off`), `HdrRuntimeConfig` atomics, brightness range (`50..=150%`, default `100%`), `TONEMAP_KNEE = 0.6`, and offline unit-test math |
 | `display.rs` | Queries Windows `DisplayConfig` to detect true HDR output on the game window's monitor (excluding Windows 11 Auto Color Management) and reads the SDR white level (fallback `DEFAULT_SDR_WHITE_NITS = 203.0`, clamped `80..=1000` nit) |
 | `wgc_capture.rs` | Captures `R16G16B16A16_FLOAT` (scRGB FP16, `FP16_MAX = 65504.0`) frames via Windows Graphics Capture, crops client bounds within `CROP_ROUNDING_TOLERANCE_PX = 2`, and dispatches GPU tone mapping |
 | `shader.rs` & `hdr_tonemap.hlsl` | Dynamically loads Windows' built-in `d3dcompiler_47.dll` at runtime via `libloading` to compile the embedded `hdr_tonemap.hlsl` (`cs_5_0`) D3D11 Compute Shader. Adds **zero new Cargo crates** (`Cargo.lock` unchanged) and requires **no `fxc.exe`** on build hosts |
@@ -141,7 +141,7 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 ### Redeem Codes
 
-`RedeemCodesPanel.tsx` and `redeemCodesStore.ts` manage the UI. Rust's `commands/redeem_codes.rs` and the Agent's `redeem_codes.py` handle the online catalog, cache and UID-scoped redemption records. When changing `action/claim_tasks.py`, keep account keys aligned across both implementations (`CN:<uid>` or `default`).
+`RedeemCodesPanel.tsx` and `redeemCodesStore.ts` manage the UI. Rust's `crates/maapetit-account/src/redeem_codes.rs` and the Agent's `redeem_codes.py` handle the online catalog, cache and UID-scoped redemption records. When changing `action/claim_tasks.py`, keep account keys aligned across both implementations (`CN:<uid>` or `default`).
 
 ## Managing credentials in the Web UI
 
@@ -156,7 +156,7 @@ Pairing codes are single-use. The browser cookie has a rolling one-year lifetime
 Telemetry endpoints are declared in `interface.json` (`telemetry.sentry`), subject to five strict code-level boundaries:
 
 1. **Blocked in dev/debug builds**: `telemetryService.ts` (`isTelemetryBlockedByBuild()`) disables reporting whenever `import.meta.env.DEV` is true or the build is non-production.
-2. **No default PII**: Rust initializes Sentry (`commands/telemetry.rs`) with `send_default_pii(false)` and identifies installations solely by a one-way hashed anonymous `MACHINE_ID`.
+2. **No default PII**: Rust initializes Sentry (`crates/maapetit-telemetry/src/telemetry.rs`) with `send_default_pii(false)` and identifies installations solely by a one-way hashed anonymous `MACHINE_ID`.
 3. **Three user opt-out switches**: users can independently toggle `helpImproveSoftware` (error & crash diagnostics, failure logs, and UID-masked failure bundles), `helpImproveUsageTelemetry` (PII-free usage & performance JSON stats, at most 40 events/day per device), and `helpImproveCoastalSamples` (UID-masked visual scene sampling for fishing and white-line route tasks, at most 8 frames/day per device, prioritizing failure and dark-lighting scenes).
 4. **Free-text redaction**: `summarizeInputValue()` in `telemetryService.ts` collapses every free-text input (`StartGameProgram`, `Redeem_Codes`, `Nav_CustomNpc`, pickup/dialogue keywords, webhook URLs) to `'filled'` or `'empty'`, never transmitting raw strings or local paths.
 5. **Mandatory UID masking on images**: `coastal_samples.py` passes fishing and white-line route frames through `diagnostics.diagnostic_image(frame, full_frame=True)` to black out the bottom-right player UID rectangle before JPEG encoding and upload.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import json
 from pathlib import Path
+import os
 import re
 import tempfile
 import unittest
@@ -31,6 +32,25 @@ RAW_HTML_TAG_RE = re.compile(
     rf"</?(?:{'|'.join(HTML_BLOCK_TAGS)})(?=[\s/>]|$)",
     re.IGNORECASE,
 )
+INLINE_SOURCE_FILE_RE = re.compile(r"^[A-Za-z0-9_./-]+\.(?:py|rs|ts|tsx|hlsl)$")
+INLINE_REPO_PATH_RE = re.compile(
+    r"^(?:src|client|crates|scripts|tests|tasks|options|resource|build|docs|ai|\.github)/"
+    r"[A-Za-z0-9_./-]+(?:/|\.(?:py|rs|ts|tsx|css|json|hlsl|yml|yaml|toml|md|ps1|sh))$"
+)
+INLINE_PATH_SKIP_PREFIXES = (
+    "config/",
+    "logs/",
+    "debug/",
+    "screenshots/",
+    "client/src-tauri/target/",
+)
+# 文档中明确作为反例、教程占位或禁交示例出现的路径
+INLINE_PATH_ALLOWLIST = frozenset({
+    ".github/copilot-instructions.md",
+    "docs/architecture.md",
+    "tasks/Demo.json",
+})
+_PRUNE_WALK_DIRS = frozenset({"node_modules", "target", "dist", ".venv", "venv", "__pycache__", ".git"})
 
 
 def _iter_nav_items(items):
@@ -58,6 +78,77 @@ def _iter_non_fenced_lines(text: str):
             yield line_no, line
 
 
+def _extract_inline_code_spans(line: str) -> list[str]:
+    """提取单行内的全部反引号代码 span 内容。"""
+    spans: list[str] = []
+    idx = 0
+    length = len(line)
+    while idx < length:
+        if line[idx] == "`":
+            end_ticks = idx
+            while end_ticks < length and line[end_ticks] == "`":
+                end_ticks += 1
+            ticks = line[idx:end_ticks]
+            close = line.find(ticks, end_ticks)
+            if close != -1:
+                spans.append(line[end_ticks:close].strip())
+                idx = close + len(ticks)
+                continue
+        idx += 1
+    return spans
+
+
+def _collect_repo_source_files(root: Path) -> set[str]:
+    files: set[str] = set()
+    for top in ("src", "client", "scripts", "tests", "ai"):
+        base = root / top
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d not in _PRUNE_WALK_DIRS]
+            rel_dir = Path(dirpath).relative_to(root).as_posix()
+            for fname in filenames:
+                files.add(f"{rel_dir}/{fname}")
+    return files
+
+
+def _find_inline_source_path_errors(
+    scan_files: list[Path],
+    root: Path,
+    repo_source_files: set[str],
+) -> list[str]:
+    search_bases = (
+        root,
+        root / "client" / "src-tauri",
+        root / "client" / "src",
+        root / "client",
+        root / "src" / "maapetit",
+        root / "src" / "maapetit" / "agent",
+    )
+    errors: list[str] = []
+    for md_file in scan_files:
+        rel_src = md_file.relative_to(root).as_posix()
+        text = md_file.read_text(encoding="utf-8-sig")
+        for line_no, line in _iter_non_fenced_lines(text):
+            for span in _extract_inline_code_spans(line):
+                if not span or span in INLINE_PATH_ALLOWLIST or span.startswith(INLINE_PATH_SKIP_PREFIXES):
+                    continue
+                if span == "ai/mcp_server.py":
+                    if "弃用" not in line and "deprecated" not in line.lower():
+                        errors.append(
+                            f"{rel_src}:{line_no}: deprecated shim `ai/mcp_server.py` referenced without deprecation note"
+                        )
+                    continue
+                if INLINE_REPO_PATH_RE.match(span):
+                    clean = span.rstrip("/")
+                    if not any((base / clean).exists() for base in search_bases):
+                        errors.append(f"{rel_src}:{line_no}: missing repo path `{span}`")
+                    continue
+                if INLINE_SOURCE_FILE_RE.match(span):
+                    suffix = f"/{span}"
+                    if not any(rf == span or rf.endswith(suffix) for rf in repo_source_files):
+                        errors.append(f"{rel_src}:{line_no}: missing source file `{span}`")
+    return errors
 def _strip_inline_code(line: str) -> str:
     """移除行内反引号代码 span，避免把示例代码误判为链接或原始 HTML。"""
     out = []
@@ -332,6 +423,29 @@ class DocsStructureTests(unittest.TestCase):
         self.assertEqual(bom_files, [], f"UTF-8 BOM found in docs: {bom_files}")
         self.assertEqual(decode_errors, [], f"Invalid UTF-8 docs: {decode_errors}")
         self.assertEqual(html_hits, [], "Raw HTML block tags found in docs:\n" + "\n".join(html_hits))
+
+    def test_inline_source_paths_exist(self):
+        scan_files: list[Path] = []
+        for top in ("README.md", "README.en.md", "AGENTS.md", "DESIGN.md", "ai/README.md"):
+            path = ROOT / top
+            if path.is_file():
+                scan_files.append(path)
+        scan_files.extend(sorted((ROOT / "docs").rglob("*.md")))
+
+        repo_source_files = _collect_repo_source_files(ROOT)
+        errors = _find_inline_source_path_errors(scan_files, ROOT, repo_source_files)
+        self.assertEqual(errors, [], "Stale inline source paths in docs:\n" + "\n".join(errors))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_root = Path(tmp)
+            sample_doc = sample_root / "docs" / "sample.md"
+            sample_doc.parent.mkdir(parents=True)
+            sample_doc.write_text(
+                "Removed `commands/redeem_codes.rs`, `crates/maapetit-core/src/hdr/`, and `ai/mcp_server.py`.\n",
+                encoding="utf-8",
+            )
+            sample_errors = _find_inline_source_path_errors([sample_doc], sample_root, set())
+            self.assertEqual(len(sample_errors), 3, sample_errors)
 
 
 class McpReadManualTests(unittest.TestCase):

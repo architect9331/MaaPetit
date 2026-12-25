@@ -56,7 +56,7 @@ pnpm test
 pnpm run build
 Pop-Location
 
-# Rust compile check & unit tests (including cross-platform crates/maapetit-core/src/hdr/ math tests)
+# Rust compile check & unit tests (including cross-platform crates/system/hdr/src/ math tests)
 Push-Location client/src-tauri
 cargo check --locked
 cargo test --locked
