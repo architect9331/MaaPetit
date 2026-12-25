@@ -215,7 +215,7 @@ import maapetit.agent.recognition.demo_badge
 
 涉及 3D 场景跑图或相机旋转时，直接复用 `navigation/` 下的既有组件，不要重复造轮子：
 
-- 目标信标视觉追踪使用 `beacon_nav.py` 与 `controller.py`。
+- 目标信标视觉追踪使用 `beacon_nav.py` 与 `navigation/controller.py`。
 - 野外或海岸方位迷失时调用 `map_return.py` 的 `M` 地图多环定位与方位解算。
 - 大角度掉头使用 `smooth_turn.py` 的 S-curve 平滑转镜伺服（该模块保持零 `cv2`/`numpy` 依赖，便于纯逻辑单测）。
 - 鱼塘贴岸巡逻可选用 `water_edge.py` 规划贴岸路线，由 `inland_lake_fishing.py` 的寻路策略调用，默认仍使用白线规划。
