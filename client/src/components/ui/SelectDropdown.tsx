@@ -25,6 +25,12 @@ export interface SelectDropdownOption {
   description?: string;
   /** Optional leading element (status dot, icon, etc.). */
   leading?: ReactNode;
+  /**
+   * Optional element after the label, for row-level affordances such as edit and delete.
+   * It is rendered outside the option's own button so the controls stay clickable; the
+   * caller must stop propagation on their own events.
+   */
+  trailing?: ReactNode;
   disabled?: boolean;
   disabledReason?: string;
 }
@@ -518,9 +524,11 @@ export function SelectDropdown({
           const isSelected = opt.value === value;
           const isActive = index === activeIndex;
           const optionId = `${listboxId}-opt-${index}`;
-          return (
+          // A row that carries its own controls needs a wrapper: the option itself stays a
+          // button, and the controls sit beside it rather than inside it.
+          const row = (
             <button
-              key={`${opt.value}-${index}`}
+              key={opt.trailing ? undefined : `${opt.value}-${index}`}
               id={optionId}
               type="button"
               role="option"
@@ -544,11 +552,14 @@ export function SelectDropdown({
                 'w-full rounded-sm px-2.5 py-2 text-left text-reading flex items-center justify-between gap-2 transition-colors',
                 opt.disabled
                   ? 'opacity-45 cursor-not-allowed text-text-muted'
-                  : isSelected
-                    ? 'mp-btn-selected'
-                    : isActive
-                      ? 'bg-bg-hover text-text-primary'
-                      : 'text-text-primary',
+                  : opt.trailing
+                    // The wrapper owns the row highlight for rows with controls.
+                    ? 'text-text-primary'
+                    : isSelected
+                      ? 'mp-btn-selected'
+                      : isActive
+                        ? 'bg-bg-hover text-text-primary'
+                        : 'text-text-primary',
               )}
             >
               <span className="flex items-start gap-2 min-w-0 flex-1">
@@ -569,6 +580,27 @@ export function SelectDropdown({
               )}
             </button>
           );
+          return opt.trailing ? (
+            // The row's highlight belongs to the wrapper, not the option button: the button
+            // shrinks to leave room for the controls, and a selected-state fill on it would
+            // stop short of the row's own edges.
+            <div
+              key={`${opt.value}-${index}`}
+              className={clsx(
+                'flex items-center gap-1 rounded-sm pr-1.5 transition-colors',
+                opt.disabled
+                  ? 'opacity-45 cursor-not-allowed text-text-muted'
+                  : isSelected
+                    ? 'mp-btn-selected'
+                    : isActive
+                      ? 'bg-bg-hover'
+                      : undefined,
+              )}
+            >
+              <div className="min-w-0 flex-1">{row}</div>
+              {opt.trailing}
+            </div>
+          ) : row;
         })}
       </div>
     ) : null;

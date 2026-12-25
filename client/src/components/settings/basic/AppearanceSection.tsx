@@ -1,30 +1,23 @@
 import { useSettingMatch } from '@/components/settings/settingFilter';
 import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
-import { Check } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useWinterSnowSeason } from '@/utils/winterSnow';
-import { useMemo, useCallback, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
-
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { UiScaleControl } from './UiScaleControl';
-import { SortableAccentTile } from './SortableAccentTile';
+import { SelectDropdown, type SelectDropdownOption } from '../../ui/SelectDropdown';
 import { Segmented } from '../../ui/Segmented';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
+
+/** Sentinel option value for the "add accent" row in the accent dropdown. */
+const ADD_ACCENT_VALUE = '__add-accent__';
 
 interface AppearanceSectionProps {
   onOpenCreateAccentModal: () => void;
@@ -45,7 +38,6 @@ export function AppearanceSection({
     accentColor,
     setAccentColor,
     customAccents,
-    reorderCustomAccents,
     language,
     backgroundImage,
     setBackgroundImage,
@@ -60,7 +52,6 @@ export function AppearanceSection({
       accentColor: state.accentColor,
       setAccentColor: state.setAccentColor,
       customAccents: state.customAccents,
-      reorderCustomAccents: state.reorderCustomAccents,
       language: state.language,
       backgroundImage: state.backgroundImage,
       setBackgroundImage: state.setBackgroundImage,
@@ -78,21 +69,88 @@ export function AppearanceSection({
     [language, customAccents],
   );
 
-  const customAccentIds = useMemo(() => customAccents.map((a) => a.id), [customAccents]);
+  /**
+   * The accent list as dropdown options: a colour swatch on the left, the name on the
+   * right. The swatch shows both halves of a two-tone accent so a gradient accent is
+   * recognisable before it is applied.
+   *
+   * The swatch uses `box-shadow` for its edge rather than `border`: a border sits inside
+   * the element and the gradient is painted up to it, which leaves a ring of the element's
+   * own background showing between the colour and the edge.
+   */
+  const accentOptions = useMemo<SelectDropdownOption[]>(() => {
+    const list: SelectDropdownOption[] = accentColors.map((accent) => {
+      const custom = customAccents.find((item) => item.name === accent.name);
+      return {
+        value: accent.name,
+        label: accent.label,
+        leading: (
+          <span
+            aria-hidden="true"
+            className="block size-4 shrink-0 rounded-full"
+            style={{
+              background: `linear-gradient(135deg, ${accent.color} 50%, ${accent.secondary ?? accent.color} 50%)`,
+              boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.12)',
+            }}
+          />
+        ),
+        // A custom accent carries its own edit and delete affordances; a built-in one
+        // cannot be changed, so it has none.
+        trailing: custom ? (
+          <span className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              aria-label={t('settings.editCustomAccent', '编辑')}
+              title={t('settings.editCustomAccent', '编辑')}
+              className="grid size-6 place-items-center rounded-sm text-text-muted hover:bg-bg-hover hover:text-text-primary"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenEditAccentModal(custom);
+              }}
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('settings.deleteCustomAccent', '删除')}
+              title={t('settings.deleteCustomAccent', '删除')}
+              className="grid size-6 place-items-center rounded-sm text-text-muted hover:bg-bg-hover hover:text-error"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDeleteAccent(custom.id);
+              }}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+            </button>
+          </span>
+        ) : null,
+      };
+    });
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+    // Adding an accent is a choice in the same list, not a control beside it.
+    list.push({
+      value: ADD_ACCENT_VALUE,
+      label: t('settings.addCustomAccent'),
+      leading: (
+        <span
+          aria-hidden="true"
+          className="grid size-4 shrink-0 place-items-center rounded-full border border-dashed border-border-strong text-text-muted"
+        >
+          <Plus className="size-2.5" />
+        </span>
+      ),
+    });
+    return list;
+  }, [accentColors, customAccents, onOpenEditAccentModal, onDeleteAccent, t]);
 
-  const handleAccentDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || active.id === over.id) return;
-      const oldIndex = customAccentIds.indexOf(String(active.id));
-      const newIndex = customAccentIds.indexOf(String(over.id));
-      if (oldIndex === -1 || newIndex === -1) return;
-      reorderCustomAccents(oldIndex, newIndex);
-    },
-    [customAccentIds, reorderCustomAccents],
-  );
+  /** Choosing the add entry opens the create dialog instead of selecting a colour. */
+  const chooseAccent = (value: string) => {
+    if (value === ADD_ACCENT_VALUE) {
+      onOpenCreateAccentModal();
+      return;
+    }
+    setAccentColor(value as AccentColor);
+  };
 
   const importSequence = useRef(0);
   const chooseBackground = async () => {
@@ -149,79 +207,43 @@ export function AppearanceSection({
         {t('settings.nav.appearance')}
       </h2>
 
-      <div hidden={!show('settings.theme', 'settings.accentColor')} className="mp-card space-y-4 p-4">
-        <div hidden={!show('settings.theme')} className="flex flex-wrap items-center justify-between gap-2">
-          <div className="mp-set-row-label">{t('settings.theme')}</div>
-          <Segmented
-            semantic="toggle"
-            ariaLabel={t('settings.theme')}
-            value={theme}
-            onChange={setTheme}
-            options={(['light', 'dark', 'system'] as const).map((value) => ({
-              value,
-              label: t(`settings.theme${value.charAt(0).toUpperCase() + value.slice(1)}`),
-            }))}
-          />
+      {/*
+        Theme and accent colour sit together because they are both appearance choices. The
+        card carries no padding of its own — `mp-set-row` already supplies its own inline
+        padding, and adding more here would inset these rows relative to the rest of the
+        settings page.
+      */}
+      <div hidden={!show('settings.theme', 'settings.accentColor')} className="mp-card">
+        <div hidden={!show('settings.theme')} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">{t('settings.theme')}</div>
+          </div>
+          <div className="mp-set-row-right">
+            <Segmented
+              semantic="toggle"
+              ariaLabel={t('settings.theme')}
+              value={theme}
+              onChange={setTheme}
+              options={(['light', 'dark', 'system'] as const).map((value) => ({
+                value,
+                label: t(`settings.theme${value.charAt(0).toUpperCase() + value.slice(1)}`),
+              }))}
+            />
+          </div>
         </div>
-        <div hidden={!show('settings.accentColor')} role="group" aria-labelledby="appearance-accent">
-          <div className="mp-set-row-label mb-3" id="appearance-accent">{t('settings.accentColor')}</div>
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleAccentDragEnd}
-          >
-            <SortableContext items={customAccentIds} strategy={rectSortingStrategy}>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,122px),1fr))] sm:grid-cols-3 gap-2">
-                {accentColors.map((accent) => {
-                  const isSelected = accentColor === accent.name;
-                  if (accent.isCustom) {
-                    const customAccent = customAccents.find((a) => a.name === accent.name);
-                    if (!customAccent) return null;
-                    return (
-                      <SortableAccentTile
-                        key={customAccent.id}
-                        accent={accent}
-                        customAccent={customAccent}
-                        isSelected={isSelected}
-                        onSelect={() => setAccentColor(accent.name as AccentColor)}
-                        onEdit={() => onOpenEditAccentModal(customAccent)}
-                        onDelete={() => onDeleteAccent(customAccent.id)}
-                      />
-                    );
-                  }
-
-                  return (
-                    <button
-                      key={accent.name}
-                      type="button"
-                      onClick={() => setAccentColor(accent.name as AccentColor)}
-                      className="mp-choice"
-                      aria-pressed={isSelected}
-                    >
-                      <span
-                        className="w-6 h-6 rounded-full flex-shrink-0 border border-border"
-                        style={{
-                          background: `linear-gradient(135deg, ${accent.color} 50%, ${accent.secondary ?? accent.color} 50%)`,
-                        }}
-                      />
-                      <span className="truncate">{accent.label}</span>
-                      {isSelected && <Check size={16} aria-hidden className="ml-auto text-accent shrink-0" />}
-                    </button>
-                  );
-                })}
-
-                {/* + 新增自定义强调色 */}
-                <button
-                  type="button"
-                  onClick={onOpenCreateAccentModal}
-                  className="min-h-10 flex items-center justify-center px-3 rounded-md text-reading font-medium bg-bg-canvas border border-dashed border-border-strong hover:border-accent hover:text-accent text-text-muted transition-colors"
-                  data-mp-tooltip={t('settings.addCustomAccent')}
-                >
-                  <span>+ {t('common.add', '添加')}</span>
-                </button>
-              </div>
-            </SortableContext>
-          </DndContext>
+        <div hidden={!show('settings.accentColor')} className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">{t('settings.accentColor')}</div>
+          </div>
+          <div className="mp-set-row-right">
+            <SelectDropdown
+              ariaLabel={t('settings.accentColor')}
+              className="w-40 max-w-full"
+              value={accentColor}
+              options={accentOptions}
+              onChange={chooseAccent}
+            />
+          </div>
         </div>
       </div>
 

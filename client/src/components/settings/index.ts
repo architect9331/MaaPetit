@@ -1,5 +1,4 @@
 export { AppearanceSection } from './basic/AppearanceSection';
-export { SortableAccentTile } from './basic/SortableAccentTile';
 export { HotkeySection } from './game/HotkeySection';
 export { GeneralSection } from './basic/GeneralSection';
 export { NotificationSection } from './NotificationSection';
