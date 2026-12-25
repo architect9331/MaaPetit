@@ -26,6 +26,9 @@ StockProblem = Literal["out_of_range", "unreadable", "reserve_unreadable"]
 NO_STARS = 0  # the star level of a material without star levels: its stacks show none (key "0")
 STAR_LEVELS = (1, 2, 3)
 KEEP_ALL = -1
+# Portions of a dish that fill its 今日熟练度 (seen in the game, 2026-12-24). One that turns out
+# 奇怪的料理 or a 奇迹盛宴 does not count, so filling the day can take more.
+DAILY_PORTIONS = 5
 
 
 def higher_keep(left: int, right: int) -> int:
@@ -293,6 +296,13 @@ def portions_left(*, target: int, done: int, stock_limit: int | None = None, coo
     if stock_limit is not None:
         return stock_limit - cooked
     return None
+
+
+def day_cap(singles_after: int | None, done: int) -> int | None:
+    """The most one round may cook when a dish is cooked only to fill its 今日熟练度: what is left of
+    the first ``singles_after`` portions, then 1, so that no round makes more than may still count.
+    None (``singles_after`` None): the day's proficiency sets no cap."""
+    return None if singles_after is None else max(1, singles_after - done)
 
 
 def round_cap(left: int | None, *held: int) -> int:

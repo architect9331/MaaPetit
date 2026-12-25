@@ -3581,7 +3581,7 @@ export default {
     autoCookStars_3: "별 제한 없음",
     autoCookStarsHint: "지정한 재료가 기본으로 쓰는 별 등급입니다. 재고로 몇 개를 만들지 추정할 때도 씁니다. '개별 보관'에서 설정한 재료는 그 설정을 따릅니다. 게임이 자동으로 넣는 재료는 제한하지 않습니다",
     autoCookStopWhenFull: "오늘 숙련도가 가득 차면 건너뛰기",
-    autoCookStopWhenFullHint: "'오늘 숙련도 가득' 표시가 보이면 그 요리를 멈추고 다음으로 넘어갑니다. 숙련도만 올릴 때 켜세요.",
+    autoCookStopWhenFullHint: "'오늘 숙련도 가득' 표시가 보이면 그 요리를 멈추고 다음으로 넘어갑니다. 인분이 ∞이면 먼저 5인분을 만들고, 가득 차지 않으면 1인분씩 더 만듭니다. 숙련도만 올릴 때 켜세요.",
     autoCookReserve: "개별 보관",
     autoCookReserveAdd: "개별 보관할 재료 추가",
     autoCookReserveRemove: "{{name}} 남기지 않기",

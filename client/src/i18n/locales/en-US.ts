@@ -3625,7 +3625,7 @@ export default {
     autoCookStars_3: "Any stars",
     autoCookStarsHint: "Which star levels chosen ingredients use by default, also for the stock estimate. An ingredient set under Keep per ingredient follows its own settings. The game's own picks are not limited",
     autoCookStopWhenFull: "Skip when today's proficiency is full",
-    autoCookStopWhenFullHint: "Stops cooking a dish once it shows that today's proficiency is full, and moves on. Turn on when cooking only for proficiency.",
+    autoCookStopWhenFullHint: "Stops cooking a dish once it shows that today's proficiency is full, and moves on. With portions at ∞ it cooks 5, then one at a time until it is full. Turn on when cooking only for proficiency.",
     autoCookReserve: "Keep per ingredient",
     autoCookReserveAdd: "Add an ingredient to keep",
     autoCookReserveRemove: "Stop keeping {{name}}",

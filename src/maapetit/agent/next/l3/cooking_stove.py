@@ -7,7 +7,9 @@ A port of the stable ``run_auto_cook_loop`` (``action/cooking.py`` at d1327e0e, 
 the reward page, and a full backpack stops the run without counting the round, from its toast.
 These changes are deliberate:
 
-* #352: optionally stop when the game says 今日熟练度已满 above 开始烹饪.
+* #352: optionally stop when the game says 今日熟练度已满 above 开始烹饪. Cooking only to get
+  there (``singles_after``), the rounds after the day's portions make 1 each: a portion that
+  turned out another dish did not count, and how many did is not read, only that the day is full.
 * #687: when the cooking screen is gone and nothing on screen is recognised for a while,
   the skip badge was probably missed. Press Esc once (the game's own skip key during the
   cutscene), log it, and carry on as after a recognised skip, instead of timing out.
@@ -48,7 +50,7 @@ from maapetit.agent.task_control import TaskStopped
 
 from .cooking import MacroFailed
 from .checkpoint import Requirement, Verdict, checkpoint
-from .cooking_budget import portions_from_stock, portions_left, round_cap, slots_out
+from .cooking_budget import day_cap, portions_from_stock, portions_left, round_cap, slots_out
 from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey
 
 SLOT_MAX_RETRIES = 2
@@ -898,9 +900,12 @@ class StoveMacros:
              stage: Callable[[str], None] | None = None, text: CookingText = CookingText(),
              choices: Sequence[SlotChoice] = (), bar_expected: bool | None = None,
              slot_names: Sequence[Sequence[str]] | None = None, track_use: bool = False,
-             rotate: bool = False, selected: dict[str, Survey] | None = None) -> CookRun:
+             rotate: bool = False, selected: dict[str, Survey] | None = None,
+             singles_after: int | None = None) -> CookRun:
         """Cook the selected dish. ``max_portions`` counts dishes: each round is set to at most 5
         and the last to what is left. ``max_rounds`` counts clicks of 开始烹饪. 0 means no limit.
+        ``singles_after``: after that many portions each round makes 1 (``day_cap``), for a dish
+        cooked until 今日熟练度 is full; None leaves the rounds as they are.
         ``max_stars`` (1 to 3) bounds the stacks of chosen ingredients and the stock counted for
         them, and each choice's ``keep`` is taken off that stock; the game's own choice in the
         other slots is left as it is, and so bound by neither.
@@ -940,6 +945,7 @@ class StoveMacros:
         stale = 0  # checks in a row whose picture went stale before the click
         bare: bool | None = None  # whether the last round with a limited batch had no batch control
         untracked: set[int] = set()  # slots (-1: the batch) whose use was not noted, said once
+        singles = singles_after == 0  # one portion a round by now, said once
         if wait_for_menu and not self._wait_for_menu(run, tier, screenshots, mask_uid):
             return run
         while True:
@@ -951,11 +957,13 @@ class StoveMacros:
                 run.stop_reason = "portions_reached"
                 break
             left = portions_left(target=max_portions, done=run.portions)
-            want = round_cap(left) if left is not None else None  # the round's cap: up to 5, the last what is left
+            day = day_cap(singles_after, run.portions)
+            # The round's cap: up to 5, the last what is left. None: the batch is not limited.
+            want = None if left is None and day is None else round_cap(left, *(() if day is None else (day,)))
             if plans:
                 ready = self._prepare_choices(run, plans, tier, max_portions, cooked, stock_limit,
                                               stop_when_daily_full, max_stars, bar_expected, rotate, selected,
-                                              expected_slots=expected_slots)
+                                              expected_slots=expected_slots, day=day)
                 if ready is not None and stock_limit is None and (max_portions <= 0 or rotate):
                     stock_limit = _stock_limit(plans)
             else:
@@ -969,6 +977,9 @@ class StoveMacros:
                         run.surveys.setdefault(plan.choice.name, plan.survey)
             if ready is None:
                 break
+            if singles_after is not None and not singles and run.portions >= singles_after:
+                singles = True
+                stove.log("游戏还没有显示「今日熟练度已满」，之后每轮只做 1 份，直到显示为止。")
             if ready.batch is not None and ready.bare != bare:
                 if ready.bare:
                     stove.log("画面上没有数量条：这道菜熟练度没到「掌握」，每次开火只做 1 份，按 1 份计数。")
@@ -1054,12 +1065,13 @@ class StoveMacros:
     def _prepare_choices(self, run: CookRun, plans: Sequence[SlotPlan], tier: str, max_portions: int, cooked: int,
                          stock_limit: int | None, daily_full_stops: bool, max_stars: int = 3,
                          bar_expected: bool | None = None, rotate: bool = False,
-                         selected: dict[str, Survey] | None = None, *, expected_slots: int = 0) -> _Ready | None:
+                         selected: dict[str, Survey] | None = None, *, expected_slots: int = 0,
+                         day: int | None = None) -> _Ready | None:
         """One round with chosen ingredients: fill each chosen slot (refusing more portions than
         the stock holds), set the batch to what they hold, then the usual checks, the chosen
         slots among them. The round's cap is the least of what is left to cook, what the slots
-        hold and ``MAX_BATCH``, and 1 when the cooking screen shows no batch control (a cook
-        makes 1 then, so each slot needs 1). Returns what ``_prepare`` returns."""
+        hold, ``day`` (``day_cap``) and ``MAX_BATCH``, and 1 when the cooking screen shows no batch
+        control (a cook makes 1 then, so each slot needs 1). Returns what ``_prepare`` returns."""
         stove = self._stove
         max_rank = QUALITY_RANK[tier]
         surveys = dict(selected or {})
@@ -1077,7 +1089,7 @@ class StoveMacros:
         # Slots whose full target was checked already only have to budget for
         # this round. Count just the slots still drawing from the shared stock.
         allocated: dict[int, int] = {}
-        want = round_cap(left)
+        want = round_cap(left, *(() if day is None else (day,)))
         if want > 1 and self._without_bar():
             want = 1  # the checks before the click still confirm it on two pictures
         units = []
@@ -1169,7 +1181,7 @@ class StoveMacros:
                 plan.first = plan.stock or 0
             # The first round: no more than the stock read allows, before the batch is set.
             units.append(_stock_limit(plans))
-        batch = round_cap(left, *units)
+        batch = round_cap(left, *units, *(() if day is None else (day,)))
         if batch <= 0:
             run.stop_reason = "ingredients_exhausted"
             return None

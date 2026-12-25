@@ -41,7 +41,8 @@ class CookRotatingTest(unittest.TestCase):
         return FakeKitchen({AT[name]: (name, 1, 0, count) for name, count in stock.items() if count},
                            [AT[BLUE]] * (5 if blue else 0), [AT[PERCH]] * 5)
 
-    def cook(self, kitchen, chosen, portions, *, keep=None, units=None, max_quality="blue", caps=None, stage=None):
+    def cook(self, kitchen, chosen, portions, *, keep=None, units=None, max_quality="blue", caps=None, stage=None,
+             fill=False):
         """``chosen``: slot → names; ``units``: what the inventory record says (left out: no record),
         all of 1★ unless by star level; ``caps``: slot → the group's star limits by name."""
         macros = KitchenMacros(kitchen)
@@ -66,7 +67,7 @@ class CookRotatingTest(unittest.TestCase):
         settings = Settings(0, max_quality, True, False, None, True)
         run, asked, refused = _cook_entry(macros, settings, PlanEntry("鱼汤", portions, choices), self.RECIPES, keep,
                                           account, lambda run, target: progress.append((run.portions, target)), None,
-                                          stage=stage)
+                                          stage=stage, fill=fill)
         return run, refused, macros, progress
 
     def test_one_runs_out_and_the_next_round_uses_the_next(self):
@@ -94,6 +95,13 @@ class CookRotatingTest(unittest.TestCase):
         run, refused, macros, _ = self.cook(kitchen, {0: [SALMON, BLUE]}, 0)
         self.assertEqual((refused, run.stop_reason, macros.batches), (None, "ingredients_exhausted", [3, 4]))
         self.assertIn("选的食材都用完了", run.notes[-1])
+
+    def test_the_portions_of_the_day_count_across_the_turns(self):
+        """Filling the day's proficiency: 5 portions from both ingredients, then 1 a round."""
+        run, refused, macros, _ = self.cook(self.kitchen(salmon=3, blue=4), {0: [SALMON, BLUE]}, 0, fill=True)
+        self.assertEqual((refused, run.portions, macros.batches), (None, 7, [3, 2, 1, 1]))
+        said = [text for text in macros.kitchen.logs if "之后每轮只做 1 份" in text]
+        self.assertEqual(len(said), 1, macros.kitchen.logs)
 
     def test_a_target_beyond_all_of_them_is_cooked_as_far_as_they_go_without_a_record(self):
         run, refused, macros, _ = self.cook(self.kitchen(salmon=3, blue=4), {0: [SALMON, BLUE]}, 9)

@@ -9,6 +9,10 @@ instead of rounds; a plan entry always counts portions, 1 to 999.
 Targets are portions (份): each round is set to at most 5 on the batch bar and the last
 round to what is left, so 12 portions cook as 5 + 5 + 2.
 
+Without a target and with 今日熟练度已满时停止 on, a dish is cooked to fill the day's proficiency:
+5 portions, then 1 a round until the game says it is full (``fills_day``). A portion that turns
+out 奇怪的料理 or a 奇迹盛宴 does not count toward the day, so 5 may not be enough.
+
 With a plan (from the workbench's 自动做菜 tab or the task's own 菜谱清单 option), each
 dish is found in the recipe list by its card picture, selected, checked (探索菜肴, 食材不足
 and optionally 今日熟练度已满 are skipped, as in #352), and cooked for its portions. Both
@@ -73,7 +77,7 @@ from typing import Any, NamedTuple, Protocol
 from maapetit.agent.cooking_text import CookingText
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.ingredient_groups import IngredientGroup, IngredientGroupError
-from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
+from maapetit.agent.next.l3.cooking_budget import DAILY_PORTIONS, KEEP_ALL, higher_keep
 from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.next.l3 import (
     INVENTORY_TABS,
@@ -705,10 +709,10 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
           stage: Callable[[str], None] | None = None,
           bar_expected: bool | None = None, account: Account | None = None,
           slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
-          selected: dict[str, Survey] | None = None) -> CookRun:
+          selected: dict[str, Survey] | None = None, singles_after: int | None = None) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
-    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
-    ``StoveMacros.cook``."""
+    record as the round ends (``Account.consume``), and said once the dish is done. ``rotate`` and
+    ``singles_after``: see ``StoveMacros.cook``."""
     # A plan's portion count is an upper bound. Apply the stove's per-stack limit
     # to a single choice too, even when there is no replacement to rotate to.
     rotate = rotate or bool(choices)
@@ -717,7 +721,7 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
                    bar_expected=bar_expected, rotate=rotate, stage=stage, text=settings.text,
-                   selected=selected, slot_names=slot_names)
+                   selected=selected, slot_names=slot_names, singles_after=singles_after)
     if account is None:
         return cook(progress=progress)
     noted = [0]
@@ -746,6 +750,7 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
 
 
 MASTERED = 2  # proficiency 掌握 (0 待掌握, 1 入门): from here the cooking screen has the batch bar
+PERFECT = 4  # proficiency 完美: nothing left to raise
 
 
 def bar_expected(proficiency: int | None, *, unlocked_now: bool = False) -> bool | None:
@@ -758,27 +763,37 @@ def bar_expected(proficiency: int | None, *, unlocked_now: bool = False) -> bool
     return proficiency >= MASTERED
 
 
+def fills_day(settings: Settings, limited: bool, proficiency: int | None = None) -> bool:
+    """Whether a dish is cooked only until 今日熟练度 is full: it stops there and has no other limit
+    (``limited``). Not one the record puts at 完美, which gains nothing more and is cooked for the
+    dish itself, nor with the batch left as the game shows it."""
+    return settings.stop_when_daily_full and settings.auto_max and not limited and proficiency != PERFECT
+
+
 def run_single(stove: StoveMacros, show: Callable[..., None], settings: Settings,
                account: Account | None = None) -> CookRun:
     """The dish already selected at the stove. The option 制作上限 sets how much: ``max_portions``
     cooks that many in rounds of up to 5, the last set to what is left, 1 a round while the dish has
     no batch control; ``max_rounds`` presses 开始烹饪 that often, whatever each round makes; with
     neither it cooks until the ingredients run out. Without a portion count the batch is maxed or
-    kept as the game shows it."""
+    kept as the game shows it, or set to fill the day's proficiency (``fills_day``)."""
     rounds = 0 if settings.max_portions else settings.max_rounds
+    fill = fills_day(settings, bool(settings.max_portions or rounds))
     if settings.max_portions:
         limit = f"做 {settings.max_portions} 份"
         batch = "每轮按剩下的份数调量，最多 5 份，没有数量条时每轮 1 份"
     else:
         limit = f"最多 {rounds} 轮" if rounds else "不限份数"
         batch = "每轮自动拉满数量" if settings.auto_max else "保持当前数量"
+        if fill:
+            batch = f"先做 {DAILY_PORTIONS} 份，之后每轮 1 份，做到今日熟练度已满"
     stove.log(f"自动做菜已启动（{limit}；{batch}；{QUALITY_DESC.get(settings.max_quality, '')}）。")
     t = settings.text
     title = t("自动做菜") + " · " + t("当前选中的菜")
     show(title)
     return _cook(stove, settings, settings.max_portions,
                  lambda run: show(f"{title}\n{_done(run, settings.max_portions, rounds, t)}"),
-                 account=account, rounds=rounds)
+                 account=account, rounds=rounds, singles_after=DAILY_PORTIONS if fill else None)
 
 
 def _done(run: CookRun, target: int, rounds: int = 0, t: CookingText = CookingText()) -> str:
@@ -936,7 +951,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
             stove, settings, entry, recipes, keep or {}, account,
             lambda run, target, title=title: show(f"{title}\n{_done(run, target, t=t)}"),
             bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"),
-            selected=selected)
+            selected=selected, fill=fills_day(settings, entry.portions > 0, tier))
         if refused is not None:
             report(entry.recipe, refused)
             result.endings.append("ingredient_choice_failed")
@@ -964,9 +979,11 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
 def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipes: Recipes,
                 keep: Mapping[str, Reserve], account: Account | None, progress: Callable[[CookRun, int], None],
                 bar: bool | None, *, stage: Callable[[str], None] | None = None,
-                selected: dict[str, Survey] | None = None) -> tuple[CookRun, int, str | None]:
+                selected: dict[str, Survey] | None = None,
+                fill: bool = False) -> tuple[CookRun, int, str | None]:
     """Cook one listed dish of the plan, selected at the stove: the run, the portions it was held to
-    (0: until the ingredients run out), and why it was not cooked (None when it was).
+    (0: until the ingredients run out), and why it was not cooked (None when it was). ``fill``
+    cooks it to fill the day's proficiency (``fills_day``); the portions are then those cooked.
 
     With several ingredients chosen for a slot the stove cooks with one of them until it runs
     out, then again with the next (``Rotation``), up to the portions in all. So it does when slots
@@ -1003,10 +1020,10 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
         if len({choice.part for choice in choices}) == len({choice.name for choice in choices}):
             run = _cook(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
                         choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage,
-                        selected=selected)
+                        selected=selected, singles_after=DAILY_PORTIONS if fill else None)
             if portions != entry.portions and run.stop_reason == "portions_reached":
                 run.stop_reason = "reserve_held"
-            return run, portions, None
+            return run, run.portions if fill else portions, None
     max_rank = QUALITY_RANK.get(settings.max_quality, 1)
     accepts = [tuple(dict.fromkeys(slot)) for slot in slot_names or ()]
     caps = {choice.index: choice.caps for choice in entry.choices}
@@ -1082,7 +1099,8 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
                                                                 portions=before.portions + run.portions),
                                                         target),
                     wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
-                    slot_names=slot_names, rotate=True, stage=stage, selected=selected)
+                    slot_names=slot_names, rotate=True, stage=stage, selected=selected,
+                    singles_after=max(0, DAILY_PORTIONS - total.portions) if fill else None)
         total.rounds += run.rounds
         total.portions += run.portions
         total.notes.extend(run.notes)

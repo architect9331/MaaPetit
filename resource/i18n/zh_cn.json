@@ -518,7 +518,7 @@
   "option.AutoCook_Reserve.description": "给某种食材单独设每个星级留几个，覆盖「默认可用星级」。从清单里各道菜能用的食材中选，再给 1★、2★、3★ 各填个数（没有星级的食材只有一个数）：填 0 可以用完，填 inf 或 -1 显示成 ∞，全部保留、这个星级一个都不用。例如只想保住 3★，3★ 就填 inf。只在清单里指定了这种食材的槽位遵守：放入时从低星级放起，每个星级不碰保留线，最多制作扣掉保留数量后可做的份数。游戏自动放的槽位不受限制。",
   "option.AutoCook_Reserve.error": "「单独保留」的内容读不出来，请清空后重新添加。",
   "option.AutoCook_StopWhenFull.label": "今日熟练度已满时停止",
-  "option.AutoCook_StopWhenFull.description": "开启后，每轮开火前查看菜谱是否显示「今日熟练度已满」，满了就不再做这道菜（按清单制作时换下一道）。适合只为刷熟练度做菜的情况。默认关闭。",
+  "option.AutoCook_StopWhenFull.description": "开启后，每轮开火前查看菜谱是否显示「今日熟练度已满」，满了就不再做这道菜（按清单制作时换下一道）。份数是 ∞ 或制作上限选「不限」时，先做 5 份，没满再一份一份补。适合只为刷熟练度做菜的情况。默认关闭。",
   "option.CoastalPatrolTest_Profile.label": "巡逻与绕行规则",
   "option.CoastalPatrolTest_Profile.description": "用于对比测试不同版本的贴岸循线与绕障逻辑：推荐体验方案一（2D 距离场等高线纯追踪），也可切换原一维扫描线、v0.1.18 或 v0.1.17 原版规则。",
   "option.CoastalPatrolTest_Profile.case.contour_2d": "方案一：2D 距离场等高线纯追踪（智能弯道控速）",

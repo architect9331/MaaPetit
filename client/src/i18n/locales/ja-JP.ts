@@ -3593,7 +3593,7 @@ export default {
     autoCookStars_3: "星制限なし",
     autoCookStarsHint: "指定した食材が標準で使う星です。在庫で何個作れるかの見積もりにも使います。「個別に残す」で設定した食材はその設定に従います。ゲームが自動で入れる食材は制限しません",
     autoCookStopWhenFull: "今日の熟練度が満タンならスキップ",
-    autoCookStopWhenFullHint: "「今日の熟練度が満タン」と表示されたらその料理をやめて次へ進みます。熟練度上げのときに使います。",
+    autoCookStopWhenFullHint: "「今日の熟練度が満タン」と表示されたらその料理をやめて次へ進みます。人前が ∞ なら、まず 5 人前作り、満タンでなければ 1 人前ずつ作り足します。熟練度上げのときに使います。",
     autoCookReserve: "個別に残す",
     autoCookReserveAdd: "個別に残す食材を追加",
     autoCookReserveRemove: "{{name}} を残さない",
