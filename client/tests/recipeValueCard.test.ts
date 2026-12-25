@@ -45,3 +45,19 @@ it('writes nothing for a dish without fixed ingredients', () => {
   const recipe = CUISINE_RECIPES.find(({ ingredients }) => !ingredients.length)!;
   expect(renderToStaticMarkup(createElement(CookingCatalogGridCard, { recipe, onOpen: () => {} }))).not.toContain('data-cooking-value');
 });
+
+it('stands out in what the list is sorted by', () => {
+  const recipe = byName('梦幻星莓漫游派');
+  const marked = (highlight: 'efficiency' | 'profit' | null) => [
+    createElement(CookingCatalogGridCard, { recipe, highlight, onOpen: () => {} }),
+    createElement(CookingCatalogList, { recipes: [recipe], highlight, onOpen: () => {} }),
+  ].map((view) => /data-value-highlight="([^"]*)"/.exec(renderToStaticMarkup(view))?.[1]);
+  expect(marked('profit')).toEqual(['profit', 'profit']);
+  expect(marked('efficiency')).toEqual(['efficiency', 'efficiency']);
+  expect(marked(null)).toEqual([undefined, undefined]);
+});
+
+it('colors the picture as the game does: ordinary dishes blue, only the mystery ones grey', () => {
+  const chip = (name: string) => /mp-chip-(\w+)/.exec(renderToStaticMarkup(createElement(CookingCatalogGridCard, { recipe: byName(name), onOpen: () => {} })))?.[1];
+  expect(['海胆龙虾汤', '三色果米糕', '梦幻星莓漫游派', '神秘的菜'].map(chip)).toEqual(['blue', 'purple', 'gold', undefined]);
+});

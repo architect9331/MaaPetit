@@ -96,6 +96,9 @@ async function render(element: React.ReactElement) {
 const buttons = () => dom.document.body.elements('button');
 const text = (element: WorkbenchElement) => element.textContent.trim();
 
+/** Whether the button would mark or clear now. */
+const batchAction = () => batchButton().getAttribute('data-batch-action');
+
 function batchButton() {
   const target = buttons().find(
     (entry) => entry.getAttribute('data-testid') === 'handbook-batch-mark-btn',
@@ -161,14 +164,14 @@ describe('handbook batch mark/clear guard (#996)', () => {
     await render(React.createElement(CreatureWorkbenchModal, { open: true, onClose, variant: 'page' }));
 
     // 1. Button starts in batch-mark mode with clear non-filter wording.
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
     expect(text(batchButton())).not.toContain('取消筛选');
     expect(batchButton().getAttribute('data-batch-action')).toBe('mark');
 
     // 2. Normal batch mark marks all remaining visible creatures and offers delta undo.
     await click(batchButton());
     expect(readStoredList(storageKey)).toHaveLength(creatures.length);
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
     expect(text(batchButton())).not.toContain('取消筛选');
     expect(batchButton().getAttribute('data-batch-action')).toBe('clear');
     expect(batchButton().className).toContain('text-error');
@@ -184,7 +187,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
     await React.act(async () => undoMark());
     dom.flushFrames();
     expect(new Set(readStoredList(storageKey))).toEqual(new Set(scannedIds));
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
 
     // Re-apply batch mark so all are marked and we can test the clear guard.
     await click(batchButton());
@@ -227,7 +230,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     expect(confirmDialogs()).toHaveLength(0);
     expect(readStoredList(storageKey)).toHaveLength(0);
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
     expect(toastMocks.success).toHaveBeenLastCalledWith(
       i18n.t('handbook.batchClearedToast', { count: creatures.length }),
       expect.objectContaining({ duration: 8000 }),
@@ -237,7 +240,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
     await React.act(async () => undoClear());
     dom.flushFrames();
     expect(readStoredList(storageKey)).toHaveLength(creatures.length);
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
 
     // Second undo click is a no-op (idempotent).
     const infoCallsBefore = toastMocks.info.mock.calls.length;
@@ -254,7 +257,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     // Filter to "met" (已认识): all 3 visible items are owned, so button enters clear mode.
     await click(button(`${i18n.t('handbook.met')} 3`));
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
 
     // Single click must NOT wipe the 3 met neighbors.
     await click(batchButton());
@@ -273,7 +276,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
     await React.act(async () => undoClear());
     dom.flushFrames();
     expect(new Set(readStoredList(storageKey))).toEqual(new Set(initialMet));
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
   });
 
   it('enforces the same confirmation guard and undo flow in FlowerWorkbenchModal and fixes empty-list label', async () => {
@@ -285,12 +288,12 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     await render(React.createElement(FlowerWorkbenchModal, { open: true, onClose, variant: 'page' }));
 
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
 
     // Batch mark fills all colors of the selected family.
     await click(batchButton());
     expect(new Set(readStoredList(storageKey))).toEqual(new Set(moonRoseKeys));
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
 
     // Clicking clear opens confirmation dialog and does NOT delete owned flowers immediately.
     await click(batchButton());
@@ -314,15 +317,15 @@ describe('handbook batch mark/clear guard (#996)', () => {
     await React.act(async () => search.input('zzz-nonexistent-flower'));
     dom.flushFrames();
     expect(batchButton().getAttribute('disabled')).not.toBeNull();
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
   });
 
   it('marks the visible Starsea islets visited without marking their creatures collected', async () => {
     await render(React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page' }));
-    expect(text(batchButton())).toBe(i18n.t('handbook.markAll'));
+    expect(batchAction()).toBe('mark');
     await click(batchButton());
     expect(readStoredList('maapetit-starsea-visited-v1').length).toBeGreaterThan(0);
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(batchAction()).toBe('clear');
     // Visiting an islet says nothing about catching what lives there.
     expect(readStoredList('maapetit-creature-owned-v1')).toEqual([]);
   });
@@ -335,7 +338,7 @@ describe('handbook batch mark/clear guard (#996)', () => {
 
     await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose }));
 
-    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll'));
+    expect(text(batchButton())).toBe(i18n.t('handbook.unmarkAll', { count: allIds.length }));
     await click(batchButton());
     expect(confirmDialogs()).toHaveLength(1);
     expect(text(confirmDialogs()[0])).toContain(

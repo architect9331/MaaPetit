@@ -13,7 +13,11 @@ import { mergeVegetablePlayers } from '../src/services/aggregatorService';
 import type { AggregatorItem } from '../src/market/contract';
 
 const htmlText = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn' as AggregatorSource, reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
+const fixture = vi.hoisted(() => ({ shell: null as Record<string, unknown> | null, channel: 'shop', view: 'card', source: 'cn' as AggregatorSource, reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
+vi.mock('../src/components/shell/ShellContext', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/components/shell/ShellContext')>(),
+  useOptionalShell: () => fixture.shell,
+}));
 vi.mock('../src/stores/appStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/stores/appStore')>();
   const mockStore = Object.assign(
@@ -47,7 +51,7 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
 function response(endpoint: string, items: AggregatorItem[]) {
   return { endpoint, windowKey: aggregatorWindowKey(endpoint as 'shop_items', fixture.now, fixture.source), cooldownUntil: 0, source: 'network_fresh', stale: false, data: { items, pagination: { total: items.length } } };
 }
-beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
+beforeEach(() => { fixture.shell = null; fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
 describe('F-01 reset wording', () => {
   it('renders one reset notice without exposing the internal cache window', () => {
     fixture.channel = 'vegetable_price'; fixture.reset = true;
@@ -103,6 +107,14 @@ describe('F-02 catalog price and metadata', () => {
     fixture.response = response('wanted_items', [{ id: 'w-1', item_name: '求购木材' }]);
     const wantedHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(wantedHtml).not.toContain('data-testid="aggregator-shop-filter-bar"');
+  });
+});
+describe('a search handed over by a handbook', () => {
+  it.each([['consignment', false], ['shop', true]] as const)('opens in the %s channel', (channel, shop) => {
+    fixture.shell = { aggregatorInitialSearch: '苹果', aggregatorInitialChannel: channel };
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html).toContain(`value="${htmlText(marketItemName('苹果', i18n.language))}"`);
+    expect(html.includes('data-testid="aggregator-shop-filter-bar"')).toBe(shop);
   });
 });
 describe('F-03 player grouping retains all original interactions', () => {

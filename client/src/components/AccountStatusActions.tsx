@@ -30,6 +30,7 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import type { SearchMarket } from './aggregator/ShopSearchButton';
 import { useOptionalShell } from './shell/ShellContext';
 import { workbenchDialogStackReducer } from '@/utils/workbenchDialogStack';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
@@ -110,10 +111,10 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   };
   const backWorkbench = useCallback(() => dispatchWorkbenchStack({ type: 'back' }), []);
   const shell = useOptionalShell();
-  /** 花朵图鉴里格连商店的种子：关掉弹窗，去聚合站搜 */
-  const searchAggregator = (query: string) => {
+  /** 图鉴里的「聚合站」按钮：关掉弹窗，去聚合站搜 */
+  const searchAggregator: SearchMarket = (query, channel) => {
     dispatchWorkbenchStack({ type: 'close' });
-    shell?.openAggregatorSearch(query);
+    shell?.openAggregatorSearch(query, channel);
   };
   const openTile = (type: Workbench['type']) => openWorkbench(type === 'crop' ? { type, tab: 'radiant' } : { type });
   const jumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) =>

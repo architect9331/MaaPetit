@@ -92,11 +92,16 @@ const summary = (count: number) => i18n.t('handbook.poolSummary', { total: count
 describe('the creature handbook filtered by neighbor', () => {
   it('lists only neighbors that react to creatures, splits by reaction, and resets', { timeout: 20_000 }, async () => {
     await React.act(async () => root.render(React.createElement(CreatureWorkbenchModal, { open: true, onClose: () => {} })));
+    // The less common filters are behind the button, which counts those in use.
+    const more = () => withAttribute('data-creature-filters-toggle')[0];
+    expect(select('handbook.neighborFilter')).toBeUndefined();
+    await React.act(async () => more().click());
     expect(options('handbook.neighborFilter')).toEqual(['any', 'medowlyn', 'isaki', 'dorjelang']);
     expect(select('handbook.neighborReaction')).toBeUndefined();
 
     await choose('handbook.neighborFilter', 'isaki');
     expect(options('handbook.neighborReaction')).toEqual(['any', 'love', 'like', 'dislike']);
+    expect(more().textContent).toBe(`${i18n.t('handbook.filters')}1`);
     expect(withAttribute('data-neighbor-beetles')).toHaveLength(1);
     await choose('handbook.neighborReaction', 'love');
     const text = dom.document.body.textContent;

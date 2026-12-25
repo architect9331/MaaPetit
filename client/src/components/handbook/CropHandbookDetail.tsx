@@ -171,7 +171,6 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
     if (!useCuisineRecordStore.getState().view) void useCuisineRecordStore.getState().load();
   }, []);
   const lang = uiLanguage(i18n.language);
-  const isZh = lang.toLowerCase().startsWith('zh');
   const noteLocale = resolveNoteLocale(lang);
   const detail = cropDetails[crop.seedId];
   const recipes = recipesForCrop(crop.seedId);
@@ -196,8 +195,7 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
   const guideIds = ['bountiful', 'odd', 'community-dig', 'community-dreamcrown', 'community-stunted'];
   return (
     <div className="space-y-4">
-      <HandbookHero name={localizedItemName(crop.name, detail.enName, lang)} icon={crop.name}
-        caption={isZh ? [crop.name, detail.twName, detail.enName].filter(Boolean).join(' · ') : undefined}>
+      <HandbookHero name={localizedItemName(crop.name, detail.enName, lang)} icon={crop.name}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {dreamIcon && <HandbookItemIcon {...dreamIcon} size={38} />}
           <span>{detail.seasonRaw === '1,12' ? t('handbook.labels.yearRound') : detail.seasonRaw} · {t('handbook.harvestRounds', { count: crop.rounds })}</span>
@@ -251,7 +249,6 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
       <HandbookSection title={t('handbook.cropInfo')}>
         <HandbookLink icon={detail.seedName}>
           {seed.label}
-          {isZh && seed.label !== detail.seedEnName ? ` · ${detail.seedEnName}` : ''}
         </HandbookLink>
         {detail.seedShop.map((shop) => (
           <p className="text-sm" key={shop.name}>

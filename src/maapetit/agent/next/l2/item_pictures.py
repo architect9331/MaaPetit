@@ -1,7 +1,7 @@
 """L2 pictures of 家具 and 服饰: cut out of the collection album and kept on this computer.
 
-The backpack shows no names, so its items are told by their pictures (``item_matching``). Every
-item has its icon in the program (``cooking_resources.living_items``). The album scan, which reads
+The backpack shows no names, so its items are told by their pictures (``item_matching``). Icons of
+them are an optional download (``cooking_resources.living_items``). The album scan, which reads
 every name anyway, also keeps the picture above each collected item's name (``save_pictures``): the
 game's own, cut out here. They stay in ``cache/album-pictures`` and are never sent anywhere.
 
@@ -11,7 +11,7 @@ on the disc colour of the cell it is compared with (``ItemPicture.on``).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -36,6 +36,8 @@ DISC_COLOURS = np.array(((196, 202, 203), (186, 184, 137), (162, 128, 155), (66,
 QUALITIES = range(1, len(DISC_COLOURS) + 1)
 SHIMMER = 5
 DISC_DELTA = 12  # the four still colours were never further off than 3; the fifth is 20 or more away
+# Clothing for neighbors stands on a disc with two ears (``has_ears``). The white one is darker there.
+EARED_WHITE = np.array((175, 194, 199), np.float32)
 
 # An item in the album: ``ALBUM_ABOVE`` px above the middle of its name and 20 below, 180 wide.
 ALBUM_ABOVE, ALBUM_BELOW, ALBUM_HALF = 140, 20, 90
@@ -62,6 +64,14 @@ _far = _x ** 2 + _y ** 2
 # The part of a cell compared: its disc without the number (lower right) and the marks (upper left).
 COMPARED = ((_far < 28 ** 2) & ~((_x > 4) & (_y > 12) & (_far > 17 ** 2)) & ~((_x < -10) & (_y < -10) & (_far > 19 ** 2)))
 RIM = (_far < 28 ** 2) & (_far > 25.5 ** 2) & ~((_x > 4) & (_y > 6))
+# The ears are at the upper left and right of a disc, in its colour. They reach higher than its top between
+# them; on any other disc that is the highest part. Heights are compared and not places, because a cell can
+# be 3 px off (alone in the last row). The 新 badge can cover the right ear.
+_EARS = slice(8, 21), slice(44, 57)  # columns
+_BETWEEN = slice(22, 43)
+EAR_DELTA, EAR_HEIGHT = 20, 2
+DISC_TOP = 16  # above this row; lower down, something covers it
+BADGE, BADGE_DELTA, BADGE_SHOWN = np.array((114, 224, 245), np.float32), 40, 20
 
 
 @dataclass(frozen=True, eq=False)
@@ -76,6 +86,18 @@ class ItemPicture:
     def on(self, colour: Frame) -> Frame:
         """The item on a disc of ``colour``."""
         return self.paint + colour * (1 - self.cover)[:, :, None]
+
+
+# ── comparing ───────────────────────────────────────────────────────────
+def softened(picture: Frame, by: float) -> Frame:
+    """``picture`` without what a move by parts of a pixel changes."""
+    return cv2.GaussianBlur(picture.astype(np.float32), (0, 0), by)
+
+
+def moved(cell: Frame, right: float, down: float) -> Frame:
+    """``cell``, moved by parts of a pixel."""
+    return cv2.warpAffine(cell, np.array(((1, 0, right), (0, 1, down)), np.float32), (CELL, CELL),
+                          borderMode=cv2.BORDER_REPLICATE)
 
 
 # ── cutting ─────────────────────────────────────────────────────────────
@@ -119,6 +141,21 @@ def shimmer(pixels: Frame, where: Mask) -> tuple[Frame, Mask] | None:
     return np.clip(place @ plane, 0, 255).astype(np.float32), shown
 
 
+def has_ears(cell: Frame, colour: Frame) -> bool:
+    """Whether the disc of a cell, of this ``colour``, is one with ears."""
+    pixels = cell.astype(np.float32)
+    near = np.abs(pixels - colour).max(axis=2) < EAR_DELTA
+    tops = np.where(near.any(axis=0), near.argmax(axis=0), CELL)  # where the disc starts in every column
+    # The second highest column of each part: one pixel says nothing, and an item can cover the others.
+    left, between, right = (int(np.sort(tops[part])[1]) for part in (_EARS[0], _BETWEEN, _EARS[1]))
+    if between > DISC_TOP or between - left < EAR_HEIGHT:
+        return False
+    if between - right >= EAR_HEIGHT:
+        return True
+    corner = np.abs(pixels[:CELL // 2, _EARS[1]] - BADGE).max(axis=2) < BADGE_DELTA
+    return int(np.count_nonzero(corner)) >= BADGE_SHOWN
+
+
 def cell_disc(cell: Frame) -> tuple[int, Frame]:
     """The quality the disc of a backpack cell shows, and its colour (one, or one for every pixel)."""
     pixels = cell.astype(np.float32)
@@ -127,6 +164,8 @@ def cell_disc(cell: Frame) -> tuple[int, Frame]:
     if off.min() <= DISC_DELTA:
         quality = int(off.argmin()) + 1
         return quality, DISC_COLOURS[quality - 1]
+    if np.abs(EARED_WHITE - rim).max() <= DISC_DELTA and has_ears(cell, EARED_WHITE):
+        return 1, EARED_WHITE
     found = shimmer(pixels, RIM)
     return SHIMMER, DISC_COLOURS[SHIMMER - 1] if found is None else found[0]
 
@@ -208,16 +247,18 @@ def cell_picture(cell: Frame) -> ItemPicture:
 UNUSABLE = (OSError, ValueError, KeyError, IndexError, EOFError, BadZipFile)
 
 
-def save_pictures(path: Path, pictures: Mapping[str, ItemPicture], collected: int) -> None:
-    """Replace the file of one album tab, which says it has ``collected`` items."""
+def save_pictures(path: Path, pictures: Iterable[tuple[str, ItemPicture]], collected: int) -> None:
+    """Replace the file of one album tab, which says it has ``collected`` items, or of the opened
+    cells of one backpack tab. A name can come more than once."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    values = list(pictures.values())
+    pairs = list(pictures)
+    values = [picture for _, picture in pairs]
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
             np.savez_compressed(
                 file, format=np.array(FORMAT), collected=np.array(collected),
-                names=np.array(list(pictures), dtype=np.str_),
+                names=np.array([name for name, _ in pairs], dtype=np.str_),
                 quality=np.array([value.quality or 0 for value in values], np.uint8),
                 paint=np.array([np.clip(value.paint, 0, 255) for value in values]).astype(np.uint8),
                 cover=np.array([np.clip(value.cover * 255, 0, 255) for value in values]).astype(np.uint8),
@@ -238,15 +279,26 @@ def pictures_for(path: Path) -> int | None:
         return None
 
 
-def load_pictures(path: Path) -> dict[str, ItemPicture]:
+def load_pictures(path: Path) -> list[tuple[str, ItemPicture]]:
     """What ``save_pictures`` kept; empty when there is no such file or it cannot be used."""
     try:
         with np.load(path, allow_pickle=False) as data:
             if int(data["format"]) != FORMAT:
-                return {}
+                return []
             names, quality = data["names"], data["quality"]
             paint, cover, clear = data["paint"], data["cover"], data["clear"]
-            return {str(name): ItemPicture(paint[i].astype(np.float32), cover[i].astype(np.float32) / 255, clear[i],
-                                           int(quality[i]) or None) for i, name in enumerate(names)}
+            return [(str(name), ItemPicture(paint[i].astype(np.float32), cover[i].astype(np.float32) / 255, clear[i],
+                                            int(quality[i]) or None)) for i, name in enumerate(names)]
     except UNUSABLE:
-        return {}
+        return []
+
+
+def newest(pictures: Iterable[tuple[str, ItemPicture]], per_name: int) -> list[tuple[str, ItemPicture]]:
+    """The last ``per_name`` pictures of every name, in their order."""
+    left: dict[str, int] = {}
+    kept = []
+    for name, picture in reversed(list(pictures)):
+        left[name] = left.get(name, per_name) - 1
+        if left[name] >= 0:
+            kept.append((name, picture))
+    return kept[::-1]

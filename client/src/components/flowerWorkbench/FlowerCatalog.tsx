@@ -153,7 +153,7 @@ export function FlowerCatalog({
         quality={info?.quality ?? (generation ? 'blue' : 'common')}
         genText={
           generation === 0
-            ? t('flowerWorkbench.genBase')
+            ? t('flowerWorkbench.baseParent')
             : t('flowerWorkbench.genHybrid', { generation })
         }
         price={info?.price}
@@ -191,7 +191,6 @@ export function FlowerCatalog({
           />
           <SelectDropdown
             triggerClassName="mp-control-sm"
-            className="w-28"
             value={progressFilter}
             onChange={(id) => {
               if (id === 'all' || id === 'owned' || id === 'missing') setProgressFilter(id);
@@ -199,7 +198,7 @@ export function FlowerCatalog({
             ariaLabel={t('handbook.progress')}
             options={['all', 'missing', 'owned'].map((id) => ({
               value: id,
-              label: id === 'all' ? t('handbook.progress') : t(`handbook.labels.${id}`),
+              label: id === 'all' ? `${t('handbook.progress')}：${t('handbook.labels.all')}` : t(`handbook.labels.${id}`),
             }))}
           />
           <NeighborGiftSelect
@@ -426,12 +425,12 @@ export function FlowerCatalog({
               <span className="text-right">{t('flowerWorkbench.listColPrice')}</span>
               <span className="text-right">{t('flowerWorkbench.listColAction')}</span>
             </div>
-            <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
+            <div className="flex flex-col gap-3 @[940px]:gap-2">
               {recipeItems}
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-flower-grid="true">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-3 items-stretch" data-flower-grid="true">
             {recipeItems}
           </div>
         )

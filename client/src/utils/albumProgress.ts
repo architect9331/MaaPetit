@@ -715,6 +715,25 @@ export async function commitAlbumSync(plan: AlbumSyncPlan): Promise<string> {
   return formatAlbumSyncMessage(plan);
 }
 
+/** 扫描背包能认出来、图鉴里又记收集的几类 */
+export type BagCollection = 'creature' | LivingCatalogId;
+
+/**
+ * 把背包里有的物品标成已收集，只加不减；图鉴里没有的 id 不管。返回新标的种数。
+ * 家具和服饰先调用 `loadLivingCatalogs`
+ */
+export function markCollected(group: BagCollection, ids: Iterable<string>): number {
+  const known = group === 'creature' ? KNOWN_CREATURE_IDS : livingCatalogs.get(group)?.ids;
+  if (!known) throw new Error(`the ${group} catalog is not loaded`);
+  const key = `maapetit-${group}-owned-v1`;
+  const { ids: owned } = readStoredOwnedIds(group, readAlbumProgress(key), known);
+  const added = new Set([...ids].filter((id) => known.has(id) && !owned.has(id)));
+  if (!added.size) return 0;
+  localStorage.setItem(key, JSON.stringify([...owned, ...added]));
+  dispatchWorkbenchProgressReload(key);
+  return added.size;
+}
+
 export function formatAlbumSyncMessage(plan: AlbumSyncPlan): string {
   const summaryMap = new Map(plan.summaries.map((s) => [s.tab, s.matched]));
   const missing = plan.totalMissing;

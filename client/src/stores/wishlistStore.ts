@@ -64,3 +64,18 @@ export const useWishlistStore = create<WishlistState>((set, get) => ({
     }
   },
 }));
+
+/** 一次移出几件，返回放回去的办法：这期间又加回来的不动，换了账号也放回原来的账号 */
+export function removeWishes(ids: readonly string[]): () => void {
+  const { accountKey, wishes, change } = useWishlistStore.getState();
+  const removed = Object.fromEntries(ids.flatMap((id) => (wishes[id] ? [[id, wishes[id]]] : [])));
+  void change(Object.fromEntries(Object.keys(removed).map((id) => [id, null])));
+  return () => {
+    const now = useWishlistStore.getState();
+    if (now.accountKey === accountKey) {
+      void change(Object.fromEntries(Object.entries(removed).filter(([id]) => !now.wishes[id])));
+    } else if (accountKey !== null) {
+      updateWishlist(accountKey, removed).catch((error: unknown) => loggers.app.warn('保存愿望单失败:', error));
+    }
+  };
+}
