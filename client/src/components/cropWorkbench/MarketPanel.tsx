@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { AlertTriangle, Clock, Coins } from 'lucide-react';
-import { handbookControl, handbookSelected } from '@/components/handbook/HandbookUI';
+import { handbookControl, handbookSelected } from '@/components/items/HandbookUI';
 import { Slider } from '@/components/ui/Slider';
 import { useCropLabels } from './useCropLabels';
 import { useAppStore } from '@/stores/appStore';

@@ -13,7 +13,7 @@ import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { CUSTOM_GARDEN_MAX_SIZE, CUSTOM_GARDEN_MIN_SIZE } from '@/utils/flowerPlan';
 import { FlowerOptimizationStatus, type useFlowerOptimization } from '../FlowerOptimization';
 import { FlowerPlacementPanel } from '../FlowerPlacementPanel';
-import { handbookSelected } from '../handbook/HandbookUI';
+import { handbookSelected } from '@/components/items/HandbookUI';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { GardenCanvas, GardenDiagnostics } from './GardenCanvas';
 import { SimulatorControls, type StockControls } from './SimulatorControls';

@@ -6,7 +6,7 @@ import { estimateYieldDistribution, FLOWER_RECIPES, getFamilyDef, type FlowerPla
 import { cappedYield, compactGarden, grades, JOURNAL_KEY, loadJournal, summarizeJournal, unlockStages,
   type GardenSnapshot, type Observation } from '@/utils/flowerJournal';
 import type { FlowerInventory } from '@/utils/flowerBoard';
-import { getFlowerDetails } from '@/utils/handbookFlowers';
+import { getFlowerDetails } from '@/catalog/handbookFlowers';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { useFlowerCopy } from './FlowerStock';
 

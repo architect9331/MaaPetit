@@ -7,10 +7,10 @@ import {
   flowerKey, getFlowerIconName, type BreedingTreeNode, type FlowerColorId, type FlowerFamilyId, type FlowerRecipe,
 } from '@/utils/flowerHybrid';
 import { getColorName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { isShopFlower, shopSeedName } from '@/utils/handbookFlowers';
+import { isShopFlower, shopSeedName } from '@/catalog/handbookFlowers';
 import { ColorChip } from '../FlowerColorChip';
-import { ShopSearchButton } from '../aggregator/ShopSearchButton';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { ShopSearchButton } from '@/components/items/ShopSearchButton';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 
 function qualityThumbClass(quality: string) {
   if (quality === 'gold') {

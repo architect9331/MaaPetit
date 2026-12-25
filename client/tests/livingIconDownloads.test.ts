@@ -15,8 +15,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { LivingIconDownloads } from '@/components/living/LivingIconDownloads';
-import { downloadLivingIcons, fetchLivingIcons, stopLivingIcons, type LivingIcons } from '@/services/livingIconService';
+import { LivingIconDownloads } from '@/components/items/LivingIconDownloads';
+import { downloadLivingIcons, fetchLivingIcons, stopLivingIcons, type LivingIcons } from '@/records/livingIconService';
 
 const NONE: LivingIcons = { pack: 'missing', packBytes: 2_530_937, saved: 12, total: 1823, downloading: null, failed: null };
 let dom: ReturnType<typeof makeWorkbenchDom>;

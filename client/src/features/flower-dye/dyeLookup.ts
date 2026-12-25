@@ -1,5 +1,5 @@
 import data from './flowerHairDye.json';
-import { flowerTargets, getFlowerDetails } from '@/utils/handbookFlowers';
+import { flowerTargets, getFlowerDetails } from '@/catalog/handbookFlowers';
 
 // Dye colours are independent of the flower's appearance and breeding colour.
 // https://gameta.gg/petit-planet/zh-hans/flowers/ and https://planettender.com/zh/flowers/hair-dye

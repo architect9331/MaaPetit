@@ -44,6 +44,7 @@ cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
 - **版本号与锁文件**：日常 PR 不修改 `interface.json` 版本号，也不修改三处需保持同步的客户端版本号（`client/package.json`、`client/src-tauri/Cargo.toml`、`client/src-tauri/tauri.conf.json`）。更新 Python 依赖须同步 `uv.lock`，且不向 `[project].dependencies` 引入 `onnxruntime`、`torch` 等重型推理包（推理经 `ort_ctypes.py` 复用 `maafw/onnxruntime_maa.dll`）；更新 `resource/model/ocr/` 须同步 `build/resource-models.lock.json` 与 `THIRD_PARTY_NOTICES.md`。
 - **配置兼容**：不要重命名 `tasks/*.json`、`options/*.json` 中已发布的 `name` 键名，避免破坏用户本地 `config/mxu-MaaPetit.json`。
 - **前端界面验收**：改动涉及 `client/src/` 前端代码时，提交 PR 必须附上打包构建后的实际界面截图（含受影响页面的亮/暗主题或关键交互状态）。
+- **前端分层**：料理、图鉴、家具服饰和友邻的文件按层放：`client/src/features/` 一个页面一个文件夹，下面依次是 `components/items/` 物品展示、`records/` 账号记录、`catalog/` 物品资料。只能从上往下用，页面之间不互相引用，由 `client/tests/layers.test.ts` 检查。
 - **Agent 运行边界**：新增 `@agent_action` / `@agent_recognition` 模块必须在 `src/maapetit/agent/main.py` 显式导入；禁止长阻塞 `time.sleep` 或吞掉 `TaskStopped`；键鼠操作统一经 `Runtime`（配合 `mouse_guard`），按键用逻辑名，坐标兼容 16:9 与 16:10。所有需要体力恢复或进食的任务必须复用 `maapetit.agent.stamina.StaminaService`，禁止在任务内自行实现进食逻辑。
 - **分层框架（`agent/next/`）**：改这里的代码时，画面识别放 L2，多步操作放 L3，流程和策略放 L4，只有 L1 接触 `Runtime`；每层只导入本层和下一层，旧代码不导入这个包（`main.py` 只导入 `next/wiring`），由 `tests/test_next_layers.py` 检查。步骤多的新任务可以参考这套写法，不强制。
 - **双语与文档镜像**：修改 `$` 文案须同步 `resource/i18n/zh_cn.json` 与 `en_us.json`；`docs/zh-cn/` 与 `docs/en-us/` 保持 1:1 路径镜像并维护 `docs/nav.json`，文档正文禁用原始 HTML 标签。

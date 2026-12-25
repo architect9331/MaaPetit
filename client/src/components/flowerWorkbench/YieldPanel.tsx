@@ -4,7 +4,7 @@ import { BarChart3, Info } from 'lucide-react';
 import clsx from 'clsx';
 import { ColorChip } from '../FlowerColorChip';
 import { FlowerInsights } from '../FlowerInsights';
-import { handbookSelected } from '../handbook/HandbookUI';
+import { handbookSelected } from '@/components/items/HandbookUI';
 import { Slider } from '../ui/Slider';
 import type { FlowerInventory } from '@/utils/flowerBoard';
 import {

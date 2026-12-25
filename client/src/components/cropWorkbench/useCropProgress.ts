@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
-import { readKnownProgress } from '@/utils/handbook';
+import { readKnownProgress } from '@/catalog/handbook';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
 
 const CROP_OWNED_KEY = 'maapetit-crop-owned-v1';

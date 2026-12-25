@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { giftReactions, matchesNeighborGift } from '@/utils/cookingNeighborGifts';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import { giftReactions, matchesNeighborGift } from '@/catalog/cookingNeighborGifts';
+import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/catalog/neighborGifts';
 
 const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === name)!;
 

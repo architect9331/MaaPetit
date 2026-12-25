@@ -9,7 +9,7 @@ import {
   localizedFlowerFamilyName,
   resolveHandbookPackLocale,
   type HandbookPackLocale,
-} from '@/utils/handbook';
+} from '@/catalog/handbook';
 
 /**
  * Display-only localisation for community market data across all 6 supported UI languages.

@@ -2,7 +2,7 @@ import { toServerDate, type GameServer } from '@/types/config';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { Clock, Sparkles } from 'lucide-react';
 import { formatDuration } from './FishingReportPanel';
 import { beachSummary } from '@/utils/beachcombingStats';

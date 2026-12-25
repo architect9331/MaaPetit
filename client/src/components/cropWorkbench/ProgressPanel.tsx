@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Award, Check, ChevronDown, Eraser, Sprout } from 'lucide-react';
 import clsx from 'clsx';
 import { CROP_CATALOG, PLANTING_LEVELS } from '@/utils/cropPlanting';
-import { localizedItemName } from '@/utils/handbook';
+import { localizedItemName } from '@/catalog/handbook';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { handbookSelected } from '../handbook/HandbookUI';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { handbookSelected } from '@/components/items/HandbookUI';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { useCropLabels } from './useCropLabels';
 import type { useCropProgress } from './useCropProgress';
 

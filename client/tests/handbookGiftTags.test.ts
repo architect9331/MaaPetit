@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { giftTagItems, giftTagWikiSource } from '@/utils/handbookGiftTags';
-import { neighbors } from '@/utils/handbookNeighbors';
+import { giftTagItems, giftTagWikiSource } from '@/catalog/handbookGiftTags';
+import { neighbors } from '@/catalog/handbookNeighbors';
 
 const tagGifts = neighbors.flatMap((neighbor) =>
   Object.values(neighbor.gifts).flatMap((gifts) => gifts.filter((gift) => gift.kind === 'tag')));

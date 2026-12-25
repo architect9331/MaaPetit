@@ -7,7 +7,7 @@
  */
 import { create } from 'zustand';
 import i18n from '@/i18n';
-import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
+import { useCuisineRecordStore } from '@/records/cuisineRecordStore';
 import { parseDishScan, type DishScan, type Policy } from '@/utils/dishPlan';
 import { getConfigDir, joinPath, isTauri, isWindowsOS } from '@/utils/paths';
 
@@ -143,9 +143,9 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
     if (shop) {
-      const { CUISINE_RECIPES, getRecipeName } = await import('@/utils/cuisineRecipes');
-      const { EN_RECIPE_NAMES } = await import('@/utils/cuisineRecipesEn');
-      const { localizedPackName } = await import('@/utils/handbook');
+      const { CUISINE_RECIPES, getRecipeName } = await import('@/catalog/cuisineRecipes');
+      const { EN_RECIPE_NAMES } = await import('@/catalog/cuisineRecipesEn');
+      const { localizedPackName } = await import('@/catalog/handbook');
       params.request = crypto.randomUUID();
       params.names = Object.fromEntries(CUISINE_RECIPES.map(recipe => [
         recipe.id, [EN_RECIPE_NAMES[recipe.name], localizedPackName(recipe.name, 'zh-TW'), getRecipeName(recipe)],
@@ -153,7 +153,7 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
     }
     if (kind === 'inventory') {
       // 扫描前把万象收藏的最新收集情况写进料理记录，扫描用它缩小识别候选
-      const { syncCollectedIngredients } = await import('./cuisineCollectedSync');
+      const { syncCollectedIngredients } = await import('@/records/cuisineCollectedSync');
       await syncCollectedIngredients();
       if (active.signal.aborted) {
         // 同步收藏期间点了停止：不再启动扫描

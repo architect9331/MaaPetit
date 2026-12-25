@@ -17,7 +17,7 @@ import {
   type SolveObjective,
   type SpaceMode,
 } from './flowerHybrid';
-import { getFlowerDetails } from './handbookFlowers';
+import { getFlowerDetails } from '@/catalog/handbookFlowers';
 
 export const FLOWER_PLAN_KEY = 'maapetit-flower-plan-v1';
 export const CUSTOM_GARDEN_MIN_SIZE = 3;

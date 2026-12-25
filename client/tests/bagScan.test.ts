@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BagResults } from '@/utils/bagLiving';
+import type { BagResults } from '@/records/bagLiving';
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/utils/backendApi', () => ({ apiGet: mocks.apiGet }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => false }));
-vi.mock('../src/services/backpackService', () => ({ fetchBackpack: mocks.fetchBackpack, saveBackpackScan: mocks.saveBackpackScan }));
+vi.mock('../src/records/backpackService', () => ({ fetchBackpack: mocks.fetchBackpack, saveBackpackScan: mocks.saveBackpackScan }));
 vi.mock('../src/services/hostClient', () => ({
   watchJournal: (event: string, refresh: () => void) => {
     if (event === 'cuisine-record-changed') mocks.saved.push(refresh);
@@ -23,14 +23,14 @@ vi.mock('../src/services/workbenchTask', () => ({ runWorkbenchTask: mocks.runWor
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/i18n', () => ({ default: { t: (key: string) => key } }));
 
-import type { BackpackScans, BackpackSections } from '@/services/backpackService';
-import { loadBagShelves, presetBagSection, startBagScan, stopBagScan, toggleBagSection, useBag } from '@/services/bagService';
-import { loadLivingCatalogs } from '@/utils/albumProgress';
-import { bagEntry, bagShelves, countBag } from '@/utils/bagLiving';
-import { clothingCatalog } from '@/utils/clothingCatalog';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import { DEFAULT_LIVING_FILTERS, filterLiving, type LivingCatalog } from '@/utils/livingCatalog';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import type { BackpackScans, BackpackSections } from '@/records/backpackService';
+import { loadBagShelves, presetBagSection, startBagScan, stopBagScan, toggleBagSection, useBag } from '@/records/bagService';
+import { loadLivingCatalogs } from '@/records/albumProgress';
+import { bagEntry, bagShelves, countBag } from '@/records/bagLiving';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { DEFAULT_LIVING_FILTERS, filterLiving, type LivingCatalog } from '@/catalog/livingCatalog';
+import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/catalog/neighborGifts';
 
 const idOf = (catalog: LivingCatalog, name: string) => String(catalog.items.find((item) => item.name === name)!.id);
 const chair = idOf(furnitureCatalog, '灿烂月亮椅');

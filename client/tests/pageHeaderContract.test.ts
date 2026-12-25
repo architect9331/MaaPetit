@@ -36,7 +36,7 @@ describe('unified page header contract', () => {
       '../src/components/AggregatorPage.tsx',
       '../src/components/photoAlbum/PhotoAlbumHeader.tsx',
       '../src/components/ResidentAssistModal.tsx',
-      '../src/components/handbook/AlbumControls.tsx',
+      '../src/components/items/AlbumControls.tsx',
     ];
     for (const path of rootPages) {
       expect(read(path), path).not.toMatch(/mp-(header-action|header-icon-action|ghost-icon)\b/);
@@ -51,10 +51,10 @@ describe('unified page header contract', () => {
       '../src/components/AggregatorPage.tsx',
       '../src/components/CropWorkbenchModal.tsx',
       '../src/components/FlowerWorkbenchModal.tsx',
-      '../src/components/CookingWorkbenchModal.tsx',
-      '../src/components/NeighborWorkbenchModal.tsx',
-      '../src/components/CreatureWorkbenchModal.tsx',
-      '../src/components/StarseaWorkbenchModal.tsx',
+      '../src/features/cooking/CookingWorkbenchModal.tsx',
+      '../src/features/neighbors/NeighborWorkbenchModal.tsx',
+      '../src/features/creatures/CreatureWorkbenchModal.tsx',
+      '../src/features/creatures/StarseaWorkbenchModal.tsx',
       '../src/components/ResidentAssistModal.tsx',
       '../src/components/photoAlbum/PhotoAlbumHeader.tsx',
     ];
@@ -65,7 +65,7 @@ describe('unified page header contract', () => {
         path,
       ).toBe(true);
     }
-    expect(read('../src/components/handbook/HandbookUI.tsx')).toContain(
+    expect(read('../src/components/items/HandbookUI.tsx')).toContain(
       'title={title}',
     );
   });
@@ -91,9 +91,9 @@ describe('unified page header contract', () => {
       '../src/components/AggregatorPage.tsx',
       '../src/components/CropWorkbenchModal.tsx',
       '../src/components/FlowerWorkbenchModal.tsx',
-      '../src/components/CookingWorkbenchModal.tsx',
-      '../src/components/CreatureWorkbenchModal.tsx',
-      '../src/components/StarseaWorkbenchModal.tsx',
+      '../src/features/cooking/CookingWorkbenchModal.tsx',
+      '../src/features/creatures/CreatureWorkbenchModal.tsx',
+      '../src/features/creatures/StarseaWorkbenchModal.tsx',
     ]) {
       expect(read(path), path).toContain('<PageHeaderTabs');
     }

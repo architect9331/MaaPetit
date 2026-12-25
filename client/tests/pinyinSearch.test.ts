@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { pinyin } from 'pinyin-pro';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
-import { CUISINE_RECIPES, filterRecipes } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES, filterRecipes } from '@/catalog/cuisineRecipes';
 import { FLOWER_FAMILIES, getFamilyColorTiers, getFlowerIconName } from '@/utils/flowerHybrid';
-import { matchesHandbookQuery } from '@/utils/handbook';
-import { creatures, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
-import { filterNeighbors, neighbors } from '@/utils/handbookNeighbors';
-import { filterIslets, islets, starItems } from '@/utils/handbookStarsea';
-import { MATERIAL_PRICES } from '@/utils/materialPrices';
+import { matchesHandbookQuery } from '@/catalog/handbook';
+import { creatures, filterCreatures, type CreatureFilters } from '@/catalog/handbookCreatures';
+import { filterNeighbors, neighbors } from '@/catalog/handbookNeighbors';
+import { filterIslets, islets, starItems } from '@/catalog/handbookStarsea';
+import { MATERIAL_PRICES } from '@/catalog/materialPrices';
 import { isPinyinSearchQuery, matchesPinyinQuery, matchesPinyinText } from '@/utils/pinyinSearch';
 import { filterClientItems } from '@/components/aggregator/aggregatorUtils';
 

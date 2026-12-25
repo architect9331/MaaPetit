@@ -28,8 +28,8 @@ import {
   type HarvestKind,
   type HarvestKindLedger,
 } from '@/utils/harvestStats';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
-import { matchesHandbookQuery } from '@/utils/handbook';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
+import { matchesHandbookQuery } from '@/catalog/handbook';
 
 export type HarvestSpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
 export type HarvestSpeciesSort = 'count' | 'rarity' | 'recent';

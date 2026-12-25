@@ -13,7 +13,7 @@ import {
   calcWeightedUnitPrice,
   type FishingProfitSettings,
 } from './fishingProfit';
-import { MATERIAL_PRICES, type MaterialPriceEntry } from './materialPrices';
+import { MATERIAL_PRICES, type MaterialPriceEntry } from '@/catalog/materialPrices';
 
 export type HarvestKind = 'shore' | 'insect';
 export type StatsReportKind = 'fish' | 'shore' | 'insect';

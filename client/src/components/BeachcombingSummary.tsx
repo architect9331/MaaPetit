@@ -6,7 +6,7 @@ import { useBeachcombingStats } from '@/hooks/useBeachcombingStats';
 import { petitServerDayKey } from '@/stores/accountStateStore';
 import { autoShoreSessions, beachSummary, liveSession } from '@/utils/beachcombingStats';
 import { formatDuration } from '@/utils/fishingStats';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { getHarvestSpeciesRarity, type HarvestSessionEntry } from '@/utils/harvestStats';
 
 export function BeachcombingSummary({ sessions, now, day }: {

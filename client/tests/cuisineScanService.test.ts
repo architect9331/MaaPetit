@@ -17,18 +17,18 @@ vi.mock('@/utils/paths', () => ({
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: host.read }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/services/cuisineCollectedSync', () => ({
+vi.mock('@/records/cuisineCollectedSync', () => ({
   syncCollectedIngredients: () => (host.sync ? host.sync() : Promise.resolve(true)),
 }));
 vi.mock('@/services/workbenchTask', () => ({ runWorkbenchTask: host.run }));
-vi.mock('@/stores/cuisineRecordStore', async () => {
+vi.mock('@/records/cuisineRecordStore', async () => {
   const { create } = await import('zustand');
   return {
     useCuisineRecordStore: create(() => ({ chosenKey: 'CN:200002' as string | null, load: host.load })),
   };
 });
 
-import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
+import { useCuisineRecordStore } from '@/records/cuisineRecordStore';
 import i18n from '@/i18n';
 import { scanDishes, startAutoCook, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 

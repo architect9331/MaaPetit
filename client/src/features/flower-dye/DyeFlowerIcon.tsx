@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { getFlowerIconName } from '@/utils/flowerHybrid';
-import { HandbookItemIcon } from '@/components/handbook/HandbookItemIcon';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import type { DyeFlower } from './dyeLookup';
 
 const borders: Record<string, string> = {

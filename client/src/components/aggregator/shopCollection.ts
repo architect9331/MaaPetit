@@ -6,8 +6,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { WORKBENCH_PROGRESS_RELOAD_EVENT } from '@/hooks/useSaveWorkbenchProgress';
 import type { AggregatorItem } from '@/market/contract';
-import { readKnownProgress } from '@/utils/handbook';
-import type { LivingCatalog, LivingCatalogId } from '@/utils/livingCatalog';
+import { readKnownProgress } from '@/catalog/handbook';
+import type { LivingCatalog, LivingCatalogId } from '@/catalog/livingCatalog';
 
 export interface ShopCollection {
   /** 图鉴里有、还没标成已收集的物品名 */
@@ -41,7 +41,7 @@ export function useShopCollection(enabled: boolean): ShopCollection | null {
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void Promise.all([import('@/utils/furnitureCatalog'), import('@/utils/clothingCatalog')])
+    void Promise.all([import('@/catalog/furnitureCatalog'), import('@/catalog/clothingCatalog')])
       .then(([{ furnitureCatalog }, { clothingCatalog }]) => {
         if (active) setCatalogs([furnitureCatalog, clothingCatalog]);
       });

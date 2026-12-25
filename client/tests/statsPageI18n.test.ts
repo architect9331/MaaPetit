@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { getSelectedFishingAccountKey, rememberSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';

@@ -4,8 +4,8 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountStatusActions } from '@/components/AccountStatusActions';
-import { cookingDetails, cuisineByName } from '@/utils/handbookCooking';
-import { neighbors } from '@/utils/handbookNeighbors';
+import { cookingDetails, cuisineByName } from '@/catalog/handbookCooking';
+import { neighbors } from '@/catalog/handbookNeighbors';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
@@ -33,7 +33,7 @@ vi.mock('@/components/ResidentAssistModal', () => ({
   ASSIST_ITEMS: [],
   ResidentAssistModal: () => null,
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
 const neighborFlow = neighbors.flatMap((source) => {
   const recipe = cuisineByName.get(source.recipe.names['zh-CN']);

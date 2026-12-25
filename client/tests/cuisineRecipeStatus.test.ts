@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import sample from './fixtures/cuisine-record-sample.json';
-import type { CuisineRecord, CuisineRecordView } from '@/services/cuisineRecordService';
-import { applyPatch } from '@/stores/cuisineRecordStore';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { cookingDetails } from '@/utils/handbookCooking';
+import type { CuisineRecord, CuisineRecordView } from '@/records/cuisineRecordService';
+import { applyPatch } from '@/records/cuisineRecordStore';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import { cookingDetails } from '@/catalog/handbookCooking';
 import {
   EMPTY_STATUS_FILTERS,
   canCookFromInventory,
@@ -12,7 +12,7 @@ import {
   matchesStatusFilters,
   uncookedReason,
   type StatusFilters,
-} from '@/utils/cuisineRecipeStatus';
+} from '@/records/cuisineRecipeStatus';
 
 const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === name)!;
 const record = (overrides: Partial<CuisineRecord> = {}): CuisineRecord => ({

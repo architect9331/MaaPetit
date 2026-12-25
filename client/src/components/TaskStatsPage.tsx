@@ -47,8 +47,8 @@ import { useExplorationStore } from '@/services/explorationService';
 import { isTauri } from '@/utils/paths';
 import { calculateCatchRatePct } from '@/utils/fishingStats';
 import { matchesPinyinText } from '@/utils/pinyinSearch';
-import { matchesHandbookQuery } from '@/utils/handbook';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { matchesHandbookQuery } from '@/catalog/handbook';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { aggregateHourlyFromDays, buildHourlySeries } from '@/utils/fishingDashboard';
 import { FishAvatar } from './fishing/FishAvatar';
 import { FishingEmptyIllustration, RarityStarPill } from './fishing/FishingCuteDecor';
@@ -139,7 +139,7 @@ const defaultFilters: SpeciesFilters = {
 };
 
 const CreatureWorkbenchModal = lazy(async () => {
-  const module = await import('./CreatureWorkbenchModal');
+  const module = await import('@/features/creatures/CreatureWorkbenchModal');
   return { default: module.CreatureWorkbenchModal };
 });
 

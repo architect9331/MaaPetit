@@ -2,12 +2,12 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('react-dom', async (actual) => ({ ...(await actual<typeof import('react-dom')>()), createPortal: (node: React.ReactNode) => node }));
 
-import { CookingSale } from '@/components/handbook/CookingSale';
+import { CookingSale } from '@/features/cooking/CookingSale';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;

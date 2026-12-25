@@ -5,7 +5,7 @@ import {
   resolveHandbookPackLocale,
   VI_FLOWER_FAMILY_NAMES,
   vietnameseName,
-} from './handbook';
+} from '@/catalog/handbook';
 import {
   FLOWER_CATEGORIES,
   getFamilyColorTiers,

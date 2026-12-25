@@ -1,9 +1,9 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clothingCatalog } from '@/utils/clothingCatalog';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import type { LivingCatalog } from '@/utils/livingCatalog';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import type { LivingCatalog } from '@/catalog/livingCatalog';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 /** What useDeferredValue still gives, when set. */
@@ -30,18 +30,18 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
   }),
 }));
-vi.mock('@/services/backpackService', () => ({
+vi.mock('@/records/backpackService', () => ({
   fetchBackpack: async () => ({ selected_key: 'default', active_key: null, sections: {} }),
 }));
 vi.mock('@/services/hostClient', async (original) => ({
   ...(await original<typeof import('@/services/hostClient')>()),
   watchJournal: () => () => undefined,
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
-import { LivingCard } from '@/components/living/LivingCard';
-import { LivingHandbook } from '@/components/living/LivingHandbook';
-import { LivingDetail } from '@/components/living/LivingDetail';
+import { LivingCard } from '@/features/living/LivingCard';
+import { LivingHandbook } from '@/features/living/LivingHandbook';
+import { LivingDetail } from '@/features/living/LivingDetail';
 
 const byName = (catalog: LivingCatalog, name: string) => catalog.items.find((item) => item.name === name)!;
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -132,7 +132,7 @@ it('marks nothing in bulk while the list has not caught up with the search box',
 it('shows everything again when the account open now has no scanned backpack', async () => {
   const stool = String(byName(furnitureCatalog, '布艺小方凳').id);
   const cards = () => elements().filter((element) => element.getAttribute('data-living-card') !== null).length;
-  const { useBag } = await import('@/services/bagService');
+  const { useBag } = await import('@/records/bagService');
   await render(React.createElement(LivingHandbook, { catalog: furnitureCatalog, title: '家具', browseLabel: '图鉴', pillLabel: '家具', open: true, variant: 'page' }));
   const all = cards();
   await React.act(async () => useBag.setState({ shelves: { furniture: { at: 1, unknown: 0, counts: { [stool]: 2 } } } }));

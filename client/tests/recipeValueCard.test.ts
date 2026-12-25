@@ -1,9 +1,9 @@
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { CookingCatalogGridCard, CookingCatalogList } from '@/components/CookingCatalogCards';
+import { CookingCatalogGridCard, CookingCatalogList } from '@/features/cooking/CookingCatalogCards';
 import { setLanguage } from '@/i18n';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 beforeAll(() => setLanguage('zh-CN'));

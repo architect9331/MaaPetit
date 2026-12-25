@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { getHandbookPackNames, type HandbookPackLocale } from './handbook';
+import { getHandbookPackNames, type HandbookPackLocale } from '@/catalog/handbook';
 import {
   creatureAreas,
   creatureInArea,
@@ -7,7 +7,7 @@ import {
   findFishCreatureId,
   type Creature,
   type CreatureArea,
-} from './handbookCreatures';
+} from '@/catalog/handbookCreatures';
 import { normalizeFishLookupName, type FishRarity } from './fishRarity';
 
 export type FishHabitatKey = 'river' | 'sea' | 'lowlake' | 'highlake' | 'waterfall';

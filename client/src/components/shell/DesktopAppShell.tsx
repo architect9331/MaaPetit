@@ -16,7 +16,7 @@ import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { DesktopSidebar } from './DesktopSidebar';
 import { ConnectPopover } from './ConnectPopover';
 import { useShell } from './ShellContext';
-import { WorkbenchBackPill } from '@/components/handbook/HandbookUI';
+import { WorkbenchBackPill } from '@/components/items/HandbookUI';
 
 const TileArtPage = lazy(() => import('@/components/TileArtPage'));
 
@@ -27,30 +27,30 @@ const FlowerWorkbenchModal = lazy(() =>
   import('@/components/FlowerWorkbenchModal').then((m) => ({ default: m.FlowerWorkbenchModal })),
 );
 const CookingWorkbenchModal = lazy(() =>
-  import('@/components/CookingWorkbenchModal').then((m) => ({ default: m.CookingWorkbenchModal })),
+  import('@/features/cooking/CookingWorkbenchModal').then((m) => ({ default: m.CookingWorkbenchModal })),
 );
 const NeighborWorkbenchModal = lazy(() =>
-  import('@/components/NeighborWorkbenchModal').then((m) => ({
+  import('@/features/neighbors/NeighborWorkbenchModal').then((m) => ({
     default: m.NeighborWorkbenchModal,
   })),
 );
 const CreatureWorkbenchModal = lazy(() =>
-  import('@/components/CreatureWorkbenchModal').then((m) => ({
+  import('@/features/creatures/CreatureWorkbenchModal').then((m) => ({
     default: m.CreatureWorkbenchModal,
   })),
 );
 const FurnitureWorkbenchModal = lazy(() =>
-  import('@/components/FurnitureWorkbenchModal').then((m) => ({
+  import('@/features/living/FurnitureWorkbenchModal').then((m) => ({
     default: m.FurnitureWorkbenchModal,
   })),
 );
 const ClothingWorkbenchModal = lazy(() =>
-  import('@/components/ClothingWorkbenchModal').then((m) => ({
+  import('@/features/living/ClothingWorkbenchModal').then((m) => ({
     default: m.ClothingWorkbenchModal,
   })),
 );
 const StarseaWorkbenchModal = lazy(() =>
-  import('@/components/StarseaWorkbenchModal').then((m) => ({
+  import('@/features/creatures/StarseaWorkbenchModal').then((m) => ({
     default: m.StarseaWorkbenchModal,
   })),
 );

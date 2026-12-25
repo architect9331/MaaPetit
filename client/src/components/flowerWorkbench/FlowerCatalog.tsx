@@ -12,21 +12,21 @@ import {
 } from '@/utils/flowerHybrid';
 import { parentNeeds } from '@/utils/flowerJournal';
 import { getFamilyName, getFlowerCategoryLabel, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
-import { flowerIsletName, flowerPinyin, getFlowerDetails, localizeFlowerText, SHOP_FLOWER_KEYS } from '@/utils/handbookFlowers';
-import { flowerGiftReactions } from '@/utils/handbookNeighborGifts';
-import { neighbors } from '@/utils/handbookNeighbors';
-import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/utils/neighborGifts';
+import { matchesHandbookQuery, matchesProgress } from '@/catalog/handbook';
+import { flowerIsletName, flowerPinyin, getFlowerDetails, localizeFlowerText, SHOP_FLOWER_KEYS } from '@/catalog/handbookFlowers';
+import { flowerGiftReactions } from '@/catalog/handbookNeighborGifts';
+import { neighbors } from '@/catalog/handbookNeighbors';
+import { countGifts, EMPTY_NEIGHBOR_GIFT_FILTER, matchesGiftFilter } from '@/catalog/neighborGifts';
 import { ColorChip } from '../FlowerColorChip';
 import { FlowerScanButton } from '../FlowerPlacementPanel';
 import { RouteDetails } from '../FlowerStock';
-import { HandbookBatchMarkButton } from '../handbook/HandbookBatchMarkButton';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { HandbookBatchMarkButton } from '@/components/items/HandbookBatchMarkButton';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import {
   HandbookFilterRow, HandbookLayoutToggle, HandbookSearch, handbookSelected,
   type HandbookLayout, type ProgressFilter,
-} from '../handbook/HandbookUI';
-import { NeighborGiftSelect } from '../handbook/NeighborGiftSelect';
+} from '@/components/items/HandbookUI';
+import { NeighborGiftSelect } from '@/components/items/NeighborGiftSelect';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { BreedingTreeView, FlowerRecipeCard, FlowerRecipeListRow } from './RecipeItems';
 

@@ -24,7 +24,7 @@ import {
   type FishingProfitSettings,
   type StarWeights,
 } from '@/utils/fishingProfit';
-import { creatureById, findFishCreatureId } from '@/utils/handbookCreatures';
+import { creatureById, findFishCreatureId } from '@/catalog/handbookCreatures';
 
 export type FishingTimeScope = 'session' | 'today' | 'week' | 'month' | 'history';
 export type FishingChartMetric = 'catches' | 'rare' | 'duration' | 'rate';

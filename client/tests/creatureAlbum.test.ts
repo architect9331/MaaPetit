@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { albumKinds, filterCreatureAlbum, indexCreatureAlbum } from '@/utils/creatureAlbum';
-import { creatureById, findFishCreatureId, creatureKinds, creatures, createDefaultCreatureFilters, filterCreatures } from '@/utils/handbookCreatures';
+import { albumKinds, filterCreatureAlbum, indexCreatureAlbum } from '@/catalog/creatureAlbum';
+import { creatureById, findFishCreatureId, creatureKinds, creatures, createDefaultCreatureFilters, filterCreatures } from '@/catalog/handbookCreatures';
 
 describe('grouped creature album', () => {
   it('keeps the original search categories separate from game album order', () => {

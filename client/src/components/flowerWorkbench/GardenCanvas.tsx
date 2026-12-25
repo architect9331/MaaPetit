@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { columnLabel, heatColor } from '@/utils/flowerGardenView';
 import { COLOR_SWATCHES, getFlowerIconName } from '@/utils/flowerHybrid';
 import { getColorName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { useFlowerCopy } from '../FlowerStock';
 import type { GardenView } from './useGardenView';
 import '../flowerGarden.css';

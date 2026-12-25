@@ -14,7 +14,7 @@
 
 import i18n, { uiLanguage } from '@/i18n';
 import { getFishRarity, normalizeFishLookupName, type FishRarity } from './fishRarity';
-import { MATERIAL_PRICES, type MaterialPriceEntry } from './materialPrices';
+import { MATERIAL_PRICES, type MaterialPriceEntry } from '@/catalog/materialPrices';
 
 export interface StarWeights {
   star1: number;

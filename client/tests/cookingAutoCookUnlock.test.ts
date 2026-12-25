@@ -13,9 +13,9 @@ import {
   sanitizePlan,
   stillToExplore,
   unlockable,
-} from '@/utils/cookingAutoCookPlan';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
+} from '@/records/cookingAutoCookPlan';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import type { RecipeStatusInfo } from '@/records/cuisineRecipeStatus';
 
 const values = new Map<string, string>();
 
@@ -77,7 +77,7 @@ describe('learned or not', () => {
   });
 
   it('adds dishes to the auto-cook store to cook, five portions each', async () => {
-    const { useAutoCookPlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const { useAutoCookPlanStore } = await import('@/records/cookingAutoCookPlanStore');
     const store = useAutoCookPlanStore.getState();
     store.add('时鱼汤');
     store.add('天然沙拉', 2);
@@ -91,7 +91,7 @@ describe('learned or not', () => {
 
 describe('auto-explore tab', () => {
   it('keeps every dish as explore only, saved apart from the auto-cook plan', async () => {
-    const { useAutoCookPlanStore, useExplorePlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const { useAutoCookPlanStore, useExplorePlanStore } = await import('@/records/cookingAutoCookPlanStore');
     const four = CUISINE_RECIPES.find((recipe) => recipe.ingredients.length === 4)!;
     // A fresh explore plan allows ingredients up to gold; the auto-cook plan keeps blue.
     expect([useExplorePlanStore.getState().plan.maxQuality, useAutoCookPlanStore.getState().plan.maxQuality]).toEqual(['gold', 'blue']);
@@ -128,7 +128,7 @@ describe('auto-explore tab', () => {
   });
 
   it('takes a free cooking dish until the handbook has it', async () => {
-    const { useExplorePlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const { useExplorePlanStore } = await import('@/records/cookingAutoCookPlanStore');
     const assorted = CUISINE_RECIPES.find((recipe) => recipe.category === 'free')!;
     expect([explorable(info('na'), assorted), explorable(info('na'), assorted, true), explorable(info('na'), assorted, null)]).toEqual([true, false, false]);
     useExplorePlanStore.getState().add(assorted.id);

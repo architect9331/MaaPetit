@@ -8,7 +8,7 @@ import {
   flowerKey, getAllBaseFlowerKeys, getFamilyColorTiers, type FlowerColorId, type FlowerFamilyId,
 } from '@/utils/flowerHybrid';
 import { availableStock, LEDGER_KEY, loadLedger, reconcileStockNotes, type Ledger } from '@/utils/flowerJournal';
-import { isShopFlower, withShopFlowers } from '@/utils/handbookFlowers';
+import { isShopFlower, withShopFlowers } from '@/catalog/handbookFlowers';
 
 const OWNED_STORAGE_KEY = 'maapetit-flower-owned-v1';
 

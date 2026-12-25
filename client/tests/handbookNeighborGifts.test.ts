@@ -5,7 +5,7 @@ import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import i18n, { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 vi.mock('@/components/FlowerBreedingChart', () => ({ FlowerBreedingChart: () => null }));
 // The real dropdown portals its menu, which the test DOM does not support: options become buttons.
 vi.mock('@/components/ui/SelectDropdown', async original => ({
@@ -24,12 +24,12 @@ vi.mock('@/components/ui/SelectDropdown', async original => ({
     ),
 }));
 
-import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
+import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { FLOWER_FAMILIES, getFamilyColorTiers } from '@/utils/flowerHybrid';
 import { defaultFlowerPlan, FLOWER_PLAN_KEY } from '@/utils/flowerPlan';
-import { creatures, type Creature } from '@/utils/handbookCreatures';
-import { creatureGiftReactions, flowerGiftReactions, usesWikiCreatures } from '@/utils/handbookNeighborGifts';
+import { creatures, type Creature } from '@/catalog/handbookCreatures';
+import { creatureGiftReactions, flowerGiftReactions, usesWikiCreatures } from '@/catalog/handbookNeighborGifts';
 
 const creature = (name: string) => creatures.find((entry) => entry.names['zh-CN'] === name)!;
 const having = (neighbor: string, reaction: string) =>

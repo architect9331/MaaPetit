@@ -33,7 +33,7 @@ import {
   type HarvestKind,
   type HarvestKindLedger,
 } from '@/utils/harvestStats';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 
 const HOUR_ORDER = [
   '06', '07', '08', '09', '10', '11', '12', '13',

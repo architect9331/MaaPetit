@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { flowerKey, getFamilyColorTiers, trialRecipe, type FlowerRecipe, type FlowerFamilyId } from '@/utils/flowerHybrid';
-import { getFlowerDetails, isShopFlower, localizeFlowerText } from '@/utils/handbookFlowers';
+import { getFlowerDetails, isShopFlower, localizeFlowerText } from '@/catalog/handbookFlowers';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
 import { parentNeeds, type Ledger } from '@/utils/flowerJournal';
 import { clampQty, updateFlowerStock, type FlowerInventory } from '@/utils/flowerBoard';

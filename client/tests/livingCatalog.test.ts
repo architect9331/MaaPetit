@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import zhCN from '@/i18n/locales/zh-CN';
-import { clothingCatalog } from '@/utils/clothingCatalog';
-import { craftProfit } from '@/utils/craftProfit';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import { resolveHandbookIcon } from '@/utils/handbookIcons';
-import { neighborById, neighbors } from '@/utils/handbookNeighbors';
-import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/utils/neighborGifts';
+import { clothingCatalog } from '@/catalog/clothingCatalog';
+import { craftProfit } from '@/catalog/craftProfit';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { resolveHandbookIcon } from '@/catalog/handbookIcons';
+import { neighborById, neighbors } from '@/catalog/handbookNeighbors';
+import { EMPTY_NEIGHBOR_GIFT_FILTER } from '@/catalog/neighborGifts';
 import {
   ANY,
   CRAFT_WAY,
@@ -22,7 +22,7 @@ import {
   UNKNOWN_WAY,
   type LivingCatalog,
   type LivingFilters,
-} from '@/utils/livingCatalog';
+} from '@/catalog/livingCatalog';
 
 const byName = (catalog: LivingCatalog, name: string) => catalog.items.find((item) => item.name === name)!;
 const find = (catalog: LivingCatalog, filters: Partial<LivingFilters>, owned: string[] = [], language = 'zh-CN') =>

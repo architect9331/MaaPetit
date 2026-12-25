@@ -9,11 +9,11 @@ import {
   saveAlbum,
   setDishProgressStorage,
   type AlbumResults,
-} from '@/utils/albumProgress';
-import { creatures } from '@/utils/handbookCreatures';
+} from '@/records/albumProgress';
+import { creatures } from '@/catalog/handbookCreatures';
 import { CROP_CATALOG } from '@/utils/cropPlantingData';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { flowerTargets } from '@/utils/handbookFlowers';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import { flowerTargets } from '@/catalog/handbookFlowers';
 import { flowerKey, getAllBaseFlowerKeys, getFlowerIconName } from '@/utils/flowerHybrid';
 import {
   useSaveWorkbenchProgress,

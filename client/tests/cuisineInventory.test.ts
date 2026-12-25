@@ -1,14 +1,14 @@
-import { collectedIngredients } from '../src/utils/albumProgress';
-import { creatures } from '../src/utils/handbookCreatures';
+import { collectedIngredients } from '../src/records/albumProgress';
+import { creatures } from '../src/catalog/handbookCreatures';
 import { CROP_CATALOG } from '../src/utils/cropPlantingData';
-import { flowerTargets } from '../src/utils/handbookFlowers';
+import { flowerTargets } from '../src/catalog/handbookFlowers';
 import { flowerKey } from '../src/utils/flowerHybrid';
-import { MATERIAL_PRICES } from '../src/utils/materialPrices';
+import { MATERIAL_PRICES } from '../src/catalog/materialPrices';
 import atlasSlots from '../../resource/data/cuisine_slot_items.json';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CuisineInventory } from '@/services/cuisineRecordService';
-import { knownTotal, mayBe, possibleTotal, stockLevels } from '@/utils/cuisineInventory';
+import type { CuisineInventory } from '@/records/cuisineRecordService';
+import { knownTotal, mayBe, possibleTotal, stockLevels } from '@/records/cuisineInventory';
 
 const inventory = (extra: Partial<CuisineInventory> = {}): CuisineInventory => ({
   items: { 41002: [1, 0, 2], 30001: [4] },

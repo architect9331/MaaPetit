@@ -12,7 +12,7 @@ import { getMxuSpecialTask, isMxuSpecialTask } from '@/types/specialTasks';
 import type { TFunction } from 'i18next';
 import { findSwitchCase } from './optionHelpers';
 import { parseSteps, validStep } from './movementSteps';
-import { cookingOptionInvalid, cookingOptionKind } from './cookingPlanOption';
+import { cookingOptionInvalid, cookingOptionKind } from '@/records/cookingPlanOption';
 
 export interface InputOptionViolation {
   optionKey: string;

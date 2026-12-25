@@ -7,9 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { resolveDevProjectFile } from '../devProjectFiles';
 import { formatDuration } from '../src/components/FishingReportPanel';
 import { computeAnchoredPopoverStyle } from '../src/components/shell/popoverPosition';
-import { STARSEA_OPTION_B_REGIONS } from '../src/components/handbook/starseaMapAssets';
-import { StarseaMap } from '../src/components/handbook/StarseaMap';
-import { starMaps } from '../src/utils/handbookStarsea';
+import { STARSEA_OPTION_B_REGIONS } from '../src/features/creatures/starseaMapAssets';
+import { StarseaMap } from '../src/features/creatures/StarseaMap';
+import { starMaps } from '../src/catalog/handbookStarsea';
 import { applyTheme } from '../src/themes';
 import { InstallConfirmModal } from '../src/components/InstallConfirmModal';
 import { useAppStore } from '../src/stores/appStore';

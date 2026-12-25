@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
-import { localizedItemName } from '@/utils/handbook';
-import { cropDetails } from '@/utils/handbookCrops';
+import { localizedItemName } from '@/catalog/handbook';
+import { cropDetails } from '@/catalog/handbookCrops';
 import type { CropDef } from '@/utils/cropPlanting';
 
 export function useCropLabels() {

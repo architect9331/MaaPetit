@@ -10,8 +10,8 @@ import {
   type AccentTheme,
   type ModeTheme,
 } from '../src/themes/index';
-import { islets } from '../src/utils/handbookStarsea';
-import { getStarseaPinSrc, STARSEA_OPTION_B_REGIONS } from '../src/components/handbook/starseaMapAssets';
+import { islets } from '../src/catalog/handbookStarsea';
+import { getStarseaPinSrc, STARSEA_OPTION_B_REGIONS } from '../src/features/creatures/starseaMapAssets';
 
 const THEMES_DIR = resolve(import.meta.dirname, '../src/themes/presets');
 

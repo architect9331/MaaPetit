@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CuisineRecord, CuisineRecordPatch, CuisineRecordView } from '@/services/cuisineRecordService';
+import type { CuisineRecord, CuisineRecordPatch, CuisineRecordView } from '@/records/cuisineRecordService';
 
 const backend = vi.hoisted(() => ({
   records: new Map<string, CuisineRecord>(),
@@ -16,8 +16,8 @@ vi.mock('@/services/hostClient', () => ({
     };
   },
 }));
-vi.mock('@/services/cuisineRecordService', async () => {
-  const { applyPatch } = await import('@/stores/cuisineRecordStore');
+vi.mock('@/records/cuisineRecordService', async () => {
+  const { applyPatch } = await import('@/records/cuisineRecordStore');
   const empty = (): CuisineRecord => ({ schema_version: 1, cooking_level: null, recipes: {}, inventory: null, updated_at: null });
   const view = (key: string): CuisineRecordView => ({
     selected_key: key,
@@ -37,17 +37,17 @@ vi.mock('@/services/cuisineRecordService', async () => {
   };
 });
 
-import { applyPatch, cuisineDishProgressStorage, useCuisineRecordStore } from '@/stores/cuisineRecordStore';
+import { applyPatch, cuisineDishProgressStorage, useCuisineRecordStore } from '@/records/cuisineRecordStore';
 // 放在 store 后面：mock 工厂里要先拿到 store 的 applyPatch
-import { fetchCuisineRecord, updateCuisineRecord } from '@/services/cuisineRecordService';
-import { commitAlbumSync, planAlbumSync, setDishProgressStorage } from '@/utils/albumProgress';
+import { fetchCuisineRecord, updateCuisineRecord } from '@/records/cuisineRecordService';
+import { commitAlbumSync, planAlbumSync, setDishProgressStorage } from '@/records/albumProgress';
 import {
   LEGACY_OWNED_STORAGE_KEY,
   OWNED_MIGRATED_STORAGE_KEY,
   collectedRecipeChanges,
   ownedRecipeIds,
-} from '@/utils/cuisineOwnedRecipes';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+} from '@/records/cuisineOwnedRecipes';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 
 class MemoryStorage {
   readonly store = new Map<string, string>();

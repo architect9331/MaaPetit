@@ -1,13 +1,13 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
+import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
-import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
-import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
-import { creatures } from '@/utils/handbookCreatures';
+import { NeighborWorkbenchModal } from '@/features/neighbors/NeighborWorkbenchModal';
+import { StarseaWorkbenchModal } from '@/features/creatures/StarseaWorkbenchModal';
+import { creatures } from '@/catalog/handbookCreatures';
 import { flowerKey, getFamilyColorTiers } from '@/utils/flowerHybrid';
-import { neighbors } from '@/utils/handbookNeighbors';
+import { neighbors } from '@/catalog/handbookNeighbors';
 import i18n, { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
@@ -21,7 +21,7 @@ vi.mock('sonner', () => ({
   toast: toastMocks,
 }));
 
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
 interface ToastActionOption {
   duration?: number;

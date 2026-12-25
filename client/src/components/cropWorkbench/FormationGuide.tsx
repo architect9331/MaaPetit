@@ -1,7 +1,7 @@
 import { Grid3X3 } from 'lucide-react';
 import clsx from 'clsx';
 import { getColorTagDisplay, getColorTagInfo, type CropDef, type CropMutantDef } from '@/utils/cropPlanting';
-import { handbookSelected } from '../handbook/HandbookUI';
+import { handbookSelected } from '@/components/items/HandbookUI';
 import { useCropLabels } from './useCropLabels';
 
 export type FormationId = keyof typeof formations;

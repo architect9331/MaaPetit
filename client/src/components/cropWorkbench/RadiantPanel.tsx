@@ -1,16 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Flower2, Minus, Plus } from 'lucide-react';
 import clsx from 'clsx';
-import { localizedItemName } from '@/utils/handbook';
+import { localizedItemName } from '@/catalog/handbook';
 import {
   CROP_CATALOG, MUTANT_COLOR_TAGS, RADIANT_PITY_TABLE, evaluateRadiantProbabilities,
   getColorTagDisplay, getColorTagInfo, localizeCropPlantName, type CropDef, type MutantColorTag,
 } from '@/utils/cropPlanting';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { SelectDropdown } from '../ui/SelectDropdown';
-import { handbookControl, handbookSelected } from '../handbook/HandbookUI';
+import { handbookControl, handbookSelected } from '@/components/items/HandbookUI';
 import { useCropLabels } from './useCropLabels';
 import { FormationGuide, type FormationId } from './FormationGuide';
 

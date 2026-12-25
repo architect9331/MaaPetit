@@ -190,7 +190,7 @@ class I18nIntegrityTests(unittest.TestCase):
     def test_cuisine_recipes_en_covers_all_dishes(self):
         recipes = _read_json(ROOT / "resource/data/cuisine_recipes.json")
 
-        en_src = (ROOT / "client/src/utils/cuisineRecipesEn.ts").read_text(encoding="utf-8")
+        en_src = (ROOT / "client/src/catalog/cuisineRecipesEn.ts").read_text(encoding="utf-8")
         missing_names = [r["name"] for r in recipes if f"'{r['name']}':" not in en_src]
         self.assertEqual(missing_names, [], f"Missing English dish names: {missing_names}")
 

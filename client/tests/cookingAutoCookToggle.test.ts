@@ -1,8 +1,8 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import type { RecipeStatusInfo } from '@/records/cuisineRecipeStatus';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('react-i18next', () => ({
@@ -13,7 +13,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 const records = vi.hoisted(() => ({ state: { view: null as null | { record: unknown }, load: () => Promise.resolve() } }));
-vi.mock('@/stores/cuisineRecordStore', () => ({
+vi.mock('@/records/cuisineRecordStore', () => ({
   useCuisineRecordStore: Object.assign((select: (state: typeof records.state) => unknown) => select(records.state), {
     getState: () => records.state,
   }),
@@ -25,9 +25,10 @@ vi.stubGlobal('localStorage', {
   removeItem: (key: string) => values.delete(key),
 });
 
-const { AutoCookToggleButton, CookingAutoCookPanel, PlanButton } = await import('@/components/CookingAutoCookPanel');
-const { useAutoCookPlanStore, useExplorePlanStore } = await import('@/stores/cookingAutoCookPlanStore');
-const { AUTO_COOK_MAX_DISHES } = await import('@/utils/cookingAutoCookPlan');
+const { AutoCookToggleButton, PlanButton } = await import('@/components/items/PlanButton');
+const { CookingAutoCookPanel } = await import('@/features/cooking/CookingAutoCookPanel');
+const { useAutoCookPlanStore, useExplorePlanStore } = await import('@/records/cookingAutoCookPlanStore');
+const { AUTO_COOK_MAX_DISHES } = await import('@/records/cookingAutoCookPlan');
 
 const info = (status: RecipeStatusInfo['status'], proficiency: RecipeStatusInfo['proficiency'] = null): RecipeStatusInfo =>
   ({ status, proficiency, basis: 'record', unlockLevel: null });

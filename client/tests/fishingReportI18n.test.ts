@@ -1,5 +1,5 @@
-import { vietnameseName } from '@/utils/handbook';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { vietnameseName } from '@/catalog/handbook';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';

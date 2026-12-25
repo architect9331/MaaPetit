@@ -19,11 +19,11 @@ import { SimulatorPanel } from './flowerWorkbench/SimulatorPanel';
 import { previewParentCounts, useFlowerInventory } from './flowerWorkbench/useFlowerInventory';
 import { loadInitialFlowerPlan, useFlowerPlan } from './flowerWorkbench/useFlowerPlan';
 import { useGardenView } from './flowerWorkbench/useGardenView';
-import { AlbumControls } from './handbook/AlbumControls';
-import { FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
+import { AlbumControls } from '@/components/items/AlbumControls';
+import { FlowerHandbookDetail } from '@/components/flowerWorkbench/FlowerHandbookDetail';
 import {
   HandbookBack, HandbookProgressPill, HandbookSection, WorkbenchNavigationBack, handbookSelected,
-} from './handbook/HandbookUI';
+} from '@/components/items/HandbookUI';
 import { DialogFrame } from './ui/DialogFrame';
 import { useModalFocusTrap } from './ui/Modal';
 import { WorkbenchModalShell } from './ui/WorkbenchModalShell';

@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { CheckCheck, ChevronRight, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
 import { dishScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan } from '@/utils/dishPlan';
-import { cuisineById } from '@/utils/handbookCooking';
-import { getRecipeName } from '@/utils/cuisineRecipes';
-import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { cuisineById } from '@/catalog/handbookCooking';
+import { getRecipeName } from '@/catalog/cuisineRecipes';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import { SwitchTrack } from './ui/SwitchTrack';
 import { Segmented } from './ui/Segmented';
 

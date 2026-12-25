@@ -1,23 +1,23 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
+import { CookingWorkbenchModal } from '@/features/cooking/CookingWorkbenchModal';
 import { CropWorkbenchModal, type CropWorkbenchTab } from '@/components/CropWorkbenchModal';
 import * as hostClient from '@/services/hostClient';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
-import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
-import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
-import { StarseaWorkbenchModal } from '@/components/StarseaWorkbenchModal';
-import { islets } from '@/utils/handbookStarsea';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CreatureWorkbenchModal } from '@/features/creatures/CreatureWorkbenchModal';
+import { NeighborWorkbenchModal } from '@/features/neighbors/NeighborWorkbenchModal';
+import { StarseaWorkbenchModal } from '@/features/creatures/StarseaWorkbenchModal';
+import { islets } from '@/catalog/handbookStarsea';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 import { MAX_FERTILIZER_INPUT_ITEMS } from '@/utils/cropPlanting';
-import { giftReactions } from '@/utils/cookingNeighborGifts';
-import { creatureById } from '@/utils/handbookCreatures';
+import { giftReactions } from '@/catalog/cookingNeighborGifts';
+import { creatureById } from '@/catalog/handbookCreatures';
 import { CROP_CATALOG } from '@/utils/cropPlantingData';
 import i18n, { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
 const BACK = '返回列表';
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -1032,8 +1032,8 @@ describe('creature album layout', () => {
 
 describe('starsea creature progress', () => {
   it('counts only what the creature handbook can register, so every islet can be completed', async () => {
-    const { caughtProgress } = await import('@/components/StarseaWorkbenchModal');
-    const { getIsletCreatureIds } = await import('@/utils/handbookStarsea');
+    const { caughtProgress } = await import('@/features/creatures/StarseaWorkbenchModal');
+    const { getIsletCreatureIds } = await import('@/catalog/handbookStarsea');
     const all = new Set([...creatureById.keys(), '42015', '42016']);
     for (const islet of islets) {
       const progress = caughtProgress(getIsletCreatureIds(islet), all);
@@ -1071,7 +1071,7 @@ describe('starsea bountiful chests', () => {
   });
 
   it('are not offered on islets without one', async () => {
-    const { chestIsletIds } = await import('@/utils/handbookStarsea');
+    const { chestIsletIds } = await import('@/catalog/handbookStarsea');
     expect(chestIsletIds.size).toBe(35);
     for (const id of ['boardwalk-maze-luca', 'insect-chorus']) {
       await render(page({ key: id, initialIsletId: id }));
@@ -1081,7 +1081,7 @@ describe('starsea bountiful chests', () => {
   });
 
   it('filter the islets to those not opened yet', async () => {
-    const { filterIslets } = await import('@/utils/handbookStarsea');
+    const { filterIslets } = await import('@/catalog/handbookStarsea');
     values.set(KEY, JSON.stringify(['lakeheart']));
     await render(page({ initialIsletId: 'lakeheart' }));
     await click(buttons().find((entry) => text(entry) === '网格' || entry.getAttribute('aria-label') === '网格')!);

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { cookingDetails, cookingItems } from '@/utils/handbookCooking';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import { cookingDetails, cookingItems } from '@/catalog/handbookCooking';
 import {
   MATERIAL_PRICES,
   getMaterialById,
   isMaterialAllowedForAppliance,
   type MaterialPriceEntry,
-} from '@/utils/materialPrices';
+} from '@/catalog/materialPrices';
 import {
   AUTO_COOK_MAX_DISHES,
   FOLLOW_PREVIOUS,
@@ -39,7 +39,7 @@ import {
   totalStock,
   usableStock,
   type AutoCookPlanEntry,
-} from '@/utils/cookingAutoCookPlan';
+} from '@/records/cookingAutoCookPlan';
 
 const values = new Map<string, string>();
 
@@ -204,7 +204,7 @@ describe('auto-cook plan', () => {
   });
 
   it('saves every change and keeps its own order', async () => {
-    const { useAutoCookPlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const { useAutoCookPlanStore } = await import('@/records/cookingAutoCookPlanStore');
     const store = useAutoCookPlanStore.getState();
     store.add('时鱼汤', 2);
     store.add('天然沙拉');

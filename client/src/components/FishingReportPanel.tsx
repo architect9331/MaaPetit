@@ -16,7 +16,7 @@ import {
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import i18n, { uiLanguage } from '@/i18n';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
   ArrowDownRight,
@@ -130,7 +130,7 @@ export {
 const SPECIES_DOUBLE_CLICK_WINDOW = 300;
 
 const CreatureWorkbenchModal = lazy(async () => {
-  const module = await import('./CreatureWorkbenchModal');
+  const module = await import('@/features/creatures/CreatureWorkbenchModal');
   return { default: module.CreatureWorkbenchModal };
 });
 

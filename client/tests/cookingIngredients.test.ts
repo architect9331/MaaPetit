@@ -1,14 +1,14 @@
-import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
-import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
-import { cookingItems } from '@/utils/handbookCooking';
-import { cookingMaterialName } from '@/utils/cookingMaterialName';
+import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/catalog/cuisineRecipesLocales';
+import { VI_MATERIAL_FALLBACK_NAMES } from '@/catalog/cuisineRecipesVi';
+import { cookingItems } from '@/catalog/handbookCooking';
+import { cookingMaterialName } from '@/catalog/cookingMaterialName';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CookingHandbookDetail } from '../src/components/handbook/CookingHandbookDetail';
+import { CookingHandbookDetail } from '../src/features/cooking/CookingHandbookDetail';
 import { expect, it } from 'vitest';
-import { CUISINE_RECIPES } from '../src/utils/cuisineRecipes';
-import { perfectSale, saleIngredients } from '../src/utils/cookingSale';
-import { MATERIAL_PRICES, getMaterialSellPrice } from '../src/utils/materialPrices';
+import { CUISINE_RECIPES } from '../src/catalog/cuisineRecipes';
+import { perfectSale, saleIngredients } from '../src/catalog/cookingSale';
+import { MATERIAL_PRICES, getMaterialSellPrice } from '../src/catalog/materialPrices';
 
 it('rounds once after summing the two-star fish and apple', () => {
   const recipe = CUISINE_RECIPES.find(r => r.id === '果香鱼壶')!;

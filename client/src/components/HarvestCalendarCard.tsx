@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { localizedCreatureName } from '@/catalog/handbookCreatures';
 import { CalendarDays } from 'lucide-react';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { type HarvestDayDoc, type HarvestKindMeta } from '@/utils/harvestStats';

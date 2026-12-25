@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import type { LivingCatalogId } from '@/utils/livingCatalog';
+import type { LivingCatalogId } from '@/catalog/livingCatalog';
 import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { Button } from '@/components/ui/Button';
 import { DisclosureChevron } from '@/components/ui/Disclosure';

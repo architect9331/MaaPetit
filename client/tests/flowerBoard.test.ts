@@ -161,7 +161,7 @@ describe('flower placement progress', () => {
 
 describe('格连商店的花', () => {
   it('卖种子的 21 种花都不计数量，在库存里当无限', async () => {
-    const { SHOP_FLOWER_KEYS, isShopFlower, shopSeedName, withShopFlowers } = await import('../src/utils/handbookFlowers');
+    const { SHOP_FLOWER_KEYS, isShopFlower, shopSeedName, withShopFlowers } = await import('../src/catalog/handbookFlowers');
     expect(SHOP_FLOWER_KEYS.size).toBe(21);
     expect(isShopFlower('moon_rose', 'pink')).toBe(true);
     expect(isShopFlower('moon_rose', 'mauve')).toBe(false);
@@ -176,7 +176,7 @@ describe('格连商店的花', () => {
   });
 
   it('试算里商店花没手填时按固定株数算，阵型放得进自动摆阵，也不提示库存超过上限', async () => {
-    const { withShopFlowers } = await import('../src/utils/handbookFlowers');
+    const { withShopFlowers } = await import('../src/catalog/handbookFlowers');
     const { getInventoryLayoutInputs, SHOP_FLOWER_TRIAL } = await import('../src/utils/flowerBoard');
     const { flowerRoutes, solveMultiRecipeFlowerLayout, MAX_PLACEMENT_SIDE } = await import('../src/utils/flowerHybrid');
     const recipe = flowerRoutes('moon_rose').find(({ parentA, parentB }) => parentA === 'pink' && parentB === 'blue')!;

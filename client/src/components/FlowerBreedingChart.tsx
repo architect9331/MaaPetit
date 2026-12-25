@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { Check, Plus } from 'lucide-react';
 import { ColorChip } from './FlowerColorChip';
-import { getFlowerDetails } from '@/utils/handbookFlowers';
+import { getFlowerDetails } from '@/catalog/handbookFlowers';
 import {
   canToggleMultiRecipe,
   getFamilyColorTiers,

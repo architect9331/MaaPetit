@@ -2,17 +2,17 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import type { CuisineRecordView } from '@/services/cuisineRecordService';
+import type { CuisineRecordView } from '@/records/cuisineRecordService';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 const backend = vi.hoisted(() => ({ view: null as unknown }));
 
 vi.mock('@/services/hostClient', () => ({ watchJournal: () => () => {} }));
-vi.mock('@/services/cuisineRecordService', () => ({
+vi.mock('@/records/cuisineRecordService', () => ({
   fetchCuisineRecord: async () => backend.view,
   updateCuisineRecord: async () => backend.view,
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', async () => {
+vi.mock('@/components/items/HandbookItemIcon', async () => {
   const { createElement } = await import('react');
   return {
     HandbookItemIcon: ({ name, className }: { name: string; className?: string }) =>
@@ -20,11 +20,11 @@ vi.mock('@/components/handbook/HandbookItemIcon', async () => {
   };
 });
 
-import { CookingCatalogList } from '@/components/CookingCatalogCards';
-import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
-import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { NO_STATUS_CATEGORIES } from '@/utils/cuisineRecipeStatus';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CookingCatalogList } from '@/features/cooking/CookingCatalogCards';
+import { CookingWorkbenchModal } from '@/features/cooking/CookingWorkbenchModal';
+import { useCuisineRecordStore } from '@/records/cuisineRecordStore';
+import { NO_STATUS_CATEGORIES } from '@/records/cuisineRecipeStatus';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 
 const [locked, unlocked, unknown] = CUISINE_RECIPES.filter((recipe) => !NO_STATUS_CATEGORIES.has(recipe.category));
 const notApplicable = CUISINE_RECIPES.find((recipe) => NO_STATUS_CATEGORIES.has(recipe.category))!;

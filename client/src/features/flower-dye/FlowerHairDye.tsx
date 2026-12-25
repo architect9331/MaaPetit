@@ -3,8 +3,8 @@ import { ArrowRight, ArrowLeftRight, ChevronDown, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented } from '@/components/ui/Segmented';
-import { matchesHandbookQuery } from '@/utils/handbook';
-import { flowerPinyin } from '@/utils/handbookFlowers';
+import { matchesHandbookQuery } from '@/catalog/handbook';
+import { flowerPinyin } from '@/catalog/handbookFlowers';
 import { getFlowerIconName } from '@/utils/flowerHybrid';
 import { getFlowerDisplayName, getFamilyName } from '@/utils/flowerLabels';
 import {

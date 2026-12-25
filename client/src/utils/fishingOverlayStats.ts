@@ -8,7 +8,7 @@ import type {
   FishingStatsResponse,
 } from '@/components/FishingReportPanel';
 import { petitServerDayKey } from '@/stores/accountStateStore';
-import { creatures } from '@/utils/handbookCreatures';
+import { creatures } from '@/catalog/handbookCreatures';
 import {
   getFishRarity,
   normalizeFishLookupName,

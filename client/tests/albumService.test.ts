@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
 
 const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
@@ -115,7 +115,7 @@ vi.mock('@/utils/piEnv', () => ({
   buildPiEnvVars: mocks.buildPiEnvVars,
 }));
 const ingredientSync = vi.hoisted(() => ({ calls: [] as (string | null)[] }));
-vi.mock('@/services/cuisineCollectedSync', () => ({
+vi.mock('@/records/cuisineCollectedSync', () => ({
   syncCollectedIngredients: async (accountKey: string | null = null) => {
     ingredientSync.calls.push(accountKey);
     return true;
@@ -135,8 +135,8 @@ import {
   toggleAlbumSection,
   toggleCreatureTab,
   useAlbum,
-} from '@/services/albumService';
-import { clearCorrections, correctionCount, recallChoices } from '@/utils/albumCorrections';
+} from '@/records/albumService';
+import { clearCorrections, correctionCount, recallChoices } from '@/records/albumCorrections';
 import {
   CLOTHING_TABS,
   FURNITURE_TABS,
@@ -144,9 +144,9 @@ import {
   readCreatureCounts,
   setDishProgressStorage,
   type DishProgressStorage,
-} from '@/utils/albumProgress';
-import { furnitureCatalog } from '@/utils/furnitureCatalog';
-import { creatures } from '@/utils/handbookCreatures';
+} from '@/records/albumProgress';
+import { furnitureCatalog } from '@/catalog/furnitureCatalog';
+import { creatures } from '@/catalog/handbookCreatures';
 
 class MemoryStorage implements Storage {
   private readonly store = new Map<string, string>();

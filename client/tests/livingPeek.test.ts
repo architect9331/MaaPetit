@@ -2,13 +2,13 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import { loadLivingEntries, type LivingEntry } from '@/utils/livingLookup';
+import { loadLivingEntries, type LivingEntry } from '@/catalog/livingLookup';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
-import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
-import { LivingPeekCard } from '@/components/living/LivingPeekCard';
+import { NeighborWorkbenchModal } from '@/features/neighbors/NeighborWorkbenchModal';
+import { LivingPeekCard } from '@/components/items/LivingPeekCard';
 
 const OWNED = 'maapetit-furniture-owned-v1';
 let dom: ReturnType<typeof makeWorkbenchDom>;

@@ -4,9 +4,9 @@ import {
   getMaterialByName,
   getMaterialSellPrice,
   getSlotCandidateMaterials,
-} from '@/utils/materialPrices';
-import { CUISINE_RECIPES, filterRecipes, type CuisineRecipe } from '@/utils/cuisineRecipes';
-import { cookingProfit, recipeValue, sortRecipes, staminaPerCoin, type RecipeSortMode } from '@/utils/recipeValue';
+} from '@/catalog/materialPrices';
+import { CUISINE_RECIPES, filterRecipes, type CuisineRecipe } from '@/catalog/cuisineRecipes';
+import { cookingProfit, recipeValue, sortRecipes, staminaPerCoin, type RecipeSortMode } from '@/catalog/recipeValue';
 
 function findRecipe(name: string): CuisineRecipe {
   const found = CUISINE_RECIPES.find((r) => r.name === name);

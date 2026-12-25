@@ -9,18 +9,18 @@ import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import { CROP_CATALOG, localizeCropPlantName, MUTANT_COLOR_TAGS } from '@/utils/cropPlanting';
 import i18n, { setLanguage, type SupportedLanguage } from '@/i18n';
-import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/catalog/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getFamilyColorTiers, getFamilyRecipes, getFlowerIconName } from '@/utils/flowerHybrid';
 import { getColorName, getFamilyName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
-import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
-import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
-import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
-import { flowerIsletName, flowerTargets, localizeFlowerText } from '@/utils/handbookFlowers';
-import { resolveHandbookIcon } from '@/utils/handbookIcons';
-import { HandbookItemIcon } from '@/components/handbook/HandbookItemIcon';
-import { filterNeighbors, getCompanions, neighbors } from '@/utils/handbookNeighbors';
-import { filterIslets, galaxies, getIsletCreatureIds, getIsletTiers, getSimilarIslets, isletById, islets, isletsForCreature, regions, starItems, starMaps } from '@/utils/handbookStarsea';
+import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/catalog/handbook';
+import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/catalog/handbookCooking';
+import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/catalog/handbookCreatures';
+import { cropDetails, recipesForCrop } from '@/catalog/handbookCrops';
+import { flowerIsletName, flowerTargets, localizeFlowerText } from '@/catalog/handbookFlowers';
+import { resolveHandbookIcon } from '@/catalog/handbookIcons';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
+import { filterNeighbors, getCompanions, neighbors } from '@/catalog/handbookNeighbors';
+import { filterIslets, galaxies, getIsletCreatureIds, getIsletTiers, getSimilarIslets, isletById, islets, isletsForCreature, regions, starItems, starMaps } from '@/catalog/handbookStarsea';
 
 afterEach(() => vi.unstubAllGlobals());
 

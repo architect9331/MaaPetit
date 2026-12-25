@@ -26,7 +26,7 @@ import { useResolvedContent } from '@/services/contentResolver';
 import { generateTaskPipelineOverride } from '@/utils';
 import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
 import { movementStepsSummary } from '@/utils/movementSteps';
-import { cookingOptionKind, cookingOptionSummary, nestedCookingSummaries } from '@/utils/cookingPlanOption';
+import { cookingOptionKind, cookingOptionSummary, nestedCookingSummaries } from '@/records/cookingPlanOption';
 import { useContextMenu } from '@/components/ContextMenu';
 import { buildListItemMenuItems } from '@/components/listItemShared';
 import { getTaskCheckboxState } from '@/components/ui/TriStateCheckbox';

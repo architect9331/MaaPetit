@@ -6,7 +6,7 @@ import { useExplorationStore } from '@/services/explorationService';
 import { useAppStore } from '@/stores/appStore';
 import { canRemindStarOrder, defaultStarOrderOptions } from '@/types/exploration';
 import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
-import { localizedPackName } from './handbook';
+import { localizedPackName } from '@/catalog/handbook';
 import { loggers } from './logger';
 
 interface Quote {

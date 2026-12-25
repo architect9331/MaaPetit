@@ -2,22 +2,22 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
-import type { CuisineInventory, CuisineRecordView } from '@/services/cuisineRecordService';
+import type { CuisineInventory, CuisineRecordView } from '@/records/cuisineRecordService';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 const backend = vi.hoisted(() => ({ views: new Map<string, unknown>(), active: 'CN:100001' }));
 
 vi.mock('@/services/hostClient', () => ({ watchJournal: () => () => {} }));
-vi.mock('@/services/cuisineRecordService', () => ({
+vi.mock('@/records/cuisineRecordService', () => ({
   fetchCuisineRecord: async (key: string | null) => backend.views.get(key ?? backend.active),
   updateCuisineRecord: async (key: string | null) => backend.views.get(key ?? backend.active),
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 
-import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
-import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { cookingDetails } from '@/utils/handbookCooking';
+import { CookingWorkbenchModal } from '@/features/cooking/CookingWorkbenchModal';
+import { useCuisineRecordStore } from '@/records/cuisineRecordStore';
+import { CUISINE_RECIPES } from '@/catalog/cuisineRecipes';
+import { cookingDetails } from '@/catalog/handbookCooking';
 
 /** 一道菜每个槽位的第一种候选各有 9 份，这道菜库存可做 */
 function stockFor(recipeName: string): CuisineInventory {

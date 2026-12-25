@@ -5,15 +5,15 @@ import {
   createDefaultCreatureFilters,
   filterCreatures,
   getHabitatsForKind,
-} from '@/utils/handbookCreatures';
+} from '@/catalog/handbookCreatures';
 import {
   buildPlanFromFilters,
   buildTargetPlans,
   comparePlans,
   refreshPlanOwnedStats,
   summarizeCreaturePool,
-} from '@/utils/creaturePlanner';
-import { getIsletCreatureIds, isletById } from '@/utils/handbookStarsea';
+} from '@/features/creatures/creaturePlanner';
+import { getIsletCreatureIds, isletById } from '@/catalog/handbookStarsea';
 
 describe('enhanced creature condition filters', () => {
   it('exposes kind-scoped habitats for fishing, shore and insect catching', () => {

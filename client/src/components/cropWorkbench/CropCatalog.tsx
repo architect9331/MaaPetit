@@ -2,14 +2,14 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
-import { cropDetails } from '@/utils/handbookCrops';
-import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
-import { CollectIcon, CollectIconHint } from '../handbook/CollectIcon';
-import { HandbookItemIcon } from '../handbook/HandbookItemIcon';
+import { cropDetails } from '@/catalog/handbookCrops';
+import { matchesHandbookQuery, matchesProgress } from '@/catalog/handbook';
+import { CollectIcon, CollectIconHint } from '@/components/items/CollectIcon';
+import { HandbookItemIcon } from '@/components/items/HandbookItemIcon';
 import {
   HandbookChoice, HandbookLayoutToggle, HandbookSearch,
   type HandbookLayout, type ProgressFilter,
-} from '../handbook/HandbookUI';
+} from '@/components/items/HandbookUI';
 import { useCropLabels } from './useCropLabels';
 import { ProgressPanel } from './ProgressPanel';
 import type { useCropProgress } from './useCropProgress';

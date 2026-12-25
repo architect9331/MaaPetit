@@ -2,28 +2,28 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import i18n from '@/i18n';
-import { CookingHandbookDetail } from '@/components/handbook/CookingHandbookDetail';
-import { saleIngredients } from '@/utils/cookingSale';
+import { CookingHandbookDetail } from '@/features/cooking/CookingHandbookDetail';
+import { saleIngredients } from '@/catalog/cookingSale';
 import {
   CUISINE_RECIPES,
   expandPantrySelection,
   isIngredientAllowedForAppliance,
   type CuisineRecipe,
-} from '@/utils/cuisineRecipes';
-import { canCookFromInventory } from '@/utils/cuisineRecipeStatus';
+} from '@/catalog/cuisineRecipes';
+import { canCookFromInventory } from '@/records/cuisineRecipeStatus';
 import {
   cookingDetails,
   cookingItems,
   recipeUsesItem,
   relatedRecipes,
-} from '@/utils/handbookCooking';
-import { creatures } from '@/utils/handbookCreatures';
+} from '@/catalog/handbookCooking';
+import { creatures } from '@/catalog/handbookCreatures';
 import {
   MATERIAL_PRICES,
   getMaterialByName,
   getSlotCandidateMaterials,
   isMaterialAllowedForAppliance,
-} from '@/utils/materialPrices';
+} from '@/catalog/materialPrices';
 
 function findRecipe(name: string): CuisineRecipe {
   const found = CUISINE_RECIPES.find((r) => r.name === name);

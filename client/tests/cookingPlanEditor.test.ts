@@ -2,8 +2,8 @@ import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
-import type { CookingSlotIngredientsProps } from '@/components/CookingSlotIngredients';
-import type { CuisineRecord } from '@/services/cuisineRecordService';
+import type { CookingSlotIngredientsProps } from '@/features/cooking/CookingSlotIngredients';
+import type { CuisineRecord } from '@/records/cuisineRecordService';
 import {
   estimateServings,
   planOptionValue,
@@ -11,9 +11,9 @@ import {
   sanitizePlan,
   slotCandidates,
   type AutoCookPlanEntry,
-} from '@/utils/cookingAutoCookPlan';
-import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel } from '@/utils/cuisineRecipes';
-import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
+} from '@/records/cookingAutoCookPlan';
+import { CUISINE_RECIPES, getCategoryLabel, getRecipeName, getSlotLabel } from '@/catalog/cuisineRecipes';
+import type { RecipeStatusInfo } from '@/records/cuisineRecipeStatus';
 import { makeWorkbenchDom, WorkbenchEvent, type WorkbenchElement } from './stubs/workbenchDom';
 
 vi.mock('react-i18next', () => ({
@@ -23,10 +23,10 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
   }),
 }));
-vi.mock('@/components/handbook/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
+vi.mock('@/components/items/HandbookItemIcon', () => ({ HandbookItemIcon: () => null }));
 // Counts the estimates, to see that a render with the same dishes and ranges reuses them.
-vi.mock('@/utils/cookingAutoCookPlan', async (actual) => {
-  const plan = await actual<typeof import('@/utils/cookingAutoCookPlan')>();
+vi.mock('@/records/cookingAutoCookPlan', async (actual) => {
+  const plan = await actual<typeof import('@/records/cookingAutoCookPlan')>();
   return { ...plan, estimateServings: vi.fn(plan.estimateServings) };
 });
 // Each option of a dropdown is a button, so a choice is one click.
@@ -42,7 +42,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
     ),
 }));
 // The slot picker (tested in cookingSlotIngredients.test.ts) likewise: an option is a toggle.
-vi.mock('@/components/CookingSlotIngredients', () => ({
+vi.mock('@/features/cooking/CookingSlotIngredients', () => ({
   CookingSlotIngredients: ({ value, options, autoLabel, ariaLabel, onChange, disabled }: CookingSlotIngredientsProps) =>
     React.createElement(
       'div',
@@ -66,14 +66,14 @@ const records = vi.hoisted(() => {
   const state = { view: null as null | { record: unknown }, loading: false, load: () => Promise.resolve() };
   return { state };
 });
-vi.mock('@/stores/cuisineRecordStore', () => ({
+vi.mock('@/records/cuisineRecordStore', () => ({
   useCuisineRecordStore: Object.assign((select: (state: typeof records.state) => unknown) => select(records.state), {
     getState: () => records.state,
   }),
 }));
 
-import { AutoCookAddRecipe, AutoCookPlanList, AutoCookReserveList } from '@/components/CookingAutoCookPlanEditor';
-import { CookingPlanOptionEditor } from '@/components/CookingPlanOptionEditor';
+import { AutoCookAddRecipe, AutoCookPlanList, AutoCookReserveList } from '@/features/cooking/CookingAutoCookPlanEditor';
+import { CookingPlanOptionEditor } from '@/features/cooking/CookingPlanOptionEditor';
 
 const soup = CUISINE_RECIPES.find((recipe) => recipe.name === '时鱼汤')!;
 const [fish, otherFish] = slotCandidates(soup)[0];

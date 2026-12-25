@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import data from '@/features/flower-dye/flowerHairDye.json';
-import { flowerDetails, flowerTargets } from '@/utils/handbookFlowers';
+import { flowerDetails, flowerTargets } from '@/catalog/handbookFlowers';
 import {
   DYE_COLORS, dyeFlowers, getDyeCost, getDyeRecipesByTarget, getDyeResultsByFlowers,
   getFlowerDyeColors, getFlowersByDyeColor, DYE_SHADES, getDyeResult,

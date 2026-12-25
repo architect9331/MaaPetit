@@ -13,12 +13,12 @@ import {
 import { requirements, type Ledger } from '@/utils/flowerJournal';
 import { getColorName, getFamilyName } from '@/utils/flowerLabels';
 import { MAX_MAX_FLOWER_COUNT } from '@/utils/flowerPlan';
-import { getFlowerDetails } from '@/utils/handbookFlowers';
+import { getFlowerDetails } from '@/catalog/handbookFlowers';
 import { FlowerBreedingChart } from '../FlowerBreedingChart';
 import { ColorChip } from '../FlowerColorChip';
 import { FlowerOptimizationSettings } from '../FlowerOptimization';
 import { FlowerStock, RouteDetails, useFlowerCopy } from '../FlowerStock';
-import { handbookSelected } from '../handbook/HandbookUI';
+import { handbookSelected } from '@/components/items/HandbookUI';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { MIN_MAX_FLOWER_COUNT, type FlowerPlanModel } from './useFlowerPlan';
 
