@@ -765,6 +765,10 @@ export default {
     tomorrow: 'Ngày mai',
   },
   common: {
+    gameLanguageRequired: "Game cần 简体中文",
+    gameLanguageChineseText: "Nhận diện chữ Trung",
+    gameLanguageChineseTextHint: "Tính năng đọc chữ Trung trong game. Chưa kiểm thử với các ngôn ngữ khác.",
+    albumGameLanguageInstructions: "Đổi ngôn ngữ game sang tiếng Trung giản thể (简体中文), mở trang chính Bộ Sưu Tập và giữ nhóm mặc định.",
     retry: "Thử lại",
     more: "Thêm",
     backToTasks: "Quay lại danh sách tác vụ",
@@ -4907,6 +4911,7 @@ export default {
     countOld: 'Ba lô ×{{count}} (lần trước)',
   },
   album: {
+    openHome: "Mở trang chính Bộ Sưu Tập trong game và giữ nhóm mặc định.",
     dishRecordUnavailable: 'Chưa tải xong dữ liệu nấu ăn nên chưa lưu được các món đã thu thập.',
     title: 'Đồng bộ Bộ Sưu Tập từ game',
     trigger: 'Đồng bộ sổ tay',

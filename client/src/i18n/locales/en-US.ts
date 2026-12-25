@@ -889,6 +889,10 @@ export default {
     tomorrow: 'Tomorrow',
   },
   common: {
+    gameLanguageRequired: "Game needs 简体中文",
+    gameLanguageChineseText: "Reads Chinese text",
+    gameLanguageChineseTextHint: "This feature reads Chinese text in the game. Other game languages have not been tested.",
+    albumGameLanguageInstructions: "Switch the game to Simplified Chinese (简体中文), open the Omnidex home page, and keep the default grouping.",
     retry: "Retry",
     more: "More",
     backToTasks: "Back to task list",
@@ -5031,6 +5035,7 @@ export default {
     countOld: 'Backpack ×{{count}} (earlier)',
   },
   album: {
+    openHome: "Open the Omnidex home page in the game and keep the default grouping.",
     title: 'Sync In-Game Collection Album',
     trigger: 'Sync Album',
     running: 'Syncing...',

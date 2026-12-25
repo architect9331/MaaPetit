@@ -469,14 +469,23 @@ describe('crop workbench navigation', () => {
   });
 
   it('dismisses the album sync portal when another page replaces the workbench', async () => {
+    setLanguage('en-US');
     const page = (open: boolean) => React.createElement(CropWorkbenchModal, {
       open, onClose, variant: 'page', initialTab: 'handbook', jumpSeq: 0,
     });
     const syncDialog = () => dom.document.body.elements('div')
       .find(entry => entry.getAttribute('data-testid') === 'album-sync-dialog');
     await render(page(true));
-    await click(buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-trigger')!);
+    const trigger = buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-trigger')!;
+    const badges = () => dom.document.body.elements('span')
+      .filter(entry => entry.getAttribute('data-game-language') === 'required');
+    expect(badges()).toHaveLength(1);
+    expect(trigger.contains(badges()[0])).toBe(false);
+    await click(trigger);
     expect(syncDialog()).toBeDefined();
+    expect(badges().some(entry => syncDialog()!.contains(entry))).toBe(true);
+    expect(buttons().find(entry => entry.getAttribute('data-testid') === 'album-sync-start')!
+      .getAttribute('disabled')).toBeNull();
     await render(page(false));
     expect(syncDialog()).toBeUndefined();
     await escape();

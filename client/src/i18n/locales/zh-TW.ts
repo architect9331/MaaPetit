@@ -889,6 +889,10 @@ export default {
     tomorrow: '明天',
   },
   common: {
+    gameLanguageRequired: "遊戲需簡體",
+    gameLanguageChineseText: "辨識中文",
+    gameLanguageChineseTextHint: "這項功能辨識遊戲內的中文文字，其他遊戲語言尚未測試。",
+    albumGameLanguageInstructions: "將遊戲語言切換為簡體中文，打開萬象收藏首頁並保留預設分組。",
     retry: "重試",
     more: "更多",
     backToTasks: "返回任務列表",
@@ -4954,6 +4958,7 @@ export default {
     countOld: '背包 ×{{count}}（舊）',
   },
   album: {
+    openHome: "請在遊戲中開啟萬象收藏首頁，並保留預設分組。",
     title: '從遊戲同步萬象收藏',
     trigger: '同步萬象收藏',
     running: '同步中...',
