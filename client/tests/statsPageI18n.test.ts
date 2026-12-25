@@ -29,6 +29,7 @@ const journalHandlers = vi.hoisted(() => new Map<string, () => void>());
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
+  convertFileSrc: (path: string, scheme: string) => `${scheme}://localhost/${path}`,
 }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (event: string, handler: (event: { payload: null }) => void) => {

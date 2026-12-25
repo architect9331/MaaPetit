@@ -24,7 +24,7 @@ fn markdown_escape_keeps_midline_hashes_and_escapes_block_markers() {
 #[test]
 fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
-        for kind in ["customWebhook", "qqBot", "telegram"] {
+        for kind in ["customWebhook", "qqBot", "telegram", "bark"] {
             let mut config = delivery_config(kind);
             let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
             let (title, body) = test_message(&mut config, Some(locale), date);
@@ -1117,5 +1117,6 @@ fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
     check_diagnostic(&result);
 }
 
+mod bark_delivery;
 mod max_delivery;
 mod telegram_delivery;

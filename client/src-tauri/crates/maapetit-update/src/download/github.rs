@@ -88,14 +88,15 @@ pub(super) fn host_of_url(url: &str) -> String {
         .unwrap_or_default()
 }
 
-struct RequestRoute {
-    url: String,
-    proxy: Option<String>,
+pub(crate) struct RequestRoute {
+    pub(crate) url: String,
+    pub(crate) proxy: Option<String>,
     is_github_direct: bool,
-    label: String,
+    pub(crate) label: String,
 }
 
-fn build_github_routes(
+/// 访问一个 GitHub 地址的线路，按先后：直连（用户设的代理，或系统代理和不走代理），然后是镜像。镜像都不走代理。
+pub(crate) fn build_github_routes(
     direct_url: &str,
     mirrors: Vec<String>,
     explicit_proxy: Option<&str>,

@@ -23,11 +23,11 @@ export function channelKey({ type, id }: DeliveryTarget) {
 }
 
 export type HistorySource = 'completed' | 'failed' | 'stopped' | 'startFailed'
-  | 'treeChoppingProgress' | 'fishingProgress' | 'fishingNoCatch' | 'radiantCatch' | 'shopping' | 'vegetablePrice' | 'starOrder' | 'test';
+  | 'treeChoppingProgress' | 'fishingProgress' | 'fishingNoCatch' | 'radiantCatch' | 'shopping' | 'vegetablePrice' | 'starOrder' | 'fertilizerReady' | 'test';
 
 type Evidence = Omit<ChannelDeliveryResult, 'id' | 'type' | 'success' | 'error'>;
 
-export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'serverChanMax' | 'telegram' | 'clawbotLive' | 'systemNotification' | 'other' }
+export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'serverChanMax' | 'telegram' | 'bark' | 'clawbotLive' | 'systemNotification' | 'other' }
   & (Evidence | { status?: undefined });
 
 export interface NotificationRequest {

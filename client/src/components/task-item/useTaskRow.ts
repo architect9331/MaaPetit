@@ -62,8 +62,9 @@ export function useTaskRow({
   const accountError = useAccountStateStore((s) => s.error);
   const crownTarget = crownTargetStars(task.optionValues);
   const { t } = useTranslation();
-  const completedPeriod = periodCompleted(account, task.taskName, crownTarget);
-  const progress = task.taskName === 'crown' ? crownProgress(account) : null;
+  const server = useAppStore(state => state.gameServer);
+  const completedPeriod = periodCompleted(account, task.taskName, crownTarget, server);
+  const progress = task.taskName === 'crown' ? crownProgress(account, server) : null;
   const crownStatus = completedPeriod
     ? t('taskItem.crownCompleted')
     : task.enabled || task.runOnce

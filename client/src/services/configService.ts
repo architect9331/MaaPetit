@@ -93,7 +93,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'deviceKey', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -294,6 +294,7 @@ async function saveConfigInternal(
         case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
         case 'serverChanMax': return !!channel.sendKey;
         case 'telegram': return !!(channel.botToken || channel.chatId || channel.messageThreadId);
+        case 'bark': return !!channel.deviceKey;
       }
     });
     if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
@@ -311,7 +312,7 @@ async function saveConfigInternal(
     }
     // Development preview storage is plaintext. A channel save needs the host vault.
     if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
-      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram')) {
+      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram' || c?.type === 'bark')) {
         return { ok: false };
       }
       try {

@@ -648,6 +648,50 @@ def blocking_popup_cue(frame: Frame) -> str | None:
     return _social_popup_cue(frame) or ("功能引导按钮" if has_fishing_guide_popup(frame) else None)
 
 
+def confirm_blocking_popup(
+    runtime: RuntimeProtocol,
+    frame: Frame,
+    *,
+    cue: str | None = None,
+) -> bool:
+    """Read-only OCR confirmation for a visual `blocking_popup_cue(frame)` hit.
+
+    Never clicks, presses keys, mutates cooldowns, or triggers recovery flows.
+    Returns ``True`` when the visual cue is confirmed as a real blocking popup
+    (even if it cannot be auto-dismissed or contains unsafe buttons), and
+    ``False`` when the visual cue is a false positive (such as a gold-star hat
+    cosmetic matching the friendship-completion cue).
+    """
+    detected_cue = blocking_popup_cue(frame) if cue is None else cue
+    if detected_cue is None:
+        return False
+    if detected_cue == "好友完成星标":
+        return _matches_friendship_completion(runtime, frame)
+    if detected_cue == "友邻摘要":
+        modal_texts = _summary_texts(runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=frame))
+        prompt_texts = _summary_texts(runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=frame))
+        texts = [*modal_texts, *prompt_texts]
+        if _matches_blocking_overlay_texts(texts) == "friend_summary":
+            return True
+        if _unknown_overlay_unsafe([_overlay_label(t) for t in texts]) or _matches_guide_confirm_lines(prompt_texts):
+            return True
+        title_texts = _summary_texts(runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=frame))
+        texts.extend(title_texts)
+        return (
+            _matches_blocking_overlay_texts(texts) == "friend_summary"
+            or _unknown_overlay_unsafe([_overlay_label(t) for t in texts])
+        )
+    if detected_cue == "功能引导按钮":
+        prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=frame)
+        modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=frame)
+        hits = [*prompt_hits, *modal_hits]
+        texts = [h.text for h in hits]
+        if _unknown_overlay_unsafe([_overlay_label(t) for t in texts]) or _has_summary_text(texts):
+            return True
+        return _classify_blocking_overlay_hits(hits, texts) is not None
+    return False
+
+
 def _matches_friendship_completion(runtime: RuntimeProtocol, frame: Frame) -> bool:
     def letters(roi: tuple[int, int, int, int]) -> str:
         hits = runtime.ocr(roi=roi, frame=frame)

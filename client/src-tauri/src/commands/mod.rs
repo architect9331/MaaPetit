@@ -5,6 +5,7 @@
 
 mod core_bridge;
 mod mac_update;
+mod photo_album;
 mod recording_files;
 pub(crate) mod task_video;
 pub(crate) mod minimap;
@@ -22,20 +23,29 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::aggregator_fetch,
         core_bridge::aggregator_mutate,
         core_bridge::aggregator_prepare,
-        core_bridge::aggregator_get_icon,
         core_bridge::aggregator_cache_status,
         core_bridge::aggregator_clear_cache,
         core_bridge::get_account_state,
         core_bridge::read_album_sync,
+        core_bridge::read_bag_scan,
+        core_bridge::living_icons_status,
+        core_bridge::download_living_icons,
+        core_bridge::stop_living_icons,
+        core_bridge::get_backpack,
+        core_bridge::save_backpack_scan,
         core_bridge::get_redeem_codes_state,
         core_bridge::set_redeem_code_status,
         core_bridge::get_cuisine_record,
         core_bridge::update_cuisine_record,
         core_bridge::get_ingredient_groups,
         core_bridge::update_ingredient_groups,
+        core_bridge::get_wishlist,
+        core_bridge::update_wishlist,
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,
+        core_bridge::get_fertilizer_timer,
+        core_bridge::clear_fertilizer_timer,
         core_bridge::get_fishing_stats,
         core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
@@ -121,6 +131,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::maa_begin_manual,
         core_bridge::maa_prepare_saved,
         // 文件操作命令
+        photo_album::check_album_destination,
+        photo_album::publish_album_photo,
         core_bridge::read_local_file,
         core_bridge::read_local_file_base64,
         core_bridge::preflight,
@@ -272,6 +284,5 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // 匿名遥测命令
         core_bridge::telemetry_init,
         core_bridge::telemetry_set_enabled,
-        core_bridge::get_telemetry_identifiers,
     ]
 }

@@ -1,6 +1,13 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Keep desktop breakpoints off the document-wide media query invalidation path.
+   Tailwind also detects unused .container utilities in ordinary JS identifiers. */
+@source not inline("container !container");
+@custom-variant lg (@container mp-viewport (min-width: 1024px));
+@custom-variant xl (@container mp-viewport (min-width: 1280px));
+@custom-variant max-lg (@container mp-viewport (width < 1024px));
+
 /* 独立透明悬浮窗（?window=fishing-overlay）强制背景透明、无滚动条 */
 html.maapetit-overlay-window,
 body.maapetit-overlay-window,
@@ -890,18 +897,12 @@ html.dark .has-background-image .mp-nav-shell {
   --mp-wallpaper-tint: 74%;
 }
 .has-background-image .mp-nav-shell > :is(main, .mp-nav-rail),
-.has-background-image .mp-queue-toolbar,
 .has-background-image .mp-page,
 .has-background-image .mp-page > footer.bg-bg-canvas,
 .has-background-image .mp-page-panes > .bg-bg-canvas {
   background-color: transparent !important;
 }
 
-/* Keep toolbar panes below the controls unless they share the header glass. */
-.has-background-image .mp-page-panes:not(.mp-panes-under-header),
-.has-background-image .mp-queue-toolbar + .mp-floating-scroll {
-  --mp-pane-inset: 0px;
-}
 /* A quiet tint separates navigation without interrupting the picture. */
 .has-background-image .mp-nav-shell > .mp-nav-rail {
   background-image: linear-gradient(
@@ -910,10 +911,6 @@ html.dark .has-background-image .mp-nav-shell {
   );
   box-shadow: inset -1px 0 color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 }
-.has-background-image:not([data-winter-sky]) .mp-page:not([data-scrolled]):not(:has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
-  opacity: 0;
-}
-
 html.minimap-transparent,
 html.minimap-transparent body,
 html.minimap-transparent #root {
@@ -1018,38 +1015,12 @@ html.dark .has-background-image[data-winter-sky] .mp-nav-shell {
   box-shadow: inset 0 1px 0 rgba(186, 232, 255, 0.18);
 }
 
-/* Lightweight pure-CSS winter titlebar & page-header skin (no backdrop-filter over canvas). */
-[data-winter-sky] .mp-page-header::before {
-  opacity: 1;
-  bottom: 0;
-  mask-image: none;
-  -webkit-mask-image: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  background:
-    radial-gradient(ellipse 300px 58px at 92% 0%, rgba(255, 255, 255, 0.52), transparent 72%),
-    linear-gradient(180deg, rgba(240, 249, 255, 0.88) 0%, rgba(224, 241, 253, 0.84) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    inset 0 -1px 0 rgba(92, 158, 212, 0.24);
+/* Tint the shared glass without disabling its blur or scroll state. */
+[data-winter-sky] .mp-page {
+  --mp-glass-color: rgb(224 241 253 / 72%);
 }
-[data-winter-sky] .mp-page:is([data-scrolled], :has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
-  background:
-    radial-gradient(ellipse 300px 58px at 92% 0%, rgba(255, 255, 255, 0.56), transparent 72%),
-    linear-gradient(180deg, rgba(240, 249, 255, 0.94) 0%, rgba(224, 241, 253, 0.92) 100%);
-}
-.dark [data-winter-sky] .mp-page-header::before {
-  background:
-    radial-gradient(ellipse 320px 60px at 92% 0%, rgba(124, 212, 255, 0.18), transparent 74%),
-    linear-gradient(180deg, rgba(18, 52, 86, 0.88) 0%, rgba(13, 39, 68, 0.84) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(168, 224, 255, 0.22),
-    inset 0 -1px 0 rgba(114, 196, 248, 0.16);
-}
-.dark [data-winter-sky] .mp-page:is([data-scrolled], :has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
-  background:
-    radial-gradient(ellipse 320px 60px at 92% 0%, rgba(124, 212, 255, 0.20), transparent 74%),
-    linear-gradient(180deg, rgba(18, 52, 86, 0.94) 0%, rgba(13, 39, 68, 0.92) 100%);
+.dark [data-winter-sky] .mp-page {
+  --mp-glass-color: rgb(13 39 68 / 68%);
 }
 .has-background-image[data-winter-sky] .mp-window-controls {
   --color-text-secondary: #163756;

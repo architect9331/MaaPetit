@@ -29,7 +29,8 @@ vi.mock('@/stores/cuisineRecordStore', async () => {
 });
 
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { scanDishes, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
+import i18n from '@/i18n';
+import { scanDishes, startAutoCook, startInventoryScan, startRecipeScan, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 
 type RunOptions = { signal: AbortSignal; onSuccess: () => Promise<void>; onError: (message: string, aborted: boolean) => void };
 
@@ -87,6 +88,26 @@ describe('cuisine scans from the workbench', () => {
     expect(host.run).not.toHaveBeenCalled();
     await startRecipeScan();
     expect(host.run).toHaveBeenCalledOnce();
+  });
+
+  it('labels Auto-Explore separately while using the same cooking task', async ({ onTestFinished }) => {
+    const previous = i18n.language;
+    onTestFinished(async () => { await i18n.changeLanguage(previous); });
+    await i18n.changeLanguage('vi-VN');
+    let running = '';
+    host.run.mockImplementation(async ({ onSuccess }: RunOptions) => {
+      running = useCuisineScan.getState().message;
+      await onSuccess();
+    });
+    await startAutoCook({ explore: true });
+    expect(host.run).toHaveBeenCalledWith(expect.objectContaining({ label: 'Bắt đầu khám phá' }));
+    expect(useCuisineScan.getState().messageKind).toBe('explore');
+    expect(running).toBe('Đang khám phá món…');
+    expect(useCuisineScan.getState().message).toBe('Đã hoàn thành lượt khám phá');
+    await startAutoCook({});
+    expect(useCuisineScan.getState().messageKind).toBe('autoCook');
+    expect(running).toBe('Đang nấu theo kế hoạch…');
+    expect(useCuisineScan.getState().message).toBe('Đã hoàn thành kế hoạch nấu ăn');
   });
 
   it('follows the game account again after a scan, so the update shows', async () => {

@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { AlertCircle, Camera, Info, Keyboard, Plus, Star, Trash2 } from 'lucide-react';
+import { AlertCircle, Camera, Flower2, HandHeart, Minus, Package, Sprout, Store, Plus, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { aggregatorMutate, captureShopItemFromGame, createAggregatorIdentityProfileId, formatAggregatorIdentityLabel, getAggregatorIdentity, getAggregatorIdentityStore, getShopOcrHotkey, releaseShopOcrSession, saveAggregatorIdentityStore, setShopOcrHotkey, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken, splitShopItemNames } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorIdentity, AggregatorIdentityProfile, AggregatorItem, AggregatorMutateRequest } from '@/market/contract';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
+import { Button } from '../ui/Button';
+import { HelpTip } from '../ui/HelpTip';
+import { SwitchTrack } from '../ui/SwitchTrack';
+import { AggregatorItemVisual } from './AggregatorItemVisual';
+import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
 import { marketItemName } from './aggregatorLocale';
@@ -40,7 +45,7 @@ function makeEmptyProfile(): AggregatorIdentityProfile {
 
 export function IdentityFields({ value, onChange }: { value: AggregatorIdentity; onChange: (next: AggregatorIdentity) => void }) {
   const { t } = useTranslation();
-  return <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+  return <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-3">
     <Field label={t('aggregator.starCode')}><input className={inputClass} value={value.starCode} placeholder="AB12CD34" maxLength={20} onChange={e => onChange({ ...value, starCode: normalizeStarCode(e.target.value) })} autoComplete="off" /></Field>
     <Field label={t('aggregator.authorName')}><input className={inputClass} value={value.authorName} maxLength={30} onChange={e => onChange({ ...value, authorName: e.target.value })} /></Field>
     <Field label={t('aggregator.authorUid')}><input className={inputClass} inputMode="numeric" value={value.authorUid} maxLength={9} onChange={e => onChange({ ...value, authorUid: e.target.value })} /></Field>
@@ -516,54 +521,93 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${t(getAggregatorErrorKey(cause))}`);
     } finally { lock.current = false; setBusy(false); }
   };
-  return <AggregatorDialog width={620} title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose}
-    closeOnBackdrop={!hasUnsavedDraft} onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
-    footer={<><div className="mr-auto min-w-24">{hasUnsavedDraft ? <button type="button" className={buttonClass} disabled={busy} onClick={resetDraft}>{t('aggregator.clearDraft')}</button> : <span aria-hidden="true" className="invisible pointer-events-none">{t('aggregator.clearDraft')}</span>}</div><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
+  const ChannelIcon = { shop: Store, vegetable_price: Sprout, featured_flower: Flower2, consignment: Package, wanted: HandHeart }[channel];
+  const help = [t('aggregator.publishHint')];
+  if (channel === 'wanted') help.push(t('aggregator.matchHint'));
+  const choice = (name: string) => ({
+    value: name,
+    label: marketItemName(name, i18n.language),
+    leading: <AggregatorItemVisual variant="inline" language={i18n.language} icons={resolveAggregatorItemIcons(channel, name)} />,
+  });
+  const options = channel === 'vegetable_price' ? DEFAULT_VEGETABLE_CROPS.map(choice)
+    : channel === 'featured_flower' ? FEATURED_FLOWER_TYPES.map(choice) : [];
+  const removeRow = (remove: () => void) => (
+    <button type="button" aria-label={t('aggregator.removeRow')} data-mp-tooltip={t('aggregator.removeRow')}
+      className="mp-btn mp-btn-ghost shrink-0 hover:text-error" onClick={remove}>
+      <Trash2 size={16} />
+    </button>
+  );
+  const addRow = (count: number, add: () => void) => (
+    <button type="button" disabled={count >= 50} onClick={add} className="mp-btn mp-btn-sm mp-btn-ghost text-accent">
+      <Plus size={15} />{t(channel === 'vegetable_price' ? 'aggregator.addFriend' : 'aggregator.addRow')}
+    </button>
+  );
+  const labelClass = 'flex min-w-0 flex-col gap-1.5 text-xs font-medium text-text-secondary';
+  const itemFields = (name: string, count: string, onName: (v: string) => void, onCount: (v: string) => void, labels = true) => (
+    <div className="grid flex-1 min-w-0 grid-cols-1 @xs:grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+      <div className={labelClass}>
+        {labels && t('aggregator.itemName')}
+        <CatalogItemNameInput value={name} disabled={busy} onChange={onName} placeholder={t('aggregator.subscriptions.itemPlaceholder')} />
+      </div>
+      <div className={labelClass}>
+        {labels && t('aggregator.quantity')}
+        <div className="mp-segmented self-start [&_.mp-action]:[--mp-action-size:var(--mp-control-xs)]">
+          <Button size="sm" iconOnly icon={<Minus size={14} />} ariaLabel={'− ' + t('aggregator.quantity')}
+            disabled={Number(count) <= 1} onClick={() => onCount(String(Number(count) - 1))} />
+          <input type="number" min="1" step="1" aria-label={t('aggregator.quantity')} value={count}
+            className="w-14 min-w-0 bg-transparent text-center text-body tabular-nums font-semibold text-accent [&::-webkit-inner-spin-button]:appearance-none"
+            onFocus={e => e.currentTarget.select()} onChange={e => onCount(e.target.value)} />
+          <Button size="sm" iconOnly icon={<Plus size={14} />} ariaLabel={'+ ' + t('aggregator.quantity')}
+            disabled={!Number.isSafeInteger(Number(count) + 1)} onClick={() => onCount(String(Math.max(1, Number(count) + 1)))} />
+        </div>
+      </div>
+    </div>
+  );
+
+  return <AggregatorDialog
+    width={channel === 'featured_flower' && flowerProfiles.length <= 1 ? 480 : 600}
+    title={<span className="flex items-center gap-2"><ChannelIcon size={19} className="text-accent" />{t(`aggregator.publishTitles.${channel}`, { shop: t('aggregator.channels.shop') })}</span>}
+    headerMeta={<HelpTip alwaysVisible content={help.join('\n')} />}
+    busy={busy} onClose={onClose} closeOnBackdrop={!hasUnsavedDraft}
+    onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
+    footer={<>
+      {hasUnsavedDraft && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost mr-auto" disabled={busy} onClick={resetDraft}>
+        <Trash2 size={14} />{t('aggregator.clearDraft')}
+      </button>}
+      <button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
+      <button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button>
+    </>}>
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
-      <fieldset disabled={busy} className="space-y-4 min-w-0">
-        {restoredFromDraft && <p role="status" className="rounded-lg bg-accent/10 px-3 py-2 text-xs text-text-secondary">{t('aggregator.draftRestored')}</p>}
-        {channel !== 'shop' && <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>}
-        {!['vegetable_price', 'featured_flower'].includes(channel) && <>
-          <IdentitySwitcher profiles={savedProfiles} defaultId={defaultProfileId} value={identity} onSelect={setIdentity} disabled={busy} />
-          <IdentityFields value={identity} onChange={setIdentity} />
-        </>}
-        {channel === 'shop' && <>
-          {isTauri() && (
-            <div className="rounded-panel border border-border bg-bg-canvas px-3 py-2.5 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy || ocrBusy}
-                  className={`${buttonClass} mp-btn-sm`}
-                  onClick={() => { void triggerShopOcrCapture(); }}
-                >
-                  <Camera className="w-3.5 h-3.5 shrink-0" />
-                  <span>{ocrBusy ? t('aggregator.ocr.capturing') : t('aggregator.ocr.captureNow')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={`${buttonClass} mp-btn-sm ${recordingHotkey ? 'mp-btn-selected' : ''}`}
-                  onClick={() => setRecordingHotkey(prev => !prev)}
-                >
-                  <Keyboard className="w-3.5 h-3.5 shrink-0" />
-                  <span>{recordingHotkey ? t('aggregator.ocr.pressAnyKey') : t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-pressed={ocrHotkeyEnabled}
-                  className={`${buttonClass} mp-btn-sm ml-auto ${ocrHotkeyEnabled ? 'mp-btn-selected' : ''}`}
-                  onClick={() => setOcrHotkeyEnabled(prev => !prev)}
-                >
-                  {ocrHotkeyEnabled ? t('aggregator.ocr.hotkeyOn') : t('aggregator.ocr.hotkeyOff')}
-                </button>
-              </div>
-              <p className="text-caption text-text-muted">{t('aggregator.ocr.hint', { hotkey: ocrHotkey })}</p>
-              {ocrHotkeyError && <p className="text-caption text-error">{ocrHotkeyError}</p>}
+      <fieldset disabled={busy} className="@container space-y-4 min-w-0">
+        {restoredFromDraft && <p role="status" className="text-xs text-accent">{t('aggregator.draftRestored')}</p>}
+        {channel === 'shop' && <div className="space-y-2">
+          <div className="flex items-center gap-2 text-xs text-text-secondary">
+            <label htmlFor={id + '-names'} className="font-medium">{t('aggregator.batchNames')}</label>
+            <span className="ml-auto tabular-nums text-text-muted">{splitShopItemNames(names).length}/50</span>
+          </div>
+          <textarea id={id + '-names'} className={`${inputClass} block min-h-32 resize-y`}
+            value={names} onChange={e => { setError(''); setNames(e.target.value); }} placeholder={t('aggregator.batchHint')} />
+          {isTauri() && <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy || ocrBusy} className="mp-btn mp-btn-sm" onClick={() => void triggerShopOcrCapture()}>
+              <Camera size={15} />{t(ocrBusy ? 'aggregator.ocr.capturing' : 'aggregator.ocr.captureNow')}
+            </button>
+            <HelpTip alwaysVisible content={t('aggregator.ocr.hint', { hotkey: ocrHotkey })} />
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" className="mp-kbd hover:text-accent" aria-pressed={recordingHotkey}
+                aria-label={recordingHotkey ? t('aggregator.ocr.pressAnyKey') : t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
+                data-mp-tooltip={t(recordingHotkey ? 'aggregator.ocr.pressAnyKey' : 'optionEditor.hotkeyPlaceholder')}
+                onClick={() => setRecordingHotkey(prev => !prev)}>
+                {recordingHotkey ? t('aggregator.ocr.pressAnyKey') : ocrHotkey}
+              </button>
+              <button type="button" role="switch" aria-checked={ocrHotkeyEnabled} disabled={recordingHotkey}
+                aria-label={t('aggregator.ocr.hotkeyLabel', { hotkey: ocrHotkey })}
+                data-mp-tooltip={t(ocrHotkeyEnabled ? 'aggregator.ocr.hotkeyOn' : 'aggregator.ocr.hotkeyOff')}
+                onClick={() => setOcrHotkeyEnabled(prev => !prev)}>
+                <SwitchTrack checked={ocrHotkeyEnabled} />
+              </button>
             </div>
-          )}
-          <Field label={t('aggregator.batchNames')}><textarea className={`${inputClass} min-h-36`} value={names} onChange={e => { setError(''); setNames(e.target.value); }} placeholder={t('aggregator.batchHint')} /></Field>
+          </div>}
+          {ocrHotkeyError && <p role="alert" className="text-caption text-error">{ocrHotkeyError}</p>}
           {catalogChecking && (
             <p role="status" className="text-xs text-text-muted">{t('aggregator.catalog.checking')}</p>
           )}
@@ -594,7 +638,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
                             className={`${buttonClass} mp-btn-xs`}
                             onClick={() => applyCatalogCorrection(item.input, suggestion)}
                           >
-                            {suggestion}
+                            {marketItemName(suggestion, i18n.language)}
                           </button>
                         ))}
                       </div>
@@ -604,27 +648,93 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
               </ul>
             </div>
           )}
-        </>}
-        {channel === 'vegetable_price' && <>
+        </div>}
+        {channel === 'vegetable_price' && <div className="space-y-3">
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
-            return <section key={row.rowId} className="space-y-3 py-3 border-b border-border last:border-b-0">
-              <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-medium text-sm">{t('aggregator.friendRow', { count: i + 1 })}</h3><div className="flex items-center gap-2"><IdentitySwitcher compact disabled={busy} profiles={savedProfiles} defaultId={defaultProfileId} value={{ starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid }} onSelect={picked => changeVegetable(row.rowId, { starCode: picked.starCode, authorName: picked.authorName, gameUid: picked.authorUid })} /><button type="button" disabled={vegetables.length === 1} className={buttonClass} aria-label={t('aggregator.removeRow')} onClick={() => setVegetables(rows => rows.filter(r => r.rowId !== row.rowId))}><Trash2 className="w-4 h-4" /></button></div></div>
-              <IdentityFields value={{ starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid }} onChange={v => changeVegetable(row.rowId, { starCode: v.starCode, authorName: v.authorName, gameUid: v.authorUid })} />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Field label={t('aggregator.crop')}><SelectDropdown align="start" ariaLabel={t('aggregator.crop')} disabled={busy} value={row.cropName} onChange={val => changeVegetable(row.rowId, { cropName: val })} minMenuWidth={150} options={DEFAULT_VEGETABLE_CROPS.map(crop => ({ value: crop, label: marketItemName(crop, i18n.language) }))} /></Field><Field label={`${t('aggregator.price')} (${range[0]}–${range[1]})`}><input className={inputClass} type="number" min={range[0]} max={range[1]} step="any" value={row.price} onChange={e => changeVegetable(row.rowId, { price: e.target.value })} /></Field><Field label={t('aggregator.note')}><input className={inputClass} value={row.note} maxLength={500} onChange={e => changeVegetable(row.rowId, { note: e.target.value })} /></Field></div>
+            const owner = { starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid };
+            const updateOwner = (v: AggregatorIdentity) => changeVegetable(row.rowId, {
+              starCode: v.starCode, authorName: v.authorName, gameUid: v.authorUid,
+            });
+            const label = t('aggregator.friendRow', { count: i + 1 });
+            return <section key={row.rowId} role="group" aria-label={label} className="space-y-3 pt-3 first:pt-0">
+              {vegetables.length > 1 && <div className="flex items-center justify-between text-sm font-medium">
+                {label}
+                {removeRow(() => setVegetables(rows => rows.filter(r => r.rowId !== row.rowId)))}
+              </div>}
+              <div className="grid grid-cols-2 @md:grid-cols-3 gap-3">
+                <div className={labelClass}>
+                  {t('aggregator.crop')}
+                  <SelectDropdown align="start" ariaLabel={t('aggregator.crop')} disabled={busy} value={row.cropName}
+                    onChange={cropName => changeVegetable(row.rowId, { cropName })} minMenuWidth={150} options={options} />
+                </div>
+                <Field label={t('aggregator.price')}>
+                  <input className={inputClass} type="number" min={range[0]} max={range[1]} step="any" value={row.price}
+                    placeholder={range.join('–')} onChange={e => changeVegetable(row.rowId, { price: e.target.value })} />
+                </Field>
+                <div className="col-span-2 @md:col-span-1">
+                  <Field label={t('aggregator.note')}>
+                    <input className={inputClass} value={row.note} maxLength={500} onChange={e => changeVegetable(row.rowId, { note: e.target.value })} />
+                  </Field>
+                </div>
+              </div>
+              <IdentitySwitcher compact disabled={busy} profiles={savedProfiles} defaultId={defaultProfileId} value={owner} onSelect={updateOwner} />
+              <IdentityFields value={owner} onChange={updateOwner} />
             </section>;
           })}
-          <button type="button" disabled={vegetables.length >= 50} className={buttonClass} onClick={() => setVegetables(rows => [...rows, { ...rows[rows.length - 1], price: '', cropName: '小麦', rowId: nextRowId() }])}><Plus className="w-4 h-4" />{t('aggregator.addFriend')}</button>
+          {addRow(vegetables.length, () => setVegetables(rows => [...rows, { ...rows[rows.length - 1], price: '', cropName: '小麦', rowId: nextRowId() }]))}
+        </div>}
+        {channel === 'featured_flower' && <div className="space-y-3">
+          {flowers.map((row, i) => <div key={row.rowId} role="group" className="flex items-end gap-2">
+            <div className="grid flex-1 min-w-0 grid-cols-1 @xs:grid-cols-2 gap-3">
+              <div className={labelClass}>
+                {i === 0 && t('aggregator.flower')}
+                <SelectDropdown align="start" ariaLabel={t('aggregator.flower')} disabled={busy} value={row.flower}
+                  onChange={flower => changeFlower(row.rowId, { flower })} minMenuWidth={150} options={options} />
+              </div>
+              <div className={labelClass}>
+                {i === 0 && t('aggregator.starCode')}
+                <div className="flex flex-wrap gap-2">
+                  <input aria-label={t('aggregator.starCode')} placeholder="AB12CD34" className={`${inputClass} flex-1 basis-28`}
+                    value={row.starCode} onChange={e => changeFlower(row.rowId, { starCode: normalizeStarCode(e.target.value) })} />
+                  {flowerProfiles.length > 1 && <SelectDropdown align="end" ariaLabel={t('aggregator.switchIdentity')}
+                    placeholder={t('aggregator.switchIdentity')} disabled={busy} minMenuWidth={180} className="flex-1 basis-28"
+                    value={flowerProfiles.find(p => p.starCode === normalizeStarCode(row.starCode))?.id ?? ''}
+                    onChange={val => {
+                      const picked = flowerProfiles.find(p => p.id === val);
+                      if (picked) changeFlower(row.rowId, { starCode: picked.starCode });
+                    }}
+                    options={flowerProfiles.map((p, idx) => ({
+                      value: p.id,
+                      label: formatAggregatorIdentityLabel(p, t('aggregator.identityItemTitle', { count: idx + 1 })),
+                      leading: p.id === defaultProfileId ? <Star className="w-3 h-3 text-accent fill-current shrink-0" /> : undefined,
+                    }))} />}
+                </div>
+              </div>
+            </div>
+            {flowers.length > 1 && removeRow(() => setFlowers(rows => rows.filter(r => r.rowId !== row.rowId)))}
+          </div>)}
+          {addRow(flowers.length, () => setFlowers(rows => [...rows, withRowId({ flower: FEATURED_FLOWER_TYPES[0], starCode: identity.starCode })]))}
+        </div>}
+        {channel === 'consignment' && <div className="space-y-3">
+          {consignments.map((row, i) => <div key={row.rowId} role="group" className="flex items-end gap-2">
+            {itemFields(row.itemName, row.itemCount,
+              itemName => changeConsignment(row.rowId, { itemName }),
+              itemCount => changeConsignment(row.rowId, { itemCount }), i === 0)}
+            {consignments.length > 1 && removeRow(() => setConsignments(rows => rows.filter(r => r.rowId !== row.rowId)))}
+          </div>)}
+          {addRow(consignments.length, () => setConsignments(rows => [...rows, withRowId({ itemName: '', itemCount: '1' })]))}
+        </div>}
+        {channel === 'wanted' && <>
+          {itemFields(itemName, itemCount, setItemName, setItemCount)}
+          <Field label={t('aggregator.communityPost')}>
+            <input className={inputClass} value={post} maxLength={2048} placeholder="https://" onChange={e => setPost(e.target.value)} />
+          </Field>
         </>}
-        {channel === 'featured_flower' && <>
-          {flowers.map(row => <div key={row.rowId} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label={t('aggregator.flower')}><SelectDropdown align="start" ariaLabel={t('aggregator.flower')} disabled={busy} value={row.flower} onChange={val => changeFlower(row.rowId, { flower: val })} minMenuWidth={150} options={FEATURED_FLOWER_TYPES.map(f => ({ value: f, label: marketItemName(f, i18n.language) }))} /></Field><Field label={t('aggregator.starCode')}><div className="flex gap-2 min-w-0"><input className={`${inputClass} flex-1`} value={row.starCode} onChange={e => changeFlower(row.rowId, { starCode: normalizeStarCode(e.target.value) })} />{flowerProfiles.length > 1 && <SelectDropdown align="end" ariaLabel={t('aggregator.switchIdentity')} placeholder={t('aggregator.switchIdentity')} disabled={busy} value={flowerProfiles.find(p => p.starCode === normalizeStarCode(row.starCode))?.id ?? ''} onChange={val => { const picked = flowerProfiles.find(p => p.id === val); if (picked) changeFlower(row.rowId, { starCode: picked.starCode }); }} className="w-[128px] shrink-0" minMenuWidth={180} options={flowerProfiles.map((p, idx) => ({ value: p.id, label: formatAggregatorIdentityLabel(p, t('aggregator.identityItemTitle', { count: idx + 1 })), leading: p.id === defaultProfileId ? <Star className="w-3 h-3 text-accent fill-current shrink-0" /> : undefined }))} />}</div></Field></div><button type="button" className={buttonClass} disabled={flowers.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setFlowers(rows => rows.filter(r => r.rowId !== row.rowId))}><Trash2 className="w-4 h-4" /></button></div>)}
-          <button type="button" className={buttonClass} disabled={flowers.length >= 50} onClick={() => setFlowers(rows => [...rows, withRowId({ flower: FEATURED_FLOWER_TYPES[0], starCode: identity.starCode })])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
-        </>}
-        {channel === 'consignment' && <>
-          {consignments.map(row => <div key={row.rowId} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><CatalogItemNameInput value={row.itemName} disabled={busy} onChange={val => changeConsignment(row.rowId, { itemName: val })} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" step="1" value={row.itemCount} onChange={e => changeConsignment(row.rowId, { itemCount: e.target.value })} /></Field></div><button type="button" className={buttonClass} disabled={consignments.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setConsignments(rows => rows.filter(r => r.rowId !== row.rowId))}><Trash2 className="w-4 h-4" /></button></div>)}
-          <button type="button" className={buttonClass} disabled={consignments.length >= 50} onClick={() => setConsignments(rows => [...rows, withRowId({ itemName: '', itemCount: '1' })])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
-        </>}
-        {channel === 'wanted' && <><div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><CatalogItemNameInput value={itemName} disabled={busy} onChange={setItemName} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" value={itemCount} onChange={e => setItemCount(e.target.value)} /></Field></div><Field label={t('aggregator.communityPost')}><input className={inputClass} value={post} maxLength={2048} onChange={e => setPost(e.target.value)} /></Field><div className="rounded-md border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-3 py-2.5 text-xs text-text-primary flex items-center gap-2"><Info className="w-4 h-4 text-accent shrink-0" /><span>{t('aggregator.matchHint')}</span></div></>}
+        {channel !== 'vegetable_price' && channel !== 'featured_flower' && <div className="space-y-3">
+          <IdentitySwitcher profiles={savedProfiles} defaultId={defaultProfileId} value={identity} onSelect={setIdentity} disabled={busy} />
+          <IdentityFields value={identity} onChange={setIdentity} />
+        </div>}
         {error && <p role="alert" className="text-error text-sm whitespace-pre-wrap">{error}</p>}
       </fieldset>
     </form>

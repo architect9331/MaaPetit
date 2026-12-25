@@ -81,8 +81,8 @@ describe('desktop navigation collapse', () => {
     );
     // The toggle swaps a single direction glyph instead of cross-fading two stacked ones.
     expect(css).not.toContain('.mp-nav-swap');
-    expect(sidebar).toMatch(/\{collapsed \? \(\s*<PanelLeftOpen className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
-    expect(sidebar).toMatch(/\) : \(\s*<PanelLeftClose className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
+    expect(sidebar).toContain('const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose');
+    expect(sidebar).toContain('<ToggleIcon className={RAIL_GLYPH}');
   });
 
   it('drops the collapse motion when the app switch or the system preference turns it off', () => {
@@ -165,7 +165,7 @@ describe('desktop navigation collapse', () => {
     }
   });
 
-  it('renders the toggle as an ordinary rail row inside the sidebar', () => {
+  it('keeps the icon-only sidebar toggle accessible in both rail modes', () => {
     expect(sidebar).toMatch(/navigateRootPage,\s*sidebarCollapsed,\s*toggleSidebarCollapsed,/);
     expect(sidebar).toContain('data-testid="sidebar-collapse-toggle"');
     expect(sidebar).toContain("t('redesign.nav.expandSidebar', '展开侧边栏')");
@@ -176,7 +176,7 @@ describe('desktop navigation collapse', () => {
     // Same row contract as the settings entry, so it inherits the rail surface and padding.
     const toggleButton = sidebar.slice(sidebar.indexOf('data-testid="sidebar-collapse-toggle"'));
     expect(toggleButton).toContain('RAIL_ROW');
-    expect(toggleButton).toContain('<span className={RAIL_LABEL}>');
+    expect(toggleButton.split('</button>')[0]).not.toContain('RAIL_LABEL');
     // No pin timer or duration probe: the row moves with the rail instead of being chased.
     expect(sidebar).not.toContain('railTransitionMs');
     expect(sidebar).not.toContain('pinTimerRef');
@@ -218,6 +218,9 @@ describe('desktop navigation collapse', () => {
     // The pinned 自动流 entry keeps its taller expanded row and interpolates down to 32px.
     expect(sidebar).toContain('mp-nav-row mp-nav-row-primary');
     expect(css).toMatch(/\.mp-nav-row-primary\s*\{[^}]*height:\s*2\.25rem;/s);
+    // 入口与右侧页头同高居中，底色不压过页头的分隔线。
+    expect(sidebar).toContain('className="mp-nav-primary"');
+    expect(css).toMatch(/\.mp-nav-primary\s*\{[^}]*align-items:\s*center;[^}]*height:\s*var\(--mp-header-height, 56px\);/s);
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-row-primary\s*\{[^}]*height:\s*2rem;/s,
     );

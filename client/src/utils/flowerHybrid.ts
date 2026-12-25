@@ -108,6 +108,16 @@ export type SolveObjective = 'max_judgments' | 'max_expected';
 export const CUSTOM_GARDEN_MAX_SIZE = 32;
 export const MAX_PLACEMENT_SIDE = 15;
 
+/** 开放草地外仍有出苗位。仅不限空间的无障碍自动阵型可按花株占地判限。 */
+export function canTrimForPlacement(
+  spaceMode: SpaceMode, boundary: BoundaryMode,
+  garden: Pick<GardenEvaluation, 'obstacleCount' | 'boundingBoxRows' | 'boundingBoxCols'>,
+) {
+  const { obstacleCount, boundingBoxRows, boundingBoxCols } = garden;
+  return spaceMode === 'unbounded' && boundary === 'open_grass' && !obstacleCount &&
+    boundingBoxRows > 0 && boundingBoxCols > 0 && Math.max(boundingBoxRows, boundingBoxCols) <= MAX_PLACEMENT_SIDE;
+}
+
 export interface CellEvalResult {
   judgments: number;
   targetJudgments: number;
@@ -3614,39 +3624,6 @@ export function solveMultiRecipeFlowerLayout(
     boundaryMode: openGrass ? 'open_grass' : 'walled',
     ...summarizeFlowerLayout(budget, outCells),
   };
-}
-
-/** 兼容旧调用：在封闭矩形内不限数量生成高判定最优阵型 */
-export function generateOptimalLayout(
-  rows: number,
-  cols: number,
-  family: FlowerFamilyId,
-  parentA: FlowerColorId,
-  parentB: FlowerColorId,
-): Array<FlowerPlantCell | null> {
-  const matched = FLOWER_RECIPES.find(
-    (r) =>
-      r.family === family &&
-      ((r.parentA === parentA && r.parentB === parentB) ||
-        (r.parentA === parentB && r.parentB === parentA)),
-  );
-  return solveOptimalFlowerLayout({
-    family,
-    parentA,
-    parentB,
-    targetColor: matched?.result ?? parentA,
-    spaceMode: 'custom',
-    rows,
-    cols,
-    boundaryMode: 'walled',
-    quantityMode: 'unlimited',
-    countA: rows * cols,
-    countB: rows * cols,
-    totalCount: rows * cols,
-    strictNoByproduct: false,
-    objective: 'max_judgments',
-    effectiveRate: 0.08,
-  }).cells;
 }
 
 /** 找出当前已解锁花色中「可直接一步杂交出、但尚未解锁」的新花配方 */

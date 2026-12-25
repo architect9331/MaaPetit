@@ -363,6 +363,13 @@
     "custom_action_param": {},
     "timeout": 2400000
   },
+  "MaaPetit_BagScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.bag_scan",
+    "custom_action_param": {},
+    "timeout": 900000
+  },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",

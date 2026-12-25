@@ -50,6 +50,8 @@ To interact with the window itself while click-through is on, **hold `Alt`** to 
 
 The bar covers only the UID text, its top clear of the key hints above it. It lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It goes away when the game closes.
 
+The bar does not stop the app from keeping records per account. On some PCs the app's screenshots include the bar. The app then reads the UID from a picture of the game window itself, and the bar stays on the screen.
+
 **Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, the first second after the game starts, or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
 
 ## Game Keybinds & Global Hotkeys
@@ -139,5 +141,5 @@ MaaPetit keeps automatic updates always enabled: new releases are checked and do
 - **Export, Storage & Cache Cleanup** (`Settings → Data & Privacy`): Click **Export Logs** to pack recent runtime logs and redacted diagnostics into a single `.zip` archive (capped at `24.5 MB`) with up to three error or debug screenshots. The client masks the lower-right UID region and re-encodes each image. Unusual layouts can leave the UID visible. Check for UIDs, nicknames and chat messages before sharing. MaaPetit enables 7-day log retention, per-directory storage caps, and automatic startup cleanup of rebuildable WebView cache and orphaned update packages by default; you can inspect per-directory disk usage, adjust retention days, or clear logs and local caches with one click.
 - **Telemetry & Privacy Boundaries** (`Settings → Data & Privacy → Help Improve the Software`):
   - Telemetry is automatically blocked in debug and development builds, configures Sentry with `send_default_pii(false)` and an anonymous hashed machine ID, and summarizes free-text inputs (such as launcher paths or webhook URLs) strictly as `'filled'` or `'empty'`.
-  - When **Error & Crash Diagnostics** or **Visual Scene Sampling** (capped at 5 coastal frames per device per day) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG.
+  - When **Error & Crash Diagnostics** or **Visual Scene Sampling** (capped at 8 frames per device per day per version across fishing and white-line tasks, including at most 2 routine frames) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG. See the [MaaPetit Privacy and Telemetry Policy](privacy-policy.md) for full field scopes, recipients, and retention details.
   - Switch **Error & Crash Diagnostics**, **Anonymous Usage & Performance Telemetry** and **Visual Scene Sampling** on or off separately, or turn all three off together.

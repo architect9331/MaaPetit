@@ -86,7 +86,9 @@ export function flowerCandidates(
   const minTotal = floors.reduce((a, b) => a + b, 0);
   const byYield = params.objective === 'max_expected';
   const original = initial === baseline ? reference : inspectFlowerLayout(params, initial);
-  const maxSide = Math.min(reference.side, Math.max(initial.rows, initial.cols)) <= MAX_PLACEMENT_SIDE
+  // 续算仍在原搜索窗口内进行。可裁边的当前阵型也要保护，但不能用 15 截断其搜索窗口。
+  const protectPlacement = reference.fitsPlacement || original.fitsPlacement;
+  const maxSide = Math.min(reference.side, original.side) <= MAX_PLACEMENT_SIDE
     ? MAX_PLACEMENT_SIDE : EXPANDED_SEARCH_SIDE;
   const yieldsEnough = (expected: number[]) => floors.every((n, i) => expected[i] + ROUNDING >= n);
   // DEEP 可能提高了某色的最低判定，却没有达到用户指定的期望。这时原阵即使
@@ -117,6 +119,7 @@ export function flowerCandidates(
     const summary = summarizeFlowerLayout(params, cells);
     if (summary.totalUnused < 0 || parentColors.some(c => summary.unusedByColor[c]! < 0)) return;
     const checked = field === baseline ? reference : field === initial ? original : inspectFlowerLayout(params, field);
+    if (protectPlacement && !checked.fitsPlacement) return;
     if (!legalScore(checked.score) || (baselineLegal && !preservesLayout(checked, reference)) || !yieldsEnough(checked.expected)) return;
     return { layout: { ...field, ...summary }, ...checked };
   }

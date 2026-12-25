@@ -44,7 +44,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each(['customWebhook', 'serverChanMax', 'telegram'])('discards empty %s editors without enabling delivery', async type => {
+it.each(['customWebhook', 'serverChanMax', 'telegram', 'bark'])('discards empty %s editors without enabling delivery', async type => {
   await click(type);
   await input('   ');
   expect(settings().configs).toEqual([]);
@@ -74,6 +74,48 @@ it('saves Telegram once, keeps delivery off and pauses the channel when its topi
   expect(settings().delivery.enable).toBe(false);
   await click(i18n.t('notification.collapse'));
   expect(dom.document.body.elements('input')).toHaveLength(0);
+});
+
+it('saves Bark once, keeps delivery off and pauses the channel when Device Key changes', async () => {
+  await click('bark');
+  const toggle = () => dom.document.body.elements('article')[0].elements('button')
+    .find(button => button.getAttribute('role') === 'switch')!;
+  expect(toggle().matches(':disabled')).toBe(true);
+  await input('short', 0);
+  expect(settings().configs).toMatchObject([{ type: 'bark', enabled: false, deviceKey: 'short', level: 'active' }]);
+  expect(toggle().matches(':disabled')).toBe(true);
+  await input('MaaPetit', 1);
+  expect(toggle().matches(':disabled')).toBe(true);
+  await input('SyntheticBarkDeviceKey22', 0);
+  expect(settings().delivery.enable).toBe(false);
+  await act(async () => toggle().click());
+  expect(settings().configs[0].enabled).toBe(true);
+  await click(i18n.t('notification.barkLevels.timeSensitive'));
+  expect(settings().configs[0]).toMatchObject({ type: 'bark', enabled: true, level: 'timeSensitive' });
+  await input('ReplacedBarkDeviceKey22', 0);
+  expect(settings().configs[0]).toMatchObject({ type: 'bark', enabled: false, deviceKey: 'ReplacedBarkDeviceKey22' });
+  expect(settings().delivery.enable).toBe(false);
+  await click(i18n.t('notification.collapse'));
+  expect(dom.document.body.elements('input')).toHaveLength(0);
+});
+
+it('keeps Web Bark toggle usable for valid group edits and disables it for invalid group', async () => {
+  await act(async () => {
+    useAppStore.setState({
+      externalNotification: {
+        ...defaultExternalNotificationSettings,
+        configs: [{ id: 'bk', type: 'bark', enabled: false, deviceKey: '', group: '', level: 'active' }],
+      },
+    });
+  });
+  const toggle = () => dom.document.body.elements('article')[0].elements('button')
+    .find(button => button.getAttribute('role') === 'switch')!;
+  await click(i18n.t('notification.edit'));
+  await input('MaaPetit', 1);
+  expect(toggle().matches(':disabled')).toBe(false);
+  await input('🐟'.repeat(49), 1);
+  expect(toggle().matches(':disabled')).toBe(true);
+  expect(dom.document.body.textContent).toContain(i18n.t('notification.badBarkGroup'));
 });
 
 it('saves a webhook once and keeps its editor open across subsequent edits', async () => {

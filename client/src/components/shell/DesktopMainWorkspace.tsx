@@ -1,3 +1,4 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageFrame, PageHeader, PageToolbar } from '@/components/ui/PageFrame';
 import { migrateSharedTab } from '@/utils/spotFishingMigration';
@@ -320,6 +321,11 @@ export function DesktopMainWorkspace() {
 
   // Instance tab rail overflow, quick-pick, inline rename, add-flow dropdown & recently closed popover
   const [splitContainerEl, setSplitContainerEl] = useState<HTMLDivElement | null>(null);
+  const flowBody = useTabEntry(activeInstance?.id);
+  const attachFlowBody = useCallback((element: HTMLDivElement | null) => {
+    flowBody.current = element;
+    setSplitContainerEl(element);
+  }, [flowBody]);
   const addFlowBtnRef = useRef<HTMLButtonElement>(null);
   const addFlowMenuRef = useRef<HTMLDivElement>(null);
   const quickPickBtnRef = useRef<HTMLButtonElement>(null);
@@ -1073,7 +1079,7 @@ export function DesktopMainWorkspace() {
       {activeInstance && (
         <>
           {/* Split Workspace: Resizable Queue column (default 320px, 260–440px) + Fluid Detail/AddTask Pane */}
-          <div ref={setSplitContainerEl} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
+          <div ref={attachFlowBody} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
         {hasQueue && (!isNarrowSplit || narrowPane === 'queue') && (
           <section
             id="task-queue-area"

@@ -1,0 +1,41 @@
+.tile-art-workspace {
+  display: grid;
+  grid-template-columns: minmax(min(18.5rem, 50%), 24%) minmax(0, 1fr);
+  gap: 1rem;
+  width: 100%;
+  padding: 0 var(--mp-page-gutter) 1.5rem;
+  max-width: 110rem;
+  margin-inline: auto;
+  flex-shrink: 0;
+  container-type: inline-size;
+}
+.tile-art-viewer { min-height: clamp(30rem, 66vh, 54rem); }
+.tile-art-source {
+  background-color: var(--color-bg-canvas);
+  background-image: conic-gradient(from 90deg, var(--color-bg-hover) 25%, transparent 0 50%, var(--color-bg-hover) 0 75%, transparent 0);
+  background-size: 20px 20px;
+}
+.tile-art-grid {
+  background: radial-gradient(circle, var(--color-border) 1px, transparent 1.2px) center / 16px 16px;
+}
+.tile-art-workspace input { user-select: text; }
+.tile-art-workspace aside .mp-seg-item { flex: 1 0 auto; }
+.tile-art-expanded .tile-art-workspace {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  max-width: none;
+  padding-bottom: 0.75rem;
+}
+.tile-art-expanded .tile-art-viewer { flex: 1; min-height: 18rem; }
+.tile-art-expanded .tile-art-workspace > :not(.tile-art-viewer) { display: none; }
+@container (width < 49rem) {
+  .tile-art-workspace > aside, .tile-art-viewer { grid-column: 1 / -1; }
+  .tile-art-workspace > aside { min-width: 0; }
+}
+@container (width < 24rem) {
+  .tile-art-tools { width: 100%; justify-content: space-between; column-gap: 0.25rem; }
+}
+@container (width < 18rem) {
+  .tile-art-workspace .mp-segmented { flex-wrap: wrap; }
+}

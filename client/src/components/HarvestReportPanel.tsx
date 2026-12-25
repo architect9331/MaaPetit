@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -108,7 +109,8 @@ export function HarvestReportPanel({
   const lang = uiLanguage(i18nInstance.language);
   const kt = (key: string, options?: Record<string, unknown>) => t(`stats.harvest.kinds.${kind}.${key}`, options);
   const fmt = (value: number) => value.toLocaleString(lang);
-  const todayKey = petitServerDayKey();
+  const server = useAppStore(state => state.gameServer);
+  const todayKey = petitServerDayKey(Date.now(), server);
   const meta = HARVEST_KIND_META[kind];
   const daysMap = useMemo(() => reconcileStaleRunningDays(ledger?.days), [ledger?.days]);
   const [speciesFilter, setSpeciesFilter] = useState<string>('all');
@@ -436,7 +438,7 @@ export function HarvestReportPanel({
                   {t('stats.harvest.report.latest', {
                     name: localizedCreatureName(activeDayDoc.last_catch.name, lang),
                     radiant: activeDayDoc.last_catch.radiant ? t('stats.harvest.report.radiantTag') : '',
-                    time: formatDateTime(activeDayDoc.last_catch.time),
+                    time: formatDateTime(activeDayDoc.last_catch.time, server),
                   })}
                 </span>
               )}
@@ -548,6 +550,7 @@ export function HarvestReportPanel({
 
           {/* 当日场次明细 */}
           <HarvestSessionList
+            server={server}
             kind={kind}
             meta={meta}
             sessions={sessions}

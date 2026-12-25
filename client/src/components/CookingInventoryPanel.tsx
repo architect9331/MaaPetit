@@ -11,7 +11,7 @@ import { cuisineScanAvailable, startInventoryScan, stopCuisineScan, useCuisineSc
 import { isPartial, stockLevels, unresolvedStacks, type StockLevels } from '@/utils/cuisineInventory';
 import { getMaterialById, type MaterialCategory, type MaterialQuality } from '@/utils/materialPrices';
 import { cookingItems } from '@/utils/handbookCooking';
-import { localizedItemName } from '@/utils/handbook';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 
 const CATEGORY_ORDER: (MaterialCategory | 'other')[] = [
@@ -43,8 +43,8 @@ function sum(values: number[]): number {
   return values.reduce((total, value) => total + value, 0);
 }
 
-function formatTime(value: string | null | undefined): string {
-  return value ? new Date(value).toLocaleString() : '-';
+function formatTime(value: string | null | undefined, language: string): string {
+  return value ? new Date(value).toLocaleString(language) : '-';
 }
 
 /** 库存卡片排序：品质从金到白（默认），或数量从多到少（各星级加起来） */
@@ -142,12 +142,13 @@ function LevelCount({ count, carried, unknown, carriedAt }: { count: number; car
 
 /** 没认出的格子：底色是格子的品质，漏检的位置没有品质 */
 function UnresolvedChip({ group }: { group: UnresolvedGroup }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { stack, cells } = group;
+  const name = stack.name ? cookingMaterialName(stack.material ?? '', stack.name, i18n.language) : '';
   const label =
     stack.rank === null
       ? t('cookingWorkbench.inventoryUnresolvedSlot')
-      : [stack.stars ? '★'.repeat(stack.stars) : '', stack.name ?? '', stack.count === null ? '×?' : `×${stack.count}`]
+      : [stack.stars ? '★'.repeat(stack.stars) : '', name, stack.count === null ? '×?' : `×${stack.count}`]
           .filter(Boolean)
           .join(' ');
   return (
@@ -181,7 +182,7 @@ export function CookingInventoryPanel({ inventory }: { inventory: CuisineInvento
       return {
         id,
         zhName,
-        name: localizedItemName(zhName, item?.enName, language),
+        name: cookingMaterialName(id, zhName, language),
         category: material?.category ?? 'other',
         quality: material?.quality ?? ((item?.quality ?? 0) as MaterialQuality),
         levels,
@@ -232,7 +233,7 @@ export function CookingInventoryPanel({ inventory }: { inventory: CuisineInvento
 
   const materialCount = Object.values(inventory.items).filter((counts) => counts.some((count) => count > 0)).length;
   const partial = isPartial(inventory);
-  const carriedAt = formatTime(inventory.carried_at);
+  const carriedAt = formatTime(inventory.carried_at, language);
   const unresolvedCount = unresolvedStacks(inventory).length;
 
   return (
@@ -244,7 +245,7 @@ export function CookingInventoryPanel({ inventory }: { inventory: CuisineInvento
         </h3>
         <span className="text-xs text-text-secondary">
           {t(inventory.source === 'scan' ? 'cookingWorkbench.inventorySourceScan' : 'cookingWorkbench.inventorySourceManual', {
-            time: formatTime(inventory.updated_at),
+            time: formatTime(inventory.updated_at, language),
           })}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">

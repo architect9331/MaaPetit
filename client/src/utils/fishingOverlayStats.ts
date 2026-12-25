@@ -1,3 +1,4 @@
+import { toServerDate, SERVER_UTC_HOURS, type GameServer } from '@/types/config';
 import type {
   FishingDayDoc,
   FishingHourlyBucket,
@@ -21,12 +22,6 @@ import { estimateFishingProfit, loadFishingProfitSettings } from './fishingProfi
 
 /** 估算系数：参考图鉴基础/最高售价的 0.8 折算实际平均售价 */
 export const ESTIMATED_PRICE_FACTOR = 0.8;
-/** 《星布谷地》服务器时钟偏移（UTC+8），与 petitServerDayKey / daily.clock 保持一致 */
-const PETIT_SERVER_OFFSET_MS = 8 * 60 * 60 * 1000;
-
-function toServerDate(ms: number): Date {
-  return new Date(ms + PETIT_SERVER_OFFSET_MS);
-}
 
 const FISH_PRICE_MAP = (() => {
   const map = new Map<string, number>();
@@ -299,11 +294,12 @@ function formatHourRange(hour: number): { short: string; full: string } {
 function splitSessionIntoHourlySegments(
   startMs: number,
   endMs: number,
+  server: GameServer = 'cn',
 ): { hour: number; wallMs: number }[] {
   const segments: { hour: number; wallMs: number }[] = [];
   let cursor = startMs;
   while (cursor < endMs && segments.length < 25) {
-    const dt = toServerDate(cursor);
+    const dt = toServerDate(cursor, server);
     const nextHourServerMs = Date.UTC(
       dt.getUTCFullYear(),
       dt.getUTCMonth(),
@@ -313,7 +309,7 @@ function splitSessionIntoHourlySegments(
       0,
       0,
     );
-    const segEnd = Math.min(endMs, nextHourServerMs - PETIT_SERVER_OFFSET_MS);
+    const segEnd = Math.min(endMs, nextHourServerMs - SERVER_UTC_HOURS[server] * 3_600_000);
     const wallMs = Math.max(0, segEnd - cursor);
     if (wallMs > 0) {
       segments.push({ hour: dt.getUTCHours(), wallMs });
@@ -326,7 +322,7 @@ function splitSessionIntoHourlySegments(
 /**
  * 兼容旧账本（无 session.hourly 字段）时，根据场次起止时间把渔获与活跃时长按比例分配到跨过的小时槽中。
  */
-function buildHourlyMapFromDay(dayDoc?: FishingDayDoc): Map<number, FishingHourlyBucket> {
+function buildHourlyMapFromDay(dayDoc?: FishingDayDoc, server?: GameServer): Map<number, FishingHourlyBucket> {
   const merged = new Map<number, FishingHourlyBucket>();
   const addBucket = (hour: number, catches: number, activeSecs: number) => {
     if (hour < 0 || hour > 23) return;
@@ -367,15 +363,15 @@ function buildHourlyMapFromDay(dayDoc?: FishingDayDoc): Map<number, FishingHourl
     if (catches <= 0 && activeSecs <= 0) continue;
 
     if (endMs <= startMs + 1000) {
-      addBucket(toServerDate(startMs).getUTCHours(), catches, activeSecs);
+      addBucket(toServerDate(startMs, server).getUTCHours(), catches, activeSecs);
       continue;
     }
 
-    const segments = splitSessionIntoHourlySegments(startMs, endMs);
+    const segments = splitSessionIntoHourlySegments(startMs, endMs, server);
 
     const totalWall = segments.reduce((sum, s) => sum + s.wallMs, 0);
     if (totalWall <= 0) {
-      addBucket(toServerDate(startMs).getUTCHours(), catches, activeSecs);
+      addBucket(toServerDate(startMs, server).getUTCHours(), catches, activeSecs);
       continue;
     }
 
@@ -398,7 +394,7 @@ function buildHourlyMapFromDay(dayDoc?: FishingDayDoc): Map<number, FishingHourl
 /**
  * 根据当日场次起止时间把跑鱼 + 超时失败数按活跃比例分配到各小时槽，供灵动岛折线图展示时段失败趋势。
  */
-function buildHourlyFailureMapFromDay(dayDoc?: FishingDayDoc): Map<number, number> {
+function buildHourlyFailureMapFromDay(dayDoc?: FishingDayDoc, server?: GameServer): Map<number, number> {
   const failuresByHour = new Map<number, number>();
   const addFailure = (hour: number, count: number) => {
     if (hour < 0 || hour > 23 || count <= 0) return;
@@ -436,14 +432,14 @@ function buildHourlyFailureMapFromDay(dayDoc?: FishingDayDoc): Map<number, numbe
     const endRaw = session.ended_at || session.updated_at || session.started_at;
     const endMs = Math.max(startMs, Date.parse(endRaw) || startMs);
     if (endMs <= startMs + 1000) {
-      addFailure(toServerDate(startMs).getUTCHours(), sessionFails);
+      addFailure(toServerDate(startMs, server).getUTCHours(), sessionFails);
       continue;
     }
 
-    const segments = splitSessionIntoHourlySegments(startMs, endMs);
+    const segments = splitSessionIntoHourlySegments(startMs, endMs, server);
     const totalWall = segments.reduce((sum, s) => sum + s.wallMs, 0);
     if (totalWall <= 0) {
-      addFailure(toServerDate(startMs).getUTCHours(), sessionFails);
+      addFailure(toServerDate(startMs, server).getUTCHours(), sessionFails);
       continue;
     }
     let remaining = sessionFails;
@@ -460,17 +456,17 @@ function buildHourlyFailureMapFromDay(dayDoc?: FishingDayDoc): Map<number, numbe
   return failuresByHour;
 }
 
-function formatClockTime(iso: string): string {
+function formatClockTime(iso: string, server?: GameServer): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) {
     const match = iso.match(/(\d{2}:\d{2}:\d{2})/);
     return match ? match[1] : '';
   }
-  const dt = toServerDate(ms);
+  const dt = toServerDate(ms, server);
   return `${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}:${String(dt.getUTCSeconds()).padStart(2, '0')}`;
 }
 
-function resolveLastCatch(dayDoc?: FishingDayDoc): OverlayLastCatchInfo | null {
+function resolveLastCatch(dayDoc?: FishingDayDoc, server?: GameServer): OverlayLastCatchInfo | null {
   let latest: FishingLastCatch | null = dayDoc?.last_catch ?? null;
   if (!latest) {
     for (const s of dayDoc?.sessions ?? []) {
@@ -482,7 +478,7 @@ function resolveLastCatch(dayDoc?: FishingDayDoc): OverlayLastCatchInfo | null {
   if (latest?.time) {
     const name = latest.name?.trim() || '未知鱼种';
     return {
-      timeLabel: formatClockTime(latest.time),
+      timeLabel: formatClockTime(latest.time, server),
       name,
       rarity: getFishRarity(name, latest.rarity),
       radiant: Boolean(latest.radiant),
@@ -507,7 +503,7 @@ function resolveLastCatch(dayDoc?: FishingDayDoc): OverlayLastCatchInfo | null {
   const fallbackName = fishEntries[0]?.[0] ?? '最新渔获';
   const stamp = latestSession.updated_at || latestSession.ended_at || latestSession.started_at;
   return {
-    timeLabel: formatClockTime(stamp),
+    timeLabel: formatClockTime(stamp, server),
     name: fallbackName,
     rarity: getFishRarity(fallbackName, latestSession.fish_rarity?.[fallbackName]),
     radiant: false,
@@ -560,12 +556,12 @@ function pickPrimaryMode(dayDoc?: FishingDayDoc): {
   return { mode: bestMode, catches: bestCatches, durationSecs: bestDuration };
 }
 
-// Day and session charts use the same game-day order (06:00, UTC+8).
+// Day and session charts use the same game-day order (06:00 server time).
 // Only a single-session view may use its last bucket as the current summary.
-function hourlySummary(day: FishingDayDoc | undefined, now: Date, scope: 'today' | 'session' | 'past') {
-  const currentHour = toServerDate(now.getTime()).getUTCHours();
-  const hours = buildHourlyMapFromDay(day);
-  const failures = buildHourlyFailureMapFromDay(day);
+function hourlySummary(day: FishingDayDoc | undefined, now: Date, scope: 'today' | 'session' | 'past', server?: GameServer) {
+  const currentHour = toServerDate(now.getTime(), server).getUTCHours();
+  const hours = buildHourlyMapFromDay(day, server);
+  const failures = buildHourlyFailureMapFromDay(day, server);
   let catches = 0;
   let seconds = 0;
   const hourlySlots: OverlayHourSlot[] = [...hours]
@@ -608,8 +604,9 @@ function hourlySummary(day: FishingDayDoc | undefined, now: Date, scope: 'today'
 export function buildFishingOverlayViewModel(
   response: FishingStatsResponse | null,
   now: Date = new Date(),
+  server?: GameServer,
 ): FishingOverlayViewModel {
-  const dayKey = petitServerDayKey(now.getTime());
+  const dayKey = petitServerDayKey(now.getTime(), server);
   const dayDoc = response?.stats?.days?.[dayKey];
   const summary = dayDoc?.summary;
   const sessions = dayDoc?.sessions ?? [];
@@ -673,7 +670,7 @@ export function buildFishingOverlayViewModel(
   const radiantCount = Math.max(0, summary?.radiant_catches ?? 0);
   const normalCount = Math.max(0, totalCatches - goldCount - purpleCount);
 
-  const { hourlySlots, prevHour, curHour } = hourlySummary(dayDoc, now, 'today');
+  const { hourlySlots, prevHour, curHour } = hourlySummary(dayDoc, now, 'today', server);
 
   return {
     dayKey,
@@ -706,7 +703,7 @@ export function buildFishingOverlayViewModel(
     },
     speciesCount: species.length,
     species,
-    lastCatch: resolveLastCatch(dayDoc),
+    lastCatch: resolveLastCatch(dayDoc, server),
   };
 }
 
@@ -733,10 +730,10 @@ function normalizeSessionVersion(raw?: string | null): string | null {
   return cleaned || null;
 }
 
-function formatSessionStartedLabel(startedAt: string, sessionDayKey: string, todayKey: string): string {
+function formatSessionStartedLabel(startedAt: string, sessionDayKey: string, todayKey: string, server?: GameServer): string {
   const ms = Date.parse(startedAt);
   if (Number.isFinite(ms)) {
-    const dt = toServerDate(ms);
+    const dt = toServerDate(ms, server);
     const hh = String(dt.getUTCHours()).padStart(2, '0');
     const min = String(dt.getUTCMinutes()).padStart(2, '0');
     if (sessionDayKey === todayKey) {
@@ -889,12 +886,13 @@ export function buildFishingOverlayViewModelForScope(
   scope: FishingOverlayDataScope,
   now: Date = new Date(),
   runId?: string | null,
+  server?: GameServer,
 ): FishingOverlayViewModel {
-  const todayKey = petitServerDayKey(now.getTime());
+  const todayKey = petitServerDayKey(now.getTime(), server);
   const picked = pickLatestSessionForOverlay(response, todayKey, runId);
 
   if (scope === 'today') {
-    const todayVm = buildFishingOverlayViewModel(response, now);
+    const todayVm = buildFishingOverlayViewModel(response, now, server);
     Object.assign(todayVm, islandProfit(response?.stats.days[todayKey], todayVm.species));
     todayVm.avgRevenuePerFish = todayVm.totalCatches > 0
       ? Math.round(todayVm.estimatedRevenue / todayVm.totalCatches * 10) / 10 : 0;
@@ -915,7 +913,7 @@ export function buildFishingOverlayViewModelForScope(
         modeLabel: i18n.t(MODE_SHORT_KEYS[mode]),
         status: picked.session.status,
         isRunning: picked.session.status === 'running',
-        startedAtLabel: formatSessionStartedLabel(picked.session.started_at, picked.dayKey, todayKey),
+        startedAtLabel: formatSessionStartedLabel(picked.session.started_at, picked.dayKey, todayKey, server),
         durationSecs: dur,
         durationLabel: formatCompactDuration(dur),
         appVersion: normalizeSessionVersion(picked.session.app_version),
@@ -926,7 +924,7 @@ export function buildFishingOverlayViewModelForScope(
   }
 
   if (!picked) {
-    const empty = buildFishingOverlayViewModel(null, now);
+    const empty = buildFishingOverlayViewModel(null, now, server);
     return {
       ...empty,
       dayKey: todayKey,
@@ -994,10 +992,10 @@ export function buildFishingOverlayViewModelForScope(
   };
 
   const { hourlySlots, prevHour, curHour } = hourlySummary(
-    syntheticSessionDay, now, dayKey === todayKey ? 'session' : 'past',
+    syntheticSessionDay, now, dayKey === todayKey ? 'session' : 'past', server,
   );
 
-  const startedAtLabel = formatSessionStartedLabel(session.started_at, dayKey, todayKey);
+  const startedAtLabel = formatSessionStartedLabel(session.started_at, dayKey, todayKey, server);
   const durationLabel = formatCompactDuration(durationSecs);
   const appVersion = normalizeSessionVersion(session.app_version);
 
@@ -1032,7 +1030,7 @@ export function buildFishingOverlayViewModelForScope(
     },
     speciesCount: species.length,
     species,
-    lastCatch: resolveLastCatch(syntheticSessionDay),
+    lastCatch: resolveLastCatch(syntheticSessionDay, server),
     dataScope: 'session',
     activeSession: {
       sessionId: session.session_id,

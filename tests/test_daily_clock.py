@@ -20,6 +20,18 @@ from maapetit.agent.daily.clock import (
 
 
 class TestDailyClock(unittest.TestCase):
+    def test_saved_game_server_controls_daily_and_weekly_reset(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", MAAPETIT_DATA_DIR=root):
+            config = Path(root) / "config" / "mxu-MaaPetit.json"
+            config.parent.mkdir()
+            config.write_text('{"settings":{"gameServer":"us","aggregatorSource":"gameta_eu"}}')
+            before = datetime.fromisoformat("2026-12-07T10:59:59Z")
+            after = before + timedelta(seconds=1)
+            self.assertEqual(server_day_key(before), "2026-12-06")
+            self.assertEqual(server_week_key(before), "2026-W49")
+            self.assertEqual(next_daily_reset(before), after)
+            self.assertEqual(server_week_key(after), "2026-W50")
+
     def test_day_key_uses_server_reset_from_any_input_timezone(self):
         before = datetime.fromisoformat("2026-12-07T05:59:00+08:00")
         after = before + timedelta(minutes=1)

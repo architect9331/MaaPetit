@@ -1,4 +1,5 @@
 mod commands;
+mod item_icon;
 mod island_trace;
 mod debug_export;
 #[cfg(windows)]
@@ -10,6 +11,8 @@ mod linux_window;
 #[cfg(windows)]
 mod resize;
 mod tray;
+#[cfg(windows)]
+mod webview_profile;
 
 use maapetit_config::AppConfigState;
 use maapetit_core as runtime;
@@ -138,9 +141,17 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
+            maapetit_maa::CoreEvent::FertilizerTimerChanged => (
+                "fertilizer-timer-changed",
+                self.0.emit("fertilizer-timer-changed", ()),
+            ),
             maapetit_maa::CoreEvent::CuisineRecordChanged => (
                 "cuisine-record-changed",
                 self.0.emit("cuisine-record-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::WishlistChanged => (
+                "wishlist-changed",
+                self.0.emit("wishlist-changed", ()),
             ),
             maapetit_maa::CoreEvent::IntegrityChanged => (
                 "integrity-changed",
@@ -205,6 +216,13 @@ fn session_marker_json() -> Option<String> {
     ))
 }
 
+fn shutdown_desktop(app: &tauri::AppHandle) {
+    // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
+    commands::overlay::diagnostics(app, false);
+    commands::system::cleanup_before_exit(app);
+    maapetit_maa::island_trace::shutdown();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 在初始化日志、清理 WebView2 缓存及构建 Tauri 前正式抢占同目录单实例锁，
@@ -220,6 +238,22 @@ pub fn run() {
         Err(_) => None,
     };
 
+    #[cfg(windows)]
+    let webview_data_dir = match maapetit_storage::get_app_data_dir()
+        .and_then(|dir| webview_profile::select(&dir))
+    {
+        Ok(dir) => {
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &dir);
+            runtime::set_webview_data_dir(dir.clone());
+            dir
+        }
+        Err(error) => {
+            drop(instance_guard);
+            webview_profile::report_startup_error(&error);
+            std::process::exit(1);
+        }
+    };
+
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
     let logs_dir = maapetit_storage::get_logs_dir();
 
@@ -228,6 +262,7 @@ pub fn run() {
 
     // 自动迁移旧版注册表自启动到任务计划程序
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("mp-icon", item_icon::serve)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -509,8 +544,6 @@ pub fn run() {
                 });
             }
 
-            // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建
-            // %LOCALAPPDATA%\org.maapetit.desktop 而受外部目录权限或系统隔离策略影响。
             if let Some(main_cfg) = app
                 .config()
                 .app
@@ -536,12 +569,12 @@ pub fn run() {
 
                 #[cfg(target_os = "windows")]
                 {
-                    if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
-                        builder =
-                            builder.data_directory(data_dir.join("cache").join("webview_data"));
-                    }
+                    log::info!("WebView2 data directory: {}", webview_data_dir.display());
                     // Windows 下移除系统标题栏（使用自定义标题栏）
-                    builder = builder.decorations(false).transparent(resize::supports_mica());
+                    builder = builder
+                        .data_directory(webview_data_dir.clone())
+                        .decorations(false)
+                        .transparent(resize::supports_mica());
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -572,7 +605,21 @@ pub fn run() {
                     window.show()?;
                 }
                 #[cfg(windows)]
-                resize::paint_exposed_area(&builder.build()?)?;
+                {
+                    if let Err(error) = builder
+                        .build()
+                        .and_then(|window| resize::paint_exposed_area(&window))
+                    {
+                        webview_profile::report_startup_error(&format!(
+                            "{}: {error}",
+                            webview_data_dir.display()
+                        ));
+                        // Tauri 的 Windows 事件循环可能丢失请求的退出码。
+                        shutdown_desktop(app.handle());
+                        app.handle().cleanup_before_exit();
+                        std::process::exit(1);
+                    }
+                }
                 #[cfg(not(any(target_os = "linux", windows)))]
                 builder.build()?;
             }
@@ -625,11 +672,8 @@ pub fn run() {
         .build(tauri::tauri_build_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
-            // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
             if matches!(event, tauri::RunEvent::Exit) {
-                commands::overlay::diagnostics(app_handle, false);
-                commands::system::cleanup_before_exit(app_handle);
-                maapetit_maa::island_trace::shutdown();
+                shutdown_desktop(app_handle);
             }
         });
 }

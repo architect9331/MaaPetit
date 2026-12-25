@@ -25,9 +25,10 @@ from maapetit.agent.glenn_food import (
 )
 from maapetit.agent.glenn_food_view import ShopView
 from maapetit.agent.glenn_sell_vision import is_glenn_sell_screen
+from maapetit.agent.img_types import Frame
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts
+from maapetit.agent.stats_accounts import UID_OCR_MIN_SCORE, extract_uid_from_texts, uncovered_frame
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
@@ -74,16 +75,22 @@ def report(params: dict[str, Any], **details: object) -> None:
     write_json(path, {"request": params.get("request"), **details})
 
 
+def _strip_uid(rt: ShopView, frame: Frame) -> str | None:
+    hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
+    return extract_uid_from_texts(
+        h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
+    )
+
+
 def shop_uid(rt: ShopView) -> str:
     # The larger HUD ROI also catches the sort selector here. Read only the
     # labelled bottom strip, without repairing partial digits from local accounts.
     previous = None
     for _ in range(3):
         frame = rt.capture()
-        hits = rt.ocr(frame=frame, roi=(1120, frame.shape[0] - 25, 160, 25))
-        uid = extract_uid_from_texts(
-            h.text for h in sorted(hits, key=lambda h: h.box[0]) if h.score >= UID_OCR_MIN_SCORE
-        )
+        uid = _strip_uid(rt, frame)
+        if uid is None and (uncovered := uncovered_frame(rt.runtime)) is not None:
+            uid = _strip_uid(rt, rt.arrange(uncovered))
         if uid and uid == previous:
             return uid
         previous = uid

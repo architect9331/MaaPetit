@@ -55,7 +55,12 @@ const bridge = vi.hoisted(() => ({
   finishNotificationDispatch: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge, subscribe: () => () => {} } }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: Object.assign(
+    (select: (state: { configPersistenceReady: boolean }) => unknown) => select({ configPersistenceReady: true }),
+    { getState: () => bridge, subscribe: () => () => {} },
+  ),
+}));
 
 describe('subscription receipts', () => {
   async function start() {
@@ -204,7 +209,7 @@ describe('aggregator item subscription notifier', () => {
   it('fetches gameta_asia sellers, matches localized names, and preserves international star codes', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(Date.parse('2026-12-14T09:00:00+08:00'));
-    (bridge as Record<string, unknown>).aggregatorSource = 'gameta_asia';
+    (bridge as Record<string, unknown>).gameServer = 'asia';
     const subscription = { id: 'gameta-due', itemName: '行人信号灯', remindAt: Date.now() - 1 };
     let saved = JSON.stringify([subscription]);
     vi.stubGlobal('localStorage', {
@@ -246,7 +251,7 @@ describe('aggregator item subscription notifier', () => {
       expect(body).toContain('ASIA-XCRREENR');
       expect(body).not.toContain('ASIAXCRR');
     } finally {
-      delete (bridge as Record<string, unknown>).aggregatorSource;
+      delete (bridge as Record<string, unknown>).gameServer;
     }
   });
 });

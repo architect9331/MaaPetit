@@ -1,4 +1,5 @@
 //! Read-only projection. No account identifiers or ledger documents in the output.
+use maapetit_game_time::{game_day, server_hours};
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde_json::{json, Value};
 mod analysis;
@@ -45,11 +46,11 @@ fn rate(c: f64, d: f64) -> f64 {
         0.
     }
 }
-fn stamp(row: &Value, day: &str) -> (i64, String) {
+fn stamp(row: &Value, day: &str, offset: i64) -> (i64, String) {
     if let Ok(t) = DateTime::parse_from_rfc3339(s(row, "started_at")) {
         (
             t.timestamp_millis(),
-            (t.with_timezone(&Utc) + Duration::hours(8))
+            (t.with_timezone(&Utc) + Duration::hours(offset))
                 .format("%m-%d %H:%M")
                 .to_string(),
         )
@@ -64,9 +65,6 @@ fn version(row: &Value) -> String {
     } else {
         format!("v{raw}")
     }
-}
-pub fn game_day(now: DateTime<Utc>) -> String {
-    (now + Duration::hours(2)).format("%Y-%m-%d").to_string()
 }
 pub fn owned<'a>(doc: &'a Value, run: &str) -> Option<&'a Value> {
     let rows = doc["sessions"].as_array()?;
@@ -99,11 +97,11 @@ fn pick<'a>(days: &'a Value, day: &str, run: Option<&str>) -> Option<(&'a str, &
         .filter(|(_, r)| n(r, "casts") > 0. || n(r, "catches") > 0.)
         .max_by_key(|(k, r)| (r["status"] == "running", *k == day, s(r, "started_at")))
 }
-fn hourly(doc: &Value, today: bool) -> Vec<[f64; 5]> {
-    hourly_with(doc, today, false)
+fn hourly(doc: &Value, today: bool, offset: i64) -> Vec<[f64; 5]> {
+    hourly_with(doc, today, false, offset)
 }
 
-fn hourly_with(doc: &Value, today: bool, beachcombing: bool) -> Vec<[f64; 5]> {
+fn hourly_with(doc: &Value, today: bool, beachcombing: bool, offset: i64) -> Vec<[f64; 5]> {
     let mut bins = [[0.; 3]; 24];
     let buckets = |v: &Value| {
         v["hourly"]
@@ -133,7 +131,7 @@ fn hourly_with(doc: &Value, today: bool, beachcombing: bool) -> Vec<[f64; 5]> {
             let Ok(start) = DateTime::parse_from_rfc3339(s(row, "started_at")) else {
                 continue;
             };
-            let mut at = start.timestamp() + 28800;
+            let mut at = start.timestamp() + offset * 3600;
             if left == 0. && hits > 0. {
                 hours.push((at.rem_euclid(86400) as usize / 3600, hits, 0.));
             }
@@ -220,7 +218,9 @@ pub fn project(
     let w = &c["words"];
     let l = |k: &str| s(w, k);
     let today = sel.today;
-    let day = game_day(now);
+    let server = c["gameServer"].as_str();
+    let offset = server_hours(server);
+    let day = game_day(now, server);
     let days = &response["stats"]["days"];
     let days = if run.is_some() && pick(days, &day, run).is_none() {
         &Value::Null
@@ -239,8 +239,8 @@ pub fn project(
     if rows.is_empty() {
         rows.push(l(if today { "emptyToday" } else { "emptySession" }).into())
     }
-    let hourly = hourly(doc, today);
-    let hour = (now.hour() + 8) % 24;
+    let hourly = hourly(doc, today, offset);
+    let hour = (now + Duration::hours(offset)).hour();
     let at = |h: u32| hourly.iter().find(|v| v[0] == h as f64).map(|v| v[1]);
     let seconds = n(row, "duration_secs").round() as u64;
     let primary = if today {
@@ -301,7 +301,7 @@ pub fn project(
     } else if row.is_null() {
         "本次自动化待开始".into()
     } else {
-        let stamp = stamp(row, dk).1;
+        let stamp = stamp(row, dk, offset).1;
         let time = if dk == day {
             stamp.split_whitespace().last().unwrap_or("--:--")
         } else {
@@ -344,7 +344,7 @@ pub fn project(
                 "{{time}}",
                 &DateTime::parse_from_rfc3339(s(last, "time"))
                     .map(|v| {
-                        (v.to_utc() + Duration::hours(8))
+                        (v.to_utc() + Duration::hours(offset))
                             .format("%H:%M")
                             .to_string()
                     })
@@ -358,7 +358,7 @@ pub fn project(
         )
     };
     let last_time = DateTime::parse_from_rfc3339(s(last, "time"))
-        .map(|v| (v.to_utc() + Duration::hours(8)).format("%H:%M").to_string())
+        .map(|v| (v.to_utc() + Duration::hours(offset)).format("%H:%M").to_string())
         .unwrap_or_default();
     let last_rarity = last["rarity"]
         .as_str()
@@ -393,6 +393,7 @@ pub fn project(
         "latest_badge": word_or("latest", "最新"),
         "latest_time": last_time,
         "latest_name": name,
+        "latest_icon_key": prices::canonical_key(c, raw),
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
         "summary": summary_text,
@@ -403,6 +404,8 @@ pub fn project(
             word_or("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
+        "gold_total": sp.gold_total,
+        "purple_total": sp.purple_total,
         "filter": 0,
         "items": sp.entries,
     });
@@ -414,7 +417,7 @@ pub fn project(
  "tabs":[{"title":l(if today{"speciesToday"}else{"speciesSession"}),"rows":rows}],
  "speciesPanel": species_panel,
  "catchNotice":{"owner":format!("{}:{}",today,s(row,"started_at")),"count":hits,"label":if rare{name}else{""},"rarity":last["rarity"].as_str().or(item["rarity"].as_str()).unwrap_or("normal"),"radiant":last["radiant"]==true},
- "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
+ "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"countUnit":word_or("countUnit", "条"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
 }
 
 fn pick_shore<'a>(days: &'a Value, day: &str, run: Option<&str>) -> Option<(&'a str, &'a Value)> {
@@ -463,7 +466,9 @@ pub fn project_beachcombing(
         }
     };
     let today = sel.today;
-    let day = game_day(now);
+    let server = c["gameServer"].as_str();
+    let offset = server_hours(server);
+    let day = game_day(now, server);
     let days = &response["stats"]["kinds"]["shore"]["days"];
     let days = if run.is_some() && pick_shore(days, &day, run).is_none() {
         &Value::Null
@@ -497,8 +502,8 @@ pub fn project_beachcombing(
             .into(),
         )
     }
-    let hourly = hourly_with(doc, today, true);
-    let hour = (now.hour() + 8) % 24;
+    let hourly = hourly_with(doc, today, true, offset);
+    let hour = (now + Duration::hours(offset)).hour();
     let at = |h: u32| hourly.iter().find(|v| v[0] == h as f64).map(|v| v[1]);
     let seconds = n(row, "duration_secs").round() as u64;
     let primary = if today {
@@ -554,7 +559,7 @@ pub fn project_beachcombing(
     } else if row.is_null() {
         or_word("beachPendingStart", "本次赶海待开始").into()
     } else {
-        let stamp = stamp(row, dk).1;
+        let stamp = stamp(row, dk, offset).1;
         let time = if dk == day {
             stamp.split_whitespace().last().unwrap_or("--:--")
         } else {
@@ -614,7 +619,7 @@ pub fn project_beachcombing(
                     "{{time}}",
                     &DateTime::parse_from_rfc3339(s(last, "time"))
                         .map(|v| {
-                            (v.to_utc() + Duration::hours(8))
+                            (v.to_utc() + Duration::hours(offset))
                                 .format("%H:%M")
                                 .to_string()
                         })
@@ -631,7 +636,7 @@ pub fn project_beachcombing(
         0.35
     };
     let last_time = DateTime::parse_from_rfc3339(s(last, "time"))
-        .map(|v| (v.to_utc() + Duration::hours(8)).format("%H:%M").to_string())
+        .map(|v| (v.to_utc() + Duration::hours(offset)).format("%H:%M").to_string())
         .unwrap_or_default();
     let last_rarity = last["rarity"]
         .as_str()
@@ -683,6 +688,7 @@ pub fn project_beachcombing(
         "latest_badge": or_word("latest", "最新"),
         "latest_time": last_time,
         "latest_name": name,
+        "latest_icon_key": prices::canonical_key(c, raw),
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
         "summary": summary_text,
@@ -693,6 +699,8 @@ pub fn project_beachcombing(
             or_word("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
+        "gold_total": sp.gold_total,
+        "purple_total": sp.purple_total,
         "filter": 0,
         "items": sp.entries,
     });
@@ -742,6 +750,7 @@ pub fn project_beachcombing(
         "trendTitle": or_word("trendTitle", "每小时走势"),
         "trendEmpty": or_word("beachTrendEmpty", "开始自动赶海后，会画出每小时效率与收获曲线。"),
         "perHour": per_hour,
+        "countUnit": unit,
         "trend": trend,
         "trendLabels": [
             or_word("seriesActual", "实际效率"),

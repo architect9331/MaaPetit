@@ -30,6 +30,7 @@ from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.zh_text import normalize_zh_ocr, normalize_zh_recipe_name, to_simplified
 
 from .cooking_inventory import DetectionFailed, StaleBudget
+from .item_pictures import album_crop
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,7 @@ class AlbumItem:
 
     name: Frame
     collected: bool
+    icon: Frame | None = None  # the item above the name, of a collected item in a plain list
 
 
 # ── pictures ────────────────────────────────────────────────────────────
@@ -360,8 +362,11 @@ def plain_items(image: Frame) -> list[AlbumItem]:
             lines = np.arange(y - 14, min(limit, y + 15))
             weight = counts[lines][:, shown].sum(axis=1)
             y = round(float((lines * weight).sum() / weight.sum()))
-        items += [AlbumItem(image[max(0, y - 17):y + 18, x - 90:x + 90].copy(), not is_unknown(image, x, y))
-                  for x, there in zip(columns, shown) if there]
+        for x, there in zip(columns, shown):
+            if there:
+                collected = not is_unknown(image, x, y)
+                items.append(AlbumItem(image[max(0, y - 17):y + 18, x - 90:x + 90].copy(), collected,
+                                       album_crop(image, x, y) if collected else None))
         expected, slack = (y if shown.any() else expected) + ROW_PITCH, ROW_SLACK
     return items
 

@@ -112,7 +112,7 @@ export function SubscriptionLinks() {
             <span className="mp-set-row-label">{title}</span>
             <button type="button" className="mp-btn mp-btn-sm" disabled={!shell}
               aria-label={t('notification.manage') + ' · ' + title}
-              onClick={() => shell?.navigateRootPage('aggregator', panel)}>
+              onClick={() => shell?.navigateRootPage('aggregator', panel === 'subscriptions' ? 'shoppingList' : panel)}>
               {t('notification.manage')}
             </button>
           </div>

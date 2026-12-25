@@ -147,11 +147,11 @@ from maapetit.agent.fishing_vision import (
     detect_incoming_call_popup,
     filter_catch_ocr_hits,
     finish_catch_dialogue,
-    has_fishing_blocking_popup_cue,
     is_map_overlay_frame,
     score_catch_toast_frame,
     wait_for_catch_dialogue_settle,
 )
+from maapetit.agent.ui_overlays import blocking_popup_cue, confirm_blocking_popup
 from maapetit.agent.stamina.vision import FoodVision
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of, scale_bottom_anchored_roi
@@ -658,6 +658,8 @@ class _BeachRun:
         self.chase_wall_s = 0.0
         self.next_trace = 0.0
         self.next_lobster_rejection_log = 0.0
+        self._last_popup_cue: str | None = None
+        self._next_popup_ocr_at: float = 0.0
         self.tongs = TongsVision()
         self.tongs_equip = TongsEquipVision()
         def horizontal_scale() -> float:
@@ -992,7 +994,26 @@ class _BeachRun:
             if not self._pending_clamps and self._showcase is None:
                 self._handle_catch_dialogue(frame, hit)
             return True
-        return detect_incoming_call_popup(frame) is not None or has_fishing_blocking_popup_cue(frame)
+        if detect_incoming_call_popup(frame) is not None:
+            return True
+        cue = blocking_popup_cue(frame)
+        if cue is None:
+            self._last_popup_cue = None
+            return False
+
+        # The visual cue is only a zero-OCR gate.  Character cosmetics can
+        # produce the same gold-star component as the friendship-complete
+        # modal, especially during the first-catch showcase.  Confirm with
+        # read-only OCR (no clicks/Esc/waits) and throttle repeated checks
+        # for the same false-positive cue so chase/patrol loops stay fast.
+        now = task_time.monotonic()
+        if cue == self._last_popup_cue and now < self._next_popup_ocr_at:
+            return False
+        if confirm_blocking_popup(self.rt, frame, cue=cue):
+            return True
+        self._last_popup_cue = cue
+        self._next_popup_ocr_at = now + 1.5
+        return False
 
     def _idle(self, frame: Frame) -> bool:
         self._guard()

@@ -308,6 +308,18 @@ describe('fishing overlay sync queue and config ordering', () => {
     expect(errors).toHaveLength(1);
   });
 
+  it('normalizes malformed server values at the IPC boundary and preserves omitted fields', () => {
+    const state = { configSeq: 2, gameServer: 'us' };
+    for (const gameServer of ['', 'unknown', 'constructor', null]) {
+      const patch = { configSeq: 3, gameServer };
+      expect(applyIncomingOverlayConfig<{ configSeq: number; gameServer: unknown }>(
+        state, 2, patch,
+      ).nextConfig.gameServer).toBe('cn');
+    }
+    expect(applyIncomingOverlayConfig(state, 2, { configSeq: 3 }).nextConfig.gameServer).toBe('us');
+    expect(applyIncomingOverlayConfig(state, 2, { configSeq: 1, gameServer: '' }).nextConfig).toBe(state);
+  });
+
   it('subscribes before fetching snapshot and prevents stale snapshots from overwriting newer events', async () => {
     const order: string[] = [];
     let emitEvent!: (cfg: { visible: boolean; configSeq: number }) => void;

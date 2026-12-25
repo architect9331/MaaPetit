@@ -36,6 +36,7 @@ from maapetit.agent.navigation.inner_bank_fishing import paired_bank_scan, posit
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.time_budget import timed
+from maapetit.agent.passive_poll import poll_passive_frame
 from .settings import (
     SHORE_APPROACH_CLOSE_FISH_PX,
     SHORE_RETURN_DONE_LINE_DIST_PX,
@@ -311,6 +312,9 @@ def _run_confirmed_school_session(
             if cancel_switches < 1 and stop_ctrl.check(counters.catches) is None and stop_ctrl.timed_stop() is None:
                 alt_cap = runtime.capture()
                 if alt_cap is not None:
+                    # Aim was cancelled and LMB is released; check the top-right corner
+                    # before starting the next confirmation frame.
+                    poll_passive_frame(runtime, alt_cap)
                     alt_seg = segment_frame(alt_cap)
                     alt_water = (
                         alt_seg.water_mask
@@ -383,6 +387,7 @@ def _run_confirmed_school_session(
         after_cap = runtime.capture()
         if after_cap is None:
             break
+        poll_passive_frame(runtime, after_cap)
         chain_frame_at = action.task_time.monotonic()
         after_seg = segment_frame(after_cap)
         after_water = after_seg.water_mask if (after_seg is not None and after_seg.water_px >= 2000) else None

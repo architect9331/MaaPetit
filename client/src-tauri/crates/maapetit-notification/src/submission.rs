@@ -133,6 +133,8 @@ impl DeliveryProgress {
                 | DeliveryCode::WebhookHttpError
                 | DeliveryCode::TelegramRejected
                 | DeliveryCode::TelegramRateLimited
+                | DeliveryCode::BarkRejected
+                | DeliveryCode::BarkRateLimited
                 | DeliveryCode::ServerChanMaxRejected
                 | DeliveryCode::ServerChanMaxRateLimited
                 | DeliveryCode::WeixinRevoked
@@ -180,6 +182,8 @@ impl DeliveryProgress {
                     Some((
                         DeliveryCode::WeixinUnconfirmed
                         | DeliveryCode::TelegramUnconfirmed
+                        | DeliveryCode::BarkUnavailable
+                        | DeliveryCode::BarkUnconfirmed
                         | DeliveryCode::ServerChanMaxUnavailable
                         | DeliveryCode::ServerChanMaxUnconfirmed,
                         detail,
@@ -197,6 +201,8 @@ impl DeliveryProgress {
                     DeliveryCode::QqRejected
                     | DeliveryCode::TelegramRejected
                     | DeliveryCode::TelegramRateLimited
+                    | DeliveryCode::BarkRejected
+                    | DeliveryCode::BarkRateLimited
                     | DeliveryCode::ServerChanMaxRejected
                     | DeliveryCode::ServerChanMaxRateLimited,
                     detail,

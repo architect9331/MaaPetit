@@ -374,6 +374,38 @@ mod tests {
                 assert!(pin.prepare("telegram-invalid", None, &json!({}), Replace(config)).is_err());
             }
         }
+        for key in ["deviceKey", "group", "level"] {
+            for invalid in [Value::Null, json!(12345), json!({"id":"private"})] {
+                let mut channel = json!({"id":"bk", "type":"bark"});
+                channel[key] = invalid;
+                assert!(notification("bark-invalid", &channel).is_err());
+                let config = json!({"settings":{"externalNotification":{"configs":[channel]}}});
+                assert!(pin.prepare("bark-invalid", None, &json!({}), Replace(config)).is_err());
+            }
+        }
+        let bad_level = json!({"id":"bk", "type":"bark", "deviceKey":"SyntheticBarkDeviceKey22", "level":"urgent"});
+        assert!(notification("bark-invalid", &bad_level).is_err());
+    }
+
+    #[test]
+    fn bark_device_key_is_sealed_and_only_decrypted_for_delivery() {
+        let pin = ProjectKey::default();
+        let key = "SyntheticBarkDeviceKey22";
+        let config = json!({"settings":{"externalNotification":{"delivery":{"enable":true},"configs":[{
+            "id":"bk","type":"bark","enabled":true,"deviceKey":key,"group":"MaaPetit","level":"timeSensitive"
+        }]}}});
+        let saved = pin
+            .prepare("bark-secret-isolated", None, &json!({}), Replace(config))
+            .unwrap();
+        let stored = &saved.config["settings"]["externalNotification"]["configs"][0];
+        let sealed = stored["deviceKey"].as_str().unwrap();
+        assert!(sealed.starts_with(PREFIX));
+        assert!(!sealed.contains(key));
+        assert_eq!(
+            notification("bark-secret-isolated", stored).unwrap()["deviceKey"],
+            key
+        );
+        assert!(notification("another-project", stored).is_err());
     }
 
     #[test]

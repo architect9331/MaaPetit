@@ -3,6 +3,7 @@ const activeEntries = new WeakMap<HTMLElement, Animation>();
 export function playInterfaceEntry(
   element: HTMLElement | null,
   enabled: boolean,
+  offsetY = 4,
 ): Animation | null {
   if (!element) return null;
 
@@ -12,14 +13,14 @@ export function playInterfaceEntry(
   if (
     !enabled ||
     typeof window === 'undefined' ||
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
     typeof element.animate !== 'function'
   ) {
     return null;
   }
 
   const animation = element.animate([
-    { opacity: 0.96, transform: 'translate3d(0, 4px, 0)' },
+    { opacity: 0.96, transform: `translate3d(0, ${offsetY}px, 0)` },
     { opacity: 1, transform: 'translate3d(0, 0, 0)' },
   ], {
     duration: 200,

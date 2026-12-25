@@ -2,12 +2,30 @@ import { webhookIssue, type WebhookFields } from './webhook';
 
 type ChannelFields =
   | { type: 'telegram'; botToken: string; chatId: string; messageThreadId: string }
+  | { type: 'bark'; deviceKey: string; group: string; level: string }
   | { type: 'qqBot'; appId: string; appSecret: string; userOpenid: string }
   | { type: 'serverChanMax'; sendKey: string }
   | (WebhookFields & { type: 'customWebhook' });
 
+const BARK_LEVELS = new Set(['', 'active', 'timeSensitive', 'passive', 'critical']);
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
 // Local editor feedback only. The host decides automatic eligibility.
 export function inspectChannel(config: ChannelFields) {
+  if (config.type === 'bark') {
+    const key = config.deviceKey.trim();
+    const group = config.group.trim();
+    const level = config.level;
+    if (group && (/[\x00-\x1f\x7f]/.test(group) || Array.from(group).length > 64 || utf8Bytes(group) > 192)) {
+      return { issue: 'badBarkGroup' } as const;
+    }
+    if (!BARK_LEVELS.has(level)) return { issue: 'badBarkLevel' } as const;
+    if (!key) return { issue: 'missing' } as const;
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(key) || key.toLowerCase() === 'push') {
+      return { issue: 'badBarkDeviceKey' } as const;
+    }
+    return { summary: undefined };
+  }
   if (config.type === 'telegram') {
     const token = config.botToken.trim();
     const chat = config.chatId.trim();

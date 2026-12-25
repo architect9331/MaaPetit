@@ -1,4 +1,3 @@
-import type { TFunction } from 'i18next';
 import enMarketNames from '@/data/aggregator/locales/en.json';
 import jaMarketNames from '@/data/aggregator/locales/ja.json';
 import koMarketNames from '@/data/aggregator/locales/ko.json';
@@ -11,7 +10,6 @@ import {
   resolveHandbookPackLocale,
   type HandbookPackLocale,
 } from '@/utils/handbook';
-import type { ShopFilterGroupKey } from './aggregatorShopFilters';
 
 /**
  * Display-only localisation for community market data across all 6 supported UI languages.
@@ -41,92 +39,6 @@ const ALIASES_BY_LOCALE: Readonly<Record<HandbookPackLocale, Readonly<Record<str
   ja: localeAliases('ja'),
   ko: localeAliases('ko'),
   vi: localeAliases('vi'),
-};
-
-const CATALOG_CATEGORY_KEYS: Record<string, string> = {
-  家具: 'furniture',
-  服饰: 'clothing',
-  杂货: 'sundries',
-  种子: 'seeds',
-  材料: 'materials',
-  菜品: 'dishes',
-  食物: 'food',
-  图纸: 'blueprints',
-  围栏: 'fences',
-};
-
-const CATALOG_QUALITY_KEYS: Record<string, string> = {
-  白色: 'white',
-  绿色: 'green',
-  蓝色: 'blue',
-  紫色: 'purple',
-  金色: 'gold',
-  橙色: 'orange',
-  红色: 'red',
-};
-
-const CATALOG_SUBCATEGORY_KEYS: Record<string, string> = {
-  起居: 'living',
-  基础家具: 'basicFurniture',
-  功能家具: 'functional',
-  硬装: 'interior',
-  户外布设: 'outdoor',
-  装饰物: 'decor',
-  绿植: 'plants',
-  其他: 'other',
-  上装: 'tops',
-  下装: 'bottoms',
-  连体装: 'onePiece',
-  鞋子: 'shoes',
-  袜子: 'socks',
-  饰品: 'accessories',
-  头部饰品: 'headAccessories',
-};
-
-const CATALOG_COLOR_KEYS: Record<string, string> = {
-  白色: 'white',
-  黑色: 'black',
-  灰色: 'gray',
-  棕色: 'brown',
-  红色: 'red',
-  粉色: 'pink',
-  橙色: 'orange',
-  黄色: 'yellow',
-  绿色: 'green',
-  青色: 'cyan',
-  蓝色: 'blue',
-  紫色: 'purple',
-  金色: 'gold',
-  银色: 'silver',
-  彩色: 'multicolor',
-};
-
-const CATALOG_MATERIAL_KEYS: Record<string, string> = {
-  木制: 'wood',
-  布艺: 'fabric',
-  金属: 'metal',
-  石制: 'stone',
-  陶瓷: 'ceramic',
-  玻璃: 'glass',
-  纸制: 'paper',
-  藤草: 'rattan',
-  塑料: 'plastic',
-  毛绒: 'plush',
-  毛线: 'yarn',
-  皮革: 'leather',
-  牛仔布: 'denim',
-  橡胶: 'rubber',
-};
-
-const CATALOG_STYLE_KEYS: Record<string, string> = {
-  青春: 'youthful',
-  浪漫: 'romantic',
-  运动: 'sporty',
-  趣味: 'playful',
-  帅气: 'cool',
-  职业: 'professional',
-  古典: 'classic',
-  艺术: 'artistic',
 };
 
 function exactLocalized(key: string, locale: HandbookPackLocale): string | undefined {
@@ -199,15 +111,6 @@ export function marketItemName(name: string, language: string): string {
   if (!locale) return name;
   const key = name.trim();
   return exactLocalized(key, locale) || replaceKnownNames(name, locale);
-}
-
-/** Translates the shop catalog's category / quality tags; unknown tags are shown as published. */
-export function catalogTagLabel(tag: string, t: TFunction): string {
-  const category = CATALOG_CATEGORY_KEYS[tag];
-  if (category) return t(`aggregator.catalogCategory.${category}`);
-  const quality = CATALOG_QUALITY_KEYS[tag];
-  if (quality) return t(`aggregator.catalogQuality.${quality}`);
-  return tag;
 }
 
 function normalizeExactText(value: string): string {
@@ -475,33 +378,4 @@ export function expandLocalizedMarketSearch(query: string, language: string): st
   const withOriginal = `${combined}|${trimmed}`;
   if (Array.from(withOriginal).length <= 64) return withOriginal;
   return combined;
-}
-
-/** Translates a shop catalog filter tag for display only; unknown tags pass through unchanged. */
-export function catalogAttributeLabel(group: ShopFilterGroupKey, tag: string, t: TFunction): string {
-  if (group === 'categories') {
-    const key = CATALOG_CATEGORY_KEYS[tag];
-    return key ? t(`aggregator.catalogCategory.${key}`) : tag;
-  }
-  if (group === 'qualities') {
-    const key = CATALOG_QUALITY_KEYS[tag];
-    return key ? t(`aggregator.catalogQuality.${key}`) : tag;
-  }
-  if (group === 'subcategories') {
-    const key = CATALOG_SUBCATEGORY_KEYS[tag];
-    return key ? t(`aggregator.catalogSubcategory.${key}`) : tag;
-  }
-  if (group === 'colors') {
-    const key = CATALOG_COLOR_KEYS[tag];
-    return key ? t(`aggregator.catalogColor.${key}`) : tag;
-  }
-  if (group === 'materials') {
-    const key = CATALOG_MATERIAL_KEYS[tag];
-    return key ? t(`aggregator.catalogMaterial.${key}`) : tag;
-  }
-  if (group === 'styles') {
-    const key = CATALOG_STYLE_KEYS[tag];
-    return key ? t(`aggregator.catalogStyle.${key}`) : tag;
-  }
-  return tag;
 }

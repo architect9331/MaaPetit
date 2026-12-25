@@ -1,23 +1,24 @@
+import { useTabEntry } from '@/components/ui/useTabEntry';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
-import { Segmented } from './ui/Segmented';
+import { SortControl } from '@/components/ui/SortControl';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { NeighborGiftFilterRow } from './CookingNeighborFilter';
 import { matchesNeighborGift } from '@/utils/cookingNeighborGifts';
 import { EMPTY_NEIGHBOR_GIFT_FILTER, type NeighborGiftFilter } from '@/utils/neighborGifts';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
 import { useTranslation } from 'react-i18next';
 import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import {
   BookOpen,
-  Coins,
   Compass,
   Flame,
   Plus,
@@ -49,8 +50,8 @@ import {
   type CuisineRecipe,
   type DishCategoryId,
   type DishQuality,
-  type RecipeSortMode,
 } from '@/utils/cuisineRecipes';
+import { sortRecipes, type RecipeSortMode } from '@/utils/recipeValue';
 import {
   CookingAccountBar,
   CookingCollectionPanel,
@@ -59,7 +60,6 @@ import {
   StatusFilterRow,
   SyncCookingStationButton,
 } from './CookingRecipeStatus';
-import { DishShopPanel } from './DishShopPanel';
 import { CookingInventoryPanel } from './CookingInventoryPanel';
 import { CookingAutoCookPanel, PlanButton } from './CookingAutoCookPanel';
 import { useAutoCookPlanStore, useExplorePlanStore } from '@/stores/cookingAutoCookPlanStore';
@@ -127,9 +127,10 @@ export function CookingWorkbenchModal({
   jumpSeq,
   onJumpToNeighbor,
 }: CookingWorkbenchModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isPage = variant === 'page';
-  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore' | 'food'>('recipes');
+  const [tab, setTab] = useState<'recipes' | 'inventory' | 'autoCook' | 'explore'>('recipes');
+  const body = useTabEntry(isPage ? tab : undefined);
 
   const dialog = useRef<HTMLDivElement>(null);
   const [detailId, setDetailId] = useState(initialRecipeId ?? null);
@@ -243,9 +244,8 @@ export function CookingWorkbenchModal({
       buffFamily,
       quality,
       zeroRareOnly,
-      sortBy,
     });
-    return base.filter(
+    return sortRecipes(base.filter(
       (recipe) =>
         matchesStatusFilters(
           statusFilters,
@@ -258,7 +258,7 @@ export function CookingWorkbenchModal({
         matchesNeighborGift(neighborGift, recipe) &&
         (!exploreOnly || explorable(statusById.get(recipe.id), recipe, collectedOrUnknown(recipe.id))) &&
         (!itemId || recipeUsesItem(recipe, itemId)),
-    );
+    ), sortBy);
   }, [
     query,
     exploreOnly,
@@ -425,7 +425,6 @@ export function CookingWorkbenchModal({
       badge: exploreCount > 0 ? `${exploreCount}` : undefined,
       icon: Compass,
     },
-    { id: 'food', label: t('dishShop.tab'), icon: Coins },
   ] as const;
 
   // 食谱收集进度，点击展开收集明细（页面放在页头，弹窗放在菜谱页顶部）
@@ -468,8 +467,8 @@ export function CookingWorkbenchModal({
               }}
             />
           }
-          context={tab === 'food' ? null : collectionPill}
-          actions={tab === 'food' ? null : <AlbumControls />}
+          context={collectionPill}
+          actions={<AlbumControls />}
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
@@ -536,7 +535,7 @@ export function CookingWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
+      <div ref={body} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'flex flex-col px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5')}>
         {!isPage && detailRecipe ? <div key={detailRecipe.id}>
           <HandbookBack onBack={() => setDetailId(null)} />
           <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}
@@ -590,15 +589,15 @@ export function CookingWorkbenchModal({
                     placeholder={t('cookingWorkbench.searchPlaceholder')}
                     clear={{ label: t('cookingWorkbench.clearSearch'), onClick: () => setQuery('') }}
                   />
-                  <Segmented
-                    semantic="toggle"
-                    size="sm"
-                    ariaLabel={t('cookingWorkbench.sortDefault')}
+                  <SortControl
+                    ariaLabel={t('handbook.sortBy')}
                     value={sortBy}
                     onChange={setSortBy}
                     options={[
                       { value: 'default', label: t('cookingWorkbench.sortDefault') },
                       { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                      { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                      { value: 'profit_desc', label: t('cookingWorkbench.sortProfit') },
                     ]}
                   />
 
@@ -844,7 +843,7 @@ export function CookingWorkbenchModal({
               {itemId && (
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => setItemId(null)} className="mp-dex-chip active">
-                    <span>{cookingItems[itemId]?.name} ×</span>
+                    <span>{cookingMaterialName(itemId, cookingItems[itemId]?.name ?? itemId, i18n.language)} ×</span>
                   </button>
                 </div>
               )}
@@ -928,7 +927,6 @@ export function CookingWorkbenchModal({
           )}
 
           {/* ── Tab 2: 库存（只列库存材料） ── */}
-          {tab === 'food' && <DishShopPanel />}
           {tab === 'inventory' && <CookingInventoryPanel inventory={cuisineRecord?.inventory ?? null} />}
 
           {/* ── Tab 3: 自动做菜（只在这里发起时用这里的方案） ── */}

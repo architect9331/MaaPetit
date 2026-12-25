@@ -33,6 +33,7 @@ pub(super) enum Source {
     Shopping,
     VegetablePrice,
     StarOrder,
+    FertilizerReady,
     Test,
 }
 
@@ -44,6 +45,7 @@ enum ChannelKind {
     SystemNotification,
     ServerChanMax,
     Telegram,
+    Bark,
     ClawbotLive,
     Other,
 }
@@ -55,6 +57,7 @@ impl From<&str> for ChannelKind {
             "qqBot" => Self::QqBot,
             "systemNotification" => Self::SystemNotification,
             "telegram" => Self::Telegram,
+            "bark" => Self::Bark,
             "serverChanMax" => Self::ServerChanMax,
             "clawbotLive" => Self::ClawbotLive,
             _ => Self::Other,

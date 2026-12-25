@@ -42,6 +42,7 @@ from .cooking_ingredients import (
     category_index,
     minus_centers,
     quantity_has_digit,
+    quantity_ink_end,
     stack_count,
     stack_stars,
 )
@@ -72,6 +73,15 @@ COLUMN_PITCH = 68
 ROW_PITCH = 69.7
 FIRST_ROW_Y = 171  # centre of the first row with the list at its top
 RING_RADIUS = 29
+# A stack is a disc in its quality's colour. A crab's claws and legs reach over the edge and cut
+# the disc into pieces, so its outline is no ring; but a spot of the grid that shows the colour
+# along most of the disc's rim, and none of it just outside, holds a stack. On two recordings the
+# crabs show 0.75 to 0.88 of the rim, stacks with a selection badge at most 0.6.
+RIM_SHARE = 0.68
+_RIM_Y, _RIM_X = np.ogrid[-36:37, -36:37]
+_RIM_DISTANCE = np.hypot(_RIM_X, _RIM_Y)
+RIM = (_RIM_DISTANCE >= RING_RADIUS - 5) & (_RIM_DISTANCE <= RING_RADIUS - 1)
+OUTSIDE = (_RIM_DISTANCE >= RING_RADIUS + 2) & (_RIM_DISTANCE <= RING_RADIUS + 6)
 VIEW_TOP, VIEW_BOTTOM = 136, 611
 # Content height one thumb length moves, measured on recordings: 7.9 to 8.2 px per thumb px
 # with a 63 px thumb (a little more than the visible band, which the proportion alone would give).
@@ -155,6 +165,15 @@ MAX_STACK = 99
 SCROLL_METHODS = ("拖动滑块", "滚轮", "前台滚轮", "拖动列表")
 # Fresh pictures one action may take after L1 refused its input as stale (``Command.stale``).
 STALE_LOOKS = 2
+STILL_DELTA = 0.4  # mean change between two pictures of a list that stands still
+BADGE_TO_CELL = (-13, 24)  # a stack's centre from its minus badge
+DETAIL_NAME_AREA = (422, 193, 655, 231)  # panel corners of the name on the selected stack's card
+CARD_LOOKS = 10  # at a stack just clicked, for its badge and its card
+TAKE_OUT_TRIES = 3
+SAME_STACK = 12  # mean change up to which a spot still shows the stack it showed before
+SAME_CENTRE = 20  # px between a stack's centre and the one its badge tells; the next stack is 68 away
+# Rare characters of ingredient names, as OCR reads them on the card (女神鸟尾蛤, 彩石鳑鲏, 玫瑰鿕).
+MISREAD = str.maketrans("乌螃皱", "鸟鳑鲏", "鿕θ")
 
 
 def shown_count(text: str) -> int | None:
@@ -179,6 +198,10 @@ class DetectionFailed(RuntimeError):
     """A closed-loop action could not confirm its result. The message is user-facing."""
 
 
+class TrayNotEmpty(DetectionFailed):
+    """A stack this tool selected may still be in the tray."""
+
+
 class StaleBudget:
     """The fresh looks one closed-loop action may take after L1 refuses its input as stale.
 
@@ -201,9 +224,12 @@ class StaleBudget:
         return self._ops.observe()
 
 
+RANK_COLOURS = ("白", "蓝", "紫", "金")
+
+
 @dataclass(frozen=True)
 class Cell:
-    rank: int  # background colour: 0 white, 1 blue, 2 purple, 3 gold
+    rank: int  # background colour, an index into RANK_COLOURS
     name: str | None  # ingredient name, None when the icon was not recognised
     stars: int  # 0 when the stack has no star marks
     count: int | None  # None when the number could not be confirmed
@@ -256,6 +282,13 @@ def blank(panel: Frame, left: int, top: int, right: int, bottom: int) -> bool:
         return False
     plain = np.max(np.abs(box - LIST_BACKGROUND), axis=2) <= 12
     return float(plain.mean()) >= 0.98
+
+
+def badges(panel: Frame, layout: ListLayout = FREE_LIST) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """(minus button, its stack's centre) for every stack in use, in panel coordinates."""
+    left, top, right, bottom = layout.list_area
+    return [((left + 20 + x, top + y), (left + 20 + x + BADGE_TO_CELL[0], top + y + BADGE_TO_CELL[1]))
+            for x, y in minus_centers(panel[top:bottom, left + 20:right + 1])]
 
 
 def grid_column(x: float) -> int | None:
@@ -344,6 +377,62 @@ def strip_position(panel: Frame, current: int | None, target: int,
     return y, False
 
 
+def _swatch_mask(area: Frame, rank: int) -> Frame:
+    """Where the picture shows the disc colour of one quality."""
+    color = SWATCHES[rank]
+    mask = _mask(area, tuple(v - 20 for v in color), tuple(v + 20 for v in color))
+    if rank == 0:
+        # A dimmed cream panel can enter the white stack's RGB range.
+        mask[cv2.subtract(area[:, :, 2], area[:, :, 0]) > 18] = 0
+    return mask
+
+
+def _covered_rings(panel: Frame, rings: Sequence[tuple[int, tuple[int, int], str | None]],
+                   layout: ListLayout) -> list[tuple[int, tuple[int, int], str | None]]:
+    """Whole stacks at the grid's free spots whose icon cuts the ring (``RIM_SHARE``).
+
+    The rings already found say where the grid is; without two that agree nothing is looked for.
+    A cut rim fits several places a pixel or two apart, and the star marks are read at fixed
+    distances from the centre, so the centre given is the grid's, not the best fit.
+    """
+    whole = [(center, column) for _, center, clipped in rings
+             if clipped is None and (column := grid_column(center[0])) is not None]
+    if len(whole) < 2:
+        return []
+    start = whole[0][0][1]
+    offsets = [(center[1] - start + ROW_PITCH / 2) % ROW_PITCH - ROW_PITCH / 2 for center, _ in whole]
+    middle = float(np.median(offsets))
+    if sum(abs(offset - middle) <= 3 for offset in offsets) < max(2, len(whole) / 2):
+        return []
+    right = float(np.median([center[0] - COLUMN_X[column] for center, column in whole]))
+    top, bottom = layout.view
+    first = start + middle
+    first -= math.floor((first - top - RING_RADIUS) / ROW_PITCH) * ROW_PITCH
+    masks = [_swatch_mask(panel, rank) > 0 for rank in range(len(SWATCHES))]
+    height, width = panel.shape[:2]
+    reach = RIM.shape[0] // 2
+    found: list[tuple[int, tuple[int, int], str | None]] = []
+    for row in range(math.floor((bottom - RING_RADIUS - first) / ROW_PITCH) + 1):
+        y = round(first + row * ROW_PITCH)
+        for column_x in COLUMN_X:
+            x = round(column_x + right)
+            if any(abs(center[0] - x) <= 14 and abs(center[1] - y) <= 14 for _, center, _ in rings):
+                continue
+            best: tuple[float, int] | None = None
+            for rank, mask in enumerate(masks):
+                for u in range(x - 1, x + 2):
+                    for v in range(y - 1, y + 2):
+                        if not (reach <= u < width - reach and reach <= v < height - reach):
+                            continue
+                        spot = mask[v - reach:v + reach + 1, u - reach:u + reach + 1]
+                        share = float(spot[RIM].mean())
+                        if (best is None or share > best[0]) and share >= RIM_SHARE and spot[OUTSIDE].mean() <= 0.1:
+                            best = share, rank
+            if best is not None:
+                found.append((best[1], (x, y), None))
+    return found
+
+
 def cell_centers(panel: Frame, layout: ListLayout = FREE_LIST) -> list[tuple[int, tuple[int, int], str | None]]:
     """Every stack ring in the list as (rank, centre, clipped), whatever its icon.
 
@@ -352,11 +441,8 @@ def cell_centers(panel: Frame, layout: ListLayout = FREE_LIST) -> list[tuple[int
     left, top, right, bottom = layout.list_area
     area = panel[top:bottom, left:right]
     found: list[tuple[int, tuple[int, int], str | None]] = []
-    for rank, color in enumerate(SWATCHES):
-        mask = _mask(area, tuple(v - 20 for v in color), tuple(v + 20 for v in color))
-        if rank == 0:
-            # A dimmed cream panel can enter the white stack's RGB range.
-            mask[cv2.subtract(area[:, :, 2], area[:, :, 0]) > 18] = 0
+    for rank in range(len(SWATCHES)):
+        mask = _swatch_mask(area, rank)
         # Antennae and claws split the ring. Bridge small gaps, then fit the outer arc.
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
         joined = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
@@ -383,6 +469,7 @@ def cell_centers(panel: Frame, layout: ListLayout = FREE_LIST) -> list[tuple[int
                     clipped = "bottom"
             if not any(abs(center[0] - u) < 12 and abs(center[1] - v) < 12 for _, (u, v), _ in found):
                 found.append((rank, center, clipped))
+    found += _covered_rings(panel, found, layout)
     return sorted(found, key=lambda item: (item[1][1] // 20, item[1][0]))
 
 
@@ -701,15 +788,24 @@ class CookingInventoryVision:
             return 1, has_digit, False
         count = int(stack_count(panel, center, read, unreadable=-1))
         # A number no stack shows (0, 1, a leading zero, more than MAX_STACK) is a misread.
+        cut = False  # OCR gave one digit of two
         if count >= 0 and shown_count(texts[-1]) == count:
-            return count, has_digit, True
+            end = quantity_ink_end(panel, center)
+            if end is not None and count >= 10 and end <= 22 and count % 10 != 1:
+                # The ink ends where a single digit does: what reads as the tens is a leg or a claw.
+                x, y = center
+                units = shown_count(read(panel, (x + 13, y + 8, 20, 18)))
+                return (units if units == count % 10 else None), has_digit, False
+            cut = end is not None and count < 10 and end >= 23  # the ink goes on to where two digits end
+            if not cut:
+                return count, has_digit, True
         if has_digit is None:
             return None, has_digit, False
         # The icon can intrude on the crop. Keep the tens digit and need two crops to agree.
         x, y = center
         first = read(panel, (x + 11, y + 8, 22, 18))
         value = shown_count(first)
-        if value is not None and first == read(panel, (x + 12, y + 8, 21, 18)):
+        if value is not None and not (cut and value < 10) and first == read(panel, (x + 12, y + 8, 21, 18)):
             return value, has_digit, False
         return None, has_digit, False
 
@@ -726,8 +822,7 @@ class CookingInventoryVision:
 
     def cells(self, observation: Observation) -> PageCells:
         panel = observation.panel()
-        left, top, right, bottom = self.layout.list_area
-        selected = len(list(minus_centers(panel[top:bottom, left + 20:right + 1])))
+        selected = len(badges(panel, self.layout))
         cells = []
         for rank, center, clipped in cell_centers(panel, self.layout):
             if self._ops.stopped:
@@ -747,7 +842,101 @@ class CookingInventoryVision:
             cells.append(Cell(rank, name, stars, count, center, clipped, image))
         return PageCells(tuple(cells), selected)
 
+    def card_name(self, observation: Observation) -> str:
+        """The name on the card of the stack just selected, as ``text_key`` gives it; "" without one."""
+        (left, top), (right, bottom) = (observation.panel_point(*DETAIL_NAME_AREA[i:i + 2]) for i in (0, 2))
+        sx, sy = observation.scales
+        hits = self._ops.read(observation.frame, (left, top, right - left, bottom - top), zoom=2.0,
+                              width_scale=sy / sx, min_score=0.3)
+        return next((key for hit in hits if (key := text_key(hit.text))), "")
+
     # ── commands and closed-loop actions ───────────────────────────────
+    def _check(self) -> None:
+        if self._ops.stopped:
+            raise TaskStopped("任务已停止")
+
+    def read_card(self, observation: Observation, cell: Cell,
+                  names: Collection[str]) -> tuple[str | None, str, Observation]:
+        """Select the whole stack ``cell`` of ``observation``, read its name on the card that opens,
+        and take it out of the tray again with the minus on it: nothing is used. Nothing may be in
+        the tray before.
+
+        Gives the name when two looks running read the same one of ``names``, what was read last
+        (``card_name``), and a picture with nothing selected to go on from. The card is this
+        stack's when the only minus in the list is the one on it; with a minus anywhere else the
+        click went to another stack, and nothing is told about this one. A stack the tool does not
+        take gets no minus; its card counts only when it says something else than before the click.
+        With a minus, a card that still says the same is looked at for longer: the minus can show
+        before the card changes. Raises ``DetectionFailed`` when nothing was clicked, and
+        ``TrayNotEmpty`` when the stack may still be in the tray."""
+        x, y = cell.center
+        around = slice(y - RING_RADIUS, y + RING_RADIUS), slice(x - RING_RADIUS, x + RING_RADIUS)
+        picture = observation.panel()[around]
+        before = self.card_name(observation)
+        looks = StaleBudget(self._ops, "点开食材")
+        self._check()
+        while self._ops.click(*observation.panel_point(x, y), post_delay=0.2, basis=observation).stale:
+            observation = looks.look_again()
+            if cv2.absdiff(observation.panel()[around], picture).mean() > SAME_STACK:
+                return None, "", observation
+            self._check()
+        known = {text_key(name).translate(MISREAD): name for name in names}
+        selected, astray, name, last = False, False, None, ""
+        for _ in range(CARD_LOOKS):
+            self._check()
+            observation = self._ops.observe()
+            text = self.card_name(observation)
+            used = [centre for _, centre in badges(observation.panel(), self.layout)]
+            selected = selected or bool(used)
+            astray = len(used) > 1 or any(max(abs(a - x), abs(b - y)) > SAME_CENTRE for a, b in used)
+            if astray:
+                break
+            name = known.get(text.translate(MISREAD)) if text == last else None
+            last = text
+            if selected and name is not None and text != before:
+                break
+            self._ops.wait(0.12)
+        if selected:
+            try:
+                observation = self._empty_tray(observation)
+            except DetectionFailed as error:
+                raise TrayNotEmpty(f"{error}请手动清空托盘后再扫描。") from error
+        if astray:
+            self._ops.log("点开时选中的是别的格子，已取出来，这一格不记名字。")
+            return None, "", observation
+        if not selected and last == before:
+            name = None
+        return name, last, observation
+
+    def _empty_tray(self, observation: Observation) -> Observation:
+        """Click the minus on the list's stacks until two looks running show none."""
+        looks = StaleBudget(self._ops, "取出托盘里的食材")
+        for _ in range(TAKE_OUT_TRIES):
+            found = badges(observation.panel(), self.layout)
+            if found:
+                self._check()
+                while found and self._ops.click(*observation.panel_point(*found[0][0]), post_delay=0.2,
+                                                basis=observation).stale:
+                    observation = looks.look_again()
+                    found = badges(observation.panel(), self.layout)
+                    self._check()
+                self._uncover()
+            clear = 0
+            for _ in range(6):
+                self._check()
+                observation = self._ops.observe()
+                clear = 0 if badges(observation.panel(), self.layout) else clear + 1
+                if clear == 2:
+                    return observation
+                self._ops.wait(0.12)
+        raise DetectionFailed("点开的食材没能从托盘里取出来。")
+
+    def _uncover(self) -> None:
+        """Move the cursor from a minus it hides, and off the stacks, to the list's header."""
+        if self._ops.can_move:
+            observation = self._ops.observe()
+            self._ops.move(*observation.panel_point(*self.layout.category_roi[:2]), basis=observation)
+
     def toggle_mode(self, observation: Observation) -> Command:
         """Click the bottom-left mode button seen on ``observation``; ``stale`` when that picture
         no longer holds (nothing sent: look again before deciding)."""
@@ -919,3 +1108,30 @@ class CookingInventoryVision:
             self._ops.log(f"食材列表{method}没有滚动{note}，换一种方式。")
             basis, aim = refreshed, after
         raise DetectionFailed(f"食材列表未滚动（滑块 {lo}–{hi}），尚未查完。请保持游戏在前台。")
+
+    def push_down(self, observation: Observation) -> Observation | None:
+        """Move a list whose thumb is at the bottom of its track the last bit down, and wait until
+        it stands still. The thumb tells the end only to a pixel or two, and in a long list that
+        is enough to leave half of the last row below the edge. None when it could not be moved."""
+        looks = StaleBudget(self._ops, "翻动食材列表")
+        while True:
+            thumb = self.thumb(observation)
+            if thumb is None:
+                return None
+            command = self._scroll_gesture(self._scroll_method or SCROLL_METHODS[0], observation, thumb, upward=False)
+            if self._ops.stopped:
+                raise TaskStopped("任务已停止")
+            if not command.stale:
+                break
+            observation = looks.look_again()
+        if command.not_sent:
+            return None
+        left, top, right, bottom = self.layout.list_area
+        area = slice(top, bottom), slice(left, right)
+        latest = self._ops.observe()
+        for _ in range(8):  # it can run past its end and spring back
+            self._ops.wait(0.14)
+            before, latest = latest, self._ops.observe()
+            if cv2.absdiff(before.panel()[area], latest.panel()[area]).mean() < STILL_DELTA:
+                break
+        return latest

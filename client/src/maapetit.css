@@ -106,16 +106,18 @@ html.dark {
   --mp-chip-purple-text: #c9abff;
 }
 
-/* 展开态侧栏宽度在宽窗与窄窗恒为 180px：164px 会把「常驻辅助 · ● · F9」压到放不下，
-   导致导航名称被截断。窄窗只收窄队列与页边距，不靠压缩侧栏适配。 */
-@media (max-width: 1179px) {
-  :root {
+html {
+  container: mp-viewport / inline-size;
+}
+
+@container mp-viewport (max-width: 1179px) {
+  body {
     --mp-queue-width: 300px;
   }
 }
 
-@media (max-width: 959px) {
-  :root {
+@container mp-viewport (max-width: 959px) {
+  body {
     --mp-queue-width: 260px;
   }
 }
@@ -346,7 +348,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   --mp-sidebar-collapsed-width: 80px;
 }
 [data-window-platform='macos'] .mp-sidebar-caption {
-  height: 36px;
+  height: var(--mp-header-height, 56px);
   flex-shrink: 0;
 }
 [data-window-platform='macos'] #desktop-sidebar[data-collapsed='true'] > .mp-sidebar-content {
@@ -398,6 +400,12 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 .mp-page-panes > .mp-resize-v {
   margin-top: var(--mp-pane-inset);
 }
+.mp-pane-heading {
+  position: sticky;
+  top: var(--mp-pane-inset);
+  z-index: 10;
+  background: var(--color-bg-canvas);
+}
 .mp-queue-toolbar {
   position: relative;
   z-index: 10;
@@ -439,19 +447,28 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 }
 @supports (backdrop-filter: blur(1px)) {
   @media not (prefers-reduced-transparency: reduce) {
-    .mp-page-header::before {
-      background: color-mix(in srgb, var(--color-bg-canvas) 56%, transparent);
-      backdrop-filter: blur(16px) saturate(130%);
+    .mp-page {
+      --mp-glass-color: color-mix(in srgb, var(--color-bg-canvas) 56%, transparent);
     }
-    html.dark .mp-page-header::before {
-      background: color-mix(in srgb, var(--color-bg-canvas) 48%, transparent);
+    html.dark .mp-page {
+      --mp-glass-color: color-mix(in srgb, var(--color-bg-canvas) 48%, transparent);
+    }
+    .mp-queue-toolbar,
+    .mp-pane-heading {
+      background: transparent;
+    }
+    .mp-page-header::before,
+    .mp-queue-toolbar:has(+ .mp-floating-scroll > [data-scrolled]),
+    .mp-pane-scroll[data-scrolled] .mp-pane-heading {
+      background: var(--mp-glass-color, var(--color-bg-canvas));
+      backdrop-filter: blur(16px) saturate(130%);
     }
     /* Feather the glass past the sticky edge, without filtering the header controls. */
     .mp-page > .mp-page-header::before {
       bottom: -16px;
       mask-image: linear-gradient(black calc(100% - 26px), transparent);
     }
-    .mp-page:not(.mp-page-split):not([data-scrolled]) > .mp-page-header::before {
+    .mp-page:not([data-scrolled]):not(:has(.mp-pane-scroll[data-scrolled])) > .mp-page-header::before {
       opacity: 0;
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -603,7 +620,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   color: var(--color-warning-text);
 }
 /* Shared 1080px header breakpoint: collapse action labels below 1080px. */
-@media (max-width: 1079px) {
+@container mp-viewport (max-width: 1079px) {
   .mp-action-label-collapse {
     position: absolute;
     width: 1px;
@@ -708,7 +725,7 @@ html.dark .mp-status-accent {
   background: var(--color-success);
 }
 /* Shared 1080px header breakpoint: reveal progress details at 1080px and above. */
-@media (min-width: 1080px) {
+@container mp-viewport (min-width: 1080px) {
   .mp-progress-summary-label {
     display: inline;
   }
@@ -773,7 +790,7 @@ html.dark .mp-tab.active .mp-tab-count {
   color: var(--color-accent-text);
 }
 
-@media (max-width: 1179px) {
+@container mp-viewport (max-width: 1179px) {
   .mp-page {
     --mp-page-gutter: 20px;
   }
@@ -784,7 +801,7 @@ html.dark .mp-tab.active .mp-tab-count {
     gap: 14px;
   }
 }
-@media (max-width: 959px) {
+@container mp-viewport (max-width: 959px) {
   .mp-page {
     --mp-page-gutter: 16px;
   }
@@ -993,16 +1010,12 @@ table.mp-table.mp-table-compact td {
   width: min(340px, 100%);
   flex-shrink: 0;
 }
-.mp-s-ctrl, .mp-s-times {
+.mp-s-ctrl {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-.mp-s-times {
-  min-width: 0;
-  max-width: 340px;
 }
 .mp-time-picker {
   display: inline-flex;
@@ -1040,10 +1053,6 @@ table.mp-table.mp-table-compact td {
   }
   .mp-s-row > .mp-weekdays, .mp-s-ctrl {
     width: 100%;
-  }
-  .mp-s-times {
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 .mp-s-label {
@@ -1632,6 +1641,19 @@ html.dark .mp-conn-pill-connecting {
   gap: 0;
 }
 
+/* 「自动流」与右侧页头同高并垂直居中：文字和页签对齐，选中底色不压过页头的分隔线。 */
+.mp-nav-primary {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: var(--mp-header-height, 56px);
+}
+/* macOS 的窗口按钮占着侧栏顶部，入口放到分隔线下面。 */
+[data-window-platform='macos'] .mp-nav-primary {
+  height: auto;
+  padding-top: 8px;
+}
+
 /* 固定的「自动流」入口展开时高 36px，收起时回到与其它入口一致的 32px 方格。 */
 .mp-nav-row-primary {
   height: 2.25rem;
@@ -1920,61 +1942,6 @@ html.dark .mp-welcome-prose a {
 .mp-welcome-prose code::after {
   content: none !important;
 }
-.mp-welcome-prose .mp-legal-alert {
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-tertiary);
-  padding: 10px 14px;
-  margin: 12px 0;
-}
-.mp-welcome-prose .mp-legal-alert-title {
-  font-size: var(--text-body);
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: var(--color-text-primary);
-}
-.mp-welcome-prose .mp-legal-alert-body p {
-  margin: 0;
-}
-.mp-welcome-prose .mp-legal-alert-body p + p {
-  margin-top: 6px;
-}
-.mp-welcome-prose .mp-legal-alert-important {
-  border-color: rgba(239, 68, 68, 0.32);
-  background: rgba(239, 68, 68, 0.06);
-}
-.mp-welcome-prose .mp-legal-alert-important .mp-legal-alert-title {
-  color: #b91c1c;
-}
-html.dark .mp-welcome-prose .mp-legal-alert-important .mp-legal-alert-title {
-  color: #fca5a5;
-}
-.mp-welcome-prose .mp-legal-alert-warning,
-.mp-welcome-prose .mp-legal-alert-caution {
-  border-color: rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.08);
-}
-.mp-welcome-prose .mp-legal-alert-warning .mp-legal-alert-title,
-.mp-welcome-prose .mp-legal-alert-caution .mp-legal-alert-title {
-  color: #b45309;
-}
-html.dark .mp-welcome-prose .mp-legal-alert-warning .mp-legal-alert-title,
-html.dark .mp-welcome-prose .mp-legal-alert-caution .mp-legal-alert-title {
-  color: #fcd34d;
-}
-.mp-welcome-prose .mp-legal-alert-note,
-.mp-welcome-prose .mp-legal-alert-tip {
-  border-color: rgba(59, 130, 246, 0.3);
-  background: rgba(59, 130, 246, 0.06);
-}
-.mp-welcome-prose .mp-legal-alert-note .mp-legal-alert-title,
-.mp-welcome-prose .mp-legal-alert-tip .mp-legal-alert-title {
-  color: var(--color-accent-hover-text);
-}
-html.dark .mp-welcome-prose .mp-legal-alert-note .mp-legal-alert-title,
-html.dark .mp-welcome-prose .mp-legal-alert-tip .mp-legal-alert-title {
-  color: var(--color-accent-text);
-}
 } /* end @layer components */
 
 /* Full-window setup screens own their caption. Ordinary dialogs still cover it. */
@@ -2017,7 +1984,7 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   --mp-flow-pane-pad: 20px;
   --mp-flow-group-width: calc(1280px + 320px + 2 * var(--mp-flow-pane-pad));
 }
-@media (min-width: 1024px) {
+@container mp-viewport (min-width: 1024px) {
   .mp-flow-layout {
     --mp-flow-pane-pad: 32px;
   }
@@ -2405,26 +2372,8 @@ html.dark .mp-scale-rail[popover]::before {
   65% { transform: scale(0.92); }
   100% { transform: scale(1); }
 }
-.mp-heart-btn {
-  border-color: rgba(244, 63, 94, 0.32) !important;
-  color: #e11d48 !important;
-  background: rgba(244, 63, 94, 0.08) !important;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, border-color 160ms ease;
-}
-html.dark .mp-heart-btn {
-  border-color: rgba(251, 113, 133, 0.38) !important;
-  color: #fb7185 !important;
-  background: rgba(244, 63, 94, 0.14) !important;
-}
-.mp-heart-btn:hover:not(:disabled) {
-  background: rgba(244, 63, 94, 0.16) !important;
-  border-color: rgba(244, 63, 94, 0.55) !important;
-}
 .mp-heart-btn.is-liked {
-  border-color: rgba(244, 63, 94, 0.62) !important;
-  background: rgba(244, 63, 94, 0.20) !important;
-  color: #f43f5e !important;
-  opacity: 1 !important;
+  color: #f43f5e;
 }
 .mp-heart-btn.is-liked svg {
   fill: #f43f5e;
@@ -2511,7 +2460,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 .mp-cook-l1-head,
 .mp-cook-list-row {
   display: grid;
-  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px;
+  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px 118px;
   align-items: center;
   gap: 14px;
 }
@@ -2519,7 +2468,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   padding: 2px 16px 6px;
 }
 .mp-cook-list-row {
-  grid-template-areas: 'dish app ings buff stamina';
+  grid-template-areas: 'dish app ings buff stamina value';
   padding: 10px 16px;
 }
 .mp-cook-list-rows {
@@ -2589,10 +2538,15 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.mp-cook-row-value {
+  grid-area: value;
+  flex-direction: column;
+  align-items: flex-end;
+}
 @container cooklist (min-width: 1400px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px;
+    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px 130px;
     gap: 20px;
     padding-left: 20px;
     padding-right: 20px;
@@ -2605,7 +2559,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 @container cooklist (min-width: 940px) and (max-width: 1119px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 262px 112px minmax(0, 1fr) 106px 96px 118px 30px;
+    grid-template-columns: 262px 112px minmax(0, 1fr) 106px 96px 118px;
     gap: 12px;
     padding-left: 14px;
     padding-right: 14px;
@@ -2675,6 +2629,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     justify-content: flex-start;
     flex-shrink: 0;
   }
+  .mp-cook-row-value {
+    flex-direction: row;
+    align-items: baseline;
+  }
 }
 @container cooklist (max-width: 479px) {
   .mp-cook-l1-head {
@@ -2689,7 +2647,8 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     grid-template-areas:
       'dish dish'
       'app ings'
-      'benefit benefit';
+      'benefit benefit'
+      'value value';
     align-items: start;
     row-gap: 12px;
     column-gap: 16px;
@@ -2728,6 +2687,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     min-width: 72px;
     justify-content: flex-start;
     flex-shrink: 0;
+  }
+  .mp-cook-row-value {
+    flex-direction: row;
+    align-items: baseline;
   }
 }
 

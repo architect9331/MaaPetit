@@ -2,7 +2,7 @@
 
 //! Controlled aggregation. IPC and HTTP share this process-local cache host.
 use chrono::{DateTime, NaiveDateTime, Utc};
-use futures_util::future::{BoxFuture, FutureExt, Shared};
+use futures_util::{future::{BoxFuture, FutureExt, Shared}, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,9 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const SNAPSHOT_BYTES: usize = 1536 * 1024;
 const SNAPSHOT_ENTRIES: usize = 32;
 const ICON_BYTES: usize = 2 * 1024 * 1024;
+/// 成批下载时同时下的张数，比 `icon_semaphore` 少一张，页面上的图标不用等。
+const ICON_DOWNLOADS: usize = 3;
+const ICON_FAILURES: usize = 9;
 const ICON_ORIGIN: &str = "https://patchwiki.biligame.com/images/xbgd/";
 /// Upper bound per channel; batch publishes share one token, so this is rarely reached.
 const MY_POSTS_TOKENS_PER_GROUP: usize = 200;
@@ -114,9 +117,22 @@ impl AggregatorSource {
     }
 }
 
+/// Omitted for the original per-listing feed used by notifications and detailed filters.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ShopQuery {
+    Products {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        filters: BTreeMap<String, String>,
+    },
+    Sellers { name: String, offset: u32 },
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AggregatorFetchRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<ShopQuery>,
     pub endpoint: AggregatorEndpoint,
     pub page: Option<i64>,
     pub limit: Option<i64>,
@@ -237,6 +253,40 @@ impl AggregatorError {
             status: 400,
         }
     }
+    // Never expose URLs, request parameters or arbitrary upstream text in the client.
+    fn transport(error: reqwest::Error) -> Self {
+        use std::error::Error;
+
+        let mut reason = if error.is_timeout() {
+            "NETWORK_TIMEOUT"
+        } else if error.is_connect() {
+            "NETWORK_CONNECT"
+        } else {
+            "NETWORK_INTERRUPTED"
+        };
+        let mut cause = error.source();
+        while let Some(err) = cause {
+            let detail = err.to_string().to_ascii_lowercase();
+            if detail.contains("dns") || detail.contains("lookup address") {
+                reason = "NETWORK_DNS";
+                break;
+            }
+            if detail.contains("certificate") || detail.contains("tls handshake") {
+                reason = "NETWORK_TLS";
+                break;
+            }
+            if let Some(io) = err.downcast_ref::<std::io::Error>() {
+                match io.kind() {
+                    std::io::ErrorKind::ConnectionRefused => reason = "NETWORK_REFUSED",
+                    std::io::ErrorKind::TimedOut => reason = "NETWORK_TIMEOUT",
+                    _ => {}
+                }
+            }
+            cause = err.source();
+        }
+        Self { message: reason.into(), ..Self::upstream(503, 0) }
+    }
+
     fn upstream(status: u16, retry: i64) -> Self {
         Self {
             code: if status == 429 {
@@ -264,6 +314,7 @@ impl AggregatorError {
 }
 
 struct Normalized {
+    path: &'static str,
     endpoint: AggregatorEndpoint,
     source: AggregatorSource,
     query: BTreeMap<String, String>,
@@ -282,10 +333,13 @@ fn bounded_text(s: &Option<String>, max: usize) -> String {
         .take(max)
         .collect()
 }
+const MAX_PAGE: i64 = 1000;
+const DEFAULT_MAX_LIMIT: i64 = 50;
+
 fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> {
     let e = r.endpoint;
     let source = r.source.unwrap_or_default();
-    let page = r.page.unwrap_or(1).clamp(1, 1000) as usize;
+    let page = r.page.unwrap_or(1).clamp(1, MAX_PAGE) as usize;
     let limit = r
         .limit
         .unwrap_or(match e {
@@ -301,8 +355,17 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
                 AggregatorEndpoint::ShopHot | AggregatorEndpoint::ShopItemCatalog
             ) {
                 20
+            } else if matches!(r.shop, Some(ShopQuery::Products { .. }))
+                || (source == AggregatorSource::Cn && e == AggregatorEndpoint::VegetablePrices)
+            {
+                100
+            } else if source != AggregatorSource::Cn
+                && matches!(e, AggregatorEndpoint::ShopItems | AggregatorEndpoint::VegetablePrices)
+            {
+                // Gameta returns the entire catalog or market. Pagination happens locally.
+                1000
             } else {
-                50
+                DEFAULT_MAX_LIMIT
             },
         ) as usize;
     let habitat = e == AggregatorEndpoint::ShopItems && r.habitat == Some(true);
@@ -327,7 +390,9 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         );
         q.insert(
             "limit".into(),
-            if habitat {
+            if habitat && matches!(r.shop, Some(ShopQuery::Products { .. })) {
+                "100".into()
+            } else if habitat {
                 "50".into()
             } else {
                 limit.to_string()
@@ -369,6 +434,40 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
     if habitat {
         q.insert("habitat".into(), "1".into());
     }
+    let mut path = e.path();
+    if let Some(shop) = &r.shop {
+        if source != AggregatorSource::Cn || e != AggregatorEndpoint::ShopItems {
+            return Err(AggregatorError::invalid("Expected CN shop request"));
+        }
+        match shop {
+            ShopQuery::Products { filters } => {
+                q.insert("groupBy".into(), "item".into());
+                for (key, value) in filters {
+                    if !matches!(key.as_str(), "cat" | "sub" | "type" | "color" | "material" | "style" | "quality")
+                        || value.trim().is_empty() || value.chars().count() > 64
+                    {
+                        return Err(AggregatorError::invalid("Invalid shop filter"));
+                    }
+                    q.insert(key.clone(), value.trim().into());
+                }
+            }
+            ShopQuery::Sellers { name, offset } => {
+                let name = name.trim();
+                if habitat || name.is_empty() || name.chars().count() > 64 {
+                    return Err(AggregatorError::invalid("Invalid seller lookup"));
+                }
+                // Seller lookups use offsets but share the regular listing depth budget.
+                if i64::from(*offset) >= MAX_PAGE * DEFAULT_MAX_LIMIT {
+                    return Err(AggregatorError::invalid("Seller offset out of range"));
+                }
+                path = "/api/shop/shop/items/star-codes";
+                q.clear();
+                q.insert("name".into(), name.into());
+                q.insert("offset".into(), offset.to_string());
+                q.insert("limit".into(), limit.to_string());
+            }
+        }
+    }
     if e == AggregatorEndpoint::ShopHot {
         q.insert("days".into(), r.days.unwrap_or(7).clamp(1, 30).to_string());
         q.insert("limit".into(), limit.to_string());
@@ -405,6 +504,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         serde_json::to_string(&q).map_err(|_| AggregatorError::invalid("Invalid query"))?
     );
     Ok(Normalized {
+        path,
         endpoint: e,
         source,
         query: q,
@@ -438,6 +538,12 @@ pub fn valid_publication_window(endpoint: AggregatorEndpoint, window: &str) -> b
 pub fn publication_window(endpoint: AggregatorEndpoint) -> String {
     window_key(endpoint, now_ms())
 }
+// Window labels are server-local. The CN publication clock uses UTC+8.
+fn market_window(source: AggregatorSource, endpoint: AggregatorEndpoint, now: i64) -> String {
+    let hours = maapetit_game_time::server_hours(source.gameta_server());
+    window_key(endpoint, now + (hours - 8) * 3_600_000)
+}
+
 fn window_key(e: AggregatorEndpoint, now: i64) -> String {
     let start = window_start_ms(e, now);
     if start == 0 {
@@ -1006,7 +1112,6 @@ struct Inner {
     sequence: u64,
     generation: u64,
     endpoint_generations: HashMap<&'static str, u64>,
-    windows: HashMap<&'static str, String>,
     cn_backoff: BackoffState,
     gameta_backoff: BackoffState,
     total_upstream_requests: u64,
@@ -1081,26 +1186,19 @@ fn purge_windows(inner: &mut Inner, now: i64) -> bool {
         AggregatorEndpoint::VegetableExport,
     ] {
         let current = window_key(endpoint, now);
-        if inner
-            .windows
-            .get(endpoint.name())
-            .is_some_and(|previous| previous != &current)
-        {
-            *inner
-                .endpoint_generations
-                .entry(endpoint.name())
-                .or_default() += 1;
-            inner
-                .flights
-                .retain(|k, _| !cache_key_matches_endpoint(k, endpoint));
-            inner
-                .gameta_raw_flights
-                .retain(|_, (_, kind, _)| !kind.matches_endpoint(endpoint));
-        }
-        inner.windows.insert(endpoint.name(), current.clone());
-        inner.gameta_raw.purge_window(endpoint, &current);
-        inner.entries.retain(|_, entry| {
-            let keep = entry.response.endpoint != endpoint || entry.response.window_key == current;
+        // Flights already include the source's window. Only explicit invalidation
+        // should bump the generation shared by all regions of an endpoint.
+        let us = market_window(AggregatorSource::GametaUs, endpoint, now);
+        let eu = market_window(AggregatorSource::GametaEu, endpoint, now);
+        inner.entries.retain(|key, entry| {
+            let expected = if key.starts_with("gameta_us:") {
+                &us
+            } else if key.starts_with("gameta_eu:") {
+                &eu
+            } else {
+                &current
+            };
+            let keep = entry.response.endpoint != endpoint || &entry.response.window_key == expected;
             dirty |= !keep;
             keep
         });
@@ -1138,6 +1236,7 @@ fn persistable(entry: &CacheEntry) -> bool {
     };
     !query.contains_key("search")
         && !query.contains_key("cursor")
+        && !query.contains_key("offset")
         && query
             .get("page")
             .is_none_or(|p| p.parse::<usize>().is_ok_and(|p| p <= 2))
@@ -1249,6 +1348,8 @@ fn icon_path(name: &str) -> Result<(&'static str, &'static str), AggregatorError
     let ext = rel.rsplit('.').next().ok_or_else(|| AggregatorError::invalid("Invalid icon extension"))?;
     Ok((rel, ext))
 }
+/// BWIKI 图标清单里有没有这个名字。
+pub fn has_wiki_icon(name: &str) -> bool { icon_path(name).is_ok() }
 fn icon_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some("image/png") }
     else if bytes.starts_with(b"\xff\xd8\xff") { Some("image/jpeg") }
@@ -1451,6 +1552,38 @@ impl AggregatorState {
         };
         drop(flights); flight.await
     }
+    /// 这些图标里有几张已经存在本机。
+    pub async fn count_saved_icons(&self, names: &'static [String]) -> usize {
+        let Some(directory) = self.directory.as_ref().map(|d| d.join("icons")) else { return 0 };
+        tokio::task::spawn_blocking(move || {
+            let saved: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(directory)
+                .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+                .unwrap_or_default();
+            names.iter()
+                .filter(|name| icon_path(name).is_ok_and(|(_, ext)| saved.contains(std::ffi::OsStr::new(&format!("{name}.{ext}")))))
+                .count()
+        }).await.unwrap_or(0)
+    }
+    /// 把这些图标都存到本机，已经有的不再下载。返回没拿到的张数；连着 `ICON_FAILURES` 张都拿不到时不再试剩下的。
+    pub async fn save_icons(self: &Arc<Self>, names: &'static [String]) -> Result<(), usize> {
+        let requests: Vec<_> = names.iter().map(|name| async move {
+            // 只在内存里、没能存到本机的不算数。
+            self.get_icon(name).await.is_ok() && self.has_saved_icon(name).await
+        }).collect();
+        let mut icons = futures_util::stream::iter(requests).buffer_unordered(ICON_DOWNLOADS);
+        let (mut saved, mut in_a_row) = (0, 0);
+        while let Some(icon) = icons.next().await {
+            if icon { saved += 1; in_a_row = 0; } else { in_a_row += 1; }
+            if in_a_row == ICON_FAILURES { break; }
+        }
+        if saved == names.len() { Ok(()) } else { Err(names.len() - saved) }
+    }
+    async fn has_saved_icon(&self, name: &str) -> bool {
+        let Some(directory) = &self.directory else { return false };
+        let Ok((_, ext)) = icon_path(name) else { return false };
+        let path = directory.join("icons").join(format!("{name}.{ext}"));
+        tokio::task::spawn_blocking(move || path.is_file()).await.unwrap_or(false)
+    }
     async fn load_icon(&self, name: &str, rel: &str, ext: &str) -> Result<Arc<AggregatorIcon>, AggregatorError> {
         let path = self.directory.as_ref().map(|d| d.join("icons").join(format!("{name}.{ext}")));
         if let Some(local) = path.clone() {
@@ -1632,7 +1765,7 @@ impl AggregatorState {
         }
         let upstream = self
             .client
-            .post(format!("{}{}", self.origin(), n.endpoint.path()))
+            .post(format!("{}{}", self.origin(), n.path))
             .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .json(&json!({ "tokens": tokens }))
             .send()
@@ -1725,7 +1858,8 @@ impl AggregatorState {
                 return Ok(present(r, &n));
             }
         }
-        let flight = if let Some((_, f)) = i.flights.get(&n.key) {
+        let flight_key = format!("{}:{}", n.key, market_window(n.source, n.endpoint, now));
+        let flight = if let Some((_, f)) = i.flights.get(&flight_key) {
             f.clone()
         } else {
             i.sequence += 1;
@@ -1739,7 +1873,7 @@ impl AggregatorState {
             );
             let host = self.clone();
             let req = request.clone();
-            let key = n.key.clone();
+            let key = flight_key.clone();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             // The host finishes even if every IPC/HTTP caller disconnects. The stored
             // receiver does not own an Arc back to the host, so cancellation cannot
@@ -1763,13 +1897,13 @@ impl AggregatorState {
             }
             .boxed()
             .shared();
-            i.flights.insert(n.key.clone(), (id, flight.clone()));
+            i.flights.insert(flight_key, (id, flight.clone()));
             flight
         };
         drop(i);
         let result = flight.await;
         result.and_then(|r| {
-            if r.window_key == window_key(n.endpoint, self.now()) {
+            if r.window_key == market_window(n.source, n.endpoint, self.now()) {
                 Ok(present(r, &n))
             } else {
                 Err(window_error())
@@ -1781,11 +1915,12 @@ impl AggregatorState {
         req: gameta::GametaRawRequest<'_>,
     ) -> Result<gameta::GametaRawResult, AggregatorError> {
         let now = self.now();
+        let flight_key = format!("{}:{}", req.path, req.window_key);
         let mut i = self.inner.lock().await;
         if i.gameta_backoff.is_active(now) {
             let status = i.gameta_backoff.status;
             let retry_ms = i.gameta_backoff.until - now;
-            if let Some(stale) = i.gameta_raw.get_stale(req.path, req.window_key) {
+            if let Some(stale) = i.gameta_raw.get_stale(&flight_key) {
                 i.total_cache_hits += 1;
                 let err = AggregatorError::upstream(status, retry_ms);
                 return Ok(gameta::GametaRawResult {
@@ -1799,7 +1934,7 @@ impl AggregatorState {
             return Err(AggregatorError::upstream(status, retry_ms));
         }
         if !req.force_refresh {
-            if let Some(entry) = i.gameta_raw.get_fresh(req.path, now, req.window_key) {
+            if let Some(entry) = i.gameta_raw.get_fresh(&flight_key, now) {
                 i.total_cache_hits += 1;
                 return Ok(gameta::GametaRawResult {
                     entry,
@@ -1809,7 +1944,7 @@ impl AggregatorState {
                     upstream_status: Some(200),
                 });
             }
-        } else if let Some(entry) = i.gameta_raw.get_stale(req.path, req.window_key) {
+        } else if let Some(entry) = i.gameta_raw.get_stale(&flight_key) {
             if now < entry.cooldown_until {
                 i.total_cache_hits += 1;
                 let stale = now >= entry.expires_at;
@@ -1823,8 +1958,8 @@ impl AggregatorState {
             }
         }
 
-        let stale_backup = i.gameta_raw.get_stale(req.path, req.window_key);
-        let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(req.path) {
+        let stale_backup = i.gameta_raw.get_stale(&flight_key);
+        let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(&flight_key) {
             existing.clone()
         } else {
             i.sequence += 1;
@@ -1832,14 +1967,13 @@ impl AggregatorState {
             let generation = gameta_kind_generation(&i, req.kind);
             let host = self.clone();
             let path = req.path.to_owned();
-            let key = path.clone();
+            let key = flight_key.clone();
             let kind = req.kind;
             let ttl_ms = req.ttl_ms;
-            let req_window = req.window_key.to_owned();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
                 let result = host
-                    .perform_gameta_raw(&path, kind, ttl_ms, &req_window, stale_backup, generation)
+                    .perform_gameta_raw(&path, kind, ttl_ms, &key, stale_backup, generation)
                     .await;
                 let mut inner = host.inner.lock().await;
                 if inner
@@ -1859,7 +1993,7 @@ impl AggregatorState {
             .boxed()
             .shared();
             i.gameta_raw_flights
-                .insert(req.path.to_owned(), (id, req.kind, flight.clone()));
+                .insert(flight_key, (id, req.kind, flight.clone()));
             flight
         };
         drop(i);
@@ -1870,7 +2004,7 @@ impl AggregatorState {
         path: &str,
         kind: gameta::GametaRawKind,
         ttl_ms: i64,
-        req_window: &str,
+        cache_key: &str,
         stale_backup: Option<gameta::GametaRawEntry>,
         generation: (u64, u64),
     ) -> Result<gameta::GametaRawResult, AggregatorError> {
@@ -1909,7 +2043,7 @@ impl AggregatorState {
                 .header(reqwest::header::ACCEPT_ENCODING, "gzip")
                 .send()
                 .await
-                .map_err(|_| AggregatorError::upstream(503, 0))?;
+                .map_err(AggregatorError::transport)?;
             let status = resp.status().as_u16();
             let now = self.now();
             if !resp.status().is_success() {
@@ -1938,11 +2072,10 @@ impl AggregatorState {
                     fetched_at: now,
                     expires_at: now + ttl_ms,
                     cooldown_until: now + COOLDOWN,
-                    window_key: req_window.to_owned(),
                     value,
                 };
                 if gameta_kind_generation(&i, kind) == generation {
-                    i.gameta_raw.insert(path.to_owned(), entry.clone(), now);
+                    i.gameta_raw.insert(cache_key.to_owned(), entry.clone(), now);
                 }
                 Ok(gameta::GametaRawResult {
                     entry,
@@ -2019,12 +2152,12 @@ impl AggregatorState {
         generation: (u64, u64),
     ) -> Result<AggregatorFetchResponse, AggregatorError> {
         let n = normalize(&request)?;
-        let requested_window = window_key(n.endpoint, self.now());
+        let requested_window = market_window(n.source, n.endpoint, self.now());
         let cached = cached.filter(|c| c.response.window_key == requested_window);
         if let Some(server) = n.source.gameta_server() {
             let result = gameta::fetch_gameta(self, &request, &n, server).await;
             let mut i = self.inner.lock().await;
-            if requested_window != window_key(n.endpoint, self.now()) {
+            if requested_window != market_window(n.source, n.endpoint, self.now()) {
                 return Err(window_error());
             }
             let cached = cached.filter(|c| c.response.window_key == requested_window);
@@ -2053,7 +2186,7 @@ impl AggregatorState {
         }
         let mut req = self
             .client
-            .get(format!("{}{}", self.origin(), n.endpoint.path()))
+            .get(format!("{}{}", self.origin(), n.path))
             .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .query(&n.query);
         // ETag is valid only for the same normalized query AND reset window.
@@ -2063,7 +2196,7 @@ impl AggregatorState {
         let result = self.read_response(req, cached.as_ref(), &n).await;
         self.active.fetch_sub(1, Ordering::Relaxed);
         let mut i = self.inner.lock().await;
-        if requested_window != window_key(n.endpoint, self.now()) {
+        if requested_window != market_window(n.source, n.endpoint, self.now()) {
             return Err(window_error());
         }
         let cached = cached.filter(|c| c.response.window_key == requested_window);
@@ -2107,7 +2240,7 @@ impl AggregatorState {
         let resp = req
             .send()
             .await
-            .map_err(|_| AggregatorError::upstream(503, 0))?;
+            .map_err(AggregatorError::transport)?;
         let status = resp.status().as_u16();
         let now = self.now();
         let etag = resp
@@ -2182,7 +2315,7 @@ async fn read_bounded_body(response: reqwest::Response) -> Result<Vec<u8>, Aggre
 async fn read_limited_body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, AggregatorError> {
     let gzip = response.headers().get(reqwest::header::CONTENT_ENCODING).and_then(|s| s.to_str().ok()).is_some_and(|s| s.eq_ignore_ascii_case("gzip"));
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| AggregatorError::upstream(503, 0))? {
+    while let Some(chunk) = response.chunk().await.map_err(AggregatorError::transport)? {
         if body.len() + chunk.len() > max { return Err(AggregatorError::upstream(502, 0)); }
         body.extend_from_slice(&chunk);
     }

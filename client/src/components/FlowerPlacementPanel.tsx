@@ -33,26 +33,31 @@ const usePlacement = create<{
 }>(() => ({ active: null, message: '', scan: null }));
 
 // Apply the completed scan to the latest board, even if the user switched tabs during the task.
-export function useFlowerScan(open: boolean, inventory: FlowerInventory, apply: (next: FlowerInventory) => void) {
+export function useFlowerScan(
+  open: boolean, inventory: FlowerInventory, apply: (next: FlowerInventory, seen: string[]) => void,
+) {
   const { t, i18n } = useTranslation();
   const scan = usePlacement(state => state.scan);
+  // 重开时库存、预留和收集状态在同一轮 effect 中重载。等它们提交后再合并待处理的扫描。
+  const [wasOpen, setWasOpen] = useState(open);
+  useEffect(() => { setWasOpen(open); }, [open]);
   useEffect(() => {
-    if (!open || !scan) return;
-    const { next, matched, capped } = mergeFlowerScan(inventory, scan);
+    if (!open || !wasOpen || !scan || usePlacement.getState().scan !== scan) return;
+    const { next, seen, capped } = mergeFlowerScan(inventory, scan);
     usePlacement.setState({ scan: null });
-    if (!matched) {
+    if (!seen.length) {
       toast.error(t('flowerWorkbench.placement.noResult'));
       return;
     }
-    apply(next);
-    const message = t('flowerWorkbench.placement.synced', { count: matched });
+    apply(next, seen);
+    const message = t('flowerWorkbench.placement.synced', { count: seen.length });
     usePlacement.setState({ message });
     toast.success(message);
     if (capped.length) {
       const names = new Intl.ListFormat(uiLanguage(i18n.language), { type: 'unit' }).format(capped);
       toast.warning(t('flowerWorkbench.placement.capped', { names }));
     }
-  }, [open, inventory, apply, scan, t, i18n.language]);
+  }, [open, wasOpen, inventory, apply, scan, t, i18n.language]);
 }
 
 async function startTask(label: string, params: Record<string, unknown>, onSuccess?: () => Promise<void>) {

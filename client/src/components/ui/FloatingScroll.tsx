@@ -26,6 +26,7 @@ export function FloatingScroll({ as: Viewport = 'div', frameClassName = 'flex-1'
     let ratio = 0;
     let idle: number;
     const position = () => {
+      pane.toggleAttribute('data-scrolled', pane.scrollTop > 0);
       thumb.style.transform = 'translateY(' + pane.scrollTop * ratio + 'px)';
     };
     const measure = () => {

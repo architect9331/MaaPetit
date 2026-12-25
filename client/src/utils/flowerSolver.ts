@@ -1,6 +1,7 @@
 import {
   CUSTOM_GARDEN_MAX_SIZE,
   MAX_PLACEMENT_SIDE,
+  canTrimForPlacement,
   createFastMultiEvalContext,
   evaluateGarden,
   fastEvaluateMultiGrid,
@@ -65,7 +66,9 @@ function inspect(params: Params, field: Field, score?: CandidateScore) {
     }
     if (alone) isolated.push(i);
   }
-  return { score, checks, isolated, blocked: garden.blockedCount, side: Math.max(rows, cols) };
+  const side = Math.max(rows, cols);
+  const fitsPlacement = side <= MAX_PLACEMENT_SIDE || canTrimForPlacement(params.spaceMode, boundaryMode, garden);
+  return { score, checks, isolated, blocked: garden.blockedCount, side, fitsPlacement };
 }
 
 function betterScore(params: Params, next: CandidateScore, prior: CandidateScore) {
@@ -101,6 +104,7 @@ export function polishFlowerLayout(params: Params, start: Layout, stop?: () => b
 
 export function preservesLayout(next: ReturnType<typeof inspect>, prior: ReturnType<typeof inspect>) {
   if (prior.side <= MAX_PLACEMENT_SIDE && next.side > MAX_PLACEMENT_SIDE) return false;
+  if (prior.fitsPlacement && !next.fitsPlacement) return false;
   if (next.blocked > prior.blocked || next.isolated.length > prior.isolated.length) return false;
   // 不用总分掩盖混种中个别目标的损失。同档的目标也逐个保护。
   return prior.checks.every((n, i) => next.checks[i] >= (prior.checks.length > 1 ? n : Math.min(n, 1)));

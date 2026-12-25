@@ -96,6 +96,8 @@ describe('option validation', () => {
       '[{"recipe": "时鱼汤"}]',
       '[{"recipe": "时鱼汤", "portions": "5"}]',
       '[{"recipe": "时鱼汤", "portions": 1000}]',
+      '[{"recipe":"时鱼汤","portions":-2}]',
+      '[{"recipe":"时鱼汤","portions":-1,"target":"unlock"}]',
       '[{"recipe": "时鱼汤", "portions": 1.5}]',
       '[{"recipe": "时鱼汤", "portions": 1, "materials": "鲑鱼"}]',
       '[{"recipe": "时鱼汤", "portions": 1, "materials": [["41002", 7]]}]',
@@ -107,12 +109,13 @@ describe('option validation', () => {
     for (const value of [
       '鲑鱼*10', '[]', '{"41002": -1}', '{"41002": 1.5}', '{"41002": "3"}', '{"41002": 1000}',
       '{"41002": {"stars": []}}', '{"41002": {"stars": [4]}}', '{"41002": {"stars": ["1"]}}', '{"41002": {"stars": 1}}',
-      '{"41002": {"keep": {"4": 1}}}', '{"41002": {"keep": {"1": -1}}}', '{"41002": {"keep": {"1": 2.5}}}',
+      '{"41002": {"keep": {"4": 1}}}', '{"41002": {"keep": {"1": -2}}}', '{"41002": {"keep": {"1": 2.5}}}',
       '{"41002": {"keep": [1]}}', '{"41002": [1]}', '{"41002": null}',
     ]) {
       expect(bad(reserveInput, value), value).toBe(true);
     }
     for (const value of [
+      '{"all_fish": {"keep": {"1": -1, "2": 0}}}',
       '', '{}', reserveOptionValue(plan.reserve), '{"41002": 3}', '{"41002": {}}', '{"30161": {"keep": {"0": 5}}}',
       '{"41002": {"stars": [1, 3], "keep": {"1": 4, "2": 0, "3": 6}}}',
     ]) {
@@ -134,7 +137,9 @@ describe('option validation', () => {
 
 describe('task list summary', () => {
   it('names the dishes and the reserve, and leaves an empty reserve out', () => {
-    expect(cookingOptionSummary(planInput, planOptionValue(plan.entries), t)).toBe('cookingPlanOption.summaryDishes(count=3)');
+    expect(cookingOptionSummary(planInput, planOptionValue(plan.entries), t)).toBe('cookingPlanOption.summaryDishes(count=2)');
+    expect(cookingOptionSummary(planInput, planOptionValue([plan.entries[1]]), t)).toBe('cookingPlanOption.summarySkipped');
+    expect(cookingOptionSummary(planInput, '[{"recipe":"时鱼汤","portions":0}]', t)).toBe('cookingPlanOption.summaryDishes(count=1)');
     expect(cookingOptionSummary(planInput, '[]', t)).toBe('cookingPlanOption.summaryEmpty');
     // An old explore-only entry (0 portions) runs no more, as the editor shows: it is not counted.
     const old = JSON.stringify([{ recipe: '时鱼汤', portions: 0, target: 'unlock' }, { recipe: '菌菇汤', portions: 2, target: 'unlock' }]);
@@ -169,7 +174,7 @@ describe('task list summary', () => {
       .find((item) => item.name === 'plan')!.option!;
     const values = { ...input('AutoCook_Plan', planOptionValue(plan.entries)), ...input('AutoCook_Reserve', '{"41002": 4}') };
     expect(nestedCookingSummaries(nested, values, options, t)).toEqual([
-      'cookingPlanOption.summaryDishes(count=3)',
+      'cookingPlanOption.summaryDishes(count=2)',
       'cookingPlanOption.summaryReserve(count=1)',
     ]);
     // Not saved yet: the defaults, an empty list and no reserve.

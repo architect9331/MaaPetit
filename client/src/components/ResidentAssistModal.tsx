@@ -21,6 +21,7 @@ import {
   Footprints,
   Gift,
   Hammer,
+  Sprout,
   Hand,
   MessageSquareMore,
   Music,
@@ -41,6 +42,7 @@ import {
   useExplorationStore,
 } from '@/services/explorationService';
 import {
+  canObserveFertilizer,
   canRemindStarOrder,
   defaultStarOrderOptions,
   starOrderPrices,
@@ -79,6 +81,7 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistRhythm', category: 'activity', icon: Music },
   { key: 'AssistCooking', category: 'activity', icon: CookingPot },
   { key: 'AssistCrafting', category: 'activity', icon: Hammer },
+  ...(canObserveFertilizer ? [{ key: 'AssistFertilizerReminder' as const, category: 'activity' as const, icon: Sprout }] : []),
   { key: 'AssistFootprints', category: 'claim', icon: Footprints },
   { key: 'AssistEncyclopedia', category: 'claim', icon: BookOpen },
   ...(canRemindStarOrder ? [{ key: 'AssistStarOrder' as const, category: 'claim' as const, icon: Bell }] : []),

@@ -239,3 +239,10 @@ describe('fishingOverlayStats', () => {
     expect(buildFishingOverlayViewModel(mock, now).isLiveSession).toBe(false);
   });
 });
+
+it('changes the active ledger at 06:00 on the selected game server', () => {
+  const before = new Date('2026-12-20T10:59:59Z');
+  expect(buildFishingOverlayViewModel(null, before, 'us').dayKey).toBe('2026-12-19');
+  expect(buildFishingOverlayViewModel(null, before, 'eu').dayKey).toBe('2026-12-20');
+  expect(buildFishingOverlayViewModel(null, new Date('2026-12-20T11:00:00Z'), 'us').dayKey).toBe('2026-12-20');
+});

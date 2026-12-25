@@ -66,6 +66,8 @@ pub struct FishingOverlayOptions {
     pub preview_reset_nonce: Option<u64>,
     #[serde(default)]
     pub language: Option<String>,
+    #[serde(default)]
+    pub game_server: Option<String>,
     #[serde(default = "default_ui_mode")]
     pub ui_mode: String,
     #[serde(default = "default_island_theme")]
@@ -156,6 +158,7 @@ impl Default for FishingOverlayOptions {
             preview: false,
             preview_reset_nonce: None,
             language: None,
+            game_server: None,
             ui_mode: default_ui_mode(),
             island_theme: default_island_theme(),
             island_collapse_mode: default_island_collapse_mode(),

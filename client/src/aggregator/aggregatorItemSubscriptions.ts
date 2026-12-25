@@ -1,6 +1,5 @@
 import type { AggregatorItem } from '@/market/contract';
-import { normalizeAlertStarCode } from '@/market/listingRules';
-import { loadAggregatorFavorites } from '@/aggregator/aggregatorFavorites';
+import { normalizeAlertStarCode, pickItemStarCode } from '@/market/listingRules';
 import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
 
 export interface AggregatorItemSubscription {
@@ -158,10 +157,6 @@ export function toDateTimeLocalValue(timestamp: number): string {
   return date.toISOString().slice(0, 16);
 }
 
-export function loadSavedAggregatorFavoriteNames(): string[] {
-  return loadAggregatorFavorites().map(({ itemName }) => itemName);
-}
-
 function itemNameTokens(value: string): string[] {
   return value.split(/[\n,，、;；/|+＋]+/).map((token) => normalizeSubscriptionItemName(token)).filter(Boolean);
 }
@@ -219,9 +214,7 @@ export function listingMatchesSubscription(
 }
 
 function starCode(item: AggregatorItem): string {
-  const value = item.star_code ?? item.starCode;
-  if (typeof value !== 'string') return '';
-  return normalizeAlertStarCode(value);
+  return normalizeAlertStarCode(pickItemStarCode(item));
 }
 
 export interface AggregatorReminderTextLabels {
@@ -239,6 +232,12 @@ const defaultReminderTextLabels: AggregatorReminderTextLabels = {
   starCodes: '星空码',
 };
 
+export function isActiveShoppingListing(itemName: string, item: AggregatorItem, options?: ListingMatchOptions): boolean {
+  const status = String(item.status ?? 'active').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
+  return !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(status)
+    && listingMatchesSubscription(itemName, String(item.item_name ?? ''), options);
+}
+
 export function buildAggregatorReminderItemText(
   itemName: string,
   listings: readonly AggregatorItem[],
@@ -249,11 +248,7 @@ export function buildAggregatorReminderItemText(
   const matchOptions: ListingMatchOptions | undefined = labels.resolveCanonical || labels.formatItemName
     ? { resolveCanonical: labels.resolveCanonical, formatName: labels.formatItemName }
     : undefined;
-  const matches = listings.filter((item) => {
-    const status = String(item.status ?? 'active').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
-    return !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(status)
-      && listingMatchesSubscription(itemName, String(item.item_name ?? ''), matchOptions);
-  });
+  const matches = listings.filter(item => isActiveShoppingListing(itemName, item, matchOptions));
   if (!matches.length) return `${displayName}\n${labels.noListings}`;
   const codes = [...new Set(matches.map(starCode).filter(Boolean))].slice(0, MAX_STAR_CODES_PER_ITEM);
   if (!codes.length) return `${displayName}\n${labels.noStarCodes}`;

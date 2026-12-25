@@ -17,7 +17,7 @@ const assist = read('../src/components/ResidentAssistModal.tsx');
 describe('shared header action contract', () => {
   it('keeps the compact label visually hidden while preserving its accessible name', () => {
     expect(css).toMatch(
-      /@media\s*\(max-width:\s*1079px\)\s*\{\s*\.mp-action-label-collapse\s*\{[^}]*position:\s*absolute;[^}]*width:\s*1px;[^}]*height:\s*1px;[^}]*overflow:\s*hidden;[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\);[^}]*white-space:\s*nowrap;/s,
+      /@container\s+mp-viewport\s*\(max-width:\s*1079px\)\s*\{\s*\.mp-action-label-collapse\s*\{[^}]*position:\s*absolute;[^}]*width:\s*1px;[^}]*height:\s*1px;[^}]*overflow:\s*hidden;[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\);[^}]*white-space:\s*nowrap;/s,
     );
     expect(button).toContain("collapseLabel && 'mp-action-label-collapse'");
     expect(button).not.toContain('display: none');
@@ -53,7 +53,7 @@ describe('shared header action contract', () => {
 
   it('uses the same 1080px breakpoint for header actions and handbook progress details', () => {
     expect(css).toMatch(
-      /@media\s*\(min-width:\s*1080px\)\s*\{\s*\.mp-progress-summary-label\s*\{[^}]*display:\s*inline;[^}]*\}\s*\.mp-progress-summary-track\s*\{[^}]*display:\s*inline-block;[^}]*\}/s,
+      /@container\s+mp-viewport\s*\(min-width:\s*1080px\)\s*\{\s*\.mp-progress-summary-label\s*\{[^}]*display:\s*inline;[^}]*\}\s*\.mp-progress-summary-track\s*\{[^}]*display:\s*inline-block;[^}]*\}/s,
     );
     expect(css).not.toContain('@media (min-width: 960px)');
     expect(css).not.toContain('@media (max-width: 1023px)');
@@ -73,8 +73,11 @@ describe('shared header action contract', () => {
     expect(aggregator).toContain('className="aggregator-primary"');
     expect(albumHeader).toContain('items={sourceMenuItems}');
     expect(albumHeader).toContain('ariaLabel={exportLabel}');
-    expect(albumHeader).toContain('label={gameDirLabel || t(\'photoAlbum.selectGameDir\')}');
-    expect(albumHeader).not.toContain('label={displayGameDir ||');
+    expect(albumHeader).toContain('label={menuLabel}');
+    expect(albumHeader).toContain('directoryDisplayName(displayDir)');
+    expect(albumHeader).toContain('onChange={onSourceChange}');
+    expect(albumHeader).toContain('onChange={onSelectFolder}');
+    expect(albumHeader).not.toContain('label={displayDir ||');
     expect(stats).toContain('items={headerMenuItems}');
     expect(assist).toContain('data-testid="resident-assist-docs-link"');
     expect(assist).toContain('ariaLabel={t(\'docs.tutorial\'');

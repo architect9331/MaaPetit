@@ -23,11 +23,7 @@ export function PageFrame({ as: Root = 'div', split, scrollKey, className, onScr
     <FloatingScroll
       as={Root}
       ref={resetScroll}
-      onScroll={(event) => {
-        const page = event.currentTarget;
-        page.toggleAttribute('data-scrolled', page.scrollTop > 0);
-        onScroll?.(event);
-      }}
+      onScroll={onScroll}
       className={clsx('mp-page', className)}
       {...props}
     />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,9 @@ interface Props {
   describedBy?: string;
   hasError?: boolean;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string) => void | boolean;
+  triggerIcon?: ReactNode;
+  tooltip?: string;
   reminder?: boolean;
   disabled?: boolean;
   label?: string;
@@ -55,18 +57,19 @@ function TimeColumn({ label, value, count, onChange }: {
   </div>;
 }
 
-export function DateTimePicker({ value, onChange, label, reminder = false, disabled, className, addLabel, describedBy, hasError }: Props) {
+export function DateTimePicker({ value, onChange, label, triggerIcon, tooltip, reminder = false, disabled, className, addLabel, describedBy, hasError }: Props) {
   const { t, i18n } = useTranslation();
   const locale = uiLanguage(i18n.language);
-  const dateLabel = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'full' }), [locale]);
+  const [open, setOpen] = useState(false);
+  const dateLabel = useMemo(() => open && reminder ? new Intl.DateTimeFormat(locale, { dateStyle: 'full' }) : null, [open, reminder, locale]);
   const weekdays = useMemo(() => {
+    if (!open || !reminder) return [];
     const formatter = new Intl.DateTimeFormat(locale, { weekday: 'narrow' });
     return Array.from({ length: 7 }, (_, i) => formatter.format(new Date(2024, 0, 1 + i)));
-  }, [locale]);
+  }, [open, reminder, locale]);
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
   const [minimum, setMinimum] = useState('');
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
@@ -133,8 +136,7 @@ export function DateTimePicker({ value, onChange, label, reminder = false, disab
       setMinimum(nextMinute(Date.now()));
       return;
     }
-    dismiss();
-    onChange(draft);
+    if (onChange(draft) !== false) dismiss();
   };
   useEffect(() => () => closing.current?.cancel(), []);
   useEffect(() => {
@@ -180,7 +182,7 @@ export function DateTimePicker({ value, onChange, label, reminder = false, disab
   const tight = position && position.maxHeight < (reminder && position.width >= 352 ? 329 : preferredHeight);
   const caption = addLabel ?? label ?? t('picker.time');
   const Icon = reminder ? CalendarDays : Clock3;
-  const formatted = reminder && value
+  const formatted = !triggerIcon && reminder && value
     ? new Date(value).toLocaleString(locale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     : value || '--:--';
   const start = month + '-01';
@@ -189,14 +191,15 @@ export function DateTimePicker({ value, onChange, label, reminder = false, disab
 
   return <>
     <button type="button" ref={triggerRef} disabled={disabled}
-      className={addLabel ? 'mp-btn mp-btn-sm' : 'mp-input mp-date-trigger ' + (className ?? '')}
+      data-mp-tooltip={open ? undefined : tooltip}
+      className={triggerIcon ? 'mp-action mp-action-quiet mp-action-icon' : addLabel ? 'mp-btn mp-btn-sm' : 'mp-input mp-date-trigger ' + (className ?? '')}
       aria-describedby={describedBy} aria-invalid={hasError || undefined}
-      aria-label={addLabel ?? caption + ' ' + formatted} aria-expanded={open} aria-haspopup="dialog" aria-controls={visible ? id : undefined}
+      aria-label={triggerIcon ? caption : addLabel ?? caption + ' ' + formatted} aria-expanded={open} aria-haspopup="dialog" aria-controls={visible ? id : undefined}
       onKeyDown={e => {
         if (e.key === 'ArrowDown' && !open) { e.preventDefault(); show(); }
       }}
       onClick={() => open && !closing.current ? close() : show()}>
-      {addLabel ? <><Plus size={14}/>{addLabel}</> : <><span className="truncate">{formatted}</span><Icon size={16}/></>}
+      {triggerIcon ?? (addLabel ? <><Plus size={14}/>{addLabel}</> : <><span className="truncate">{formatted}</span><Icon size={16}/></>)}
     </button>
     {visible && createPortal(
       <div className={hasWallpaper ? 'has-background-image' : undefined}>
@@ -221,7 +224,7 @@ export function DateTimePicker({ value, onChange, label, reminder = false, disab
                 {weekdays.map((name, i) => <span key={i}>{name}</span>)}
                 {monthGrid(month).map(key => <button type="button" key={key} data-day={key}
                   data-outside={!key.startsWith(month)} disabled={key < firstDay}
-                  aria-label={dateLabel.format(new Date(key + 'T12:00'))}
+                  aria-label={dateLabel?.format(new Date(key + 'T12:00'))}
                   aria-current={key === today ? 'date' : undefined} aria-pressed={key === day}
                   tabIndex={key === (day.startsWith(month) ? day : start < firstDay ? firstDay : start) ? 0 : -1}
                   onClick={() => selectDay(key)}>{Number(key.slice(-2))}</button>)}

@@ -2,7 +2,7 @@
 //! can only refresh that scene within the selected run and instance.
 use super::super::fishing::FishingOverlayOptions;
 use chrono::{DateTime, Utc};
-use maapetit_island::data::game_day;
+use maapetit_game_time::game_day;
 use maapetit_maa::{HarvestSessionEvent, EXPLORATION_INSTANCE_ID};
 use serde_json::{json, Value};
 use std::{
@@ -368,7 +368,7 @@ impl Resident {
             return (o, changed);
         }
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, o.game_server.as_deref());
         let now = now.timestamp_micros();
         let run = if listen {
             o.fishing_run_id.as_deref().unwrap_or_default()
@@ -484,6 +484,8 @@ fn summary(v: &Value, c: &Value) -> Value {
 mod tests {
     use super::*;
     use maapetit_maa::HarvestSessionData;
+    // Each listening update drains the process-wide event queue.
+    static QUEUE_TEST: Mutex<()> = Mutex::new(());
     const NOW: i64 = 1_800_000_000_000_000;
     fn fixture() -> Resident {
         Resident {
@@ -542,6 +544,7 @@ mod tests {
 
     #[test]
     fn auto_mode_switches_on_first_event_and_resets_for_next_scene() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("auto".into()),
@@ -557,7 +560,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,
@@ -596,6 +599,7 @@ mod tests {
 
     #[test]
     fn fixed_scene_standby_waits_hidden_until_matching_event() {
+        let _guard = QUEUE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Resident::default();
         let o = FishingOverlayOptions {
             island_scene: Some("insect".into()),
@@ -611,7 +615,7 @@ mod tests {
         assert!(r.standby());
 
         let now = Utc::now();
-        let day = game_day(now);
+        let day = game_day(now, None);
         let ts = now.timestamp_micros();
         enqueue(Event::Packet(json!({
             "scene":"shore","at":ts,"caught":true,"name":"海星","catches":1,"species":1,

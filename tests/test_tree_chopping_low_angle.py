@@ -7,14 +7,14 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from maapetit.agent.chop_viewgen_ai import (
+from maapetit.agent.tree_chopping.viewgen_ai import (
     CHOP_VIEWGEN_MODEL_PATH,
     ChopViewGenSegmenterAI,
     ViewGenSegResult,
     build_low_angle_chop_roi_mask,
     build_low_angle_line_roi_mask,
 )
-from maapetit.agent.tree_chopping_low_angle import (
+from maapetit.agent.tree_chopping.low_angle import (
     CHOP_TARGET_Y,
     LOWANGLE_CANON_H,
     LOWANGLE_CANON_W,
@@ -270,7 +270,7 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         self.assertEqual(len(right_tiles), 1)
 
     def test_recenter_wide_deadband_and_reversal_block(self) -> None:
-        from maapetit.agent.tree_chopping_low_angle import LowAngleRouteView
+        from maapetit.agent.tree_chopping.low_angle import LowAngleRouteView
         import maapetit.agent.action.tree_chopping_low_angle as mod
 
         taps: list[tuple[str, float]] = []

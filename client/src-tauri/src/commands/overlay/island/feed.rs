@@ -14,8 +14,8 @@ use std::{
 
 pub(crate) static REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn read(scene: &str, run: Option<&str>) -> Result<Value, String> {
-    let day = data::game_day(Utc::now());
+fn read(scene: &str, run: Option<&str>, server: Option<&str>) -> Result<Value, String> {
+    let day = maapetit_game_time::game_day(Utc::now(), server);
     if scene == "beachcombing" {
         let keys = maapetit_account::island_harvest_keys()?;
         let single = keys.len() == 1;
@@ -120,7 +120,8 @@ impl Feed {
         let changed = self.scene != scene
             || self.run.as_deref() != run
             || self.active != o.fishing_active
-            || self.config.is_none();
+            || self.config.is_none()
+            || self.config.as_ref().and_then(|c| c["gameServer"].as_str()) != o.game_server.as_deref();
         if changed {
             let settle = self.scene == scene && self.active && !o.fishing_active;
             let owner = run.map(str::to_owned);
@@ -142,10 +143,14 @@ impl Feed {
                 self.retry = Some(now + Duration::from_millis(750))
             }
         }
-        if changed || (config_changed && self.config.as_deref() != Some(config)) {
-            self.epoch = self.epoch.wrapping_add(1);
-            self.config = Some(Arc::new(config.clone()));
-            self.selection = None;
+        if changed || config_changed {
+            let mut snapshot = config.clone();
+            snapshot["gameServer"] = serde_json::json!(o.game_server);
+            if changed || self.config.as_deref() != Some(&snapshot) {
+                self.epoch = self.epoch.wrapping_add(1);
+                self.config = Some(Arc::new(snapshot));
+                self.selection = None;
+            }
         }
         let (seq, packet) = super::super::debug::latest_island_state(Some(self.sequence));
         if seq != self.sequence {
@@ -202,7 +207,7 @@ impl Feed {
 
             tauri::async_runtime::spawn_blocking(move || {
                 let doc = if refresh {
-                    read(&scene, run.as_deref()).map(Arc::new).ok()
+                    read(&scene, run.as_deref(), c["gameServer"].as_str()).map(Arc::new).ok()
                 } else {
                     None
                 };

@@ -196,7 +196,9 @@ pub(super) fn allows(notification: &Value, preference: Option<&str>) -> bool {
 
 fn channel(id: String, raw: &Value, project: Option<&str>) -> Option<NotificationConfig> {
     // Only legacy transports default to enabled when the flag is absent.
-    if raw["enabled"] == false || (raw["type"] == "telegram" && raw["enabled"] != true) {
+    if raw["enabled"] == false
+        || (matches!(raw["type"].as_str(), Some("telegram" | "bark")) && raw["enabled"] != true)
+    {
         return None;
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
@@ -375,6 +377,26 @@ mod tests {
         assert!(plan.resolve_with_weixin(&config, &config.snapshot(), || None, |_| true).is_empty());
     }
 
+    #[test]
+    fn bark_requires_opt_in_and_does_not_restore_an_old_grant_after_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(root.path(), root.path());
+        let mut raw = json!({"type":"bark", "id":"bk", "deviceKey":"SyntheticBarkDeviceKey22",
+                              "group":"MaaPetit", "level":"timeSensitive"});
+        assert!(channel("bk".into(), &raw, None).is_none());
+        raw["enabled"] = json!(true);
+        assert!(channel("bk".into(), &raw, None).is_some());
+        let settings = |item: Value| json!({"version":"1.0", "instances":[],
+            "settings":{"externalNotification":{"delivery":{"enable":true},"configs":[item]}}});
+        let rev = config.commit(0, settings(raw.clone())).unwrap();
+        let plan = Plan::capture_with_weixin(&config, &config.snapshot(), None, || None).unwrap();
+        let mut changed = raw.clone();
+        changed["level"] = json!("passive");
+        let rev = config.commit(rev, settings(changed)).unwrap();
+        config.commit(rev, settings(raw)).unwrap();
+        assert!(plan.resolve_with_weixin(&config, &config.snapshot(), || None, |_| true).is_empty());
+    }
+
     #[tokio::test]
     async fn mixed_grants_keep_the_original_recipients_but_only_submit_authorized_targets() {
         use crate::delivery_history::{notification_delivery_history, track, Source};
@@ -392,6 +414,7 @@ mod tests {
                     {"id":"private-qq","type":"qqBot","appId":"bot","appSecret":"private-secret","userOpenid":"private-user"},
                     {"id":"private-max","type":"serverChanMax","sendKey":"scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3"},
                     {"id":"private-tele","type":"telegram","enabled":true,"botToken":"123456:private-telegram-sentinel","chatId":"-100234567890","messageThreadId":"7186"},
+                    {"id":"private-bark","type":"bark","enabled":true,"deviceKey":"PrivateBarkSentinelKey22","group":"MaaPetit","level":"timeSensitive"},
                     {"id":"private-hook","type":"customWebhook","url":url,"body":"{}"}
                 ]
             }}
@@ -416,6 +439,7 @@ mod tests {
         channels[0]["appSecret"] = json!("private-replacement");
         channels[1]["sendKey"] = json!("scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1");
         channels[2]["chatId"] = json!("-100234567891");
+        channels[3]["deviceKey"] = json!("ReplacedBarkSentinelKey22");
         let rev = config.commit(rev, rotated).unwrap();
         config.commit(rev, settings).unwrap();
         let targets = plan.resolve_with_weixin(
@@ -458,6 +482,7 @@ mod tests {
         assert_eq!(
             outcomes,
             [
+                ("bark", "not_attempted"),
                 ("clawbotLive", "not_attempted"),
                 ("customWebhook", "accepted"),
                 ("qqBot", "not_attempted"),
@@ -467,7 +492,7 @@ mod tests {
             ]
         );
         let serialized = history.to_string();
-        for sensitive in ["private-", "scx-", "127.0.0.1", "-100234567890"] {
+        for sensitive in ["private-", "scx-", "127.0.0.1", "-100234567890", "PrivateBarkSentinel"] {
             assert!(!serialized.contains(sensitive));
         }
     }

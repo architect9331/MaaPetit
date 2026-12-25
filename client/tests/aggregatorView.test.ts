@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, detectWindowRollover, nextChannelResetMs, formatCountdownHMS, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
+import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, resetDuration, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getWantedMatchChannel, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
 import { responseBelongsToWindow } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import en from '../src/i18n/locales/en-US';
@@ -7,8 +7,8 @@ import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import type { AggregatorFetchResponse } from '../src/market/contract';
-import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
+import type { AggregatorFetchResponse, AggregatorListData } from '../src/market/contract';
+import { feedFailureDetail, getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
 
 describe('aggregator errors shown to users', () => {
   it.each([
@@ -35,6 +35,14 @@ afterEach(() => vi.unstubAllGlobals());
 const identity = { starCode: 'AB12CD34', authorName: 'fixture', authorUid: '123456789' };
 const now = Date.parse('2026-12-08T12:00:00+08:00');
 describe('channel and reset view model', () => {
+  it('orders undated Glenn catalog items by planet count or numeric price', () => {
+    const items = [{ id: 1, price: '90', item_count: 40 }, { id: 2, price: 120, item_count: 3 }];
+    expect(sortClientItems(items, 'planetsAsc').map(item => item.id)).toEqual([2, 1]);
+    expect(sortClientItems(items, 'planetsDesc').map(item => item.id)).toEqual([1, 2]);
+    expect(sortClientItems(items, 'priceAsc').map(item => item.id)).toEqual([1, 2]);
+    expect(sortClientItems(items, 'priceDesc').map(item => item.id)).toEqual([2, 1]);
+  });
+
   it('covers five flat channels and authorized original URLs', () => {
     expect(AGGREGATOR_CHANNELS).toHaveLength(5);
     expect(new Set(AGGREGATOR_CHANNELS.map(c => CHANNEL_ENDPOINT_MAP[c])).size).toBe(5);
@@ -46,22 +54,57 @@ describe('channel and reset view model', () => {
     expect(nextChannelResetMs('vegetable_price', now)).toBe(Date.parse('2026-12-08T20:00:00+08:00'));
     expect(nextChannelResetMs('shop', now)).toBe(Date.parse('2026-12-09T06:00:00+08:00'));
     expect(nextChannelResetMs('wanted', now)).toBeNull();
-    expect(formatCountdownHMS(3_661_000)).toBe('01:01:01'); expect(formatCountdownHMS(-1)).toBe('00:00');
+    expect(resetDuration(3_661_000, 'en-US')).toBe('1h 1m');
+    expect(resetDuration(60_000, 'en-US')).toBe('1m');
+    expect(resetDuration(59_100, 'en-US')).toBe('60s');
+    expect(resetDuration(-1, 'en-US')).toBe('0s');
   });
-  it('rejects stale-window responses and filters timestamp/identity/hidden items before display', () => {
+  it('rejects stale-window responses and filters timestamp/identity items before display', () => {
     const response = { endpoint: 'vegetable_prices', windowKey: aggregatorWindowKey('vegetable_prices', now - 1) } as AggregatorFetchResponse;
     expect(responseBelongsToWindow(response, now)).toBe(false);
     const items = [{ id: 1, star_code: 'AB12CD34', created_at: '2026-12-08 11:59:59' }, { id: 2, star_code: 'AB12CD34', created_at: '2026-12-08 12:00:00' }, { id: 3, author_name: 'other' }];
     expect(filterClientItems('vegetable_price', items, { now, search: 'ab12' }).map(i => i.id)).toEqual([2]);
-    expect(filterClientItems('consignment', items, { hiddenConsignmentIds: new Set(['1', '3']) }).map(i => i.id)).toEqual([2]);
+    expect(filterClientItems('consignment', items, { search: 'other' }).map(i => i.id)).toEqual([3]);
   });
   it('sorts the loaded page by time, name or likes without mutating cached data', () => {
     const items = [{ id: 1, item_name: 'B', likes: 2, created_at: '2026-12-08T12:00:00Z' }, { id: 2, item_name: 'A', likes: 5, created_at: '2026-12-08T13:00:00Z' }];
     expect(sortClientItems(items, 'likes').map(i => i.id)).toEqual([2, 1]);
     expect(sortClientItems(items, 'name').map(i => i.id)).toEqual([2, 1]);
+    expect(sortClientItems(items, 'likesAsc').map(i => i.id)).toEqual([1, 2]);
+    expect(sortClientItems(items, 'nameDesc').map(i => i.id)).toEqual([1, 2]);
     expect(sortClientItems(items, 'recent').map(i => i.id)).toEqual([2, 1]);
     expect(sortClientItems(items, 'oldest').map(i => i.id)).toEqual([1, 2]);
     expect(items.map(i => i.id)).toEqual([1, 2]);
+  });
+  it('copies every quote and sorts repeated crops by the relevant extreme', () => {
+    const response = {
+      endpoint: 'vegetable_prices', data: { items: [9, 8, 7].map((price, id) => ({
+        id, star_code: id === 1 ? 'XY12CD34' : 'AB12CD34', crops_data: '辣椒:' + price, created_at: '2026-12-08 12:10:00',
+      })) },
+    } as AggregatorFetchResponse<AggregatorListData>;
+    for (const ascending of [true, false]) {
+      const { listings } = buildAggregatorPageView('vegetable_price', response, {
+        cropOrder: { crop: '辣椒', ascending }, localOrder: 'recent', localSearchPaginated: true, page: 1, limit: 10, now,
+      });
+      expect(formatPagePrices(listings, name => name)).toEqual(['AB12CD34  辣椒 9  辣椒 7', 'XY12CD34  辣椒 8']);
+    }
+  });
+  it('ranks whole players before pagination and leaves missing prices last in either direction', () => {
+    const response = {
+      endpoint: 'vegetable_prices', data: { pagination: { page: 1, limit: 4, total: 4 }, items: [
+        { id: 1, star_code: 'AB12CD34', crops_data: '土豆:46' },
+        { id: 2, star_code: 'XY12CD34', crops_data: '土豆:48' },
+        { id: 3, star_code: 'AB12CD34', crops_data: '草莓:23' },
+        { id: 4, star_code: 'DE12CD34', crops_data: '草莓:41' },
+      ].map(item => ({ ...item, created_at: '2026-12-08 12:10:00' })) },
+    } as AggregatorFetchResponse<AggregatorListData>;
+    const page = (ascending: boolean, page: number) => buildAggregatorPageView('vegetable_price', response, {
+      cropOrder: { crop: '草莓', ascending }, localOrder: 'recent', localSearchPaginated: true, page, limit: 1, now,
+    }).listings[0];
+    expect(page(false, 1).item.id).toBe(4);
+    expect(page(true, 1).records.map(row => row.id)).toEqual([1, 3]);
+    expect(page(true, 3).item.id).toBe(2);
+    expect(page(false, 3).item.id).toBe(2);
   });
   it('re-paginates vegetable_price and featured_flower local search matches starting from page 1 (#261)', () => {
     // 24 non-matching items (page 1) followed by 3 matching items on later pages, including 2 from the same player.
@@ -96,6 +139,11 @@ describe('channel and reset view model', () => {
     expect(page1.listings).toHaveLength(2);
     expect(page1.listings[0].records.map(r => r.id)).toEqual(['hit-1', 'hit-2']);
     expect(page1.listings[1].records.map(r => r.id)).toEqual(['hit-3']);
+
+    const second = buildAggregatorPageView('vegetable_price', vegResponse, {
+      search: '草莓', localOrder: 'recent', page: 2, limit: 1, localSearchPaginated: true, now,
+    });
+    expect(formatPagePrices(second.listings, name => name === '番茄' ? 'Tomato' : name)).toEqual(['CD34EF56  Tomato 45']);
 
     // Multi-page featured_flower search results slice cleanly across pages and clamp out-of-range page numbers.
     const flowerItems = [
@@ -209,6 +257,10 @@ describe('channel and reset view model', () => {
       language: 'vi-VN',
     });
     expect(new Set(allView.listings.map(l => l.key)).size).toBe(3);
+    const continuous = buildAggregatorPageView('consignment', {
+      ...dupConsignResponse, data: { ...dupConsignResponse.data, pagination: { page: 2, limit: 2, total: 3 } },
+    }, { localOrder: 'recent', page: 1, limit: 2, continuous: true, localSearchPaginated: false, now, language: 'vi-VN' });
+    expect(continuous.listings.map(row => row.item.item_name)).toEqual(['蓝莓', '菠萝', '陨星矿石']);
     const oreView = buildAggregatorPageView('consignment', dupConsignResponse, {
       search: 'Thiên Thạch',
       localOrder: 'recent',
@@ -251,6 +303,11 @@ describe('response ownership, helper and view persistence', () => {
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_shop_items_batch', upstreamStatus: 200, ownerToken: 'fixture-owner', data: { items: [{ id: 1 }, { id: 'safe', ownerToken: 'per-item' }, { id: '../invalid' }] } })).toEqual([{ id: '1', ownerToken: 'fixture-owner' }, { id: 'safe', ownerToken: 'per-item' }]);
     expect(extractOwnerEntriesFromMutationResponse({ action: 'create_vegetable_price', upstreamStatus: 200, ownerToken: null, data: { ticket: { id: 'ticket', ownerToken: 'fixture' } } })).toEqual([{ id: 'ticket', ownerToken: 'fixture' }]);
     expect(extractWantedMatches({ matches: [{ id: 1 }, null] })).toEqual([{ id: 1 }]);
+    expect(extractWantedMatches({ data: { matches: [{ id: 2 }, null] } })).toEqual([{ id: 2 }]);
+    expect(getWantedMatchChannel({ id: 1, sourceType: 'shop' })).toBe('shop');
+    expect(getWantedMatchChannel({ id: 1, sourceType: 'gelian_shop' })).toBe('shop');
+    expect(getWantedMatchChannel({ id: 1, source_type: 'consignment' })).toBe('consignment');
+    expect(getWantedMatchChannel({ id: 1 })).toBeNull();
     expect(getItemLikes({ id: 1, likes: -1 })).toBe(0); expect(getItemOfferCount({ id: 1, offer_count: 2 })).toBe(2);
   });
   it('persists only valid local helper IDs and view selection', () => {
@@ -276,4 +333,33 @@ describe('five language completeness', () => {
       for (const [key, value] of Object.entries(current)) { expect(value.trim()).not.toBe(''); expect((value.match(/\{\{\w+\}\}/g) ?? []).sort()).toEqual((expected[key].match(/\{\{\w+\}\}/g) ?? []).sort()); }
     }
   });
+});
+
+it('exposes the entire loaded product batch to the virtual viewport', () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({ id: i, item_name: String(i), seller_count: 100 - i }));
+  const data = { items, grouped: true, pagination: { page: 1, limit: 100, total: 874 } };
+  const view = buildAggregatorPageView('shop', { data } as AggregatorFetchResponse<typeof data>, {
+    page: 3, limit: 24, localOrder: 'planetsDesc', now, localSearchPaginated: false,
+  });
+  expect(view.totalPages).toBe(1);
+  expect(view.total).toBe(874);
+  expect(view.items).toHaveLength(100);
+  expect(view.items[99].item_name).toBe('99');
+});
+
+it('finds a GameTA product by exact numeric ID while retaining the catalog row', () => {
+  const items = ['12', '123'].map(id => ({ id: 'glenn-cat-' + id, item_name: '灯', gameta_catalog_item: true }));
+  expect(filterClientItems('shop', items, { search: '#12', now })).toEqual([items[0]]);
+});
+
+it.each([
+  ['{"error":{"code":"UPSTREAM_UNAVAILABLE","message":"NETWORK_DNS"}}', 'aggregator.errors.dns'],
+  ['NETWORK_REFUSED', 'aggregator.errors.refused'],
+  ['TimeoutError: request timed out', 'aggregator.errors.timeout'],
+  ['NETWORK_TLS', 'aggregator.errors.tls'],
+  ['Failed to fetch', 'aggregator.errors.connect'],
+  ['API POST /aggregator/fetch failed (502): {"error":{"message":"Aggregator upstream unavailable (504)"}}', 'HTTP 504'],
+  ['private-token', 'aggregator.operationFailed'],
+])('shows a safe sync failure for %s', (reason, expected) => {
+  expect(feedFailureDetail(reason, key => key)).toBe(expected);
 });

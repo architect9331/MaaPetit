@@ -10,11 +10,17 @@ import {
 } from '@/utils/materialPrices';
 import {
   AUTO_COOK_MAX_DISHES,
+  FOLLOW_PREVIOUS,
+  planFromOption,
+  planOptionValue,
+  planParam,
+  setPlanMaterial,
   AUTO_COOK_PLAN_KEY,
   autoCookParams,
   estimateServings,
   hasStockReading,
   loadAutoCookPlan,
+  saveAutoCookPlan,
   plannable,
   roundsFor,
   sanitizePlan,
@@ -26,7 +32,7 @@ import {
   reserveParam,
   reserveStock,
   sanitizeReserve,
-  parseReserveCount,
+  parseCookingCount,
   setReserveKeep,
   setReserveLevel,
   setReserveStars,
@@ -147,8 +153,19 @@ describe('auto-cook plan', () => {
     expect(many.entries).toHaveLength(AUTO_COOK_MAX_DISHES);
   });
 
+  it('keeps disabled rows, legacy unlimited rows and new unlimited rows distinct across reloads', () => {
+    const legacy = [{ recipe: '时鱼汤', portions: 0 }];
+    values.set(AUTO_COOK_PLAN_KEY, JSON.stringify({ entries: legacy }));
+    expect(loadAutoCookPlan().entries[0].portions).toBe(-1);
+    expect(planFromOption(JSON.stringify(legacy))?.[0].portions).toBe(-1);
+    const plan = sanitizePlan({ entries: [...legacy, { recipe: '天然沙拉', portions: -1 }, { recipe: '菌菇汤' }] });
+    saveAutoCookPlan(plan);
+    expect(loadAutoCookPlan().entries.map((row) => row.portions)).toEqual([0, -1, 5]);
+    expect(planFromOption(planOptionValue(plan.entries))).toEqual(plan.entries);
+  });
+
   it('splits portions into rounds of five', () => {
-    expect([1, 5, 6, 12, 0].map(roundsFor)).toEqual([1, 1, 2, 3, null]);
+    expect([1, 5, 6, 12, 0, -1].map(roundsFor)).toEqual([1, 1, 2, 3, 0, null]);
   });
 
   it('keeps a chosen ingredient only when the slot accepts it', () => {
@@ -386,21 +403,51 @@ describe('the reserve per star level', () => {
     expect(reserveStock(stock({ [fancy]: [0, 0, 4] }), fancy, undefined, { maxQuality: 'blue' })).toMatchObject({ usable: 0, qualityOut: true });
   });
 
-  it('reads a count, and inf or -1 as keeping all', () => {
-    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseReserveCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
-    // Typed over a count that is still in the box, too.
-    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseReserveCount)).toEqual(Array(8).fill('all'));
-    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseReserveCount)).toEqual(Array(8).fill(null));
+  it('keeps a link across reloads until the following slot is edited by hand', () => {
+    const soup = recipe('时鱼汤');
+    const [id, other] = slotCandidates(soup)[0];
+    const initial = sanitizePlan({ entries: [{ recipe: soup.id, portions: 1 }] }).entries;
+    const linked = setPlanMaterial(initial, soup.id, 1, FOLLOW_PREVIOUS);
+    expect(linked[0].followPrevious).toEqual([1]);
+    const loaded = planFromOption(planOptionValue(linked))!;
+    const changed = setPlanMaterial(loaded, soup.id, 0, [id, 'group:any_fish']);
+    expect(changed[0].materials[1]).toEqual([id, 'group:any_fish']);
+    expect(planParam(changed)[0]).not.toHaveProperty('followPrevious');
+    const manual = setPlanMaterial(changed, soup.id, 1, other);
+    expect(manual[0].followPrevious).toBeUndefined();
+    expect(setPlanMaterial(manual, soup.id, 0, null)[0].materials).toEqual([null, other]);
   });
 
-  it('closes a star level with all kept and opens it with a count, never closing the last one', () => {
+  it('keeps the larger number per fish and star while allowing an individual star override', () => {
+    const [a, b] = slotCandidates(recipe('时鱼汤'))[0];
+    const inventory = stock({ [a]: [15, 7, 100], [b]: [15, 7, 100], '30161': [4] });
+    const raw = { all_fish: { keep: { 1: 10, 2: 2, 3: -1 } }, [a]: { stars: [1, 2, 3], keep: { 1: 1, 2: 4, 3: 99 } } };
+    const reserve = sanitizeReserve(raw);
+    expect(reserveParam(reserve)).toEqual(raw);
+    const limits = { maxStars: 1 as const, reserve };
+    expect(usableStock(inventory, a, limits)).toBe(8);
+    expect(usableStock(inventory, b, limits)).toBe(5);
+    expect(usableStock(inventory, '30161', limits)).toBe(4);
+    expect(reserveStock(inventory, 'all_fish', reserve.all_fish, limits)).toBeNull();
+    expect(pickLevels(inventory, { id: a, maxStars: 1 }, limits)).toEqual([[1, 5], [2, 0], [3, 0]]);
+    expect(usableStock(inventory, b, { reserve: { ...reserve, [b]: { keep: { 1: -1, 2: -1 } } } })).toBe(0);
+  });
+
+  it('reads a count, and inf or -1 as keeping all', () => {
+    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseCookingCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
+    // Typed over a count that is still in the box, too.
+    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseCookingCount)).toEqual(Array(8).fill(-1));
+    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseCookingCount)).toEqual(Array(8).fill(null));
+  });
+
+  it('preserves explicit keep-all values even for the last usable level', () => {
     // Saving 3★ leaves 1★ and 2★ usable.
-    expect(setReserveLevel({ 41002: { keep: { 1: 4 } } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [1, 2], keep: { 1: 4 } } });
+    expect(setReserveLevel({ 41002: { keep: { 1: 4 } } }, '41002', 3, -1)).toEqual({ 41002: { keep: { 1: 4, 3: -1 } } });
     expect(setReserveLevel({ 41002: { stars: [1, 2], keep: {} } }, '41002', 3, 6)).toEqual({ 41002: { stars: [1, 2, 3], keep: { 3: 6 } } });
     // A usable level only changes its count: the default star levels still apply.
     expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 2, 2)).toEqual({ 41002: { keep: { 1: 2 } } });
-    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, 'all', 2)).toEqual({ 41002: { stars: [2], keep: {} } });
-    expect(setReserveLevel({ 41002: { stars: [3], keep: {} } }, '41002', 3, 'all')).toEqual({ 41002: { stars: [3], keep: {} } });
+    expect(setReserveLevel({ 41002: { keep: {} } }, '41002', 1, -1, 2)).toEqual({ 41002: { keep: { 1: -1 } } });
+    expect(setReserveLevel({ 41002: { stars: [3], keep: {} } }, '41002', 3, -1)).toEqual({ 41002: { stars: [3], keep: { 3: -1 } } });
   });
 
   it('switches an old-format row to per star level on the first change, without splitting the total', () => {

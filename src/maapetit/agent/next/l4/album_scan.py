@@ -3,8 +3,9 @@
 Plan: home page → for each section asked for → for each of its tabs → title counts → (skip what
 needs no reading) → top to bottom → names. The game is only looked at, scrolled and paged.
 
-Nothing is saved here. The result goes to ``cache/album-sync.json``, which the client reads while
-the task runs and matches against its own handbook; ``session`` tells its runs apart.
+The result goes to ``cache/album-sync.json`` (``scan_report``), and the client matches it against
+its own handbook. Only the pictures of 家具 and 服饰 are kept here, in ``cache/album-pictures``: the
+backpack scan (``bag_scan``) names items by them.
 """
 
 from __future__ import annotations
@@ -15,23 +16,34 @@ from pathlib import Path
 import re
 from typing import Any
 
-from maapetit.agent.file_io import write_json
 from maapetit.agent.message_log import write_message
-from maapetit.agent.navigation.models import GameWindowClosed
-from maapetit.agent.next.l3 import ALBUM_SECTIONS, AlbumMacros, AlbumReading, AlbumSection, AlbumTab, AlbumTitle, MacroFailed
-from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.task_control import TaskStopped
-from maapetit.paths import app_root
+from maapetit.agent.next.l3 import (
+    ALBUM_SECTIONS,
+    AlbumMacros,
+    AlbumReading,
+    AlbumSection,
+    AlbumTab,
+    AlbumTitle,
+    MacroFailed,
+    pictures_for,
+    save_pictures,
+)
 
-STOPPED = "图鉴同步已停止。"
-MAX_LINES = 120
+from .scan_report import ScanReport, cache_path, run_scan
+
+LABEL = "图鉴同步"
 TITLE_READS = 5  # readings of a tab's title before its count is given up as unclear
 ALL_TABS = tuple(tab.key for section in ALBUM_SECTIONS for tab in section.tabs)
 
 
 def report_path() -> Path:
     """Where the client looks (``read_album_sync`` in ``account_state.rs``)."""
-    return data_directory(app_root()) / "cache" / "album-sync.json"
+    return cache_path("album-sync.json")
+
+
+def pictures_path(tab: str) -> Path:
+    """The pictures kept of the collected items of a 家具 or 服饰 tab, for the backpack scan."""
+    return cache_path("album-pictures", f"{tab}.npz")
 
 
 @dataclass(frozen=True)
@@ -73,15 +85,11 @@ class AlbumPlan:
         return title.clear and self.known.get(tab.key) == (title.collected, title.total)
 
 
-class AlbumReport:
-    """The report file. Every note rewrites it, so the client can show progress."""
+class AlbumReport(ScanReport):
+    """What the album scan reports: names per tab, and the tabs it skipped."""
 
-    def __init__(self, plan: AlbumPlan, macros: AlbumMacros, path: Path | None = None):
-        self._session = plan.session
-        self._macros = macros
-        self._path = path or report_path()
-        self._status = "running"
-        self._lines: list[str] = []
+    def __init__(self, plan: AlbumPlan, path: Path | None = None):
+        super().__init__(LABEL, plan.session, path or report_path())
         self._results: dict[str, dict[str, Any]] = {}
         self._skipped: dict[str, int] = {}
 
@@ -90,34 +98,19 @@ class AlbumReport:
         """Whether no tab was read."""
         return not self._results
 
-    def note(self, text: str) -> None:
-        self._publish(text, required=False)
+    def found(self) -> dict[str, Any]:
+        return {"results": self._results, "skipped": self._skipped}
 
     def read(self, tab: AlbumTab, reading: AlbumReading, text: str) -> None:
         result: dict[str, Any] = {"count": reading.count, "names": reading.names}
         if reading.missing is not None and reading.whole:
             result["missing"] = reading.missing
         self._results[tab.key] = result
-        self._publish(text, required=True)
+        self.publish(text, required=True)
 
     def skip(self, tab: AlbumTab, count: int, text: str) -> None:
         self._skipped[tab.key] = count
-        self._publish(text, required=True)
-
-    def finish(self, status: str, text: str) -> None:
-        self._status = status
-        self._publish(text, required=True)
-
-    def _publish(self, text: str, *, required: bool) -> None:
-        self._lines.append(text)
-        write_message(f"图鉴同步 · {text}", None)  # kept for the log export even if the client goes away
-        try:
-            write_json(self._path, {"session": self._session, "status": self._status, "lines": self._lines[-MAX_LINES:],
-                                    "results": self._results, "skipped": self._skipped})
-        except PermissionError:
-            # The client had the file open the whole time: the next note writes it again.
-            if required:
-                raise
+        self.publish(text, required=True)
 
 
 def scan_album(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport) -> None:
@@ -128,7 +121,7 @@ def scan_album(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport) -> Non
     for index, (section, tabs) in enumerate(sections):
         macros.open_section(section, report.note)
         for tab in tabs:
-            if not _scan_tab(macros, plan, report, tab, plan.missing_names and not section.grouped):
+            if not _scan_tab(macros, plan, report, section, tab):
                 left_out.append(tab.title)
         if index + 1 < len(sections):
             macros.leave_section()
@@ -139,12 +132,13 @@ def scan_album(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport) -> Non
         report.note(text)
 
 
-def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, tab: AlbumTab, missing_names: bool) -> bool:
+def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, section: AlbumSection, tab: AlbumTab) -> bool:
     """Read one tab into the report. False when its count stays unclear, or more names were read than
     it says: then nothing is reported, for a count taken for 0 would clear what the user has, and one
     too low would hide a miss."""
+    missing_names = plan.missing_names and not section.grouped
     title = macros.open_tab(tab)
-    if plan.unchanged(tab, title):
+    if plan.unchanged(tab, title) and (section.grouped or pictures_for(pictures_path(tab.key)) == title.collected):
         title = macros.read_title_again()  # nothing is skipped on one reading alone
         if plan.unchanged(tab, title):
             report.skip(tab, title.collected, f"{tab.title} · 游戏与本地均为 {title.collected}，跳过滚动扫描")
@@ -167,6 +161,11 @@ def _scan_tab(macros: AlbumMacros, plan: AlbumPlan, report: AlbumReport, tab: Al
     if reading.overcounted:
         report.note(f"{tab.title} · 认出 {len(reading.names)} 件已收集，标题写着 {reading.count} 件，这一栏没有采用，请重新同步")
         return False
+    if reading.pictures:
+        try:
+            save_pictures(pictures_path(tab.key), reading.pictures, reading.count)
+        except OSError as error:  # the names are what was asked for
+            write_message(f"{LABEL} · {tab.title}的图标没有存下来：{error}", None)
     report.read(tab, reading, _summary(tab, reading))
     return True
 
@@ -184,38 +183,15 @@ def album_scan_task(macros: AlbumMacros, params: Mapping[str, Any]) -> bool:
     try:
         plan = AlbumPlan.parse(params)
     except ValueError as error:
-        macros.log(f"图鉴同步未开始：{error}")
+        macros.log(f"{LABEL}未开始：{error}")
         return False
-    report = AlbumReport(plan, macros)
+    report = AlbumReport(plan)
 
-    def finish(status: str, text: str) -> None:
-        try:
-            report.finish(status, text)
-        except OSError as error:
-            write_message(f"图鉴同步终态写入失败：{error}", None)
-
-    try:
+    def scan() -> str:
         scan_album(macros, plan, report)
-        report.finish("succeeded", "扫描完成，正在匹配手册。")
-        return True
-    except TaskStopped as error:
-        finish("stopped", str(error).strip() or STOPPED)
-        raise
-    except Exception as error:
-        # The client waits for a final state, whatever went wrong (a closed window, a lost connection).
-        if not isinstance(error, (GameWindowClosed, MacroFailed)) and _stopped(macros):
-            finish("stopped", STOPPED)
-            raise TaskStopped(STOPPED) from error
-        finish("failed", str(error))
-        macros.log(f"图鉴同步失败：{error}")
-        return False
+        return "扫描完成，正在匹配手册。"
+
+    return run_scan(macros, report, scan)
 
 
-def _stopped(macros: AlbumMacros) -> bool:
-    try:
-        return macros.stopped
-    except Exception:  # the connection that would tell is the one that broke
-        return False
-
-
-__all__ = ["ALL_TABS", "AlbumPlan", "AlbumReport", "album_scan_task", "report_path", "scan_album"]
+__all__ = ["ALL_TABS", "AlbumPlan", "AlbumReport", "album_scan_task", "pictures_path", "report_path", "scan_album"]
